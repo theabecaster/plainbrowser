@@ -773,7 +773,7 @@ extension BrowserViewController: HelpPlaceOpening {
 
     /// In a window, with a size, shown by itself and by every view it sits in, and inside the
     /// window's bounds.
-    private static func isOnScreen(_ view: UIView) -> Bool {
+    static func isOnScreen(_ view: UIView) -> Bool {
         guard let window = view.window, !view.bounds.isEmpty else { return false }
         var next: UIView? = view
         while let shown = next, shown !== window {

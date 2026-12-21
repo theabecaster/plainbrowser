@@ -2391,13 +2391,18 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
     }
 
-    /// Where the sheet points from on a wide screen: More in the bar, or the pill.
+    /// Where the page sheet, and what it hands on (Share, Save Package's card), points from: always
+    /// something on screen now. UIKit ends the app on a popover from anything else.
     var moreSource: any UIPopoverPresentationControllerSourceItem {
+        // What the page sheet hung from, while it is still there.
+        if let anchor = pageSheetAnchor, Self.isOnScreen(anchor) { return anchor }
         // The skinny bar has no More: the pill, whose long press opens the same sheet.
         if rules.usesSkinnyBar { return pill }
-        if usesVerticalBar || chromeOnTop, let item = barItems[.more] { return item }
+        // The system's bar only while it shows: under a top bar it is hidden, its items with it,
+        // and More is the top bar's own button.
+        if usesVerticalBar, navigationController?.isToolbarHidden == false, let item = barItems[.more] { return item }
         let button = buttonBar.button(.more)
-        return button.window == nil ? pill : button
+        return Self.isOnScreen(button) ? button : pill
     }
 
     #if DEBUG
@@ -2447,7 +2452,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             controller?.dismiss(animated: true)
             self?.beginEditingPageAddress()
         }
-        let anchor = source ?? moreSource
+        // A view that left the window while the page's marks were read gives way to More.
+        pageSheetAnchor = source as? UIView
+        let anchor = source is UIView ? moreSource : source ?? moreSource
         pageSheetAnchor = anchor as? UIView
         // A wide screen (the Duo's inner screen, an iPad): a popover under More, as Safari's page
         // menu there. Otherwise a bottom sheet over the dimmed page, sized to its content. Regular
@@ -2594,10 +2601,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         tiles += translateMenuItems(for: tab, item: rules.translate).compactMap { $0 as? UIAction }
         let share = UIAction(title: "Share", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
             guard let self else { return }
-            // From the button the sheet hung from: a bar item that isn't on screen has no view
-            // to point from, and UIKit raises on presenting from it.
-            let anchor = self.pageSheetAnchor.flatMap { $0.window == nil ? nil : $0 }
-            self.share(from: anchor ?? self.moreSource)
+            self.share(from: self.moreSource)
         }
         share.accessibilityIdentifier = "menu.share"
         model.tiles = Array(tiles.prefix(3)) + [share]

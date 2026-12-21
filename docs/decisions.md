@@ -19848,3 +19848,16 @@ about y 40 (38 went either way, 40 to 50 always reached the sheet).
 - **Turned while open:** a Pro Max gets the sheet both ways, so the menu keeps its form.
 - Test: `PageSheetLandscapeTests` no longer skips the Pro Max. It also covers the drag on the
   handle and a turn each way with the menu open.
+
+## Save Package under a top bar points at a More that is on screen (2026-12-21, page-menu-max-land)
+
+- **The bug.** Save Package in the page menu ended the app on the Duo's inner screen and on every
+  iPad. `moreSource` returned the system toolbar's More whenever a top bar showed. That toolbar is
+  hidden there, and UIKit raises on a popover from an item that is not on screen. Share, beside it,
+  had its own way around this.
+- **The rule.** `moreSource` returns only what is on screen: what the page sheet hung from while it
+  shows (`isOnScreen`: in a window and not hidden), the system bar's More only while that bar
+  shows, the bar's own More, else the pill. Share, Save Package's card and the page sheet all take it from there.
+- **The tabs anchors were right already:** they use the system bar's item only under the vertical
+  bar.
+- Test: `PagePackageTests/testUnderATopBarTheNamingCardHangsFromMore` (in the Wide plan).

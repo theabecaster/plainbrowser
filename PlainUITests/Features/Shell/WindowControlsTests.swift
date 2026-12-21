@@ -88,8 +88,34 @@ final class IPadWindowSizeTests: XCTestCase {
         // The heading sits 27 pt into the page and the controls end 44 pt down; the page starts at
         // the system's own clearance, 53 pt.
         XCTAssertGreaterThanOrEqual(top, 80, "\(what): the page starts under the window controls")
-        if !app.chromeOnTop {
+        if app.chromeOnTop {
+            assertTheTopBarIsWhole(app, what)
+        } else {
             XCTAssertGreaterThan(app.buttons["addressPill"].firstMatch.frame.minY, window.midY, "\(what): the phone's bar")
+        }
+    }
+
+    /// Every control of the top bar is there: inside the window, hittable, apart from each other
+    /// and from the window controls.
+    private func assertTheTopBarIsWhole(_ app: XCUIApplication, _ what: String) {
+        let window = app.windowFrame
+        // The window controls end 62 pt in from the left, the simulator's system being left to right
+        // whatever the app's direction; a full-screen window has none.
+        let floating = window.width < XCUIApplication(bundleIdentifier: "com.apple.springboard").frame.width - 1 || window.minY > 1
+        var frames: [(String, CGRect)] = []
+        for id in ["back", "addressPill", "bar.messages", "tabs", "newTab", "more"] {
+            let control = app.buttons[id].firstMatch
+            XCTAssertTrue(control.exists && control.isHittable, "\(what): \(id) is there")
+            XCTAssertTrue(window.contains(control.frame), "\(what): \(id) is in the window: \(control.frame) in \(window)")
+            frames.append((id, control.frame))
+        }
+        print("WINDOWSIZE \(what): bar \(frames.map { "\($0.0) \($0.1)" })")
+        XCTAssertGreaterThan(frames[1].1.width, 120, "\(what): the address has room")
+        for (index, one) in frames.enumerated() {
+            if floating { XCTAssertGreaterThanOrEqual(one.1.minX - window.minX, 62, "\(what): \(one.0) is clear of the window controls") }
+            for other in frames.dropFirst(index + 1) {
+                XCTAssertFalse(one.1.insetBy(dx: 1, dy: 1).intersects(other.1), "\(what): \(one.0) is over \(other.0)")
+            }
         }
     }
 

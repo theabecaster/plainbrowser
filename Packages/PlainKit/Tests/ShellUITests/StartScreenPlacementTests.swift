@@ -18,6 +18,7 @@ struct StartScreenPlacementTests {
         let size: CGSize
         let isWide: Bool
         var isShort = false
+        var hasIndicator = true
         var testDescription: String { name }
     }
 
@@ -27,7 +28,7 @@ struct StartScreenPlacementTests {
         Screen(name: "iPad", size: CGSize(width: 1032, height: 1376), isWide: true),
         Screen(name: "phone", size: CGSize(width: 402, height: 874), isWide: false),
         Screen(name: "phone on its side", size: CGSize(width: 874, height: 402), isWide: false, isShort: true),
-        Screen(name: "small phone on its side", size: CGSize(width: 667, height: 375), isWide: false, isShort: true),
+        Screen(name: "small phone on its side", size: CGSize(width: 667, height: 375), isWide: false, isShort: true, hasIndicator: false),
     ]
 
     @Test(arguments: screens, [true, false])
@@ -47,7 +48,7 @@ struct StartScreenPlacementTests {
         let mark = start.mark.convert(start.mark.bounds, to: browser.view)
         let frame = column.convert(column.bounds, to: browser.view)
         let top = max(browser.duo.topGeometry?.expandedInset ?? 0, browser.view.safeAreaInsets.top)
-        let bottom = screen.isWide ? browser.view.bounds.height - browser.view.safeAreaInsets.bottom : browser.pill.frame.minY
+        let bottom = screen.isWide ? browser.view.bounds.height - browser.view.safeAreaInsets.bottom : browser.geometry.expandedTop
         #expect(mark.minY >= top + Spacing.l - 0.5, "the mark starts under the bar and its strip: \(mark.minY), \(top)")
         #expect(frame.maxY <= bottom, "the last shortcut ends above the bar: \(frame.maxY), \(bottom)")
         #expect(abs(mark.width / mark.height - MarkView.aspect) < 0.02, "the mark keeps its shape")
@@ -68,6 +69,9 @@ struct StartScreenPlacementTests {
         let sheets = FeatureSheets(addressBar: data)
         let browser = BrowserViewController(session: session, data: data, sheets: sheets, launch: .search, onLaunchReady: {})
         let window = UIWindow(frame: CGRect(origin: .zero, size: screen.size))
+        // A phone on its side has no safe area at its top; the simulator is upright, so the window
+        // hangs from its bottom edge (a home indicator) or sits under it (the small one: none).
+        if screen.isShort { window.frame.origin.y = window.screen.bounds.height - (screen.hasIndicator ? screen.size.height : 0) }
         window.traitOverrides.horizontalSizeClass = screen.isWide ? .regular : .compact
         window.traitOverrides.verticalSizeClass = screen.isShort ? .compact : .regular
         window.rootViewController = browser

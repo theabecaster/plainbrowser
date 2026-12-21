@@ -286,8 +286,9 @@ final class FocusCaptureTests: XCTestCase {
         shot("hold-closed")
     }
 
-    /// The sheet under a top bar, by touch: Cancel, a tap on the dimmed page and a swipe down
-    /// each close it. Runs in the simulator's resizable window too (`PLAIN_TAP_SCALE`).
+    /// The sheet under a top bar, by touch: Cancel and a tap on the dimmed page each close it, and
+    /// a swipe down leaves it open (it has no handle; docs/decisions.md, "a top bar's sheet has no
+    /// swipe"). Runs in the simulator's resizable window too (`PLAIN_TAP_SCALE`).
     func testCaptureDropdownTouch() throws {
         let environment = ProcessInfo.processInfo.environment
         try XCTSkipUnless(environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
@@ -336,7 +337,11 @@ final class FocusCaptureTests: XCTestCase {
             dx: (frame.midX - window.minX) * tapScale, dy: (frame.minY - window.minY + 120 / tapScale) * tapScale
         ))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 260)))
-        closed("4-after-swipe")
+        pause(1)
+        shot("4-after-swipe")
+        XCTAssertTrue(keyboard.exists && app.buttons["search.cancel"].exists, "a swipe down leaves a top bar's sheet open")
+        tap(app.buttons["search.cancel"], app)
+        closed("5-after-swipe-cancel")
     }
 
     /// The sheet over split panes and beside the open side pane (the Duo's inner screen).

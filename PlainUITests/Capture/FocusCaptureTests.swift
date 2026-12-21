@@ -304,6 +304,9 @@ final class FocusCaptureTests: XCTestCase {
         field.typeText(server.address("/long") + "\n")
         XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 15))
         pause(1.5)
+        // On a phone the sheet rises from the bottom, with a handle and no Cancel: its ways out
+        // are SearchSheetTests'.
+        try XCTSkipUnless(app.chromeOnTop, "no top bar in this window, so no Cancel")
         let pill = app.buttons["addressPill"]
         let keyboard = app.keyboards.firstMatch
         func open(_ name: String) {

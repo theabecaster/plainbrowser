@@ -242,10 +242,14 @@ final class SearchSheetTests: XCTestCase {
         mic.tap()
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"].firstMatch
         XCTAssertTrue(allow.waitFor(timeout: 10), "the system did not ask")
-        // Long enough for the field to close under it, as it does on a phone.
-        _ = launched.keyboards.firstMatch.waitForNonExistence(timeout: 2)
+        // Long enough for the field to close under it, as it did on a phone.
+        let closed = launched.keyboards.firstMatch.waitForNonExistence(timeout: 2)
+        print("DICTATE the field under the question: \(closed ? "closed" : "open")")
         dictateShot("first-question")
         allow.tap()
+        // Speech recognition comes first and the microphone after it; a simulator already asked
+        // about speech has the one question.
+        if launched.wait(for: .runningForeground, timeout: 1), allow.waitFor(timeout: 3) { allow.tap() }
         let heard = NSPredicate { _, _ in (field.value as? String) == "plain browser" }
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: heard, object: nil)], timeout: 6), .completed)
         XCTAssertTrue(field.hasKeyboardFocus)

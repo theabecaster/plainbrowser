@@ -603,12 +603,12 @@ extension BrowserViewController {
 
     #if DEBUG
     /// With `-PlainTestDictation` iOS allows everything `-PlainSystemAccess` doesn't take away;
-    /// `-PlainTestDictationAsks` keeps the system's own microphone question.
+    /// `-PlainTestDictationAsks` keeps the system's own questions.
     private func scriptDictationPermissions() {
         let asks = ProcessInfo.processInfo.arguments.contains("-PlainTestDictationAsks")
         let monitor = session.pool.systemAccess
         focusUI.dictation.permissions.status = { feature in
-            if asks, feature == .microphone { return await FieldDictation.Permissions.system.status(feature) }
+            if asks { return await FieldDictation.Permissions.system.status(feature) }
             let access = monitor.access(feature)
             return access.isBlocked ? access : .allowed
         }

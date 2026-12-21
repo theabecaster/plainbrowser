@@ -13,7 +13,7 @@ import WebEngine
 /// keyboard's own dictation key remains.
 ///
 /// The system asks for the microphone and for speech recognition the first time, on the tap. Its
-/// question closes the field; an Allow opens it again and listens. A tap that can't listen says why
+/// question can close the field; an Allow opens it again and listens. A tap that can't listen says why
 /// (`onNotice`), except right after a Don't Allow in the system's own question.
 @MainActor
 final class FieldDictation {
@@ -26,7 +26,7 @@ final class FieldDictation {
     var onText: (String) -> Void = { _ in }
     /// The tap could not listen: why, in one line.
     var onNotice: (SystemAccessNotice) -> Void = { _ in }
-    /// The user just allowed it in the system's question, which closed the field: open it again.
+    /// The user just allowed it in the system's question, which can close the field: open it again.
     var onAllowed: () -> Void = {}
     /// What iOS allows, and its question.
     var permissions = Permissions.system
@@ -166,7 +166,7 @@ final class FieldDictation {
     }
 
     /// Stops listening; what was heard stays in the field. Not while the system asks: its question
-    /// is what closed the field.
+    /// can close the field.
     func stop() {
         guard isListening, !isAsking else { return }
         finish(generation)

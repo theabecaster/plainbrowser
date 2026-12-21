@@ -591,7 +591,7 @@ extension BrowserViewController {
         dictation.prepare()
     }
 
-    /// The system's question closed the field and the user allowed it: the field opens again,
+    /// The user allowed it in the system's question: a field that closed under it opens again,
     /// empty as it was. Where it can't (another window is in front, the switcher or a sheet is up),
     /// there is nothing to dictate into.
     func reopenFieldForDictation() {
@@ -603,10 +603,17 @@ extension BrowserViewController {
 
     #if DEBUG
     /// With `-PlainTestDictation` iOS allows everything `-PlainSystemAccess` doesn't take away;
-    /// `-PlainTestDictationAsks` keeps the system's own questions.
+    /// `-PlainTestDictationAsks` keeps the system's own questions,
+    /// and closes the field under them, as was seen on a phone (a simulator leaves it open).
     private func scriptDictationPermissions() {
         let asks = ProcessInfo.processInfo.arguments.contains("-PlainTestDictationAsks")
         let monitor = session.pool.systemAccess
+        if asks {
+            focusUI.dictation.permissions.ask = { [weak self] feature in
+                self?.endAddressEditing()
+                return await FieldDictation.Permissions.system.ask(feature)
+            }
+        }
         focusUI.dictation.permissions.status = { feature in
             if asks { return await FieldDictation.Permissions.system.status(feature) }
             let access = monitor.access(feature)

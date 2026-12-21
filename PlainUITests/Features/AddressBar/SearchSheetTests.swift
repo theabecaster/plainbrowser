@@ -230,7 +230,7 @@ final class SearchSheetTests: XCTestCase {
         }
     }
 
-    /// The first tap: the system's own question closes the field, and Allow still dictates into
+    /// The first tap: the field closes under the system's own question, and Allow still dictates into
     /// it, with no second tap.
     func testTheFirstAllowDictates() throws {
         XCUIApplication.introSeen().resetAuthorizationStatus(for: .microphone)
@@ -242,9 +242,7 @@ final class SearchSheetTests: XCTestCase {
         mic.tap()
         let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"].firstMatch
         XCTAssertTrue(allow.waitFor(timeout: 10), "the system did not ask")
-        // Long enough for the field to close under it, as it did on a phone.
-        let closed = launched.keyboards.firstMatch.waitForNonExistence(timeout: 2)
-        print("DICTATE the field under the question: \(closed ? "closed" : "open")")
+        XCTAssertTrue(launched.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the field closes under the question")
         dictateShot("first-question")
         allow.tap()
         // Speech recognition comes first and the microphone after it; a simulator already asked

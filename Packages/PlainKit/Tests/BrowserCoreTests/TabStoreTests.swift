@@ -567,6 +567,42 @@ import Testing
         #expect(persistence.recorded.filter { $0 == .unarchive([closed.id]) }.count == 1)
     }
 
+    /// Rows a prune or a clear took (by when they were archived) bring nothing back; rows
+    /// younger than the cutoff, or archived after the clear, still do.
+    @Test func rowsAPruneOrAClearTookAreNotRestored() {
+        let store = makeStore()
+        let old = TabEntry(url: url("old"), createdAt: clock.now)
+        let oldAt = clock.now
+        clock.advance(FixedChoices.archivedTabLifetime + 60)
+        store.pruneArchive()
+        #expect(store.restoreArchived(old, archivedAt: oldAt) == nil)
+        #expect(store.tabs[old.id] == nil)
+        let fresh = TabEntry(url: url("fresh"), createdAt: clock.now)
+        #expect(store.restoreArchived(fresh, archivedAt: clock.now) == fresh.id, "younger than the cutoff")
+
+        let cleared = TabEntry(url: url("cleared"), createdAt: clock.now)
+        let clearedAt = clock.now
+        clock.advance(1)
+        store.clearArchive()
+        #expect(store.restoreArchived(cleared, archivedAt: clearedAt) == nil)
+        clock.advance(1)
+        let later = TabEntry(url: url("later"), createdAt: clock.now)
+        #expect(store.restoreArchived(later, archivedAt: clock.now) == later.id, "archived after the clear")
+    }
+
+    /// A deleted profile's archive went with it: a stale row of it brings nothing back, in no
+    /// other profile, and the archive's change reaches every window.
+    @Test func aDeletedProfilesArchivedTabIsNotRestored() throws {
+        let store = makeStore()
+        let work = try #require(store.addProfile(named: "Work"))
+        let entry = TabEntry(url: url("w"), profileID: work, createdAt: clock.now)
+        let revision = store.archiveRevision
+        store.deleteProfile(work)
+        #expect(store.archiveRevision > revision)
+        #expect(store.restoreArchived(entry) == nil)
+        #expect(store.tabs[entry.id] == nil)
+    }
+
     @Test func aRestoredTabArchivedAgainRestoresAgain() async throws {
         let store = makeStore()
         let a = store.open(url("a"))

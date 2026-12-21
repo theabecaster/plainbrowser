@@ -174,6 +174,12 @@ final class EngineTabs {
         scheduleChange()
     }
 
+    /// Another window changed only the archive (a prune): this window's count and open archive
+    /// lists follow, nothing else.
+    func archiveChangedElsewhere() {
+        if store.archiveRevision != countedArchiveRevision { refreshArchiveState() }
+    }
+
     private var window: WindowID { windowID }
 
     /// What the window's panes show (one, or two in a split) and which one is focused.
@@ -682,7 +688,7 @@ final class EngineTabs {
             checkProfile()
             refreshArchiveState()
         }
-        guard let id = store.restoreArchived(archived.entry, in: window) else { return .gone }
+        guard let id = store.restoreArchived(archived.entry, archivedAt: archived.archivedAt, in: window) else { return .gone }
         guard store.windowID(of: id) == window else {
             app.requestShow(id)
             return .elsewhere
@@ -725,8 +731,10 @@ final class EngineTabs {
         guard isSessionLoaded, !store.isArchivePassRunning else { return }
         store.isArchivePassRunning = true
         defer { store.isArchivePassRunning = false }
-        // Tabs past their 30 days leave the archive first, whatever the setting.
+        // Tabs past their 30 days leave the archive first, whatever the setting; every window's
+        // archive lists follow.
         store.pruneArchive()
+        app.archiveDidChange(from: self)
         guard setting.interval != nil else { return refreshArchiveState() }
         // Empty tabs idle as long go with no trace (nothing to archive), in every window, before
         // the archive's count is read: a New Tab nobody came back to never piles up.
@@ -765,6 +773,8 @@ final class EngineTabs {
     func pruneArchive() {
         guard isSessionLoaded else { return }
         store.pruneArchive()
+        refreshArchiveState()
+        app.archiveDidChange(from: self)
     }
 
     /// Whether the database no longer lists `profile`: its deletion is written. A write that gave

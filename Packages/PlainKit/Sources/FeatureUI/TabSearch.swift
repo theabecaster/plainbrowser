@@ -97,6 +97,8 @@ public final class TabSearchModel {
     public func archiveChanged() {
         guard archive != nil, !isIdle else { return }
         archiveTask?.cancel()
+        // A read already under way (a retry, the last change's) is older: its answer is dropped.
+        generation += 1
         archiveTask = Task { [weak self] in await self?.readArchive() }
     }
 
@@ -199,7 +201,7 @@ public final class TabSearchModel {
             archived = tabs.map(ArchiveRow.init)
             archiveFailed = false
         } catch {
-            guard current == generation, !(error is CancellationError) else { return }
+            guard current == generation, !Task.isCancelled, !(error is CancellationError) else { return }
             archived = []
             archiveFailed = true
         }

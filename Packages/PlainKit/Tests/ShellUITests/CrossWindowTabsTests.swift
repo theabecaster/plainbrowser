@@ -157,6 +157,19 @@ import UIKit
         #expect(model.isEmpty)
     }
 
+    /// A prune in window A (each return, each move to the background) reaches window B's open
+    /// archive lists, with automatic archiving off too.
+    @Test func aPruneInOneWindowReachesAnotherWindowsArchiveLists() async throws {
+        let (_, engines) = try await makeWindows(2)
+        let (a, b) = (engines[0], engines[1])
+        var changes = 0
+        b.onArchiveChange = { changes += 1 }
+        a.pruneArchive()
+        #expect(changes == 1)
+        await a.archiveIdleTabs(after: .never)
+        #expect(changes == 2)
+    }
+
     /// W14e: window A empties the archive; window B stops offering Archived Tabs.
     @Test func anArchiveEmptiedInOneWindowIsNotOfferedInAnother() async throws {
         let (database, engines) = try await makeWindows(2)

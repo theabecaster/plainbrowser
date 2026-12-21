@@ -15275,6 +15275,18 @@
      "text": "Plain answers cookie banners on more sites."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "about-plain",
+     "text": "This is Plain 1.0, the first version for the App Store. It has everything from the last TestFlight build."
+    }
+   ]
   }
  ]
 }

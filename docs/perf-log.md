@@ -710,6 +710,10 @@ adds only help text and Plain Team's welcome line to b0b8a7e77.
   itself: `perf-ab.sh 049106c30 63ce772d9 --metrics memoryMB --rounds 8 --max-rounds 12`: 61.3 vs
   61.2 MB, mean -0.2 MB, interval -3.9 to +3.4, 12 rounds. The tool calls it inconclusive, because
   single rounds still swing by up to 10 MB either way, but the mean shows no growth since that level.
+- **Device gate** (iPhone 14 Pro, iOS 27.2.1, 96a25589f): every hitch ratio is 0, tab close and gallery
+  card close included, and every budget holds except launch to first frame, 318 ms against the 300 ms
+  limit. That is not new. The launch tests alone, `perf-baseline` and then dev on the same phone, five
+  launches each, medians: first frame 321 and 324 ms, search field focused 252 and 255 ms.
 - **Launch** is the same open point as this morning: the test's own spread, +1%, under the margin.
 - **Tab close and gallery card close** have no data: both tests fail on the baseline build itself in
   every round. The device gate measures them.

@@ -281,6 +281,13 @@ extension Schema {
         migrator.registerMigration("v18.syncExcludedRelease") { db in
             try SyncSchema.createExcludedRelease(in: db)
         }
+
+        // A kept download remembers its file's identity (`DownloadEntry.fileNumber`), so a file
+        // replaced or moved in Files while Plain was closed is never deleted as the row's. Rows
+        // kept before stay NULL: their identity is unknown, and Delete File removes only the row.
+        migrator.registerMigration("v19.downloadFileNumber") { db in
+            try db.execute(sql: #"ALTER TABLE "downloadEntry" ADD COLUMN "fileNumber" INTEGER"#)
+        }
     }
 
     /// An external-content FTS5 table over `content`, kept in step by triggers, then filled from

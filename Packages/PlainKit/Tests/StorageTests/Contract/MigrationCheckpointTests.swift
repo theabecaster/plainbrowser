@@ -62,10 +62,10 @@ struct MigrationCheckpoint: Codable, Equatable {
             last = try recorder.whileMuted { try writer.bootstrapRead { try TableDumper.dump($0) } }
             seen.append(identifier)
         }
-        #expect(seen == migrator.identifiers && seen.count == 28)
-        #expect(Array(seen.suffix(7)) == [
+        #expect(seen == migrator.identifiers && seen.count == 29)
+        #expect(Array(seen.suffix(8)) == [
             "v16.siteHiddenItems", "v16.trackerBlock", "v16.historyImport", "v16.sync", "v17.packages", "v17.packagesSync",
-            "v18.syncExcludedRelease",
+            "v18.syncExcludedRelease", "v19.downloadFileNumber",
         ])
         // The data the seeds put in moved as each era's migration says.
         let (places, appearance, checked) = try writer.bootstrapWrite { db in

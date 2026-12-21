@@ -15,6 +15,9 @@ struct SlotTranslation {
     var isReady = false
     /// Bumped by every Translate Page, so an older attempt's download answer can't start it.
     var attempt = 0
+    /// The page itself (not the reader over it) reported its first pass for this attempt; until
+    /// then `FixedChoices.translateFirstPassTimeout` runs, even if the reader finished first.
+    var pageReported = false
     var interval: OSSignpostIntervalState?
     /// The reader view over this tab's page, while it shows (`WebViewPool.setReader(_:for:)`).
     weak var reader: WKWebView?
@@ -25,6 +28,8 @@ struct SlotTranslation {
     var screenTimeForTests: Bool?
     /// Tests only: runs in place of the translator's start script (one that throws).
     var startSourceForTests: String?
+    /// Tests only: stands in for `FixedChoices.translateFirstPassTimeout`.
+    var firstPassTimeoutForTests: Duration?
 }
 
 // MARK: - Translate Page (PageTranslation)
@@ -105,6 +110,7 @@ extension WebViewPool {
         else { return }
         let page = slot.translation.page
         slot.translation.attempt += 1
+        slot.translation.pageReported = false
         let attempt = slot.translation.attempt
         tab.set(\.translation, .translating)
         tab.followsTranslation = (source, target)
@@ -140,6 +146,24 @@ extension WebViewPool {
                 self.translationFailed(in: slot, fromReader: false)
             }
             self.startReaderTranslation(slot)
+            self.failTranslation(of: slot, page: page, attempt: attempt, ifStillTranslatingAfter:
+                slot.translation.firstPassTimeoutForTests ?? FixedChoices.translateFirstPassTimeout)
+        }
+    }
+
+    /// A first pass that never reports (`FixedChoices.translateFirstPassTimeout`): this attempt,
+    /// on the same page and not shown original after `timeout`, whose page has not reported
+    /// (a reader over it that did is not enough: closing it would show an untranslated page
+    /// marked translated), stops and fails, so a later Translate Page starts afresh.
+    private func failTranslation(of slot: Slot, page: Int, attempt: Int, ifStillTranslatingAfter timeout: Duration) {
+        Task { [weak self, weak slot] in
+            try? await Task.sleep(for: timeout)
+            guard let self, let slot, slot.translation.page == page, slot.translation.attempt == attempt,
+                  !slot.translation.pageReported, slot.translation.pair != nil,
+                  let tab = slot.tab, tab.translation != .original
+            else { return }
+            slot.webView.evaluateJavaScript(PageTranslation.restoreSource, in: nil, in: PageTranslation.world) { _ in }
+            self.translationFailed(in: slot, fromReader: false)
         }
     }
 
@@ -237,6 +261,7 @@ extension WebViewPool {
             return translations
         case "translated":
             guard let tab = slot.tab, slot.translation.pair != nil else { return nil }
+            if !fromReader { slot.translation.pageReported = true }
             tab.set(\.translation, .translated)
             endTranslateInterval(slot, "translated")
             return nil

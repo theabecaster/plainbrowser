@@ -115,19 +115,16 @@ extension FixedChoices {
     public static let profilePhotoCoverSettle: TimeInterval = 0.45
     /// A profile name's longest, in characters: a full name fits, a paragraph does not.
     public static let profileNameMax = 40
-    /// Update Plain, under "Update Plain to use Messages." (review §4): where this install gets
-    /// its updates. An App Store install opens Plain's page in the App Store app, else on the
-    /// web. A TestFlight install opens TestFlight, else TestFlight's App Store page. The button
-    /// always leads somewhere, and an App Store install never meets TestFlight (store-1-0,
-    /// 2026-12-09: it was TestFlight for everyone until the App Store release).
-    public static func passportUpdateURLs(testFlight: Bool) -> (first: URL, fallback: URL) {
-        testFlight
-            ? (URL(string: "itms-beta://")!, URL(string: "https://apps.apple.com/app/testflight/id899247664")!)
-            : (URL(string: "itms-apps://apps.apple.com/app/id\(appStoreID)")!, URL(string: "https://apps.apple.com/app/id\(appStoreID)")!)
+    /// Update Plain, under "Update Plain to use Messages." (review §4): Plain's page in the App
+    /// Store app, else on the web, for every install. Nothing an app can read tells a TestFlight
+    /// install from one App Review is testing: both carry a `sandboxReceipt` and run in the
+    /// sandbox (`AppTransaction.environment`), so a choice by receipt sent App Review to
+    /// TestFlight (app-store audit A10). The App Store page is right for review and for every
+    /// App Store install; a TestFlight tester gets the build from TestFlight, which tells them
+    /// of it on its own. (store-1-0, 2026-12-09: it was TestFlight for everyone until then.)
+    public static var passportUpdateURLs: (first: URL, fallback: URL) {
+        (URL(string: "itms-apps://apps.apple.com/app/id\(appStoreID)")!, URL(string: "https://apps.apple.com/app/id\(appStoreID)")!)
     }
     /// Plain's App Store id (App Store Connect, public: it is in the app's store address).
     public static let appStoreID = "6839659861"
-    /// The name iOS gives the receipt of a TestFlight install (an App Store install's is
-    /// `receipt`): the one public sign of where an install came from.
-    public static let testFlightReceiptName = "sandboxReceipt"
 }

@@ -27,7 +27,8 @@
     "v16.sync",
     "v17.packages",
     "v17.packagesSync",
-    "v18.syncExcludedRelease"
+    "v18.syncExcludedRelease",
+    "v19.downloadFileNumber"
   ],
   "objects" : [
     [
@@ -322,7 +323,7 @@
       "table",
       "downloadEntry",
       "downloadEntry",
-      "CREATE TABLE \"downloadEntry\" (\"id\" TEXT PRIMARY KEY NOT NULL, \"fileName\" TEXT NOT NULL, \"sourceURL\" TEXT, \"bytes\" INTEGER NOT NULL, \"finishedAt\" DATETIME NOT NULL)"
+      "CREATE TABLE \"downloadEntry\" (\"id\" TEXT PRIMARY KEY NOT NULL, \"fileName\" TEXT NOT NULL, \"sourceURL\" TEXT, \"bytes\" INTEGER NOT NULL, \"finishedAt\" DATETIME NOT NULL, \"fileNumber\" INTEGER)"
     ],
     [
       "table",

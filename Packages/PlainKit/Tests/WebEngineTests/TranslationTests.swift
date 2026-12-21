@@ -265,6 +265,32 @@ struct TranslationTests {
         try await waitUntil("translated") { tab.translation == .translated }
     }
 
+    /// W5: a first pass that never reports (the start script runs, but neither `translated` nor
+    /// `failed` comes) times out: the tab is back on its original, says it failed, and a later
+    /// Translate Page works.
+    @Test func aFirstPassThatNeverReportsTimesOut() async throws {
+        let translator = FakeTranslator()
+        let (harness, tab) = try await makeHarness(translator)
+        defer { harness.cleanUp() }
+        var failed: Tab?
+        harness.pool.onTranslationFailed = { failed = $0 }
+        try await harness.load("/fr", in: tab)
+        try await waitUntil("language") { tab.translationTarget != nil }
+        let slot = try #require(harness.pool.slot(for: tab))
+        slot.translation.startSourceForTests = "void 0;"
+        slot.translation.firstPassTimeoutForTests = .milliseconds(300)
+        tab.translate()
+        #expect(tab.translation == .translating)
+        try await waitUntil("timed out") { failed != nil }
+        #expect(tab.translation == .original)
+        #expect(tab.followsTranslation == nil)
+
+        slot.translation.startSourceForTests = nil
+        slot.translation.firstPassTimeoutForTests = nil
+        tab.translate()
+        try await waitUntil("translated") { tab.translation == .translated }
+    }
+
     /// A page a parent's Screen Time limit covers is never translated: nothing is asked of the
     /// translator and the tab stays on its original. Once the cover is gone, it translates.
     @Test func aPageScreenTimeBlocksIsNotTranslated() async throws {

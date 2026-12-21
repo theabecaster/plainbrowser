@@ -88,8 +88,34 @@ final class IPadWindowSizeTests: XCTestCase {
         // The heading sits 27 pt into the page and the controls end 44 pt down; the page starts at
         // the system's own clearance, 53 pt.
         XCTAssertGreaterThanOrEqual(top, 80, "\(what): the page starts under the window controls")
-        if !app.chromeOnTop {
+        if app.chromeOnTop {
+            assertTheTopBarIsWhole(app, what)
+        } else {
             XCTAssertGreaterThan(app.buttons["addressPill"].firstMatch.frame.minY, window.midY, "\(what): the phone's bar")
+        }
+    }
+
+    /// Every control of the top bar is there: inside the window, hittable, apart from each other
+    /// and from the window controls.
+    private func assertTheTopBarIsWhole(_ app: XCUIApplication, _ what: String) {
+        let window = app.windowFrame
+        // The window controls end 62 pt in from the left, the simulator's system being left to right
+        // whatever the app's direction; a full-screen window has none.
+        let floating = window.width < XCUIApplication(bundleIdentifier: "com.apple.springboard").frame.width - 1 || window.minY > 1
+        var frames: [(String, CGRect)] = []
+        for id in ["back", "addressPill", "bar.messages", "tabs", "newTab", "more"] {
+            let control = app.buttons[id].firstMatch
+            XCTAssertTrue(control.exists && control.isHittable, "\(what): \(id) is there")
+            XCTAssertTrue(window.contains(control.frame), "\(what): \(id) is in the window: \(control.frame) in \(window)")
+            frames.append((id, control.frame))
+        }
+        print("WINDOWSIZE \(what): bar \(frames.map { "\($0.0) \($0.1)" })")
+        XCTAssertGreaterThan(frames[1].1.width, 120, "\(what): the address has room")
+        for (index, one) in frames.enumerated() {
+            if floating { XCTAssertGreaterThanOrEqual(one.1.minX - window.minX, 62, "\(what): \(one.0) is clear of the window controls") }
+            for other in frames.dropFirst(index + 1) {
+                XCTAssertFalse(one.1.insetBy(dx: 1, dy: 1).intersects(other.1), "\(what): \(one.0) is over \(other.0)")
+            }
         }
     }
 
@@ -126,25 +152,9 @@ final class IPadWindowSizeTests: XCTestCase {
     func testTheWindowAsItIsRightToLeft() throws { try settleAsItIs("rtl", Self.rightToLeft) }
 
     private func settleAsItIs(_ name: String, _ extra: [String]) throws {
-        // The row's size need not be exact here, so a launch short of it goes on.
-        IsolatedApplication.isMatrixWindowWarmUp = true
-        defer { IsolatedApplication.isMatrixWindowWarmUp = false }
         let app = try launch(extra)
         app.go(to: server.address("/long"), heading: "Long Read")
-        if isMatrixWindowRow { sizeTheRowsWindow(app) }
         assertItSettles(app, "as-is-\(name)")
-    }
-
-    /// The launch's own drags can miss while the search keyboard covers the grabber: again with the
-    /// page open. Any window short of the full screen will do; the full screen proves nothing here.
-    private func sizeTheRowsWindow(_ app: XCUIApplication) {
-        let row = (ProcessInfo.processInfo.environment["PLAIN_MATRIX_WINDOW"] ?? "").split(separator: "x").compactMap { Double($0) }
-        let screen = XCUIApplication(bundleIdentifier: "com.apple.springboard").frame.size
-        for inset in [CGFloat(16), 8, 26, 12] where row.count == 2 && abs(app.windowFrame.width - row[0]) > 40 {
-            app.dragWindowGrabber(to: CGSize(width: row[0], height: row[1]), inset: inset)
-            print("WINDOWSIZE row: \(app.windowFrame) on \(screen)")
-        }
-        XCTAssertLessThan(app.windowFrame.width, screen.width - 100, "the row's window is not the full screen")
     }
 
     /// Launched again in the narrow window it was left in, then the first run's intro there.
@@ -178,9 +188,9 @@ final class IPadWindowSizeTests: XCTestCase {
         XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 10), "the intro ends")
         XCTAssertLessThan(Date().timeIntervalSince(start), 20, "the intro settles")
 
-        // Put back for the next test, with a page open: the search keyboard covers the grabber.
-        app.terminate()
-        app = try launch()
+        // The same launch can be made wide again. A page first: the search keyboard covers the grabber.
+        let keyboard = app.keyboards.firstMatch
+        print("WINDOWSIZE after the intro: window \(app.windowFrame) keyboard \(keyboard.exists ? "\(keyboard.frame)" : "none")")
         app.go(to: server.address("/long"), heading: "Long Read")
         widenWindow(of: app)
     }

@@ -102,6 +102,10 @@ final class PopoverTurnsCompactTests: XCTestCase {
         print("TURNS \(what): \(frame) in \(window)")
         XCTAssertTrue(window.insetBy(dx: -1, dy: -1).contains(frame), "\(what) is inside the window: \(frame) in \(window)")
         XCTAssertGreaterThan(frame.minY, window.minY + 20, "\(what) leaves the window's top: \(frame) in \(window)")
+        let save = app.buttons["package.nameSave"].firstMatch
+        if save.exists {
+            XCTAssertEqual(save.frame.minX - frame.minX, frame.maxX - save.frame.maxX, accuracy: 1, "\(what): even sides")
+        }
         if underMore {
             // Opened wide, so the popover again: under More, where it would open.
             let more = app.buttons["more"].firstMatch.frame

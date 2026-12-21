@@ -237,17 +237,33 @@ final class IsolatedApplication: XCUIApplication {
         checkIsolated()
         Thread.sleep(forTimeInterval: 2)
         if reached() { return }
-        // 1. The window's bottom trailing corner, where the system draws its resize grabber.
-        for inset in [CGFloat(16), 8, 26] {
+        // 1. The window's bottom trailing corner, where the system draws its resize grabber, with
+        //    the keyboard down: the launch opens to search, and its keyboard covers the grabber.
+        var lowered = false
+        for inset in [CGFloat(16), 8, 26, 12] {
+            if lowerKeyboard() { lowered = true }
             dragWindowGrabber(to: target, inset: inset)
+            print("MATRIXWINDOW \(windows.firstMatch.frame) for \(target)")
+            guard reached() else { continue }
+            guard lowered else { return }
+            // The test starts from the app's own first screen: launched again, in this window.
+            terminate()
+            super.launch()
+            checkIsolated()
+            Thread.sleep(forTimeInterval: 2)
             if reached() { return }
         }
-        // 2. The system's tiling keys (Globe-Control-Left: the left half), then the grabber again.
-        typeKey(XCUIKeyboardKey.leftArrow, modifierFlags: [.function, .control])
-        Thread.sleep(forTimeInterval: 2)
-        if !reached() { dragWindowGrabber(to: target, inset: 16) }
-        if reached() || Self.isMatrixWindowWarmUp { return }
+        if Self.isMatrixWindowWarmUp { return }
         XCTFail("the window is \(windows.firstMatch.frame.size), not the matrix row's \(target): its shots would show another layout")
+    }
+
+    /// Closes the search the app opened to, if its keyboard is up. True when it did.
+    private func lowerKeyboard() -> Bool {
+        let keyboard = keyboards.firstMatch
+        guard keyboard.exists else { return false }
+        closeSearchSheet()
+        _ = keyboard.waitForNonExistence(timeout: 5)
+        return true
     }
 
     private var isolationRequested: Bool {

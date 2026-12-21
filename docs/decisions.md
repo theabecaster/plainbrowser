@@ -19938,8 +19938,21 @@ about y 40 (38 went either way, 40 to 50 always reached the sheet).
 - **The rule.** It reads the window's own safe area and corner, which an added inset never reaches.
   The same window gives the same answer whatever was added, so there is nothing to alternate. The
   browser and the intro share it.
-- **The side.** The controls sit on the system's leading side, not the app's: an app shown right to
-  left on an iPad in English has them on the left, and its first line ran under them.
+- **The side.** On an iPad, whichever corner reaches in is the controls'. They sit on the system's
+  leading side, not the app's: on the right on an iPad in Arabic or Hebrew, where Plain itself runs
+  left to right. Elsewhere (the Duo) such a corner is the status items', and moves nothing. The right
+  side is proven by unit test only: the simulator's system language was not switched.
 - **Unchanged:** 0 on every window that fills its screen (iPhone, the Duo, a full-screen iPad).
 - Tests: `IPadWindowSizeTests` (narrow, wide, narrow again, launch and intro in a narrow window, and
   each window row of the device matrix, right to left too), `WindowControlsRuleTests`.
+
+## A wide iPad window short of its screen keeps its top bar (2026-12-21, card-side-close)
+
+- **The bug.** Such a window reports the status bar as an occlusion across its whole width, over the
+  top bar's row. `DuoLayout` kept the bar's lane to the wider side of it, both 0 pt: no address, and
+  the buttons squeezed to the left or gone.
+- **The rule.** A region as wide as the pages moves no lane. The window controls' own region still
+  does, so the row starts beside them. Down, the row clears a status bar by the safe area: 32 pt in
+  a window at the screen's top, 10 pt in one lower down, which no status bar covers. The Duo's status
+  region covers one side only and is as it was.
+- Tests: `DuoLayoutTests` (`aRegionAcrossTheWholeWindowLeavesTheBarItsWidth`), `IPadWindowSizeTests`.

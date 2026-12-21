@@ -6,25 +6,27 @@ import UIKit
 /// An iPad window's controls and the top inset that clears them (`WindowControls`).
 @MainActor
 struct WindowControlsRuleTests {
-    private func inset(clearTop: CGFloat = 52, left: CGFloat = 0, right: CGFloat = 0, leftToRight: Bool = true) -> CGFloat {
-        WindowControls.topInset(
-            safeTop: 0, clearTop: clearTop, leftReach: left, rightReach: right, leftToRight: leftToRight, limit: 60
-        )
+    private func inset(clearTop: CGFloat = 53, left: CGFloat = 0, right: CGFloat = 0, iPad: Bool = true) -> CGFloat {
+        WindowControls.topInset(safeTop: 10, clearTop: clearTop, leftReach: left, rightReach: right, hasControls: iPad, limit: 60)
     }
 
-    @Test func theControlsCornerMovesTheTopDown() {
-        #expect(inset(left: 76) == 52)
-        #expect(inset(right: 76, leftToRight: false) == 52)
-        // An app shown right to left on a left-to-right system: the controls stay on the left.
-        #expect(inset(left: 76, leftToRight: false) == 52)
-        #expect(inset(clearTop: 90, left: 76) == 60)
+    /// The numbers an iPad mini's narrow window reports: 66 pt in from the controls' side, 9.5 pt
+    /// from the other.
+    @Test func anIPadWindowClearsItsControlsOnEitherSide() {
+        #expect(inset(left: 66, right: 9.5) == 43)
+        #expect(inset(left: 9.5, right: 66) == 43, "an iPad in Arabic or Hebrew")
+        #expect(inset(clearTop: 90, left: 66) == 60, "never past the limit")
     }
 
-    @Test func theStatusItemsCornerOrNoneDoesNot() {
-        #expect(inset(right: 76) == 0)
-        #expect(inset(left: 9.5, right: 9.5) == 0)
+    @Test func noCornerNoInset() {
         #expect(inset() == 0)
-        #expect(inset(clearTop: 0, left: 76) == 0)
+        #expect(inset(left: 9.5, right: 9.5) == 0, "both corners the same: the window's own rounding")
+        #expect(inset(clearTop: 10, left: 66) == 0)
+    }
+
+    @Test func theDuosStatusItemsAreNotControls() {
+        #expect(inset(right: 120, iPad: false) == 0)
+        #expect(inset(left: 120, iPad: false) == 0)
     }
 
     /// What was added before never changes the answer: the rule reads the window, and a view

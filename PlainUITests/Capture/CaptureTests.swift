@@ -933,28 +933,35 @@ final class CaptureTests: XCTestCase {
             if close.exists { close.tap() }
             pause(1)
         }
-        // Rows scrolled a little way (the field scrolls away under the title), then further.
-        let list = app.collectionViews.firstMatch
-        list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
-            .press(forDuration: 0.05, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)),
-                   withVelocity: .slow, thenHoldForDuration: 0.5)
-        pause(1.5)
-        attachEveryScreen("h3-history-scrolled")
-        app.swipeUp(velocity: .slow)
-        pause(1.5)
-        attachEveryScreen("h4-history-scrolled-more")
-        app.swipeDown(velocity: .fast)
-        pause(0.5)
-        let done = app.buttons["Done"].firstMatch
-        if done.exists { done.tap() } else { app.swipeDown(velocity: .fast) }
-        pause(1.5)
-        app.openTabsMenu()
-        let archive = app.buttons["menu.archivedTabs"]
-        if archive.waitFor(timeout: 3) {
-            archive.tap()
+        // Rows scrolled a little way (the sheet's field scrolls away under the title), then further.
+        // The list is History's own, in its sheet or in the side pane: with the pane open the app's
+        // first collection view is the tab strip, and a drag there lifts a tab and opens its menu.
+        let pane = app.otherElements["sidePane"], sheet = app.otherElements["historySheet"]
+        XCTAssertTrue(pane.exists || sheet.exists, "History is open, in its sheet or in the side pane")
+        let inPane = pane.exists, history = inPane ? pane : sheet
+        let list = history.collectionViews.firstMatch
+        XCTAssertTrue(list.waitFor(timeout: 3), "History's list")
+        func dragList(from start: CGFloat, to end: CGFloat) {
+            app.point(in: list, at: CGVector(dx: 0.5, dy: start)).press(
+                forDuration: 0.05, thenDragTo: app.point(in: list, at: CGVector(dx: 0.5, dy: end)),
+                withVelocity: .slow, thenHoldForDuration: 0.5
+            )
             pause(1.5)
-            attachEveryScreen("h5-archive")
         }
+        dragList(from: 0.6, to: 0.45)
+        attachEveryScreen("h3-history-scrolled")
+        dragList(from: 0.8, to: 0.3)
+        attachEveryScreen("h4-history-scrolled-more")
+        // The pane's X, or the sheet's Done: its header stays put over the scrolled rows.
+        let close = inPane ? app.buttons["sidePane.close"].firstMatch : sheet.buttons["Done"].firstMatch
+        XCTAssertTrue(close.exists, "History's way out")
+        close.tap()
+        XCTAssertTrue(history.waitForAbsence(timeout: 3), "History closed")
+        pause(1)
+        app.pickInTabsMenu("menu.archivedTabs")
+        XCTAssertTrue(app.otherElements["archiveSheet"].waitFor(timeout: 3), "Archived Tabs opened")
+        pause(1.5)
+        attachEveryScreen("h5-archive")
     }
 
     /// The Archive in its sections (the seed fills Today, Yesterday, This Week and Earlier): at

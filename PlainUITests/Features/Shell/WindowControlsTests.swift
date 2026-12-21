@@ -200,13 +200,54 @@ extension XCTestCase {
     /// One of the device matrix's iPad window rows; its other rows pass an empty size.
     var isMatrixWindowRow: Bool { ProcessInfo.processInfo.environment["PLAIN_MATRIX_WINDOW"]?.isEmpty == false }
 
+    /// The system shows the whole app as a small picture (its app switcher) instead of a window: a
+    /// grabber drag that starts at the screen's bottom edge can end there. The frames then read
+    /// scaled down, so a full-screen window 1032 x 1376 looks like one 308 x 410, but nothing was
+    /// resized. Told by its shape, the same as the screen's or as `real`'s (the window's size
+    /// before the drag) at one smaller scale, or by a width under 320 pt, narrower than any window.
+    @MainActor
+    private func isScaledPreview(_ app: XCUIApplication, of real: CGSize?) -> Bool {
+        guard app.windows.firstMatch.exists else { return false }
+        let shown = app.windowFrame.size
+        let screen = XCUIApplication(bundleIdentifier: "com.apple.springboard").frame.size
+        return shown.width < 320 || [screen, real].compactMap { $0 }.contains { whole in
+            let across = shown.width / whole.width, down = shown.height / whole.height
+            return across < 0.9 && abs(across - down) < 0.002
+        }
+    }
+
+    /// Back from the system's small picture of the app to its window, if it shows one: a tap on the
+    /// picture opens it; if not, another app comes to the front and Plain again. Fails when neither does.
+    @MainActor
+    private func leaveScaledPreview(_ app: XCUIApplication, of real: CGSize?, file: StaticString, line: UInt) {
+        guard isScaledPreview(app, of: real) else { return }
+        print("WINDOWSIZE preview: \(app.windowFrame), the window was \(real.map { "\($0)" } ?? "not measured")")
+        app.tapInWindow(CGVector(dx: 0.5, dy: 0.5))
+        if !waitUntil(timeout: 4, { !self.isScaledPreview(app, of: real) }) {
+            XCUIApplication.leaveForAnotherApp()
+            pause(1)
+            app.activate()
+            _ = waitUntil(timeout: 5) { !self.isScaledPreview(app, of: real) }
+        }
+        app.windows.firstMatch.waitForStableFrame()
+        print("WINDOWSIZE after the preview: \(app.windowFrame)")
+        XCTAssertFalse(
+            isScaledPreview(app, of: real),
+            "the system still shows Plain as a small preview (\(app.windowFrame)), not a window: the test could not get out of it",
+            file: file, line: line
+        )
+    }
+
     /// Makes an iPad window too narrow for the top bar, by the system's grabber.
     @MainActor
     func narrowWindow(of app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         func isNarrow() -> Bool { app.windowFrame.width < 560 }
+        leaveScaledPreview(app, of: nil, file: file, line: line)
         for inset in [CGFloat(16), 8, 26, 12] where !isNarrow() {
-            app.dragWindowGrabber(to: CGSize(width: 392, height: app.windowFrame.height * 0.8), inset: inset)
+            let before = app.windowFrame.size
+            app.dragWindowGrabber(to: CGSize(width: 392, height: before.height * 0.8), inset: inset)
             print("WINDOWSIZE narrowed: \(app.windowFrame)")
+            leaveScaledPreview(app, of: before, file: file, line: line)
         }
         XCTAssertTrue(isNarrow(), "the window is still \(app.windowFrame)", file: file, line: line)
     }
@@ -217,6 +258,9 @@ extension XCTestCase {
     func widenWindow(of app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         func isWide() -> Bool { app.windowFrame.width >= 700 }
         let screen = XCUIApplication(bundleIdentifier: "com.apple.springboard").frame.size
+        // A preview is never this wide, so it cannot pass for a wide window; but a drag made in one
+        // moves nothing.
+        leaveScaledPreview(app, of: nil, file: file, line: line)
         for inset in [CGFloat(16), 8, 26, 12] where !isWide() {
             let window = app.windowFrame
             let origin = app.coordinate(withNormalizedOffset: .zero), appOrigin = app.frame.origin
@@ -231,6 +275,7 @@ extension XCTestCase {
             let now = app.windowFrame
             app.dragWindowGrabber(to: CGSize(width: screen.width - now.minX, height: screen.height - now.minY), inset: inset)
             print("WINDOWSIZE widened: \(app.windowFrame) on \(screen)")
+            leaveScaledPreview(app, of: now.size, file: file, line: line)
         }
         XCTAssertTrue(isWide(), "the window is still \(app.windowFrame)", file: file, line: line)
     }

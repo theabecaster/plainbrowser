@@ -28,9 +28,15 @@ final class LargeContentViewerTests: XCTestCase {
     /// Closes the menu or sheet that shows `item` with a tap beside it, and checks that it closed.
     /// Under the top bar (the Duo's inner screen) the menus hang from the bar, and at this text
     /// size Back's covers the window's top middle: the tap there picked its page.
-    private func dismissMenu(_ app: XCUIApplication, showing item: XCUIElement,
+    private func dismissMenu(_ app: XCUIApplication, showing item: XCUIElement, tapping point: CGVector? = nil,
                              file: StaticString = #filePath, line: UInt = #line) {
-        if app.chromeOnTop { app.tapOutsideOverlay() } else { app.tapInWindow(CGVector(dx: 0.5, dy: 0.15)) }
+        if let point {
+            app.tapInWindow(point)
+        } else if app.chromeOnTop {
+            app.tapOutsideOverlay()
+        } else {
+            app.tapInWindow(CGVector(dx: 0.5, dy: 0.15))
+        }
         XCTAssertTrue(item.waitForNonExistence(timeout: 3), "the menu closed", file: file, line: line)
         pause(0.8)
     }
@@ -195,7 +201,9 @@ final class LargeContentViewerTests: XCTestCase {
         let closeItem = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Close Tab'")).firstMatch
         XCTAssertTrue(closeItem.waitFor(timeout: 3), "the card's menu opens")
         attachMainScreen("card-menu")
-        dismissMenu(app, showing: closeItem)
+        // On the Duo's inner screen this menu covers the leading edge, where the other menus are
+        // closed: the tap goes above it.
+        dismissMenu(app, showing: closeItem, tapping: app.chromeOnTop ? CGVector(dx: 0.5, dy: 0.06) : nil)
         XCTAssertTrue(card.waitFor(timeout: 3), "the hold closed nothing")
         mark("card-end")
     }

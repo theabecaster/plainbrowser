@@ -2449,9 +2449,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         let anchor = source ?? moreSource
         pageSheetAnchor = anchor as? UIView
-        // A wide screen (the Duo's inner screen): a popover under More, as Safari's page menu
-        // there. Otherwise a bottom sheet over the dimmed page, sized to its content.
-        if traitCollection.horizontalSizeClass == .regular {
+        // A wide screen (the Duo's inner screen, an iPad): a popover under More, as Safari's page
+        // menu there. Otherwise a bottom sheet over the dimmed page, sized to its content. Regular
+        // width alone is not wide: a Pro Max on its side has it with a compact height, where UIKit
+        // draws a popover over the whole window with no way out.
+        if traitCollection.horizontalSizeClass == .regular, traitCollection.verticalSizeClass == .regular {
             controller.modalPresentationStyle = .popover
             controller.popoverPresentationController?.sourceItem = anchor
             controller.popoverPresentationController?.permittedArrowDirections = [.up, .down]

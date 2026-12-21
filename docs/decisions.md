@@ -19835,3 +19835,16 @@ about y 40 (38 went either way, 40 to 50 always reached the sheet).
 - **Considered:** `preferredScreenEdgesDeferringSystemGestures` (Notification Center would need a
   second pull; not tried).
 - `PageSheetHandleTests` drags from the handle at the largest text; `FittedSheetTests` has the rule.
+
+## The page menu on a Pro Max on its side is the bottom sheet (2026-12-21, page-menu-max-land)
+
+- **The bug.** More covered the whole window on a Pro Max on its side: no page beside it, no
+  handle, no Done, nothing outside to tap. `presentPageSheet` chose the popover from regular width
+  alone. A Pro Max on its side has regular width and compact height, and UIKit draws a popover full
+  screen in compact height.
+- **The rule.** The popover needs regular width and regular height (the Duo's inner screen, an
+  iPad). Every other window gets the bottom sheet of "In compact height it takes at most 80% of the
+  room" (`fitContent`). From the size classes only, never the device.
+- **Turned while open:** a Pro Max gets the sheet both ways, so the menu keeps its form.
+- Test: `PageSheetLandscapeTests` no longer skips the Pro Max. It also covers the drag on the
+  handle and a turn each way with the menu open.

@@ -12,15 +12,17 @@ struct WindowControlsRuleTests {
         )
     }
 
-    @Test func theLeadingCornerMovesTheTopDown() {
+    @Test func theControlsCornerMovesTheTopDown() {
         #expect(inset(left: 76) == 52)
         #expect(inset(right: 76, leftToRight: false) == 52)
+        // An app shown right to left on a left-to-right system: the controls stay on the left.
+        #expect(inset(left: 76, leftToRight: false) == 52)
         #expect(inset(clearTop: 90, left: 76) == 60)
     }
 
-    @Test func aTrailingCornerOrNoneDoesNot() {
+    @Test func theStatusItemsCornerOrNoneDoesNot() {
         #expect(inset(right: 76) == 0)
-        #expect(inset(left: 76, leftToRight: false) == 0)
+        #expect(inset(left: 9.5, right: 9.5) == 0)
         #expect(inset() == 0)
         #expect(inset(clearTop: 0, left: 76) == 0)
     }

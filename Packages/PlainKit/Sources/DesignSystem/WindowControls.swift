@@ -1,13 +1,13 @@
 #if canImport(UIKit)
 import UIKit
 
-/// An iPad window's controls (close, minimize, tile) sit in its top-leading corner, inside the
+/// An iPad window's controls (close, minimize, tile) sit in its top corner, on the system's leading side, inside the
 /// plain safe area. Screens whose own layout keeps nothing up there (the phone's layout in a compact
 /// window, the intro) move their safe area's top down past them with this.
 public enum WindowControls {
     /// The top inset to add (`additionalSafeAreaInsets.top`) so the safe area of `view`, which
     /// fills its window, clears the window controls: 0 on every window that fills its screen
-    /// (phones in either orientation, the Duo, a full-screen iPad) and for a trailing corner.
+    /// (phones in either orientation, the Duo, a full-screen iPad) and for a corner that is not theirs.
     ///
     /// Read from the window, never from the view: what a view controller adds to its own safe area
     /// does not reach its window's. The answer is then the same whatever was added before, and the
@@ -34,13 +34,16 @@ public enum WindowControls {
     }
 
     /// The rule: how far the vertical corner-adaptive top (`clearTop`) reaches below the plain one
-    /// (`safeTop`), where the corner reaching in from the side is the leading one.
+    /// (`safeTop`), where the corner reaching in from the side is the controls'. On the left it always
+    /// is: the system puts them on its own leading side, so an app shown right to left on an iPad in
+    /// English has them on the left too. On the right only in a right-to-left app: in a left-to-right
+    /// one that corner is the Duo's status items.
     static func topInset(
         safeTop: CGFloat, clearTop: CGFloat, leftReach: CGFloat, rightReach: CGFloat, leftToRight: Bool, limit: CGFloat
     ) -> CGFloat {
-        let leading = leftToRight ? leftReach : rightReach
-        let trailing = leftToRight ? rightReach : leftReach
-        guard clearTop - safeTop > 0.5, leading > 0.5, leading > trailing else { return 0 }
+        let onLeft = leftReach > 0.5 && leftReach > rightReach
+        let onRight = !leftToRight && rightReach > 0.5 && rightReach > leftReach
+        guard clearTop - safeTop > 0.5, onLeft || onRight else { return 0 }
         return min(clearTop - safeTop, limit)
     }
 }

@@ -111,6 +111,16 @@ final class IPadWindowSizeTests: XCTestCase {
         assertItSettles(app, "short")
     }
 
+    /// The system's controls stay on its own side, the left here, whatever the app's direction.
+    func testNarrowRightToLeft() throws {
+        try XCTSkipIf(isMatrixWindowRow, "the row holds its window's size")
+        let app = try launch(Self.rightToLeft)
+        addTeardownBlock { @MainActor in self.widenWindow(of: app) }
+        app.go(to: server.address("/long"), heading: "Long Read")
+        narrowWindow(of: app)
+        assertItSettles(app, "narrow-rtl")
+    }
+
     /// At whatever size the window has: a matrix window row's, or the full screen.
     func testTheWindowAsItIs() throws { try settleAsItIs("ltr", []) }
     func testTheWindowAsItIsRightToLeft() throws { try settleAsItIs("rtl", Self.rightToLeft) }

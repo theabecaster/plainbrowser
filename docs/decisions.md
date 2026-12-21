@@ -19938,6 +19938,8 @@ about y 40 (38 went either way, 40 to 50 always reached the sheet).
 - **The rule.** It reads the window's own safe area and corner, which an added inset never reaches.
   The same window gives the same answer whatever was added, so there is nothing to alternate. The
   browser and the intro share it.
+- **The side.** The controls sit on the system's leading side, not the app's: an app shown right to
+  left on an iPad in English has them on the left, and its first line ran under them.
 - **Unchanged:** 0 on every window that fills its screen (iPhone, the Duo, a full-screen iPad).
 - Tests: `IPadWindowSizeTests` (narrow, wide, narrow again, launch and intro in a narrow window, and
   each window row of the device matrix, right to left too), `WindowControlsRuleTests`.

@@ -547,6 +547,7 @@
         "PageFeatureTests",
         "PageSheetLandscapeTests",
         "TopBarPopoverTests",
+        "PopoverTurnsCompactTests",
         "PageSheetHandleTests",
         "MoreMenuCaptureTests",
         "StateRulesTests/testFailedPillAndFindReplacesTheBar",
@@ -910,6 +911,7 @@
         "PackageStripTests",
         "PackagesPlaceTests",
         "PagePackageTests",
+        "PackageCardOnItsSideTests",
         "PillPackageTests",
         "UpdateIntroTests/testPackagesDoneEndsInTheSearch"
       ]

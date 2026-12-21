@@ -379,8 +379,7 @@ iPad 7, Duo 8, in this order:
 | 8 | Two pages, side by *side*. | (wide only) | long read + recipe split | same |
 | 9 | Every tab, one *tap* away. | Tab switcher, recipe in front | (phone only) | (phone only) |
 
-Known, from the app itself (not the frames): on the Duo's inner screen the private start page's
-mark sits close under the tab strip, and the Duo's Add Friends image ends inside the request's
+Known, from the app itself (not the frames): the Duo's Add Friends image ends inside the request's
 card, above the Nearby list its headline names (the iPhone image shows it). The Add Friends
 scene's card is a made-up `longwalk.example` page (it named a real trail site until 2026-12-09).
 A capture can catch a page mid-load (one did on 2026-12-09: a blank first image): read every

@@ -940,6 +940,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         geometry = next
         duo.topGeometry = top
+        updateStartChrome()
         if let top { logTopChrome(top) }
         applyCollapse(collapse.progress)
         // During a fold or rotation the insets go with each pane's new frame

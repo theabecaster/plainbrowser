@@ -313,5 +313,8 @@ enum SiteCommentsWording {
     /// The counter, spoken: what is left, or how far over.
     static func counter(_ left: Int) -> String { left < 0 ? charactersOver(-left) : charactersLeft(left) }
     static let moreFailed = String(localized: "Couldn't load more comments.")
+    /// Under an empty list while the thread has more pages that showed nothing here (every
+    /// comment by a blocked account): the next page, asked by hand (bug audit W10).
+    static let loadMore = String(localized: "Load More")
 }
 #endif

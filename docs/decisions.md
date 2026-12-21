@@ -19653,6 +19653,40 @@ From the pre-submission bug audit (W6, W7, W14, M1, M2) and investigate-flakes (
   A finger lifted still lets go on the next turn. Open: W14d (one archived tab restored from a
   stale archive list in a second window gets a second engine tab) needs the restore's callers
   (`BrowserViewController+Tabs.swift`, `+TabFind.swift`) to accept no tab; not in this lane.
+## Messages, Site Comments and Packages screens: audit fixes (2026-12-20, fix-messages-ui)
+
+From the pre-submission bug audit (W1, W2, W10, W12, M11) and fix-messages-engine's leftovers.
+
+- **Info renames a group only when its name field was changed** from the name it opened with:
+  closing Info untouched never puts the old name back over another member's rename (W1).
+- **A swipe holds its message, not its row.** The reply swipe and the swipe through a pile of
+  photos keep the message's id from the finger's touch-down and find its row by id at each step,
+  so rows that move under the finger (a row above deleted, the window sliding) never change what
+  is quoted.
+- **An empty Site Comments list with pages left says so.** While a cursor remains and nothing has
+  shown, the empty list's foot shows the page on its way, the failure with Try Again, or Load More
+  after the automatic run of empty pages ends; "No comments yet." only when no page is left.
+- **Packages: a failed first read says "Couldn't load." with Try Again**, never a blank sheet; a
+  later failed read keeps the list. **A rename shows at once and is kept until the store takes
+  it:** the name stays over what the store reads, and each later read writes it again, one write
+  run at a time, so an older name never lands after a newer one. **A refused rename says
+  "Couldn't save."** (es "No se pudo guardar.") with Try Again, styled as "Couldn't load.", under
+  the name in the detail and at the top of the list; the typed name stays until a write takes it
+  or the sheet closes, which gives it up and shows the stored name (owner, 2026-12-20, "Show an
+  error"). Debug captures refuse every rename with `-PlainPackagesRenameFails`.
+- **An open menu's countdown section is built again at zero.** I'm In, Late and Can't (and +5 Min,
+  Cancel) leave the open menu at the countdown's end; the watch reads the chat again at each zero
+  it reaches, since +5 Min moves it.
+- **A reaction refused for good puts back the one it replaced.** Each tap's outbox item keeps the
+  row it replaced (`OutboxContent.previousReaction`). A refused tap puts that back while the row
+  still holds the tap, and hands it to a later tap still queued that would have put the refused
+  one back, so a chain of taps ends on the last one the server took. Items from earlier builds
+  have none, and go as before.
+- **Delete or Undo Send that reaches the engine before its send leaves an early cancel**
+  (`PendingAdmissions`, at most 32, for 60 s): the send registering next under that id starts
+  cancelled, so it is never stored or sent, and its bubble goes. They never wait for the send
+  itself (that would let it go out first). An Undo that finds nothing while the service still has
+  the send on its way is not an error.
 
 ## Report and Block wherever someone else's content shows (App Review 1.2, 2026-12-20, ugc-report-block)
 

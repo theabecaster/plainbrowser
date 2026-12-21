@@ -116,7 +116,17 @@ final class PendingAdmissions: Sendable {
     private struct Storage: Sendable {
         var nextToken: UInt64 = 0
         var entries: [ID16: Entry] = [:]
+        /// Delete or Undo Send that came for a send not registered yet: the service's save task
+        /// had not reached the engine (feedback, "Delete or Undo pressed before a new send
+        /// reaches the engine"). The send that registers next under that id starts cancelled.
+        /// Kept `earlyCancelLife` at most, and `earlyCancelLimit` of them.
+        var early: [ID16: (conversation: ID16, at: UInt64)] = [:]
     }
+
+    /// How long an early cancel waits for its send: the save task reaches the engine within a
+    /// turn or two; a minute covers a slow boot (the send registers before it waits for boot).
+    static let earlyCancelLife: UInt64 = 60_000_000_000
+    static let earlyCancelLimit = 32
 
     private let storage = Mutex(Storage())
 
@@ -158,7 +168,12 @@ final class PendingAdmissions: Sendable {
         let token = storage.withLock { s -> UInt64 in
             s.nextToken &+= 1
             let token = s.nextToken
-            s.entries[client] = Entry(token: token, conversation: conversation, state: .pending)
+            var state = State.pending
+            if let early = s.early.removeValue(forKey: client), early.conversation == conversation,
+               DispatchTime.now().uptimeNanoseconds &- early.at < Self.earlyCancelLife {
+                state = .cancelled
+            }
+            s.entries[client] = Entry(token: token, conversation: conversation, state: state)
             return token
         }
         return Handle(table: self, client: client, conversation: conversation, token: token)
@@ -185,9 +200,21 @@ final class PendingAdmissions: Sendable {
     /// when cancellation won (or already won) before the writer claimed commit; returns `false`
     /// when no matching entry exists or once the writer entered `.committing` / `.committed`,
     /// signalling Undo/Delete to run the normal durable committed-message path instead.
+    ///
+    /// With no entry it still returns `false` (the durable path runs: the message may be stored
+    /// already), and remembers the cancel for a send of that id that registers soon after.
     func cancel(client: ID16, conversation: ID16) -> Bool {
         storage.withLock { s in
-            guard var entry = s.entries[client], entry.conversation == conversation else { return false }
+            guard var entry = s.entries[client] else {
+                let now = DispatchTime.now().uptimeNanoseconds
+                s.early = s.early.filter { now &- $0.value.at < Self.earlyCancelLife }
+                if s.early.count >= Self.earlyCancelLimit, let oldest = s.early.min(by: { $0.value.at < $1.value.at }) {
+                    s.early.removeValue(forKey: oldest.key)
+                }
+                s.early[client] = (conversation, now)
+                return false
+            }
+            guard entry.conversation == conversation else { return false }
             switch entry.state {
             case .pending:
                 entry.state = .cancelled
@@ -244,6 +271,7 @@ final class PendingAdmissions: Sendable {
                 s.entries[client] = entry
             }
             s.entries.removeAll()
+            s.early.removeAll()
         }
     }
 }

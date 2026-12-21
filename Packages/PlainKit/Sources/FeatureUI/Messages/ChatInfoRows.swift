@@ -42,13 +42,20 @@ final class ChatInfoState {
         self.model = model
         self.conversation = conversation
         name = model.summary(conversation)?.title ?? ""
+        nameAtOpen = name
     }
+
+    /// The name the field opened with: closing with it untouched never renames the group back
+    /// over a rename another member made meanwhile (bug audit W1).
+    private(set) var nameAtOpen = ""
 
     var summary: ChatSummary? { model.summary(conversation) }
 
     func rename() {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let summary, summary.isGroup, !trimmed.isEmpty, trimmed != summary.title, trimmed != renamedTo else { return }
+        guard let summary, summary.isGroup, !trimmed.isEmpty, trimmed != summary.title, trimmed != renamedTo,
+              trimmed != nameAtOpen.trimmingCharacters(in: .whitespacesAndNewlines)
+        else { return }
         // Done, Return and the sheet's close may each ask: the name goes once.
         renamedTo = trimmed
         model.rename(conversation, to: trimmed)

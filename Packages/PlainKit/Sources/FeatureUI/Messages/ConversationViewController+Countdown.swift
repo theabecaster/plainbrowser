@@ -240,9 +240,8 @@ extension ConversationViewController {
 
     /// The menu's countdown items (§4.1): the sender's +5 Min, Cancel Countdown and Nudge; a
     /// recipient's answers while it runs (checked on theirs).
-    func countdownMenuItems(for message: ChatMessage) -> [UIMenuElement] {
+    func countdownMenuItems(for message: ChatMessage, at now: Date = Date()) -> [UIMenuElement] {
         guard let c = message.countdown, !message.isCovered else { return [] }
-        let now = Date()
         var items: [UIMenuElement] = []
         if c.isMine {
             if c.canExtend, c.isRunning(at: now) {
@@ -276,7 +275,50 @@ extension ConversationViewController {
                 items.append(action)
             }
         }
-        return items.isEmpty ? [] : [UIMenu(options: .displayInline, children: items)]
+        return items.isEmpty ? [] : [UIMenu(title: "", identifier: Self.countdownMenuIdentifier, options: .displayInline, children: items)]
+    }
+
+    /// The menu's countdown section, found again when the countdown reaches zero.
+    static let countdownMenuIdentifier = UIMenu.Identifier("plain.chat.menu.countdown")
+
+    /// A menu opened while the countdown ran: at zero its countdown section is built again, so
+    /// I'm In, Late and Can't (and the sender's +5 Min and Cancel) leave the open menu instead of
+    /// staying as taps that do nothing (bug audit M11). The sender's +5 Min moves zero: the
+    /// watch reads the chat again at each zero it reaches.
+    func watchCountdownMenu(for message: ChatMessage) {
+        countdownMenuWatch?.cancel()
+        countdownMenuWatch = nil
+        // Only a countdown that ran as the menu was made can have offered what zero takes away.
+        guard let c = message.countdown, !message.isCovered, c.phase == .running else { return }
+        let id = message.id
+        countdownMenuWatch = Task { @MainActor [weak self] in
+            var end = c.end
+            while true {
+                // Zero may have come between the menu's making and its showing: built again now.
+                if end.timeIntervalSinceNow > 0 { try? await Task.sleep(for: .seconds(end.timeIntervalSinceNow)) }
+                guard !Task.isCancelled, let self else { return }
+                let latest = self.model.messages(in: self.conversationID).last { $0.id == id }
+                if let next = latest?.countdown, next.isRunning(at: Date()) {
+                    end = next.end
+                    continue
+                }
+                self.collectionView.contextMenuInteraction?.updateVisibleMenu { [weak self] menu in
+                    guard let self else { return menu }
+                    return self.countdownMenuRefreshed(menu, for: latest ?? message, at: Date())
+                }
+                self.countdownMenuWatch = nil
+                return
+            }
+        }
+    }
+
+    /// `menu` with its countdown section built again for `message` at `now`: in its place, or gone
+    /// when the countdown offers nothing then.
+    func countdownMenuRefreshed(_ menu: UIMenu, for message: ChatMessage, at now: Date) -> UIMenu {
+        guard let index = menu.children.firstIndex(where: { ($0 as? UIMenu)?.identifier == Self.countdownMenuIdentifier }) else { return menu }
+        var children = menu.children
+        children.replaceSubrange(index...index, with: countdownMenuItems(for: message, at: now))
+        return menu.replacingChildren(children)
     }
 
     /// VoiceOver's countdown actions (§14 A2).

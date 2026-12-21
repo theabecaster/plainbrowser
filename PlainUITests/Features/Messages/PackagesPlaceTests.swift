@@ -167,6 +167,36 @@ final class PackagesPlaceTests: XCTestCase {
         shot("place-0-5-list")
     }
 
+    /// A rename the store refuses (owner, 2026-12-20): "Couldn't save." with Try Again under the
+    /// name, the typed name kept; the list says it too.
+    func testCaptureRenameRefused() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainNoLaunchSearch", "-PlainPackagesSeed", "1", "-PlainPackagesRenameFails"]
+        app.launch()
+        XCTAssertTrue(app.buttons["more"].waitFor(timeout: 10))
+        pause(2)
+        openPackages(app)
+        let row = app.descendants(matching: .any).matching(identifier: "packages.row").firstMatch
+        XCTAssertTrue(row.waitFor(timeout: 5))
+        row.tap()
+        let name = app.textFields["package.detail.name"]
+        XCTAssertTrue(name.waitFor(timeout: 5))
+        clear(name)
+        name.typeText("Shoes\n")
+        let failed = app.staticTexts["Couldn't save."].firstMatch
+        XCTAssertTrue(failed.waitFor(timeout: 5), "it says the name was not saved")
+        XCTAssertTrue(app.buttons["sheetTryAgain"].firstMatch.exists, "with Try Again")
+        XCTAssertEqual(name.value as? String, "Shoes", "the typed name stays")
+        pause(1)
+        shot("rename-refused-detail")
+        app.buttons["BackButton"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Couldn't save."].firstMatch.waitFor(timeout: 5), "the list says it too")
+        XCTAssertTrue(row.label.contains("Shoes"), row.label)
+        pause(1)
+        shot("rename-refused-list")
+    }
+
     /// Frame strips for the design lead: the place with one package and with twenty, the
     /// detail (with Mentioned In), and a row's long-press menu.
     func testCapturePlace() throws {

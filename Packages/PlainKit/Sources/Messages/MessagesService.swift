@@ -675,7 +675,7 @@ public final class MessagesService {
     /// carries, so Retry stores it again (it never sits on "Sending" with nothing behind it).
     /// A send cancelled during staging removes its optimistic bubble cleanly.
     private func save(_ message: OutgoingMessage, id: String, sentAt: Date, in conversationID: String) {
-        Task {
+        let saving = Task {
             switch await backend.sendOutcome(message, id: id, sentAt: sentAt, conversationID: conversationID) {
             case .stored:
                 break
@@ -685,7 +685,18 @@ public final class MessagesService {
                 threads[conversationID]?.thread?.markUnsaved(id, message: message, sentAt: sentAt)
             }
         }
+        savesInFlight[id] = saving
+        Task {
+            await saving.value
+            if savesInFlight[id] == saving { savesInFlight[id] = nil }
+        }
     }
+
+    /// Sends on their way to the engine, by message id. A Delete or Undo Send pressed before the
+    /// engine has one reaches the engine first: it finds no message and leaves an early cancel
+    /// there (`PendingAdmissions`), and the send ends `.cancelled` as it arrives (feedback:
+    /// "Delete or Undo pressed before a new send reaches the engine").
+    @ObservationIgnored private var savesInFlight: [String: Task<Void, Never>] = [:]
 
     /// Sends what the outbox holds now, while Plain is in the background (an inline reply from a
     /// notification). True once no own message is left on its way.
@@ -786,8 +797,14 @@ public final class MessagesService {
 
     /// Throws `.tooLate` after 2 minutes (`MessagesRules.unsendWindowMs`).
     public func unsend(_ message: MessageItem) async throws {
-        if try await backend.unsendOutcome(messageID: message.id, conversationID: message.conversationID) {
-            threads[message.conversationID]?.thread?.dropOptimisticIfPending(message.id)
+        // Read before the engine is asked: the send may end (cancelled) while it answers.
+        let sending = savesInFlight[message.id] != nil
+        do {
+            if try await backend.unsendOutcome(messageID: message.id, conversationID: message.conversationID) {
+                threads[message.conversationID]?.thread?.dropOptimisticIfPending(message.id)
+            }
+        } catch MessagesError.notFound where sending {
+            // The send had not reached the engine: it is cancelled as it does, and its bubble goes.
         }
     }
 

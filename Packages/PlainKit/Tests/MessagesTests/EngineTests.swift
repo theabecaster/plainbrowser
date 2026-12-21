@@ -666,6 +666,46 @@ import Testing
         await pair.stop()
     }
 
+    /// A Delete pressed in the same moment as Send, before the send reaches the engine: the
+    /// message never goes out, and the bubble goes (feedback: "Delete or Undo pressed before a
+    /// new send reaches the engine is lost").
+    @Test func deleteBeforeTheSendReachesTheEngineStopsIt() async throws {
+        let pair = try await Pair.make()
+        let service = await MainActor.run { MessagesService(backend: pair.ana.engine) }
+        try await eventually("Ana's service is ready") { await service.account.isReady }
+        let thread = await MainActor.run { service.thread(for: pair.conversation) }
+        try await eventually("Ana's thread loaded") { await thread.isLoaded }
+        await MainActor.run {
+            let id = service.send(OutgoingMessage(text: "first"), in: pair.conversation)
+            let bubble = thread.messages.first { $0.id == id }!
+            service.deleteLocally(bubble)
+        }
+        try await eventually("the bubble is gone") { await MainActor.run { thread.messages.allSatisfy { $0.text != "first" } } }
+        _ = await pair.ana.send("after", in: pair.conversation)
+        try await eventually("Ben has the later one") { await pair.ben.texts(in: pair.conversation).contains("after") }
+        #expect(await pair.ben.texts(in: pair.conversation) == ["after"], "the deleted send never went out")
+        #expect(await !pair.ana.texts(in: pair.conversation).contains("first"))
+        await pair.stop()
+    }
+
+    /// Undo Send pressed in the same moment as Send: the message never reaches the other side.
+    @Test func undoBeforeTheSendReachesTheEngineStopsIt() async throws {
+        let pair = try await Pair.make()
+        let service = await MainActor.run { MessagesService(backend: pair.ana.engine) }
+        try await eventually("Ana's service is ready") { await service.account.isReady }
+        let thread = await MainActor.run { service.thread(for: pair.conversation) }
+        try await eventually("Ana's thread loaded") { await thread.isLoaded }
+        let bubble = await MainActor.run {
+            let id = service.send(OutgoingMessage(text: "first"), in: pair.conversation)
+            return thread.messages.first { $0.id == id }!
+        }
+        try await service.unsend(bubble)
+        _ = await pair.ana.send("after", in: pair.conversation)
+        try await eventually("Ben has the later one") { await pair.ben.texts(in: pair.conversation).contains("after") }
+        #expect(await !pair.ben.texts(in: pair.conversation).contains("first"), "the undone send's words never reached Ben")
+        await pair.stop()
+    }
+
     /// An incoming unsend bumps `MessagesService.galleryRevisions` on `.messagesCommitted`, before
     /// the queue acknowledgement returns and `.messagesChanged` fires, so an open gallery's gate
     /// cannot act on the stale applied list while acknowledgement is delayed.

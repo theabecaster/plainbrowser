@@ -1,11 +1,11 @@
 {
-  "prompt_hash": "703adc2058db7d4cf1852fb1ae10b7e6fc0153fbf4283c2cc4ac0992c34193ac",
+  "prompt_hash": "9eba67e870a7e129815f947bc660edac5ade754316fe2603c2765d12426e20bb",
   "model": "gpt-6-luna",
-  "help_hash": "624d72e6e3eb36413e1db48a38a9f4f9a354c1f469593ba141f903703bc7c342",
-  "answer_hash": "a5c6bc630f7726f56e7ac158b9e2f202f9409e77f7e7fac4198f2af23819a49a",
-  "bot_hash": "bc44b408eebf556a411562dc1d7327cd94f590151db14ce8410b6c5fb7993d23",
-  "run": "20261219-141049",
-  "date": "2026-12-19",
-  "passed": 122,
+  "help_hash": "ed61c87debf52b344497cae43e1242904a53bc67a47c66fe42ad82a7b21a340a",
+  "answer_hash": "2140fb1fddafeb8c7786caa6ee91f5608d99a05fdcb7fb7586f2ff9639b75de6",
+  "bot_hash": "d1458d4e97650387b11c07e3d543f0e6695d72a2e0a108d06f133cb867338226",
+  "run": "20261221-034404",
+  "date": "2026-12-21",
+  "passed": 123,
   "rows": 123
 }

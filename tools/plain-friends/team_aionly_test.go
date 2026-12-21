@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"testing"
 	"time"
 
@@ -63,7 +64,10 @@ func TestAnAutoQuestionNeverGoesUnanswered(t *testing.T) {
 		{"", "en", lineUnavailable, "report", errors.New("call failed")},
 		{"checks names a control not in the build", "en", lineNotSure, "report", nil},
 		{"refused", "es", lineNotSureES, "report", nil},
-		{"rate", "en", linePerPerson, "", nil},
+		{"rate", "en", "That's a lot for today. Try again tomorrow?", "", nil},
+		{"rate", "es", "Eso es mucho por hoy. ¿Lo intentas mañana?", "", nil},
+		{"rate_minute", "en", "One sec, ask me that again in a minute.", "", nil},
+		{"rate_minute", "es", "Un momento, pregúntamelo otra vez en un minuto.", "", nil},
 		{"total", "en", lineTotal, "", nil},
 		{"consent", "en", "", "", nil},
 	} {
@@ -89,6 +93,24 @@ func TestAnAutoQuestionNeverGoesUnanswered(t *testing.T) {
 		offer, _ := m["offer"].(string)
 		if m["text"] != c.want || offer != c.offer || m["ai"] != nil || m["kind"] != "unknown" {
 			t.Errorf("%s/%s: %v", c.stop, c.lang, m)
+		}
+	}
+}
+
+// The limits' lines are docs/help/lines.json's words.
+func TestLimitLinesAreLinesJSON(t *testing.T) {
+	raw, err := os.ReadFile("../../docs/help/lines.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var file map[string]map[string]string
+	if err := json.Unmarshal(raw, &file); err != nil {
+		t.Fatal(err)
+	}
+	for key, want := range map[string][2]string{"tooMany": {linePerPerson, linePerPersonES}, "tooFast": {linePerMinute, linePerMinuteES},
+		"tooManyAll": {lineTotal, lineTotalES}} {
+		if file["en"][key] != want[0] || file["es"][key] != want[1] {
+			t.Errorf("%s: lines.json %q, %q; the bot %q", key, file["en"][key], file["es"][key], want)
 		}
 	}
 }

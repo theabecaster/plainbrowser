@@ -560,13 +560,15 @@ func buildTime(build int64) bool {
 	return err == nil
 }
 
-// builds are the builds with a help file in the directory, oldest first.
+// builds are the builds with a help file in the directory, oldest first. Only
+// cut times: an Xcode Cloud build's number is a counter, so it does not say
+// whether that build is earlier.
 func (d *DirSource) builds() []int64 {
 	entries, _ := os.ReadDir(d.Dir)
 	var out []int64
 	for _, e := range entries {
 		if m := reHelpFile.FindStringSubmatch(e.Name()); m != nil {
-			if n, err := strconv.ParseInt(m[1], 10, 64); err == nil {
+			if n, err := strconv.ParseInt(m[1], 10, 64); err == nil && buildTime(n) {
 				out = append(out, n)
 			}
 		}

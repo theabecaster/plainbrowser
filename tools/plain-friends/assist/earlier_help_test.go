@@ -44,6 +44,14 @@ func TestDirSourceEarlierHelp(t *testing.T) {
 	if h, ok := src.Help(2612090010); !ok || h.Build != 2612090010 {
 		t.Fatal("the build's own help is not used once it is there")
 	}
+	// An Xcode Cloud build's number is a counter: it never stands in, it may be the newer one.
+	writeHelp(t, dir, "help-15.json", 15, nil)
+	if h, ok := src.Help(2612040000); ok {
+		t.Fatalf("build %d's help for a build that may be older", h.Build)
+	}
+	if h, ok := src.Help(15); !ok || h.Build != 15 {
+		t.Fatal("a Cloud build lost its own help")
+	}
 	// An unreadable file is no help: the next earlier one serves.
 	if err := os.WriteFile(filepath.Join(dir, "help-2612110000.json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
@@ -133,6 +141,23 @@ func TestServiceAnswersFromEarlierHelp(t *testing.T) {
 				t.Errorf("%q in the prompt:\n%s", tc.hasNot, p)
 			}
 		})
+	}
+}
+
+// An Xcode Cloud build's note is placed by its cut (Order), never its number.
+func TestNotesPositionWithCloudBuilds(t *testing.T) {
+	notes := []Release{{Build: 2612010000, Version: "1.1"}, {Build: 15, Order: 2612050000, Version: "1.2"}, {Build: 2612090000, Version: "1.2"}}
+	for _, tc := range []struct {
+		build int64
+		known bool
+	}{{2612030000, false}, {2612060000, true}, {2612090000, true}, {2612100000, false}} {
+		pos := notesPosition(notes, tc.build)
+		if pos != tc.build {
+			t.Errorf("build %d stands at %d", tc.build, pos)
+		}
+		if got := versionKnown(notes, tc.build, pos); got != tc.known {
+			t.Errorf("build %d: version known %v", tc.build, got)
+		}
 	}
 }
 

@@ -182,7 +182,8 @@ const (
 	StageLocal        = "local"
 	StageRejectedSize = "rejected_size"
 	StageBudget       = "budget"
-	StageRate         = "rate"
+	StageRate         = "rate"        // the person's day limit
+	StageRateMinute   = "rate_minute" // the person's minute limit
 	StageTotal        = "total"
 	StageProvider     = "provider"
 	StageDeadline     = "deadline"

@@ -19826,3 +19826,17 @@ The bot had no help file for that build until its next deploy, so it sent no ans
   when the notes on both sides of the build agree.
 - **The cost:** the bot does not know what the new build changed, until the deploy after the cut.
 - **The bot hash moves:** picking the help decides an answer, so the eval records are made again.
+
+## Plain Team: 20 questions a minute, 100 a day, and a line for each limit (2026-12-21, team-new-build-help)
+
+The owner was told "That's a lot for today" after three quick questions (owner, 2026-12-21).
+
+- **Per person: 20 a minute (was 3) and 100 a day (was 10).** The separate minute cap of a
+  troubleshooting flow (6) is gone: it only ever raised the old 3.
+- **The minute limit has its own stage** (`rate_minute`) and line (`tooFast`): "One sec, ask me
+  that again in a minute." / "Un momento, pregúntamelo otra vez en un minuto." The day limit keeps
+  `rate` and its line, and wins when both are reached. The bot sends the words, so builds already
+  out show them.
+- **What can stop a person sooner:** the shared caps, 1,000 answers a day for everyone
+  (`PLAIN_TEAM_AI_TOTAL_DAY`: ten people at their limit), the day's and month's dollars, and 4
+  calls at once.

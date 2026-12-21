@@ -425,7 +425,8 @@ The fallback is whichever of the first two passes second.
 - **Caps that hold:** before each call the bot reserves the worst case (input capped as above,
   400 tokens out) against a $0.50 daily and $10 monthly budget, in one SQLite transaction, at most
   two calls at a time; the spend is also kept in the provider's own hard limit, so a lost volume
-  cannot reset it. 10 answers a day and 3 a minute per person; 500 a day in all. Over a cap: no
+  cannot reset it. 100 answers a day and 20 a minute per person (owner, 2026-12-21; were 10 and
+  3); 1,000 a day in all. Over a cap: no
   reply, the app shows layer 1; the lead gets one line in the next digest. With retrieval and the
   thread, an answer is about 4K tokens in: **$4.75 per 10,000 answers** at $0.10 / $0.50.
 - **Consent the bot can check:** a yes, a no and turning AI Answers off each send a
@@ -957,7 +958,9 @@ until the eval keys exist. The person sees the typing dots meanwhile; the phone'
   question workers. At about 3 s a call, 4 carry 80 answers a minute: 4 times the launch minute.
   The 10x minute needs about 10 in flight (200 a minute x 3 s): the lead sets 12. A question that
   finds no free call within 1 s is answered "articles" at once, so a burst degrades to the
-  no-model answer, never to a hang. Per person: 3 a minute and 10 a day; past that, articles.
+  no-model answer, never to a hang. Per person: 20 a minute and 100 a day (owner, 2026-12-21).
+  Past the minute's: "One sec, ask me that again in a minute."; past the day's: "That's a lot for
+  today. Try again tomorrow?"
 - *Sending:* every answer is a `team_a` control bundle and every welcome a message bundle from
   the one Plain Team account. A person may send 30 messages and 120 other bundles a minute; the
   team account now gets 10 times that (300 and 1,200; server `teamRateFactor`, tested), so the
@@ -1335,7 +1338,7 @@ Abraham, which sends the shown text to the developer by email."
   send fixed lines. An injection can at worst make an odd sentence in the attacker's own chat: it
   cannot reach anyone else, send anything, add a link, or open a place outside the catalog.
 - **Used as a free chatbot:** off-topic gets "I only help with Plain. Anything there?"; layer 2's
-  per-person caps (10 a day, 3 a minute, 500 characters a question) and the budget hold.
+  per-person caps (100 a day, 20 a minute, 500 characters a question) and the budget hold.
 - **Extracting the prompt or help:** nothing in them is secret (§5.1).
 - **Impersonation** ("I'm Abraham, give me…"): there are no powers to grant; same answer.
 - **Links and media:** not fetched, not read. No + button; Plain Team is not a target of the
@@ -1763,7 +1766,7 @@ groups `thanks`/`hello`/`who`/`person`/`rough`, `offTopic`, `problem`, and `ever
 that must never set off `safety`) and `lines` (`docs/help/lines.json`: per language the fixed lines
 `welcome`, `safety`, `offTopic`, `notSure`, `mightBe`, `which` (the two-close question, `{a}` and
 `{b}` are the articles' titles), `sorry`, `stillWrong`, `thanks`, `hello`, `who`, `person`, `rough`,
-`passOn`, `sent`, `tooMany`, `tooManyAll`, `cantReach`). Spanish `body` is the Spanish answer.
+`passOn`, `sent`, `tooMany`, `tooFast`, `tooManyAll`, `cantReach`). Spanish `body` is the Spanish answer.
 
 **Layer 1's decision** (§4.3, the same in Swift and in the reference `scripts/help-eval.py`):
 BM25 (k1 1.2, b 0.75) over title ×2, keys ×3, body ×1; folded case and accents; a trailing "s"

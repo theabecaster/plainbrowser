@@ -19906,3 +19906,40 @@ about y 40 (38 went either way, 40 to 50 always reached the sheet).
 - Tests, in the Wide plan: `PagePackageTests/testUnderATopBarTheNamingCardHangsFromMore`, and
   `TopBarPopoverTests` (the menu, Share and the card inside the window, held each way and turned
   while open).
+
+## A popover in a window that turns compact becomes the bottom sheet (2026-12-21, card-side-close)
+
+- **The bug.** Fold the Duo, or make an iPad window narrow, with the page menu open, and the menu
+  covered the whole window: no handle, nothing outside to tap. UIKit adapts a popover to a full
+  cover unless its delegate names another form, and the page menu had no delegate.
+- **The rule.** `PageSheetController` is its popover's delegate. In any window that is not regular
+  both ways it is the fitted bottom sheet (`fit`, the same form a phone gets), through UIKit's own
+  `adaptiveSheetPresentationController`. In a wide window again it is the popover again, under More.
+  A menu opened as a sheet stays a sheet when the window widens.
+- **Save Package's card on a phone on its side** filled the window, and only Save left it. Its
+  sheet now prefers the edge in compact height and keeps the card's own width there, so the page
+  shows around it with the keyboard up. A tap outside closes it, nothing saved. It
+  shows no handle there: the keyboard pushes the sheet to the window's top, where a drag is iOS's own.
+  Upright, the popover and the docked form are as they were.
+- **A card opened in a compact window is a sheet and stays one** when the window widens, as the page
+  menu does. So a chat's card is never a popover: it is this sheet, or docked over the keyboard.
+- **A popover that comes back points at More again** once the bar has settled (`pointPopoverAgain`);
+  UIKit placed it by where More was in the middle of the fold.
+- **The other popovers** are the system's (share sheets, confirmations, tips) and keep its forms.
+- Tests: `PackageCardOnItsSideTests`; `PopoverTurnsCompactTests` drags an iPad window narrow and
+  wide, and folds the Duo when the job presses Device Hub (`TEST_RUNNER_PLAIN_DUO_STEPS=1`).
+
+## A narrow iPad window no longer freezes (2026-12-21, card-side-close)
+
+- **The bug.** An iPad window dragged to about 392 pt wide froze Plain in an endless layout, and the
+  next launch froze again. `WindowControls.topInset` moves the page's top under the window controls.
+  It read the corner from the view it had just moved: below the controls nothing reaches in from the
+  side, so it answered 0, the inset came off, and the next pass put it back.
+- **The rule.** It reads the window's own safe area and corner, which an added inset never reaches.
+  The same window gives the same answer whatever was added, so there is nothing to alternate. The
+  browser and the intro share it.
+- **The side.** The controls sit on the system's leading side, not the app's: an app shown right to
+  left on an iPad in English has them on the left, and its first line ran under them.
+- **Unchanged:** 0 on every window that fills its screen (iPhone, the Duo, a full-screen iPad).
+- Tests: `IPadWindowSizeTests` (narrow, wide, narrow again, launch and intro in a narrow window, and
+  each window row of the device matrix, right to left too), `WindowControlsRuleTests`.

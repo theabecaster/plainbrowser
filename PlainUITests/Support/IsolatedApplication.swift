@@ -2,6 +2,20 @@ import XCTest
 
 @MainActor
 extension XCUIApplication {
+    /// Drags the system's resize grabber, at an iPad window's bottom trailing corner, by `inset`
+    /// from that corner. From the window's own frame, not the screen's corner: the system centers a
+    /// window it takes out of full screen.
+    func dragWindowGrabber(to size: CGSize, inset: CGFloat) {
+        let origin = coordinate(withNormalizedOffset: .zero), appOrigin = frame.origin, window = windowFrame
+        func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+            origin.withOffset(CGVector(dx: x - appOrigin.x, dy: y - appOrigin.y))
+        }
+        let start = point(window.maxX - inset, window.maxY - inset)
+        let end = point(window.minX + size.width - inset, window.minY + size.height - inset)
+        start.press(forDuration: 0.8, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
+        Thread.sleep(forTimeInterval: 2)
+    }
+
     /// The app as a returning user launches it: the first-run intro already seen. The argument
     /// sets the same user default the intro writes (argument domain), in Release builds too.
     static func introSeen() -> XCUIApplication {
@@ -223,29 +237,15 @@ final class IsolatedApplication: XCUIApplication {
         checkIsolated()
         Thread.sleep(forTimeInterval: 2)
         if reached() { return }
-        let origin = coordinate(withNormalizedOffset: .zero)
-        let appOrigin = frame.origin
-        func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
-            origin.withOffset(CGVector(dx: x - appOrigin.x, dy: y - appOrigin.y))
-        }
-        func drag(from start: XCUICoordinate, by window: CGRect, inset: CGFloat) {
-            let end = point(window.minX + target.width - inset, window.minY + target.height - inset)
-            start.press(forDuration: 0.8, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
-            Thread.sleep(forTimeInterval: 2)
-        }
         // 1. The window's bottom trailing corner, where the system draws its resize grabber.
         for inset in [CGFloat(16), 8, 26] {
-            let window = windows.firstMatch.frame
-            drag(from: point(window.maxX - inset, window.maxY - inset), by: window, inset: inset)
+            dragWindowGrabber(to: target, inset: inset)
             if reached() { return }
         }
         // 2. The system's tiling keys (Globe-Control-Left: the left half), then the grabber again.
         typeKey(XCUIKeyboardKey.leftArrow, modifierFlags: [.function, .control])
         Thread.sleep(forTimeInterval: 2)
-        if !reached() {
-            let window = windows.firstMatch.frame
-            drag(from: point(window.maxX - 16, window.maxY - 16), by: window, inset: 16)
-        }
+        if !reached() { dragWindowGrabber(to: target, inset: 16) }
         if reached() || Self.isMatrixWindowWarmUp { return }
         XCTFail("the window is \(windows.firstMatch.frame.size), not the matrix row's \(target): its shots would show another layout")
     }

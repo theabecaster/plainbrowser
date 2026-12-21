@@ -4951,7 +4951,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         case .packageTrack(let code):
             trackPackage(code, from: "tap")
         case .packageSave(let code):
-            savePackage(code, of: message, from: cell)
+            savePackage(code, of: message)
         case .bubble, .cover, .none:
             break
         }

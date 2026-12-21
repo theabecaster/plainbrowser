@@ -175,7 +175,7 @@ public final class IntroViewController: UIViewController {
     /// iPad.
     private func clearWindowControls() {
         let current = additionalSafeAreaInsets.top
-        let extra = WindowControls.topInset(in: view, added: current, limit: CGFloat(FixedChoices.windowControlsInsetLimit))
+        let extra = WindowControls.topInset(in: view, limit: CGFloat(FixedChoices.windowControlsInsetLimit))
         guard abs(extra - current) > 0.5 else { return }
         additionalSafeAreaInsets.top = extra
     }

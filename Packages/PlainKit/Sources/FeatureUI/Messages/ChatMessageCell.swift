@@ -1635,11 +1635,6 @@ final class ChatMessageCell: UICollectionViewCell {
         return layout.packageCodes.first { NSLocationInRange(character, $0.range) }
     }
 
-    /// The strip for `key`, as placed (a naming card hangs on its glyph).
-    func packageStrip(for key: String) -> ChatPackageStripView? {
-        packageStrips.first { $0.code?.key == key }
-    }
-
     /// The saved state changed (a save here, or anywhere): each strip's glyph follows, filling with
     /// its motion when `animated`.
     func refreshPackages(animated: Bool) {

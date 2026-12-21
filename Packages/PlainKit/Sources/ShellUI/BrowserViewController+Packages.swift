@@ -97,7 +97,9 @@ extension BrowserViewController {
     private func savePagePackage(_ code: PackageCode, url: URL, title: String?) {
         guard let model = sheets.packages() else { return }
         let interval = Signposts.signposter.beginInterval(Signposts.packageSaveCard)
-        let card = PackageNameCard(suggestion: PackagesWording.suggestion(carrier: code.carrier, from: nil), sourceItem: moreSource) { name in
+        let card = PackageNameCard(
+            suggestion: PackagesWording.suggestion(carrier: code.carrier, from: nil), currentSource: { [weak self] in self?.moreSource }
+        ) { name in
             Task { await model.save(code, name: name, sourceURL: url, sourceTitle: title) }
         }
         // After the page sheet has gone: one sheet at a time.

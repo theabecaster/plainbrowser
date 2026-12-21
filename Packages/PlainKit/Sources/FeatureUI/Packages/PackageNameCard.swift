@@ -19,6 +19,7 @@ public final class PackageNameCard: UIViewController, UIPopoverPresentationContr
     private var saved = false
     /// The chat pane's dock (regular width), held here: a transitioning delegate is weak.
     private var dock: KeyboardDock?
+    private var currentSource: (() -> (any UIPopoverPresentationControllerSourceItem)?)?
 
     /// - Parameters:
     ///   - source: the control it hangs on; `rect` within it (its bounds when nil).
@@ -51,13 +52,23 @@ public final class PackageNameCard: UIViewController, UIPopoverPresentationContr
             sheet.detents = [.custom(identifier: .init("package.name")) { [weak self] _ in self?.fittedHeight }]
             sheet.prefersGrabberVisible = true
             sheet.preferredCornerRadius = 24
+            // On a phone on its side too, where UIKit otherwise draws it over the whole window with
+            // no way out but Save (card-side-close, 2026-12-21). There it keeps the card's own
+            // width, so the page shows beside it when the keyboard leaves no room above it; upright
+            // UIKit ignores the width.
+            sheet.prefersEdgeAttachedInCompactHeight = true
+            sheet.widthFollowsPreferredContentSizeWhenEdgeAttached = true
         }
     }
 
-    /// The card hung on a bar item or a view (`sourceItem`): the page menu's More.
-    public convenience init(suggestion: String, sourceItem: any UIPopoverPresentationControllerSourceItem, onSave: @escaping (String) -> Void) {
+    /// The card hung on a bar item or a view: the page menu's More. `currentSource` is asked again
+    /// when a window that turned wide makes the sheet a popover: More has moved with the bar.
+    public convenience init(
+        suggestion: String, currentSource: @escaping () -> (any UIPopoverPresentationControllerSourceItem)?, onSave: @escaping (String) -> Void
+    ) {
         self.init(suggestion: suggestion, source: nil, rect: nil, onSave: onSave)
-        popoverPresentationController?.sourceItem = sourceItem
+        self.currentSource = currentSource
+        popoverPresentationController?.sourceItem = currentSource()
     }
 
     @available(*, unavailable)
@@ -154,6 +165,11 @@ public final class PackageNameCard: UIViewController, UIPopoverPresentationContr
 
     public func adaptivePresentationStyle(for controller: UIPresentationController, traitCollection: UITraitCollection) -> UIModalPresentationStyle {
         traitCollection.horizontalSizeClass == .compact ? .pageSheet : .none
+    }
+
+    public func prepareForPopoverPresentation(_ popover: UIPopoverPresentationController) {
+        print("ADAPT card prepare")
+        if let source = currentSource?() { popover.sourceItem = source }
     }
 }
 

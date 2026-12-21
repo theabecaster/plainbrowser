@@ -11,7 +11,9 @@ import XCTest
 @MainActor
 final class PopoverTurnsCompactTests: XCTestCase {
     private var server: TestServer!
-    private var steps = 0
+    /// Across the class: the job knows a step by its number.
+    private static var steps = 0
+    private var folded = false
 
     private func launchOnTheOrder() throws -> XCUIApplication {
         continueAfterFailure = false
@@ -27,43 +29,49 @@ final class PopoverTurnsCompactTests: XCTestCase {
         return app
     }
 
-    func testAnIPadWindowMadeNarrowAndWideAgain() throws {
+    func testTheMenuInAnIPadWindowMadeNarrowAndWideAgain() throws { try inAnIPadWindow("menu", openMenu) }
+    func testTheCardInAnIPadWindowMadeNarrowAndWideAgain() throws { try inAnIPadWindow("card", openCard) }
+    func testTheMenuOnTheDuoFoldedAndOpenedAgain() throws { try onTheDuo("menu", openMenu) }
+    func testTheCardOnTheDuoFoldedAndOpenedAgain() throws { try onTheDuo("card", openCard) }
+
+    private func inAnIPadWindow(_ name: String, _ open: (XCUIApplication) -> XCUIElement) throws {
         try skipUnlessIPad()
         let app = try launchOnTheOrder()
         let full = app.windowFrame.size
         addTeardownBlock { @MainActor in
             // The system keeps a window's size for the next launch.
-            if abs(app.windowFrame.width - full.width) > 8 { self.resize(app, to: full) }
+            if abs(app.windowFrame.width - full.width) > 24 { self.resize(app, to: full) }
         }
         let narrow = CGSize(width: 400, height: full.height * 0.8)
-        walk(app, toCompact: { self.resize(app, to: narrow) }, toWide: { self.resize(app, to: full) })
+        walk(app, name, open, toCompact: { self.resize(app, to: narrow) }, toWide: { self.resize(app, to: full) })
     }
 
-    func testTheDuoFoldedAndOpenedAgain() throws {
+    private func onTheDuo(_ name: String, _ open: (XCUIApplication) -> XCUIElement) throws {
         let external = ProcessInfo.processInfo.environment["PLAIN_DUO_STEPS"] == "1"
         try XCTSkipUnless(isDuoDevice && external, "the Duo, folded by the job through Device Hub")
         let app = try launchOnTheOrder()
-        walk(app, toCompact: { self.fold("C") }, toWide: { self.fold("O") })
+        addTeardownBlock { @MainActor in if self.folded { self.fold("O") } }
+        walk(app, name, open, toCompact: { self.fold("C") }, toWide: { self.fold("O") })
     }
 
     // MARK: Steps
 
-    private func walk(_ app: XCUIApplication, toCompact: () -> Void, toWide: () -> Void) {
-        for (name, open) in [("menu", openMenu), ("card", openCard)] {
-            // Compact with it open, closed there.
-            var element = open(app)
-            toCompact()
-            assertAWayOut(element, app, "\(name)-compact")
-            // Opened compact, then wide with it open.
-            element = open(app)
-            toWide()
-            assertAWayOut(element, app, "\(name)-wide-from-compact")
-            // There and back with it open.
-            element = open(app)
-            toCompact()
-            toWide()
-            assertAWayOut(element, app, "\(name)-wide-again")
-        }
+    private func walk(
+        _ app: XCUIApplication, _ name: String, _ open: (XCUIApplication) -> XCUIElement, toCompact: () -> Void, toWide: () -> Void
+    ) {
+        // Compact with it open, closed there.
+        var element = open(app)
+        toCompact()
+        assertAWayOut(element, app, "\(name)-compact")
+        // Opened compact, then wide with it open.
+        element = open(app)
+        toWide()
+        assertAWayOut(element, app, "\(name)-wide-from-compact")
+        // There and back with it open.
+        element = open(app)
+        toCompact()
+        toWide()
+        assertAWayOut(element, app, "\(name)-wide-again")
     }
 
     private func openMenu(_ app: XCUIApplication) -> XCUIElement {
@@ -104,8 +112,9 @@ final class PopoverTurnsCompactTests: XCTestCase {
     }
 
     private func fold(_ step: String) {
-        steps += 1
-        print("DUOSTEP \(steps) \(step)")
+        Self.steps += 1
+        folded = step == "C"
+        print("DUOSTEP \(Self.steps) \(step)")
         // The job presses Device Hub outside this process: nothing here says when it is done.
         pause(12)
     }

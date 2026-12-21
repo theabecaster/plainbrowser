@@ -2459,14 +2459,20 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // A wide screen (the Duo's inner screen, an iPad): a popover under More, as Safari's page
         // menu there. Otherwise a bottom sheet over the dimmed page, sized to its content. Regular
         // width alone is not wide: a Pro Max on its side has it with a compact height, where UIKit
-        // draws a popover over the whole window with no way out.
-        if traitCollection.horizontalSizeClass == .regular, traitCollection.verticalSizeClass == .regular {
+        // draws a popover over the whole window with no way out. A window that turns compact with
+        // the popover open turns it into that same sheet (`PageSheetController`, its delegate).
+        if PageSheetController.fitsPopover(traitCollection) {
             controller.modalPresentationStyle = .popover
-            controller.popoverPresentationController?.sourceItem = anchor
-            controller.popoverPresentationController?.permittedArrowDirections = [.up, .down]
-            // Arrow and card as one paper surface (PaperPopoverBackground), not a glass arrow
-            // and rim around a paper card.
-            controller.popoverPresentationController?.popoverBackgroundViewClass = PaperPopoverBackground.self
+            if let popover = controller.popoverPresentationController {
+                popover.sourceItem = anchor
+                popover.permittedArrowDirections = [.up, .down]
+                // Arrow and card as one paper surface (PaperPopoverBackground), not a glass arrow
+                // and rim around a paper card.
+                popover.popoverBackgroundViewClass = PaperPopoverBackground.self
+                popover.delegate = controller
+                controller.fit(popover.adaptiveSheetPresentationController)
+            }
+            controller.currentSource = { [weak self] in self?.moreSource }
             // It grows out of the button (PagePopoverMotion) in place of the system's fade,
             // which stays under Reduce Motion: a crossfade.
             controller.growsFromSource = !Motion.prefersCrossfade
@@ -2476,13 +2482,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             }
         } else {
             controller.modalPresentationStyle = .pageSheet
-            if let sheet = controller.sheetPresentationController {
-                sheet.preferredCornerRadius = Radius.large * 2
-                // Sized to its content, on the bottom edge on a phone on its side too (`fitContent`).
-                sheet.fitContent { [weak controller] in
-                    controller.map { $0.fittingHeight(width: $0.view.bounds.width) }
-                }
-            }
+            if let sheet = controller.sheetPresentationController { controller.fit(sheet) }
         }
         controller.onDismissed = { [weak self] in self?.sheetDidClose() }
         pageSheet = controller

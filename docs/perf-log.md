@@ -686,3 +686,30 @@ Launch, settled with more rounds: `perf-ab.sh perf-baseline 0614400cd --tests te
 -27.7 to +37.0, margin ±21.9, 16 rounds, still inconclusive. The interval does not narrow with
 rounds (8 rounds this morning: -28.7 to +37.7), so it is the launch test's own spread, not a shift.
 The point difference is +1%, under the 5% margin.
+
+## End-of-work comparison, 2026-12-20 (dev b0b8a7e77 and 63ce772d9)
+
+`perf-ab.sh perf-baseline b0b8a7e77`, test Mac 1, iPhone Duo simulator, 3 to 8 rounds. dev 63ce772d9
+adds only help text and Plain Team's welcome line to b0b8a7e77.
+
+| Metric | Baseline | dev | Difference | 95% interval | Verdict |
+|---|---|---|---|---|---|
+| Launch to first frame (ms) | 437.2 | 434.6 | +5.4 (+1.2%) | -19.1 to +30.0 | inconclusive |
+| Launch to search field focused (ms) | 252.5 | 259.2 | +6.8 (+2.7%) | +1.4 to +12.2 | same |
+| Gallery open (ms) | 300.0 | 300.2 | +0.3 | -4.8 to +5.4 | same |
+| Bar swipe (ms) | 294.7 | 304.1 | +1.6 | -8.5 to +11.7 | same |
+| Launch to last tab (ms) | 354.2 | 356.2 | +4.4 (+1.3%) | -7.4 to +16.3 | same |
+| Address pill to keyboard (ms) | 452.8 | 452.2 | -0.4 | -5.4 to +4.6 | same |
+| Keystroke to suggestions (ms) | 1.5 | 1.4 | -0.0 | -0.1 to +0.0 | same |
+| Link tap to first paint (ms) | 67.0 | 67.0 | +0.7 | -5.1 to +6.4 | same |
+| Gallery card to page (ms) | 303.4 | 287.7 | -15.9 (-5.2%) | -25.9 to -5.9 | better |
+| New Tab to keyboard (ms) | 460.6 | 471.4 | +9.1 (+2.0%) | -3.7 to +21.9 | same |
+| Memory, 10 tabs (MB) | 61.6 | 67.1 | +6.3 (+10.2%) | +0.7 to +11.8 | worse |
+
+- **Memory** was past the accepted +4.2 MB in 4 rounds, so it was measured against the accepted level
+  itself: `perf-ab.sh 049106c30 63ce772d9 --metrics memoryMB --rounds 8 --max-rounds 12`: 61.3 vs
+  61.2 MB, mean -0.2 MB, interval -3.9 to +3.4, 12 rounds. The tool calls it inconclusive, because
+  single rounds still swing by up to 10 MB either way, but the mean shows no growth since that level.
+- **Launch** is the same open point as this morning: the test's own spread, +1%, under the margin.
+- **Tab close and gallery card close** have no data: both tests fail on the baseline build itself in
+  every round. The device gate measures them.

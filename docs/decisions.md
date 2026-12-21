@@ -14192,7 +14192,17 @@ research it and use the same method." The research, with dated sources and what 
 - **Not given the viewer:** the address text (it grows to the pill's cap and a hold on the pill
   is the page sheet's), the gallery's profile button (its name is text that grows with the
   gallery bar, and a tap opens its menu of profiles).
-- **Not checked:** the Duo's system vertical bar (no Duo while this landed).
+- **The Duo's system vertical bar (checked 2026-12-21, duo-ax-hold): the system's own viewer first,
+  then the menu, and Plain leaves it so.** Folded, at every accessibility size tried (M, XL, XXXL),
+  a hold on Back, Forward, Tabs or New Tab shows the glyph and its name large, then opens the menu
+  about 1.2 s in (simulator holds: 1.1 s acts as a tap, 1.2 s and longer open it; about 0.5 s at the
+  standard sizes). No `UILargeContentViewerInteraction` sits on or above those buttons: the bar's
+  container has a private accessibility long press of UIKit's, and with it switched off in a
+  throwaway diagnostic a 1.0 s hold opened all four menus. No public API removes it (capping
+  `maximumContentSizeCategory` on the navigation controller or the window changed nothing), and
+  the bar has no other large view of its glyphs. b121 does the same. The unfolded Duo in landscape
+  uses Plain's own top bar, whose menus open at a second. A UI test that holds a button of the
+  vertical bar at an accessibility size must hold longer than a second.
 - **Listen to Page's glyph (2026-12-09, listen-to-page):** shows in the viewer as its state,
   "Playing" (the filled disc) or "Paused" (the bare headphones). Its tap opens the controls, so an
   action's name ("Pause") would promise what lifting on it does not do. Its hold is its own, as

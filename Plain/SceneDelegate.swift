@@ -222,7 +222,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     private lazy var sheets = FeatureSheets(addressBar: addressBarData)
 
     /// The first-run intro's window, above the browser's, only while the intro is up.
-    private var introWindow: UIWindow?
+    private(set) var introWindow: UIWindow?
     /// This scene showed the intro: its music (and its ending's ring) is this scene's to cut.
     private var showedIntro = false
     /// The browser was built (on launch, or when the intro finished).
@@ -360,7 +360,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     /// The intro in its own window. On finish the browser comes up underneath (its search field
     /// takes focus and the keyboard rises) while the intro dissolves off the top.
-    private func showIntro(in windowScene: UIWindowScene) {
+    func showIntro(in windowScene: UIWindowScene) {
         let intro = IntroViewController(aiAvailability: OnDeviceAI.availabilityCheck())
         intro.messagesEngine = messagesEngine
         showedIntro = true
@@ -388,6 +388,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     private func showBrowser(in windowScene: UIWindowScene) {
+        // Once per scene: a link or an App Intent that takes over from the intro during its
+        // dissolve, and the intro's own finish, both ask for it (bug audit W15).
+        guard !browserShown else { return }
         browserShown = true
         // Commands from the keyboard reach the browser even while nothing in it is focused.
         let window = BrowserWindow(windowScene: windowScene)
@@ -614,8 +617,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         } else {
             pendingImportToken = token
             if let windowScene = scene as? UIWindowScene, introWindow != nil {
-                introWindow?.isHidden = true
-                introWindow = nil
+                introGivesWay()
                 showBrowser(in: windowScene)
             }
         }
@@ -625,7 +627,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// Does `commands` in the browser; while the intro is up it gives way, unseen, so the page
     /// shows now and the intro comes back on the next launch. Captures the window's side-pane
     /// ticket synchronously when each command is received (F3).
-    private func receive(_ commands: [PlainCommand], in scene: UIScene) {
+    func receive(_ commands: [PlainCommand], in scene: UIScene) {
         guard !commands.isEmpty else { return }
         // A link always wins: an update intro and the splash give way at once.
         UpdateIntroAttempt.shared.commandArrived()
@@ -642,9 +644,16 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             return
         }
         guard let windowScene = scene as? UIWindowScene, introWindow != nil else { return }
+        introGivesWay()
+        showBrowser(in: windowScene)
+    }
+
+    /// A command takes over from the intro: its window goes at once, and a finish already on its
+    /// way (the intro's dissolve, 220 ms) brings up nothing more (bug audit W15).
+    private func introGivesWay() {
+        (introWindow?.rootViewController as? IntroViewController)?.onFinish = nil
         introWindow?.isHidden = true
         introWindow = nil
-        showBrowser(in: windowScene)
     }
 
     /// Backfills cold-launch commands (received before a browser existed) with the window's

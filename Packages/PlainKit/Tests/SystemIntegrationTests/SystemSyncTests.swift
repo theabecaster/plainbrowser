@@ -425,6 +425,23 @@ private actor GatedIconFetcher: SiteIconFetching {
         try? FileManager.default.removeItem(at: folder)
     }
 
+    /// Bug audit W13: a failed write was remembered as written, so the same list never reached
+    /// the file. Now the next apply writes it.
+    @Test func aFailedWriteIsWrittenAgain() async throws {
+        let widgets = FakeWidgets()
+        let sync = SystemSync(file: file, index: FakeIndex(), widgets: widgets)
+        // A file where the folder should be: the write fails.
+        try Data().write(to: folder)
+        await sync.apply([favorite("a")])
+        #expect(file.readIfPresent() == nil)
+        #expect(widgets.reloads == 0, "nothing new for the widget to read")
+        try FileManager.default.removeItem(at: folder)
+        await sync.apply([favorite("a")])
+        #expect(file.readIfPresent() == [favorite("a")])
+        #expect(widgets.reloads == 1)
+        try? FileManager.default.removeItem(at: folder)
+    }
+
     @Test func anUnchangedListTouchesNothing() async throws {
         let favorites = [favorite("a")]
         try file.write(favorites)

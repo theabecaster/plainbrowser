@@ -45,8 +45,7 @@ enum CardFieldShaper {
     /// skips the delegate).
     static func shaped(text: String, as kind: Kind) -> String {
         var digits = text.filter(\.isNumber)
-        if kind == .expiry, text.contains(where: { !$0.isNumber && !$0.isWhitespace }),
-           let date = CardNumber.expiry(from: text) {
+        if kind == .expiry, isWholeDate(text, digits: digits), let date = CardNumber.expiry(from: text) {
             digits = String(format: "%02d%02d", date.month, date.year % 100)
         }
         return shaped(String(digits.prefix(maxDigits(digits, as: kind))), as: kind)
@@ -84,8 +83,9 @@ enum CardFieldShaper {
             return nil
         }
         if kind == .expiry {
-            // A whole date pasted or filled in ("3/2029", "2029-03") keeps its month and year.
-            if before.isEmpty, after.isEmpty, replacement.contains(where: { !$0.isNumber && !$0.isWhitespace }),
+            // A whole date pasted or filled in ("3/2029", "2029-03", "032029") keeps its month and
+            // year.
+            if before.isEmpty, after.isEmpty, isWholeDate(replacement, digits: inserted),
                let date = CardNumber.expiry(from: replacement) {
                 inserted = String(format: "%02d%02d", date.month, date.year % 100)
             } else if before.isEmpty, after.isEmpty, inserted.count == 1, let first = inserted.first, first > "1" {
@@ -101,6 +101,12 @@ enum CardFieldShaper {
         // Nothing of the key was kept: it went in past the end of a full field.
         if removed.isEmpty, !inserted.isEmpty, before.count >= digits.count { return nil }
         return Edit(text: shaped, caret: caret(in: shaped, after: min(before.count + inserted.count, digits.count)))
+    }
+
+    /// `text` is a whole date, not digits typed one by one: it has a separator, or six digits
+    /// (MMYYYY), which cut to the field's four would read as a year of 20 (bug audit W11).
+    private static func isWholeDate(_ text: String, digits: String) -> Bool {
+        text.contains(where: { !$0.isNumber && !$0.isWhitespace }) || digits.count == 6
     }
 
     /// The caret just after the `count`th digit of `shaped`; after all of them, the end (past a

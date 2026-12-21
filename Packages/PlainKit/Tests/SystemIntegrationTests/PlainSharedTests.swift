@@ -1,5 +1,6 @@
 import Foundation
-import PlainShared
+@testable import PlainShared
+import Synchronization
 import Testing
 
 @Suite struct PlainLinkTests {
@@ -45,6 +46,10 @@ import Testing
         #expect(PlainLink.command(from: URL(string: "plainbrowser://open?url=javascript:alert(1)")!) == nil)
         #expect(PlainLink.command(from: URL(string: "plainbrowser://open?url=file:///etc/hosts")!) == nil)
         #expect(PlainLink.command(from: URL(string: "plainbrowser://open")!) == nil)
+        // Bug audit M12: an https link with no host skipped the intro for a dead tab.
+        #expect(PlainLink.command(from: URL(string: "plainbrowser://open?url=https:///x")!) == nil)
+        #expect(PlainLink.command(from: URL(string: "plainbrowser://open?url=http:")!) == nil)
+        #expect(PlainLink.command(from: URL(string: "https:///x")!) == nil)
         #expect(PlainLink.command(from: URL(string: "plainbrowser://elsewhere")!) == nil)
         #expect(PlainLink.command(from: URL(string: "mailto:a@b.c")!) == nil)
     }
@@ -147,6 +152,21 @@ import Testing
         try FileManager.default.removeItem(at: file.url.deletingLastPathComponent())
     }
 
+    /// Bug audit W13: a file that is there but does not read is a failure the widget retries,
+    /// not an empty list; no file yet is an empty list.
+    @Test func aWidgetTellsAFailedReadFromAnEmptyList() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "widget-read-\(UUID().uuidString)")
+        let file = SharedFavoritesFile(url: folder.appending(path: "favorites.json"))
+        defer { try? FileManager.default.removeItem(at: folder) }
+        #expect(!SearchWidgetContent(file: file).readFailed, "no file yet")
+        try file.write([])
+        #expect(!SearchWidgetContent(file: file).readFailed, "an empty list")
+        try Data("{damaged".utf8).write(to: file.url)
+        let damaged = SearchWidgetContent(file: file)
+        #expect(damaged.readFailed && damaged.favorites.isEmpty)
+        #expect(!SearchWidgetContent(file: nil).readFailed)
+    }
+
     @Test func theWidgetShowsTheFirstFour() {
         let six = (0 ..< 6).map { SharedFavorite(url: URL(string: "https://\($0).example")!, title: "\($0)") }
         #expect(SearchWidgetContent(favorites: six).favorites.map(\.title) == ["0", "1", "2", "3"])
@@ -228,6 +248,31 @@ import Testing
         let records = ["a": record(over: 400), "b": record(over: 900), "c": record(offset: 100, over: 800), "d": record()]
         #expect(CountdownActivityRecords.nextOver(in: records, now: now) == Date(timeIntervalSince1970: 700))
         #expect(CountdownActivityRecords.nextOver(in: ["a": record(over: 400)], now: now) == nil)
+    }
+
+    /// Bug audit M5: the Live Activity decoded the whole file on every render. Now once per
+    /// version of the file: the same file reads from the cache, a rewrite decodes again.
+    @Test func theRecordsFileDecodesOncePerVersion() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "countdown-cache-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appending(path: "countdowns.json")
+        try JSONEncoder().encode(["k": record(over: 10)]).write(to: url, options: .atomic)
+
+        let start = CountdownActivityRecords.decodes.load(ordering: .relaxed)
+        #expect(CountdownActivityRecords.read(at: url)["k"]?.over == 10)
+        #expect(CountdownActivityRecords.read(at: url)["k"]?.over == 10)
+        #expect(CountdownActivityRecords.decodes.load(ordering: .relaxed) == start + 1)
+
+        // The app writes a new set (atomically, as `write` does): the next read sees it.
+        try JSONEncoder().encode(["k": record(over: 20), "j": record()]).write(to: url, options: .atomic)
+        let next = CountdownActivityRecords.read(at: url)
+        #expect(next["k"]?.over == 20 && next.count == 2)
+        #expect(CountdownActivityRecords.decodes.load(ordering: .relaxed) == start + 2)
+
+        // Gone: nothing, not the cached set.
+        try FileManager.default.removeItem(at: url)
+        #expect(CountdownActivityRecords.read(at: url).isEmpty)
     }
 
     @Test func theNewFieldsRoundTrip() throws {

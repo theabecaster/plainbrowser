@@ -1,5 +1,6 @@
 import BrowserCore
 import Foundation
+import Synchronization
 #if canImport(ActivityKit) && os(iOS)
 import ActivityKit
 #endif
@@ -447,10 +448,47 @@ public enum CountdownActivityRecords {
     public static var fileURL: URL? { AppGroup.containerURL?.appending(path: "countdowns.json") }
     static var url: URL? { fileURL }
 
+    /// The records, decoded once per version of the file: the Live Activity draws its Lock Screen
+    /// card and its island from one context on every render, and the file changes only when the
+    /// app writes it (bug audit M5). A `stat` tells a new file from the cached one.
     public static func read() -> [String: CountdownActivityRecord] {
-        guard let url, let data = try? Data(contentsOf: url) else { return [:] }
-        return (try? JSONDecoder().decode([String: CountdownActivityRecord].self, from: data)) ?? [:]
+        guard let url else { return [:] }
+        return read(at: url)
     }
+
+    static func read(at url: URL) -> [String: CountdownActivityRecord] {
+        guard let version = FileVersion(url) else { return [:] }
+        if let hit = cache.withLock({ $0?.url == url && $0?.version == version ? $0?.records : nil }) { return hit }
+        guard let data = try? Data(contentsOf: url) else { return [:] }
+        let records = (try? JSONDecoder().decode([String: CountdownActivityRecord].self, from: data)) ?? [:]
+        decodes.add(1, ordering: .relaxed)
+        // Cached under the version read before the bytes: a write in between gives a newer
+        // version, so the next read decodes again.
+        cache.withLock { $0 = (url, version, records) }
+        return records
+    }
+
+    /// The file's identity and change stamp: an atomic write replaces the file (a new inode),
+    /// and an edit in place changes its size or modification time.
+    struct FileVersion: Equatable {
+        var inode: UInt64
+        var size: Int64
+        var seconds: Int
+        var nanoseconds: Int
+
+        init?(_ url: URL) {
+            var info = stat()
+            guard stat(url.path, &info) == 0 else { return nil }
+            inode = UInt64(info.st_ino)
+            size = Int64(info.st_size)
+            seconds = Int(info.st_mtimespec.tv_sec)
+            nanoseconds = Int(info.st_mtimespec.tv_nsec)
+        }
+    }
+
+    private static let cache = Mutex<(url: URL, version: FileVersion, records: [String: CountdownActivityRecord])?>(nil)
+    /// How many times the file was decoded (tests).
+    static let decodes = Atomic<Int>(0)
 
     public static func record(_ key: String) -> CountdownActivityRecord? { read()[key] }
 

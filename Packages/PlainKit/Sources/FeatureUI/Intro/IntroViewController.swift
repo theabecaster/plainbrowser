@@ -541,9 +541,10 @@ public final class IntroViewController: UIViewController {
         view.isUserInteractionEnabled = false
         moveMark(to: .gone)
         // The step's own dissolve runs first; the browser comes up as it ends.
-        Task {
+        // Weak: an intro a command already took down is not kept for its finish (bug audit W15).
+        Task { [weak self] in
             try? await Task.sleep(for: .seconds(Motion.prefersCrossfade ? 0.15 : 0.22))
-            onFinish?()
+            self?.onFinish?()
         }
     }
 

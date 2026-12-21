@@ -2003,6 +2003,14 @@ simulator's 24 pt status bar had hidden this.
   Duo simulator, Release, five launches each, `dev` then this branch back to back (machine load
   about 860, so noisy): `launch.firstFrame` median 937 → 908 ms, `launch` (main to field) 592 →
   634 ms (fastest runs 562 and 575 ms). Within noise; confirm with the device perf gate.
+- **A widget that could not read its favorites tries again** (bug audit W13, 2026-12-20). The
+  search widget's timeline is `.never`: the app reloads it when the favorites change. A read that
+  fails (a file the lock keeps closed, a damaged one; not a missing one, which is an empty list)
+  gets `.after(15 min)` (`SearchWidgetContent.retryAfterFailedRead`), about as often as WidgetKit's
+  budget refreshes a widget all day. On the app's side a failed write is never remembered as
+  written, so the same list is written again.
+- **A link with no host is no command** (bug audit M12): `https:///x`, from another app or in a
+  `plainbrowser://open` link, opens nothing and leaves the intro to show.
 
 ## UX audit fixes (2026-11-27)
 

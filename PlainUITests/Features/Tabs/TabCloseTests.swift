@@ -420,9 +420,14 @@ final class TabCloseTests: XCTestCase {
     /// 17-land and max-land: the dismissing tap went to the simulator's Dynamic Island, the menu
     /// stayed, and the tap on More landed on Close Tab, which covers More on a phone's side).
     func testATapOnThePageClosesTheTabsMenuSidewaysAndKeepsTheTab() throws {
-        XCUIDevice.shared.orientation = .landscapeLeft
+        try skipIfDuoRotation()
         addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
         let app = try launch(["-PlainUITestNoMenuDrag"])
+        // Turned after the launch, which sets the matrix's orientation; a window that does not
+        // turn (an iPad's window held at a size) skips.
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let window = app.windows.firstMatch
+        try XCTSkipUnless(waitUntil(timeout: 5) { window.frame.width > window.frame.height }, "the window did not turn")
         app.go(to: server.address("/a"), heading: "Page A")
         app.openTabsMenu()
         let closeTab = app.buttons["menu.closeTab"].firstMatch
@@ -430,7 +435,7 @@ final class TabCloseTests: XCTestCase {
         app.tapOutsideOverlay()
         XCTAssertTrue(closeTab.waitForNonExistence(timeout: 3), "the tap on the page closed the menu")
         XCTAssertFalse(app.buttons["toastButton"].waitFor(timeout: 1), "no tab closed")
-        XCTAssertTrue(app.webViews.staticTexts["Page A"].exists, "the page is still on screen")
+        app.waitForPage("Page A")
         guard app.hasPhoneBar() else { return }
         app.buttons["more"].firstMatch.tap()
         XCTAssertTrue(app.buttons["more.newTab"].waitFor(timeout: 3), "More opened its page sheet")

@@ -80,7 +80,7 @@
     "s0" : "SELECT * FROM \"closedTab\" ORDER BY \"rowID\""
   },
   {
-    "candidate" : "SELECT \"id\", \"fileName\", \"sourceURL\", \"bytes\", \"finishedAt\" FROM \"downloadEntry\" ORDER BY \"finishedAt\"",
+    "candidate" : "SELECT \"id\", \"fileName\", \"sourceURL\", \"bytes\", \"finishedAt\", \"fileNumber\" FROM \"downloadEntry\" ORDER BY \"finishedAt\"",
     "kind" : "projectionExpansion",
     "mapping" : [],
     "reason" : "Projection expansion: the query builder's `*` becomes downloadEntry's record columns (RecordTable.projection). Parameters map one to one.",

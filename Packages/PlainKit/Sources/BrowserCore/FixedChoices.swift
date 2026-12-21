@@ -703,6 +703,12 @@ public enum FixedChoices {
     /// Text is translated once it is within this distance of the screen (a CSS margin): one and a
     /// half screens ahead, so scrolling at reading speed never shows the original.
     public static let translateLookahead = "150%"
+    /// Translate Page gives up when the first screen of text has not come back this long after
+    /// the translator started (the language pair is ready by then): the page shows its own text
+    /// again and the tab says it couldn't translate, instead of staying on Translating with no
+    /// way out (bug audit W5). On-device translation answers a screenful in a second or two,
+    /// loading its model included, so only a page that will never report waits this long.
+    public static let translateFirstPassTimeout: Duration = .seconds(20)
 
     // MARK: Print and Save as PDF (docs/research/print-pdf.md)
 

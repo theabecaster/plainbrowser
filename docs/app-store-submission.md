@@ -600,7 +600,7 @@ contact and 3D files, clean links, inline completion). Proof: `build/store-1-0-p
 |---|---|---|
 | Review notes in App Store Connect | Sent the reviewer to a start-screen Messages button, had no background-audio block, promised background video | Rewritten: the bar's button, the arrow after the address, Listen to Page with a named article, video pauses outside Picture in Picture, AI, 1.2 answers, the notification limit |
 | Post View for a link from outside Plain | The platform's embed in the page's place | The post's own page (owner, 2026-12-09); Post View stays for links met inside Plain |
-| "Update Plain" (`FixedChoices.passportUpdateURLs`) | Opened TestFlight in every build | The App Store for an App Store install, TestFlight only for a TestFlight install (by the receipt's name) |
+| "Update Plain" (`FixedChoices.passportUpdateURLs`) | Opened TestFlight in every build | The App Store page for every install: App Review's install can't be told from TestFlight's (A10, 2026-12-20) |
 | Version | `0.1.0` | `1.0` |
 | Description | "never the pages you visit"; no Listen to Page; private lock with no exception; "on your phone" | "never the page you are on"; Listen to Page; "(unless one is playing sound or video)"; "on your device" |
 | Privacy manifest | 8 types | 11: Browsing History and Search History (summary reports) and Other Diagnostic Data, not linked |

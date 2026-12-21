@@ -312,6 +312,111 @@ import UIKit
         #expect(try String(contentsOf: firstFile, encoding: .utf8) == "theirs", "the other file stays")
     }
 
+    /// The file number iOS gives `file` (its identity on disk).
+    static func number(of file: URL) throws -> UInt64 {
+        let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+        return try #require((attributes[.systemFileNumber] as? NSNumber)?.uint64Value)
+    }
+
+    /// A downloads folder with `files` (name and text), for a store an earlier launch kept.
+    static func folder(with files: [String: String]) throws -> (directory: URL, folder: URL) {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-dl-\(UUID().uuidString)")
+        let folder = directory.appending(path: "Downloads")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for (name, text) in files { try Data(text.utf8).write(to: folder.appending(path: name)) }
+        return (directory, folder)
+    }
+
+    /// D1 leftover: a finished download keeps its file's identity with its row.
+    @Test func aKeptRowStoresItsFilesNumber() async throws {
+        let store = MemoryStore()
+        let harness = try await Harness(downloadStore: store, route: Self.route(flaky: Flaky()))
+        defer { harness.cleanUp() }
+        let tab = try await harness.loadedTab("/a")
+        let item = try await download("/notes.txt", in: harness, tab: tab, count: 1)
+        let file = try #require(item.fileURL)
+        try await waitUntil("kept") { store.all.count == 1 }
+        let number = try Self.number(of: file)
+        #expect(store.all.first?.fileNumber == number)
+    }
+
+    /// D1 leftover: a file replaced in Files while Plain was closed is not the row's. The row
+    /// goes at launch, so neither Open nor Delete File reaches the new file, and it stays.
+    @Test func aFileReplacedWhilePlainWasClosedDropsItsRow() async throws {
+        let (directory, folder) = try Self.folder(with: ["report.pdf": "ours"])
+        let file = folder.appending(path: "report.pdf")
+        let store = MemoryStore()
+        let number = try Self.number(of: file)
+        await store.save(DownloadEntry(id: UUID(), fileName: "report.pdf", sourceURL: nil, bytes: 4, finishedAt: Date(), fileNumber: number))
+        // Replaced in Files: deleted, and another file saved under the name.
+        try FileManager.default.removeItem(at: file)
+        try Data("theirs".utf8).write(to: file)
+
+        let harness = try await Harness(downloadStore: store, directory: directory)
+        defer { harness.cleanUp() }
+        await harness.pool.downloads.load()
+        #expect(harness.pool.downloads.downloads.isEmpty, "the row is not the new file's")
+        try await waitUntil("forgotten") { store.all.isEmpty }
+        #expect(try String(contentsOf: file, encoding: .utf8) == "theirs", "the new file stays")
+    }
+
+    /// D1 leftover: a file moved away in Files keeps its number. Moved back, its row comes back
+    /// and Delete File deletes it; another file moved into its place drops the row instead.
+    @Test func aMovedFileIsFollowedByItsNumber() async throws {
+        let (directory, folder) = try Self.folder(with: ["a.pdf": "a", "b.pdf": "b"])
+        let a = folder.appending(path: "a.pdf"), b = folder.appending(path: "b.pdf")
+        let aside = directory.appending(path: "aside.pdf"), bAside = directory.appending(path: "b-aside.pdf")
+        let store = MemoryStore()
+        let aID = UUID(), bID = UUID()
+        let aNumber = try Self.number(of: a), bNumber = try Self.number(of: b)
+        await store.save(DownloadEntry(id: aID, fileName: "a.pdf", sourceURL: nil, bytes: 1, finishedAt: Date(), fileNumber: aNumber))
+        await store.save(DownloadEntry(
+            id: bID, fileName: "b.pdf", sourceURL: nil, bytes: 1, finishedAt: Date().addingTimeInterval(1), fileNumber: bNumber))
+        // a.pdf moved out and back: the same file. b.pdf moved out, and a.pdf's copy moved into
+        // its place: another file.
+        try FileManager.default.moveItem(at: a, to: aside)
+        try FileManager.default.moveItem(at: aside, to: a)
+        try FileManager.default.moveItem(at: b, to: bAside)
+        try FileManager.default.copyItem(at: a, to: aside)
+        try FileManager.default.moveItem(at: aside, to: b)
+
+        let harness = try await Harness(downloadStore: store, directory: directory)
+        defer { harness.cleanUp() }
+        let coordinator = harness.pool.downloads
+        await coordinator.load()
+        #expect(coordinator.downloads.map(\.id) == [aID], "the moved-back file keeps its row; the moved-in one has none")
+        try await waitUntil("b's row forgotten") { store.all.map(\.id) == [aID] }
+        #expect(FileManager.default.fileExists(atPath: b.path), "the file moved into b's place stays")
+
+        let row = try #require(coordinator.downloads.first)
+        #expect(row.canDeleteFile)
+        row.deleteFile()
+        try await waitUntil("a deleted") { !FileManager.default.fileExists(atPath: a.path) && coordinator.downloads.isEmpty }
+    }
+
+    /// D1 leftover: a row an earlier build kept has no number, so its file can't be proved to be
+    /// its own. It is listed while a file has its name and offers no Delete File; asked anyway,
+    /// Delete File removes only the row and leaves the file in Files.
+    @Test func anOldRowNeverDeletesAFile() async throws {
+        let (directory, folder) = try Self.folder(with: ["old.pdf": "maybe theirs"])
+        let file = folder.appending(path: "old.pdf")
+        let store = MemoryStore()
+        let id = UUID()
+        await store.save(DownloadEntry(id: id, fileName: "old.pdf", sourceURL: nil, bytes: 12, finishedAt: Date()))
+
+        let harness = try await Harness(downloadStore: store, directory: directory)
+        defer { harness.cleanUp() }
+        let coordinator = harness.pool.downloads
+        await coordinator.load()
+        let row = try #require(coordinator.downloads.first)
+        #expect(row.id == id && row.fileURL?.lastPathComponent == "old.pdf")
+        #expect(!row.canDeleteFile, "no Delete File on a row whose file can't be proved its own")
+        row.deleteFile()
+        try await waitUntil("row gone") { coordinator.downloads.isEmpty }
+        try await waitUntil("row forgotten") { store.all.isEmpty }
+        #expect(FileManager.default.fileExists(atPath: file.path), "a file it cannot prove is its own stays")
+    }
+
     /// W17(b): emptying the staging folder at launch keeps a folder made after it began (a
     /// download that started meanwhile).
     @Test func launchCleanupKeepsAStagingFolderMadeAfterItBegan() async throws {

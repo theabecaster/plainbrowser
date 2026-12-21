@@ -44,9 +44,10 @@ public final class Download: Identifiable {
     public internal(set) var systemFile: SystemFileKind?
     /// When it finished, for the kept list's order.
     @ObservationIgnored var finishedAt: Date?
-    /// The finished file's identity on disk (its file number), read when it was saved or when the
-    /// kept list was read: Delete File deletes only that file, never a newer one that took its
-    /// name after it was deleted in Files.
+    /// The finished file's identity on disk (its file number), read when it was saved and kept
+    /// with its row (`DownloadEntry.fileNumber`): Delete File deletes only that file, never a
+    /// newer one that took its name, even one that did while Plain was closed. Nil when unknown
+    /// (a row an earlier build kept): Delete File then removes only the row.
     @ObservationIgnored var fileNumber: UInt64?
     /// WebKit's progress, updated many times a second, so it is not observed: bind it with
     /// `UIProgressView.observedProgress`.
@@ -84,6 +85,7 @@ public final class Download: Identifiable {
         filename = entry.fileName
         state = .finished(file)
         finishedAt = entry.finishedAt
+        fileNumber = entry.fileNumber
     }
 
     public func cancel() {
@@ -114,6 +116,10 @@ public final class Download: Identifiable {
         guard canRetry else { return }
         coordinator?.retry(self)
     }
+
+    /// Finished, with its file's identity known: Delete File can prove the file is this row's.
+    /// A row an earlier build kept has none (`DownloadEntry.fileNumber`) and offers no Delete File.
+    public var canDeleteFile: Bool { fileURL != nil && fileNumber != nil }
 
     /// Deletes the finished file and its row.
     public func deleteFile() {
@@ -239,13 +245,18 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         var gone: [UUID] = []
         for entry in entries {
             let file = directory.appending(path: entry.fileName)
-            if let number = existing[file] {
-                let item = Download(entry: entry, file: file)
-                item.fileNumber = number
-                kept.append(item)
-            } else {
+            // Missing, or another file in its place (replaced or moved in Files while Plain was
+            // closed): the row goes. A number that could not be read keeps the row, as at
+            // `refreshFiles`; a row with no number (kept by an earlier build) keeps it too.
+            guard let found = existing[file] else {
                 gone.append(entry.id)
+                continue
             }
+            if let found, let recorded = entry.fileNumber, found != recorded {
+                gone.append(entry.id)
+                continue
+            }
+            kept.append(Download(entry: entry, file: file))
         }
         // A download that finished before this read may have taken the name of a kept row whose
         // file was gone: that file is the new row's, and the kept row goes.
@@ -316,8 +327,8 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         Task {
             // The row goes once the file is gone, so a file that could not be deleted keeps its
             // row (and Delete File) rather than staying in Files unlisted. A file of that name
-            // that is not the row's (it was deleted in Files and the name taken again) stays:
-            // only the row goes.
+            // that is not the row's (it was deleted in Files and the name taken again), or one
+            // whose identity is unknown (a row an earlier build kept), stays: only the row goes.
             guard await Self.deleteFile(file, ifNumber: item.fileNumber) else { return }
             remove([item])
         }
@@ -661,7 +672,8 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         guard !item.isPrivate, let store, downloads.contains(where: { $0 === item }) else { return }
         let entry = DownloadEntry(
             id: item.id, fileName: file.lastPathComponent, sourceURL: item.sourceURL,
-            bytes: item.progress.completedUnitCount, finishedAt: item.finishedAt ?? Date()
+            bytes: item.progress.completedUnitCount, finishedAt: item.finishedAt ?? Date(),
+            fileNumber: item.fileNumber
         )
         persist { await store.save(entry) }
     }
@@ -783,15 +795,20 @@ public final class DownloadCoordinator: NSObject, WKDownloadDelegate {
         try? FileManager.default.removeItem(at: url)
     }
 
-    /// Deletes `file`; true when it is gone (already missing counts). With `number`, a file of
-    /// another number at that path is not the one asked for: it stays, and counts as gone.
+    /// Deletes `file` if it is the file of `number`; true when the row may go: the file is gone
+    /// (already missing counts), or it is not proved to be the row's. A file of another number,
+    /// or any file when `number` is nil (a row an earlier build kept), stays. A file whose own
+    /// number cannot be read now stays too, and keeps its row (false), so Delete File can try
+    /// again.
     @concurrent
-    nonisolated static func deleteFile(_ file: URL, ifNumber number: UInt64? = nil) async -> Bool {
+    nonisolated static func deleteFile(_ file: URL, ifNumber number: UInt64?) async -> Bool {
         let files = FileManager.default
-        if let number, let attributes = try? files.attributesOfItem(atPath: file.path),
-           let found = (attributes[.systemFileNumber] as? NSNumber)?.uint64Value, found != number {
-            return true
-        }
+        guard files.fileExists(atPath: file.path) else { return true }
+        guard let number else { return true }
+        guard let attributes = try? files.attributesOfItem(atPath: file.path),
+              let found = (attributes[.systemFileNumber] as? NSNumber)?.uint64Value
+        else { return false }
+        guard found == number else { return true }
         do {
             try files.removeItem(at: file)
             return true

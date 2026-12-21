@@ -9935,9 +9935,8 @@ routing.
   Accept, on the avatar's lower corner over the paper's color.
 - **"Can't verify this group. Start a new one."** The next step (protocol §10 rule 9: nothing
   brings such a group back; a new group does).
-- **Update Plain (review §4)** under "Update Plain to use Messages." opens TestFlight
-  (`itms-beta://`), where every build comes from until the App Store release changes
-  `FixedChoices.passportUpdateURL`; without TestFlight, its App Store page.
+- **Update Plain (review §4)** under "Update Plain to use Messages." opens Plain's App Store page
+  for every install (`FixedChoices.passportUpdateURLs`; 2026-12-20, see "Leftovers" below).
 - **The Name screen (M26 leftover):** "Name" while `profilePhotoToFriends` is off; "Name and
   Photo" again since 2026-12-07.
 - **Site Comments on a phone setting up (review §4):** `SiteCommentsAccount.settingUp`, one line
@@ -19574,3 +19573,25 @@ From the pre-submission bug audit (D1, D7, W5, W8, W17, M4).
   never script, style or template text.
 - **Thumbnails keep no number for closed tabs.** Numbers come from one counter, so a number is
   never used twice and an entry can go when its tab closes.
+
+## Leftovers from the audits: Update Plain, Translate timeout, download identity (2026-12-20, fix-leftovers)
+
+- **Update Plain opens the App Store page for every install** (app-store audit A10). It picked
+  TestFlight when the receipt was a `sandboxReceipt`, but App Review's install has one too, and
+  StoreKit's `AppTransaction.environment` says sandbox for both. Nothing tells them apart, so the
+  App Store page, right for review and for production, is the one answer. A TestFlight tester
+  learns of a new build from TestFlight itself.
+- **Translating times out** (W5): a first pass that hasn't reported
+  `FixedChoices.translateFirstPassTimeout` (20 s) after the translator started puts the page back
+  and fails as a start that threw does. The clock starts once the language pair is ready, so a
+  system download prompt never counts against it.
+- **A kept download's file identity is stored** (D1 leftover, `v19.downloadFileNumber`,
+  `DownloadEntry.fileNumber`). At launch a row whose path now holds another file (replaced or
+  moved in Files while Plain was closed) goes, and the file stays. Rows kept before this build
+  have no number: they are listed while a file has their name, with Open, Show in Files and Share
+  but no Delete File (its confirmation promises the file leaves Files, which Plain can't prove is
+  the row's); the user deletes such a file in Files, and Clear removes the row. Rule: Plain never
+  deletes a file whose identity it cannot prove. Accepted: the number is checked just before the
+  delete, not in the same system call; a file swapped into the path in that instant could go.
+- **The timeout watches the page's own report.** A reader over the page that finished first sets
+  the tab Translated, but the page's first pass still has to report, or the timeout fails both.

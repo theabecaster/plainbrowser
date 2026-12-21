@@ -168,7 +168,7 @@ import Testing
         #expect(await posts(pair) == 2)
         // And a stream that goes takes every bubble with it: a "stopped" would be missed.
         await pair.ana.engine.setActive(true)
-        try await eventually("Ana is back") { await pair.ana.probe.connection == .connected }
+        try await eventually("Ana is back") { await pair.ana.engine.connection == .connected }
         pair.clock.advance(FixedChoices.messagesTypingMinGap)
         await pair.ana.engine.setTyping(true, conversationID: c)
         try await eventually("Ben sees Ana typing again") { await pair.ben.probe.typing[c] == ["ana"] }

@@ -10,9 +10,19 @@ enum MessagesPushWiring {
     /// - Parameters:
     ///   - open: shows a conversation (a tap on its notification).
     ///   - openRequests: shows the friend requests (a tap on a request's notification).
+    ///   - openCommentMention: a mention row's tap (comment mentions): the pending route.
+    ///   - openNotices: shows Notices (a tap on the account update).
+    ///   - accountUpdated: the account update arrived while Plain is in front.
     static func install(
         service: MessagesService, open: @escaping @MainActor (_ conversationID: String) -> Void,
-        openRequests: @escaping @MainActor () -> Void
+        openRequests: @escaping @MainActor () -> Void,
+        openCommentMention: @escaping @MainActor (CommentMentionTap, String?) -> Void,
+        openNotices: @escaping @MainActor () -> Void,
+        accountUpdated: @escaping @MainActor () -> Void,
+        prepareOpen: (@MainActor () -> (@MainActor (_ conversationID: String) -> Void))? = nil,
+        prepareOpenRequests: (@MainActor () -> (@MainActor () -> Void))? = nil,
+        effectsRunner: CountdownEffectsRunner? = nil,
+        activityKit: SystemActivityKit? = nil
     ) {
         // The fixtures service has no account on a server: nothing shared, nothing registered.
         let environment = MessagesService.wantsFixtures ? nil : MessagesSharedEnvironment.current(
@@ -29,8 +39,22 @@ enum MessagesPushWiring {
                 return { task.end() }
             },
             open: open,
-            openRequests: openRequests
+            openRequests: openRequests,
+            openCommentMention: openCommentMention,
+            openNotices: openNotices,
+            accountUpdated: accountUpdated,
+            prepareOpen: prepareOpen,
+            prepareOpenRequests: prepareOpenRequests,
+            effectsRunner: effectsRunner
         )
+        // Countdowns' Live Activities and launch/ActivityKit triggers run through the single
+        // `CountdownEffectsRunner` (build/l2-design-plan.md §5.1, §5.2).
+        if let activityKit, let effectsRunner {
+            CountdownActivities.install(service: service, activityKit: activityKit, runner: effectsRunner)
+        }
+        // The card wears the chosen app icon's colors: the icon goes to the App Group now and at
+        // every change, and a change redraws the cards that are up.
+        CountdownCardIconSync.start(runner: effectsRunner)
     }
 }
 

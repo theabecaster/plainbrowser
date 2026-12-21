@@ -51,8 +51,6 @@ struct AppIconView: View {
                     .accessibilityLabel(choice.accessibilityDescription)
                     .accessibilityAddTraits(choice == current ? .isSelected : [])
                 }
-            } footer: {
-                Text("The icon on your Home Screen.").foregroundStyle(.secondary)
             }
             .paperRows()
         }

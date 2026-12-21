@@ -22,6 +22,7 @@ public final class MessagesPassportService: PassportService {
     public var profile: MessagesProfile { messages.profile }
     public var requests: [FriendRequest] { messages.requests }
     public var friends: [Friend] { messages.friends }
+    public var blockedAccountIDs: Set<String> { messages.blockedAccountIDs }
     public var codeFingerprint: String? { messages.codeFingerprint }
     public var signInMethod: SignInMethod? { messages.signInMethod }
     public var unsentCount: Int { messages.unsentCount }
@@ -107,11 +108,22 @@ public final class MessagesPassportService: PassportService {
     public func accept(_ request: FriendRequest) async throws { try await messages.accept(request) }
     public func delete(_ request: FriendRequest) async throws { try await messages.delete(request) }
     public func unblock(accountID: String) async throws { try await messages.unblock(accountID: accountID) }
-    public func signOut() async { await messages.signOut() }
+    public func signOut() async throws { try await messages.signOut() }
     public func refreshBan() async { _ = try? await messages.banRule() }
     public func deleteAccount() async throws { try await messages.deleteAccount() }
 
     public var setupStep: MessagesSetupStep { messages.setupStep }
+    public var joinAvailability: JoinAvailability { messages.joinAvailability }
+    public var joinCode: JoinCodeState { messages.joinCode }
+    public var pendingJoins: [PendingJoin] { messages.pendingJoins }
+    public var setupProblem: SetupProblem? { messages.setupProblem }
+    public var holdsJoinedKey: Bool { messages.holdsJoinedKey }
+    public func refreshJoinAvailability() { messages.refreshJoinAvailability() }
+    public func startJoinCode(isPad: Bool) { messages.startJoinCode(isPad: isPad) }
+    public func stopJoinCode() { messages.stopJoinCode() }
+    public func refreshLiveJoins() { messages.refreshLiveJoins() }
+    public func inspectJoin(text: String) async throws(JoinRefusal) -> JoinRequest { try await messages.inspectJoin(text: text) }
+    public func allowJoin(_ request: JoinRequest) async throws(JoinRefusal) -> JoinOutcome { try await messages.allowJoin(request) }
     public func replaceAccountKey() async throws { try await messages.replaceAccountKey() }
     public func retrySetup() { messages.retrySetup() }
     public var sessionEnd: MessagesSessionEnd? { messages.sessionEnd }

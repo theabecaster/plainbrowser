@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BrowserCore
 import DesignSystem
 import Foundation
 import UIKit
@@ -15,10 +16,19 @@ extension BrowserViewController: EngineHost {
     // MARK: TabPresenter
 
     public func pool(_ pool: WebViewPool, didOpen child: Tab, from opener: Tab) {
+        self.pool(pool, didOpen: child, from: opener, ticket: nil)
+    }
+
+    public func pool(_ pool: WebViewPool, didOpen child: Tab, from opener: Tab, ticket: IntentGate.Ticket?) {
+        let cause: PaneCause = .late(ticket ?? sidePaneUI.ticket(), door: "popup.child")
         // A page in the post viewer opened a window: the viewer's page becomes a tab first, so
         // the new one has an opener in the list to sit beside and go back to.
-        // While the viewer is still opening or closing it cannot: the window is refused.
-        if isPostViewerTab(opener), !(opener === messagesUI.viewer.tab && promotePostViewer()) {
+        // While the viewer is still opening or explicitly closing it cannot: the window is refused.
+        // An automatic close triggered when Messages left the side pane finishes synchronously only
+        // for a pop-up replay requested before that close; fresh requests after the close are refused.
+        if isPostViewerTab(opener),
+           !(opener === messagesUI.viewer.tab && promotePostViewer(cause: cause)),
+           !adoptAutomaticallyClosedPostViewerTab(opener, ticket: ticket, cause: cause) {
             pool.close(child)
             return
         }
@@ -32,6 +42,9 @@ extension BrowserViewController: EngineHost {
         // The popup takes the screen; Back (or the page's window.close()) returns to the opener.
         if isShowingGallery { dismissGalleryFading() }
         show(child)
+        // A link the person tapped opened it (`target=_blank`): their act, the taught swipe up's
+        // moment. A page's own `window.open` is not.
+        if pool.openedByLinkTap(child) { switcherHint.personOpenedTab(.inFront) }
     }
 
     public func pool(_ pool: WebViewPool, tabRequestsClose tab: Tab) {

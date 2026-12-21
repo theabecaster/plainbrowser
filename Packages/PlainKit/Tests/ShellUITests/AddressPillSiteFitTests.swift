@@ -235,7 +235,7 @@ struct AddressPillSiteFitTests {
     }
 
     /// Hosts with no known site keep the older rule: whole, cut at the head by the label.
-    @Test(arguments: ["192.168.1.159", "localhost", "printer.lan", "longwalk.example", "alice.github.io"])
+    @Test(arguments: ["192.168.0.10", "localhost", "printer.lan", "longwalk.example", "alice.github.io"])
     func hostsWithoutASubdomainAreUnchanged(host: String) throws {
         for width in [CGFloat(150), 260, 420] {
             let pill = try pill(width: width, host: host, scheme: "http")

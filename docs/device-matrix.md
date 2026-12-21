@@ -48,10 +48,20 @@ layout.
 | `duo-inner-dark` | iPhone Duo, open | inner, landscape | Dark appearance | full | The dark theme on the Duo's inner screen, where most chrome differs. |
 | `duo-inner-portrait-dark` | iPhone Duo, open, rotated | inner, portrait | Dark appearance | full | The dark theme on the inner screen held upright (its one-column layouts, such as the intro's). |
 | `17-motion` | iPhone 17 | portrait | Reduce Motion | full | Plain's transitions crossfade instead (`Motion.prefersCrossfade`); the captures still reach every state. |
+| `duo-inner-motion` | iPhone Duo, open | inner, landscape | Reduce Motion | full | The side pane's crossfade under Reduce Motion (it opens and closes beside the page, nothing slides). |
 | `17-contrast` | iPhone 17 | portrait | Increase Contrast | full | Glyphs and text on the glass, light and private, with the system's higher contrast (`simctl ui increase_contrast`). |
 | `17-dark-contrast` | iPhone 17 | portrait | Dark appearance, Increase Contrast | full | The same in the dark theme. |
+| `se-ax5` | iPhone SE (3rd generation) | portrait | text `accessibility-extra-extra-extra-large` | full | The largest text size on the smallest screen: what wraps, clips or falls below the screen at its worst (the Messages setup view and the Passport's questions failed here first, 2026-12-10). |
+| `17-ax5` | iPhone 17 | portrait | text `accessibility-extra-extra-extra-large` | full | The largest text size: what switches form at the accessibility sizes (Plain's question sheet for Start Fresh, Sign Out and Delete Account) at its worst. |
+| `17-dark-ax3` | iPhone 17 | portrait | Dark appearance, text `accessibility-extra-large` | full | An accessibility size in the dark theme: alerts over Plain's dark screens. |
+| `17-dark-contrast-ax3` | iPhone 17 | portrait | Dark appearance, Increase Contrast, text `accessibility-extra-large` | full | The same with the system's higher contrast. |
+| `17-transparency-ax3` | iPhone 17 | portrait | Reduce Transparency, text `accessibility-extra-large` | full | Materials drawn opaque (`EnhancedBackgroundContrastEnabled`): alerts and sheets with nothing showing through. |
+| `duo-inner-ax3` | iPhone Duo, open | inner screen | text `accessibility-extra-large` | full | The first accessibility size on the widest phone screen. Test Mac with Device Hub only. |
+| `duo-inner-ax5` | iPhone Duo, open | inner screen | text `accessibility-extra-extra-extra-large` | full | The largest text size on the widest phone screen. Test Mac with Device Hub only. |
 | `ipad-mini` | iPad mini (A20 Pro) | 744x1133 portrait | default | quick | The smallest iPad: the Duo inner screen's layout (top bar, strip) on its narrowest regular window. |
 | `ipad-mini-land` | iPad mini (A20 Pro) | 1133x744 landscape | default | full | The mini on its side: regular both ways, the rail and a split fit. |
+| `ipad-mini-motion` | iPad mini (A20 Pro) | 744x1133 portrait | Reduce Motion | full | The side pane's crossfade under Reduce Motion on the smallest iPad. |
+| `ipad-mini-dark` | iPad mini (A20 Pro) | 744x1133 portrait | dark | full | The side pane's narrow width in dark (its headers, the paper and the hairlines). |
 | `ipad-air` | iPad Air 11-inch (M4) | 820x1180 portrait | default | full | The common iPad size, upright. |
 | `ipad-air-land` | iPad Air 11-inch (M4) | 1180x820 landscape | default | full | The common iPad size on its side. |
 | `ipad-pro` | iPad Pro 13-inch (M5) | 1032x1376 portrait | default | full | The largest iPad, upright: nothing stretched or lost. |
@@ -106,13 +116,29 @@ scripts/matrix.sh --full                                        # every row, bef
 - Output: `<out>/<row>/<screen>.png`, a contact sheet per screen in `<out>/sheets/` (that screen
   on every row, side by side, labeled with the row and pixel size), the logs and result bundles,
   and `<out>/summary.txt` (pass or fail per row, and how the Duo's fold was set).
-- One simulator at a time, named `plain-matrix-<row>` (`PLAIN_SIM_PREFIX` must start with
-  `plain-matrix`): created for its row, shut down and deleted after it; the exit trap deletes any
-  left. Every launch is isolated (`scripts/lib/check-isolation.zsh` runs first).
-- When Device Hub can't be driven (the Mac is locked, or the terminal has no Accessibility
-  access), the Duo's inner rows run in the resizable window at the inner screen's size instead
-  (`devicectl device appResize`, with `-PlainIgnoreOcclusions`), and `summary.txt` says so. That
-  window is not the Duo: no fold and no vertical bar. `--resizable` forces it. There the largest
+- One device per row from the Mac's set (`scripts/lib/sim.zsh`), one at a time: reset before each
+  row and shut down after it (never deleted); the exit trap shuts down any left. Every launch is
+  isolated (`scripts/lib/check-isolation.zsh` runs first).
+- The rows that fold the Duo open (every Duo row but the closed ones) need Device Hub, and they
+  run only where it can be driven: this Mac, and the test Macs named in `PLAIN_FOLD_HOSTS`
+  (`scripts/local.env`; none since 2026-12-17, when both test Macs failed every inner row).
+  `--host fold` sends the run there (the queue's `fold` host is the same set). `--host auto:<test
+  Mac>` waits for this Mac's slot instead; a test Mac named outright stops the run at once with a
+  message. On the Mac that runs it, `scripts/duo-fold.sh --probe` checks Device Hub before the
+  build; a Mac that can't drive it ends the run there (exit 2).
+- `scripts/duo-fold.sh` presses the fold buttons in the device's action bar (help text Closed,
+  Partially Open, Open, Rotate Right). Until the canvas is up after a boot, that spot holds the
+  device's header, whose button has no help text; reading it failed the press with -1728 "Can't
+  get attribute AXHelp". Now every label is read on its own, the button is waited for (up to
+  20 s), then looked for in the whole window by a bounded walk (never `entire contents`: with the
+  Duo booted it ran past 150 s). The sidebar row is found by the simulator's id. A run that finds
+  no button lists the labels it saw in `<row>/duo-fold.log`.
+- When Device Hub can't be driven (the Mac's screen is locked, or the terminal has no
+  Accessibility access), a Duo inner row is NOT captured: `summary.txt` and the run's output say
+  "<row>: NOT captured: <reason>" ("screen locked" when it is) and the run exits 1. A silent
+  stand-in is how unproven rows were read as proven (2026-12-10). The resizable window at the
+  inner screen's size (`devicectl device appResize`, with `-PlainIgnoreOcclusions`) runs only
+  with `--resizable`. That window is not the Duo: no fold and no vertical bar. There the largest
   screen is the whole Resizable display (2560x1440 pt) with the window in its top left corner;
   the sheets step cuts the shots to the window. Known gaps (2026-11-27): a session sometimes never
   takes the app (the shots are then the outer screen, and `summary.txt` says so), and when it
@@ -129,6 +155,14 @@ scripts/matrix.sh --full                                        # every row, bef
   On 2026-11-28 each step there took under 1.5 s, its wait for idle included
   (`SearchSheetIdleTests`; see the polish backlog). The full run, with every capture test,
   takes more than an hour.
+
+## Phone smoke (before a Messages feature's first TestFlight)
+
+Not part of the device pass: a 3-minute run on the spare test iPhone whenever a lane changes
+Messages' notifications or countdowns, before that work's first TestFlight build.
+`scripts/phone-smoke.sh` through the queue's `device` host; what it proves and what it cannot see
+are in `docs/testing.md`, "Phone smoke". It changes nothing on the phone but terminating Plain Dev
+(launched again at the end if it was running); never on the owner's Duo.
 
 ## Device pass (once, at the end)
 

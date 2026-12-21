@@ -2,7 +2,8 @@ import Foundation
 
 /// Post View (docs/research/post-viewing.md, "Post View"; owner, 2026-12-08): a social post that
 /// ends up in Plain shows in Plain's own view of it, the platform's official embed under Plain's
-/// header, with Show Website always on screen. App links come first and are never touched: Post
+/// header, with Show Website always on screen. Only for links met inside Plain (a page, a chat,
+/// a comment, the address field): a link from outside Plain loads its page. App links come first and are never touched: Post
 /// View is decided only once a page's answer has come back, after iOS had its chance to hand
 /// the link to an app. Pure, so the rules are tested without a web view.
 public enum PostViewRules {
@@ -20,11 +21,17 @@ public enum PostViewRules {
         public var from: URL?
         /// The posts the user asked to see as the website in this tab (`websiteKey`).
         public var websiteWanted: Set<String> = []
+        /// The link came from outside Plain (another app with Plain as the default browser, a
+        /// widget, Shortcuts, Spotlight, Handoff): it loads its own page, as Apple's rule for a
+        /// default browser asks ("must navigate directly to the specified destination and render
+        /// the expected web content"; owner, 2026-12-09: "Real page for outside links").
+        public var isFromOutside = false
 
         public init(
             isBackForward: Bool = false, isReload: Bool = false, isFormSubmission: Bool = false, isRestoring: Bool = false,
-            from: URL? = nil, websiteWanted: Set<String> = []
+            from: URL? = nil, websiteWanted: Set<String> = [], isFromOutside: Bool = false
         ) {
+            self.isFromOutside = isFromOutside
             self.isBackForward = isBackForward
             self.isReload = isReload
             self.isFormSubmission = isFormSubmission
@@ -41,6 +48,7 @@ public enum PostViewRules {
     public static func post(for url: URL, final: URL?, navigation: Navigation) -> SocialLink? {
         guard let link = SocialLink(url), FixedChoices.postFramePlatforms.contains(link.platform) else { return nil }
         if navigation.isBackForward || navigation.isReload || navigation.isFormSubmission || navigation.isRestoring { return nil }
+        if navigation.isFromOutside { return nil }
         if navigation.websiteWanted.contains(websiteKey(link)) { return nil }
         let site = CardSite(link.platform).key
         // A tap inside the platform's own site: the user is using the site (signed in, most

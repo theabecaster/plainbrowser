@@ -42,7 +42,7 @@ import Testing
         // Screen Time's and content filters' blocks (WebKit's WKErrorRef.h: 105, 106).
         #expect(LoadFailure(domain: "WebKitErrorDomain", code: 105) == .restricted)
         #expect(LoadFailure(domain: "WebKitErrorDomain", code: 106) == .restricted)
-        #expect(LoadFailure.restricted.message == "This site is restricted on this iPhone.")
+        #expect(LoadFailure.restricted.message == "This site is restricted on this device.")
         // Plain's own content blocking (104, FrameLoadBlockedByContentBlocker) is not Screen Time.
         #expect(LoadFailure(domain: "WebKitErrorDomain", code: 104) == .blockedByPlain)
         #expect(LoadFailure.blockedByPlain.message == "Plain's ad and tracker blocking stopped this page.")

@@ -150,10 +150,15 @@ public final class SessionCookieKeeper {
         // Locked (a launch in the background): the file can't be read yet. Loads go ahead
         // without the saved cookies; `protectedDataDidBecomeAvailable` checks again.
         guard isProtectedDataAvailable(), forgetting == 0 else { return }
+        // Every cookie, never `cookies(for: markerURL)`: a request that carries a URL crashed
+        // launches. On iOS 27 WebKit's message held only a reference to the URL while WebKit
+        // first read the app's app-bound domains, then read it after it was freed (three UI test
+        // launches, 2026-12-16 to 12-21; reproduced by SessionCookieTests; docs/decisions.md, "The
+        // launch cookie check asks for every cookie").
         // No answer: the network process is frozen. Nothing is put back, and the next return
         // checks again.
         guard let hasMarker = await webKit({ [cookies] in
-            await cookies.cookies(for: Self.markerURL).contains { $0.name == Self.markerName }
+            await cookies.allCookies().contains { SavedCookie(keyOf: $0).isMarker }
         }) else { return }
         lastCheckFoundLoss = !hasMarker
         guard !hasMarker else {
@@ -171,7 +176,8 @@ public final class SessionCookieKeeper {
     private func restore(_ saved: [SavedCookie]) async -> Bool {
         guard !saved.isEmpty else { return true }
         let start = ContinuousClock.now
-        // The network process just started: only cookies a page set since are here.
+        // The network process just started: only cookies a page set since are here. Asked again,
+        // not taken from the check: a page already open may have set one while the file was read.
         guard let present = await webKit({ [cookies] in Set(await cookies.allCookies().map { SavedCookie(keyOf: $0).key }) }) else {
             return false
         }
@@ -289,7 +295,7 @@ private final class Countdown {
     }
 }
 
-private extension SavedCookie {
+extension SavedCookie {
     /// Only what identifies a cookie (`key`), of any cookie, for the presence check.
     init(keyOf cookie: HTTPCookie) {
         self.init(name: cookie.name, value: "", domain: cookie.domain, path: cookie.path, isSecure: false, isHTTPOnly: false, sameSite: nil)

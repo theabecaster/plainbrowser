@@ -3,6 +3,7 @@ package comments
 import (
 	"bytes"
 	"context"
+	"encoding/json/jsontext"
 	"errors"
 	"net/http"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/modevents"
 	"plainbrowser.com/server/internal/ratelimit"
 )
 
@@ -129,6 +131,10 @@ func (s *Service) HandlePost(w http.ResponseWriter, r *http.Request) error {
 		ParentID *ids.ID `json:"parent_id"`
 		ReplyTo  *ids.ID `json:"reply_to"`
 		Body     string  `json:"body"`
+		// Mentions of friends (mentions.go): kept raw and read only while
+		// the feature is on, so with it off the member is ignored whatever
+		// it holds, as before the feature.
+		Mentions jsontext.Value `json:"mentions"`
 	}
 	if err := decode(w, r, &req); err != nil {
 		return err
@@ -138,9 +144,20 @@ func (s *Service) HandlePost(w http.ResponseWriter, r *http.Request) error {
 	body, bodyOK := CleanBody(req.Body)
 	hash := contentHash(req.Host, req.ParentID, req.ReplyTo, body)
 	links := ParseLinks(body)
+	// A fault in the mentions is answered only for a new comment: a retry
+	// of a stored one gets the stored comment, whatever it sends (§1.1).
+	var mentions []mentionIn
+	var mentionsErr error
+	if bodyOK && len(req.Mentions) > 0 {
+		mentions, mentionsErr = parseMentions(req.Body, body, req.Mentions)
+	}
 	var out *Comment
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		now := s.now()
+		// The mentioned accounts first, before the guard (mentions.go).
+		if err := lockMentioned(ctx, tx, mentions); err != nil {
+			return err
+		}
 		me, err := s.enter(ctx, tx, sess, now)
 		if err != nil {
 			return err
@@ -154,11 +171,26 @@ func (s *Service) HandlePost(w http.ResponseWriter, r *http.Request) error {
 			if owner == nil || *owner != sess.Account || !bodyOK || !bytes.Equal(stored, hash) {
 				return errIDReused
 			}
-			out, err = scanComment(tx.QueryRow(ctx, commentSelect+` WHERE c.id = $1`, req.ID))
-			return err
+			if out, err = scanComment(tx.QueryRow(ctx, commentSelect+` WHERE c.id = $1`, req.ID)); err != nil {
+				return err
+			}
+			return s.attachMentions(ctx, tx, out)
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
+		}
+		if mentionsErr != nil {
+			return mentionsErr
+		}
+		// An id a moderation decision still names (its comment expired or
+		// was deleted) is never a new comment's: the decision, its appeal
+		// and the operator's commands would act on the new one.
+		var named bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM mod_events WHERE comment_id = $1)`, req.ID).Scan(&named); err != nil {
+			return err
+		}
+		if named {
+			return errIDReused
 		}
 		// A new comment: its shape.
 		if !ValidKey(req.Host) {
@@ -175,7 +207,13 @@ func (s *Service) HandlePost(w http.ResponseWriter, r *http.Request) error {
 		if err := writable(mode); err != nil {
 			return err
 		}
-		// Filters.
+		// Filters. The word filter's refusals are counted (after the
+		// rollback, below), and an account past the day's limit is
+		// refused before the filter runs, so a list cannot be read out
+		// by probing it word by word.
+		if err := ratelimit.Check(ctx, tx, now, limBlockedText, idKey(sess.Account)); err != nil {
+			return err
+		}
 		if s.blockedWord(body) {
 			return errBlockedText
 		}
@@ -268,17 +306,55 @@ func (s *Service) HandlePost(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		out, err = scanComment(tx.QueryRow(ctx, commentSelect+` WHERE c.id = $1`, req.ID))
-		return err
+		if err := s.storeMentions(ctx, tx, now, req.ID, sess.Account, body, mentions); err != nil {
+			return err
+		}
+		if out, err = scanComment(tx.QueryRow(ctx, commentSelect+` WHERE c.id = $1`, req.ID)); err != nil {
+			return err
+		}
+		return s.attachMentions(ctx, tx, out)
 	})
 	if err != nil {
 		if db.IsUnique(err, "comments_pkey") {
 			return errIDReused // another account took the id meanwhile
 		}
+		if errors.Is(err, errBlockedText) {
+			return s.countBlockedText(ctx, sess.Account)
+		}
 		return err
 	}
 	httpx.WriteJSON(w, http.StatusCreated, out)
 	return nil
+}
+
+// limBlockedText is the probing limit (docs/research/private-tuning-design.md
+// §2): an account's blocked_text refusals in a UTC day. Past it, posting
+// answers 429 rate_limited until the next day, which the app shows as "You
+// can post again in …". A person rarely trips the filter this often.
+var limBlockedText = ratelimit.Rule{Bucket: "comment_blocked", Limit: 10, Window: 24 * time.Hour}
+
+// countBlockedText counts a blocked_text refusal in its own committed
+// statement, after the post's transaction rolled back (so it holds no second
+// connection, as auth's failure counters), and independent of the request's
+// cancellation. The count is a reservation (one statement looks and
+// counts), so concurrent refusals never answer blocked_text more than the
+// limit allows: past it, the refusal answers the limit's 429 instead. A
+// refusal that cannot be counted answers a server error, never
+// blocked_text: an uncounted refusal would be a free probe.
+func (s *Service) countBlockedText(ctx context.Context, account ids.ID) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	err := ratelimit.Reserve(ctx, s.Pool, s.now(), limBlockedText, idKey(account))
+	var limited *httpx.Error
+	switch {
+	case err == nil:
+		return errBlockedText
+	case errors.As(err, &limited):
+		return limited
+	default:
+		s.Log.Error("blocked_text count failed", "bucket", limBlockedText.Bucket)
+		return httpx.ErrInternal
+	}
 }
 
 func pathID(r *http.Request) (ids.ID, error) {
@@ -318,7 +394,7 @@ func (s *Service) HandleDelete(w http.ResponseWriter, r *http.Request) error {
 			}
 			return httpx.ErrForbidden
 		}
-		return deleteOwn(ctx, tx, c, root)
+		return deleteOwn(ctx, tx, c, root, s.now())
 	})
 	if err != nil {
 		return err
@@ -329,16 +405,18 @@ func (s *Service) HandleDelete(w http.ResponseWriter, r *http.Request) error {
 
 // deleteOwn is §7's delete rule for a comment its author deletes. The
 // caller holds the root's and the comment's locks.
-func deleteOwn(ctx context.Context, tx pgx.Tx, c, root *row) error {
+func deleteOwn(ctx context.Context, tx pgx.Tx, c, root *row, now time.Time) error {
 	switch c.State {
 	case "deleted":
 		return nil
 	case "held", "removed":
 		// Its author no longer sees it. The text goes; the state stays
 		// hidden for good, so a deletion never loosens moderation. The
-		// report keeps its copy.
-		_, err := tx.Exec(ctx, `UPDATE comments SET state = 'removed', body = NULL WHERE id = $1`, c.ID)
-		return err
+		// report keeps its copy. Its decision closes (E9).
+		if err := deleteHidden(ctx, tx, c, now); err != nil {
+			return err
+		}
+		return dropClearedMentions(ctx, tx, &c.ID)
 	}
 	if c != root {
 		// A visible reply goes.
@@ -367,8 +445,10 @@ func deleteOwn(ctx context.Context, tx pgx.Tx, c, root *row) error {
 	if _, err := tx.Exec(ctx, `DELETE FROM comment_likes WHERE comment_id = $1`, c.ID); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `UPDATE comments SET state = 'deleted', body = NULL, like_count = 0 WHERE id = $1`, c.ID)
-	return err
+	if _, err := tx.Exec(ctx, `UPDATE comments SET state = 'deleted', body = NULL, like_count = 0 WHERE id = $1`, c.ID); err != nil {
+		return err
+	}
+	return dropClearedMentions(ctx, tx, &c.ID)
 }
 
 // HandleLike is PUT /v1/comments/{id}/like. A repeat changes nothing.
@@ -478,8 +558,8 @@ func (s *Service) HandleUnlike(w http.ResponseWriter, r *http.Request) error {
 
 // HandleReport is POST /v1/comments/{id}/report (§10). One report per
 // reporter per comment: a repeat, with any report_id, answers the first
-// and changes nothing. A report never hides anything by itself. It works
-// in every mode.
+// and changes nothing. One report never hides anything by itself; the
+// automatic hold needs several (moderation §5.5). It works in every mode.
 func (s *Service) HandleReport(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
@@ -553,11 +633,22 @@ func (s *Service) HandleReport(w http.ResponseWriter, r *http.Request) error {
 			// The row appeared after the locks were taken: start over.
 			return errStartOver
 		}
+		// An id a purged report's entry, hold or keep still names is not a
+		// new report's (modevents.ReportIDNamed).
+		if named, err := modevents.ReportIDNamed(ctx, tx, modevents.ReportComment, req.ReportID); err != nil {
+			return err
+		} else if named {
+			return errIDReused
+		}
 		if err := ratelimit.Count(ctx, tx, now, sess.Account, "report", reportsPerDay, 1, ratelimit.Day); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO comment_reports (id, comment_id, reporter, category, note, host, author, body_copy, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`, req.ReportID, c.ID, sess.Account, req.Category, req.Note, c.Host, *c.Account, *c.Body, now)
+		copied, err := mentionsCopy(ctx, tx, c.ID)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO comment_reports (id, comment_id, reporter, category, note, host, author, body_copy, mentions_copy, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`, req.ReportID, c.ID, sess.Account, req.Category, req.Note, c.Host, *c.Account, *c.Body, copied, now)
 		if db.IsUnique(err, "comment_reports_pkey") {
 			return errIDReused
 		}
@@ -567,10 +658,23 @@ func (s *Service) HandleReport(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	// After the commit, the owner push. A failure never fails the report.
-	if stored && s.OwnerPush != nil {
-		if err := s.OwnerPush(context.WithoutCancel(ctx)); err != nil {
-			s.Log.Error("comment report", "kind", "owner_push")
+	// After the commit: the automatic hold, the owner push and the alert
+	// job's wake. A failure never fails the report; the alert job tries
+	// the hold again within a minute.
+	if stored {
+		bg := context.WithoutCancel(ctx)
+		hctx, cancel := context.WithTimeout(bg, 5*time.Second)
+		if _, err := AutoHold(hctx, s.Pool, id, s.Hold, s.now()); err != nil {
+			s.Log.Error("comment report", "kind", "auto_hold")
+		}
+		cancel()
+		if s.OwnerPush != nil {
+			if err := s.OwnerPush(bg); err != nil {
+				s.Log.Error("comment report", "kind", "owner_push")
+			}
+		}
+		if s.ReportStored != nil {
+			s.ReportStored()
 		}
 	}
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"report_id": answer, "status": "received"})
@@ -656,3 +760,6 @@ func (s *Service) HandleLiked(w http.ResponseWriter, r *http.Request) error {
 	httpx.WriteJSON(w, http.StatusOK, out)
 	return nil
 }
+
+// idKey is an account id as a rate_limits key.
+func idKey(id ids.ID) []byte { return id[:] }

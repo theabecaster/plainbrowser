@@ -182,7 +182,7 @@ Composer (after a tap on Ana)             Signed out: chip → Passport screen
 | Name in the sheet | "Plain", with the app icon |
 | Accepts | 1 link or text (`PlainShare/Info.plist`, `NSExtensionActivationRule`). Photos and video were planned and are not accepted (`docs/decisions.md`, "Messages: extensions") |
 | People row | Conversations are donated with `INSendMessageIntent` after each send. iOS may show them in its people row; that is not guaranteed |
-| UI | A paper card with a pinned header, Cancel, that never scrolls away. Under it: the preview (card or thumbnail), a search field, then the people grid (owner, 2026-12-07): round faces with the name under each, three to a phone's row, most recent first, as Send in Plain shows them. Once someone is picked, "Add a message…" and Send rise from the bottom, above the keyboard. The body scrolls, so at large text and with the keyboard up Cancel and Send stay reachable |
+| UI | A paper card at the screen's foot over the dimmed host app, as tall as its content (2026-12-09, share-sheet-design: the extension is presented over the full screen and draws its own card, since a share extension's sheet has only the large detent). A pinned header (grabber, Cancel) that never scrolls away; the link as one compact line; the people grid (owner, 2026-12-07; denser 2026-12-09): 56 pt faces with two-line names, four to a phone's row, most recent first; a search field only past three rows of faces. The card's foot holds Read Later and Add to Favorites while nobody is picked, then "Add a message…" with Send inside it, above the keyboard. The body scrolls, so at large text and with the keyboard up Cancel and Send stay reachable. docs/state-rules.md, "The share sheet" |
 | Picking several | Each pick shows the accent ring and a check on its face. Send names the outcome: "Send to Ana", or "Send to 2" with VoiceOver "Send separately to Ana and Leo". Several picks send separate one-to-one messages and never create a group |
 | Card | Built in the extension: Open Graph or the site's oEmbed over `URLSession`, no WebKit, no cookies. It starts while the person picks; Send waits for it at most `FixedChoices.messagesShareCardWait` (4 s), then sends with what it has (the sharing app's title and picture fill in) |
 | Sending | Writes one handoff record per recipient first (App Group), then seals and posts to Plain's server itself (`messages.md` §8, "The app"; `docs/decisions.md`, "Share sheet: Send sends") |
@@ -235,8 +235,8 @@ for.
 
 | Event | Rule |
 |---|---|
-| Unfold with Messages open | It moves into the side pane's Messages section. The draft, reply target, scroll position and focus are kept; the keyboard returns if the field had focus |
-| Fold with Messages in the pane | The pane hides (`state-rules.md:376`), and Messages comes up full screen with the same state. Only if Messages was the pane's section |
+| Unfold with Messages open | It moves into the side pane's Messages section. The draft, reply target, scroll position and focus are kept; the keyboard returns if the field had focus. A post open over the chat stays open, in the page area beside the pane (where one opened there shows); during the card's zoom it moves there as the zoom lands |
+| Fold with Messages in the pane | The pane hides (`state-rules.md:376`), and Messages comes up full screen with the same state. Only if Messages was the pane's section. Under a sheet or the switcher Messages cannot come up over the window, so it closes, and a post open beside the chat closes with it |
 | iPad compact ↔ regular | Same as fold and unfold |
 | Private lock | Messages is not private; the lock covers private tabs only. Posts opened in a private window are private tabs and lock with them |
 | Notification tap, several windows | Opens in the most recently active foreground window (`targetContentIdentifier`). A window already showing the conversation takes focus |

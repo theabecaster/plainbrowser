@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// The spellings a form may want for a state or a country: a text field takes what the user
 /// saved, a list of choices may hold the code or the name.
@@ -43,19 +44,79 @@ enum Regions {
         "AT": ["Österreich"], "KR": ["Korea", "Republic of Korea"], "RU": ["Russian Federation"],
     ]
 
+    private static let isoRegionCodes: [String] = Locale.Region.isoRegions
+        .map(\.identifier)
+        .filter { $0.count == 2 }
+
+    private static let isoRegionSet: Set<String> = Set(isoRegionCodes)
+
+    private struct NameHit: Sendable {
+        let index: Int
+        let code: String
+    }
+
+    private struct LocaleCache: Sendable {
+        var identifier: String
+        var names: [String: NameHit]
+    }
+
+    private static let aliasLookup: [String: String] = {
+        var map: [String: String] = [:]
+        for (code, names) in aliases {
+            for name in names {
+                let key = fold(name)
+                if map[key] == nil { map[key] = code }
+            }
+        }
+        return map
+    }()
+
+    private static let englishNames: [String: NameHit] = buildNameMap(for: english)
+    private static let currentLocaleCache = Mutex<LocaleCache?>(nil)
+
+    private static func fold(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+    }
+
+    private static func buildNameMap(for locale: Locale) -> [String: NameHit] {
+        var map: [String: NameHit] = [:]
+        map.reserveCapacity(isoRegionCodes.count)
+        for (index, code) in isoRegionCodes.enumerated() {
+            guard let name = locale.localizedString(forRegionCode: code) else { continue }
+            let key = fold(name)
+            if map[key] == nil { map[key] = NameHit(index: index, code: code) }
+        }
+        return map
+    }
+
+    private static func currentLocaleNames(for locale: Locale) -> [String: NameHit] {
+        let id = locale.identifier
+        if let cached = currentLocaleCache.withLock({ $0?.identifier == id ? $0?.names : nil }) {
+            return cached
+        }
+        let built = buildNameMap(for: locale)
+        currentLocaleCache.withLock { $0 = LocaleCache(identifier: id, names: built) }
+        return built
+    }
+
     /// The two-letter code of what the user typed or a form sent ("United States", "usa", "US"),
     /// nil when Plain doesn't know it.
     static func countryCode(for text: String) -> String? {
         let typed = text.trimmingCharacters(in: .whitespaces)
         guard !typed.isEmpty else { return nil }
         let upper = typed.uppercased()
-        let regions = Locale.Region.isoRegions.map(\.identifier).filter { $0.count == 2 }
-        if upper.count == 2, regions.contains(upper) { return upper }
-        func same(_ a: String, _ b: String) -> Bool { a.compare(b, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
-        if let alias = aliases.first(where: { $0.value.contains { same($0, typed) } }) { return alias.key }
-        return regions.first { code in
-            [english.localizedString(forRegionCode: code), Locale.current.localizedString(forRegionCode: code)]
-                .compactMap { $0 }.contains { same($0, typed) }
+        if upper.count == 2, isoRegionSet.contains(upper) { return upper }
+        let key = fold(typed)
+        if let alias = aliasLookup[key] { return alias }
+        let en = englishNames[key]
+        let current = Locale.current
+        if current.identifier == english.identifier { return en?.code }
+        let cur = currentLocaleNames(for: current)[key]
+        switch (en, cur) {
+        case let (a?, b?): return a.index <= b.index ? a.code : b.code
+        case let (a?, nil): return a.code
+        case let (nil, b?): return b.code
+        case (nil, nil): return nil
         }
     }
 

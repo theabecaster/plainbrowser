@@ -90,7 +90,12 @@ final class IntroTests: XCTestCase {
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: on, object: toggle)], timeout: 4), .completed,
                        "the demo did not turn blocking on")
         toggle.switches.firstMatch.tap()
-        XCTAssertEqual(toggle.value as? String, "0")
+        // The switch's value reaches the accessibility tree a moment after the touch: read too
+        // soon it is still on (probed 2026-12-16: every tap turns it, and the demo's own play
+        // never turns it back, before, during or after it).
+        let off = NSPredicate(format: "value == '0'")
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: off, object: toggle)], timeout: 3), .completed,
+                       "the tap did not turn blocking off")
 
         // Without the default-browser step, the demo is the last step.
         let go = app.buttons["introLetsGo"]
@@ -261,6 +266,45 @@ final class IntroTests: XCTestCase {
         XCTAssertFalse(log[release.upperBound...].contains("haptics:"), "something after the release: \(log)")
     }
 
+    /// The device's volume at zero (owner, 2026-12-17): the music is not heard, so the glyph shows
+    /// Off and nothing of the haptic music is felt. Its tap opens the volume slider beside it
+    /// (a stand-in here: a simulator draws no system slider); sliding up turns the glyph On, the
+    /// music is felt again, and the slider tucks away. The user's own choice is never changed.
+    func testVolumeAtZeroShowsOffAndTheSliderBringsTheMusicBack() throws {
+        let app = launch(Self.hapticMusic + ["-PlainSystemVolume", "0"])
+        let glyph = app.descendants(matching: .any)["introMusicToggle"].firstMatch
+        XCTAssertTrue(app.buttons["introSkip"].waitFor(timeout: 8), "the intro did not show")
+        XCTAssertTrue(glyph.waitFor(timeout: 3), "no music glyph: \(soundtrackLog(app))")
+        waitForSoundtrack(app, "started:audio")
+        XCTAssertEqual(glyph.value as? String, "Off", "the volume is at zero")
+        let felt = UIDevice.current.userInterfaceIdiom == .phone
+        // Long enough for the promise's scene to have been felt, were it allowed.
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        XCTAssertFalse(soundtrackLog(app).contains("haptics:scene"), "felt at zero volume: \(soundtrackLog(app))")
+        XCTAssertFalse(soundtrackLog(app).contains("music:muted"), "the user's choice changed: \(soundtrackLog(app))")
+
+        glyph.tap()
+        let slider = app.sliders["introVolumeSlider"]
+        XCTAssertTrue(slider.waitFor(timeout: 2), "no volume slider")
+        // Beside the glyph, on its row, before it (read once its spring has settled; its thumb's
+        // shadow may reach into the glyph's padding).
+        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        XCTAssertEqual(slider.frame.midY, glyph.frame.midY, accuracy: 2)
+        XCTAssertLessThan(slider.frame.midX, glyph.frame.minX)
+        XCTAssertGreaterThan(slider.frame.width, 100)
+        XCTAssertEqual(glyph.value as? String, "Off", "the tap alone sets no volume")
+
+        slider.adjust(toNormalizedSliderPosition: 0.5)
+        for _ in 0..<20 where glyph.value as? String != "On" { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
+        XCTAssertEqual(glyph.value as? String, "On", "the volume is up")
+        if felt { waitForSoundtrack(app, "haptics:scene:promise:") }
+        // It tucks away once the volume has settled.
+        let gone = Date().addingTimeInterval(4)
+        while slider.exists, Date() < gone { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+        XCTAssertFalse(slider.exists, "the slider stayed")
+        XCTAssertFalse(soundtrackLog(app).contains("music:muted"), "the user's choice changed: \(soundtrackLog(app))")
+    }
+
     /// Never saved (owner, 2026-12-05): Off on one launch's intro is On again on the next, heard
     /// and felt from the start.
     func testMusicChoiceIsNotSaved() throws {
@@ -419,11 +463,19 @@ final class IntroTests: XCTestCase {
         if !app.wait(for: .runningBackground, timeout: 8), turnOn.exists { turnOn.tap() }
         // Settings comes up; coming back is what a user does after turning it on.
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 20), "Settings did not open")
+        // The moment of the return, for a recording's strip (`matrix.sh --record`).
+        print("intro-return-at \(Date().timeIntervalSince1970)")
         app.activate()
         XCTAssertTrue(app.descendants(matching: .any)["introAIReady"].waitFor(timeout: 5), "no check mark after returning")
+        // What a person can tap: the one button, its words changed, and Turn On gone. The tap's
+        // rule (never Settings once ready) is IntroGateTests'; here the accessibility snapshot
+        // gets a moment to show the new name.
         XCTAssertFalse(app.buttons["introTurnOnAI"].exists)
         let go = app.buttons["introLetsGo"]
-        XCTAssertTrue(go.waitFor(timeout: 3))
+        let hittable = expectation(for: NSPredicate(format: "exists == true AND hittable == true"), evaluatedWith: go)
+        XCTAssertEqual(XCTWaiter().wait(for: [hittable], timeout: 2), .completed, "the button can be tapped as the step is ready")
+        // A matrix run records the swap: the step stays a moment before the tap.
+        if ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1" { RunLoop.current.run(until: Date().addingTimeInterval(2)) }
         go.tap()
         assertSearchFieldFocused(app)
     }

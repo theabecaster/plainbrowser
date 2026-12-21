@@ -61,6 +61,9 @@ extension BrowserViewController {
     @discardableResult
     func combineTabs(_ tab: TabID, onto target: TabID) -> Bool {
         guard applyCombine(tab, onto: target) else { return false }
+        // The tab carried lands in the right pane, which the side pane covers: it closes for it,
+        // as for Open in Other Pane (owner, 2026-12-10, "Show the page").
+        givePageItsRoom(for: .otherPane, cause: .user)
         // ⌘Z parts them; ⇧⌘Z joins them again.
         registerUndoSplitChange(
             String(localized: "Split Tabs"),
@@ -74,10 +77,10 @@ extension BrowserViewController {
     /// starts a split, ⌘Z parts it, back to the page that was on screen, and ⇧⌘Z joins it again,
     /// as a drag's combine (Split Tabs). Over a split already on screen it only changes the other
     /// pane's page, which has no undo.
-    func openInOtherPaneFromMenu(_ id: TabID) {
+    func openInOtherPaneFromMenu(_ id: TabID, cause: PaneCause) {
         let wasSplit = isSplit
         let before = currentTab?.id
-        openInOtherPane(session.tabs.tab(id))
+        openInOtherPane(session.tabs.tab(id), cause: cause)
         guard !wasSplit, let split = session.tabs.split(of: id), split.tabs.count == 2 else { return }
         let (left, right, focused) = (split.tabs[0], split.tabs[1], split.focused)
         registerUndoSplitChange(
@@ -213,7 +216,7 @@ extension BrowserViewController {
             let towardLeading = goneFrame.minX < from.minX
             let closed = CGRect(x: towardLeading ? goneFrame.minX : goneFrame.maxX, y: goneFrame.minY, width: 0, height: goneFrame.height)
             if Motion.prefersCrossfade {
-                Motion.animate(Motion.quick, changes: { picture.alpha = 0 }) { picture.removeFromSuperview() }
+                Motion.animate(Motion.quick, changes: { picture.alpha = 0 }, completion: Motion.ensured(Motion.quickSpring) { picture.removeFromSuperview() })
                 return
             }
             UIView.performWithoutAnimation { slot.frame = host.convert(from, to: container) }
@@ -221,7 +224,7 @@ extension BrowserViewController {
                 slot.frame = rest
                 picture.frame = closed
                 picture.alpha = 0
-            }) { picture.removeFromSuperview() }
+            }, completion: Motion.ensured(Motion.reflowSpring) { picture.removeFromSuperview() })
         }
     }
 
@@ -242,11 +245,22 @@ extension BrowserViewController {
     /// shows the store's panes, the focused page sits in the focused pane's slot (its web view
     /// changes parent, no reload), and pages no pane shows leave the screen. Cheap when nothing
     /// changed: the layout compares, and the slots already match.
+    /// The tab on screen left the store by a change made in another window (a Reopen there
+    /// showed a tab here in place of this window's fallback, which went with no trace): the
+    /// store's choice shows, never a tab whose web view the pool let go. Under the switcher it
+    /// waits for the switcher to go (`removeGallery`).
+    func showStoreChoiceIfCurrentLeft() {
+        guard session.tabs.isSessionLoaded, !isShowingGallery, let current = currentTab, session.tabs.entry(current.id) == nil,
+              let id = session.tabs.selectedID else { return }
+        show(session.tabs.tab(id))
+    }
+
     func settlePanesWithStore() {
         guard isViewLoaded else { return }
         // Every change of the store comes here (a title, a load's progress): a pass only when the
         // panes changed in what the layout reads.
         if needsPaneLayout { updateDuoLayout() }
+        showStoreChoiceIfCurrentLeft()
         // A split the store brought back by itself (the tab a closed tab handed its pane to was
         // a half of one): its focused half is the page the bar acts on.
         if session.tabs.isSessionLoaded, session.tabs.shownSplit != nil, let id = session.tabs.selectedID,

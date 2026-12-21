@@ -18,13 +18,13 @@ Run both from the feature's worktree, with output to files under `build/reviews/
 - **Code and performance:**
 
   ```
-  codex exec -s read-only -o build/reviews/code-<round>.md "Review the changes in \`git diff dev...HEAD\` (run it) as an adversarial reviewer: find what breaks, leaks, regresses or confuses a user; default to broken unless the code proves otherwise. <brief + AGENTS.md rules + perf numbers; tag each finding blocking or polish with file:line>"
+  codex exec -m gpt-6.3-astra -s read-only -o build/reviews/code-<round>.md "Review the changes in \`git diff dev...HEAD\` (run it) as an adversarial reviewer: find what breaks, leaks, regresses or confuses a user; default to broken unless the code proves otherwise. <brief + AGENTS.md rules + perf numbers; tag each finding blocking or polish with file:line>"
   ```
 
 - **Design:**
 
   ```
-  codex exec -s read-only -i <screenshot>... -i <frame>... -o build/reviews/design-<round>.md "<brief + docs/ui-reference.md + motion rows; tag each finding blocking or polish>"
+  codex exec -m gpt-6.3-astra -s read-only -i <screenshot>... -i <frame>... -o build/reviews/design-<round>.md "<brief + docs/ui-reference.md + motion rows; tag each finding blocking or polish>"
   ```
 
 ## The loop
@@ -55,12 +55,14 @@ Run both from the feature's worktree, with output to files under `build/reviews/
 
 ## TestFlight hotfixes
 
-A bug that TestFlight testers hit gets a small lane of its own: the fix, `dev`, `main`, and a
-TestFlight build, quickly. It skips the queue of bigger work; the perf A/B follows it as usual.
+A bug that TestFlight testers hit gets a small lane of its own: the fix, `dev`, and a
+TestFlight build from `dev`, quickly. It skips the queue of bigger work; the perf A/B follows it as usual.
 
 ## Branches
 
-`dev` is where work happens and feeds TestFlight; `main` is the latest release. After the App Store
+`dev` is where work happens, and every TestFlight build is cut from `dev`. `main` holds production
+builds only: `dev` is merged into `main` when there is a release candidate for the App Store, never
+for a TestFlight build (owner, 2026-12-09). After the App Store
 launch, production fixes go on `release/<version>` branches.
 
 ## Keeping it lean

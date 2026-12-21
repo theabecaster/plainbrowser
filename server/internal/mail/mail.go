@@ -1,5 +1,7 @@
-// Package mail sends the server's one kind of email: the sign-in code
-// (docs/messages-auth.md §4A). A Sender is chosen at start from the
+// Package mail sends the server's email: the sign-in code
+// (docs/messages-auth.md §4A), the notice of a Start Fresh
+// (docs/messages-api.md §4D), the operator's report alerts, and the ban
+// notices (docs/research/mod-notices-design.md §6). A Sender is chosen at start from the
 // configuration: Resend's HTTP API, the log (dev only), or a Recorder in
 // tests.
 package mail
@@ -24,6 +26,9 @@ type Message struct {
 	Text    string
 	// HTML is the same message as simple HTML; empty sends text only.
 	HTML string
+	// IdempotencyKey, when set, makes a resend of the same message within
+	// 24 hours a no-op at Resend (its Idempotency-Key header).
+	IdempotencyKey string
 }
 
 // Sender sends a message, or says why it could not.
@@ -85,6 +90,9 @@ func (r Resend) Send(ctx context.Context, m Message) error {
 	}
 	req.Header.Set("Authorization", "Bearer "+r.APIKey)
 	req.Header.Set("Content-Type", "application/json")
+	if m.IdempotencyKey != "" {
+		req.Header.Set("Idempotency-Key", m.IdempotencyKey)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return err
@@ -98,12 +106,17 @@ func (r Resend) Send(ctx context.Context, m Message) error {
 }
 
 // Recorder keeps every message, for tests. Fail, when set, is returned
-// instead of keeping the message.
+// instead of keeping the message. LoseReply keeps the message and still
+// answers an error: a send whose answer was lost.
 type Recorder struct {
-	mu   sync.Mutex
-	sent []Message
-	Fail error
+	mu        sync.Mutex
+	sent      []Message
+	Fail      error
+	LoseReply bool
 }
+
+// errReplyLost is LoseReply's answer.
+var errReplyLost = errors.New("mail: the answer was lost")
 
 // Send records the message.
 func (r *Recorder) Send(_ context.Context, m Message) error {
@@ -113,7 +126,17 @@ func (r *Recorder) Send(_ context.Context, m Message) error {
 		return r.Fail
 	}
 	r.sent = append(r.sent, m)
+	if r.LoseReply {
+		return errReplyLost
+	}
 	return nil
+}
+
+// SetLoseReply sets or clears LoseReply.
+func (r *Recorder) SetLoseReply(on bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.LoseReply = on
 }
 
 // SetFail sets or clears the failure.

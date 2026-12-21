@@ -56,6 +56,14 @@ import Testing
         #expect(ShareGrid.columns(width: 2000, accessible: false) == ShareGrid.maxColumns)
         #expect(ShareGrid.columns(width: 0, accessible: false) == 3, "before the first layout")
         #expect(ShareGrid.nameLines(accessible: false) == 1 && ShareGrid.nameLines(accessible: true) == 2)
+        // The Share extension's denser grid: four to a row on every phone, five on the Duo's
+        // outer screen, two at the accessibility sizes, as the larger grid.
+        let card = ShareGrid.Card.minColumnWidth
+        #expect(ShareGrid.columns(width: 343, accessible: false, narrowest: card) == 4, "an SE inside the margins")
+        #expect(ShareGrid.columns(width: 370, accessible: false, narrowest: card) == 4, "an iPhone 17")
+        #expect(ShareGrid.columns(width: 408, accessible: false, narrowest: card) == 4, "the Pro Max")
+        #expect(ShareGrid.columns(width: 434, accessible: false, narrowest: card) == 5, "the Duo's outer screen")
+        #expect(ShareGrid.columns(width: 343, accessible: true, narrowest: card) == 2)
     }
 
     @Test func aFaceHasTheSameWashAsInMessages() {

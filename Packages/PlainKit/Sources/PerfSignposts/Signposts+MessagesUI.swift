@@ -5,6 +5,19 @@ import os
 extension Signposts {
     /// Interval: the Messages chip tapped (or the pane's section picked), until the list has drawn.
     public static let messagesOpen: StaticString = "messages.open"
+    /// Interval: the one-time repair of every conversation's list time from its messages
+    /// (storage migration `m15.list-time`; docs/state-rules.md, "Messages: list order").
+    public static let messagesListTimeRepair: StaticString = "messages.listTimeRepair"
+    /// Event: the list's order changed under the person: a conversation moved up with new
+    /// activity (message: how many rows moved), or the move waited for a scroll or swipe to end.
+    public static let messagesListReorder: StaticString = "messages.listReorder"
+    /// Event: a pinned chat held and moved among the pinned (owner, 2026-12-18): "lift", then
+    /// "moved" (dropped in a new place), "home" (dropped where it was) or "cancel" (let go away
+    /// from the grid); "voiceOver" for a VoiceOver Move Before or Move After.
+    public static let messagesPinReorder: StaticString = "messages.pinReorder"
+    /// Interval: a pinned chat carried, from the lift (the finger moved off the menu's hold) until
+    /// it has landed in its place, or back home (fix-pinned-drop-fade, 2026-12-18).
+    public static let messagesPinCarry: StaticString = "messages.pinCarry"
     /// Event: Messages closed (Done, or the pane left its section).
     public static let messagesClose: StaticString = "messages.close"
     /// Event: an entry point to Messages tapped ("pill", "start"); the open's own interval follows.
@@ -16,8 +29,14 @@ extension Signposts {
     public static let messagesOpenConversation: StaticString = "messages.openConversation"
     /// Event: a conversation left (Back, the edge swipe).
     public static let messagesLeaveConversation: StaticString = "messages.leaveConversation"
-    /// Interval: one window of a conversation measured off the main thread (message: the count).
+    /// Interval: one window of a conversation measured off the main thread (message: the count),
+    /// or a send's tail measured on the main thread ("tail N").
     public static let messagesMeasure: StaticString = "messages.measure"
+    /// Interval: measured rows shown on the main thread (message: the row count): the diff, the
+    /// layout's heights, the cells. What one arrival, a send or an earlier page costs a frame.
+    public static let messagesApply: StaticString = "messages.apply"
+    /// Interval: an earlier page asked for near the top of a conversation, until its rows show.
+    public static let messagesLoadEarlier: StaticString = "messages.loadEarlier"
     /// Interval: Send tapped, until the new bubble is on screen.
     public static let messagesSend: StaticString = "messages.send"
     /// Event: Retry on a message that did not leave.
@@ -34,10 +53,15 @@ extension Signposts {
     public static let messagesEdit: StaticString = "messages.edit"
     /// Event: a message unsent.
     public static let messagesUnsend: StaticString = "messages.unsend"
+    /// Event: Delete for Me on a message that left (message: "chat" or "gallery").
+    public static let messagesDeleteForMe: StaticString = "messages.deleteForMe"
     /// Event: a message's text or link copied.
     public static let messagesCopy: StaticString = "messages.copy"
     /// Event: jump to the latest message.
     public static let messagesJumpToLatest: StaticString = "messages.jumpToLatest"
+    /// Event: a conversation that follows its newest message found it below the view after a
+    /// change (message: the change and how far below, in points). Never expected: a bug's trace.
+    public static let messagesFollowBroken: StaticString = "messages.followBroken"
     /// Event: a quote tapped, the conversation jumps to the original.
     public static let messagesJumpToQuote: StaticString = "messages.jumpToQuote"
     /// Event: "Not delivered to … · Review" tapped, the conversation goes to the key change row.
@@ -78,9 +102,11 @@ extension Signposts {
     public static let messagesCheckCode: StaticString = "messages.checkCode"
 
     // Photos, videos and files (media-ui lane, 2026-12-07).
-    /// Event: the composer's attach menu picked a source (message: photos, camera, files).
+    /// Event: the composer's attach menu picked a source (message: photos, camera, files), or
+    /// photos or videos were pasted into the field or dropped on it (message: paste, drop).
     public static let messagesAttach: StaticString = "messages.attach"
-    /// Interval: picked items made ready for the tray (copies, small pictures), from the picker's close.
+    /// Interval: picked items made ready for the tray (copies, small pictures), from the picker's close,
+    /// the paste or the drop.
     public static let messagesPick: StaticString = "messages.pick"
     /// Event: photos, videos or files sent (message: how many).
     public static let messagesSendMedia: StaticString = "messages.sendMedia"
@@ -102,6 +128,10 @@ extension Signposts {
     public static let messagesCancelUpload: StaticString = "messages.cancelUpload"
     /// Event: a double tap opened the quick reactions.
     public static let messagesTapback: StaticString = "messages.tapback"
+    /// Interval: a hold on a message, from the press that lifts it until its menu is up.
+    public static let messagesMenuLift: StaticString = "messages.menu.lift"
+    /// Interval: a message's menu closing, until the message is back in its row.
+    public static let messagesMenuDrop: StaticString = "messages.menu.drop"
     /// Event: "Edited" opened or closed a message's earlier versions.
     public static let messagesEditHistory: StaticString = "messages.editHistory"
     /// Interval: the conversation scrolled in the media scroll test (UI tests read it).

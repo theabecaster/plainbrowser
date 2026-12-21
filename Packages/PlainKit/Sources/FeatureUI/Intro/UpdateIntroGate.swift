@@ -38,11 +38,10 @@ public nonisolated enum UpdateIntroGate {
         defaults.set(intro.sequence, forKey: newestKey)
     }
 
-    /// Onboarding finished or was skipped: the new user met the feature there (or chose not to),
-    /// so the current intro is spent, whatever its ships flag says (§2.3).
+    /// Onboarding finished or was skipped: the new user met the features there (or chose not
+    /// to), so every declared intro is spent, whatever its ships flag says (§2.3).
     public static func onboardingFinished(defaults: UserDefaults = TestIsolation.defaults) {
-        guard let current = UpdateIntros.current else { return }
-        markSeen(current, defaults: defaults)
+        for intro in UpdateIntros.declared { markSeen(intro, defaults: defaults) }
     }
 
     private static func seen(_ defaults: UserDefaults) -> [String: Int] {

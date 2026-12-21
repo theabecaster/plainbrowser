@@ -98,14 +98,68 @@ final class PassportCaptureTests: XCTestCase {
             app.launchArguments += ["-PlainPassport", scene == "setup-confirm" ? "setup-missing" : scene]
             app.launch()
             pause(4)
+            // The other account's question comes once the made-up sign-in has run, later on a
+            // slower screen (duo-inner-ax5 caught the code step): the shot waits for it.
+            if scene == "switch" {
+                let asked = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'This is a different account'")).firstMatch
+                XCTAssertTrue(asked.waitFor(timeout: 20), "the switch scene never asked")
+                pause(1)
+            }
             if scene == "setup-confirm" {
-                let button = app.buttons["passportSetupAgain"]
+                let button = app.buttons["passportStartFresh"]
                 if button.waitFor(timeout: 5) { button.tap() }
                 pause(1.5)
             }
             shot("passport-\(scene)")
             app.terminate()
         }
+    }
+
+    /// The end of the signed-in Passport (owner, 2026-12-09): Sign Out, then Delete Account apart,
+    /// and Delete Account's confirmation over it.
+    func testCapture7DeleteAccount() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainPassport", "home"]
+        app.launch()
+        let delete = app.buttons["passportDelete"]
+        _ = app.descendants(matching: .any)["passportCard"].firstMatch.waitFor(timeout: 10)
+        pause(2)
+        // To the list's end: the last thing on the screen shows whole.
+        XCTAssertTrue(app.scroll(app.descendants(matching: .any)["passport"].firstMatch, until: delete), "Delete Account is on screen")
+        shot("passport-end")
+        if delete.isHittable {
+            delete.tap()
+            pause(1.2)
+            shot("passport-delete-confirm")
+        }
+        app.terminate()
+        // An email account's code step, then a wrong code asked again.
+        let email = XCUIApplication.introSeen()
+        email.launchArguments += ["-PlainPassport", "delete-email"]
+        email.launch()
+        _ = email.descendants(matching: .any)["passportCard"].firstMatch.waitFor(timeout: 10)
+        let button = email.buttons["passportDelete"]
+        XCTAssertTrue(email.scroll(email.descendants(matching: .any)["passport"].firstMatch, until: button), "Delete Account is on screen")
+        guard button.isHittable else { return }
+        button.tap()
+        pause(1)
+        let confirm = email.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Delete Account", "passportDelete")).firstMatch
+        guard confirm.waitFor(timeout: 3) else { return }
+        confirm.tap()
+        let alert = email.alerts.firstMatch
+        guard alert.waitFor(timeout: 8) else { return }
+        pause(0.6)
+        shot("passport-delete-code")
+        let field = alert.textFields.firstMatch
+        field.tap()
+        field.typeText("000000")
+        alert.buttons["Delete Account"].tap()
+        // The alert goes, then comes back with why.
+        _ = alert.waitForNonExistence(timeout: 3)
+        _ = email.alerts.firstMatch.waitFor(timeout: 5)
+        pause(0.8)
+        shot("passport-delete-code-wrong")
+        email.terminate()
     }
 
     /// The camera scene asks for the camera: answered at once, or the system's alert sits over

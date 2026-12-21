@@ -70,6 +70,13 @@ struct SidePanePickerLayout: Equatable {
         trackWidth = x + Self.inset
     }
 
+    /// The narrowest track that gives `count` glyphs their full slot (no word, nothing shared):
+    /// what the side pane's header needs beside the status items to stay on their row.
+    static func glyphsWidth(count: Int, glyph: CGFloat) -> CGFloat {
+        let slot = max(target, ceil(glyph + 2 * glyphPadding))
+        return CGFloat(max(count, 0)) * slot + 2 * inset
+    }
+
     /// Each segment's touch area along the track: its span, with the track's end insets given to
     /// the first and the last, so the areas tile the whole track edge to edge with no dead gap.
     /// The picker gives each the header's full height (44 pt), for touch, the pointer and

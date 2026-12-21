@@ -12,7 +12,7 @@ import WebKit
 @MainActor
 @Suite(.serialized) struct TopFrameTests {
     /// The owner's report: an Instagram ad link to a shop's `/adv/` page showed "This site is
-    /// restricted on this iPhone." (EasyList's `.com/adv/`, no type, blocked the page itself).
+    /// restricted on this device." (EasyList's `.com/adv/`, no type, blocked the page itself).
     static let reportedPage = URL(string:
         "\(TopFrameProbe.scheme)://www.olive-verse.com/adv/christmas2?fbclid=IwZXh0bgNhZW0BMABhZGlkAasdfghjkl&utm_source=ig&utm_medium=paid&utm_id=120200000000000000&utm_content=christmas")!
 

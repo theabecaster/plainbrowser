@@ -13,7 +13,8 @@ import (
 )
 
 // Body validation for report items (protocol §9, §12). Only the kinds a
-// report can show are accepted: text, card, media, file and edit. Every other
+// report can show are accepted: text, card, media, file, edit, reaction and
+// a group's new name or photo (group_meta). Every other
 // kind, and every body that breaks a rule of its kind, is "Could not be
 // verified": it is never shown as text and never supports a ban.
 
@@ -123,6 +124,24 @@ func attachmentRef(v any) bool {
 	return c.ok && isID(m["id"]) && b64Len(m["key"], 32) && b64Len(m["sha256"], 32)
 }
 
+// groupPhotoMax is the sealed size of the largest group photo: a JPEG or
+// PNG of at most 65,536 bytes (protocol §9 group_meta), one chunk, plus its
+// 16-byte tag.
+const groupPhotoMax = 65536 + 16
+
+// groupPhotoRef is an attachment ref that can be a group's photo: a JPEG
+// or PNG of at most 64 KiB, never a video.
+func groupPhotoRef(v any) bool {
+	m, isObject := v.(map[string]any)
+	if !isObject || !attachmentRef(v) {
+		return false
+	}
+	typ, _ := m["type"].(string)
+	size, _ := m["size"].(float64)
+	_, timed := m["duration_ms"]
+	return (typ == "image/jpeg" || typ == "image/png") && size <= groupPhotoMax && !timed
+}
+
 // fileRef checks a file ref (protocol §9 "File ref"): an attachment ref's
 // id, key, sha256, size and expires_at; a lowercase RFC 6838 type; a name
 // a recipient can show. The rules are the app's FileRef (MessagesCore).
@@ -218,8 +237,8 @@ func (c *bodyCheck) card() {
 }
 
 // validBody reports whether body, already parsed with the strict JSON
-// rules, is a text, card, media, file or edit that keeps every rule of its
-// kind.
+// rules, is a text, card, media, file, edit, reaction or group_meta change
+// that keeps every rule of its kind.
 func validBody(body map[string]any) bool {
 	c := bodyCheck{m: body, ok: true}
 	switch kind, _ := body["t"].(string); kind {
@@ -255,6 +274,55 @@ func validBody(body map[string]any) bool {
 			return false
 		}
 		c.str("text", false, 0, 4000)
+	case "reaction":
+		// A reaction can be reported (App Review 1.2): one emoji, at most 32
+		// bytes (protocol §9), on a message named by its client id and author.
+		if !isID(body["target"]) || !isID(body["target_author"]) {
+			return false
+		}
+		if emoji := c.str("emoji", true, 1, 32); len(emoji) > 32 || !emojiOnly(emoji) {
+			return false
+		}
+		if remove, isBool := body["remove"].(bool); !isBool || remove {
+			return false
+		}
+		if answer, has := body["answer"]; has {
+			switch answer {
+			case "in", "late", "out":
+			default:
+				return false
+			}
+		}
+	case "group_meta":
+		// A group's new name or photo can be reported (report-gaps, 2026-12-20):
+		// a change only, as the group's line showed it. A repeat (`of`) and an
+		// ask (`want_photo`) are never a line, so never reported.
+		if !b64Len(body["commit"], 32) {
+			return false
+		}
+		if _, has := body["of"]; has {
+			return false
+		}
+		if _, has := body["want_photo"]; has {
+			return false
+		}
+		// A photo beside a name or a removal is still an attachment ref
+		// (the app refuses the body otherwise); only a photo change's is read.
+		if photo, has := body["photo"]; has && !attachmentRef(photo) {
+			return false
+		}
+		switch {
+		case body["name"] != nil:
+			c.str("name", true, 0, 64)
+		case body["no_photo"] != nil:
+			if body["no_photo"] != true {
+				return false
+			}
+		default:
+			if !groupPhotoRef(body["photo"]) || !b64Len(body["photo_hash"], 32) {
+				return false
+			}
+		}
 	case "edit":
 		if !isID(body["target"]) {
 			return false
@@ -271,4 +339,28 @@ func validBody(body map[string]any) bool {
 		return false
 	}
 	return c.ok
+}
+
+// emojiOnly reports whether s carries no words: no letter, space or control,
+// and a digit, # or * only as a keycap's base. The app shows a reaction's
+// first emoji only, so a report must not carry words its reporter never saw.
+func emojiOnly(s string) bool {
+	runes := []rune(s)
+	for i, r := range runes {
+		switch {
+		case r == 0x200D || r == 0xFE0F || r == 0xFE0E || (r >= 0xE0020 && r <= 0xE007F):
+			// Joiner, variation selectors and tags: parts of an emoji.
+		case unicode.IsLetter(r) || unicode.IsSpace(r) || unicode.IsControl(r):
+			return false
+		case unicode.IsDigit(r) || r == '#' || r == '*':
+			rest := runes[i+1:]
+			if len(rest) > 0 && rest[0] == 0xFE0F {
+				rest = rest[1:]
+			}
+			if len(rest) == 0 || rest[0] != 0x20E3 {
+				return false
+			}
+		}
+	}
+	return true
 }

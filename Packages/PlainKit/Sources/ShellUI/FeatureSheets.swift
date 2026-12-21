@@ -31,6 +31,13 @@ public final class FeatureSheets {
     private var favoritesModel: FavoritesModel?
     /// The Reading List on screen, if any, so pages kept from another app show as they arrive.
     private weak var readingListModel: ReadingListModel?
+    /// Archived Tabs on screen, if any, so it follows the archive (`archiveChanged()`).
+    private weak var archiveModel: ArchiveModel?
+    /// The saved packages of the window's profile (tracking-codes), kept while it is the window's:
+    /// the chats' strips, the page sheet's row and the Packages place all read this one.
+    private var packagesModel: (database: AppDatabase, model: PackagesModel)?
+    /// The window's packages changed owner (a profile change, the database opening).
+    var packagesChanged: ((PackagesModel?) -> Void)?
     #if os(iOS)
     /// Settings > AutoFill, over the app's one store; the shell sets it.
     var autoFillModel: AutoFillSettingsModel?
@@ -53,10 +60,11 @@ public final class FeatureSheets {
 
     public func attach(_ database: AppDatabase) {
         self.database = database
+        packagesChanged?(packages())
     }
 
     /// Runs after Clear History and Data has cleared Plain's own data: the app empties what the
-    /// system holds for it (Spotlight).
+    /// system holds for it (Spotlight, saved activities).
     public var didClearBrowsingData: @Sendable () async -> Void = {}
 
     /// A setting was saved here: the app hands it to its other windows' address bars.
@@ -78,7 +86,65 @@ public final class FeatureSheets {
         profile = id
         profileDatabase = id == Profile.defaultID ? nil : database
         favoritesModel = nil
+        packagesChanged?(packages())
     }
+
+    /// Reads the packages again if they were ever read (a return to the app: iCloud may have
+    /// brought some). Off the main thread, like every read.
+    func refreshPackages() {
+        packagesModel?.model.refresh()
+    }
+
+    /// The window's profile's saved packages, read once when made; nil while its database opens.
+    func packages() -> PackagesModel? {
+        guard let database = activeDatabase else { return nil }
+        if let packagesModel, packagesModel.database === database { return packagesModel.model }
+        #if DEBUG
+        let model = PackagesModel(store: Self.packagesStoreForCaptures(database))
+        #else
+        let model = PackagesModel(store: database)
+        #endif
+        packagesModel = (database, model)
+        model.refresh()
+        #if DEBUG
+        Self.seedPackagesForCaptures(model)
+        #endif
+        return model
+    }
+
+    #if DEBUG
+    /// `-PlainPackagesRenameFails`, isolated Debug runs only: every rename is refused, so captures
+    /// show "Couldn't save.".
+    private static func packagesStoreForCaptures(_ database: AppDatabase) -> any PackagesStoring {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard TestIsolation.mode(for: arguments) != .off, arguments.contains("-PlainPackagesRenameFails") else { return database }
+        return RenameRefusingStore(base: database)
+    }
+
+    /// `-PlainPackagesSeed <count>`, isolated Debug runs only: that many saved packages across
+    /// the carriers, a few received, so captures show the place with one package and with many.
+    private static func seedPackagesForCaptures(_ model: PackagesModel) {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard TestIsolation.mode(for: arguments) != .off, let index = arguments.firstIndex(of: "-PlainPackagesSeed"),
+              index + 1 < arguments.count, let count = Int(arguments[index + 1]), count > 0, model.packages.isEmpty else { return }
+        let samples: [(String, PackageCarrier, String)] = [
+            ("1Z999AA10123456784", .ups, "Speakers"), ("9400111899223197428490", .usps, "Book from Ana"),
+            ("TBA123456789012", .amazon, "Phone case"), ("449044304137821", .fedex, "Desk lamp"),
+            ("PQ4F6P0703673180128001A", .correos, "Sneakers"), ("1234567890", .dhl, "Coffee beans"),
+            ("RB123456785GB", .post("GB"), "Birthday gift"),
+        ]
+        Task {
+            for index in 0..<count {
+                let (base, carrier, name) = samples[index % samples.count]
+                let key = index < samples.count ? base : String(base.dropLast(2)) + String(format: "%02d", index)
+                let code = PackageCode(range: NSRange(location: 0, length: key.utf16.count), written: key, key: key, carrier: carrier, isStrong: true)
+                let label = index < samples.count ? name : "\(name) \(index / samples.count + 1)"
+                guard let saved = await model.save(code, name: label) else { continue }
+                if index % 5 == 4 { await model.setReceived(saved, true) }
+            }
+        }
+    }
+    #endif
 
     /// The window's import over its profile's data; nil while that is not open.
     ///
@@ -160,14 +226,19 @@ public final class FeatureSheets {
 
     #if os(iOS)
     /// Settings, with a single Done button.
-    /// - Parameter isTabLayoutAvailable: a tab list fits here; otherwise the Tab Layout row is
-    ///   disabled and its footer says why.
-    func settings(isTabLayoutAvailable: Bool = true, onDone: @escaping () -> Void) -> UIViewController? {
+    /// - Parameter isTabLayoutAvailable: a tab list fits here; otherwise Settings has no Tab
+    ///   Layout row.
+    ///   - passport: the account and the way to the Passport, for Settings' first row; nil where
+    ///     Messages isn't wired.
+    func settings(
+        isTabLayoutAvailable: Bool = true, passport: SettingsPassport? = nil, mark: PlaceMarkRequest? = nil,
+        onDone: @escaping () -> Void
+    ) -> UIViewController? {
         guard let model = makeSettingsModel() else { return nil }
         model.isTabLayoutAvailable = isTabLayoutAvailable
         let view = SettingsView(
             model: model, importModel: makeImportModel(), privacyReport: makePrivacyReportStore(),
-            autoFill: autoFillModel, onDone: onDone)
+            autoFill: autoFillModel, passport: passport, mark: mark, onDone: onDone)
         return Self.sheet(view, identifier: "settingsSheet")
     }
 
@@ -206,6 +277,15 @@ public final class FeatureSheets {
         host.view.backgroundColor = .clear
         host.view.accessibilityIdentifier = "sidePane.history"
         return host
+    }
+
+    /// The Packages sheet over the window's profile's packages, at a package's detail when
+    /// `opening` names one; nil while the database opens.
+    func packagesSheet(opening: String?, adding: PackageAddSeed? = nil, actions: PackagesActions, onDone: @escaping () -> Void) -> UIViewController? {
+        guard let model = packages() else { return nil }
+        return Self.sheet(
+            PackagesView(model: model, opening: opening, adding: adding, actions: actions, onDone: onDone), identifier: "packagesSheet"
+        )
     }
 
     /// The reading list of the window's profile. `onOpen` gets the page the user tapped (already
@@ -257,7 +337,13 @@ public final class FeatureSheets {
         let model = ArchiveModel(
             store: ProfileArchive(database: database, profile: shown ?? profile), onRestore: onRestore, onDelete: onDelete
         )
+        archiveModel = model
         return Self.sheet(ArchiveView(model: model, footer: footer, onDone: onDone), identifier: "archiveSheet")
+    }
+
+    /// The archive changed (`EngineTabs.onArchiveChange`): Archived Tabs, when up, reads it again.
+    func archiveChanged() {
+        archiveModel?.archiveChanged()
     }
 
     /// Search Tabs over the switcher: the shown list's open tabs and, for a regular list, `shown`'s
@@ -371,17 +457,34 @@ nonisolated struct LiveBrowsingDataClearer: BrowsingDataClearing {
     /// Every profile but Personal, with its history database: they are cleared too.
     var otherProfiles: @MainActor @Sendable () async -> [(ProfileID, AppDatabase)] = { [] }
     var cleared: @Sendable () async -> Void = {}
+    /// Messages' comment mentions on this phone (docs/research/comment-mentions-design.md §2.2):
+    /// the delivery rows, the take-backs and the Remove My Name marks. Messages' own service.
+    /// False when they could not be removed.
+    var clearCommentMentions: @MainActor @Sendable () async -> Bool = {
+        #if canImport(UIKit)
+        return await MessagesEntry.service?.clearCommentMentions() ?? true
+        #else
+        return true
+        #endif
+    }
+
+    /// The comment mentions Messages keeps could not be removed: the clear did not finish.
+    struct CommentMentionsNotCleared: Error {}
+    /// Where the clear's notices go (`siteSettingsCleared`, the site icons' pair): `.default` in
+    /// the app; a test's own center, so its clear reaches only its own stores and icon services.
+    var notices: NotificationCenter = .default
 
     func clearHistoryAndData() async throws {
+        let notices = notices
         #if os(iOS)
         // Whatever happens, the icon services fetch again afterwards.
         defer {
-            Task { @MainActor in NotificationCenter.default.post(name: FaviconService.storedIconsCleared, object: nil) }
+            Task { @MainActor in notices.post(name: FaviconService.storedIconsCleared, object: nil) }
         }
         #endif
         #if os(iOS)
         // Before the rows go: an icon still being fetched is not written after the clear.
-        await MainActor.run { NotificationCenter.default.post(name: FaviconService.storedIconsWillClear, object: nil) }
+        await MainActor.run { notices.post(name: FaviconService.storedIconsWillClear, object: nil) }
         #endif
         await settle()
         let others = await otherProfiles()
@@ -393,12 +496,15 @@ nonisolated struct LiveBrowsingDataClearer: BrowsingDataClearing {
         try await database.clearSiteSettings()
         // Pop-ups' allowed sites live in the settings table (`SiteSettings.swift`).
         try await database.savePopupsAllowedSites([])
-        await MainActor.run { NotificationCenter.default.post(name: Self.siteSettingsCleared, object: nil) }
+        await MainActor.run { notices.post(name: Self.siteSettingsCleared, object: nil) }
         #if os(iOS)
         await Self.removeWebsiteData(profiles: others.map(\.0))
         #endif
         // The hearts this phone filled in Site Comments.
         await CommentLikes.shared.erase()
+        // The comment mentions Messages keeps for this phone: a failure fails the clear, as any
+        // other part's does, so it is never reported done while they remain.
+        guard await clearCommentMentions() else { throw CommentMentionsNotCleared() }
         await cleared()
     }
 
@@ -422,3 +528,22 @@ nonisolated struct ProfileArchive: ArchiveStoring {
         try await database.searchArchivedTabs(query, profile: profile, limit: limit)
     }
 }
+
+#if DEBUG
+/// The profile's packages with every rename refused (`-PlainPackagesRenameFails`).
+private nonisolated struct RenameRefusingStore: PackagesStoring {
+    struct Refused: Error {}
+    let base: AppDatabase
+
+    func savePackage(
+        key: String, code: String, carrier: PackageCarrier, name: String, sourceURL: URL?, sourceTitle: String?, at date: Date
+    ) async throws -> SavedPackage {
+        try await base.savePackage(key: key, code: code, carrier: carrier, name: name, sourceURL: sourceURL, sourceTitle: sourceTitle, at: date)
+    }
+    func packages(limit: Int) async throws -> [SavedPackage] { try await base.packages(limit: limit) }
+    func renamePackage(id: Int64, name: String) async throws { throw Refused() }
+    func setPackageReceived(id: Int64, at date: Date?) async throws { try await base.setPackageReceived(id: id, at: date) }
+    func removePackage(id: Int64) async throws { try await base.removePackage(id: id) }
+    func pruneReceivedPackages(before date: Date) async throws -> [String] { try await base.pruneReceivedPackages(before: date) }
+}
+#endif

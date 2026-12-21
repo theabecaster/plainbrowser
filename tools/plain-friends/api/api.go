@@ -3,6 +3,7 @@
 package api
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
@@ -14,6 +15,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"plainbrowser.com/plain-friends/proto"
@@ -24,6 +26,8 @@ type Client struct {
 	Base  string // e.g. https://api.dev.plainbrowser.com
 	Token string
 	HTTP  *http.Client
+	// Requests counts the requests sent, for the heartbeat.
+	Requests atomic.Int64
 }
 
 // Error is a non-2xx answer (messages-api §3 "Errors").
@@ -31,6 +35,9 @@ type Error struct {
 	Status int
 	Code   string
 	Body   []byte
+	// RetryAfter is the answer's Retry-After (a 503 from the event
+	// stream), or 0.
+	RetryAfter time.Duration
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("%d %s", e.Status, e.Code) }
@@ -91,6 +98,7 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any, idem 
 	if hc == nil {
 		hc = http.DefaultClient
 	}
+	c.Requests.Add(1)
 	res, err := hc.Do(req)
 	if err != nil {
 		return err
@@ -101,16 +109,25 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any, idem 
 		return transportError{err}
 	}
 	if res.StatusCode/100 != 2 {
-		var e struct {
-			Error string `json:"error"`
-		}
-		json.Unmarshal(raw, &e)
-		return &Error{Status: res.StatusCode, Code: e.Error, Body: raw}
+		return answerError(res, raw)
 	}
 	if out != nil && len(raw) > 0 {
 		return json.Unmarshal(raw, out)
 	}
 	return nil
+}
+
+// answerError is the Error of a non-2xx answer whose body is raw.
+func answerError(res *http.Response, raw []byte) *Error {
+	var e struct {
+		Error string `json:"error"`
+	}
+	json.Unmarshal(raw, &e)
+	out := &Error{Status: res.StatusCode, Code: e.Error, Body: raw}
+	if n, err := strconv.Atoi(res.Header.Get("Retry-After")); err == nil && n > 0 {
+		out.RetryAfter = time.Duration(n) * time.Second
+	}
+	return out
 }
 
 // Account is auth's account object.
@@ -243,6 +260,97 @@ func (c *Client) Ack(ctx context.Context, through int64) error {
 	return c.do(ctx, "POST", "/v1/queue/ack", map[string]int64{"through": through}, nil, false)
 }
 
+// Event is one server-sent event of GET /v1/events (messages-api §6
+// "Event stream"). A comment, the server's heartbeat, has no Name.
+type Event struct {
+	Name string
+	ID   string
+	Data []byte
+}
+
+// Stream is an open GET /v1/events. Close it when done.
+type Stream struct {
+	body io.ReadCloser
+	sc   *bufio.Scanner
+}
+
+// EventsRequest is GET /v1/events with the cursor after: rows after it,
+// then live ones. It reads the session now, so OpenEvents may run on
+// another goroutine while the session changes.
+func (c *Client) EventsRequest(ctx context.Context, after int64) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", c.Base+"/v1/events", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Plain-Client", "ios/1/1")
+	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Last-Event-ID", strconv.FormatInt(after, 10))
+	if c.Token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+	}
+	return req, nil
+}
+
+// OpenEvents opens the event stream req asks for. hc must have no overall
+// timeout (a stream lasts up to 14 minutes); cancel req's context to end
+// it. A refused connect is an *Error (401 session_invalid, 400 ack_ahead,
+// 503 unavailable with RetryAfter).
+func (c *Client) OpenEvents(hc *http.Client, req *http.Request) (*Stream, error) {
+	c.Requests.Add(1)
+	res, err := hc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if res.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
+		res.Body.Close()
+		return nil, answerError(res, raw)
+	}
+	sc := bufio.NewScanner(res.Body)
+	// A row is at most a queue row; the same cap as a queue page.
+	sc.Buffer(make([]byte, 0, 64<<10), 8<<20)
+	return &Stream{body: res.Body, sc: sc}, nil
+}
+
+// Next reads the next event or comment. At the end of the stream it
+// returns io.EOF, or the read error.
+func (s *Stream) Next() (Event, error) {
+	var ev Event
+	var data [][]byte
+	started := false
+	for s.sc.Scan() {
+		line := s.sc.Bytes()
+		if len(line) == 0 {
+			if !started {
+				continue
+			}
+			ev.Data = bytes.Join(data, []byte("\n"))
+			return ev, nil
+		}
+		started = true
+		if line[0] == ':' {
+			continue // a comment: the heartbeat
+		}
+		field, value, _ := bytes.Cut(line, []byte(":"))
+		value = bytes.TrimPrefix(value, []byte(" "))
+		switch string(field) {
+		case "event":
+			ev.Name = string(value)
+		case "id":
+			ev.ID = string(value)
+		case "data":
+			data = append(data, bytes.Clone(value))
+		}
+	}
+	if err := s.sc.Err(); err != nil {
+		return Event{}, err
+	}
+	return Event{}, io.EOF
+}
+
+// Close ends the stream.
+func (s *Stream) Close() error { return s.body.Close() }
+
 // CommitEntry is one commit of GET …/commits and of 409 membership_stale.
 type CommitEntry struct {
 	Seq    int64     `json:"seq"`
@@ -283,12 +391,22 @@ type Bundle struct {
 	RetractSeq        *int64         `json:"retract_seq"`
 	Hash              proto.B64      `json:"hash"`
 	Envelopes         []WireEnvelope `json:"envelopes"`
+	// Countdown and CountdownChange are the bundle's countdown members
+	// (messages-api §5 "Countdowns (tier B)"): beside the envelopes and
+	// outside the hash. Only the phone smoke's sender sets them (smoke.go).
+	Countdown       map[string]any `json:"countdown,omitempty"`
+	CountdownChange map[string]any `json:"countdown_change,omitempty"`
 }
 
 // SendResult is the 200 answer of POST /v1/bundles.
 type SendResult struct {
 	Seq       int64 `json:"seq"`
 	Duplicate bool  `json:"duplicate"`
+	// AcceptedAt is the server's accept time (ms).
+	AcceptedAt int64 `json:"accepted_at"`
+	// Countdown is "accepted" or "skipped" when the bundle carried a
+	// countdown member, else "".
+	Countdown string `json:"countdown"`
 }
 
 func (c *Client) SendBundle(ctx context.Context, b *Bundle) (*SendResult, error) {
@@ -446,6 +564,22 @@ func (c *Client) PostComment(ctx context.Context, host, parent, body string) (st
 	return out.ID, err
 }
 
+// ConversationMember is one member of GET /v1/conversations/{id}.
+type ConversationMember struct {
+	AccountID proto.ID `json:"account_id"`
+	State     string   `json:"state"`
+}
+
+// Conversation is GET /v1/conversations/{id}: each member's state (a DM's
+// other member is "request" until they accept).
+func (c *Client) Conversation(ctx context.Context, id proto.ID) ([]ConversationMember, error) {
+	var out struct {
+		Members []ConversationMember `json:"members"`
+	}
+	err := c.do(ctx, "GET", "/v1/conversations/"+id.String(), nil, &out, false)
+	return out.Members, err
+}
+
 // ConversationStates is GET /v1/conversations: each conversation's state
 // for the caller (accepted, request or deleted).
 func (c *Client) ConversationStates(ctx context.Context) (map[proto.ID]string, error) {
@@ -463,4 +597,28 @@ func (c *Client) ConversationStates(ctx context.Context) (map[proto.ID]string, e
 		m[cv.ID] = cv.State
 	}
 	return m, nil
+}
+
+// DeleteAccount is POST /v1/account/delete (auth §8): for an account with
+// no sign-in method, as the agents' account is, no re-authentication.
+func (c *Client) DeleteAccount(ctx context.Context) error {
+	return c.do(ctx, "POST", "/v1/account/delete", map[string]any{}, nil, false)
+}
+
+// AgentSignIn is POST /v1/auth/agent: the plain-dev CLI's sign-in with
+// its 256-bit secret (the server keeps only its hash). A device id the
+// server never saw gets an unbound session, to enroll it.
+func (c *Client) AgentSignIn(ctx context.Context, account, device proto.ID, secret string) (*SignedIn, error) {
+	var out SignedIn
+	err := c.do(ctx, "POST", "/v1/auth/agent", map[string]any{"account_id": account, "device_id": device, "secret": secret}, &out, false)
+	return &out, err
+}
+
+// TeamSignIn is POST /v1/auth/team: Plain Team's own sign-in with its
+// 256-bit secret, bound to its existing device. It answers as the review
+// sign-in does.
+func (c *Client) TeamSignIn(ctx context.Context, account, device proto.ID, secret string) (*SignedIn, error) {
+	var out SignedIn
+	err := c.do(ctx, "POST", "/v1/auth/team", map[string]any{"account_id": account, "device_id": device, "secret": secret}, &out, false)
+	return &out, err
 }

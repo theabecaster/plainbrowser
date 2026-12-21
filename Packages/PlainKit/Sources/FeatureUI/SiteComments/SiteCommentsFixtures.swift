@@ -2,6 +2,7 @@
 import BrowserCore
 import DesignSystem
 import Foundation
+import Messages
 import SwiftUI
 
 /// Site Comments' states on fake data with a scripted client, for UI tests and captures (Debug
@@ -31,6 +32,10 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
     case report
     /// Signed in, this phone still setting up Messages (review §4).
     case settingUp = "setting-up"
+    /// Comment mentions on (docs/research/comment-mentions-design.md): friends to name, a
+    /// comment naming the reader (Remove My Name) and one naming a friend, the page to
+    /// send.
+    case mentions
 
     public var title: String {
         switch self {
@@ -61,6 +66,7 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
         case .sharedGone: "The shared comment is gone"
         case .report: "Report"
         case .settingUp: "Signed in, setting up"
+        case .mentions: "Mentions"
         }
     }
 }
@@ -79,13 +85,42 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
     public static let host = "nytimes.com"
     static let me = "robin"
 
+    /// The fake thread's authors' accounts, as the scripted Passport (`-PlainPassport comments`)
+    /// knows them: Ana a friend, Leo asked this account, Mira was asked, Nadia is blocked, Jules a
+    /// stranger it can find, Sam an account that is gone (Add finds nobody). Robin is the reader.
+    public static let authors: [String: String] = [
+        me: account(1), "ana": account(2), "leo": account(4), "jules": account(31), "mira": account(32), "nadia": account(33),
+        "sam_k": account(34), "omar": account(35), "ines": account(36), "kai": account(37), "noor": account(38),
+    ]
+
+    public static func account(_ number: Int) -> String { String(format: "00000000-0000-7000-8000-%012d", number) }
+
+    /// Independently fixed id for Mira's reply in `sharedReply`, never copied from `routed` so a
+    /// wrong routed id cannot make a `shared-reply` test pass (Codex round 47, item 5).
+    public static let sharedReplyID = UUID(uuidString: "00000000-0000-7000-8000-0000000000cd")!
+
     /// The sheet's model for a scenario, set up to show it once the first read answers.
     /// - Parameter tintHold: how long a shared comment keeps its tint (longer for a still capture).
+    /// - Parameter routed: the comment a route opens the sheet at (a mention row's tap). In
+    ///   `sharedReply` Mira's reply keeps an independently fixed id (`fixedTarget ?? sharedReplyID`),
+    ///   so `routed` opens it only when it equals that id; no comment takes `routed` in
+    ///   `sharedGone`; Jules's comment takes it otherwise when `fixedTarget` is nil.
+    /// - Parameter fixedTarget: the scenario's target (Mira's reply in `sharedReply`, Jules's
+    ///   comment otherwise) keeps this id whatever the route passes, and the sheet opens at nothing
+    ///   by itself: only a route that passed exactly this id marks it (a test of the routing
+    ///   itself, `-PlainTestCommentsTarget <id>`).
     public static func model(
-        for scenario: SiteCommentsFixture, host: String = host, tintHold: Duration = FixedChoices.commentSharedTintHold
+        for scenario: SiteCommentsFixture, host: String = host, tintHold: Duration = FixedChoices.commentSharedTintHold,
+        openAt routed: UUID? = nil, fixedTarget: UUID? = nil
     ) -> SiteCommentsModel {
         let now = Date()
-        let data = FakeThread(now: now)
+        let julesID = scenario == .sharedReply
+            ? UUID()
+            : (fixedTarget ?? (scenario == .sharedGone ? nil : routed) ?? UUID())
+        // Mira's reply keeps a fixed id independent of `routed` so only a matching routed id opens
+        // it (Codex round 47, item 5).
+        let miraID = scenario == .sharedReply ? (fixedTarget ?? Self.sharedReplyID) : UUID()
+        let data = FakeThread(now: now, jules: julesID, miraReply: miraID)
         var script = ScriptedSiteComments.Script(page: SiteCommentsPage(comments: data.roots), replies: data.replies)
         var account = SiteCommentsAccount.signedIn(handle: me, hasConversations: true)
         var openAt: UUID?
@@ -111,15 +146,27 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
         case .toast: script.likeFails = true
         case .shared: openAt = data.jules
         case .sharedReply:
-            openAt = data.miraReply
+            // Do not fall back to Mira's reply when no routed id arrives: a dropped id must not
+            // make `shared-reply` UI tests pass (independent round 43, item 5).
             script.shared = (data.replies[data.ana]![1], data.roots[0])
         case .sharedGone: openAt = UUID()
+        case .mentions:
+            script.page = SiteCommentsPage(comments: data.mentioning + data.roots, mentionsOn: true)
+            script.handles = Dictionary(uniqueKeysWithValues: friends.map { ($0.id, $0.handle) })
         default: break
         }
+        if fixedTarget != nil { openAt = nil }
+        if let routed { openAt = routed }
         let model = SiteCommentsModel(
             host: host, account: account, client: ScriptedSiteComments(script: script), openAt: openAt, tintHold: tintHold,
             now: { now }
         )
+        if scenario == .mentions {
+            model.mentionFriends = { friends }
+            model.ownAccountID = { Self.account(1) }
+            model.pageIsFixed = true
+            model.setPage(page)
+        }
         model.onFirstShown = { [weak model] in
             guard let model else { return }
             switch scenario {
@@ -191,16 +238,33 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
         }
     }
 
+    /// The reader's friends with a DM (and one without, and one blocked: neither is offered).
+    static let friends: [Friend] = [
+        Friend(id: account(2), handle: "ana", name: "Ana Martín", conversationID: "dm-ana"),
+        Friend(id: account(4), handle: "leo", name: "Leo Brandt", conversationID: "dm-leo"),
+        Friend(id: account(38), handle: "noor", name: nil, conversationID: "dm-noor"),
+        Friend(id: account(36), handle: "ines", name: "Inés Ruiz", conversationID: nil),
+        Friend(id: account(33), handle: "nadia", name: "Nadia", conversationID: "dm-nadia", isBlocked: true),
+    ]
+
+    /// The page the capsule shows: the tab's article, as it will be sent.
+    static let page = "https://www.nytimes.com/2026/12/09/technology/reader-mode-review.html?page=2"
+
     private static let longDraft = "The new reader is calmer than the old one, and the type is finally large enough to read on a train. "
 
     /// The fake thread: friends first without a mark, a link, one's own comments, a deleted
     /// parent, a long comment and an old one.
     struct FakeThread {
-        let ana = UUID(), sam = UUID(), jules = UUID(), miraReply = UUID(), theo = UUID(), gone = UUID()
-        let roots: [SiteComment]
-        let replies: [UUID: [SiteComment]]
+        let ana = UUID(), sam = UUID(), theo = UUID(), gone = UUID()
+        let jules: UUID, miraReply: UUID
+        var roots: [SiteComment]
+        /// The `mentions` state's comments: Leo naming the reader, Ana naming Leo.
+        var mentioning: [SiteComment] = []
+        var replies: [UUID: [SiteComment]]
 
-        init(now: Date) {
+        init(now: Date, jules: UUID = UUID(), miraReply: UUID = UUID()) {
+            self.jules = jules
+            self.miraReply = miraReply
             func ago(_ hours: Double) -> Date { now.addingTimeInterval(-hours * 3600) }
             roots = [
                 SiteComment(
@@ -256,6 +320,30 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
                 ],
                 theo: [SiteComment(handle: "noor", body: "Every single one. Reader is the way around it.", created: ago(100), likeCount: 2)],
             ]
+            // Each comment names its author's account, as the server's do.
+            func authored(_ comment: SiteComment) -> SiteComment {
+                var comment = comment
+                comment.authorID = comment.handle.flatMap { SiteCommentsFixtures.authors[$0] }
+                return comment
+            }
+            let toRobin = "@robin you asked about this yesterday."
+            let toLeo = "Reader fixed it for me too, @leo."
+            mentioning = [
+                SiteComment(
+                    handle: "leo", body: toRobin, created: ago(1), likeCount: 1,
+                    mentions: [SiteCommentMention(accountID: SiteCommentsFixtures.account(1), handle: me, start: 0, length: 6, name: "Robin García")]
+                ),
+                SiteComment(
+                    handle: "ana", body: toLeo, created: ago(2),
+                    mentions: [SiteCommentMention(
+                        accountID: SiteCommentsFixtures.account(4), handle: "leo", start: (toLeo as NSString).range(of: "@leo").location, length: 4,
+                        name: "Leo Brandt"
+                    )]
+                ),
+            ]
+            roots = roots.map(authored)
+            replies = replies.mapValues { $0.map(authored) }
+            mentioning = mentioning.map(authored)
         }
     }
 }
@@ -277,9 +365,11 @@ actor ScriptedSiteComments: SiteCommentsClient {
         var post = Answer<SiteCommentsPostFailure>.succeeds
         var likeFails = false
         var shared: (comment: SiteComment, parent: SiteComment?)?
+        /// Handles by account: a post's stored mentions carry them.
+        var handles: [String: String] = [:]
     }
 
-    private let script: Script
+    private var script: Script
     /// A page of replies (section 7).
     private static let repliesPage = FixedChoices.commentRepliesPageSize
 
@@ -317,6 +407,7 @@ actor ScriptedSiteComments: SiteCommentsClient {
         case .succeeds:
             var stored = comment
             stored.isPending = false
+            store(stored, parent: parent)
             return stored
         case .fails(let failure): throw failure
         case .never:
@@ -334,15 +425,104 @@ actor ScriptedSiteComments: SiteCommentsClient {
         return (liked, base + (liked ? 1 : 0))
     }
 
-    func delete(_ comment: UUID) async throws(SiteCommentsActionError) {}
+    func delete(_ comment: UUID) async throws(SiteCommentsActionError) {
+        if let index = script.page.comments.firstIndex(where: { $0.id == comment }) {
+            let hasReplies = script.page.comments[index].replyCount > 0 || !(script.replies[comment]?.isEmpty ?? true)
+            if hasReplies {
+                script.page.comments[index].state = .deleted
+                script.page.comments[index].authorID = nil
+                script.page.comments[index].handle = nil
+                script.page.comments[index].body = ""
+                script.page.comments[index].isOwn = false
+                script.page.comments[index].mentions = []
+            } else {
+                script.page.comments.remove(at: index)
+            }
+            return
+        }
+        for (parent, var list) in script.replies {
+            if let index = list.firstIndex(where: { $0.id == comment }) {
+                list.remove(at: index)
+                script.replies[parent] = list
+                if let root = script.page.comments.firstIndex(where: { $0.id == parent }) {
+                    script.page.comments[root].replyCount = max(0, script.page.comments[root].replyCount - 1)
+                }
+                return
+            }
+        }
+    }
+
+    /// A post naming friends: stored with each mention, as the server answers one.
+    func post(
+        _ comment: SiteComment, host: String, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost
+    ) async throws(SiteCommentsPostFailure) -> SiteComment {
+        var stored = try await post(comment, host: host, parent: parent, replyTo: replyTo)
+        let handles = script.handles
+        stored.mentions = mentioning.mentions.map {
+            SiteCommentMention(accountID: $0.accountID, handle: handles[$0.accountID], start: $0.start, length: $0.length, name: $0.name)
+        }
+        store(stored, parent: parent)
+        return stored
+    }
+
+    func removeMyName(from comment: UUID) async throws(SiteCommentsActionError) {
+        try? await Task.sleep(for: .milliseconds(300))
+        let me = await SiteCommentsFixtures.account(1)
+        if let index = script.page.comments.firstIndex(where: { $0.id == comment }) {
+            script.page.comments[index].mentions.removeAll { $0.accountID.lowercased() == me }
+        }
+        for (parent, var list) in script.replies {
+            if let index = list.firstIndex(where: { $0.id == comment }) {
+                list[index].mentions.removeAll { $0.accountID.lowercased() == me }
+                script.replies[parent] = list
+            }
+        }
+    }
 
     func report(_ comment: UUID, category: SiteCommentReportCategory, note: String) async throws(SiteCommentsActionError) {
         try? await Task.sleep(for: .milliseconds(300))
     }
 
     func one(_ comment: UUID, host: String) async throws(SiteCommentsReadError) -> (comment: SiteComment, parent: SiteComment?)? {
-        guard let shared = script.shared, shared.comment.id == comment else { return nil }
-        return shared
+        switch script.read {
+        case .succeeds: break
+        case .fails(let error): throw error
+        case .never:
+            await forever()
+            throw .failed(.server)
+        }
+        if let root = script.page.comments.first(where: { $0.id == comment }) {
+            return root.state == .visible ? (root, nil) : nil
+        }
+        for (parentID, list) in script.replies {
+            if let reply = list.first(where: { $0.id == comment }) {
+                let parent = script.page.comments.first { $0.id == parentID }
+                return (reply, parent)
+            }
+        }
+        if let shared = script.shared, shared.comment.id == comment {
+            return shared.parent == nil && shared.comment.state != .visible ? nil : shared
+        }
+        return nil
+    }
+
+    private func store(_ comment: SiteComment, parent: UUID?) {
+        if let parent {
+            var list = script.replies[parent] ?? []
+            if let index = list.firstIndex(where: { $0.id == comment.id }) {
+                list[index] = comment
+            } else {
+                list.append(comment)
+                if let root = script.page.comments.firstIndex(where: { $0.id == parent }) {
+                    script.page.comments[root].replyCount += 1
+                }
+            }
+            script.replies[parent] = list
+        } else if let index = script.page.comments.firstIndex(where: { $0.id == comment.id }) {
+            script.page.comments[index] = comment
+        } else {
+            script.page.comments.insert(comment, at: 0)
+        }
     }
 }
 #endif

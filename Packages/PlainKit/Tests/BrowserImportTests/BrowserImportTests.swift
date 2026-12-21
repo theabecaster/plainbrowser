@@ -220,6 +220,140 @@ import Testing
         #expect(try reader.contents(of: reader.entries[0], limit: 1_000) == body)
     }
 
+    @Test func crc32MatchesStandardVectorsAndSlices() {
+        #expect(CRC32.checksum(Data()) == 0)
+        #expect(CRC32.checksum(Data("123456789".utf8)) == 0xCBF4_3926)
+        let padded = Data("xx123456789yy".utf8)
+        #expect(CRC32.checksum(padded[2..<11]) == 0xCBF4_3926)
+    }
+
+    @Test func netscapeBookmarksSkipsLargeIconsAndHandlesAttributeShapes() throws {
+        let bigIcon = String(repeating: "ABCD1234", count: 1_024)
+        let html = """
+            <!DOCTYPE NETSCAPE-Bookmark-file-1>
+            <DL><p>
+                <DT><H3 FOLDED PERSONAL_TOOLBAR_FOLDER="TRUE">Bar</H3>
+                <DL><p>
+                    <DT><A ICON="data:image/png;base64,\(bigIcon)" HREF="https://icon.example/?a=1&amp;b=2" ADD_DATE="1700000002">With Icon</A>
+                    <DT><A HREF=https://unquoted.example/ ADD_DATE=1700000005>Unquoted</A>
+                </DL><p>
+                <DT><H3 id="com.apple.ReadingList">Reading</H3>
+                <DL><p>
+                    <DT><A href='https://read.example/item' icon='data:image/png;base64,\(bigIcon)'>Read Me</A>
+                </DL><p>
+            </DL>
+            """
+        let padded = Data(("xxxx" + html + "yyyy").utf8)
+        let slice = padded[4..<(padded.count - 4)]
+        let parsed = try NetscapeBookmarks(slice)
+        #expect(parsed.links.count == 3)
+        #expect(parsed.links[0].url.absoluteString == "https://icon.example/?a=1&b=2")
+        #expect(parsed.links[0].title == "With Icon")
+        #expect(parsed.links[0].added == Date(timeIntervalSince1970: 1_700_000_002))
+        #expect(parsed.links[0].inToolbar && !parsed.links[0].inReadingList)
+        #expect(parsed.links[1].url.absoluteString == "https://unquoted.example/")
+        #expect(parsed.links[1].added == Date(timeIntervalSince1970: 1_700_000_005))
+        #expect(parsed.links[1].inToolbar)
+        #expect(parsed.links[2].url.absoluteString == "https://read.example/item")
+        #expect(parsed.links[2].title == "Read Me")
+        #expect(!parsed.links[2].inToolbar && parsed.links[2].inReadingList)
+    }
+
+    @Test func netscapeBookmarksPreservesUnicodeWhitespaceInAttributes() throws {
+        let nbsp = "\u{00A0}"
+        let html = """
+            <!DOCTYPE NETSCAPE-Bookmark-file-1>
+            <DL><p>
+                <DT><A HREF\(nbsp)="https://example.com/">NBSP Before Equals</A>
+                <DT><A ICON="data:image/png;base64,AAAA" HREF=\(nbsp)"https://after.example/">NBSP After Equals</A>
+                <DT><A \(nbsp)HREF=https://unquoted.example/\(nbsp)ADD_DATE=1700000009>NBSP Unquoted</A>
+                <DT><A TITLE="caf\u{00E9}" HREF="https://quoted.example/">Quoted UTF-8</A>
+            </DL>
+            """
+        let parsed = try NetscapeBookmarks(Data(html.utf8))
+        #expect(parsed.links.count == 4)
+        #expect(parsed.links[0].url.absoluteString == "https://example.com/")
+        #expect(parsed.links[0].title == "NBSP Before Equals")
+        #expect(parsed.links[1].url.absoluteString == "https://after.example/")
+        #expect(parsed.links[2].url.absoluteString == "https://unquoted.example/")
+        #expect(parsed.links[2].added == Date(timeIntervalSince1970: 1_700_000_009))
+        #expect(parsed.links[3].url.absoluteString == "https://quoted.example/")
+    }
+
+    /// Bug audit W18: a `>` inside a quoted attribute ended the tag early, so the link was lost.
+    @Test func netscapeBookmarksKeepsLinkWhoseQuotedAttributeHoldsGreaterThan() throws {
+        let html = """
+            <!DOCTYPE NETSCAPE-Bookmark-file-1>
+            <DL><p>
+                <DT><H3 TITLE="a > b" PERSONAL_TOOLBAR_FOLDER="true">Toolbar</H3>
+                <DL><p>
+                    <DT><A TAGS="x>y" HREF="https://quoted.example/" ADD_DATE="1700000003">Quoted</A>
+                    <DT><A DESCRIPTION='it > that' HREF='https://single.example/'>Single</A>
+                    <DT><A HREF="https://after.example/">After</A>
+                </DL><p>
+            </DL>
+            """
+        let parsed = try NetscapeBookmarks(Data(html.utf8))
+        #expect(parsed.links.map(\.url.absoluteString) == [
+            "https://quoted.example/", "https://single.example/", "https://after.example/",
+        ])
+        #expect(parsed.links.allSatisfy { $0.inToolbar })
+        #expect(parsed.links[0].title == "Quoted")
+        #expect(parsed.links[0].added == Date(timeIntervalSince1970: 1_700_000_003))
+
+        // A quote that never closes in its tag does not take the next bookmark with it.
+        let broken = """
+            <DL><p>
+                <DT><A TITLE="broken>Bad</A>
+                <DT><A HREF="https://good.example/">Good</A>
+            </DL>
+            """
+        let kept = try NetscapeBookmarks(Data(broken.utf8))
+        #expect(kept.links.last?.url.absoluteString == "https://good.example/")
+    }
+
+    @Test func netscapeBookmarksUsesLastValueForDuplicateAttributes() throws {
+        let html = """
+            <!DOCTYPE NETSCAPE-Bookmark-file-1>
+            <DL><p>
+                <DT><H3 ID="com.apple.ReadingList" id="ordinary">Overwritten Reading List</H3>
+                <DL><p>
+                    <DT><A HREF="https://not-reading.example/">Not Reading List</A>
+                </DL><p>
+                <DT><H3 id="ordinary" ID="com.apple.&#82;eadingList">Entity Reading List</H3>
+                <DL><p>
+                    <DT><A HREF="https://reading.example/">Is Reading List</A>
+                </DL><p>
+                <DT><H3 ID="com.apple.ReadingList" DATA-ALT="com.apple.ReadingList" id="ordinary">Still Reading List</H3>
+                <DL><p>
+                    <DT><A HREF="https://still-reading.example/">Still Reading</A>
+                </DL><p>
+                <DT><H3 PERSONAL_TOOLBAR_FOLDER="true" personal_toolbar_folder="false">Not Toolbar</H3>
+                <DL><p>
+                    <DT><A HREF="https://not-toolbar.example/">Plain Folder</A>
+                </DL><p>
+                <DT><H3 PERSONAL_TOOLBAR_FOLDER="false" personal_toolbar_folder="&#116;rue">Entity Toolbar</H3>
+                <DL><p>
+                    <DT><A HREF="https://first.example/" href="https://second.example/" ADD_DATE="1700000001" add_date="1700000002">Duplicate Link</A>
+                    <DT><A HREF="https://dropped.example/" href>Cleared Link</A>
+                </DL><p>
+            </DL>
+            """
+        let parsed = try NetscapeBookmarks(Data(html.utf8))
+        #expect(parsed.links.count == 5)
+        #expect(parsed.links[0].url.absoluteString == "https://not-reading.example/")
+        #expect(!parsed.links[0].inReadingList && !parsed.links[0].inToolbar)
+        #expect(parsed.links[1].url.absoluteString == "https://reading.example/")
+        #expect(parsed.links[1].inReadingList && !parsed.links[1].inToolbar)
+        #expect(parsed.links[2].url.absoluteString == "https://still-reading.example/")
+        #expect(parsed.links[2].inReadingList)
+        #expect(parsed.links[3].url.absoluteString == "https://not-toolbar.example/")
+        #expect(!parsed.links[3].inToolbar)
+        #expect(parsed.links[4].url.absoluteString == "https://second.example/")
+        #expect(parsed.links[4].added == Date(timeIntervalSince1970: 1_700_000_002))
+        #expect(parsed.links[4].inToolbar && !parsed.links[4].inReadingList)
+    }
+
     @Test func aHugeExportReadsQuickly() async throws {
         let entries: [[String: Any]] = (0..<50_000).map {
             ["url": "https://site\($0 % 5_000).example/page/\($0)", "title": "Page \($0)",

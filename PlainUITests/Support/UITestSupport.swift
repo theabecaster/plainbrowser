@@ -41,6 +41,19 @@ func fastWait(for expectations: [XCTNSPredicateExpectation], timeout: TimeInterv
     return met ? .completed : .timedOut
 }
 
+/// Waits until the Passport sheet's presentation has ended (Debug builds mark its view
+/// `presented` then). A tap started before that can be dropped: on a busy host the first tap
+/// on Add Friends' field missed in 4 to 8 of 40 runs (origin/dev too). In a probe every miss
+/// was a tap started 0.06 to 0.19 s before the presentation ended, and none of the 22 taps
+/// started after it missed (2026-12-10). What a user's tap during the slide-in does is not
+/// tested here.
+@MainActor
+@discardableResult
+func waitForPassportPresented(_ app: XCUIApplication, timeout: TimeInterval = 15) -> Bool {
+    let sheet = app.descendants(matching: .any)["passportSheet"].firstMatch
+    return waitUntil(timeout: timeout) { sheet.exists && (sheet.value as? String) == "presented" }
+}
+
 @MainActor
 extension XCUIElement {
     /// `waitForExistence(timeout:)`, fast: true at once when the element is already there, else
@@ -55,6 +68,16 @@ extension XCUIElement {
     @discardableResult
     func waitForAbsence(timeout: TimeInterval) -> Bool {
         waitUntil(timeout: timeout) { !exists }
+    }
+
+    /// Taps a text field once and waits until it has the keyboard focus. Returns whether it has.
+    /// Tap only once the screen holding the field is up (`waitForPassportPresented`): UIKit drops
+    /// a touch that lands while a sheet's presentation is still running.
+    @discardableResult
+    func tapToFocus(timeout: TimeInterval = 3) -> Bool {
+        let hasFocus = NSPredicate(format: "hasKeyboardFocus == true")
+        tap()
+        return waitUntil(timeout: timeout) { hasFocus.evaluate(with: self) }
     }
 
     /// Waits until the element exists and its frame stays the same over two looks `interval`
@@ -77,6 +100,50 @@ extension XCUIElement {
         return false
     }
 
+    /// Taps a button that a late keyboard can move. On the iPad simulator the full keyboard can
+    /// rise a second after the typing ends and slide a form sheet up: a tap computed before the
+    /// slide lands where the button was and does nothing (seen in the Notices appeal and the
+    /// banned Passport, 2026-12-10). Waits for the button to hold still and taps. It taps once
+    /// more only when the first tap changed nothing: `landed` stayed false, the button never
+    /// read anything but `label` and no `failure` showed (a send that fails leaves its line).
+    /// When an earlier send's failure is already showing it never taps again: a quick second
+    /// failure would look the same as a miss, and by then the keyboard is up and still, so the
+    /// late rise this works around is over. A send that started is never sent again here.
+    /// Returns whether `landed` came true.
+    ///
+    /// With `keyboard`, it first waits for the full keyboard to be back (at most 4 s) and still
+    /// (at most 3 s more; skipped when no full keyboard came, as with a hardware keyboard):
+    /// the iPad simulator drops it while XCUITest types and brings it back a second or two later,
+    /// and a tap made during that return left XCUITest waiting 60 s for the app to idle, twice
+    /// (the app's main thread was idle in the spindump; 2026-12-10).
+    @discardableResult
+    func tapWhenSettled(label: String, failure: XCUIElement, keyboard: XCUIElement? = nil,
+                        within timeout: TimeInterval = 3, landed: () -> Bool) -> Bool {
+        if let keyboard, waitUntil(timeout: 4, { keyboard.exists && keyboard.frame.height > 120 }) {
+            keyboard.waitForStableFrame(timeout: 3, interval: 0.3)
+        }
+        waitForStableFrame(timeout: 3, interval: 0.3)
+        let failedBefore = failure.exists
+        tap()
+        var reacted = false
+        // The button is read through one `snapshot()`, which throws when it is gone: reading
+        // `label` after `exists` fails the test when it goes in between (a send that finished
+        // between two slow polls on a loaded simulator, 2026-12-10). A button gone is a reaction.
+        let outcome = waitUntil(timeout: timeout) {
+            if (try? snapshot())?.label != label { reacted = true }
+            if failure.exists != failedBefore { reacted = true }
+            return landed()
+        }
+        if outcome { return true }
+        guard !reacted, !failedBefore else { return landed() }
+        waitForStableFrame(timeout: 3, interval: 0.3)
+        // Looked at again just before the second tap: anything that changed since means the
+        // first one took after all.
+        guard let now = try? snapshot(), now.isEnabled, now.label == label, !failure.exists, !landed() else { return landed() }
+        tap()
+        return waitUntil(timeout: timeout, landed)
+    }
+
     /// Deletes the text in a field (it taps the field first).
     func clearText() {
         guard let value = value as? String, !value.isEmpty else { return }
@@ -92,30 +159,165 @@ func pause(_ seconds: TimeInterval) {
     Thread.sleep(forTimeInterval: seconds)
 }
 
+// MARK: - Device and app lifecycle
+
+/// True on the iPhone Duo simulator (both its outer and inner screens): matches its model
+/// identifier (`iPhone19,4`, matching the `iOS-27-2-iPhone19-4` runtime), falling back to a phone
+/// with two displays when `SIMULATOR_MODEL_IDENTIFIER` is unavailable. Always false on real
+/// hardware, where Home presses and `XCUIDevice` rotation reach the app normally.
+@MainActor
+var isDuoDevice: Bool {
+    #if targetEnvironment(simulator)
+    if let model = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"], !model.isEmpty {
+        return model == "iPhone19,4"
+    }
+    return UIDevice.current.userInterfaceIdiom == .phone && XCUIScreen.screens.count > 1
+    #else
+    return false
+    #endif
+}
+
+/// Skips a rotation-dependent test on the iPhone Duo simulator, where `XCUIDevice.shared.orientation`
+/// changes never reach the app; rotation there happens only through Device Hub.
+@MainActor
+func skipIfDuoRotation() throws {
+    try XCTSkipIf(isDuoDevice, "Duo rotates only through Device Hub")
+}
+
+/// Leaves `app` for another app via `XCUIApplication.leaveForAnotherApp()` (Settings on every
+/// simulator, since the Duo simulator drops Home presses; Home on hardware so no other app opens
+/// on the owner's phone) and waits deterministically for it to enter the background, failing with
+/// the last observed state if it does not.
+@MainActor
+@discardableResult
+func leaveApp(
+    _ app: XCUIApplication,
+    timeout: TimeInterval = 15,
+    file: StaticString = #filePath,
+    line: UInt = #line
+) -> Bool {
+    XCUIApplication.leaveForAnotherApp()
+    var lastState = app.state
+    let backgrounded = waitUntil(timeout: timeout) {
+        lastState = app.state
+        return lastState == .runningBackgroundSuspended || lastState == .runningBackground
+    }
+    if !backgrounded {
+        XCTFail("app did not enter background within \(timeout) s (last state: \(appStateName(lastState)))", file: file, line: line)
+    }
+    return backgrounded
+}
+
+/// Leaves `app` for another app, waits deterministically for it to enter the background, stays away
+/// for `away` seconds, checks it is still backgrounded, then returns and waits for it to be
+/// foreground again. Uses Settings on every simulator via `XCUIApplication.leaveForAnotherApp()`
+/// (the Duo simulator drops Home presses) and presses Home on hardware so no other app opens on the
+/// owner's phone.
+@MainActor
+func leaveAppAndReturn(
+    _ app: XCUIApplication,
+    away: TimeInterval = 1.2,
+    timeout: TimeInterval = 15,
+    file: StaticString = #filePath,
+    line: UInt = #line
+) {
+    guard leaveApp(app, timeout: timeout, file: file, line: line) else { return }
+    if away > 0 {
+        RunLoop.current.run(until: Date().addingTimeInterval(away))
+    }
+    let stateBeforeReturn = app.state
+    guard stateBeforeReturn == .runningBackground || stateBeforeReturn == .runningBackgroundSuspended else {
+        XCTFail("app did not stay in background while away (state: \(appStateName(stateBeforeReturn)))", file: file, line: line)
+        return
+    }
+    app.activate()
+    var lastState = app.state
+    let foregrounded = waitUntil(timeout: timeout) {
+        lastState = app.state
+        return lastState == .runningForeground
+    }
+    if !foregrounded {
+        XCTFail("app did not return to foreground within \(timeout) s (last state: \(appStateName(lastState)))", file: file, line: line)
+    }
+}
+
+private func appStateName(_ state: XCUIApplication.State) -> String {
+    switch state {
+    case .unknown: "unknown (\(state.rawValue))"
+    case .notRunning: "notRunning (\(state.rawValue))"
+    case .runningBackgroundSuspended: "runningBackgroundSuspended (\(state.rawValue))"
+    case .runningBackground: "runningBackground (\(state.rawValue))"
+    case .runningForeground: "runningForeground (\(state.rawValue))"
+    @unknown default: "rawValue(\(state.rawValue))"
+    }
+}
+
 // MARK: - Screenshots
 
 extension XCTestCase {
     /// Attaches every screen that is on, named `name` (with the screen's size where there are two:
     /// on the Duo `XCUIApplication.screenshot()` is the outer screen, dark while the phone is open).
     @MainActor
-    func attachEveryScreen(_ name: String) {
-        for screen in XCUIScreen.screens {
-            let image = screen.screenshot()
+    func attachEveryScreen(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
+        let shots = XCUIScreen.screens.map { $0.screenshot() }
+        for image in shots {
             let size = image.image.size
             let attachment = XCTAttachment(screenshot: image)
             attachment.name = XCUIScreen.screens.count > 1 ? "\(name)-\(Int(size.width))x\(Int(size.height))" : name
             attachment.lifetime = .keepAlways
             add(attachment)
         }
+        // One of the Duo's two screens is off; with none lit the pictures show nothing.
+        if !shots.contains(where: { isLit($0.image) }) { failBlack(name, file, line) }
     }
 
-    /// Attaches the main screen (`XCUIScreen.main`), named `name`.
+    /// Attaches the one screen that shows the app, named `name` with no size: on the Duo the other
+    /// screen is dark (the brighter of the two is taken), so a contact sheet's rows line up.
     @MainActor
-    func attachMainScreen(_ name: String) {
-        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    func attachShowingScreen(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
+        let shots = XCUIScreen.screens.map { $0.screenshot() }
+        let shot = shots.max { brightness($0.image) < brightness($1.image) } ?? XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(screenshot: shot)
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+        if !isLit(shot.image) { failBlack(name, file, line) }
+    }
+
+    /// An all-black picture shows nothing of the app: the capture fails. No test photographs black
+    /// on purpose; one that must can attach its own screenshot.
+    private func failBlack(_ name: String, _ file: StaticString, _ line: UInt) {
+        XCTFail("\(name): the picture is all black, no screen shows the app", file: file, line: line)
+    }
+
+    /// Mean brightness of a 16 by 16 thumbnail: a dark screen is near 0.
+    private func brightness(_ image: UIImage) -> Double {
+        let pixels = thumbnail(image, side: 16)
+        return pixels.isEmpty ? 0 : Double(pixels.reduce(0) { $0 + Int($1) }) / Double(pixels.count * 255)
+    }
+
+    /// Whether anything at all is drawn: a black page in dark colors still shows its clock and bar.
+    private func isLit(_ image: UIImage) -> Bool {
+        (thumbnail(image, side: 64).max() ?? 0) > 5
+    }
+
+    /// The red, green and blue of a `side` by `side` thumbnail, one after another.
+    private func thumbnail(_ image: UIImage, side: Int) -> [UInt8] {
+        guard let cg = image.cgImage else { return [] }
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        guard let context = CGContext(
+            data: &pixels, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return [] }
+        context.draw(cg, in: CGRect(x: 0, y: 0, width: side, height: side))
+        return pixels.indices.filter { $0 % 4 != 3 }.map { pixels[$0] }
+    }
+
+    /// Attaches the screen in use, named `name`. Not `XCUIScreen.main`: on the Duo that is the
+    /// outer screen, off while the phone is open, and every such picture came out black.
+    @MainActor
+    func attachMainScreen(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
+        attachShowingScreen(name, file: file, line: line)
     }
 
     // MARK: - Wide windows
@@ -160,7 +362,7 @@ extension XCUIApplication {
     /// Waits until the app has left the foreground (after `leaveForAnotherApp()`): it has resigned
     /// active and its scene is in the background. Returns whether it did within `timeout`.
     @discardableResult
-    func waitForBackground(timeout: TimeInterval = 5) -> Bool {
+    func waitForBackground(timeout: TimeInterval = 15) -> Bool {
         waitUntil(timeout: timeout) { state == .runningBackground || state == .runningBackgroundSuspended }
     }
 
@@ -190,6 +392,85 @@ extension XCUIApplication {
     }
 }
 
+// MARK: - The switcher and the tabs menu
+
+/// Every test reaches the switcher and the tabs menu through these, so a change to the bar's way in
+/// touches this one place. The phone bar (every iPhone but the Duo, a compact iPad window) has no
+/// Tabs button: the grabber in the pill stands for it and has no element of its own; its ways in
+/// are the swipe up, the page sheet's Show All Tabs and More's hold (docs/state-rules.md).
+@MainActor
+extension XCUIApplication {
+    /// The bar's Tabs button, where the bar has one (the Duo's screens, iPad, a wide window). For
+    /// tests about the button itself; the way into the switcher or the menu is `openSwitcher` or
+    /// `openTabsMenu`.
+    var tabsButton: XCUIElement { buttons["tabs"].firstMatch }
+
+    /// Whether the bar on screen is the phone bar: More shows and Tabs does not. It waits for the
+    /// bar first (Tabs or More), so a bar still coming in is not taken for the phone bar.
+    func hasPhoneBar(timeout: TimeInterval = 3) -> Bool {
+        let tabs = tabsButton, more = buttons["more"].firstMatch
+        waitUntil(timeout: timeout) { tabs.exists || more.exists }
+        return !tabs.exists && more.exists
+    }
+
+    /// Opens the tab switcher the bar's own way: a tap on Tabs, or on the phone bar the page
+    /// sheet's Show All Tabs (More, then the chip). The swipe up has its own tests
+    /// (`PhoneBarGrabberTests`).
+    func openSwitcher(file: StaticString = #filePath, line: UInt = #line) {
+        if hasPhoneBar() {
+            buttons["more"].firstMatch.tap()
+            let chip = buttons["more.allTabs"]
+            XCTAssertTrue(chip.waitFor(timeout: 3), "the page sheet has Show All Tabs", file: file, line: line)
+            chip.tap()
+        } else {
+            let tabs = tabsButton
+            XCTAssertTrue(tabs.waitFor(timeout: 3), "Tabs is on the bar", file: file, line: line)
+            tabs.tap()
+        }
+    }
+
+    /// Opens the switcher with nothing on the way: a tap on Tabs, or on the phone bar Show All
+    /// Tabs' key (⇧⌘\), so the measured transition is the one Tabs' tap starts, with no sheet
+    /// closing over it. For the perf runs; `phoneBar` is looked up once (`hasPhoneBar`) before the
+    /// measured block, since every query costs the app's main thread.
+    func openSwitcherDirectly(phoneBar: Bool) {
+        if phoneBar {
+            typeKey("\\", modifierFlags: [.command, .shift])
+        } else {
+            tabsButton.tap()
+        }
+    }
+
+    /// Opens the tabs menu: a hold on Tabs, or on the phone bar a hold on More.
+    func openTabsMenu(holdFor duration: TimeInterval = 1.0, file: StaticString = #filePath, line: UInt = #line) {
+        let owner = hasPhoneBar() ? buttons["more"].firstMatch : tabsButton
+        XCTAssertTrue(owner.waitFor(timeout: 3), "the tabs menu's button is on the bar", file: file, line: line)
+        owner.press(forDuration: duration)
+    }
+
+    /// The tab count as the bar says it ("3 tabs", or "3 tabs, Work" with two profiles): Tabs'
+    /// value, or on the phone bar the end of the address's value ("apple.com, 3 tabs").
+    func barTabCount() -> String {
+        if hasPhoneBar() {
+            let value = buttons["addressPill"].firstMatch.value as? String ?? ""
+            return value.range(of: #"\d+ tabs?(, [^,]+)?$"#, options: .regularExpression).map { String(value[$0]) } ?? ""
+        }
+        return tabsButton.value as? String ?? ""
+    }
+}
+
+@MainActor
+extension XCUIElement {
+    /// The address the pill shows: its value without the tab count the phone bar's pill ends it
+    /// with ("http://localhost:1234/a, 3 tabs" reads "http://localhost:1234/a"). Other bars' pills
+    /// carry no count, so their value is the address as it is.
+    var addressShown: String? {
+        guard let value = value as? String else { return nil }
+        guard let count = value.range(of: #", \d+ tabs?(, [^,]+)?$"#, options: .regularExpression) else { return value }
+        return String(value[..<count.lowerBound])
+    }
+}
+
 // MARK: - The tabs menu and Site Settings
 
 @MainActor
@@ -198,12 +479,52 @@ extension XCUIApplication {
     /// Tab and Archived Tabs live there and in the switcher, not in the page sheet
     /// (docs/decisions.md, "The page sheet, simplified").
     func pickInTabsMenu(_ identifier: String, file: StaticString = #filePath, line: UInt = #line) {
-        let tabs = buttons["tabs"].firstMatch
-        XCTAssertTrue(tabs.waitFor(timeout: 3), "Tabs is on the bar", file: file, line: line)
-        tabs.press(forDuration: 1.0)
+        openTabsMenu(file: file, line: line)
         let item = buttons[identifier].firstMatch
         XCTAssertTrue(item.waitFor(timeout: 3), "\"\(identifier)\" is in the tabs menu", file: file, line: line)
         item.tap()
+    }
+
+    /// An item of the menu on screen, scrolled to where the menu is taller than the screen gives it
+    /// (the largest text sizes, a phone on its side). Fails when scrolling does not reach it.
+    func reachInMenu(_ item: XCUIElement, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        // New Tab, the menu's first item, says the menu is up; its column is the menu's.
+        let first = buttons["menu.newTab"].firstMatch
+        XCTAssertTrue(first.waitFor(timeout: 3), "the tabs menu is open", file: file, line: line)
+        let x = first.frame.midX - windowFrame.minX
+        for _ in 0 ..< 8 where !(item.exists && item.isHittable) {
+            let start = windowPoint(CGVector(dx: 0, dy: 0.8)).withOffset(CGVector(dx: x, dy: 0))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -windowFrame.height * 0.35)),
+                        withVelocity: .slow, thenHoldForDuration: 0.1)
+        }
+        XCTAssertTrue(item.exists && item.isHittable, "scrolling the menu reaches the item", file: file, line: line)
+        return item
+    }
+
+    /// Closes Site Settings' menu, which leaves the page sheet it opened from on screen: a tap by
+    /// the window's leading edge, near its top. The menu reaches the top edge in the middle on a
+    /// small phone on its side, and higher up the status bar and the Dynamic Island take the tap.
+    func closeSiteSettings(file: StaticString = #filePath, line: UInt = #line) {
+        let item = buttons["menu.zoomOut"].firstMatch
+        guard item.exists else { return }
+        if chromeOnTop { tapOutsideOverlay() } else { tapInWindow(CGVector(dx: 0.04, dy: 0.1)) }
+        XCTAssertTrue(item.waitForNonExistence(timeout: 3), "Site Settings closed", file: file, line: line)
+    }
+
+    /// Closes the page sheet: a tap on the page outside it, or a swipe down where the sheet leaves
+    /// no page to tap (the largest text sizes on a small phone).
+    func closePageSheet(file: StaticString = #filePath, line: UInt = #line) {
+        let sheet = otherElements["pageSheet"]
+        guard sheet.exists else { return }
+        let covered = sheet.frame.minY - windowFrame.minY < windowFrame.height * 0.1 + 8
+        if chromeOnTop {
+            tapOutsideOverlay()
+        } else if covered {
+            sheet.swipeDown(velocity: .fast)
+        } else {
+            tapInWindow(CGVector(dx: 0.04, dy: 0.1))
+        }
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 3), "the page sheet closed", file: file, line: line)
     }
 
     /// Opens the page sheet's Site Settings (More, then Site Settings): Zoom, Hide Distracting
@@ -217,5 +538,29 @@ extension XCUIApplication {
         }
         XCTAssertTrue(row.waitFor(timeout: 3), "Site Settings is in the page sheet", file: file, line: line)
         row.tap()
+    }
+
+    /// Settings > Tab Layout > `choice`, then Done, where Tab Layout applies (a wide window).
+    /// Settings shows its rows disabled until the stored settings are read (`SettingsModel.load`,
+    /// off the main thread, so a save never writes defaults over them); on a loaded test Mac that
+    /// read took seconds and a check made the moment the row appeared saw it off (Wide plan,
+    /// 2026-12-10). The row being off for good is a different thing, and says so: its footer
+    /// ("too narrow") shows. So: no footer, then the row turns on once the read is in.
+    func chooseTabLayout(_ choice: String, file: StaticString = #filePath, line: UInt = #line) {
+        // Beside the sidebar the bar has no More: the sidebar's footer has it (2026-12-01).
+        let more = buttons["more"]
+        (more.exists ? more : buttons["sideTabs.more"]).tap()
+        let settings = buttons["menu.settings"]
+        XCTAssertTrue(settings.waitFor(timeout: 3), file: file, line: line)
+        settings.tap()
+        let layout = buttons.matching(NSPredicate(format: "label BEGINSWITH 'Tab Layout'")).firstMatch
+        XCTAssertTrue(layout.waitFor(timeout: 3), "Tab Layout is in Settings", file: file, line: line)
+        XCTAssertTrue(waitUntil(timeout: 15) { layout.isEnabled },
+                      "Tab Layout turns on once the stored settings are read", file: file, line: line)
+        layout.tap()
+        let option = buttons[choice]
+        XCTAssertTrue(option.waitFor(timeout: 2), "\"\(choice)\" is not a Tab Layout choice", file: file, line: line)
+        option.tap()
+        buttons["Done"].tap()
     }
 }

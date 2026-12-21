@@ -48,6 +48,10 @@ final class AddressFocusState {
     var shownTabMatches: [OpenTabSearch.Candidate]?
     /// The field's inline completion, made once the pill is wired (`installInlineCompletion`).
     var completion: InlineCompletionController?
+    #if DEBUG
+    /// Number of times `beginAddressEditing()` was invoked on this window (unit tests).
+    var debugBeginAddressEditingCount = 0
+    #endif
 }
 
 // MARK: - The focused field's content
@@ -135,7 +139,13 @@ extension BrowserViewController {
         guard isEditingAddress else { return }
         let text = pill.textField.text ?? ""
         let untouched = text.isEmpty || text == pageAddress?.absoluteString
-        guard untouched || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard untouched || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            // A page that redirected behind an untouched field leaves `text != pageAddress` while
+            // favorites are still shown; apply any favorites header change without searching for
+            // the old address.
+            if sheet.showsFavorites { sheet.applyHeaderNow() }
+            return
+        }
         queryChanged()
     }
 
@@ -185,7 +195,9 @@ extension BrowserViewController {
             // A pasted address, as a typed one: corrected if its site can't be found, and without
             // its click identifiers (`LinkTracking`).
             let clean = LinkTracking.cleanedNoting(url, for: .navigation, at: "open")
+            dismissPostViewer()
             load(clean, kind: .typed, typed: clean.absoluteString)
+            givePageItsRoom(for: .requestedTab, cause: .user)
         case .reopen(let batch):
             signposter.emitEvent(Signposts.focusAction, "closed")
             endAddressEditing()
@@ -235,6 +247,7 @@ extension BrowserViewController {
     /// is typed edits this page (same tab); Copy sits inside the field while it is untouched.
     func beginEditingPageAddress() {
         guard let url = pageAddress, !isEditingAddress else { return }
+        bringPageForwardForItsBar()
         Signposts.signposter.emitEvent(Signposts.editAddress)
         focusUI.intent = .pageAddress
         focusUI.openedAddress = url.absoluteString
@@ -270,6 +283,7 @@ final class CopiedLinkWatcher {
 
     /// The offer for the focused field, unless it was used, is stale, or is the page on screen.
     func offer(excluding page: URL?) -> Offer? {
+        if Self.fixtureForeignLink { return Offer(changeCount: -1, url: nil) }
         guard let offer = offerNow, offer.changeCount != usedCount,
               Date.now.timeIntervalSince(firstSeen) < FixedChoices.copiedLinkFreshness
         else { return nil }
@@ -318,5 +332,17 @@ final class CopiedLinkWatcher {
     func markUsed() {
         usedCount = offerNow?.changeCount ?? checkedCount
     }
+
+    /// `-PlainFixtureForeignLink` (Debug builds in the simulator, captures): another app's link
+    /// is always on offer, so the row shows with its Paste button, which isolated runs otherwise
+    /// never show (their pasteboard is private). There the button is drawn but inert, and a paste
+    /// is refused (`SuggestionRow.paste(itemProviders:)`): the general pasteboard stays out of reach.
+    static let fixtureForeignLink: Bool = {
+        #if DEBUG && targetEnvironment(simulator)
+        ProcessInfo.processInfo.arguments.contains("-PlainFixtureForeignLink")
+        #else
+        false
+        #endif
+    }()
 }
 #endif

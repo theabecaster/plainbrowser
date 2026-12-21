@@ -4,7 +4,8 @@ import DesignSystem
 import SwiftUI
 
 /// One comment or reply: who and when, the text, then its action line. Flat on the sheet's paper:
-/// a thread is for reading, so a comment has no card, avatar or badge of its own.
+/// a thread is for reading, so a comment has no card, avatar or badge of its own. The username is
+/// a button: it opens the person (`SiteCommentAuthorTap`).
 ///
 /// ```
 /// @ana  4h
@@ -24,6 +25,11 @@ struct SiteCommentRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     /// Bumped by a like: the heart's one pop.
     @State private var likes = 0
+    /// The comment the sheet opened at: its ground holds the accent, in and out on its own
+    /// motion (`SiteCommentsMotion.tintIn`, `tintOut`), so a row the scroll brings in fades in too.
+    @State private var tinted = false
+    /// VoiceOver lands on the comment the sheet opened at: its first element, the username.
+    @AccessibilityFocusState private var isFocusTarget: Bool
 
     private var isReply: Bool { thread == nil }
     private var isHighlighted: Bool { model.highlighted == comment.id }
@@ -44,75 +50,148 @@ struct SiteCommentRow: View {
         .frame(maxWidth: .infinity)
         .opacity(comment.isPending ? FixedChoices.commentPendingOpacity : 1)
         // Opened from a card in Messages: the comment's ground holds the accent, then lets go.
-        .background(Style.accent.opacity(isHighlighted ? FixedChoices.commentSharedTintOpacity : 0))
+        .background(Style.accent.opacity(tinted ? FixedChoices.commentSharedTintOpacity : 0))
         .contentShape(Rectangle())
         // One piece when the list moves it: the heart and the menu keep their place in the row.
         .geometryGroup()
         .contextMenu { if hasMenu { menuItems } }
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("siteComment")
+        .accessibilityIdentifier(model.openedAt == comment.id ? "siteComment.openedAt" : "siteComment")
+        // As it shows: on screen already, or brought there by the scroll.
+        .task(id: isHighlighted) { arrived() }
+    }
+
+    /// The comment the sheet opened at, as it shows (design lead, 2026-12-10): VoiceOver moves to
+    /// it, so it is the first thing read, and its tint comes in fast; when the hold ends it fades.
+    private func arrived() {
+        if isHighlighted { isFocusTarget = true }
+        guard tinted != isHighlighted else { return }
+        withAnimation(isHighlighted ? SiteCommentsMotion.tintIn : SiteCommentsMotion.tintOut) { tinted = isHighlighted }
     }
 
     // MARK: Who, when and the text
 
-    /// One VoiceOver element: "@ana, 4 hours ago, <text>, 12 likes, 2 replies", with the menu's
-    /// items as its actions.
+    /// Two VoiceOver elements: the username ("@ana, commenter", a button where it opens the
+    /// person), then "4 hours ago, <text>, 12 likes, 2 replies" with the menu's items as its
+    /// actions.
     private var words: some View {
         VStack(alignment: .leading, spacing: Spacing.xxs) {
             if comment.state == .deleted {
                 Text(SiteCommentsWording.deleted)
                     .font(.body)
                     .foregroundStyle(Style.inkSecondary)
+                    .padding(.top, Spacing.m)
+                    .accessibilityLabel(SiteCommentsWording.deleted)
+                    .accessibilityFocused($isFocusTarget)
             } else {
+                let parsed = SiteCommentText.parse(comment.body, mentions: comment.mentions)
+                let drawableMentions = parsed.mentions
                 meta
-                Text(SiteCommentText.attributed(comment.body, prefix: comment.replyTo, accent: Style.accent, quiet: Style.inkSecondary))
+                Text(SiteCommentText.attributed(
+                    comment.body, parsed: parsed, prefix: comment.replyTo, accent: Style.accent, quiet: Style.inkSecondary,
+                    tappable: true
+                ))
                     .font(.body)
                     .foregroundStyle(Style.ink)
                     .tint(Style.accent)
                     .fixedSize(horizontal: false, vertical: true)
                     .environment(\.openURL, OpenURLAction { url in
-                        model.openLink(url, in: comment)
+                        // A mention opens its person; any other address is a link.
+                        if let account = SiteCommentText.mentionAccount(url) {
+                            if let mention = drawableMentions.first(where: { $0.accountID == account }) { model.openMention(mention, in: comment) }
+                        } else {
+                            model.openLink(url, in: comment)
+                        }
                         return .handled
                     })
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(spokenLabel(parsed: parsed))
+                    .accessibilityActions { textActions(links: parsed.links) }
+                    .overlay { mentionElements(mentions: parsed.mentions) }
+                    .contentTransition(.opacity)
             }
         }
-        .padding(.top, Spacing.m)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(spokenLabel)
-        .accessibilityActions {
-            // Each link, by where it goes: "Open nytimes.com"; two to one site by more than that.
-            let links = CommentLinks.links(in: comment.body)
-            ForEach(Array(zip(links, SiteCommentText.spokenNames(links)).enumerated()), id: \.offset) { _, item in
-                Button(String(localized: "Open \(item.1)")) { model.openLink(item.0.url, in: comment) }
-            }
-            if hasMenu { menuItems }
-        }
+        .accessibilityElement(children: .contain)
     }
 
-    /// The handle and the age on one line; stacked from the first accessibility size.
+    /// Each mention, its own VoiceOver element after the text (design §5): its name, a button
+    /// where a tap opens the person. The elements share one frame, the text's, so the frame
+    /// gives them no order: each takes a sort priority by its place in the text, inside a
+    /// container of their own.
+    private func mentionElements(mentions list: [SiteCommentMention]) -> some View {
+        ZStack {
+            ForEach(Array(list.enumerated()), id: \.offset) { index, mention in
+                let name = mention.shown(in: comment.body)
+                let opens = model.mentionTap(mention, in: comment) != .none
+                Color.clear
+                    .accessibilityElement()
+                    .accessibilityLabel(name)
+                    .accessibilityAddTraits(opens ? .isButton : [])
+                    .accessibilityHint(opens ? SiteCommentsWording.openHint : "")
+                    .accessibilityAction { if opens { model.openMention(mention, in: comment) } }
+                    .accessibilityIdentifier("siteComment.mention")
+                    .accessibilitySortPriority(Double(list.count - index))
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    /// Each link, by where it goes ("Open nytimes.com"; two to one site by more than that), then
+    /// the menu's items.
+    @ViewBuilder private func textActions(links: [CommentLinks.Link]) -> some View {
+        ForEach(Array(zip(links, SiteCommentText.spokenNames(links)).enumerated()), id: \.offset) { _, item in
+            Button(String(localized: "Open \(item.1)")) { model.openLink(item.0.url, in: comment) }
+        }
+        if hasMenu { menuItems }
+    }
+
+    /// The username and the age on one line; stacked from the first accessibility size. The
+    /// line is a 44 pt target where the username opens the person: the row's top margin is part
+    /// of it, so the text keeps its place under the username.
     @ViewBuilder private var meta: some View {
-        let handle = Text("@\(comment.handle ?? "")").font(.footnote.weight(.semibold)).foregroundStyle(Style.ink)
         let age = Text(comment.isPending ? SiteCommentsWording.posting : SiteCommentsWording.age(of: comment.created, now: model.currentDate))
             .font(.footnote).foregroundStyle(Style.inkSecondary).monospacedDigit()
-        if typeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 0) {
-                handle
-                age
+            .accessibilityHidden(true)
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 0) {
+                    author.accessibilityFocused($isFocusTarget)
+                    age
+                }
+            } else {
+                HStack(alignment: .lastTextBaseline, spacing: Spacing.s) {
+                    author.accessibilityFocused($isFocusTarget)
+                    age.layoutPriority(1)
+                }
             }
+        }
+        .padding(.top, typeSize.isAccessibilitySize ? Spacing.m : 0)
+    }
+
+    /// "@ana": a button where a tap opens the person (their card, one's own Passport, or the
+    /// sign-in first), else the words alone.
+    @ViewBuilder private var author: some View {
+        let tap = model.authorTap(comment)
+        let label = Text("@\(comment.handle ?? "")").font(.footnote.weight(.semibold)).foregroundStyle(Style.ink).lineLimit(1)
+        if tap == .none {
+            label
+                .frame(minHeight: Metrics.tapTarget, alignment: .bottomLeading)
+                .accessibilityLabel(SiteCommentsWording.commenter(comment.handle ?? ""))
         } else {
-            HStack(alignment: .firstTextBaseline, spacing: Spacing.s) {
-                handle.lineLimit(1)
-                age.layoutPriority(1)
-            }
+            Button { model.openAuthor(comment) } label: { label }
+                .buttonStyle(SiteCommentAuthorStyle())
+                .accessibilityLabel(SiteCommentsWording.commenter(comment.handle ?? ""))
+                .accessibilityHint(SiteCommentsWording.openHint)
+                .accessibilityIdentifier("siteComment.author")
         }
     }
 
-    private var spokenLabel: String {
-        if comment.state == .deleted { return SiteCommentsWording.deleted }
-        var parts = ["@\(comment.handle ?? "")"]
+    private func spokenLabel(parsed: SiteCommentText.Parsed) -> String {
+        var parts: [String] = []
         parts.append(comment.isPending ? String(localized: "Sending") : SiteCommentsWording.spokenAge(of: comment.created, now: model.currentDate))
-        parts.append(SiteCommentText.spoken(comment.body, prefix: comment.replyTo))
+        parts.append(SiteCommentText.spoken(comment.body, parsed: parsed, prefix: comment.replyTo))
         if comment.likeCount > 0 { parts.append(SiteCommentsWording.likes(comment.likeCount)) }
         if comment.replyCount > 0 { parts.append(SiteCommentsWording.spokenReplies(comment.replyCount)) }
         return parts.joined(separator: ", ")
@@ -223,7 +302,16 @@ struct SiteCommentRow: View {
                     Label(String(localized: "Message @\(handle)"), systemImage: "bubble.left")
                 }
             } else {
-                Button { model.onAddFriend?(handle) } label: { Label(AddFriendsWording.addHandle(handle), glyph: .addFriend) }
+                // The same person card the username opens: one way to a person.
+                Button {
+                    if model.authorTap(comment) == .person { model.openAuthor(comment) } else { model.onAddFriend?(handle) }
+                } label: { Label(AddFriendsWording.addHandle(handle), glyph: .addFriend) }
+            }
+        }
+        // One's own name in someone's comment (design §1.4): removed for good, no confirmation.
+        if model.canRemoveMyName(comment) {
+            Button { model.removeMyName(from: comment) } label: {
+                Label(SiteCommentsWording.removeMyName, systemImage: SiteCommentsWording.removeMyNameGlyph)
             }
         }
         Section {
@@ -237,6 +325,20 @@ struct SiteCommentRow: View {
                 Button(role: .destructive) { model.delete(comment) } label: { Label(String(localized: "Delete"), systemImage: "trash") }
             }
         }
+    }
+}
+
+/// The username's button: the words as they are, at the foot of a target 44 pt tall and at
+/// least 44 wide that takes the row's top margin above them (a tap there was nobody's), so the
+/// text keeps its place right under the username. Dimmed while pressed, as the row's other
+/// controls are.
+struct SiteCommentAuthorStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget, alignment: .bottomLeading)
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.35 : 1)
+            .animation(Motion.quick, value: configuration.isPressed)
     }
 }
 

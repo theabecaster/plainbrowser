@@ -60,6 +60,10 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     public var allTabsMenu: UIMenu? {
         didSet { allTabsButton.menu = allTabsMenu }
     }
+    /// The context menu interaction backing `allTabsMenu`, so the shell can refresh it while open.
+    public var allTabsMenuInteraction: UIContextMenuInteraction? {
+        allTabsButton.contextMenuInteraction
+    }
     /// The rows shown, by id: a tab's id, or a split's (one row two tabs tall).
     var items: [UUID: TabListEntry] = [:]
     /// The row a dragged tab is onto now, to become one split with it (`SideTabsCombine`).
@@ -76,6 +80,15 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     private var otherID: UUID?
     /// The mode the rows shown belong to.
     private(set) var showsPrivate = false
+    /// The in-flight `Signposts.tabCloseMotion` interval, with a token per close so a second close
+    /// retargets the first and an earlier completion never ends the newer close's interval.
+    private struct CloseMotion {
+        let id: UInt64
+        let state: OSSignpostIntervalState
+        var attachedToApply = false
+    }
+    private var closeMotion: CloseMotion?
+    private var nextCloseMotionID: UInt64 = 0
 
     private static let regularSection = 0
 
@@ -191,6 +204,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
 
     isolated deinit {
         if let shortTitleObserver { NotificationCenter.default.removeObserver(shortTitleObserver) }
+        if let closeMotion { Signposts.signposter.endInterval(Signposts.tabCloseMotion, closeMotion.state) }
     }
 
     public init(dataSource: any SideTabsDataSource) {
@@ -351,7 +365,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     /// height comes from the row itself (`sizeForItemAt`): a split's row is two tabs tall, and
     /// stays so while it is dragged to another place.
     private static func makeLayout() -> UICollectionViewLayout {
-        let layout = UICollectionViewFlowLayout()
+        let layout = SideTabsFlowLayout()
         layout.scrollDirection = .vertical
         layout.minimumLineSpacing = 0
         layout.minimumInteritemSpacing = 0
@@ -393,8 +407,11 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
 
     /// Reads the tabs again (a title, a selection, a close elsewhere) and shows what changed. A
     /// change of mode swaps the whole list in one crossfade.
-    public func reloadTabs() {
-        guard isViewLoaded else { return }
+    public func reloadTabs(completion: (() -> Void)? = nil) {
+        guard isViewLoaded else {
+            completion?()
+            return
+        }
         let modeChanged = dataSource.showsPrivate != showsPrivate
         showsPrivate = dataSource.showsPrivate
         let shown = dataSource.entries
@@ -409,9 +426,10 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         )
         privateButton.setOn(showsPrivate, symbolName: "hand.raised", onSymbolName: "hand.raised.fill")
 
+        let order = shown.map(\.id)
         var snapshot = NSDiffableDataSourceSnapshot<Int, UUID>()
         snapshot.appendSections([Self.regularSection])
-        snapshot.appendItems(shown.map(\.id), toSection: Self.regularSection)
+        snapshot.appendItems(order, toSection: Self.regularSection)
         let old = diffable.snapshot()
         let marked = Set([focusedID, otherID, focused, other].compactMap { $0 })
         let changed = next.keys.filter { id in
@@ -425,16 +443,41 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         otherID = other
         // A caller that moves the rows itself (the pinch's separation) takes the new rows at once.
         let animated = old.numberOfItems > 0 && view.window != nil && !rowsMoveThemselves
+        let structural = Set(old.itemIdentifiers) != Set(order)
         if focusMoved { needsFocusScroll = true }
+        var onDone = completion
+        if let motion = closeMotion, !motion.attachedToApply {
+            closeMotion?.attachedToApply = true
+            if onDone == nil {
+                onDone = { [weak self] in self?.endCloseMotion(motion.id) }
+            }
+        }
         if modeChanged, view.window != nil {
             // The rows of the mode left go in one quick fade, the new ones come in with it.
             Motion.crossfadeMode(collectionView) {
-                self.diffable.apply(snapshot, animatingDifferences: false)
+                self.diffable.apply(snapshot, animatingDifferences: false, completion: onDone)
             }
+        } else if animated, structural, Motion.prefersCrossfade {
+            // Reduce Motion: a 0.2 s crossfade with no movement; the diff applies at once inside
+            // the transition.
+            Motion.crossfade(collectionView, changes: {
+                self.diffable.apply(snapshot, animatingDifferences: false)
+            }, completion: onDone)
+        } else if animated, structural {
+            // A closed row shrinks to `Motion.closeScale` and fades behind its neighbours while
+            // the rows below rise into its place (`SideTabsFlowLayout`), all on one Core Animation
+            // spring (`Motion.animate(spring:)`, never UIKit's SwiftUI-animation bridge around a
+            // diffable apply).
+            Motion.animate(spring: Motion.contentSpring, changes: {
+                self.diffable.apply(snapshot, animatingDifferences: true, completion: onDone)
+            })
+        } else if animated {
+            diffable.apply(snapshot, animatingDifferences: animated, completion: onDone)
         } else {
-            diffable.apply(snapshot, animatingDifferences: animated)
+            diffable.apply(snapshot, animatingDifferences: false)
+            onDone?()
         }
-        scrollFocusedIntoViewIfNeeded(animated: animated && !modeChanged)
+        scrollFocusedIntoViewIfNeeded(animated: animated && !modeChanged && !Motion.prefersCrossfade)
     }
 
     /// The tab on screen has not been brought into view since the focus moved (or the list was
@@ -468,7 +511,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
             item: item, isFocused: id == focusedTabID, isInOtherPane: id == otherID, visibleWidth: visibleWidth, icons: dataSource,
             shortTitles: shortTitles
         )
-        cell.onClose = { [weak self] in self?.close(id) }
+        cell.onClose = { [weak self] in Motion.afterDebugCloseDelay { [weak self] in self?.close(id) } }
         cell.onSplitWith = dataSource.canOpenInOtherPane ? { [weak self] in self?.offerSplitWith(id) } : nil
     }
 
@@ -486,17 +529,53 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
             },
             closeHalf: { [weak self] half in self?.close(half == 1 ? split.right : split.left) },
             closeSplit: { [weak self] in
+                guard let self else { return }
+                let token = beginCloseMotion()
                 Haptic.close.play()
-                self?.dataSource.closeSplit(split.id)
-                self?.reloadTabs()
+                dataSource.closeSplit(split.id)
+                finishCloseReload(token)
             }
         )
     }
 
+    /// Begins a `Signposts.tabCloseMotion` interval for the sidebar; a second close while one is
+    /// still running ends the earlier interval with "retargeted" first.
+    private func beginCloseMotion() -> UInt64 {
+        let signposter = Signposts.signposter
+        if let previous = closeMotion {
+            signposter.endInterval(Signposts.tabCloseMotion, previous.state, "retargeted")
+            closeMotion = nil
+        }
+        nextCloseMotionID &+= 1
+        let id = nextCloseMotionID
+        let state = signposter.beginInterval(Signposts.tabCloseMotion, id: signposter.makeSignpostID(), "sidebar")
+        closeMotion = CloseMotion(id: id, state: state)
+        return id
+    }
+
+    /// Ends `Signposts.tabCloseMotion` when `id` is still the active close.
+    private func endCloseMotion(_ id: UInt64) {
+        guard let current = closeMotion, current.id == id else { return }
+        closeMotion = nil
+        Signposts.signposter.endInterval(Signposts.tabCloseMotion, current.state)
+    }
+
+    /// Reloads after a close, ending `token`'s interval when the animated apply finishes (or at
+    /// once if the reload does not animate). If the store already reloaded the sidebar
+    /// synchronously during the close, that apply owns `token`'s completion.
+    private func finishCloseReload(_ token: UInt64) {
+        if closeMotion?.id == token, closeMotion?.attachedToApply == true {
+            reloadTabs()
+        } else {
+            reloadTabs { [weak self] in self?.endCloseMotion(token) }
+        }
+    }
+
     private func close(_ id: UUID) {
+        let token = beginCloseMotion()
         Haptic.close.play()
         dataSource.closeTab(id)
-        reloadTabs()
+        finishCloseReload(token)
     }
 
     private func didReorder(_ transaction: NSDiffableDataSourceTransaction<Int, UUID>) {
@@ -643,7 +722,10 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         }
         guard TabDrag.isLinkDrop(coordinator.session, ownTab: { [diffable] in diffable?.indexPath(for: $0) != nil }) else { return }
         let isPrivate = dataSource.dropsOpenPrivate
-        TabDrag.loadLinks(coordinator.session) { [weak self] urls in self?.dataSource.openDropped(urls, private: isPrivate) }
+        let ticket = dataSource.paneTicket()
+        TabDrag.loadLinks(coordinator.session) { [weak self] urls in
+            self?.dataSource.openDropped(urls, private: isPrivate, ticket: ticket)
+        }
     }
 
     public func collectionView(_ collectionView: UICollectionView, dropSessionDidExit session: any UIDropSession) {
@@ -671,6 +753,58 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         case .ended, .cancelled, .failed: onResize?(.ended, travel, pan.state == .ended ? velocity : 0)
         default: break
         }
+    }
+}
+
+/// The sidebar's flow layout: a closed row shrinks to `Motion.closeScale` and fades behind its
+/// neighbours (`zIndex = -1`) at its frame while the rows below rise into its place on
+/// `Motion.contentSpring` (docs/ui-motion.md §3). Under Reduce Motion a closed row keeps identity
+/// transform and fades only.
+final class SideTabsFlowLayout: UICollectionViewFlowLayout {
+    private(set) var deleted: Set<IndexPath> = []
+    /// Unit tests only: receives the final disappearing attributes returned for each index path
+    /// during a collection view update.
+    var onDisappearingAttributesForTests: ((IndexPath, UICollectionViewLayoutAttributes?) -> Void)?
+
+    override func prepare(forCollectionViewUpdates updateItems: [UICollectionViewUpdateItem]) {
+        super.prepare(forCollectionViewUpdates: updateItems)
+        deleted = Set(updateItems.compactMap { $0.updateAction == .delete ? $0.indexPathBeforeUpdate : nil })
+    }
+
+    override func finalizeCollectionViewUpdates() {
+        super.finalizeCollectionViewUpdates()
+        deleted = []
+    }
+
+    override func finalLayoutAttributesForDisappearingItem(at itemIndexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
+        let attributes = super.finalLayoutAttributesForDisappearingItem(at: itemIndexPath)
+        let result = disappearingAttributes(
+            base: attributes,
+            isDeleted: deleted.contains(itemIndexPath),
+            reducedMotion: Motion.prefersCrossfade
+        )
+        onDisappearingAttributesForTests?(itemIndexPath, result)
+        return result
+    }
+
+    /// Computes the disappearing attributes for a row from UIKit's `base`: a deleted row keeps its
+    /// frame size and position, fades to zero, and sits behind its neighbours (`zIndex = -1`);
+    /// unless `reducedMotion`, it also shrinks to `Motion.closeScale` while the rows below rise
+    /// over it.
+    func disappearingAttributes(
+        base attributes: UICollectionViewLayoutAttributes?,
+        isDeleted: Bool,
+        reducedMotion: Bool
+    ) -> UICollectionViewLayoutAttributes? {
+        guard isDeleted, let end = attributes?.copy() as? UICollectionViewLayoutAttributes else {
+            return attributes
+        }
+        end.alpha = 0
+        end.zIndex = -1
+        end.transform = reducedMotion
+            ? .identity
+            : CGAffineTransform(scaleX: Motion.closeScale, y: Motion.closeScale)
+        return end
     }
 }
 

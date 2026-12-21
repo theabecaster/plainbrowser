@@ -24,6 +24,15 @@ final class NewPhoneCaptureTests: XCTestCase {
             if scene == "update" {
                 XCTAssertTrue(app.buttons["passportUpdate"].firstMatch.exists, "the line has its Update button")
             }
+            if scene == "setup-missing" {
+                // The ask's one action, and the line it confirms with.
+                let fresh = app.buttons["passportStartFresh"].firstMatch
+                XCTAssertTrue(fresh.waitFor(timeout: 5), "the ask has Start Fresh")
+                XCTAssertTrue(fresh.isHittable, "Start Fresh is on screen without scrolling")
+                fresh.tap()
+                pause(1.5)
+                shot("np-passport-setup-confirm")
+            }
             app.terminate()
         }
     }
@@ -48,11 +57,14 @@ final class NewPhoneCaptureTests: XCTestCase {
     /// The Messages list on a new phone: the wait with nothing yet, then the choice over what
     /// was restored.
     func testCapture3List() throws {
-        for scenario in ["setup-waiting", "setup-missing"] {
+        for scenario in ["setup-waiting", "setup-missing", "setup-fresh"] {
             let app = launch(scenario: scenario, open: "list")
             XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30))
             pause(2)
             shot("np-list-\(scenario)")
+            if scenario == "setup-fresh" {
+                XCTAssertTrue(app.buttons["messages.setup.startFresh"].firstMatch.exists, "the ask has its one action on the list")
+            }
             app.terminate()
         }
     }
@@ -118,8 +130,9 @@ final class NewPhoneCaptureTests: XCTestCase {
         XCTAssertTrue(field.waitFor(timeout: 20))
         field.typeText(server.address("/long") + "\n")
         XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 30))
-        let line = app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'still setting up'")).firstMatch
-        XCTAssertTrue(line.waitFor(timeout: 15), "the composer says the phone is setting up")
+        // By its words: the composer's own identifier covers what it holds.
+        let finish = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Finish Setting Up'")).firstMatch
+        XCTAssertTrue(finish.waitFor(timeout: 15), "the composer offers the way to finish setting up")
         pause(1.5)
         shot("np-comments-setting-up")
         app.terminate()
@@ -143,20 +156,9 @@ final class NewPhoneCaptureTests: XCTestCase {
     private func launch(scenario: String, open: String?) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesDesign", scenario]
-        if let open { app.launchArguments += ["-PlainMessagesOpen", open] }
+        if let open { app.launchArguments += ["-PlainMessagesOpen", open, "-PlainNoLaunchSearch"] }
         app.launch()
-        if open == "list" { endLaunchSearch(app) }
         return app
-    }
-
-    /// Beside the page (a wide window: the side pane) launch opens the address field's search,
-    /// and the first tap anywhere else only ends it: Cancel first, so the pane takes the taps.
-    private func endLaunchSearch(_ app: XCUIApplication) {
-        let cancel = app.buttons["search.cancel"].firstMatch
-        if cancel.waitFor(timeout: 3), cancel.isHittable {
-            cancel.tap()
-            pause(1)
-        }
     }
 
     private func shot(_ name: String) {

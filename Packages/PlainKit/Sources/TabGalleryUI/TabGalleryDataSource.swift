@@ -165,6 +165,8 @@ public protocol TabGalleryDataSource: AnyObject {
     func newProfile()
     /// Tabs on the user's other devices (iCloud sync): a section for the More menu, or nothing.
     func otherDevicesMenuElements() -> [UIMenuElement]
+    /// Whether that section has something to list, as last read: More shows for it alone.
+    var hasOtherDevices: Bool { get }
     /// The empty regular list's sentence (a profile with no tabs yet); nil for the default.
     var emptyListText: String? { get }
     /// After a close: the shown list holds only the empty tab Plain made where its last tab
@@ -229,6 +231,7 @@ extension TabGalleryDataSource {
     public func profileMenuElements() -> [UIMenuElement] { [] }
     public func newProfile() {}
     public func otherDevicesMenuElements() -> [UIMenuElement] { [] }
+    public var hasOtherDevices: Bool { false }
     public var emptyListText: String? { nil }
 }
 #endif

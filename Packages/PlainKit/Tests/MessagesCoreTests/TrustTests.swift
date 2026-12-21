@@ -452,6 +452,65 @@ struct TestAccount {
         #expect(PrekeyRules.deletable(held: mine, retired: retired, queueCommitted: 16, nowMs: now - 1) == [])
     }
 
+    /// A window starting a little ahead of the sender's clock (a phone a few minutes slow, a device
+    /// that just enrolled): sealed to when no server time is known and it starts within the
+    /// allowance; never further ahead, never an expired window, and a current window wins.
+    @Test func prekeySelectionAllowsASlowClockWithinTheAllowance() throws {
+        let ana = TestAccount(1)
+        let device = ana.head.list.devices[0], dk = ana.devices[device.deviceID]!
+        let week = MessagesRules.prekeyWindowMs, minute: UInt64 = 60_000
+        let allowance = MessagesRules.prekeyClockAllowanceMs
+        func prekey(_ start: UInt64) -> SignedPrekey {
+            try! SignedPrekey(
+                signing: try! Prekey(accountID: ana.id, deviceID: device.deviceID, listVersion: 1, prekeyPub: PrekeyPrivate().publicKey, notBefore: start),
+                with: dk
+            )
+        }
+        func select(_ offered: [SignedPrekey], at t: UInt64, allowance a: UInt64 = allowance) -> Result<SignedPrekey, PrekeyRules.Refusal> {
+            PrekeyRules.select(from: offered, device: device, account: ana.id, acceptedListVersion: 1, nowMs: t, aheadAllowanceMs: a)
+        }
+        // The recipient's first window starts at its now; the sender's clock is 5 minutes slow.
+        let first = prekey(now), second = prekey(now + week)
+        #expect(select([second, first], at: now - 5 * minute) == .success(first), "5 minutes slow: the window just ahead")
+        #expect(select([first], at: now - 5 * minute, allowance: 0) == .failure(.noCurrentPrekey), "no allowance (server time known): none")
+        // The sender 5 minutes fast: the current window, as always.
+        #expect(select([second, first], at: now + 5 * minute) == .success(first))
+        // Exactly at the allowance: used; beyond it: none.
+        #expect(select([first], at: now - allowance) == .success(first), "exactly the allowance ahead")
+        #expect(select([first], at: now - allowance - 1) == .failure(.noCurrentPrekey), "further ahead than the allowance")
+        // Of two windows ahead within reach, the earliest.
+        let early = prekey(now + 2 * minute), late = prekey(now + 4 * minute)
+        #expect(select([late, early], at: now) == .success(early))
+        // Never an expired window, even inside the allowance's reach.
+        let old = prekey(now - week)
+        #expect(select([old], at: now + minute) == .failure(.noCurrentPrekey), "expired")
+        // A current window wins over one just ahead.
+        let current = prekey(now - 1000), soon = prekey(now + 2 * minute)
+        #expect(select([soon, current], at: now) == .success(current))
+    }
+
+    /// A member none of whose devices has a usable prekey is named `waiting`, so the send waits
+    /// instead of leaving them out; the sender's own other devices never make it look sent.
+    @Test func aMemberWithNoUsablePrekeyIsWaitedFor() throws {
+        let ana = TestAccount(1), ben = TestAccount(2)
+        let trust: [ID16: ContactTrust] = [ana.id: try ContactTrust(firstContact: ana.head), ben.id: try ContactTrust(firstContact: ben.head)]
+        let minute: UInt64 = 60_000
+        func offered(_ account: ID16, _ device: ID16) -> AudiencePlanner.Offered? {
+            let owner = [ana, ben].first { $0.id == account }!
+            guard let dk = owner.devices[device] else { return nil }
+            // Ben's only window starts 20 minutes ahead of the sender's clock.
+            let start = account == ben.id ? now + 20 * minute : now - 5
+            let p = try! SignedPrekey(signing: try! Prekey(accountID: account, deviceID: device, listVersion: 1, prekeyPub: PrekeyPrivate().publicKey, notBefore: start), with: dk)
+            return .init(dormant: false, prekeys: [p])
+        }
+        guard case .success(let plan) = AudiencePlanner.plan(
+            members: [ana.id, ben.id], ownAccount: ana.id, trust: { trust[$0] }, offered: offered, nowMs: now,
+            aheadAllowanceMs: MessagesRules.prekeyClockAllowanceMs
+        ) else { Issue.record("no audience"); return }
+        #expect(plan.waiting == [ben.id])
+        #expect(!plan.targets.contains { $0.account == ben.id })
+    }
+
     @Test func audienceExcludesChangedAccountsAndSkipsDormantDevices() throws {
         var ana = TestAccount(1), ben = TestAccount(2), cat = TestAccount(3)
         let benPhone = ben.firstDevice

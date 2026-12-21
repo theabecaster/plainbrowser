@@ -38,12 +38,22 @@ final class LargeContentViewerTests: XCTestCase {
         app.waitForPage("Page B")
         pause(1)
 
-        // More has no menu: lifting on it after the hold opens it, as a tap would.
+        // More without a menu: lifting on it after the hold opens it, as a tap would. On the phone
+        // bar More's hold is the tabs menu (below), so there a tap opens it.
+        let phoneBar = app.hasPhoneBar()
         let more = app.buttons["more"].firstMatch
         XCTAssertTrue(more.waitFor(timeout: 3))
-        mark("more")
-        more.press(forDuration: 2.0)
-        XCTAssertTrue(app.buttons["menu.share"].waitFor(timeout: 3), "lifting on More opens it")
+        if phoneBar {
+            more.tap()
+        } else {
+            mark("more")
+            more.press(forDuration: 2.0)
+        }
+        let share = app.buttons["menu.share"]
+        XCTAssertTrue(share.waitFor(timeout: 3), "More opens")
+        // The sheet settles first: a tap above it while it still rises lands on its header (the
+        // address, which opens the field) on the smallest phones at this text size.
+        XCTAssertTrue(share.waitForStableFrame(), "the page sheet settled")
         attachMainScreen("more-after-hold")
         dismissMenu(app)
 
@@ -84,15 +94,77 @@ final class LargeContentViewerTests: XCTestCase {
         app.waitForPage("Page A")
 
         // Tabs: the hold opens its menu.
-        let tabs = app.buttons["tabs"].firstMatch
         mark("tabs")
-        tabs.press(forDuration: 2.5)
+        app.openTabsMenu(holdFor: 2.5)
         let newPrivate = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Private Tab'")).firstMatch
         XCTAssertTrue(newPrivate.waitFor(timeout: 3), "the tabs menu opens")
         attachMainScreen("tabs-menu")
         dismissMenu(app)
 
         mark("end")
+    }
+
+    /// The viewer on the bar's buttons that have no menu, each with its own interaction: Back in a
+    /// tab opened from a link (it goes back to its opener and has no history list) and Messages.
+    /// XCUITest cannot read the screen during a hold, so the proof run captures it from outside at
+    /// each mark. Sliding off after the hold acts on nothing.
+    func testCaptureTheViewerOnBackWithoutHistoryAndMessages() throws {
+        let app = try launch()
+        app.submit(server.address("/opener"))
+        app.waitForPage("Opener Page")
+        app.webViews.links["Open B in a new tab"].tap()
+        app.waitForPage("Page B")
+        pause(1)
+        let away = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+
+        let back = app.buttons["back"].firstMatch
+        XCTAssertTrue(back.waitFor(timeout: 3) && back.isEnabled, "Back goes to the opener")
+        mark("back-no-history")
+        back.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 2.0, thenDragTo: away, withVelocity: .slow, thenHoldForDuration: 0.3)
+        pause(1)
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].exists, "sliding off Back did not go back")
+
+        let messages = app.buttons["bar.messages"].firstMatch
+        XCTAssertTrue(messages.waitFor(timeout: 3))
+        mark("messages")
+        messages.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 2.0, thenDragTo: away, withVelocity: .slow, thenHoldForDuration: 0.3)
+        pause(1)
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].exists, "sliding off Messages does nothing")
+        mark("end")
+    }
+
+    /// A hold of an ordinary length (a second) on a bar button with a menu opens the menu at the
+    /// largest text size, as at every other size: the viewer never takes it (fix-page-sheet-landscape,
+    /// 2026-12-11; another lane found the tabs menu out of reach by touch there). Back's history
+    /// menu and Tabs' menu, on the bars that show them.
+    func testAOneSecondHoldOpensTheBarButtonsMenus() throws {
+        let app = try launch()
+        app.submit(server.address("/a"))
+        app.waitForPage("Page A")
+        app.webViews.links["Go to B"].tap()
+        app.waitForPage("Page B")
+        pause(1)
+
+        let back = app.buttons["back"].firstMatch
+        XCTAssertTrue(back.waitFor(timeout: 3))
+        mark("back-1s")
+        back.press(forDuration: 1.0)
+        let pageA = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Plain Test A'")).firstMatch
+        XCTAssertTrue(pageA.waitFor(timeout: 3), "a second's hold opens Back's history menu")
+        dismissMenu(app)
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].exists, "the hold did not go back")
+
+        // The tabs menu's owner: Tabs, or More on the phone bar (its hold is the tabs menu there).
+        let tabs = app.hasPhoneBar() ? app.buttons["more"].firstMatch : app.tabsButton
+        XCTAssertTrue(tabs.waitFor(timeout: 3), "the tabs menu's button is on the bar")
+        mark("tabs-1s")
+        tabs.press(forDuration: 1.0)
+        let newPrivate = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Private Tab'")).firstMatch
+        XCTAssertTrue(newPrivate.waitFor(timeout: 3), "a second's hold opens the tabs menu")
+        dismissMenu(app)
+        mark("end-1s")
     }
 
     /// A card's close button has no viewer of its own: a hold there is the card's, whose menu
@@ -104,7 +176,7 @@ final class LargeContentViewerTests: XCTestCase {
         let app = try launch(["-PlainUITestNoMenuDrag"])
         app.submit(server.address("/a"))
         app.waitForPage("Page A")
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         let gallery = app.scrollViews["tabGallery"]
         let card = gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
         XCTAssertTrue(card.waitFor(timeout: 3))

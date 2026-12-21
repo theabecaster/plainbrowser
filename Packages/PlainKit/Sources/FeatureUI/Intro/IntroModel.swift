@@ -13,6 +13,8 @@ import UIKit
 final class IntroModel {
     enum Step: String, CaseIterable {
         case promise, inside, icon, blocking, browseForMe, messages, defaultBrowser
+        /// Packages (an update intro's slide, never onboarding's): packages-update-intro.md §2.
+        case packages
     }
 
     /// The first-run intro, or an update intro (docs/research/update-intro.md §4.1): the same
@@ -68,6 +70,9 @@ final class IntroModel {
     private(set) var aiBecameReady = false
     /// The Browse for Me demo has run its one automatic play.
     var browseDemoPlayed = false
+    /// The Packages demo has played (the glyph filled, the saved package shown): a fold rebuilds the
+    /// step at its end, never plays it again (update-intro.md §5.3).
+    var packagesDemoPlayed = false
 
     /// Runs on every step change, for the view controller's mark, field and VoiceOver.
     @ObservationIgnored var onStepChange: ((Step?) -> Void)?
@@ -136,6 +141,8 @@ final class IntroModel {
             case .messages: messagesStep
             case .defaultBrowser: defaultBrowserStep
             case .promise, .inside, .blocking: true
+            // An update intro's slide only: onboarding lists Packages among its rows (`InsideStep`).
+            case .packages: false
             }
         }
     }
@@ -179,6 +186,18 @@ final class IntroModel {
     }
 
     var isLastStep: Bool { step == steps.last }
+    /// The main button's words when it goes on: Next, or at the end Let’s Go (Done in an update).
+    var onwardTitle: String { isLastStep ? (isUpdate ? "Done" : "Let’s Go") : "Next" }
+    var onwardIdentifier: String { isLastStep ? (isUpdate ? "updateIntroDone" : "introLetsGo") : "introNext" }
+
+    /// Opens Settings at Apple Intelligence (a test counts the calls instead).
+    @ObservationIgnored var openAppleIntelligenceSettings: () -> Void = { AppleIntelligenceSettings.open() }
+
+    /// Browse for Me's main button: Settings while Apple Intelligence is off, else on. Decided
+    /// when the tap lands, so a tap as the step turns ready goes on and never opens Settings again.
+    func browseForMeMainTapped() {
+        if browseForMe == .turnOn { openAppleIntelligenceSettings() } else { next() }
+    }
 
     /// The splash ended: show the first step.
     func start() {
@@ -328,6 +347,7 @@ extension UpdateIntroSlide {
         switch self {
         case .messages: .messages
         case .inside: .inside
+        case .packages: .packages
         }
     }
 }

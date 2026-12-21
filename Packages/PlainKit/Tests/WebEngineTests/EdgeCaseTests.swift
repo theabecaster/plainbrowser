@@ -265,6 +265,30 @@ struct EdgeCaseTests {
         #expect(try String(contentsOf: file, encoding: .utf8) == "hello blob")
     }
 
+    /// W17(a): Cancel while the blob is read from the page ends the row at once, and the read
+    /// that comes back writes no file.
+    @Test func cancelDuringTheBlobFallbackWritesNothing() async throws {
+        let harness = try await Harness()
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/blob", in: tab)
+        let href = try #require(try await harness.evaluate("document.getElementById('save').href", in: tab) as? String)
+        let webView = try #require(harness.pool.existingWebView(for: tab))
+        let frame = try #require(await mainFrame(of: webView))
+        let item = Download(sourceURL: URL(string: href), tabID: tab.id, progress: Progress())
+        item.coordinator = harness.pool.downloads
+        item.filename = "cancelled.txt"
+        let read = harness.pool.downloads.readBlob(URL(string: href)!, from: webView, frame: frame, into: item)
+        item.cancel()
+        #expect(item.state == .cancelled)
+        #expect(!harness.pool.downloads.isRunning)
+        await read.value
+        #expect(item.state == .cancelled, "the read that came back changed nothing")
+        let folder = harness.pool.downloads.directory
+        #expect(((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).isEmpty, "no file was written")
+    }
+
     /// The main frame's `WKFrameInfo`, captured from a script message.
     private func mainFrame(of webView: WKWebView) async -> WKFrameInfo? {
         let catcher = FrameCatcher()

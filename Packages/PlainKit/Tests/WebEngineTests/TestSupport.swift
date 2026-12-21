@@ -12,14 +12,35 @@ struct Timeout: Error, CustomStringConvertible {
     var description: String { "timed out waiting for \(what)" }
 }
 
+/// How long a wait on WebKit may take before the test calls it stuck. Every wait here is on
+/// WebKit's own processes (web content, networking), which a test can't hurry: at load averages
+/// of 50 to 400 a page on 127.0.0.1 took more than 15 s before its request even reached the test
+/// server ("served []" in the timeout; lane flaky-load, 2026-12-09). A wait returns as soon as its
+/// condition holds, so the deadline costs nothing on a pass; it only bounds a real hang.
+let webKitWait = Duration.seconds(60)
+
 @MainActor
 func waitUntil(
-    _ what: String, timeout: Duration = .seconds(15), _ condition: () -> Bool
+    _ what: @autoclosure () -> String, timeout: Duration = webKitWait, _ condition: () -> Bool
 ) async throws {
     let deadline = ContinuousClock.now + timeout
     while !condition() {
-        if ContinuousClock.now > deadline { throw Timeout(what: what) }
+        // `what` is read at the timeout: an interpolated state says what it was then.
+        if ContinuousClock.now > deadline { throw Timeout(what: what()) }
         try await Task.sleep(for: .milliseconds(5))
+    }
+}
+
+/// `waitUntil` for a check that asks the page (a script's answer): waits for what the page shows
+/// instead of sleeping and then checking, which a loaded test Mac outruns.
+@MainActor
+func waitUntilAsync(
+    _ what: @autoclosure () -> String, timeout: Duration = webKitWait, _ condition: () async throws -> Bool
+) async throws {
+    let deadline = ContinuousClock.now + timeout
+    while try await !condition() {
+        if ContinuousClock.now > deadline { throw Timeout(what: what()) }
+        try await Task.sleep(for: .milliseconds(20))
     }
 }
 
@@ -60,6 +81,8 @@ final class FakeHost: EngineHost {
     var externalURLs: [URL] = []
     var resubmitAnswer = false
     var resubmitAsks = 0
+    /// Runs while the resend question is up, before the answer comes back.
+    var whileResubmitAsks: ((Tab) -> Void)?
     var permissionAnswer = true
     var permissionAsks: [(permissions: [SitePermission], site: String)] = []
     /// Runs while the prompt is up, before the answer comes back (a clear racing the prompt).
@@ -158,6 +181,7 @@ final class FakeHost: EngineHost {
 
     func pool(_ pool: WebViewPool, shouldResubmitFormIn tab: Tab) async -> Bool {
         resubmitAsks += 1
+        whileResubmitAsks?(tab)
         return resubmitAnswer
     }
 

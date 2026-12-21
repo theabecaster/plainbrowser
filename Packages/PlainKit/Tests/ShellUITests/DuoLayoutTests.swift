@@ -980,6 +980,79 @@ struct DuoInnerStatusRowTests {
         #expect(below.stripLane == 0...800)
         #expect(below.chromeLane == 0...800)
     }
+
+    /// An iPad window that does not fill its screen (iPad mini, 756 x 705 pt, from the log): the
+    /// status bar reported across the whole width over the bar's row, the window controls at a side.
+    private func floatingWindow(width: CGFloat = 756, _ occlusions: [CGRect]) -> DuoLayout {
+        DuoLayout(DuoLayoutInput(
+            pageArea: CGRect(x: 0, y: 10, width: width, height: 695), isRegularWidth: true, isRegularHeight: true,
+            tabLayout: .above, tabCount: 3, occlusions: occlusions, chromeBand: 12...56, stripBand: 60...94
+        ))
+    }
+
+    @Test func aRegionAcrossTheWholeWindowLeavesTheBarItsWidth() {
+        let across = CGRect(x: 0, y: 0, width: 756, height: 32)
+        let leading = CGRect(x: 21, y: 21, width: 41, height: 22), trailing = CGRect(x: 694, y: 21, width: 41, height: 22)
+        #expect(floatingWindow([across]).chromeLane == 0...756)
+        #expect(floatingWindow([leading]).chromeLane == 62...756)
+        #expect(floatingWindow([trailing]).chromeLane == 0...694)
+        // Both, as reported: clear of the window controls, to the far edge.
+        #expect(floatingWindow([across, leading]).chromeLane == 62...756)
+        #expect(floatingWindow([across, trailing]).chromeLane == 0...694)
+        #expect(floatingWindow([across, leading, trailing]).chromeLane == 62...694)
+        #expect(floatingWindow([across, leading]).stripLane == 0...756)
+        // Mid-drag the region still has the width the window is leaving or going to.
+        #expect(floatingWindow(width: 700, [across, leading]).chromeLane == 62...700)
+    }
+
+    /// Down, the row clears a status bar by the safe area: 32 pt in a window at the screen's top
+    /// (the bar is over it), 10 pt in one lower down (reported all the same, but not over it).
+    @Test func theRowClearsAStatusBarOverTheWindowByItsSafeArea() {
+        #expect(TopChromeGeometry(width: 690, safeTop: 32, corner: nil, stripHeight: 34).rowTop >= 32)
+        #expect(TopChromeGeometry(width: 756, safeTop: 10, corner: nil, stripHeight: 34).rowTop == 12)
+    }
+
+    @Test func aStatusRegionWidenedForACallIsStillTheCorner() throws {
+        let padding = CGFloat(FixedChoices.statusRegionPadding)
+        let restingRegion = CGRect(x: 525, y: 0, width: 144, height: 82)
+        let widenedRegion = CGRect(x: 470, y: 0, width: 199, height: 82)
+
+        // 1. Portrait resting region: unchanged from the quarter rule.
+        let resting = try #require(StatusCorner.read(
+            width: 669, safeTop: 82, safeLeft: 0, safeRight: 0, adaptedTop: 82, adaptedLeft: 0, adaptedRight: 0,
+            occlusions: [restingRegion]
+        ))
+        #expect(resting.source == .statusRegion)
+        #expect(resting.rect.minX == 525 + CGFloat(FixedChoices.statusRegionPadding))
+
+        // 2. Portrait widened for an incoming call or Live Activity (470 < 0.75 * 669 = 501.75).
+        let widened = try #require(StatusCorner.read(
+            width: 669, safeTop: 82, safeLeft: 0, safeRight: 0, adaptedTop: 82, adaptedLeft: 0, adaptedRight: 0,
+            occlusions: [widenedRegion]
+        ))
+        #expect(widened.source == .statusRegion)
+        #expect(widened.rect.minX == 470 + padding)
+
+        // 3. The call ends: back to the resting region (the reading follows both ways).
+        let back = try #require(StatusCorner.read(
+            width: 669, safeTop: 82, safeLeft: 0, safeRight: 0, adaptedTop: 82, adaptedLeft: 0, adaptedRight: 0,
+            occlusions: [restingRegion]
+        ))
+        #expect(back.source == resting.source && back.rect == resting.rect)
+
+        // 4. Landscape widened region (width 951, safeTop 82).
+        let landscapeWidened = try #require(StatusCorner.read(
+            width: 951, safeTop: 82, safeLeft: 0, safeRight: 0, adaptedTop: 82, adaptedLeft: 0, adaptedRight: 0,
+            occlusions: [CGRect(x: 752, y: 0, width: 199, height: 82)]
+        ))
+        #expect(landscapeWidened.source == .statusRegion)
+        #expect(landscapeWidened.rect.minX == 752 + padding)
+    }
+
+    @Test func aSensorNearTheMiddleIsNotTheCamera() {
+        let sensor = CGRect(x: 400, y: 29, width: 37, height: 37)
+        #expect(StatusCorner.rect(aroundOcclusions: [sensor], width: 669, safeTop: 82) == nil)
+    }
 }
 
 /// Phones and the Duo's outer screen keep the bottom pill: nothing of the inner screen's status

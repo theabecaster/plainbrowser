@@ -18,6 +18,15 @@ actor FakeHistory {
 
     func failNextCall() { failNext = true }
     func failNextReadCall() { failNextRead = true }
+    func prepend(_ visit: HistoryVisit) { visits.insert(visit, at: 0) }
+    func updateTitle(id: Int64, to title: String?) {
+        if let index = visits.firstIndex(where: { $0.id == id }) {
+            visits[index].title = title
+        }
+    }
+    func replaceVisit(at index: Int, with visit: HistoryVisit) {
+        visits[index] = visit
+    }
 
     func visits(matching query: String, limit: Int) async throws -> [HistoryVisit] {
         queries.append(query)
@@ -126,7 +135,7 @@ actor GatedHistory: HistoryStoring {
         model.query = "g"
         model.query = "ga"
         model.query = "gam"
-        try await Task.sleep(for: FixedChoices.historySearchDelay * 4)
+        await model.searchSettled()
         #expect(await store.queries == ["", "gam"])
         #expect(model.days.flatMap(\.rows).map(\.id) == [3])
     }
@@ -135,7 +144,7 @@ actor GatedHistory: HistoryStoring {
         let model = makeModel(FakeHistory(Self.sample))
         await model.load()
         model.query = "zzz"
-        try await Task.sleep(for: FixedChoices.historySearchDelay * 4)
+        await model.searchSettled()
         #expect(model.isEmpty)
     }
 
@@ -178,11 +187,13 @@ actor GatedHistory: HistoryStoring {
         let slowLoad = Task { await model.load() }
         while await !store.isWaiting { await Task.yield() }
         model.query = "Gamma"
-        // The old read lands during the search pause, before the new search starts.
+        // The old read lands during the search pause, or (on a loaded Mac, where the pause can
+        // end first) after the new search: either way it is dropped. Only Gamma's row, or none
+        // yet, may show; never the old query's rows.
         await store.release()
         await slowLoad.value
-        #expect(model.days.isEmpty, "the old results are not shown for the new query")
-        try await Task.sleep(for: FixedChoices.historySearchDelay * 4)
+        #expect(model.days.flatMap(\.rows).allSatisfy { $0.id == 3 }, "the old results are not shown for the new query")
+        await model.searchSettled()
         #expect(model.days.flatMap(\.rows).map(\.id) == [3])
     }
 
@@ -210,7 +221,7 @@ actor GatedHistory: HistoryStoring {
         await model.load()
         #expect(model.hasHistory)
         model.query = "nothing matches this"
-        try await Task.sleep(for: FixedChoices.historySearchDelay * 4)
+        await model.searchSettled()
         #expect(model.isEmpty)
         #expect(model.hasHistory, "a search with no results keeps Clear")
 
@@ -218,7 +229,7 @@ actor GatedHistory: HistoryStoring {
         await empty.load()
         #expect(!empty.hasHistory)
         empty.query = "Alpha"
-        try await Task.sleep(for: FixedChoices.historySearchDelay * 4)
+        await empty.searchSettled()
         #expect(!empty.hasHistory, "typing a search into empty history doesn't enable Clear")
 
         await model.clear(.all)
@@ -230,7 +241,7 @@ actor GatedHistory: HistoryStoring {
         let model = makeModel(store)
         await model.load()
         model.query = "Alpha"
-        try await Task.sleep(for: FixedChoices.historySearchDelay * 4)
+        await model.searchSettled()
         await model.delete(model.days[0].rows[0])
         #expect(!model.hasHistory, "the last visit went while a search was typed")
     }
@@ -239,7 +250,7 @@ actor GatedHistory: HistoryStoring {
         let model = makeModel(FakeHistory([Self.visit(1, "a.example", "Alpha", hoursAgo: 0.5)]))
         await model.load()
         model.query = "Alpha"
-        try await Task.sleep(for: FixedChoices.historySearchDelay * 4)
+        await model.searchSettled()
         await model.clear(.today)
         #expect(!model.hasHistory)
     }
@@ -285,8 +296,197 @@ actor GatedHistory: HistoryStoring {
         model.rowAppeared(model.days.first!.rows.first!)
         #expect(await store.queries.count == 1, "only the last row loads more")
         model.rowAppeared(model.days.last!.rows.last!)
-        try await Task.sleep(for: .milliseconds(100))
+        // The page load's own end, not 100 ms: a loaded Mac took longer (4 of 12 full runs).
+        await model.searchSettled()
         #expect(model.days.flatMap(\.rows).count == many.count)
+    }
+
+    @Test func incrementalPaginationMatchesFullGroupingAcrossDaysAndPrefixShifts() async throws {
+        // Span multiple days with the first page boundary landing mid-day so page 2 merges into
+        // the last existing day and also appends subsequent days.
+        let page = FixedChoices.historyPageSize
+        let total = page * 2 + 15
+        let many = (0..<total).map { i in
+            Self.visit(Int64(i + 1), "p\(i).example", i % 5 == 0 ? nil : "Page \(i)", hoursAgo: Double(i) * 0.4)
+        }
+        let store = FakeHistory(many)
+        let model = makeModel(store)
+        await model.load()
+        #expect(model.days.flatMap(\.rows).count == page)
+
+        // Page 2 (incremental append)
+        model.rowAppeared(model.days.last!.rows.last!)
+        await model.searchSettled()
+        #expect(model.days.flatMap(\.rows).count == page * 2)
+        let expectedTwoPages = await HistoryModel.group(
+            Array(many.prefix(page * 2)), now: Self.now, calendar: Self.calendar, locale: Locale(identifier: "en_US")
+        )
+        #expect(model.days == expectedTwoPages)
+
+        // Page 3 (incremental append to end)
+        model.rowAppeared(model.days.last!.rows.last!)
+        await model.searchSettled()
+        let expectedAll = await HistoryModel.group(
+            many, now: Self.now, calendar: Self.calendar, locale: Locale(identifier: "en_US")
+        )
+        #expect(model.days == expectedAll)
+
+        // Prefix shift: a brand-new visit arrives at the top before page 2 loads -> falls back cleanly.
+        let shifted = Array(many.prefix(page + 10))
+        let shiftStore = FakeHistory(shifted)
+        let shiftModel = makeModel(shiftStore)
+        await shiftModel.load()
+        let newest = Self.visit(9999, "fresh.example", "Fresh", hoursAgo: 0)
+        await shiftStore.prepend(newest)
+        shiftModel.rowAppeared(shiftModel.days.last!.rows.last!)
+        await shiftModel.searchSettled()
+        let expectedShifted = await HistoryModel.group(
+            [newest] + shifted, now: Self.now, calendar: Self.calendar, locale: Locale(identifier: "en_US")
+        )
+        #expect(shiftModel.days == expectedShifted)
+    }
+
+    @Test func groupsVisitsAcrossDSTBoundaries() async throws {
+        // New York fall-back (2026-11-01, 25-hour day) and spring-forward (2026-03-08, 23-hour day).
+        let cal = Self.calendar
+        let nov2 = try #require(cal.date(from: DateComponents(year: 2026, month: 11, day: 2, hour: 12)))
+        func makeVisit(_ id: Int64, _ host: String, _ title: String, _ date: Date) -> HistoryVisit {
+            var v = HistoryVisit(url: URL(string: "https://\(host)")!, title: title, visitedAt: date)
+            v.id = id
+            return v
+        }
+        let visits: [HistoryVisit] = [
+            makeVisit(1, "a.example", "Nov 2", nov2),
+            makeVisit(2, "b.example", "Nov 1 late", try #require(cal.date(from: DateComponents(year: 2026, month: 11, day: 1, hour: 23, minute: 30)))),
+            makeVisit(3, "c.example", "Nov 1 early", try #require(cal.date(from: DateComponents(year: 2026, month: 11, day: 1, hour: 0, minute: 30)))),
+            makeVisit(4, "d.example", "Oct 31", try #require(cal.date(from: DateComponents(year: 2026, month: 10, day: 31, hour: 23, minute: 59)))),
+            makeVisit(5, "e.example", "Mar 8 late", try #require(cal.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 23, minute: 30)))),
+            makeVisit(6, "f.example", "Mar 8 early", try #require(cal.date(from: DateComponents(year: 2026, month: 3, day: 8, hour: 0, minute: 30)))),
+            makeVisit(7, "g.example", "Mar 7", try #require(cal.date(from: DateComponents(year: 2026, month: 3, day: 7, hour: 23, minute: 59)))),
+        ]
+        let grouped = await HistoryModel.group(visits, now: nov2, calendar: cal, locale: Locale(identifier: "en_US"))
+        #expect(grouped.map { $0.rows.map(\.id) } == [[1], [2, 3], [4], [5, 6], [7]])
+    }
+
+    @Test func paginationInvalidatesOnInPlaceTitleUpdateAndInteriorReplacement() async throws {
+        let page = FixedChoices.historyPageSize
+        let total = page + 15
+        let many = (0..<total).map { i in
+            Self.visit(Int64(i + 1), "p\(i).example", i == 10 ? nil : "Page \(i)", hoursAgo: Double(i) * 0.4)
+        }
+
+        // Case 1: In-place title update on an interior visit with unchanged head/tail boundaries.
+        let titleStore = FakeHistory(many)
+        let titleModel = makeModel(titleStore)
+        await titleModel.load()
+        #expect(titleModel.days.flatMap(\.rows).first { $0.id == 11 }?.title == "p10.example/page")
+        await titleStore.updateTitle(id: 11, to: "Delayed Title")
+        titleModel.rowAppeared(titleModel.days.last!.rows.last!)
+        await titleModel.searchSettled()
+        let expectedUpdated = await HistoryModel.group(
+            await titleStore.visits, now: Self.now, calendar: Self.calendar, locale: Locale(identifier: "en_US")
+        )
+        #expect(titleModel.days.flatMap(\.rows).first { $0.id == 11 }?.title == "Delayed Title")
+        #expect(titleModel.days == expectedUpdated)
+
+        // Case 2: Equal-count final page with an in-place title update must not take the unchanged fast path.
+        let exactPage = Array(many.prefix(page))
+        let finalPageStore = FakeHistory(exactPage)
+        let finalPageModel = makeModel(finalPageStore)
+        await finalPageModel.load()
+        await finalPageStore.updateTitle(id: 11, to: "Final Page Title")
+        finalPageModel.rowAppeared(finalPageModel.days.last!.rows.last!)
+        await finalPageModel.searchSettled()
+        #expect(finalPageModel.days.flatMap(\.rows).first { $0.id == 11 }?.title == "Final Page Title")
+
+        // Case 3: Interior deletion + insertion with identical head and tail boundaries.
+        let replaceStore = FakeHistory(many)
+        let replaceModel = makeModel(replaceStore)
+        await replaceModel.load()
+        let replacement = Self.visit(9000, "replacement.example", "Replacement", hoursAgo: Double(15) * 0.4)
+        await replaceStore.replaceVisit(at: 15, with: replacement)
+        replaceModel.rowAppeared(replaceModel.days.last!.rows.last!)
+        await replaceModel.searchSettled()
+        let expectedReplaced = await HistoryModel.group(
+            await replaceStore.visits, now: Self.now, calendar: Self.calendar, locale: Locale(identifier: "en_US")
+        )
+        #expect(!replaceModel.days.flatMap(\.rows).contains { $0.id == 16 })
+        #expect(replaceModel.days.flatMap(\.rows).contains { $0.id == 9000 })
+        #expect(replaceModel.days == expectedReplaced)
+    }
+
+    @Test func paginationInvalidatesOnTimeZoneAndLocaleChanges() async throws {
+        let page = FixedChoices.historyPageSize
+        let now = Self.now // Winter: America/New_York (UTC-5) and America/Lima (UTC-5) share today's startOfDay.
+        var nyCalendar = Calendar(identifier: .gregorian)
+        nyCalendar.timeZone = try #require(TimeZone(identifier: "America/New_York"))
+        var limaCalendar = Calendar(identifier: .gregorian)
+        limaCalendar.timeZone = try #require(TimeZone(identifier: "America/Lima"))
+        #expect(nyCalendar.startOfDay(for: now) == limaCalendar.startOfDay(for: now))
+
+        // 2026-07-15 04:30 UTC: July 15 00:30 EDT in New York, July 14 23:30 PET in Lima.
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = try #require(TimeZone(identifier: "UTC"))
+        let summerUTC = try #require(utc.date(from: DateComponents(year: 2026, month: 7, day: 15, hour: 4, minute: 30)))
+
+        var visits: [HistoryVisit] = (0..<(page - 1)).map { i in
+            Self.visit(Int64(i + 1), "p\(i).example", "Page \(i)", hoursAgo: Double(i) * 0.5)
+        }
+        var summerVisit = HistoryVisit(url: URL(string: "https://summer.example/article")!, title: "Summer", visitedAt: summerUTC)
+        summerVisit.id = Int64(page)
+        visits.append(summerVisit)
+        for i in 0..<10 {
+            var older = HistoryVisit(
+                url: URL(string: "https://old\(i).example/")!,
+                title: "Old \(i)",
+                visitedAt: summerUTC.addingTimeInterval(-Double(i + 1) * 3600 * 12)
+            )
+            older.id = Int64(page + 1 + i)
+            visits.append(older)
+        }
+
+        // Time zone switch (New York -> Lima) between page 1 and page 2 must regroup summer visits.
+        var activeCalendar = nyCalendar
+        var activeLocale = Locale(identifier: "en_US")
+        let tzStore = FakeHistory(visits)
+        let tzModel = HistoryModel(
+            store: tzStore,
+            now: { now },
+            calendarProvider: { activeCalendar },
+            localeProvider: { activeLocale }
+        )
+        await tzModel.load()
+        let nySummerDay = try #require(tzModel.days.first { $0.rows.contains { $0.id == summerVisit.id } })
+        #expect(nySummerDay.id == nyCalendar.startOfDay(for: summerUTC))
+
+        activeCalendar = limaCalendar
+        tzModel.rowAppeared(tzModel.days.last!.rows.last!)
+        await tzModel.searchSettled()
+        let expectedLima = await HistoryModel.group(visits, now: now, calendar: limaCalendar, locale: activeLocale)
+        #expect(tzModel.days == expectedLima)
+        let limaSummerDay = try #require(tzModel.days.first { $0.rows.contains { $0.id == summerVisit.id } })
+        #expect(limaSummerDay.id == limaCalendar.startOfDay(for: summerUTC))
+        #expect(limaSummerDay.id != nySummerDay.id)
+
+        // Locale switch (en_US -> fr_FR) between page 1 and page 2 must reformat existing section titles.
+        activeCalendar = nyCalendar
+        activeLocale = Locale(identifier: "en_US")
+        let localeStore = FakeHistory(visits)
+        let localeModel = HistoryModel(
+            store: localeStore,
+            now: { now },
+            calendarProvider: { activeCalendar },
+            localeProvider: { activeLocale }
+        )
+        await localeModel.load()
+        #expect(localeModel.days.contains { $0.title.contains("July") })
+
+        activeLocale = Locale(identifier: "fr_FR")
+        localeModel.rowAppeared(localeModel.days.last!.rows.last!)
+        await localeModel.searchSettled()
+        let expectedFrench = await HistoryModel.group(visits, now: now, calendar: nyCalendar, locale: activeLocale)
+        #expect(localeModel.days == expectedFrench)
+        #expect(!localeModel.days.contains { $0.title.contains("July") })
     }
 }
 

@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 import Messages
 import Network
@@ -55,12 +56,24 @@ public nonisolated struct MessagesUpdateProbe: Sendable {
         bundle: Bundle = .main, service: @escaping @MainActor @Sendable () -> MessagesService? = { nil }
     ) -> MessagesUpdateProbe {
         let reads = MessagesService.updateIntroReads(bundle: bundle)
+        #if DEBUG
+        // `-PlainUpdateIntroSignedIn` (Debug, isolated runs only): the session reads as present,
+        // as for someone signed in before the update (update-intro.md §2.5), so a UI test reaches
+        // Messages' "not needed" and the fall-through to the next intro.
+        let arguments = ProcessInfo.processInfo.arguments
+        if TestIsolation.mode(for: arguments) != .off, arguments.contains(signedInArgument) {
+            return MessagesUpdateProbe(session: { .present }, accountKey: { .present }, hasSession: { true })
+        }
+        #endif
         return MessagesUpdateProbe(
             session: { MessagesPresence(reads.session()) },
             accountKey: { MessagesPresence(reads.accountKey()) },
             hasSession: { service()?.hasSession ?? false }
         )
     }
+
+    /// Debug, isolated runs only: Messages' check finds a session (`live`).
+    public static let signedInArgument = "-PlainUpdateIntroSignedIn"
 
     /// One `NWPathMonitor`, cancelled after its first answer.
     public static func pathSatisfied() async -> Bool {

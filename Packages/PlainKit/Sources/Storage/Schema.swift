@@ -40,6 +40,7 @@ enum Schema {
     static let syncHistoryClear = "syncHistoryClear"
     static let syncDevice = "syncDevice"
     static let syncState = "syncState"
+    static let package = "package"
 }
 
 extension AppDatabase {
@@ -257,6 +258,35 @@ extension Schema {
         // syncs and never for a change sync itself applies (`SyncFlags`).
         migrator.registerMigration("v16.sync") { db in
             try SyncSchema.create(in: db)
+        }
+
+        // Saved packages (docs/research/tracking-codes.md §8.1): a code the user saved from a chat
+        // or a page, with its name, until it is received (and 30 days after). `key` is the code
+        // normalized (`PackageCodes.key`), one row per package; `carrier` Plain's carrier id. Sync
+        // marks it through its own triggers (`SyncSchema.createPackages`).
+        migrator.registerMigration("v17.packages") { db in
+            try db.execute(sql: #"CREATE TABLE "package" ("id" INTEGER PRIMARY KEY AUTOINCREMENT, "key" TEXT NOT NULL UNIQUE, "code" TEXT NOT NULL, "carrier" TEXT NOT NULL, "name" TEXT NOT NULL, "savedAt" DATETIME NOT NULL, "receivedAt" DATETIME, "sourceURL" TEXT, "sourceTitle" TEXT)"#)
+            try db.execute(sql: #"CREATE INDEX "package_on_receivedAt_savedAt" ON "package"("receivedAt", "savedAt")"#)
+        }
+
+        // Saved packages sync like the reading list (docs/decisions.md, "Package tracking codes"):
+        // triggers mark a saved, renamed, received or removed package, keyed by its code.
+        migrator.registerMigration("v17.packagesSync") { db in
+            try SyncSchema.createPackages(in: db)
+        }
+
+        // A favorite, reading list page or package deleted here leaves `syncExcluded`, so one
+        // added again after a switch of iCloud account syncs (`SyncSchema.createExcludedRelease`).
+        // Triggers only: rows excluded now stay as they are.
+        migrator.registerMigration("v18.syncExcludedRelease") { db in
+            try SyncSchema.createExcludedRelease(in: db)
+        }
+
+        // A kept download remembers its file's identity (`DownloadEntry.fileNumber`), so a file
+        // replaced or moved in Files while Plain was closed is never deleted as the row's. Rows
+        // kept before stay NULL: their identity is unknown, and Delete File removes only the row.
+        migrator.registerMigration("v19.downloadFileNumber") { db in
+            try db.execute(sql: #"ALTER TABLE "downloadEntry" ADD COLUMN "fileNumber" INTEGER"#)
         }
     }
 

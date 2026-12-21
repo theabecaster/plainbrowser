@@ -17,7 +17,7 @@ import Testing
     @Test func httpKeptAsRequestedOnlyWhereHTTPSCantHelp() {
         func keeps(_ string: String) -> Bool { NavigationRules.keepsHTTPAsRequested(URL(string: string)!) }
         #expect(keeps("http://127.0.0.1:8080/a"))
-        #expect(keeps("http://192.168.1.159/"))
+        #expect(keeps("http://192.168.0.10/"))
         #expect(keeps("http://[::1]:3000/"))
         #expect(keeps("http://localhost/"))
         #expect(keeps("http://printer.local/"))

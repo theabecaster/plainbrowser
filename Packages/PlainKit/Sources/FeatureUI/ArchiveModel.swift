@@ -137,6 +137,13 @@ public final class ArchiveModel {
         await reload()
     }
 
+    /// The archive changed outside this screen (another window restored, deleted or archived
+    /// tabs): the list is read again at once, so a row that left it is never offered.
+    public func archiveChanged() {
+        loadTask?.cancel()
+        loadTask = Task { [weak self] in await self?.reload() }
+    }
+
     /// One tap: the tab comes back and opens.
     public func restore(_ row: ArchiveRow) {
         Signposts.signposter.emitEvent(Signposts.tabUnarchive)
@@ -162,6 +169,12 @@ public final class ArchiveModel {
             section.rows.removeAll { ids.contains($0.id) }
             return section.rows.isEmpty ? nil : section
         }
+    }
+
+    /// Returns once the search last scheduled has ended (tests: a fixed wait for the pause raced
+    /// a loaded Mac).
+    func searchSettled() async {
+        await loadTask?.value
     }
 
     private func scheduleReload(after delay: Duration) {

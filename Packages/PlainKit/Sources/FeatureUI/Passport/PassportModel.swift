@@ -195,6 +195,8 @@ public protocol PassportService: AnyObject, Observable {
     var requests: [FriendRequest] { get }
     /// People with an accepted DM (not waiting for an accept either way).
     var friends: [Friend] { get }
+    /// Every account this one blocked, friends or not. Compare ids without case.
+    var blockedAccountIDs: Set<String> { get }
     /// `k` of this account's key (22 base64url characters); nil before the keys are published.
     var codeFingerprint: String? { get }
     var signInMethod: SignInMethod? { get }
@@ -244,7 +246,8 @@ public protocol PassportService: AnyObject, Observable {
     func delete(_ request: FriendRequest) async throws
     func unblock(accountID: String) async throws
 
-    func signOut() async
+    /// Throws when the phone could not keep what Sign Out must keep (auth §7.8): nothing changed.
+    func signOut() async throws
     /// Asks the server for the ban's rule again (moderation §7.4), for the notice.
     func refreshBan() async
     /// Throws `.reauthRequired` when the sign-in is not fresh: reauthenticate, then call again.
@@ -253,7 +256,7 @@ public protocol PassportService: AnyObject, Observable {
     /// Setting up this device (review B3): where it stands, and the person's choice when the
     /// account key did not arrive.
     var setupStep: MessagesSetupStep { get }
-    /// Set Up on This iPhone: a new account key. Throws `.reauthRequired` like Delete Account.
+    /// Start Fresh: a new account key. Throws `.reauthRequired` like Delete Account.
     func replaceAccountKey() async throws
     /// Keep Waiting.
     func retrySetup()
@@ -263,6 +266,19 @@ public protocol PassportService: AnyObject, Observable {
     /// "Sign in again" reached another account (`.differentAccount`): use it, or keep the device.
     func confirmAccountSwitch() async throws
     func cancelAccountSwitch() async
+
+    /// Use Another Device (docs/research/key-recovery-design.md §4).
+    var joinAvailability: JoinAvailability { get }
+    var joinCode: JoinCodeState { get }
+    var pendingJoins: [PendingJoin] { get }
+    var setupProblem: SetupProblem? { get }
+    var holdsJoinedKey: Bool { get }
+    func refreshJoinAvailability()
+    func startJoinCode(isPad: Bool)
+    func stopJoinCode()
+    func refreshLiveJoins()
+    func inspectJoin(text: String) async throws(JoinRefusal) -> JoinRequest
+    func allowJoin(_ request: JoinRequest) async throws(JoinRefusal) -> JoinOutcome
 }
 
 // MARK: - The fixture
@@ -281,8 +297,13 @@ public final class PassportFixtureService: PassportService {
         public var takenHandles: Set<String> = ["ana", "ben", "leo", "admin"]
         /// Thrown by the next call of any kind, once.
         public var nextFailure: MessagesError?
+        /// Thrown by the next call whose name starts with the key, once (`emailReauthStart`,
+        /// `emailReauthFinish`, `deleteAccount`...): a failure at one step of a flow.
+        public var failOn: [String: MessagesError] = [:]
         /// Every call waits this long first (a slow network, for the captures).
         public var delay: Duration = .zero
+        /// The calls whose name starts with the key wait this long first: one slow step.
+        public var delayOn: [String: Duration] = [:]
         /// The sign-in is an existing account's: it comes back with its handle.
         public var existingHandle: String?
         /// People a check finds, by handle.
@@ -300,13 +321,71 @@ public final class PassportFixtureService: PassportService {
         /// The profile an existing account's sign-in restores; `needsName` when it has none
         /// this device can read.
         public var restoredProfile = MessagesProfile()
-        /// Set Up on This iPhone asks for a fresh sign-in first.
+        /// Start Fresh asks for a fresh sign-in first.
         public var setUpNeedsReauth = false
         public init() {}
     }
 
     public var setupStep: MessagesSetupStep = .publishing
     public var sessionEnd: MessagesSessionEnd?
+
+    // Use Another Device, scripted (key-recovery-design §4): set these for the captures.
+    public var joinAvailability: JoinAvailability = .none
+    public var joinCode: JoinCodeState = .idle
+    public var pendingJoins: [PendingJoin] = []
+    public var setupProblem: SetupProblem?
+    public var holdsJoinedKey = false
+    /// What a scanned code answers (nil: the question).
+    public var joinRefusal: JoinRefusal?
+    /// What Allow ends in.
+    public var joinOutcome: JoinOutcome = .done
+
+    /// The same fixed code in every capture.
+    public static let sampleJoinCode = DeviceJoinSample.text
+
+    public func refreshJoinAvailability() { calls.append("refreshJoinAvailability") }
+
+    /// What the code screen shows instead of the plain code (a failed scan, offline).
+    public var joinCodeScript: JoinCodeState?
+
+    public func startJoinCode(isPad: Bool) {
+        calls.append("startJoinCode")
+        joinCode = joinCodeScript ?? .code(text: Self.sampleJoinCode, generation: 1, didFail: false)
+    }
+
+    /// The other phone's answer arrives while the code shows: Bringing your messages.
+    public func landJoin() {
+        guard case .code = joinCode else { return }
+        joinCode = .bringing
+    }
+
+    /// The key that came is set up: the code goes and Messages is ready.
+    public func finishLandedJoin() {
+        guard joinCode == .bringing, let account = account.account else { return }
+        joinCode = .idle
+        setupStep = .publishing
+        publish([.ready(account)])
+    }
+
+    public func stopJoinCode() {
+        calls.append("stopJoinCode")
+        if joinCode != .bringing { joinCode = .idle }
+    }
+
+    public func refreshLiveJoins() { calls.append("refreshLiveJoins") }
+
+    public func inspectJoin(text: String) async throws(JoinRefusal) -> JoinRequest {
+        calls.append("inspectJoin")
+        if let joinRefusal { throw joinRefusal }
+        return JoinRequest(joinID: "fixture-join", isPad: false, text: text)
+    }
+
+    public func allowJoin(_ request: JoinRequest) async throws(JoinRefusal) -> JoinOutcome {
+        calls.append("allowJoin")
+        try? await Task.sleep(for: .seconds(1.5))
+        pendingJoins = []
+        return joinOutcome
+    }
 
     public func replaceAccountKey() async throws {
         try await step("replaceAccountKey")
@@ -349,12 +428,18 @@ public final class PassportFixtureService: PassportService {
     public private(set) var profile = MessagesProfile()
     public var requests: [FriendRequest] = []
     public var friends: [Friend] = []
+    /// The people this account blocked: the script's blocked people at first.
+    public var blockedAccountIDs: Set<String> = []
     public private(set) var codeFingerprint: String?
     public private(set) var signInMethod: SignInMethod?
     public var unsentCount = 0
     public var allowsDevelopmentSignIn = true
     /// The calls made, in order, for the tests.
     public private(set) var calls: [String] = []
+    #if DEBUG
+    /// Optional async hook run at the start of each step (used by tests to suspend acceptance/add/sign-in).
+    @ObservationIgnored public var onStep: (@MainActor (String) async -> Void)?
+    #endif
 
     @ObservationIgnored private var scanContinuations: [AsyncStream<PassportScan>.Continuation] = []
     @ObservationIgnored private var acceptContinuations: [AsyncStream<String>.Continuation] = []
@@ -380,6 +465,7 @@ public final class PassportFixtureService: PassportService {
         person(8, "newbie", nil, .notReady)
         person(9, "max", "Max", .blocked, blocked: true)
         script.people = people
+        blockedAccountIDs = Set(people.values.filter(\.friend.isBlocked).map(\.friend.id))
     }
 
     /// A signed-in fixture, as the captures show it.
@@ -401,7 +487,8 @@ public final class PassportFixtureService: PassportService {
         )
         leo.text = "Hey, it's Leo from the climbing gym. This is the trail."
         leo.card = MessageCard(
-            url: URL(string: "https://www.alltrails.com/trail/us/california/mist-trail")!, title: "Mist Trail to Vernal Fall",
+            // A made-up site: this scene is in the App Store screenshots, which show no real brand.
+            url: URL(string: "https://longwalk.example/trails/mist-ridge")!, title: "Mist Ridge Loop",
             imageAspect: 16.0 / 9.0, imageFile: fixtureCardPicture()
         )
         service.requests = [
@@ -433,9 +520,18 @@ public final class PassportFixtureService: PassportService {
 
     private func step(_ name: String) async throws {
         calls.append(name)
+        #if DEBUG
+        if let onStep { await onStep(name) }
+        #endif
         if script.delay > .zero { try? await Task.sleep(for: script.delay) }
+        if let key = script.delayOn.keys.sorted().first(where: { name.hasPrefix($0) }), let delay = script.delayOn[key] {
+            try? await Task.sleep(for: delay)
+        }
         if let failure = script.nextFailure {
             script.nextFailure = nil
+            throw failure
+        }
+        if let key = script.failOn.keys.sorted().first(where: { name.hasPrefix($0) }), let failure = script.failOn.removeValue(forKey: key) {
             throw failure
         }
     }
@@ -634,6 +730,7 @@ public final class PassportFixtureService: PassportService {
 
     public func unblock(accountID: String) async throws {
         try await step("unblock")
+        blockedAccountIDs.remove(accountID)
         for (handle, var person) in script.people where person.friend.id == accountID {
             person.friend.isBlocked = false
             person.state = .contact
@@ -652,9 +749,8 @@ public final class PassportFixtureService: PassportService {
 
     public func refreshBan() async { calls.append("refreshBan") }
 
-    public func signOut() async {
-        calls.append("signOut")
-        if script.delay > .zero { try? await Task.sleep(for: script.delay) }
+    public func signOut() async throws {
+        try await step("signOut")
         clear()
     }
 

@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 import MessagesCore
 
@@ -5,6 +6,9 @@ import MessagesCore
 enum APIError: Error, Sendable {
     /// No answer: no network, a timeout, a dropped connection. Nothing is known about the effect.
     case transport
+    /// No session token in memory (signed out, or Keychain `.session` was unreadable). Never a
+    /// server refusal and never treated as `session_invalid` by session-end or revocation logic.
+    case noLocalToken
     case http(status: Int, code: String, body: Data, retryAfter: TimeInterval?)
 
     var code: String? { if case .http(_, let code, _, _) = self { code } else { nil } }
@@ -20,6 +24,7 @@ enum APIError: Error, Sendable {
     var isUnknownOutcome: Bool {
         switch self {
         case .transport: true
+        case .noLocalToken: false
         case .http(let status, _, _, _): status >= 500
         }
     }
@@ -28,6 +33,7 @@ enum APIError: Error, Sendable {
     var public_: MessagesError {
         switch self {
         case .transport: return .offline
+        case .noLocalToken: return .notSignedIn
         case .http(let status, let code, _, let retryAfter):
             switch code {
             case "session_invalid": return .notSignedIn
@@ -54,9 +60,15 @@ struct MessagesAPI: Sendable {
     let baseURL: URL
     let clientHeader: String
     let transport: any MessagesTransport
+    /// Server-time sampler observed on every HTTP response (defaults to `ServerTime.shared`).
+    var serverTime: ServerTime = .shared
     /// A shorter wait for an answer than the transport's own, where someone watches the request
     /// (the Share extension's send).
     var timeout: TimeInterval? = nil
+    /// Single structural fence for authenticated requests (round 16, item 6): when set and
+    /// returning true, attaching a session token fails locally with `APIError.noLocalToken`
+    /// without touching the network.
+    var refusesToken: (@Sendable () async -> Bool)? = nil
 
     private struct ErrorHead: Decodable {
         let error: String
@@ -65,13 +77,19 @@ struct MessagesAPI: Sendable {
 
     struct Empty: Codable, Sendable {}
 
-    func request(_ method: String, _ path: String, token: String?, body: Data? = nil, idempotencyKey: String? = nil) -> URLRequest {
+    func request(_ method: String, _ path: String, token: String?, body: Data? = nil, idempotencyKey: String? = nil) async throws(APIError) -> URLRequest {
         // `path` starts with "/v1" and may carry a query.
         var request = URLRequest(url: URL(string: baseURL.absoluteString + path)!)
         request.httpMethod = method
         if let timeout { request.timeoutInterval = timeout }
         request.setValue(clientHeader, forHTTPHeaderField: "Plain-Client")
-        if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+        if let token {
+            if let refusesToken {
+                let refused = await refusesToken()
+                if refused { throw .noLocalToken }
+            }
+            request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        }
         if let idempotencyKey { request.setValue(idempotencyKey, forHTTPHeaderField: "Idempotency-Key") }
         if let body {
             request.httpBody = body
@@ -83,7 +101,16 @@ struct MessagesAPI: Sendable {
     static func error(status: Int, data: Data, response: HTTPURLResponse) -> APIError {
         let head = try? JSONDecoder().decode(ErrorHead.self, from: data)
         let retry = head?.retry_after_s ?? response.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init)
-        return .http(status: status, code: head?.error ?? "http_\(status)", body: data, retryAfter: retry)
+        return .http(status: status, code: head?.error ?? "http_\(status)", body: data, retryAfter: retry.flatMap(Self.retryAfter))
+    }
+
+    /// A server's wait, as the client uses it: finite and within `messagesRetryAfterRange`
+    /// (every caller turns it into whole milliseconds, which a negative or huge value would trap);
+    /// anything else is no wait said.
+    static func retryAfter(_ seconds: Double) -> TimeInterval? {
+        guard seconds.isFinite else { return nil }
+        let range = FixedChoices.messagesRetryAfterRange
+        return min(max(seconds, range.lowerBound), range.upperBound)
     }
 
     /// Sends and returns the 2xx body, or throws `APIError`.
@@ -91,6 +118,9 @@ struct MessagesAPI: Sendable {
     func send(_ request: URLRequest) async throws(APIError) -> (Data, Int) {
         let data: Data, response: HTTPURLResponse
         do { (data, response) = try await transport.data(for: request) } catch { throw .transport }
+        if serverTime !== ServerTime.shared {
+            serverTime.observe(response)
+        }
         guard (200..<300).contains(response.statusCode) else {
             throw Self.error(status: response.statusCode, data: data, response: response)
         }
@@ -108,7 +138,8 @@ struct MessagesAPI: Sendable {
         } else {
             encoded = nil
         }
-        let (data, _) = try await send(request(method, path, token: token, body: encoded, idempotencyKey: idempotencyKey))
+        let built = try await request(method, path, token: token, body: encoded, idempotencyKey: idempotencyKey)
+        let (data, _) = try await send(built)
         if Response.self == Empty.self { return Empty() as! Response }
         do { return try Wire.decode(Response.self, from: data) } catch {
             throw .http(status: 0, code: "decode", body: data, retryAfter: nil)
@@ -120,7 +151,8 @@ struct MessagesAPI: Sendable {
         _ method: String, _ path: String, token: String?, body: any Encodable, as type: Response.Type = Response.self
     ) async throws(APIError) -> Response? {
         guard let encoded = try? Wire.encode(body) else { throw .http(status: 0, code: "encode", body: Data(), retryAfter: nil) }
-        let (data, _) = try await send(request(method, path, token: token, body: encoded))
+        let built = try await request(method, path, token: token, body: encoded)
+        let (data, _) = try await send(built)
         return data.isEmpty ? nil : try? Wire.decode(Response.self, from: data)
     }
 
@@ -231,6 +263,13 @@ enum AuthWire {
     struct Status: Codable, Sendable {
         let state: String?
         let rule: Int?
+        /// Plain Team's kill switch (design §8.6): `on` or `articles`; missing means `articles`.
+        var team_assist: String?
+        /// The id of the AI provider Plain Team uses while `team_assist` is `on`. The consent is
+        /// tied to it; the app never shows it (owner, 2026-12-10).
+        var team_ai_provider: String?
+        /// The company that processes Plain Team's questions while `team_assist` is `on`: the
+        /// consent card's one "Processed by <company>." line. Missing means no cloud answers.
     }
 
     struct InviteCode: Codable, Sendable { let code: String }

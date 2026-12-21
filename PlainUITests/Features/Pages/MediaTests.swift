@@ -179,7 +179,7 @@ final class MediaTests: XCTestCase {
     func testNativePlayerRotatesToLandscapeAndBack() throws {
         // The Duo (two screens) turns only with Device Hub (scripts/duo-fold.sh), not XCUIDevice:
         // skipped before the launch.
-        try XCTSkipIf(XCUIScreen.screens.count > 1, "the Duo turns with Device Hub, not XCUIDevice")
+        try skipIfDuoRotation()
         let app = try launch()
         go(app, to: "/video?exit=12&slack=24")
         tapPageButton(app, "Play Video")
@@ -218,9 +218,7 @@ final class MediaTests: XCTestCase {
         // Settle before the shot.
         pause(1)
         shot("pip-in-page")
-        let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitFor(timeout: 2))
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu()
         let newTab = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Tab")).firstMatch
         XCTAssertTrue(newTab.waitFor(timeout: 3))
         newTab.tap()
@@ -231,7 +229,7 @@ final class MediaTests: XCTestCase {
         // Settle before the shot.
         pause(3)
         shot("pip-other-tab")
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitFor(timeout: 3))
         let card = gallery.descendants(matching: .any).matching(identifier: "tabCard")

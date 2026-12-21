@@ -23,6 +23,7 @@ doc for its slides, eligibility and strings. Instances:
 | Id | Feature | Doc |
 |---|---|---|
 | `messages-2026-12` | Messages | `messages-update-intro.md` |
+| `packages-2026-12` | Packages | `packages-update-intro.md` |
 
 ## Depends on
 
@@ -42,9 +43,13 @@ doc for its slides, eligibility and strings. Instances:
 - **Who:** an install whose onboarding finished or was skipped, that has not seen the current
   intro's id, and that the intro's own eligibility allows. **Once per id per device, counted the
   moment it is visible.** A new user's onboarding marks the current id as seen.
-- **Replacing:** a new intro retires the old one from the code. Someone who saw the old one sees
-  the new one once. Someone who never saw the old one never will. Someone who updates across two
-  sees only the current one.
+- **In turn, not replacing** (lead, 2026-12-18, with Packages' intro): every declared intro stays
+  declared (`UpdateIntros.declared`, in sequence order), and the current one is the oldest this
+  device has not seen. Someone who never saw the older one sees it first, and the newer one on a
+  later launch; at most one shows per launch. An intro whose check answers "not needed" hands the
+  same launch to the next one (§3.3, "Falling through"). Onboarding marks every declared intro
+  seen. The
+  older text below that says a new intro retires the old one is superseded by this.
 - **When:** the **first cold launch** after the update (owner, 2026-12-07): a cold launch from
   the Home Screen or the app switcher, with no link waiting, whatever it opens to (a search, a
   fresh search over the last tab, or the last tab itself). It comes in as the splash ends; the
@@ -240,6 +245,18 @@ At most one update intro per launch, and never onboarding and an update intro in
 **Accepted limit:** no deadline. Someone whose every cold launch comes from a link never sees it.
 The feature's own place in Plain is always there.
 
+**A cut-short launch tries again on the return** (owner bug, builds 2612191241 and 2612191358).
+An attempt abandoned for a reason that is not final (`UpdateIntroRules.retries`: anything but
+`notNeeded:*`, `seen`, `stillDue` and `onboarded`), or a launch that had none (a link), tries
+again the next time the scene comes back from the background (`UpdateIntroAttempt.resume`), by
+the same rules (`mightShow`, the check, validation with the ending `resume`). On a return the
+browser may show anything the person left; it shows unless something is over it (a sheet, the
+gallery, a menu) or words are being typed (`isCalmForUpdateIntro`, else `busy`), and the tip slot
+never holds it back. The keyboard goes down under it and comes back as it closes. Before this an
+abandoned intro waited for the next cold launch, which on a phone that keeps Plain suspended can
+be days away. Still once: marked seen as it shows. Never for a new user: onboarding marked every
+declared intro, and the launch onboarding showed in is never due.
+
 ### 3.2 Launch speed
 
 Launch to first frame is the top metric (`launchMs`, `searchFieldMs`, `lastTabMs`). An update
@@ -263,9 +280,24 @@ intro adds nothing before it:
 After the first frame, off the main thread, one task per process: the instance's `check()`.
 
 - `.show`: wait for the splash's end.
-- `.notNeeded(reason)`: mark seen; the attempt is abandoned.
-- `.notNow(reason)`: abandoned, nothing written (next cold launch). Any unreadable store (a
-  Keychain error, a locked data-protection class) is `.notNow`, never `.notNeeded`.
+- `.notNeeded(reason)`: mark seen, then **fall through** (below); with no intro left, the attempt
+  is abandoned.
+- `.notNow(reason)`: abandoned, nothing written (next cold launch). Later intros stay queued
+  behind it: it keeps its turn. Any unreadable store (a Keychain error, a locked data-protection
+  class) is `.notNow`, never `.notNeeded`.
+
+**Falling through** (owner bug, build 2612191241: someone signed in to Messages never got
+Packages' intro on the update's first launch). "Not needed" is final for that intro, never for
+the launch. The attempt begins with the current intro and its followers
+(`UpdateIntroRules.followers`): the declared intros after it that are unseen, ship (or run under
+`-PlainRespectUpdateIntroSeen`) and whose `mightShow()` is true. On `.notNeeded` the next one
+still unseen becomes the attempt's intro and its check runs at once, under the same splash and
+the same check wait: a splash end already waiting keeps its deadline. Validation (§3.4) then runs
+on that intro. Still at most one intro per launch (the attempt shows once), and never on a launch
+where onboarding showed (the attempt never begins without `PlainIntroSeen`, and the host's
+blocker answers `onboarded` if onboarding showed in this process). A forced argument
+(`-PlainShowUpdateIntro`, `-PlainUpdateIntroDue`) has no followers. `-PlainUpdateIntroSignedIn`
+(Debug, isolated runs only) makes Messages' check find a session, for the UI test of this path.
 
 ### 3.4 The attempt and its presentation
 
@@ -297,7 +329,11 @@ page from a link never opens under the chord or the pluck.
 turn. When the check has not answered yet (always so after a `.missed` splash, which ends before
 the first frame; the check starts after it), validation waits for the answer instead, at most
 `FixedChoices.updateIntroCheckWait` (1 s), and runs in the turn the answer arrives
-(`UpdateIntroRules.waitsForCheck`). Past the wait: `abandon("late")`. The scene hands the ending
+(`UpdateIntroRules.waitsForCheck`). Past the wait the keyboard is given back (`updateIntro.late`)
+and the attempt waits on: a late `.show` still validates, so it shows while the browser is as the
+launch left it, and step 5's `busy` otherwise (owner bug, build 2612191358: the first launch after
+an update is the slow one). The check starts as the attempt begins, before the first frame, on a
+utility task, so it is rarely late. The scene hands the ending
 on only once it is foreground active (a `.missed` splash ends before it is). The owner scene
 resigning active or going to the background while the attempt is pending, before or after its
 splash ended, abandons it (`sceneLeft`, reason `left`).
@@ -606,7 +642,7 @@ In `PerfSignposts`, beside the intro's; every message starts with the id:
 | `updateIntro.eligible` | Event | Before the first frame: `mightShow` was true |
 | `updateIntro.hold` | Event | The second keyboard hold was taken |
 | `updateIntro.checks` | Interval | `check()`, from start to its answer |
-| `updateIntro.decide` | Event | Once per eligible attempt: `show`, or the abandon reason: `splash:<ending>`, `notNow:<reason>`, `notNeeded:<reason>`, `late`, `seen`, `stillDue`, `busy`, `inactive`, `tipSlot`, `command`, `disconnected` |
+| `updateIntro.decide` | Event | Once per eligible attempt, for the intro it ends on after any fall-through (§3.3; a fallen-through intro's `notNeeded` is in its `updateIntro.checks` interval): `show`, or the abandon reason: `splash:<ending>`, `notNow:<reason>`, `notNeeded:<reason>`, `late`, `seen`, `stillDue`, `busy`, `inactive`, `tipSlot`, `command`, `disconnected` |
 | `updateIntro.build` | Interval | From the splash's `onEnd` to the first committed frame |
 | `updateIntro.show` | Animation interval | From the window becoming visible to the last part settled |
 | `updateIntro.end` | Event | The close reason |
@@ -707,9 +743,8 @@ feature, never two current at once.
    feature, and that it gets an update intro.
 2. **Id and sequence.** `<feature>-<yyyy-mm>` of the build it ships in; sequence = last + 1. Add
    both to `UpdateIntrosHistoryTests`' list. Never reuse either.
-3. **Replace, don't add.** Change `UpdateIntros.current` to the new intro and delete the old one's
-   declaration and its eligibility code. Leave the old id in the history list. Delete its ships
-   flag from `FixedChoices`.
+3. **Add after, don't replace** (2026-12-18). Append the new intro to `UpdateIntros.declared`;
+   leave every earlier one and its eligibility as it is. Each shows once, in turn.
 4. **Slides.** Usually one: the feature's own step type. More only when the order asks. Each meets
    §1.1's slide rules. If the feature has no step type, one is designed under the order; whether
    it also joins onboarding is a separate onboarding decision.
@@ -721,8 +756,8 @@ feature, never two current at once.
    (every string earns its place).
 7. **Eligibility.** Write `mightShow`, `check` and `stillDue` for the feature: who already uses
    it (`.notNeeded`), when it could only fail (`.notNow`). Unit tests per rule.
-8. **Ships flag.** `updateIntro<Feature>Ships` in `FixedChoices` with its reason; on in the build
-   the owner says.
+8. **No ships flag** for a new intro: the owner forbids feature flags and off switches
+   (2026-12-11), so it passes `ships: true`. Earlier intros keep their flags as they are.
 9. **Music and haptics.** Nothing: the update ladder and the companion cover any slide count
    (§7). A new step type plays its rung with no cues of its own until those lanes add some.
 10. **Instance doc.** A short `docs/research/<feature>-update-intro.md`: id, slides, eligibility,

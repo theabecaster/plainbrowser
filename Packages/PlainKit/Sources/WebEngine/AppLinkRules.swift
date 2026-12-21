@@ -12,6 +12,8 @@ nonisolated public enum LinkSource: Hashable, Sendable {
     case chat(conversation: String, message: String)
     /// A link in a Site Comments comment.
     case comments
+    /// A saved package's carrier page, from Packages (Track).
+    case packages
     /// Open in App, from a Messages post card's long press. The card's tap opens Plain's post
     /// frame and never comes here (owner, 2026-12-04).
     case card
@@ -25,6 +27,7 @@ nonisolated public enum LinkSource: Hashable, Sendable {
         case .system: "system"
         case .chat: "chat"
         case .comments: "comments"
+        case .packages: "packages"
         case .card: "card"
         case .frameExit: "frameExit"
         }

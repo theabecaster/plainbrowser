@@ -122,9 +122,7 @@ final class SearchSheetTests: XCTestCase {
     func testAToastLeavesWhenTheSheetOpens() throws {
         let app = try launch()
         func tabsMenu(_ item: String) {
-            let tabs = app.buttons["tabs"]
-            XCTAssertTrue(tabs.waitFor(timeout: 2))
-            tabs.press(forDuration: 1.0)
+            app.openTabsMenu()
             let action = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", item)).firstMatch
             XCTAssertTrue(action.waitFor(timeout: 3), "\"\(item)\" is not in the tabs menu")
             action.tap()
@@ -139,6 +137,8 @@ final class SearchSheetTests: XCTestCase {
         let toast = app.buttons["toastButton"]
         XCTAssertTrue(toast.waitFor(timeout: 3.5), "the close offers Reopen")
         _ = focus(app)
+        // Never under the sheet: the toast sits above it, and the sheet's opening hides it
+        // (`BrowserViewController+SearchSheet`); "not hittable" here is its fade-out, not a cover.
         let gone = NSPredicate { _, _ in !toast.exists || !toast.isHittable }
         let result = fastWait(for: [XCTNSPredicateExpectation(predicate: gone, object: nil)], timeout: 2)
         XCTAssertEqual(result, .completed, "the toast left with the sheet's opening")
@@ -204,6 +204,7 @@ final class SearchSheetTests: XCTestCase {
     /// Turning the phone with the sheet open lays it out again: the field stays on screen at the
     /// top, inside its card, and turning back restores it.
     func testRotationWhileOpenLaysOutAgain() throws {
+        try skipIfDuoRotation()
         let app = try launch()
         let field = focus(app)
         addTeardownBlock { XCUIDevice.shared.orientation = .portrait }

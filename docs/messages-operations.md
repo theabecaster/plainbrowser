@@ -94,8 +94,10 @@ it:
    - Delete: its devices, prekeys, push tokens, `device_queues` rows and every queue row
      addressed to its devices; its dedup and idempotency keys; its per-device read positions,
      its `account_read` rows and its `unread_items`; its mutes, `visible`, `push_rows`,
-     `push_jobs`; blocks and `accepted` pairs in both directions; its requests; its
-     `rate_counters` and upload counters; its `account_guard` row.
+     `push_jobs`; blocks and `accepted` pairs in both directions; its requests (with their
+     `request_messages` and `request_controls` rows); Plain Team's `team_dms` row for its DM with
+     the account (App Review 5.1.1(v), audit A12, 2026-12-20); its `rate_counters` and upload
+     counters; its `account_guard` row.
    - Site Comments, after those locks: lock, top-level rows then replies, each in ascending id,
      the comments it wrote, the roots of its replies and the comments it liked. Delete its
      likes and its replies (each count follows). A root it wrote goes when it has no replies;
@@ -158,6 +160,7 @@ last_error)`. The rules marked with a spec are that spec's; this table is the ru
 | `attachments` | 60 s | Section 8.1 |
 | `retire_prekeys` | 60 s | Nothing. Retires each prekey whose `not_after` + 10 minutes has passed, recording its watermark (protocol §7 rule 4; wire §5 lock order) |
 | `finish_deletes` | 10 min, and at once after a Delete Account | 5.1: the reconcile, then the fan-out, which sets `notified_at` (until 2026-12-05 the fan-out ran inside the delete transaction and `notified_at` stayed null) |
+| `reconcile_bans` | 1 h | Writes a banned account's missing tombstone rows (every tag of its sign-in methods, what its ban wrote), never removes one; it brings back rows the tag-only key lost before migration 0044 (moderation 7.5). A deleted account's rows are left: its object may be a stale one of an earlier ban. Makes each `banned/` object agree with the database (the truth outside a restore) where it records the ban: a live account's missing or stale object is written again (its time, rule, and its tombstones' and methods' tags), the object of a live account that is not banned is removed, and a deleted account with tombstones gets a lost object written again, or the tombstone tags an object lacks added to it (a restore rebuilds tombstones from the objects). A deleted account with no tombstones is never touched: its object may be the ban's only record (`auth/banreconcile.go`; moderation-cli "Known residual") |
 | `expire_queue` | 10 min | Unacknowledged queue rows after 30 days, by the wire's contiguous-prefix rule (wire §6) |
 | `expire_push` | 1 h | `push_jobs` done more than 24 hours ago; `visible` past `expires_at` |
 | `expire_auth` | 1 h | Auth's expired sessions, challenges, nonces, signup tickets, held handles, 30-day `pending_handle` accounts (auth) |
@@ -168,6 +171,8 @@ last_error)`. The rules marked with a spec are that spec's; this table is the ru
 | `report_reminder` | 1 h | Nothing. Moderation 6.1's one "Report waiting" push per report |
 | `expire_history` | 1 day | Conversations (with their commits and counting rows) for which no account that was ever a member exists (every account in its member list, where deleted accounts stay, and every former member); then the list history, device rows and identity row of a deleted account that signed no remaining commit, is named in no remaining report, and was deleted more than 90 days ago. Built 2026-12-05 (M19, `devices/history.go`); attachment rows stay for section 8 |
 | `sweep` | 1 day | Bucket objects by age (8.2) |
+| `team_greetings` | 10 min | Nothing. A Plain Team greeting still pending an hour after its last `team_greet` row gets another, at most 3 times, and expires an hour after the third; one whose account is gone, banned or has every device signed out is cancelled (9.7) |
+| `team_watch` | 5 min | Nothing. Plain Team's watchdog (9.7) |
 
 ## 6. The deletion list
 
@@ -205,8 +210,14 @@ A bucket call counts only on a 2xx answer; otherwise the transaction rolls back.
 idempotent. So the database never holds a deletion, ban or unban that the list lacks. The
 reverse can happen when the commit fails after the bucket call, or when a call lands but its
 answer is lost: the list is then ahead of the database. For `deleted/` and `removed/` the reconcile closes that within 10 minutes (5.1). For `banned/`,
-`plain-server status` shows it and the owner reruns the command (moderation 7.1, 7.6). At a
-restore the list wins (7.4).
+the hourly `reconcile_bans` job (5.4) closes it where the database records the ban (a live
+account, or a deleted one with tombstones); for a deleted account with no tombstones
+`plain-server status` shows an object left after an unban and the owner reruns `unban`
+(moderation 7.1, 7.6). A lost object of a deleted account banned with no sign-in method to tag
+cannot be put back. One race
+can leave the list behind the database instead: a stalled `ban` or `unban` whose bucket call
+lands after a later one (moderation-cli "Known residual"); `reconcile_bans` repairs that the same
+way. At a restore the list wins (7.4).
 
 ### 6.3 Retention
 
@@ -266,7 +277,8 @@ part's name, and the process retries every 60 seconds; it never serves in betwee
    them: for each object, the account (if its row exists) gets `banned_at` (kept if already
    set, else the object's `at`), `ban_rule` = the object's `rule`, and, if it was not banned,
    the rest of moderation 7.1's step 4; the tombstone rows of that account id become exactly
-   the object's `tags`. Then every banned account and every tombstone whose account id has no
+   the object's `tags` (another account's rows of the same tag stay: each ban owns its own,
+   moderation 7.5). Then every banned account and every tombstone whose account id has no
    object is cleared (an unban made after the restore point).
 3. **Deletions.** List `deleted/`. For each object whose account row exists, run the body of
    the deletion transaction (5.1) inside this one. Every object, also one whose account the
@@ -521,7 +533,7 @@ data and nothing about reports.
 | `history_reads` | Today's history downloads reach 80 % of `PLAIN_HISTORY_READ_TOTAL_BYTES` (default 4 GiB). Past 100 %, history reads answer `429 quota` until the UTC day ends; new phones get their history the next day (review N17) | Look for one account reading over and over in the log; raise the budget if the egress bill allows |
 | `history_space` | The stored history logs reach 90 % of the server's 8 GiB cap. Past it, history uploads answer `507 history_full`; messages still send | Raise the cap in code with the disk; find the heavy account |
 | `email_budget` | Today's sign-in emails reach 80 % of the part new addresses may use: `PLAIN_MAIL_DAILY_BUDGET` (default 90) less the 20 kept for re-checks (auth §11). Past that part a new address answers `email_unavailable`; re-checks (Sign in again, Delete Account) still get codes until the whole budget is used, then everything waits for the UTC day's end | Look for abuse in the log; raise the budget and the Resend plan together |
-| `accounts_day` | Today's new accounts with a handle reach 80 % of the 50 a day (auth §11). Past it, a new account answers `429 signups_paused` until the UTC day ends | Look for a sign-up wave in the log; raise the limit, or turn the invite gate on |
+| `accounts_day` | Today's new accounts with a handle reach 80 % of the 500 a day (auth §11). Past it, a new account answers `429 signups_paused` until the UTC day ends | Look for a sign-up wave in the log; raise the limit, or turn the invite gate on |
 | `archive` | `pg_stat_archiver.last_failed_time` is later than `last_archived_time`, for the last 60 evaluations | The Backups tab; restores are at risk |
 | `disk` | `pg_database_size` is over 85 % of the setting `PLAIN_DB_VOLUME_BYTES` | Grow the volume; find the growth |
 | `errors` | Over 5 % of at least 100 API requests in the last 10 minutes answered 5xx | The log, by route |
@@ -544,15 +556,17 @@ more: the host is in the body, never the path, and a test with a sentinel host a
 ### 9.5 The `plain-server` command
 
 The service binary with a subcommand. The owner runs it inside the running service container
-with `railway ssh -- plain-server <subcommand>`
+with `railway ssh -- ./plain-server <subcommand>`
 ([docs](https://docs.railway.com/cli/ssh)), so it uses the service's own database and bucket
 settings. Whoever can do that already controls the project; the command is not reachable over
 HTTP. `--database <url>` points a read-only subcommand at another database (7.6 step 6).
 
 | Subcommand | Does |
 |---|---|
-| `status` | Prints `/readyz`'s codes; each job's `last_ok_at` and `last_error`; `server_state` and the `restores` rows; counts of accounts, open reports, held reports, `failed` attachment rows; every `banned/` object whose account is not banned, every banned account without an object, and every tombstone whose account id has no object (a deleted account's half-finished unban) |
+| `status` | Prints `/readyz`'s codes; each job's `last_ok_at` and `last_error`; `server_state` and the `restores` rows; counts of accounts, open reports, held reports, `failed` attachment rows; every `banned/` object whose account is not banned, every banned account without an object, and every tombstone whose account id has no object (a deleted account's half-finished unban), and every deleted ban whose object holds tags its tombstones lack (rows lost before migration 0044, or a stale object; the owner settles it) |
+| `accounts cap [<n>]` | With no number, prints `max_accounts` and the count of active accounts. With a whole number from 1 to 1,000,000, sets `max_accounts` (refused below the active count), prints old -> new and writes an `ops_log` row (`accounts cap`, note `old -> new`) |
 | Moderation's subcommands | Moderation 6.2 |
+| `team status`, `team backfill [--dry-run] [--account <id>]` | Plain Team (9.7). `team status` takes `--database` |
 | `comments show\|hold\|remove\|restore <id>`, `comments host <host> open\|slow\|off`, `comments optout <host> add\|remove`, `comments mode on\|read-only\|off` | Site Comments (`research/site-comments.md` §10; moderation 6.2). `comments show` takes `--database` |
 
 ### 9.6 Deploys, rollbacks and fixing forward
@@ -573,6 +587,51 @@ never undone: a binary older than the database's newest migration refuses to sta
   rolled back either.) A rollback is safe only to a build with the same migrations.
 - **A broken migration:** never edit an applied one (the server refuses a changed checksum).
   Add the next migration that repairs it.
+
+### 9.7 Plain Team
+
+Plain Team is everyone's first friend, an account the `plain-team` bot runs
+(`research/team-friend-design.md` §7, §8; wire `messages-api.md` §3B). Its variables, on the
+`plain-server` service:
+
+| Variable | Meaning |
+|---|---|
+| `PLAIN_TEAM_ACCOUNT` | Plain Team's account id. Unset: no Plain Team: nothing befriends, greets, watches or signs in as it |
+| `PLAIN_TEAM_SECRET` | 32 random bytes, base64url (`openssl rand -base64 32 \| tr '+/' '-_' \| tr -d '='`), the same value on the bot's service. The bot's sign-in, `POST /v1/auth/team`. The server keeps only its hash. Rotation: a new value on both services, then redeploy both. Needs `PLAIN_TEAM_ACCOUNT` |
+
+Commands:
+
+- `plain-server team status`: the account, the provider, the team's devices and its oldest unread
+  queue row, greetings by state with the oldest pending and today's backfill count, the watchdog.
+- No switch for Plain Team's cloud answers (lead ruling 2026-12-15): they follow
+  `PLAIN_TEAM_AI_PROVIDER` and its `PLAIN_TEAM_AI_PROCESSOR_<PROVIDER>`, which a server with a Plain
+  Team needs to start, as it needs `PLAIN_TEAM_AI_RETENTION_DAYS` (the policy page's `{N}`: `30` on
+  dev and production, owner 2026-12-15; set again if the provider's terms change).
+- `plain-server team backfill [--dry-run] [--account <id>]`: the friendship and a greeting for each
+  eligible existing account (active, with keys, a session seen in the last 14 days, not Plain Team,
+  not a review account, not banned, no block either way, no DM with Plain Team, never greeted),
+  oldest first, at most 200 a UTC day
+  across runs, counted under one lock inside each account's own short transaction, so runs at
+  once never pass it. An account that blocked Plain Team, even before any greeting, is never
+  greeted. `--dry-run` lists and writes nothing;
+  `--account` limits it to one. Each run writes an `ops_log` row (`team backfill`). The
+  `team_backfill` job runs the same backfill each hour (owner, 2026-12-16: every account has the
+  chat), so nobody needs to run it again day after day. The job waits until Plain Team has a
+  device signed in and has delivered one welcome it wrote on this server (not a greeting done
+  because the person wrote first); the command does not wait, so the owner's own `team backfill
+  --account <id>` is what opens it. `team status` counts expired greetings
+  too: the `team_greetings` job arms each again once a day while its account can be welcomed.
+
+**Watchdog** (`team_watch`, every 5 minutes, from the server's own data): Plain Team's device holds
+an open event stream in this process (the service runs one replica), its oldest unacknowledged
+queue row is under 15 minutes old, and no greeting is still pending after 2 hours. A failure that
+lasts 15 minutes sends one email to `PLAIN_REPORT_ALERT_EMAIL`, and its end one more; both count
+against the report alerts' 8 a day, and with those used the mail waits for the next run. Every
+alert mail, report or watchdog, takes its place in that budget before it is sent. A watchdog mail
+is stored in `team_state` with its place before the first try; a failed or unanswered send is
+tried again at the next run with the same text and the same Resend idempotency key, keeps its one
+place, and is recorded done only once a send answered. No
+address: nothing is mailed; `team status` shows the state.
 
 ## 10. Failure handling
 
@@ -643,8 +702,11 @@ its own spec text and review then.
   more.
 - A cutover that keeps the same database host name **and** skips `PLAIN_RESTORE_ID` is not
   detected. Railway's restore model does not produce one; the runbook forbids it.
-- The deletion list can be ahead of the database, for up to 10 minutes (`deleted/`) or until
-  the owner reruns the command (`banned/`); never behind it (6.2).
+- The deletion list can be ahead of the database, for up to 10 minutes (`deleted/`), or for
+  `banned/` until the next successful `reconcile_bans` run (about an hour) or, for a deleted
+  account with no tombstones, until the owner reruns `unban`. A stalled `ban` or `unban` can
+  also leave `banned/` behind the database until that run; for a deleted account banned with no
+  sign-in method to tag, for good (6.2).
 - Blocks across an account's devices after a restore (7.5).
 - A file whose row a restore lost stays until it is at most 32 days old (8.2), also when its
   uploader deleted the account in between. It is ciphertext whose key the server never had.

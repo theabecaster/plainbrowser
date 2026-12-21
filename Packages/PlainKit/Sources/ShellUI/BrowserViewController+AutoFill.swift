@@ -3,6 +3,7 @@ import BrowserCore
 import DesignSystem
 import FeatureUI
 import Foundation
+import Observation
 import os
 import PerfSignposts
 import Storage
@@ -13,16 +14,29 @@ import WebEngine
 
 /// One window's AutoFill: the suggestion bar, the offer it stands for, and what was offered to
 /// save this launch. One stored property on `BrowserViewController`.
-final class AutoFillUIState {
+final class AutoFillUIState: Observable {
+    private let observation = ObservationRegistrar()
     lazy var bar = AutoFillBar()
     /// The offer the bar shows, and the tab it is for.
-    var shown: (tab: UUID, offer: AutoFillOffer)?
+    private var _shown: (tab: UUID, offer: AutoFillOffer)?
+    var shown: (tab: UUID, offer: AutoFillOffer)? {
+        get {
+            observation.access(self, keyPath: \.shown)
+            return _shown
+        }
+        set {
+            observation.withMutation(of: self, keyPath: \.shown) { _shown = newValue }
+        }
+    }
     /// The read of the store for the newest offer.
     var load: Task<Void, Never>?
     /// Save offers made this launch (`AutoFillRules.key`): each set of details is offered once.
     var asked = Set<String>()
     /// The bar is in the view tree with its constraints.
     var isInstalled = false
+    /// Ties to the root view's keyboard guide: active only while the bar shows (an active tie to
+    /// it binds the root view's layout to keyboard animations).
+    var keyboardTies: [NSLayoutConstraint] = []
     /// A line the bar says in place of its suggestions for a moment.
     var note: Task<Void, Never>?
     /// The save offer on screen, and the last one answered with Save: an offer that leaves
@@ -169,28 +183,41 @@ extension BrowserViewController {
         }
     }
 
-    private func showAutoFillBar(_ suggestions: [AutoFillBar.Suggestion], offer: AutoFillOffer, tab: Tab) {
+    func showAutoFillBar(_ suggestions: [AutoFillBar.Suggestion], offer: AutoFillOffer, tab: Tab) {
         let bar = autoFillUI.bar
         if !autoFillUI.isInstalled {
             autoFillUI.isInstalled = true
             bar.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(bar)
             // Over the keyboard's top edge; with no keyboard on screen (a hardware one), where a
-            // toast sits, clear of the bar.
+            // toast sits, clear of the bar. Active only while the bar shows: a tie to the root
+            // view's keyboard guide binds the root view's layout to keyboard animations.
             let rides = bar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -Spacing.s)
             rides.priority = .defaultHigh
+            autoFillUI.keyboardTies = [
+                bar.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor, constant: -Spacing.s),
+                rides,
+            ]
+            // Rests at the safe area's bottom while hidden and untied so layout is never ambiguous.
+            let rest = bar.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -Spacing.s)
+            rest.priority = .defaultLow
             NSLayoutConstraint.activate([
                 // Over the pages, not the whole window: clear of the Duo's bar down the side.
                 bar.centerXAnchor.constraint(equalTo: panes.view.centerXAnchor),
                 bar.widthAnchor.constraint(lessThanOrEqualTo: panes.view.widthAnchor, constant: -Spacing.l * 2),
-                bar.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor, constant: -Spacing.s),
                 bar.bottomAnchor.constraint(lessThanOrEqualTo: tabsUI.toast.bottomAnchor),
-                rides,
+                rest,
             ])
+            bar.didHide = { [weak self] in
+                guard let self, self.autoFillUI.shown == nil else { return }
+                NSLayoutConstraint.deactivate(self.autoFillUI.keyboardTies)
+            }
         }
+        NSLayoutConstraint.activate(autoFillUI.keyboardTies)
         autoFillUI.note?.cancel()
         autoFillUI.shown = (tab.id, offer)
         autoFillUI.shownTab = tab
+        placeLowToast()
         bar.onPick = { [weak self, weak tab] action in
             guard let self, let tab else { return }
             pickAutoFill(action, offer: offer, in: tab)
@@ -295,15 +322,22 @@ extension BrowserViewController {
         }
     }
 
-    func hideAutoFillBar() {
+    func hideAutoFillBar(animated: Bool = true) {
         autoFillUI.load?.cancel()
         autoFillUI.note?.cancel()
         autoFillUI.arrival?.cancel()
         autoFillUI.arrivalTurn &+= 1
         autoFillUI.shown = nil
+        placeLowToast()
         autoFillUI.roomedPage?.autoFillBarRoom = 0
         autoFillUI.roomedPage = nil
-        if autoFillUI.isInstalled { autoFillUI.bar.hide() }
+        if autoFillUI.isInstalled {
+            autoFillUI.bar.hide(animated: animated)
+            // If hidden before `bar.show` ran, `hide` returns early with no fade to wait for.
+            if autoFillUI.bar.isHidden {
+                NSLayoutConstraint.deactivate(autoFillUI.keyboardTies)
+            }
+        }
     }
 
     /// The bar goes when its page is no longer what is on screen: another tab, the switcher, the

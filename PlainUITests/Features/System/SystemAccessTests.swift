@@ -59,11 +59,7 @@ final class SystemAccessTests: XCTestCase {
         let app = try launch(["-PlainSystemAccessOnReturn", "location=denied"])
         go(app, to: "/framed-location", heading: "Framed Location")
         XCTAssertTrue(app.webViews.staticTexts["Frame ready"].waitFor(timeout: 5))
-        XCUIDevice.shared.press(.home)
-        let left = app.wait(for: .runningBackgroundSuspended, timeout: 8) || app.state == .runningBackground
-        // The iPhone Duo simulator's Home leaves Plain in the foreground: nothing to check there.
-        guard left else { throw XCTSkip("Home didn't send Plain to the background on this simulator") }
-        app.activate()
+        leaveAppAndReturn(app)
         XCTAssertTrue(app.webViews.staticTexts["Frame ready"].waitFor(timeout: 5))
         Thread.sleep(forTimeInterval: 1)
         app.webViews.buttons["Find Me"].tap()
@@ -237,12 +233,7 @@ final class SystemAccessTests: XCTestCase {
         XCTAssertTrue(row.waitFor(timeout: 3))
         row.tap()
         XCTAssertTrue(app.otherElements["summaryScreen"].firstMatch.waitFor(timeout: 5))
-        XCUIDevice.shared.press(.home)
-        let left = app.wait(for: .runningBackgroundSuspended, timeout: 8) || app.state == .runningBackground
-        // The iPhone Duo simulator's Home leaves Plain in the foreground: nothing to check there.
-        guard left else { throw XCTSkip("Home didn't send Plain to the background on this simulator") }
-        Thread.sleep(forTimeInterval: 1)
-        app.activate()
+        leaveAppAndReturn(app, away: 1)
         let failure = app.staticTexts["summaryFailure"]
         XCTAssertTrue(failure.waitFor(timeout: 5))
         XCTAssertEqual(failure.label, "Summaries aren't available right now.")

@@ -15,7 +15,7 @@ struct PassportLifecycleTests {
         PassportFlow(service: service, authorizer: authorizer, environment: .dev, isOnline: { true }, defaults: .passportTest())
     }
 
-    /// Set Up on This iPhone behind a stale sign-in: Apple's sheet, then the same call again.
+    /// Start Fresh behind a stale sign-in: Apple's sheet, then the same call again.
     @Test func setUpAgainReauthenticatesThenRetries() async throws {
         let service = PassportFixtureService.signedIn()
         let account = try #require(service.account.account)
@@ -31,7 +31,7 @@ struct PassportLifecycleTests {
         #expect(home.setupStep == nil)
     }
 
-    /// Keep Waiting asks the engine to wait again.
+    /// Try Again asks the engine to set up again.
     @Test func keepWaitingWaitsAgain() throws {
         let service = PassportFixtureService.signedIn()
         let account = try #require(service.account.account)
@@ -49,7 +49,7 @@ struct PassportLifecycleTests {
         service.show(.signInAgain, end: .replaced, method: .email)
         let flow = flow(service)
         #expect(flow.stage == .email)
-        #expect(flow.endLine == "Messages was set up on another device. Sign in again to use it here.")
+        #expect(flow.endLine == "Messages were reset on another device.")
         flow.closeEmail()
         #expect(flow.stage == .offer)
     }

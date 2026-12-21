@@ -166,7 +166,8 @@ import Testing
         let w = try World()
         let real = try w.seal(Self.text("@me are you in?", mentions: [w.me.id]), from: w.ana, in: w.group, notify: .ping)
         let p = try plan(await w.decide(w.push(real, k: "p", conversation: w.group, n: 2)))
-        #expect(p.mentionsMe && !p.replyToMe && p.sound && !p.passive && p.subtitle == "2 mentions" && p.body == "Ana: @me are you in?")
+        // A typed @username reads as the person's name, as the bubble shows it (group mentions).
+        #expect(p.mentionsMe && !p.replyToMe && p.sound && !p.passive && p.subtitle == "2 mentions" && p.body == "Ana: me are you in?")
 
         // A ping the text does not back: shown, lowered to passive and silent, no flag.
         let forged = try w.seal(Self.text("hello all"), from: w.ana, in: w.group, notify: .ping)
@@ -177,6 +178,56 @@ import Testing
         let reply = try w.seal(Self.text("yes"), from: w.ana, in: w.group, notify: .ping, reply: ReplyTarget(clientID: .random(), senderAccount: w.me.id))
         let r = try plan(await w.decide(w.push(reply, k: "p", conversation: w.group)))
         #expect(r.replyToMe && !r.mentionsMe && r.sound)
+    }
+
+    // MARK: Group mentions (docs/research/group-mentions-design.md)
+
+    static func ranged(_ t: String, _ ranges: [(ID16, Int, Int)]) -> String {
+        let list = ranges.map { #"{"a":"\#($0.0.uuidString)","s":\#($0.1),"l":\#($0.2)}"# }.joined(separator: ",")
+        return #"{"t":"text","text":""# + t + #"","mention_ranges":["# + list + "]}"
+    }
+
+    @Test func aNameMentionBreaksAGroupsMuteAndReadsAsTheName() async throws {
+        let w = try World(groupMutedUntil: Self.now + 60_000)
+        // "me" is this account's bare username (no name set): the words name it.
+        let sealed = try w.seal(Self.ranged("me, you in?", [(w.me.id, 0, 2)]), from: w.ana, in: w.group, notify: .ping)
+        let p = try plan(await w.decide(w.push(sealed, k: "p", conversation: w.group)))
+        #expect(p.mentionsMe && p.sound && !p.passive && p.body == "Ana: me, you in?")
+    }
+
+    @Test func aRangeOverOtherWordsNeverAlertsAndKeepsItsWords() async throws {
+        let w = try World(groupMutedUntil: Self.now + 60_000)
+        let sealed = try w.seal(Self.ranged("pay now please", [(w.me.id, 0, 7)]), from: w.ana, in: w.group, notify: .ping)
+        let p = try plan(await w.decide(w.push(sealed, k: "p", conversation: w.group)))
+        #expect(!p.mentionsMe && !p.sound && p.passive && p.body == "Ana: pay now please")
+        // Invisible words are never a range at all.
+        let hidden = try w.seal(Self.ranged("hi\\u200B", [(w.me.id, 2, 1)]), from: w.ana, in: w.group, notify: .ping)
+        let h = try plan(await w.decide(w.push(hidden, k: "p", conversation: w.group)))
+        #expect(!h.mentionsMe && !h.sound)
+    }
+
+    @Test func aDMsMentionsNeverAlert() async throws {
+        let w = try World()
+        let ranged = try w.seal(Self.ranged("me look", [(w.me.id, 0, 2)]), from: w.ana, in: w.dm, notify: .ping)
+        let p = try plan(await w.decide(w.push(ranged, k: "p", conversation: w.dm)))
+        // Not a mention, and not made quieter than the DM message it is: the server's level.
+        #expect(!p.mentionsMe && p.sound && !p.passive && p.body == "me look")
+        // An older sender's @username in a DM: the same, a DM message as any other.
+        let typed = try w.seal(Self.text("@me look", mentions: [w.me.id]), from: w.ana, in: w.dm, notify: .ping)
+        let t = try plan(await w.decide(w.push(typed, k: "p", conversation: w.dm)))
+        #expect(!t.mentionsMe && t.sound && !t.passive)
+    }
+
+    @Test func someoneElsesMentionReadsAsTheirCurrentName() async throws {
+        let w = try World()
+        // Ben set no name: "@ben" names him and reads as "ben"; "Benjamin" does not, and stays.
+        let sealed = try w.seal(Self.ranged("@ben and Benjamin", [(w.ben.id, 0, 4), (w.ben.id, 9, 8)]), from: w.ana, in: w.group)
+        let p = try plan(await w.decide(w.push(sealed, k: "m", conversation: w.group)))
+        #expect(p.body == "Ana: ben and Benjamin" && !p.mentionsMe)
+        // A mention inside an address is no mention; the address stays whole.
+        let link = try w.seal(Self.ranged("https://youtube.com/@me", [(w.me.id, 20, 3)]), from: w.ana, in: w.group, notify: .ping)
+        let l = try plan(await w.decide(w.push(link, k: "p", conversation: w.group)))
+        #expect(!l.mentionsMe && l.body == "Ana: https://youtube.com/@me")
     }
 
     @Test func muteIsRespected() async throws {
@@ -290,16 +341,24 @@ import Testing
 
     /// A request push as the server sends it: who asks, sealed to this device.
     static func requestPush(_ w: World, from account: ID16, handle: String, in conversation: ID16, secret: Data? = nil) throws -> [AnyHashable: Any] {
+        try requestPush(pushSecret: w.pushSecret, from: account, handle: handle, in: conversation, secret: secret)
+    }
+
+    static func requestPush(
+        pushSecret: Data, from account: ID16, handle: String, in conversation: ID16, secret: Data? = nil, badge: Int? = nil
+    ) throws -> [AnyHashable: Any] {
         var bytes = ByteWriter()
         bytes.label("plain.pushreq.v1")
-        let key = SymmetricKey(data: Crypto.hmacSHA256(key: secret ?? w.pushSecret, bytes.data).raw)
+        let key = SymmetricKey(data: Crypto.hmacSHA256(key: secret ?? pushSecret, bytes.data).raw)
         let json = #"{"a":""# + account.uuidString.lowercased() + #"","c":""# + conversation.uuidString.lowercased() + #"","h":""# + handle + #""}"#
         guard let sealed = try AES.GCM.seal(Data(json.utf8), using: key, authenticating: Data("plain.pushreq.v1".utf8)).combined else {
             throw CancellationError()
         }
+        var aps: [String: Any] = ["alert": ["body": "New friend request"], "category": "req", "thread-id": "requests", "interruption-level": "passive", "mutable-content": 1]
+        if let badge { aps["badge"] = badge }
         return [
-            "aps": ["alert": ["body": "New friend request"], "category": "req", "thread-id": "requests", "interruption-level": "passive", "mutable-content": 1],
-            "p": ["k": "r", "r": PushRef.ref(pushSecret: w.pushSecret, conversation: conversation), "s": 0, "rs": 0, "h": Base64URL.encode(sealed)],
+            "aps": aps,
+            "p": ["k": "r", "r": PushRef.ref(pushSecret: pushSecret, conversation: conversation), "s": 0, "rs": 0, "h": Base64URL.encode(sealed)],
         ]
     }
 
@@ -520,10 +579,16 @@ import Testing
         let store = HandoffStore(files: w.files)
         // The sharing app's preview picture travels beside the record, never in its JSON.
         let content = HandoffRecord.Content(url: URL(string: "https://example.com/a?b=1"), title: "A page", text: "look", picture: Data([0xFF, 0xD8, 0xFF]))
-        let record = HandoffRecord(clientID: Identifiers.makeClientID(nowMs: Self.now), generation: 3, conversationID: w.dm, content: content, createdAt: Self.now)
+        let record = HandoffRecord(
+            clientID: Identifiers.makeClientID(nowMs: Self.now), generation: 3, accountID: w.me.id, deviceID: w.me.device,
+            conversationID: w.dm, content: content, createdAt: Self.now
+        )
         #expect(!String(decoding: record.json, as: UTF8.self).contains("picture"))
         try store.publish(record)
-        try store.publish(HandoffRecord(clientID: .random(), generation: 2, conversationID: w.dm, content: content, createdAt: Self.now))
+        try store.publish(HandoffRecord(
+            clientID: .random(), generation: 2, accountID: w.me.id, deviceID: w.me.device,
+            conversationID: w.dm, content: content, createdAt: Self.now
+        ))
         // A shipped build's Save for Later record (signed out): the app's share-saves import owns it.
         let saved = store.directory.appending(path: "saved-1", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: saved, withIntermediateDirectories: true)
@@ -535,23 +600,95 @@ import Testing
         // A record another process holds is left alone.
         let held = try #require(HandoffStore.Lock(store.directory.appending(path: record.clientID.uuidString).appending(path: "lock")))
         let seen = Seen()
-        #expect(await store.importAll(generation: 3, nowMs: Self.now) { await seen.add($0); return true } == 0)
+        #expect(await store.importAll(generation: 3, accountID: w.me.id, deviceID: w.me.device, nowMs: Self.now) { await seen.add($0); return true } == 0)
         held.release()
         // (The other generation's record was deleted unread in that pass.)
         #expect(store.waitingCount == 1)
 
         // A commit that fails keeps the record; the next pass imports it, once.
-        #expect(await store.importAll(generation: 3, nowMs: Self.now) { _ in false } == 0)
-        #expect(await store.importAll(generation: 3, nowMs: Self.now) { await seen.add($0); return true } == 1)
-        #expect(await store.importAll(generation: 3, nowMs: Self.now) { await seen.add($0); return true } == 0)
+        #expect(await store.importAll(generation: 3, accountID: w.me.id, deviceID: w.me.device, nowMs: Self.now) { _ in false } == 0)
+        #expect(await store.importAll(generation: 3, accountID: w.me.id, deviceID: w.me.device, nowMs: Self.now) { await seen.add($0); return true } == 1)
+        #expect(await store.importAll(generation: 3, accountID: w.me.id, deviceID: w.me.device, nowMs: Self.now) { await seen.add($0); return true } == 0)
         #expect(await seen.records == [record] && store.waitingCount == 0)
 
         // A record over 30 days old is dropped, not sent.
-        try store.publish(HandoffRecord(clientID: .random(), generation: 3, conversationID: w.dm, content: content, createdAt: Self.now))
-        #expect(await store.importAll(generation: 3, nowMs: Self.now + 31 * MessagesRules.dayMs) { await seen.add($0); return true } == 0)
+        try store.publish(HandoffRecord(
+            clientID: .random(), generation: 3, accountID: w.me.id, deviceID: w.me.device,
+            conversationID: w.dm, content: content, createdAt: Self.now
+        ))
+        #expect(await store.importAll(generation: 3, accountID: w.me.id, deviceID: w.me.device, nowMs: Self.now + 31 * MessagesRules.dayMs) { await seen.add($0); return true } == 0)
         #expect(store.waitingCount == 0)
         // The Save for Later record is never this import's, however old: the reading list takes it.
         #expect(FileManager.default.fileExists(atPath: saved.appending(path: "record.json").path))
+    }
+
+    /// C7 (design §13 [r25]): records whose account or device differs at the same generation
+    /// (or carrying explicit JSON null / malformed provenance) are rejected and deleted immediately;
+    /// pre-update legacy records omitting both `account_id` and `device_id` are never imported and
+    /// stay on disk until normal expiry removes them.
+    @Test(.timeLimit(.minutes(2)))
+    func handoffImportRejectsUnknownOrMismatchedProvenance() async throws {
+        let w = try World()
+        let store = HandoffStore(files: w.files)
+        let legacyID = Identifiers.makeClientID(nowMs: Self.now)
+        let legacyJSON = Data(
+            #"{"client_id":"\#(legacyID.uuidString)","conversation_id":"\#(w.dm.uuidString)","created_at":\#(Self.now),"generation":3,"text":"old","v":1}"#.utf8
+        )
+        let parsedLegacy = try #require(HandoffRecord.parse(legacyJSON))
+        #expect(parsedLegacy.accountID == nil && parsedLegacy.deviceID == nil && parsedLegacy.isLegacy && parsedLegacy.generation == 3)
+
+        let nullProvID = Identifiers.makeClientID(nowMs: Self.now)
+        let nullProvJSON = Data(
+            #"{"account_id":null,"client_id":"\#(nullProvID.uuidString)","conversation_id":"\#(w.dm.uuidString)","created_at":\#(Self.now),"device_id":null,"generation":3,"text":"null-prov","v":1}"#.utf8
+        )
+        #expect(HandoffRecord.parse(nullProvJSON) == nil)
+        let nullProvDir = store.directory.appending(path: nullProvID.uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: nullProvDir, withIntermediateDirectories: true)
+        try nullProvJSON.write(to: nullProvDir.appending(path: HandoffStore.recordName))
+        try Data().write(to: nullProvDir.appending(path: HandoffStore.lockName))
+
+        let legacyDir = store.directory.appending(path: legacyID.uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: legacyDir, withIntermediateDirectories: true)
+        try legacyJSON.write(to: legacyDir.appending(path: HandoffStore.recordName))
+        try Data().write(to: legacyDir.appending(path: HandoffStore.lockName))
+
+        let content = HandoffRecord.Content(url: nil, text: "foreign")
+        try store.publish(HandoffRecord(
+            clientID: .random(), generation: 3, accountID: w.ana.id, deviceID: w.me.device,
+            conversationID: w.dm, content: content, createdAt: Self.now
+        ))
+        try store.publish(HandoffRecord(
+            clientID: .random(), generation: 3, accountID: w.me.id, deviceID: w.ana.device,
+            conversationID: w.dm, content: content, createdAt: Self.now
+        ))
+        #expect(store.waitingCount == 4)
+
+        let accountID = w.me.id
+        let deviceID = w.me.device
+        let seen = Seen()
+        let imported = try await within("import rejects missing and mismatched provenance") {
+            await store.importAll(generation: 3, accountID: accountID, deviceID: deviceID, nowMs: Self.now) {
+                await seen.add($0)
+                return true
+            }
+        }
+        #expect(imported == 0)
+        #expect(await seen.records.isEmpty)
+        // Known-provenance mismatches and explicit-null provenance are deleted immediately; the legacy record stays until expiry.
+        #expect(store.waitingCount == 1)
+        #expect(FileManager.default.fileExists(atPath: legacyDir.path))
+        #expect(!FileManager.default.fileExists(atPath: nullProvDir.path))
+
+        // Past the 30-day record life, expiry removes the unimported legacy record.
+        let expiredImport = try await within("expired legacy record removed at expiry") {
+            await store.importAll(generation: 3, accountID: accountID, deviceID: deviceID, nowMs: Self.now + 31 * MessagesRules.dayMs) {
+                await seen.add($0)
+                return true
+            }
+        }
+        #expect(expiredImport == 0)
+        #expect(await seen.records.isEmpty)
+        #expect(store.waitingCount == 0)
     }
 
     @Test func shareSessionWritesOneRecordPerRecipientAndStopsWhenSignedOut() async throws {
@@ -639,7 +776,7 @@ extension NotificationsTests {
         #expect(result.sent == [targets[0]] && result.failed == [.init(target: targets[1], reason: .notSaved)])
         #expect(store.waitingCount == 1)
         #expect(ShareTargets.outcome(result)
-            == "Couldn't send to Trip. Free up space on your iPhone, then try again.\nSent to Ana.")
+            == "Couldn't send to Trip. Free up space, then try again.\nSent to Ana.")
 
         // A folder that takes no writes: every pick fails whole, nothing half-written is left.
         let fm = FileManager.default
@@ -647,8 +784,52 @@ extension NotificationsTests {
         let none = await session.write(.init(url: nil, text: "y"), to: targets)
         #expect(none.sent.isEmpty && none.failed.map(\.reason) == [.notSaved, .notSaved])
         #expect(try fm.contentsOfDirectory(atPath: store.directory.path).count == 1)
-        #expect(ShareTargets.outcome(none) == "Couldn't send to Ana and Trip. Free up space on your iPhone, then try again.")
+        #expect(ShareTargets.outcome(none) == "Couldn't send to Ana and Trip. Free up space, then try again.")
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: store.directory.path)
+    }
+
+    @Test func snapshotCacheReusesUnchangedFileAndFailsClosedOnChange() throws {
+        let w = try World()
+        let session = try #require(MessagesSessionFile.read(w.files.session))
+
+        final class CountingSecrets: SecretStore, @unchecked Sendable {
+            private let inner: any SecretStore
+            private let lock = NSLock()
+            var snapshotKeyReads = 0
+            init(_ inner: any SecretStore) { self.inner = inner }
+            func read(_ item: SecretItem) throws -> Data? {
+                if case .snapshotKey = item { lock.withLock { snapshotKeyReads += 1 } }
+                return try inner.read(item)
+            }
+            func write(_ item: SecretItem, _ value: Data) throws { try inner.write(item, value) }
+            func delete(_ item: SecretItem) throws { try inner.delete(item) }
+            func prekeyIDs() throws -> [ID16] { try inner.prekeyIDs() }
+            func syncedAccountKeyIDs(_ account: ID16) throws -> [Bytes32] { try inner.syncedAccountKeyIDs(account) }
+            func localAccountKeyAccounts() throws -> [ID16] { try inner.localAccountKeyAccounts() }
+            func keptAccountKeyIDs(_ account: ID16) throws -> [Bytes32] { try inner.keptAccountKeyIDs(account) }
+            func resetProofNames() throws -> [ResetProofName] { try inner.resetProofNames() }
+            func signOutTokenIDs() throws -> [ID16] { try inner.signOutTokenIDs() }
+            func deleteDeviceItems() throws { try inner.deleteDeviceItems() }
+        }
+
+        let counted = CountingSecrets(w.secrets)
+        let perPush = SnapshotCache(reuseKeyWithinInstance: true)
+        let first = try #require(w.files.snapshot(secrets: counted, session: session, cache: perPush))
+        let second = try #require(w.files.snapshot(secrets: counted, session: session, cache: perPush))
+        #expect(first.generation == second.generation)
+        // Per-push cache skips repeat `.snapshotKey` reads when stat and session are unchanged.
+        #expect(counted.snapshotKeyReads == 1)
+
+        // Replacing trust.snapshot (new inode/mtime via DurableFile.publish) immediately misses and reloads.
+        try w.change(w.dm) { $0.hidesMedia = true }
+        let updated = try #require(w.files.snapshot(secrets: counted, session: session, cache: perPush))
+        #expect(updated.conversation(w.dm)?.hidesMedia == true)
+        #expect(updated.generation == first.generation + 1)
+        #expect(counted.snapshotKeyReads == 2)
+
+        // Removing trust.snapshot fails closed immediately even on the warm per-push cache.
+        try FileManager.default.removeItem(at: w.files.trustSnapshot)
+        #expect(w.files.snapshot(secrets: counted, session: session, cache: perPush) == nil)
     }
 }
 

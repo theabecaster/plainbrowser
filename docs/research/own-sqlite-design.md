@@ -771,6 +771,15 @@ func observe<Value>(tracking tables: Set<String>, removeDuplicates: Bool,
 - A commit after the snapshot leaves the generation past `seen`, so the loop fetches again.
 - Bursts coalesce, which the plan allows.
 
+**One value per commit on one connection (2026-12-09, flaky-two lane).** In memory the reads run
+on the writer's connection, so the loop reads the generation inside the fetch's turn of the queue:
+every earlier commit has bumped it and no later one can have. A commit already in the value then
+never fetches again. A pool's reader cannot do that, because its snapshot starts apart from the
+writer's bump: a commit between the generation read and the snapshot is in the value and still
+fetches once more, so the same value may come twice (never a lost commit). Before this, the in-memory
+loop read the generation before it queued the read, and a commit queued in between gave the same
+count twice (`syncOutboxChangesSendsEveryChangeButNeverAnEmptyOutbox` failed under load).
+
 **Equivalence with GRDB:** table-level tracking equals GRDB's regions for Plain's two observations.
 `favoritesChanges` reads whole `favorite` rows with no `WHERE`; `syncOutboxChanges` is `COUNT(*)`
 over `syncOutbox`. The step 1 backend asserts in debug that GRDB's tracked region covers exactly

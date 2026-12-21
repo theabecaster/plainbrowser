@@ -32,13 +32,18 @@ public final class MessagesSafety {
         }
         // The sheet's content ends at the keyboard's top: hosted as is, the report's list kept no
         // room for the keyboard and the note stayed under it (keyboard pass, 2026-12-05).
-        let controller = KeyboardFittingSheet(rootView: ReportView(model: model) { host?.dismiss(animated: true) })
+        // Its room follows the keyboard live (`KeyboardFittingSheet.followsKeyboardLive`).
+        let controller = KeyboardFittingSheet(rootView: ReportView(model: model) { host?.dismiss(animated: true) }, followsKeyboardLive: true)
         host = controller
         controller.modalPresentationStyle = .formSheet
         controller.sheetPresentationController?.prefersGrabberVisible = false
         controller.view.accessibilityIdentifier = "reportSheet"
         return controller
     }
+
+    /// Whether a message menu offers Report… on `item`: only where the sheet has it to send
+    /// (`MessagesSafetyEngine.canReport`).
+    public func offersReport(on item: MessageItem) -> Bool { engine.canReport(item) }
 
     /// "Report…" for a menu: opens the report sheet over `presenter`.
     public func reportAction(for target: ReportTarget, presenter: @escaping () -> UIViewController?) -> UIAction {

@@ -25,18 +25,6 @@ public struct HistoryView: View {
         Group {
             if isInPane { paneBody } else { sheetBody }
         }
-        .confirmationDialog(
-            pendingClear.map(Self.confirmTitle) ?? "",
-            isPresented: Binding(get: { pendingClear != nil }, set: { if !$0 { pendingClear = nil } }),
-            titleVisibility: .visible,
-            presenting: pendingClear
-        ) { range in
-            Button(Self.confirmButton(range), role: .destructive) {
-                Task { await model.clear(range) }
-            }
-        } message: { _ in
-            if CloudSyncStatus.isOn { Text(CloudSyncStatus.clearsOtherDevices) }
-        }
         .alert(model.errorMessage ?? "", isPresented: Binding(
             get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } }
         )) {
@@ -98,12 +86,25 @@ public struct HistoryView: View {
         .padding(.horizontal, Self.paneMargin)
     }
 
-    /// Clear the last hour, today or everything, each confirmed.
+    /// Clear the last hour, today or everything, each confirmed from the Clear button that asked
+    /// (on a wide screen, a popover pointing at it; on the whole screen it came up at the top).
     private var clearMenu: some View {
         Menu("Clear…") {
             Button("Last Hour") { pendingClear = .lastHour }
             Button("Today") { pendingClear = .today }
             Button("All History", role: .destructive) { pendingClear = .all }
+        }
+        .confirmationDialog(
+            pendingClear.map(Self.confirmTitle) ?? "",
+            isPresented: Binding(get: { pendingClear != nil }, set: { if !$0 { pendingClear = nil } }),
+            titleVisibility: .visible,
+            presenting: pendingClear
+        ) { range in
+            Button(Self.confirmButton(range), role: .destructive) {
+                Task { await model.clear(range) }
+            }
+        } message: { _ in
+            if CloudSyncStatus.isOn { Text(CloudSyncStatus.clearsOtherDevices) }
         }
     }
 

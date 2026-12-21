@@ -4,24 +4,29 @@ import MessagesCore
 import SwiftUI
 import UIKit
 
-/// The link being shared: its title (or the text) and its site, on a paper card.
+/// The link being shared, as a compact header: its symbol on a small plate, then its title (or
+/// the text) and its site. No card around it: the people under it are what the sheet is for.
 final class LinkPreviewView: UIView {
+    private let plate = UIView()
     private let symbol = UIImageView()
     private let title = UILabel()
     private let detail = UILabel()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        backgroundColor = Palette.paperCard
-        layer.cornerRadius = Radius.large
-        layer.cornerCurve = .continuous
+        plate.backgroundColor = Palette.paperCard
+        plate.layer.cornerRadius = Radius.large
+        plate.layer.cornerCurve = .continuous
         symbol.tintColor = Palette.inkSecondary
-        symbol.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .title3)
-        symbol.setContentHuggingPriority(.required, for: .horizontal)
-        symbol.setContentCompressionResistancePriority(.required, for: .horizontal)
+        symbol.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body)
+        symbol.contentMode = .center
+        for v in [plate, symbol] as [UIView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+        }
+        plate.addSubview(symbol)
         title.font = .preferredFont(forTextStyle: .subheadline).bold
         title.textColor = Palette.textPrimary
-        title.numberOfLines = 2
+        title.numberOfLines = ShareChoices.titleLines
         detail.font = .preferredFont(forTextStyle: .footnote)
         detail.textColor = Palette.textSecondary
         for l in [title, detail] {
@@ -31,18 +36,23 @@ final class LinkPreviewView: UIView {
         let text = UIStackView(arrangedSubviews: [title, detail])
         text.axis = .vertical
         text.spacing = Spacing.xxs
-        let row = UIStackView(arrangedSubviews: [symbol, text])
+        let row = UIStackView(arrangedSubviews: [plate, text])
         row.alignment = .center
         row.spacing = Spacing.m
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
         NSLayoutConstraint.activate([
-            row.topAnchor.constraint(equalTo: topAnchor, constant: Spacing.m),
-            row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Spacing.m),
-            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Spacing.m),
-            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Spacing.m),
+            plate.widthAnchor.constraint(equalToConstant: ShareChoices.linkPlate),
+            plate.heightAnchor.constraint(equalToConstant: ShareChoices.linkPlate),
+            symbol.centerXAnchor.constraint(equalTo: plate.centerXAnchor),
+            symbol.centerYAnchor.constraint(equalTo: plate.centerYAnchor),
+            row.topAnchor.constraint(equalTo: topAnchor),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
         isAccessibilityElement = true
+        accessibilityIdentifier = "share.link"
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
@@ -51,7 +61,7 @@ final class LinkPreviewView: UIView {
         isHidden = content.isEmpty
         if let url = content.url {
             let host = url.host().map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 } ?? url.absoluteString
-            symbol.image = UIImage(systemName: "link")
+            symbol.image = UIImage(glyph: .copyLink)
             title.text = content.title ?? host
             detail.text = content.title == nil ? url.path().count > 1 ? url.path() : nil : host
         } else {
@@ -61,6 +71,16 @@ final class LinkPreviewView: UIView {
         }
         detail.isHidden = detail.text == nil
         accessibilityLabel = [title.text, detail.text].compactMap { $0 }.joined(separator: ", ")
+    }
+}
+
+/// Send: the accent plate with the arrow inside the note's field, as Plain's own composer draws
+/// it; the wait (the system's indicator) and the check in the same place. Its face is a 34 pt
+/// circle at the default size, its touch area at least 44 pt.
+final class PlateButton: UIButton {
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        let grow = { (side: CGFloat) in min(0, (side - Metrics.tapTarget) / 2) }
+        return bounds.insetBy(dx: grow(bounds.width), dy: grow(bounds.height)).contains(point)
     }
 }
 
@@ -118,7 +138,7 @@ final class ShareAvatarView: UIView {
     private var pair = false
 
     static var outset: CGFloat { ShareGrid.ringGap + ShareGrid.ringWidth }
-    static var side: CGFloat { ShareGrid.avatarSide + 2 * outset }
+    static var side: CGFloat { ShareGrid.Card.avatarSide + 2 * outset }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -126,7 +146,7 @@ final class ShareAvatarView: UIView {
         ring.isUserInteractionEnabled = false
         cut.backgroundColor = Palette.background
         checkGround.backgroundColor = Palette.background
-        check.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: ShareGrid.checkSide, weight: .semibold)
+        check.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: ShareGrid.Card.checkSide, weight: .semibold)
             .applying(UIImage.SymbolConfiguration(paletteColors: [.white, Palette.accentOnPaper]))
         for view in [back, cut, front, ring, checkGround, check] { addSubview(view) }
         registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self]) { (view: ShareAvatarView, _) in
@@ -185,7 +205,7 @@ final class ShareAvatarView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         let outset = Self.outset
-        let side = ShareGrid.avatarSide
+        let side = ShareGrid.Card.avatarSide
         let picture = CGRect(x: outset, y: outset, width: side, height: side)
         // The ring's frame is set with no transform, so a picked ring keeps its size.
         let transform = ring.transform
@@ -240,11 +260,12 @@ final class TargetCell: UICollectionViewCell {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        name.font = .preferredFont(forTextStyle: .subheadline)
+        name.font = .preferredFont(forTextStyle: .footnote)
         name.adjustsFontForContentSizeCategory = true
         name.textColor = Palette.textPrimary
         name.textAlignment = .center
         name.lineBreakMode = .byTruncatingTail
+        name.numberOfLines = ShareGrid.Card.nameLines
         let stack = UIStackView(arrangedSubviews: [avatar, name])
         stack.axis = .vertical
         stack.alignment = .center
@@ -259,15 +280,9 @@ final class TargetCell: UICollectionViewCell {
             name.widthAnchor.constraint(equalTo: stack.widthAnchor),
         ])
         isAccessibilityElement = true
-        updateLines()
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (cell: TargetCell, _) in cell.updateLines() }
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
-
-    private func updateLines() {
-        name.numberOfLines = ShareGrid.nameLines(accessible: traitCollection.preferredContentSizeCategory.isAccessibilityCategory)
-    }
 
     func show(_ target: ShareTarget, picked: Bool, images: (String?) -> UIImage?) {
         self.target = target
@@ -313,21 +328,24 @@ final class TargetCell: UICollectionViewCell {
     }
 }
 
-/// What the last Send could not do, above the link: a symbol in the failure's color and the
-/// sentence, while the picker stays for the picks that can be tried again.
+/// One line with its symbol. What the last Send or save could not do, above the link: the
+/// symbol in the failure's color and the sentence, while the picker stays for the picks that can
+/// be tried again. `quiet`: why there is nobody to send to, in the people's place: the symbol and
+/// the line in the secondary ink.
 final class NoticeView: UIView {
     private let symbol = UIImageView(image: UIImage(glyph: .notSent))
     let label = UILabel()
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        symbol.tintColor = Palette.messageFailed
+    init(quiet: Bool = false) {
+        super.init(frame: .zero)
+        symbol.tintColor = quiet ? Palette.inkSecondary : Palette.messageFailed
+        if quiet { label.textColor = Palette.textSecondary }
         symbol.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .subheadline)
         symbol.setContentHuggingPriority(.required, for: .horizontal)
         symbol.setContentCompressionResistancePriority(.required, for: .horizontal)
         label.font = .preferredFont(forTextStyle: .subheadline)
         label.adjustsFontForContentSizeCategory = true
-        label.textColor = Palette.textPrimary
+        if !quiet { label.textColor = Palette.textPrimary }
         label.numberOfLines = 0
         // The label alone gives the height: a baseline-aligned stack came out one line short
         // when the sentence took more than one line (the last line was cut).
@@ -349,10 +367,12 @@ final class NoticeView: UIView {
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
-    func show(_ text: String?) {
+    /// `symbol`: an SF Symbol's name; nil keeps the one it has.
+    func show(_ text: String?, symbol name: String? = nil) {
         isHidden = text == nil
         label.text = text
         accessibilityLabel = text
+        if let name { symbol.image = UIImage(systemName: name) }
     }
 }
 
@@ -367,6 +387,7 @@ final class StatusView: UIView {
     private let symbol = UIImageView()
     private let label = UILabel()
     private let button = UIButton(configuration: .borderedProminent())
+    private let stack = UIStackView()
     private var run: (() -> Void)?
     /// The line it shows, for a test.
     var text: String? { isHidden ? nil : label.text }
@@ -375,7 +396,7 @@ final class StatusView: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        symbol.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 40, weight: .regular)
+        symbol.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 32, weight: .regular)
         symbol.contentMode = .center
         label.font = .preferredFont(forTextStyle: .body)
         label.adjustsFontForContentSizeCategory = true
@@ -385,7 +406,9 @@ final class StatusView: UIView {
         button.configuration?.cornerStyle = .capsule
         button.configuration?.buttonSize = .large
         button.addAction(UIAction { [weak self] _ in self?.run?() }, for: .primaryActionTriggered)
-        let stack = UIStackView(arrangedSubviews: [symbol, label, button])
+        stack.addArrangedSubview(symbol)
+        stack.addArrangedSubview(label)
+        stack.addArrangedSubview(button)
         stack.axis = .vertical
         stack.alignment = .center
         stack.spacing = Spacing.l
@@ -400,6 +423,14 @@ final class StatusView: UIView {
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    /// The height its symbol, line and button take at this width.
+    func fittingHeight(width: CGFloat) -> CGFloat {
+        stack.systemLayoutSizeFitting(
+            CGSize(width: max(0, width - 2 * Spacing.l), height: UIView.layoutFittingCompressedSize.height),
+            withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
+        ).height
+    }
 
     func show(_ model: Model?, tinted: Bool = false) {
         isHidden = model == nil

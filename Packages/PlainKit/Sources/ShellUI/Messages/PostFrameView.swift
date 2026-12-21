@@ -165,11 +165,11 @@ final class PostFrameView: UIView, PostFrameSurface {
         // `zoomReturn`, once. Under Reduce Motion the haptic alone.
         guard !Motion.prefersCrossfade, !openButton.isHidden else { return }
         let button = openButton
-        Motion.animate(Motion.quick) {
+        Motion.animate(Motion.quick, changes: {
             button.transform = CGAffineTransform(scaleX: Motion.pulseScale, y: Motion.pulseScale)
-        } completion: {
+        }, completion: Motion.ensured(Motion.quickSpring) {
             Motion.animate(Motion.zoomReturn) { button.transform = .identity }
-        }
+        })
     }
 
     var embedSize: CGSize {
@@ -313,6 +313,11 @@ final class PostFrameView: UIView, PostFrameSurface {
     private func showWebsite() {
         guard let tab = postFrame?.tab, tab.showsPostFrame else { return }
         Haptic.tap.play(in: self)
+        // In the post viewer over a chat, the page becomes a tab first (`postFrameWillShowWebsite`).
+        var responder: UIResponder? = next
+        while let current = responder, !(current is BrowserViewController) { responder = current.next }
+        let browser = responder as? BrowserViewController
+        guard browser?.postFrameWillShowWebsite(tab, cause: .user) ?? true else { return }
         tab.showWebsite()
     }
 }

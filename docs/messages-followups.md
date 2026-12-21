@@ -3,28 +3,36 @@
 Things Messages ships without on purpose, each with what unblocks it and exactly what to do
 then. Read this before every Messages release; remove an entry only when its fix lands.
 
-## 1. Notification filtering entitlement (waiting on Apple)
+## 1. Notification filtering entitlement (refused by Apple)
 
-- **Status:** requested 2026-12-06, Apple request ID **N86APMPNY9**, for the TestFlight/App Store
+- **Status:** refused by Apple (owner, 2026-12-16). Requested 2026-12-06, Apple request ID **N86APMPNY9**, for the TestFlight/App Store
   app's notification extension `dev.abrahamgonzalez.plainbrowser.notifications` (registered that
-  day; App Store Connect app 6839659861). Apple answers by email.
-- **Owner's decision (2026-12-06):** ship Messages without it, with the caveat below, and patch it
-  in when Apple grants it.
-- **The caveat users live with until then:** a notification already on the other person's phone
+  day; App Store Connect app 6839659861).
+- **Owner's decision (2026-12-06, 2026-12-09):** ship Messages and 1.0 without it, with the caveat
+  below.
+- **The caveat users live with:** a notification already on the other person's phone
   stays there. An unsend doesn't remove it, an edit doesn't change it, a mute doesn't hide what
   already arrived, and reading on one device doesn't clear the others until Plain opens there.
-- **When granted:** follow the checklist in `docs/research/messages-notifications.md` §13, "When
+- **To check, without the entitlement (not started):** a later push with the first one's
+  `apns-collapse-id` replaces the notification on screen. An edit could then show the new words and
+  an unsend "Message unsent", both passive and silent. Check what it tells the server, the
+  reading-elsewhere case and the push budget before building it.
+- **If a new request is ever granted:** follow the checklist in `docs/research/messages-notifications.md` §13, "When
   the filtering entitlement arrives (N86APMPNY9): checklist": what to switch on (the prod
   extension's entitlements file, `filtering: true` at registration), which paths change (clears,
   unsend, the generic row, reaction removals and reactions to others' messages, the reaction
-  quote's fallback), what to test, and the docs to update. It gates the 1.0.0 build. Delete this
-  entry once it lands.
+  quote's fallback), what to test, and the docs to update.
 
 ## 2. Smaller known limits
 
 - **Email code wrong guesses:** five wrong guesses from anyone end the code the owner holds; they
   must ask for a new one. Closing it needs a per-start secret sent back by the app (fix-prod-server
   report).
+- **Sign-up caps raised for launch (2026-12-09):** 500 new accounts a day, 5,000 in total (was 50 and
+  200). Email sign-ups stay bounded by the 90 sign-in emails a day (`PLAIN_MAIL_DAILY_BUDGET`,
+  Resend's free tier); passkey and Apple sign-ups are not. Budgets sized for 200 accounts that may
+  need to rise with the cap: the 8 GiB history cap (1.6 MiB an account at 5,000), the database
+  volume (`PLAIN_DB_VOLUME_BYTES`) and the report-storage worst case (decisions, same date).
 - **Card pictures past 30 days:** link card images aren't kept past the server's 30-day
   attachment life (messages-account-data.md §5).
 - **Pin limit:** reaching the pin limit says nothing.

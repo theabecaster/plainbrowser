@@ -447,10 +447,8 @@ final class PlainProofUITests: XCTestCase {
         openCard(app, "tabswitch")
         let cards = app.descendants(matching: .any).matching(identifier: "tabCard")
         func openSwitcher() {
-            let tabs = app.buttons["tabs"]
-            XCTAssertTrue(tabs.waitFor(timeout: 5))
             for _ in 0..<2 {
-                tabs.tap()
+                app.openSwitcher()
                 if app.scrollViews["tabGallery"].waitFor(timeout: 3) { break }
             }
             XCTAssertTrue(app.scrollViews["tabGallery"].exists, "the switcher opened")

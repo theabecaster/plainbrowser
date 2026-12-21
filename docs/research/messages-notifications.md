@@ -177,12 +177,19 @@ without it the server never sends them.
 | Group, several senders | Trip | "Ana: See you at 8" | "Ana and 3 more · 9 new" |
 | Unnamed group | "Ana, Ben and 2 more" (system) | as group | |
 | Mentions row | Trip | "Ana: @you are you in?" | "2 mentions" |
+| Comment mention (mention card in a DM; `research/comment-mentions-design.md` §3) | Ana | `Mentioned you on nytimes.com: “<the comment's first line>”`, without a caption `Mentioned you on nytimes.com` | — |
 | Reaction | Ana | "Reacted ❤️ to your message" today; iMessage-style quotes are worded and waiting for a source (below, "Reaction quotes") | — |
 | Reaction, group | Trip | "Ana: Reacted ❤️ to your message" | — |
 | Card, photo, video | Ana | caption's first line, else "Sent a link"; "Photo", "3 Photos"; "Video"; "2 Photos, 1 Video" | — |
 | File | Ana | caption's first line, else the file's name ("Packing list.pdf") | — |
 | Photo's picture (2026-12-07) | | The first photo of a `media` message shows as the row's picture: the extension fetches its object (`GET /v1/attachments/{id}`, then the presigned URL; not on Low Data Mode, not with Show Previews: Never), checks its length and SHA-256, opens it chunk by chunk to a file and hands iOS a JPEG of at most 1,024 px made by ImageIO's thumbnail path. Only up to 4 MiB sealed and 8 s (`NotificationChoices.picture*`); else, and for videos and files, text only | |
 | Unverified or not decrypted | Plain | "New message" | — |
+
+A comment mention row has its own category, `msg.cm`; its `userInfo` holds `plain.cm`
+(`<host>/<comment id>`) and the message id, **never the page** (Notification Center keeps
+`userInfo` outside Plain's encrypted store; the tap reads the page from the stored card). A tap
+opens a regular tab on the page with the comments at the comment, after the app revalidates the
+stored card. A card whose comment id is over 24 hours old shows as a passive, silent row.
 
 No exclamation marks, no "You have", no emoji added by Plain. No haptics of Plain's: the
 system plays the sound (`ui-reference.md` Haptics rule 10).
@@ -360,9 +367,10 @@ for every case.
 ## 13. When the filtering entitlement arrives (N86APMPNY9): checklist
 
 Apple request **N86APMPNY9** for `com.apple.developer.usernotifications.filtering` on the
-notification extension `dev.abrahamgonzalez.plainbrowser.notifications`. **It gates the 1.0.0
-App Store build** (owner; `docs/app-store-submission.md` item 0). Until then nothing below is
-switched on, and every device registers `filtering: false`. This section is the one list; other
+notification extension `dev.abrahamgonzalez.plainbrowser.notifications`. **It does not gate the
+App Store 1.0** (owner, 2026-12-09; it did until then): 1.0 ships without it, and it goes into
+the first update after Apple grants it (`docs/app-store-submission.md` item 0). Until then nothing
+below is switched on, and every device registers `filtering: false`. This section is the one list; other
 docs point here (`docs/messages-followups.md` §1, `docs/app-review-guide.md` "Notifications",
 `docs/feedback.md`).
 
@@ -399,7 +407,7 @@ docs point here (`docs/messages-followups.md` §1, `docs/app-review-guide.md` "N
 | Friend request answered elsewhere | Row stays until Plain opens | A retract (an `x`-style push for kind `r`) could remove it; not built, needs a server job (`docs/decisions.md`, "Friend-request notifications") | `NotificationRows.requestAnswered` |
 | Muted chat, push already on its way | Shown passive and silent | May return empty content | `NotificationComposer.plan` (`muted`) |
 
-**Test before the 1.0.0 build** (device, TestFlight build, two accounts; proofs of §11):
+**Test before the update that turns it on** (device, TestFlight build, two accounts; proofs of §11):
 
 - P6: a clear push removes rows and shows nothing; the badge applies.
 - P7: read on the iPad with the phone locked: covered rows go, newer rows stay. Then a device that

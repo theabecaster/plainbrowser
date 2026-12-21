@@ -70,8 +70,12 @@ Report categories. The reporter picks one; the number is the manifest's `categor
 
 Any other value is refused `400 malformed`. The category only sorts the owner's list (6.2).
 
-Site Comments adds one rule to the terms, for public comments only: "10. **Others' work.** No
-copying long passages of articles or other people's work." Its report category is 5.
+Site Comments adds two rules to the terms, for public comments only: "10. **Others' work.** No
+copying long passages of articles or other people's work." and "11. **Explicit content in
+public.** No sexual content, nudity or graphic violence." (`docs/terms.md`). Their report
+categories are 5 and 3. `comments remove --rule` and `ban --rule` take 1 to 11; a ban that rests
+on a Messages report (`--report`) takes 1 to 9 only, since 10 and 11 are Site Comments rules
+(2026-12-09). The app's ban notice names rules 1 to 9 and says "Plain's rules" for 10 and 11.
 
 ## 4. Limits on the server
 
@@ -156,8 +160,9 @@ sent to Plain."). The request is the wire spec's §12; the signed manifest is pr
 | `conversation_id` | Any conversation id. Membership is not checked at receipt; an item counts only if it verifies (6.3), and a verified item was sealed to the reporter |
 | `category` | 1 to 5 (section 3) |
 | `note` | Optional. At most 280 Unicode scalar values and 1,120 UTF-8 bytes. **Normalized** means: no character that 6.3's output rule escapes, and no Unicode white space at either end; no other change (no Unicode normalization form). The device normalizes before it signs. The server refuses (`400 malformed`) a note that is not normalized or whose UTF-8 bytes do not hash to the manifest's `note_hash` |
-| `reported_account_ids` | 1 to 5 accounts, sorted, unique, none the reporter |
-| items with role `chosen` | 1 to 10. An edited message is sent as its original envelope and each applied `edit` envelope, each an item with the message's role (protocol §12) |
+| `reported_account_ids` | 1 to 5 accounts, sorted, unique, none the reporter; exactly 1 with a `profile` |
+| `profile` | Optional (report-gaps, 2026-12-20): a person as their People Nearby row showed them, `{handle, name}`. `handle` is of the handle rules' shape (3 to 20 characters, lowercase); `name` is at most 64 scalar values, empty when the row showed none. Nearby shows no photo, so none is sent. Signed under the `plain.report.v2` manifest (protocol §12). It is the reporter's word: the server checks only the handle (6.3) |
+| items with role `chosen` | 1 to 10 (0 to 10 with a `profile`). An edited message is sent as its original envelope and each applied `edit` envelope, each an item with the message's role (protocol §12). Someone's reaction is sent as its own `reaction` envelope (class `message`), kept on the device 30 days like a message's (ugc-report-block, 2026-12-20). A group's new name or photo is sent as its own `group_meta` envelope (class `control`), kept on its line 30 days; only a change (no `of`, no `want_photo`), whose `commit` is its own `membership_hash` (report-gaps, 2026-12-20) |
 | items with role `context` | 0 to 40: the app offers up to 20 messages around each chosen one |
 | all items | At most 50, each at most 64 KiB (`H`, body and signature together), the request at most 2 MiB (wire) |
 | `created_at`, `manifest_sig` | Protocol §12 |
@@ -198,6 +203,26 @@ The server does not verify items at receipt and tells the reported accounts noth
 unverified report costs at most 2 MiB; 10 a day per account and `max_accounts` bound the total
 (section 13).
 
+### 5.5 The automatic hold (Site Comments, 2026-12-09)
+
+A report never hides anything alone. Several do: once 3 counted accounts have an open report of
+a visible comment, the server holds it (`held`: hidden from everyone, its sub-thread too,
+reversible), writes `comments auto-hold` with the comment id and the count to `ops_log`, and the
+next alert says "held automatically". A person then restores it (`comments restore`, which closes
+its reports with `no_action`) or removes it. Nothing else is automatic: no ban, no removal.
+
+- A reporter counts when its account is active, not banned, at least 7 days old when it
+  reported (the age Site Comments already treats as new), and not blocked by the comment's
+  author. One report per account per comment (the table's unique key), so K is K people.
+- Only open reports count: after a restore, the same reporters cannot hold it again; it takes K
+  new ones.
+- At most 20 automatic holds a UTC day; past that, reports only alert.
+- The hold runs right after the report commits; the alert job's sweep (every minute) holds any
+  the request missed. K is `PLAIN_AUTO_HOLD_REPORTERS` (default 3; 0 turns the hold off; 1 is
+  refused).
+- Messages and AI summary reports have no automatic hold: messages are private and
+  end-to-end encrypted, and a summary is on the reporter's phone only.
+
 ## 6. The owner's review, by hand
 
 ### 6.1 How the owner learns of a report
@@ -212,8 +237,36 @@ unverified report costs at most 2 MiB; 10 a day per account and `max_accounts` b
 - If a report is still `open` 20 hours after receipt, one more push: "Report waiting". Then
   none for that report. The hourly `report_reminder` job (operations 5.4) sends it and sets the
   report's `reminded_at` in the same transaction that claims it, so it is sent at most once.
-- A push can fail. The owner runs `plain-server reports list` every day; that routine, not the
-  push, is what the response target of section 10 rests on.
+- A push can fail. The owner runs `plain-server reports summary` (or the moderation terminal
+  app, `docs/moderation-cli.md`) every day; that routine, not the push or the email, is what the
+  response target of section 10 rests on.
+
+### 6.1a Email alerts and the daily digest (2026-12-09)
+
+Optional: only when `PLAIN_REPORT_ALERT_EMAIL` is set. Unset, nothing is mailed and the start
+logs one line saying so. Code: `server/internal/reportalerts`; values: `config.DefaultReportAlerts`.
+
+- **Alert.** The `report_alerts` job runs every minute and is woken after each stored report
+  (Messages, comment and AI summary reports). It mails the open reports no alert has named yet
+  (`alerted_at` NULL): at once after a quiet spell, otherwise 15 minutes after the last alert, so
+  a burst is one mail with a count. At most 8 alert mails a UTC day: with the sign-in budget of
+  90 that keeps the service under Resend's free 100. Past the cap, reports wait for the next
+  day's first alert and the digest.
+- **What an alert holds.** Per report: its id, kind, category, age, and the commands to act.
+  Messages: the reported handles and the item count, never a message or the note ("open with
+  `reports show`"). Comments: the host, the author's handle, the comment's public text as kept at
+  report time, and its state (visible, held, held automatically). AI summary reports: the
+  feature and reason only; the summary, page and search are the reporter's. Never the reporter or
+  the reporter's note. Every value a person wrote is escaped onto one line (6.3's rule), so a
+  comment cannot forge a command line in the mail. Text only, no HTML; the subject holds counts
+  only.
+- **Outage.** A send never runs in a report request, so a mail outage never fails or slows one.
+  A failed send marks nothing and is retried after 1, 2, 4 … up to 30 minutes; meanwhile the job
+  stays failed in `job_runs`, so `/readyz` shows `job` and `plain-server status` shows it.
+- **Digest.** The `report_digest` job (hourly) sends once a UTC day from 14:00 UTC: "N open
+  reports, oldest X hours", every open report's id, kind and age, the held comments, and a
+  `LATE` line first when a report is 20 hours old or more. Nothing when nothing is open or held.
+  A failed digest is tried again the next hour.
 
 ### 6.2 The commands
 
@@ -225,11 +278,13 @@ database (operations 9.5) writes nothing anywhere.
 
 | Command | Does |
 |---|---|
+| `reports summary` | Counts by kind and state, open reports by age (20 to 24 hours and over 24 hours are the late ones), held comments, the alert email's state |
+| `log [--limit n] [--before <id>]` | The moderation log (`ops_log`), newest first |
 | `reports list` | Every report that is `open` or on hold: category 1, then 2, then the rest; oldest first inside each. Columns: id, state, age, category, reporter handle, reported handles, item count, `hold` |
 | `reports show <id>` | The report (6.3) |
 | `reports close <id> --outcome no_action\|banned [--note <text>]` | Sets `state = closed` (rule below the table) |
 | `reports hold <id> on\|off --reason <text>` | Section 9 |
-| `ban <account_id\|@handle> --rule <1-9> (--report <id> \| --reason <text>)` | 7.1 |
+| `ban <account_id\|@handle> --rule <1-11> (--report <id> \| --comment-report <id> \| --reason account\|comments)` | 7.1. With `--report`, rules 1 to 9 |
 | `unban <account_id>` | 7.6 |
 | `invite mint [--count n]`, `invite hold <@handle>`, `invite release <@handle>` | Section 8; 7.5 |
 | `away <RFC 3339 time>\|off`, `gate off` | 7.4, section 8 |
@@ -243,7 +298,8 @@ comment id or the host, never a comment's text:
 | `reports list`, `reports show\|close\|hold <id>` | Also cover comment reports (`kind` `comment`), listed after the others |
 | `comments show <id>` | The comment, its host, author, reports, and its parent for a reply (6.3's escaping) |
 | `comments hold <id>` | `visible` to `held`: hidden from all, its sub-thread too |
-| `comments remove <id> --rule <1-10>` | To `removed`, for good; closes its reports |
+| `comments held` | Every held comment, who held it (`auto` or `operator`) and its open reports |
+| `comments remove <id> --rule <1-11>` | To `removed`, for good; closes its reports |
 | `comments restore <id>` | `held` to `visible` only; closes its reports with `no_action` |
 | `ban … --comment-report <id>` | 7.1 with a comment report as the evidence: the reported comment's author must be the account |
 | `comments host <host> open\|slow\|off [--reason <text>]` | The per-host switch |
@@ -252,6 +308,9 @@ comment id or the host, never a comment's text:
 
 `reports close --outcome banned` is refused unless at least one of the report's
 `reported_account_ids` is banned. Closing is otherwise free: it records the owner's decision.
+
+The read commands (`reports list|show|summary`, `comments show|held`, `log`) take `--json` for
+the moderation terminal app: the shapes are in `docs/moderation-cli.md`.
 
 ### 6.3 What `reports show` prints
 
@@ -267,6 +326,15 @@ Only what the reporter's device sent, plus facts the server already holds.
   history, `recipient_account` is the reporter, and `conversation_id` is the report's.
   Verification runs each time the report is shown, from the stored request and the list
   history; nothing about it is stored.
+- A reaction prints "Reaction: " and its emoji (ugc-report-block, 2026-12-20).
+- A group's new name prints "Group name: " and the name ("Group name removed" when cleared); a
+  new photo prints "Attachment (not shown): group photo" ("Group photo removed" when removed); the
+  picture is never fetched (report-gaps, 2026-12-20).
+- A profile prints first, as `[chosen]` with the reported account: "Profile shown in People
+  Nearby", then "Username: @handle" with "(the account's handle)", "(the account's handle is now
+  @other)" or "(the account is deleted)", then "Name: … (as the reporter saw it)". `--json` gives
+  it as `profile` (`handle`, `name`, `handle_matches`, `lines`; null without one). A profile never
+  supports a ban (7.1 needs a verified item); an impersonating handle is banned with `--reason`.
 - A card prints its text fields (platform, author, caption, address) as text. An attachment
   prints "Attachment (not shown)" with its kind. A `file` prints "Attachment (not shown): file"
   with its type, then its name and caption as text (audit 2026-12-08: a file once never
@@ -301,8 +369,10 @@ Phase 1 has one sanction: the account ban. It is permanent until lifted (7.6).
 - `--report <id>`: the account is one of that report's `reported_account_ids`, and the report
   holds at least one `chosen` item that verifies (6.3) and whose `sender_account` is that
   account. Otherwise the command refuses and changes nothing; or
-- `--reason <text>`: no report. For what the owner sees first-hand (ban evasion, an
-  impersonating handle). The reason goes to `ops_log`.
+- `--reason account|comments`: no report. For what the owner sees first-hand (ban evasion, an
+  impersonating handle: `account`; comments the owner read: `comments`). A code, never text: it
+  is the decision's basis, as the notice says it, and `ops_log` keeps no words (2026-12-11). A
+  note of the owner's own stays on the owner's machine.
 
 The account may already be deleted (7.5): then the command needs `--report` and the account
 id, and one of three things is true. A pending case exists: the ban proceeds with its tags. No
@@ -367,7 +437,8 @@ names the rule, not the report. In a three-person group the reporter is easy to 
 ### 7.4 The ban notice and the away switch
 
 - `GET /v1/account/status` answers `{"state": "active"}` or `{"state": "banned", "rule": n,
-  "since": <ms>}`. Any session of the account may call it. On `403 account_banned` from any
+  "since": <ms>}`. The active answer also carries Plain Team's `team_assist` (and
+  `team_ai_provider` while it is `on`; `messages-api.md` §3B). Any session of the account may call it. On `403 account_banned` from any
   call, and at each open of Messages, the app calls it and, when banned, shows only: "Your
   account was ended for breaking rule n.", the rule's title from section 3, the support
   address, Sign Out and Delete Account. There is no other notice in phase 1. The notice is the
@@ -382,9 +453,14 @@ names the rule, not the report. In a three-person group the reporter is easy to 
 
 ### 7.5 Ban evasion
 
-- **Tombstones.** Rows `tombstones(tag, account_id, rule, at)`, tags as auth §6.3 (HMAC-SHA256
-  with `TOMBSTONE_KEY`). Auth refuses a sign-up or a link whose tag matches (`account_banned`).
-  They outlive Delete Account and are deleted only by `unban`.
+- **Tombstones.** Rows `tombstones(tag, account_id, created_at)`, keyed by `(tag, account_id)`,
+  tags as auth §6.3 (HMAC-SHA256 with `TOMBSTONE_KEY`). Auth refuses a sign-up or a link whose
+  tag matches any row (`account_banned`). Each ban owns its own rows: two banned accounts can
+  hold one tag (two email aliases with one canonical form, auth §4A), each in a row of its own,
+  so lifting one ban leaves the other's block (migration 0044; before it the tag alone was the
+  key and an unban could take another ban's tag; `reconcile_bans` writes such a lost row of a live ban again,
+  operations 5.4). They outlive Delete Account and are deleted
+  only by `unban` (that account's rows) and a restore (7.4).
 - **Pending case.** When an account that is named in `reported_account_ids` of an `open`
   report deletes itself, auth §8 step 1 writes `pending_cases(account_id, tags, handle)` in the
   deletion transaction: the tags of every identity and passkey. (No incident id is stored; the reports are found by the account id.) `ban
@@ -414,12 +490,43 @@ Accepted limits, stated plainly:
 
 ### 7.6 Lifting and appeals
 
-Appeals go by email to the support address. The owner answers within 14 days and re-reads the
+Appeals are made in the app (below); the support address takes questions, and each notice names it. The owner answers within 14 days and re-reads the
 report once if it still exists (section 9); otherwise decides on `ops_log` and says so.
+
+**In the app (branch `mod-notices`, 2026-12-09; docs/research/mod-notices-design.md).** Every
+hold, automatic hold, removal and ban records a **decision** (`mod_events`, migration `0032`) in
+the same transaction as the action; so does every restore and
+unban (the decision is reversed). The person sees their decisions in the Passport under Notices
+(wire §12b) and appeals each decision once, within 90 days
+of first seeing it. The operator works them with `appeals list|show|uphold|reverse`, sees an
+account's record with `account history` (and the `Repeat` marker on `reports show`), and every
+change names its target with `--account` and `--rev` (docs/moderation-cli.md). Appeals waiting
+reach the operator by **email only**: the report alert mail names each new one once, under the
+same pace and caps, and the daily digest lists every waiting one, with OVERDUE past 14 days;
+by decision id, kind, age and handle, never the appeal's text or who reported. Nothing is pushed
+to the operator's phone, and nothing assumes a moderator device. `reports summary --json`
+counts them.
+
+**Only a person bans.** The only path to a ban is the `ban` command; the restore step re-applies
+bans the operator already made. `ops/invariant_test.go` walks the server's source and fails on
+any other caller of `auth.Service.Ban`, `ApplyBanObject`, or SQL that sets `banned_at` or
+inserts tombstones or sanctions. The automatic hold of one comment (5.5) is the only automatic
+action; repeat counts inform the operator and never act.
+
+**Repeats are safe.** A second `ban` of a banned account changes nothing (a missing `banned/`
+object is written again; another rule is refused until an unban); `unban` of an account that is
+not banned changes nothing; `comments remove` refuses a removed or deleted comment. None records
+a second decision or tells the person twice.
+
+**Telling the person**: a push "An update about your account" for a
+ban, an unban, an appeal's answer, and the reversal of a removal they were shown (at most 2 a
+day); an email, only to an email sign-in address, for a ban, an unban and a ban appeal's answer,
+text only, with no link that signs in. Both wait 10 minutes in `mod_outbox`, so `--mistake` on
+`comments restore` or `unban` retracts a decision nobody was told of.
 
 `plain-server unban <account_id>` is one transaction with 7.1's locks: delete
 `banned/<account_id>.json` (3-second timeout; on failure roll back), then clear `banned_at`,
-delete the account's tombstones, append `sanctions(kind = unban)`, commit. The inviter's hold
+delete the account's tombstones (its own rows; another ban's row of the same tag stays), append `sanctions(kind = unban)`, commit. The inviter's hold
 is not cleared by it. It works for a deleted account too (only tombstones exist). If the
 commit fails after the object is gone, the owner runs the command again; `status` lists every
 banned account and every tombstone whose account id has no `banned/` object.
@@ -443,7 +550,7 @@ are the numbers and the policy they use.
 | Refused to mint or redeem | An inviter with `invite_hold`, a banned inviter |
 | Attempt limit | 5 failed codes an hour per Apple subject in sign-up, 20 an hour per source address; after 500 failures in a UTC day every redeem attempt is delayed 2 seconds until that day ends. The wire's invite preview counts as an attempt (wire §11) |
 | Linkage | Each account records its inviter (`invited_by`) |
-| Cap | `max_accounts`, default 200. Auth's one-row counter enforces it under lock |
+| Cap | `max_accounts`, default 200 (production 5,000 from 2026-12-09). Auth's one-row counter enforces it under lock |
 | Away | 7.4 |
 | Lifting | Lifted 2026-12-05 by the owner (migration `0012`, every environment). Turning it back on: `UPDATE settings SET invite_gate = true` |
 
@@ -458,6 +565,9 @@ are the numbers and the policy they use.
 | Tombstones | While the ban stands | `unban` |
 | Pending cases | While an `open` report names the account (7.5) | A ban; same job |
 | `ops_log` | 12 months | Same job |
+| A report a decision rests on (`report_holds`) | Past its 90 days while the decision can be appealed or an appeal waits, at most 180 days after the decision | `expire_mod_events`, then `expire_reports` |
+| Decisions and appeals (`mod_events`, `mod_appeals`) | While a hold or ban stands, an appeal waits, or the window is open; then 90 days after the last change, or a year when no app showed that change; a silent or retracted one 90 days | `expire_mod_events` (daily); all of an account's at Delete Account |
+| Pending notices (`mod_outbox`) | 7 days after sent, failed or cancelled | `expire_mod_events` |
 | `banned/` deletion-list objects | While the ban stands | `unban` |
 | Database history | About 4 weeks of point-in-time history may still hold a deleted report; the privacy text says so (plan section 9) | Rolls off |
 
@@ -481,7 +591,8 @@ read replaces this procedure before the first public build (section 14).
 | Every report | The owner reads it and closes it, with or without a ban, within 24 hours of receipt (plan) |
 | Appeals | 14 days |
 
-One person keeps this: the push, and `reports list` once a day. While the owner cannot do
+One person keeps this: the push, the email alert and digest when an address is set (6.1a), and
+`reports summary` once a day. While the owner cannot do
 that, the owner sets the away switch first (no new accounts) and tells the alpha group;
 reports then wait for the owner's return, and the 24 hours run from it. That is the honest
 alpha commitment. A second person and a faster class for severe reports are conditions of the
@@ -492,7 +603,7 @@ first public build (section 14).
 | Requirement | How Plain meets it | Phase |
 |---|---|---|
 | A method for filtering objectionable material | Requests (one message until accepted; a link card in it may carry its picture, owner 2026-12-07), the limits of section 4, and from phase 2 Apple's Sensitive Content Analysis for images. Plain does not scan encrypted content; the review notes say so | 1 (requests, limits), 2 (images) |
-| A way to report offensive content with a timely response | In-app Report (section 5); 24 hours (section 10) | 1 |
+| A way to report offensive content with a timely response | In-app Report (section 5); 24 hours (section 10); a push, an optional email alert and digest (6.1a); several reports hold a comment until a person looks (5.5) | 1 |
 | The ability to block abusive users | Block (4.3) | 1 |
 | Published contact information | The support address on `plainbrowser.com/support` (also the App Store Connect support URL), shown on the ban notice | 1 |
 | Terms that do not tolerate objectionable content | Section 3, linked from the Passport screen | 1 |
@@ -519,7 +630,7 @@ first public build (section 14).
 |---|---|
 | Rate limits | 4.1 |
 | Report | 1 to 10 chosen, at most 50 items, 64 KiB an item, 2 MiB a request, 1 to 5 reported accounts, note 280 scalars |
-| Report storage, estimate | 10 a day × 2 MiB × `max_accounts` 200 = 4 GiB a day, more if accounts are deleted and replaced the same day. The database disk check (operations 9.2) fires long before the volume fills, and the owner bans the flooding accounts |
+| Report storage, estimate | 10 a day × 2 MiB × `max_accounts` 5,000 = 100 GiB a day (4 GiB at the old 200), more if accounts are deleted and replaced the same day. The database disk check (operations 9.2) fires long before the volume fills, and the owner bans the flooding accounts |
 | Owner push | 1 per 10 minutes; 1 "Report waiting" per report at 20 hours |
 | Retention | Section 9 |
 | Invites | Section 8 |
@@ -538,7 +649,7 @@ Each gets its own spec text and Codex review then.
 | Viewing reported images and video: evidence copies that outlive the attachment's 30 days, a safe viewer | Phase 1 sends no photos or videos; only card images exist |
 | Sensitive Content Analysis on the device | Comes with photos, phase 2 |
 | Automatic protection: holds on accounts reported by several people, flood triage, per-reporter quality | The account cap and the inviter chain bound abuse in the alpha |
-| Profile and group-name reports, forced rename | The owner bans an impersonating handle with `--reason` |
+| Forced rename | The owner bans an impersonating handle with `--reason`. Profile reports from People Nearby and group-name and group-photo reports exist since report-gaps (2026-12-20); a profile is the reporter's word and supports no ban |
 | Stopping a replacement account made during a pending case | By hand through the inviter (7.5) |
 | The final child-safety procedure, NCMEC reporting, DSA contact point, UK risk assessment | The lawyer's read (plan section 10); the alpha procedure of section 9 holds until then |
 | The demo account for App Review, the age-rating answers | Needed only for review |
@@ -580,6 +691,12 @@ Go tests with the fake clock and a local Postgres; two-worker tests for every ra
   that does not match `note_hash`; category 0 and 6; the same `report_id` twice (one row, one
   count) and with another hash (`409`); two concurrent posts of one `report_id`; the 11th of
   the day.
+- **Profile and group lines (report-gaps)**: a profile with no item is received, pushed to the
+  owner and shown with the handle checked; a changed profile is `bad_signature`; a profile with two
+  accounts, a handle out of shape, or no profile and no item is `malformed`; a profile supports no
+  ban. A `group_meta` name and photo verify and print; one whose `commit` is not its own
+  `membership_hash`, a repeat (`of`), an ask, or one in a `message` header does not; a name alone
+  supports a ban. The manifest's vector is shared with the app.
 - **Show**: an item that verifies; a changed body; a signature by a device not in the sender's
   history; an item sealed to another account; an item of another conversation; control and
   bidi characters printed escaped; a card and an attachment print as section 6.3 says and no

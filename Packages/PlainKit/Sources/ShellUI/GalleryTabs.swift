@@ -42,6 +42,8 @@ protocol GalleryHost: AnyObject {
     func galleryProfileMenu() -> [UIMenuElement]
     /// The other devices' tabs of `profile` (iCloud sync), as a deferred menu section.
     func galleryOtherDevicesMenu(profile: ProfileID) -> UIMenuElement
+    /// Whether another device sent tabs of `profile`, as last read (`refreshOtherDevices`).
+    func galleryHasOtherDevices(profile: ProfileID) -> Bool
     func galleryNewProfile()
 }
 
@@ -273,9 +275,15 @@ final class GalleryTabs: TabGalleryDataSource {
     /// Only for the window's own profile's list: a tab opened from it opens in that profile, and
     /// the switcher's list of another profile changes nothing until a pick.
     func otherDevicesMenuElements() -> [UIMenuElement] {
-        guard !isShowingPrivateTabs, shownProfile == engineTabs.activeProfile, let host else { return [] }
+        guard showsOtherDevices, let host else { return [] }
         return [host.galleryOtherDevicesMenu(profile: shownProfile)]
     }
+
+    var hasOtherDevices: Bool {
+        showsOtherDevices && (host?.galleryHasOtherDevices(profile: shownProfile) ?? false)
+    }
+
+    private var showsOtherDevices: Bool { !isShowingPrivateTabs && shownProfile == engineTabs.activeProfile }
 
     /// With a second profile, an empty list says whose it is and what that means.
     var emptyListText: String? {

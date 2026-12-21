@@ -37,16 +37,21 @@ nonisolated final class SplashKit: @unchecked Sendable {
     let indexCount: Int
     /// The fold: its own shaders and pictures, built only for a splash that folds (not under Reduce Motion).
     let fold: SplashFoldKit?
-    /// Library compile plus both pipelines, and the whole build, in seconds.
+    /// Library compile, pipeline creation, combined shader compile, and the whole build, in seconds.
+    let libraryTime: CFTimeInterval
+    let pipelineTime: CFTimeInterval
     let compileTime: CFTimeInterval
     let buildTime: CFTimeInterval
+    /// True when every dive pipeline was satisfied directly from the binary archive without recompiling.
+    let archiveHit: Bool
 
     /// `art` is asked for after the shaders are compiled: the pictures are drawn meanwhile.
     /// `fold`: the fold's pictures, likewise; nil when the splash does not fold (Reduce Motion
     /// crossfades with no renderer; the iris-only debug path), which compiles and uploads nothing of the fold's.
     /// `wantsFold` is asked once the dive's part is built: false (the fold's pictures missed the
     /// first frame, so this launch has no fold) skips the fold's part, so the dive never waits for it.
-    init(art: () -> SplashArt?, fold foldArt: (() -> SplashFoldArt?)? = nil, wantsFold: () -> Bool = { true }) throws {
+    init(art: () -> SplashArt?, fold foldArt: (() -> SplashFoldArt?)? = nil, wantsFold: () -> Bool = { true },
+         cacheDirectory: URL? = nil) throws {
         let start = CACurrentMediaTime()
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
             throw SplashError(description: "no Metal device")
@@ -54,32 +59,34 @@ nonisolated final class SplashKit: @unchecked Sendable {
         self.device = device
         self.queue = queue
 
-        let library = try device.makeLibrary(source: splashShaderSource, options: nil)
-        func pipeline(_ vertex: String, _ fragment: String) throws -> MTLRenderPipelineState {
-            let d = MTLRenderPipelineDescriptor()
-            d.vertexFunction = library.makeFunction(name: vertex)
-            d.fragmentFunction = library.makeFunction(name: fragment)
-            d.rasterSampleCount = Self.sampleCount
-            d.depthAttachmentPixelFormat = .depth32Float
-            let c = d.colorAttachments[0]!
-            c.pixelFormat = .bgra8Unorm
-            c.isBlendingEnabled = true
-            c.sourceRGBBlendFactor = .one
-            c.sourceAlphaBlendFactor = .one
-            c.destinationRGBBlendFactor = .oneMinusSourceAlpha
-            c.destinationAlphaBlendFactor = .oneMinusSourceAlpha
-            return try device.makeRenderPipelineState(descriptor: d)
+        let archiveURL = cacheDirectory.map {
+            SplashPipelineCache.archiveURL(
+                kind: "dive", shaderSource: splashShaderSource, device: device, sampleCount: Self.sampleCount, directory: $0
+            )
         }
-        sheet = try pipeline("sheet_vertex", "sheet_fragment")
-        hole = try pipeline("hole_vertex", "hole_fragment")
-        compileTime = CACurrentMediaTime() - start
+        let loadedArchive = archiveURL.flatMap { SplashPipelineCache.loadArchive(device: device, url: $0) }
+        let libraryStart = CACurrentMediaTime()
+        let library = try device.makeLibrary(source: splashShaderSource, options: nil)
+        let libraryEnd = CACurrentMediaTime()
+        func pipeline(_ vertex: String, _ fragment: String) throws -> (MTLRenderPipelineState, MTLRenderPipelineDescriptor, Bool) {
+            try PaperMetal.pipeline(device: device, library: library, vertex: vertex, fragment: fragment, archive: loadedArchive)
+        }
+        let (sheetPipeline, sheetDesc, sheetHit) = try pipeline("sheet_vertex", "sheet_fragment")
+        let (holePipeline, holeDesc, holeHit) = try pipeline("hole_vertex", "hole_fragment")
+        let pipelineEnd = CACurrentMediaTime()
+        sheet = sheetPipeline
+        hole = holePipeline
+        let allArchiveHits = sheetHit && holeHit
+        archiveHit = allArchiveHits
+        if !allArchiveHits, let archiveURL {
+            SplashPipelineCache.saveAsync(device: device, descriptors: [sheetDesc, holeDesc], url: archiveURL, kind: "dive")
+        }
+        libraryTime = libraryEnd - libraryStart
+        pipelineTime = pipelineEnd - libraryEnd
+        compileTime = pipelineEnd - start
 
         func depthState(_ compare: MTLCompareFunction, write: Bool) throws -> MTLDepthStencilState {
-            let d = MTLDepthStencilDescriptor()
-            d.depthCompareFunction = compare
-            d.isDepthWriteEnabled = write
-            guard let s = device.makeDepthStencilState(descriptor: d) else { throw SplashError(description: "no depth state") }
-            return s
+            try PaperMetal.depthState(device: device, compare, write: write)
         }
         // The rolled rim lies over the sheet it came from: nearer wins.
         sheetDepth = try depthState(.less, write: true)
@@ -87,14 +94,7 @@ nonisolated final class SplashKit: @unchecked Sendable {
         holeDepth = try depthState(.always, write: false)
 
         func sampler(_ filter: MTLSamplerMinMagFilter, _ address: MTLSamplerAddressMode) throws -> MTLSamplerState {
-            let d = MTLSamplerDescriptor()
-            d.minFilter = filter
-            d.magFilter = filter
-            d.mipFilter = .notMipmapped
-            d.sAddressMode = address
-            d.tAddressMode = address
-            guard let s = device.makeSamplerState(descriptor: d) else { throw SplashError(description: "no sampler") }
-            return s
+            try PaperMetal.sampler(device: device, filter, address)
         }
         smooth = try sampler(.linear, .clampToZero)
         exact = try sampler(.nearest, .clampToZero)
@@ -102,20 +102,9 @@ nonisolated final class SplashKit: @unchecked Sendable {
 
         guard let art = art() else { throw SplashError(description: "no splash pictures") }
         self.art = art
-        func texture(_ bitmap: SplashBitmap) throws -> MTLTexture {
-            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: bitmap.width, height: bitmap.height, mipmapped: false)
-            d.usage = .shaderRead
-            d.storageMode = .shared
-            guard let bytes = bitmap.bytes, let texture = device.makeTexture(descriptor: d) else {
-                throw SplashError(description: "no texture")
-            }
-            texture.replace(region: MTLRegionMake2D(0, 0, bitmap.width, bitmap.height), mipmapLevel: 0, withBytes: bytes,
-                            bytesPerRow: bitmap.bytesPerRow)
-            return texture
-        }
-        mark = try texture(art.mark)
-        field = try texture(art.field)
-        dawn = try texture(art.view)
+        mark = try Self.texture(art.mark, device: device, queue: queue)
+        field = try Self.texture(art.field, device: device, queue: queue)
+        dawn = try Self.texture(art.view, device: device, queue: queue)
 
         let idx = SplashMesh.indices()
         guard let buffer = device.makeBuffer(bytes: idx, length: idx.count * MemoryLayout<UInt16>.stride, options: .storageModeShared) else {
@@ -124,28 +113,16 @@ nonisolated final class SplashKit: @unchecked Sendable {
         indices = buffer
         indexCount = idx.count
         // Not a reason to give up the dive: without its fold kit the fold plays in Core Animation.
-        fold = wantsFold() ? foldArt.flatMap { draw in try? SplashFoldKit(device: device, queue: queue, art: draw) } : nil
+        fold = wantsFold() ? foldArt.flatMap { draw in try? SplashFoldKit(device: device, queue: queue, art: draw, cacheDirectory: cacheDirectory) } : nil
         buildTime = CACurrentMediaTime() - start
     }
 
     /// One of the splash's pictures as a texture, read only by the shaders. `mipmapped`: with its
     /// smaller levels made on the GPU (the fold's shadow is blurred by reading them).
     static func texture(_ bitmap: SplashBitmap, device: MTLDevice, queue: MTLCommandQueue, mipmapped: Bool = false) throws -> MTLTexture {
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: bitmap.width, height: bitmap.height, mipmapped: mipmapped)
-        d.usage = .shaderRead
-        d.storageMode = .shared
-        guard let bytes = bitmap.bytes, let texture = device.makeTexture(descriptor: d) else {
-            throw SplashError(description: "no texture")
-        }
-        texture.replace(region: MTLRegionMake2D(0, 0, bitmap.width, bitmap.height), mipmapLevel: 0, withBytes: bytes,
-                        bytesPerRow: bitmap.bytesPerRow)
-        if mipmapped, let cb = queue.makeCommandBuffer(), let blit = cb.makeBlitCommandEncoder() {
-            blit.generateMipmaps(for: texture)
-            blit.endEncoding()
-            cb.commit()
-            cb.waitUntilCompleted()
-        }
-        return texture
+        guard let bytes = bitmap.bytes else { throw SplashError(description: "no texture") }
+        return try PaperMetal.texture(bytes: bytes, width: bitmap.width, height: bitmap.height, bytesPerRow: bitmap.bytesPerRow,
+                                      device: device, queue: queue, mipmapped: mipmapped)
     }
 }
 
@@ -171,59 +148,43 @@ nonisolated final class SplashFoldKit: @unchecked Sendable {
     let back: MTLTexture
     let indices: MTLBuffer
     let indexCount: Int
+    let archiveHit: Bool
 
-    init(device: MTLDevice, queue: MTLCommandQueue, art draw: () -> SplashFoldArt?) throws {
-        let library = try device.makeLibrary(source: splashFoldShaderSource, options: nil)
-        func pipeline(_ vertex: String, _ fragment: String) throws -> MTLRenderPipelineState {
-            let d = MTLRenderPipelineDescriptor()
-            d.vertexFunction = library.makeFunction(name: vertex)
-            d.fragmentFunction = library.makeFunction(name: fragment)
-            d.rasterSampleCount = SplashKit.sampleCount
-            d.depthAttachmentPixelFormat = .depth32Float
-            let c = d.colorAttachments[0]!
-            c.pixelFormat = .bgra8Unorm
-            c.isBlendingEnabled = true
-            c.sourceRGBBlendFactor = .one
-            c.sourceAlphaBlendFactor = .one
-            c.destinationRGBBlendFactor = .oneMinusSourceAlpha
-            c.destinationAlphaBlendFactor = .oneMinusSourceAlpha
-            return try device.makeRenderPipelineState(descriptor: d)
+    init(device: MTLDevice, queue: MTLCommandQueue, art draw: () -> SplashFoldArt?, cacheDirectory: URL? = nil) throws {
+        let archiveURL = cacheDirectory.map {
+            SplashPipelineCache.archiveURL(
+                kind: "fold", shaderSource: splashFoldShaderSource, device: device, sampleCount: SplashKit.sampleCount, directory: $0
+            )
         }
-        corner = try pipeline("corner_vertex", "corner_fragment")
-        shadow = try pipeline("corner_shadow_vertex", "corner_shadow_fragment")
-        quad = try pipeline("quad_vertex", "quad_fragment")
+        let loadedArchive = archiveURL.flatMap { SplashPipelineCache.loadArchive(device: device, url: $0) }
+        let library = try device.makeLibrary(source: splashFoldShaderSource, options: nil)
+        func pipeline(_ vertex: String, _ fragment: String) throws -> (MTLRenderPipelineState, MTLRenderPipelineDescriptor, Bool) {
+            try PaperMetal.pipeline(device: device, library: library, vertex: vertex, fragment: fragment, archive: loadedArchive)
+        }
+        let (cornerPipeline, cornerDesc, cornerHit) = try pipeline("corner_vertex", "corner_fragment")
+        let (shadowPipeline, shadowDesc, shadowHit) = try pipeline("corner_shadow_vertex", "corner_shadow_fragment")
+        let (quadPipeline, quadDesc, quadHit) = try pipeline("quad_vertex", "quad_fragment")
+        corner = cornerPipeline
+        shadow = shadowPipeline
+        quad = quadPipeline
+        let allArchiveHits = cornerHit && shadowHit && quadHit
+        archiveHit = allArchiveHits
+        if !allArchiveHits, let archiveURL {
+            SplashPipelineCache.saveAsync(device: device, descriptors: [cornerDesc, shadowDesc, quadDesc], url: archiveURL, kind: "fold")
+        }
         func depthState(_ compare: MTLCompareFunction, write: Bool) throws -> MTLDepthStencilState {
-            let d = MTLDepthStencilDescriptor()
-            d.depthCompareFunction = compare
-            d.isDepthWriteEnabled = write
-            guard let s = device.makeDepthStencilState(descriptor: d) else { throw SplashError(description: "no depth state") }
-            return s
+            try PaperMetal.depthState(device: device, compare, write: write)
         }
         cornerDepth = try depthState(.lessEqual, write: true)
         shadowDepth = try depthState(.less, write: false)
-        let sampler = MTLSamplerDescriptor()
-        sampler.minFilter = .linear
-        sampler.magFilter = .linear
-        sampler.mipFilter = .linear
-        sampler.sAddressMode = .clampToZero
-        sampler.tAddressMode = .clampToZero
-        guard let blur = device.makeSamplerState(descriptor: sampler) else { throw SplashError(description: "no sampler") }
-        self.blur = blur
+        blur = try PaperMetal.sampler(device: device, .linear, .clampToZero, mip: .linear)
         guard let art = draw() else { throw SplashError(description: "no fold pictures") }
         base = try SplashKit.texture(art.base, device: device, queue: queue)
         contact = try SplashKit.texture(art.shadow, device: device, queue: queue)
         front = try SplashKit.texture(art.front, device: device, queue: queue, mipmapped: true)
         back = try SplashKit.texture(art.back, device: device, queue: queue)
-        let n = Self.grid
-        var idx: [UInt16] = []
-        idx.reserveCapacity((n - 1) * (n - 1) * 6)
-        for row in 0..<(n - 1) {
-            for col in 0..<(n - 1) {
-                let i = UInt16(row * n + col), right = i + 1, down = i + UInt16(n)
-                // Clockwise on screen while flat, so the paper side is the front face.
-                idx += [i, right, down, right, down + 1, down]
-            }
-        }
+        // Clockwise on screen while flat, so the paper side is the front face.
+        let idx = PaperMetal.gridIndices(columns: Self.grid, rows: Self.grid)
         guard let buffer = device.makeBuffer(bytes: idx, length: idx.count * MemoryLayout<UInt16>.stride, options: .storageModeShared) else {
             throw SplashError(description: "no index buffer")
         }
@@ -587,16 +548,117 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
 
     /// Multisampled color and depth, never stored: tile memory only on Apple GPUs.
     private func makeTarget(_ kit: SplashKit, _ format: MTLPixelFormat, _ like: MTLTexture) -> MTLTexture? {
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: like.width, height: like.height, mipmapped: false)
-        d.textureType = .type2DMultisample
-        d.sampleCount = SplashKit.sampleCount
-        d.usage = .renderTarget
+        PaperMetal.multisampleTarget(device: kit.device, format, like: like)
+    }
+}
+
+/// Disk-cached `MTLBinaryArchive` for the splash's render pipelines, keyed by shader source hash,
+/// GPU device name, OS version, sample count and pixel formats. All file I/O and serialization
+/// run off the main thread and fail gracefully back to source compilation.
+nonisolated enum SplashPipelineCache {
+    static let archiveVersion: UInt32 = 1
+
+    /// Attempts a strict archive lookup using `.failOnBinaryArchiveMiss` so incomplete or
+    /// mismatched archives are detected and rebuilt instead of silently compiling every launch.
+    static func makePipeline(
+        device: MTLDevice,
+        descriptor: MTLRenderPipelineDescriptor,
+        archive: (any MTLBinaryArchive)?
+    ) throws -> (state: MTLRenderPipelineState, archiveHit: Bool) {
+        if let archive {
+            descriptor.binaryArchives = [archive]
+            if let state = try? device.makeRenderPipelineState(
+                descriptor: descriptor, options: .failOnBinaryArchiveMiss, reflection: nil
+            ) {
+                return (state, true)
+            }
+            descriptor.binaryArchives = nil
+        }
+        return (try device.makeRenderPipelineState(descriptor: descriptor), false)
+    }
+
+    static func archiveURL(kind: String, shaderSource: String, device: MTLDevice, sampleCount: Int, directory: URL) -> URL {
+        var hash = SplashDiskCache.FNV64()
+        hash.mix(archiveVersion)
+        hash.mix(kind)
+        hash.mix(shaderSource)
+        hash.mix(device.name)
+        hash.mix(ProcessInfo.processInfo.operatingSystemVersionString)
+        hash.mix(UInt32(sampleCount))
+        hash.mix(UInt64(MTLPixelFormat.bgra8Unorm.rawValue))
+        hash.mix(UInt64(MTLPixelFormat.depth32Float.rawValue))
+        return directory.appending(path: "splash-\(kind)-v\(archiveVersion)-\(hash.hex).metallib")
+    }
+
+    static func loadArchive(device: MTLDevice, url: URL) -> (any MTLBinaryArchive)? {
         #if targetEnvironment(simulator)
-        d.storageMode = .private
+        return nil
         #else
-        d.storageMode = .memoryless
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let desc = MTLBinaryArchiveDescriptor()
+        desc.url = url
+        do {
+            return try device.makeBinaryArchive(descriptor: desc)
+        } catch {
+            try? FileManager.default.removeItem(at: url)
+            return nil
+        }
         #endif
-        return kit.device.makeTexture(descriptor: d)
+    }
+
+    private nonisolated struct PendingSave: @unchecked Sendable {
+        let device: MTLDevice
+        let descriptors: [MTLRenderPipelineDescriptor]
+        let url: URL
+        let kind: String
+
+        func write() {
+            let dir = url.deletingLastPathComponent()
+            let fm = FileManager.default
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            let desc = MTLBinaryArchiveDescriptor()
+            desc.url = nil
+            guard let archive = try? device.makeBinaryArchive(descriptor: desc) else { return }
+            for descriptor in descriptors {
+                descriptor.binaryArchives = nil
+                do {
+                    try archive.addRenderPipelineFunctions(descriptor: descriptor)
+                } catch {
+                    return
+                }
+            }
+            let tmp = dir.appending(path: ".\(url.lastPathComponent).\(UUID().uuidString).tmp")
+            do {
+                try archive.serialize(to: tmp)
+                if fm.fileExists(atPath: url.path) {
+                    _ = try fm.replaceItemAt(url, withItemAt: tmp)
+                } else {
+                    try fm.moveItem(at: tmp, to: url)
+                }
+            } catch {
+                try? fm.removeItem(at: tmp)
+                return
+            }
+            // Remove older archives for this kind (e.g. after an OS update or shader change).
+            let prefix = "splash-\(kind)-"
+            let keep = url.lastPathComponent
+            if let files = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
+                for file in files where file.lastPathComponent.hasPrefix(prefix) && file.lastPathComponent != keep {
+                    try? fm.removeItem(at: file)
+                }
+            }
+        }
+    }
+
+    static func saveAsync(device: MTLDevice, descriptors: [MTLRenderPipelineDescriptor], url: URL, kind: String) {
+        #if targetEnvironment(simulator)
+        // iOS Simulator's virtual Metal driver aborts inside MTLLoader sliceIDForDevice: when
+        // serializing an MTLBinaryArchive. Real iOS devices cache the compiled pipelines normally.
+        return
+        #else
+        let pending = PendingSave(device: device, descriptors: descriptors, url: url, kind: kind)
+        DispatchQueue.global(qos: .utility).async { pending.write() }
+        #endif
     }
 }
 #endif

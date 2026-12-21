@@ -11,37 +11,32 @@ struct PassportBannedView: View {
     @Bindable var coordinator: PassportCoordinator
     var onDone: () -> Void
 
-    @State private var confirmsSignOut = false
-    @State private var confirmsDelete = false
-
     private var home: PassportHomeModel { coordinator.home }
 
     var body: some View {
         BannedNoticeView(
             rule: coordinator.service.bannedRule, supportURL: coordinator.environment.supportURL,
-            leaving: leaving, line: home.leaveLine,
-            onSignOut: { confirmsSignOut = true },
-            onDeleteAccount: { confirmsDelete = true }
+            leaving: leaving, line: home.leaveLine, notices: coordinator.notices, environment: coordinator.environment,
+            // Each asks from its own button (on a wide screen, a popover pointing at it).
+            questions: .init(signOut: home.signOutMessage(device: deviceName), deleteAccount: PassportHomeModel.deleteMessage),
+            names: names,
+            onOpenNotices: { coordinator.path = [.notices] },
+            onSignOut: { Task { await home.signOut() } },
+            onDeleteAccount: { Task { await home.deleteAccount() } }
         )
+        // The support page and the rules in a tab, the Passport closing (a server with Notices).
+        .environment(\.openURL, coordinator.notices == nil ? OpenURLAction { _ in .systemAction } : coordinator.noticesOpenURL)
         .sheetTitle("Passport", onDone: onDone)
         // The rule by name: a ban met on a call may not have said which yet.
         .task { await coordinator.service.refreshBan() }
-        .confirmationDialog(home.signOutMessage(device: deviceName), isPresented: $confirmsSignOut, titleVisibility: .visible) {
-            Button("Sign Out", role: .destructive) { Task { await home.signOut() } }
-        }
-        .confirmationDialog(PassportHomeModel.deleteMessage, isPresented: $confirmsDelete, titleVisibility: .visible) {
-            Button("Delete Account", role: .destructive) { Task { await home.deleteAccount() } }
-        }
         // An email account confirms with a fresh code (docs/messages-auth.md §4A).
-        .alert("Enter the code we just emailed you", isPresented: Binding(get: { home.asksForEmailCode }, set: { if !$0 { home.answerEmailCode(nil) } })) {
-            TextField("6-digit code", text: Binding(get: { home.emailCodeText }, set: { home.emailCodeText = $0 }))
-                .textContentType(.oneTimeCode)
-                .keyboardType(.numberPad)
-            Button("Delete Account", role: .destructive) { home.answerEmailCode(home.emailCodeText) }
-            Button("Cancel", role: .cancel) { home.answerEmailCode(nil) }
-        } message: {
-            Text("To delete your account, confirm it's you.")
-        }
+        .modifier(PassportEmailCodeAlert(home: home, deviceName: deviceName))
+    }
+
+    /// Your Name in Comments, the same row the signed-in Passport lists (its entry).
+    private var names: BannedNoticeView.NamesRow? {
+        guard let entry = coordinator.entries.first(where: { $0.id == "messages.names" }), entry.isShown?() ?? true else { return nil }
+        return BannedNoticeView.NamesRow(value: entry.value?()) { coordinator.entry = entry }
     }
 
     private var leaving: BannedNoticeView.Leaving? {

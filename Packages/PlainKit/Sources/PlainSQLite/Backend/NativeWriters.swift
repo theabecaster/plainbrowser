@@ -67,7 +67,7 @@ final class NativeDatabasePool: DatabaseWriter {
     func observe<Value: Sendable & Equatable>(
         tracking tables: Set<String>, removeDuplicates: Bool, fetch: @escaping @Sendable (Database) throws -> Value
     ) -> DatabaseObservation<Value> {
-        nativeObservation(writer: writer, reader: self, tracking: tables, removeDuplicates: removeDuplicates, fetch: fetch)
+        nativeObservation(writer: writer, reader: self, readsOnWriter: false, tracking: tables, removeDuplicates: removeDuplicates, fetch: fetch)
     }
 
     func releaseMemory() async {
@@ -118,7 +118,7 @@ final class NativeInMemoryDatabase: DatabaseWriter {
     func observe<Value: Sendable & Equatable>(
         tracking tables: Set<String>, removeDuplicates: Bool, fetch: @escaping @Sendable (Database) throws -> Value
     ) -> DatabaseObservation<Value> {
-        nativeObservation(writer: writer, reader: self, tracking: tables, removeDuplicates: removeDuplicates, fetch: fetch)
+        nativeObservation(writer: writer, reader: self, readsOnWriter: true, tracking: tables, removeDuplicates: removeDuplicates, fetch: fetch)
     }
 
     func releaseMemory() async {
@@ -134,9 +134,18 @@ final class NativeInMemoryDatabase: DatabaseWriter {
 /// finishes on the writer queue before the first read starts; the generation is read before each
 /// fetch, so a commit after the fetch's snapshot makes the loop fetch again. Bursts coalesce.
 /// `stop` cancels the loop; the observer is unregistered on the writer queue when it ends.
+///
+/// `readsOnWriter`: the reads run on the writer's own connection (in memory). The generation is
+/// then read in the fetch's turn of the queue, where every earlier commit has bumped it and no
+/// later one can have, so it is exactly the value's: a commit already in the value never fetches
+/// again, and each commit gives one value (bursts still coalesce). A pool's reader cannot do that
+/// (its snapshot starts apart from the writer's bump): a commit that lands between the generation
+/// read and the snapshot is in the value and still fetches once more, so the same value may come
+/// twice. Never a lost commit either way.
 private func nativeObservation<Value: Sendable & Equatable>(
     writer: SerialConnection,
     reader: some DatabaseWriter,
+    readsOnWriter: Bool,
     tracking tables: Set<String>,
     removeDuplicates: Bool,
     fetch: @escaping @Sendable (Database) throws -> Value
@@ -150,8 +159,13 @@ private func nativeObservation<Value: Sendable & Equatable>(
                 defer { writer.queue.async { writer.onQueueNow { $0.removeObserver(box) } } }
                 var last: Value?
                 while true {
-                    let seen = box.current()
-                    let value = try await reader.read(fetch)
+                    let seen: UInt64, value: Value
+                    if readsOnWriter {
+                        (seen, value) = try await reader.read { db in (box.current(), try fetch(db)) }
+                    } else {
+                        seen = box.current()
+                        value = try await reader.read(fetch)
+                    }
                     try Task.checkCancellation()
                     if !(removeDuplicates && value == last) { continuation.yield(value) }
                     last = value

@@ -117,7 +117,8 @@ enum IntroLayout {
 
     /// `typing`: a field of the Messages step is open on the phone's layout (the keyboard is up).
     static func isBand(_ step: IntroModel.Step, typing: Bool = false) -> Bool {
-        step == .inside || step == .icon || step == .blocking || step == .browseForMe || (step == .messages && typing)
+        step == .inside || step == .icon || step == .blocking || step == .browseForMe || step == .packages
+            || (step == .messages && typing)
     }
 
     /// The window's height on each step.
@@ -142,7 +143,9 @@ enum IntroLayout {
         // Under the window the headline, a line, the conversation and three buttons: a shorter
         // window than the default step's, so the picture keeps its room on a small phone.
         case .messages: clamp(safeHeight * 0.2, 120, 220)
-        case .inside, .icon, .blocking, .browseForMe: clamp(safeHeight * 0.085, 56, 76)
+        // Packages: a band, so the chat and the status card keep their room on the Duo's outer
+        // screen.
+        case .inside, .icon, .blocking, .browseForMe, .packages: clamp(safeHeight * 0.085, 56, 76)
         }
     }
 
@@ -155,6 +158,8 @@ enum IntroLayout {
         case .blocking: 0.75
         case .browseForMe: 0.88
         case .messages: 0.94
+        // An update intro's slide: a sun well up, as on the later steps it sits among.
+        case .packages: 0.94
         case .defaultBrowser: 1
         }
     }

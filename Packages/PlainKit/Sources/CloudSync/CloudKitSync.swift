@@ -5,6 +5,7 @@ import Foundation
 import os
 import PerfSignposts
 import Storage
+import Synchronization
 
 /// iCloud sync over CKSyncEngine (docs/decisions.md, "iCloud sync"). The engine moves records
 /// between the user's private database and `SyncCoordinator`, which holds every rule. Made once
@@ -35,7 +36,10 @@ public final class CloudKitSync: Sendable {
     public init(containerIdentifier: String, main: AppDatabase, host: any SyncHost, device: SyncDeviceInfo) {
         container = CKContainer(identifier: containerIdentifier)
         self.main = main
-        coordinator = SyncCoordinator(main: main, host: host, device: device)
+        main.holdOtherDevices()
+        let cachedInstallID = CachedInstallID()
+        main.setInstallIDProvider { cachedInstallID.read() }
+        coordinator = SyncCoordinator(main: main, host: host, device: device, installID: KeychainSyncInstallID.make())
     }
 
     /// Starts when iCloud is available for Plain, and again whenever the account changes (a sign
@@ -85,7 +89,7 @@ public final class CloudKitSync: Sendable {
         case .stop:
             signposter.emitEvent(Signposts.syncAccount, "unavailable")
             state.withLock { $0 = nil }
-            if main.isSyncTracking { await coordinator.stop() }
+            await coordinator.stop()
             return
         case .start:
             break
@@ -116,6 +120,21 @@ public final class CloudKitSync: Sendable {
     /// read as another account, whose data stays out of iCloud.
     static func fingerprint(ofAccount recordName: String) -> String {
         SHA256.hash(data: Data(recordName.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+/// Reads this phone's kept sync install id from the Keychain on demand (off the main thread) and
+/// caches the first non-nil value.
+private final class CachedInstallID: Sendable {
+    private let cached = Mutex<String?>(nil)
+
+    func read() -> String? {
+        if let id = cached.withLock({ $0 }) { return id }
+        guard let id = try? KeychainSyncInstallID.make()?.read() else { return nil }
+        return cached.withLock { value -> String? in
+            if value == nil { value = id }
+            return value
+        }
     }
 }
 
@@ -236,6 +255,7 @@ final class Engine: CKSyncEngineDelegate, SyncTransport, Sendable {
                 deleted: sent.deletedRecordIDs,
                 failedDeletes: sent.failedRecordDeletes.map { ($0.key, $0.value) })
         case .willFetchChanges:
+            await coordinator.willFetch()
             fetchInterval.withLock { $0 = signposter.beginInterval(Signposts.syncFetch, id: signposter.makeSignpostID()) }
         case .didFetchChanges:
             await coordinator.didFetch()
@@ -248,7 +268,9 @@ final class Engine: CKSyncEngineDelegate, SyncTransport, Sendable {
             if let interval = sendInterval.withLock({ state -> OSSignpostIntervalState? in defer { state = nil }; return state }) {
                 signposter.endInterval(Signposts.syncSend, interval)
             }
-        case .sentDatabaseChanges, .willFetchRecordZoneChanges, .didFetchRecordZoneChanges:
+        case .didFetchRecordZoneChanges(let fetched):
+            await coordinator.fetchedZone(fetched.zoneID, failed: fetched.error != nil)
+        case .sentDatabaseChanges, .willFetchRecordZoneChanges:
             break
         @unknown default:
             break

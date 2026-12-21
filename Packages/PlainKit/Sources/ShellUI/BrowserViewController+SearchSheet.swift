@@ -33,6 +33,9 @@ final class SearchSheetUIState: NSObject, UIGestureRecognizerDelegate {
     /// it had at rest when the sheet opened, then the one it will rest in, measured when a close
     /// or a drag starts. Nil at rest.
     var barBeside: Bool?
+    /// Whether Messages sits at the open field's trailing end (`ControlRules.messagesInSearch`),
+    /// decided once when the sheet opens so typing never resizes the field.
+    var showsMessages = false
     /// True while the resting layout is being measured (two passes, nothing shown).
     var isMeasuring = false
     /// The progress when a finger took the sheet.
@@ -43,6 +46,18 @@ final class SearchSheetUIState: NSObject, UIGestureRecognizerDelegate {
     var releaseVelocity: CGFloat?
     /// Counts Reduce Motion crossfades, so only the newest one finishes a close.
     var crossfades = 0
+    /// A touch began on an editable text input in the visible side pane while the search sheet was
+    /// open (`SidePaneTouchWatcher`). Consumed once on lift, cancel, reset or another close; lift
+    /// records `.messages` after editing ended only when `pendingPaneTextInput` holds first
+    /// responder.
+    var paneTouchPending = false
+    /// The editable text input in the side pane that the pending touch began on, held weakly so
+    /// lift can verify it took focus.
+    weak var pendingPaneTextInput: UIView?
+    #if DEBUG
+    /// The last dismissal reason recorded by `recordSearchSheetDismissal(_:)`, for unit tests.
+    var debugLastDismissal: SearchSheet.Dismissal?
+    #endif
 }
 
 // MARK: - The search sheet: the pill grows into it
@@ -81,10 +96,15 @@ extension BrowserViewController {
 
     // MARK: Open and close
 
+    /// The field has ended but the sheet is still shrinking into the pill (the close's last
+    /// frames): the bar's gestures wait for it (`acceptsBarGestures`), and so does the taught swipe up.
+    var closingSearchSheet: Bool { sheetUI.isLaidOutOpen && !isEditingAddress }
+
     /// Lays the sheet out open and grows it from the pill. Called with the mode already switched.
     func openSearchSheet(animated: Bool) {
         let ui = sheetUI
         ui.releaseVelocity = nil
+        clearPendingPaneTouch()
         sheet.isHidden = false
         sheet.isUserInteractionEnabled = true
         // A toast would sit over the sheet's rows (Reopen over the closed tabs it offers).
@@ -94,6 +114,12 @@ extension BrowserViewController {
             ui.rest = view.window == nil || view.bounds.isEmpty ? nil : pillLayoutFrame
             // The bar keeps its resting shape while it rides up and fades.
             ui.barBeside = buttonBar.isBesidePill
+            // Decided once at open, with no later resize: before `startSession` has given the
+            // window a tab and with no launch placeholder, treat it as an empty fallback tab.
+            ui.showsMessages = currentTab == nil && launchUI.placeholder == nil
+                ? offersMessages
+                : currentRules().messagesInSearch == .shown
+            setPillOpenRoom()
             ui.isLaidOutOpen = true
             ui.driver.jump(to: 0)
             updatePillRestConstraint()
@@ -104,6 +130,9 @@ extension BrowserViewController {
             }
         }
         driveSearchSheet(to: 1, animated: animated && ui.rest != nil)
+        #if DEBUG
+        debugSheetPaneTapOnOpen(animated: animated && ui.rest != nil)
+        #endif
     }
 
     /// The switcher opens over the open field (⌘⇧\, or Tabs beside a wide top bar's field): the
@@ -111,6 +140,7 @@ extension BrowserViewController {
     /// zooms into its card as from rest while the keyboard leaves. Ends editing as any other way
     /// out but the user's own close: a New Tab stays, a card.
     func closeFieldForSwitcher() {
+        clearPendingPaneTouch()
         applyEditingLayout(false, animated: false)
         pill.textField.resignFirstResponder()
     }
@@ -125,6 +155,7 @@ extension BrowserViewController {
             ui.dragInterval = nil
         }
         guard ui.isLaidOutOpen else {
+            sheet.endFades()
             sheet.isHidden = true
             return
         }
@@ -202,8 +233,10 @@ extension BrowserViewController {
         let ui = sheetUI
         guard ui.isLaidOutOpen else { return }
         ui.isLaidOutOpen = false
+        ui.showsMessages = false
         ui.driver.jump(to: 0)
         sheet.setProgress(0)
+        sheet.endFades()
         sheet.isHidden = true
         // The next open starts from an empty list: its rows are there on its first frame, with
         // nothing of this search to crossfade from.
@@ -259,22 +292,41 @@ extension BrowserViewController {
         let bounds = view.bounds
         let placement: SheetPlacement
         if chromeOnTop {
-            // The card around the field, down to the bottom edge; Cancel beside the field where
-            // the row has room for it (the bar's trailing buttons have faded).
+            // The card around the field, down to the bottom edge; Messages (on an empty tab) and
+            // Cancel beside the field where the row has room for them (the bar's trailing buttons
+            // have faded).
             let margin = SearchSheet.dropdownMargin
             let lane = duo.chromeLane.layoutFrame
-            let clearance = duo.topGeometry?.rowClearance.trailing ?? 0
-            let limit = min(lane.maxX - Spacing.m, bounds.width - clearance)
+            let isRTL = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+            let clearance = isRTL
+                ? (duo.topGeometry?.rowClearance.leading ?? 0)
+                : (duo.topGeometry?.rowClearance.trailing ?? 0)
+            let available: CGFloat
+            if isRTL {
+                let limit = max(lane.minX + Spacing.m, clearance)
+                available = open.minX - margin - limit
+            } else {
+                let limit = min(lane.maxX - Spacing.m, bounds.width - clearance)
+                available = limit - open.maxX - margin
+            }
             let cancel = sheet.cancelWidth
-            let showsCancel = open.maxX + cancel + margin <= limit + 0.5
+            let fit = SearchSheetGeometry.dropdownTrailing(
+                wantsMessages: ui.showsMessages,
+                messagesWidth: SearchSheet.messagesRoom,
+                cancelWidth: cancel,
+                available: available
+            )
+            let trailing = (fit.showsMessages ? SearchSheet.messagesRoom : 0) + (fit.showsCancel ? cancel : 0)
             let top = max(0, open.minY - margin)
+            let cardX = isRTL ? open.minX - margin - trailing : open.minX - margin
             placement = SheetPlacement(
                 style: .dropdown,
                 card: CGRect(
-                    x: open.minX - margin, y: top, width: open.width + 2 * margin + (showsCancel ? cancel : 0),
+                    x: cardX, y: top, width: open.width + 2 * margin + trailing,
                     height: bounds.height - top
                 ),
-                field: open, travel: 0, closedHeight: open.maxY + margin - top, showsCancel: showsCancel
+                field: open, travel: 0, closedHeight: open.maxY + margin - top,
+                showsCancel: fit.showsCancel, showsMessages: fit.showsMessages
             )
             ui.travel = 0
             // From a sheet (an unfold while open): nothing of its move stays on the bar.
@@ -287,7 +339,7 @@ extension BrowserViewController {
             placement = SheetPlacement(
                 style: .sheet,
                 card: CGRect(x: row.minX - Spacing.m, y: top, width: row.width + 2 * Spacing.m, height: bounds.height - top),
-                field: open, travel: ui.travel, closedHeight: 0, showsCancel: false
+                field: open, travel: ui.travel, closedHeight: 0, showsCancel: false, showsMessages: ui.showsMessages
             )
         }
         ui.open = open
@@ -300,6 +352,9 @@ extension BrowserViewController {
     /// Places everything for `progress` (0 the resting pill, 1 the open sheet): transform and
     /// alpha only.
     func applyFocusProgress(_ progress: CGFloat) {
+        #if DEBUG
+        defer { noteChromeSet() }
+        #endif
         let ui = sheetUI
         guard ui.isLaidOutOpen else { return }
         let p = min(max(progress, 0), 1)
@@ -315,6 +370,8 @@ extension BrowserViewController {
             pill.transform = SearchSheetGeometry.transform(open: ui.open, rest: ui.rest ?? ui.open, progress: p)
             applyPillMorphScale(p)
             if buttonBar.superview != nil { buttonBar.alpha = barAlpha }
+            // The pill's grabber goes with the capsules: the field it becomes has none.
+            pill.grabber.setFade(barAlpha)
         case .sheet:
             pill.transform = SearchSheetGeometry.transform(open: ui.open, rest: ui.rest ?? ui.open, progress: p)
             applyPillMorphScale(p)
@@ -322,6 +379,7 @@ extension BrowserViewController {
             // The bar's buttons ride up with the sheet and fade (Arc Search).
             buttonBar.transform = CGAffineTransform(translationX: 0, y: -ui.travel * p)
             buttonBar.alpha = barAlpha
+            pill.grabber.setFade(barAlpha)
         }
     }
 
@@ -349,13 +407,99 @@ extension BrowserViewController {
 
     // MARK: Dismissing
 
+    /// Whether `point` (in `sheet`'s coordinates) lies over the visible side pane, so `sheet`
+    /// lets the touch through to the pane instead of taking it as an outside tap.
+    func searchSheetPassesTouchToSidePane(at point: CGPoint) -> Bool {
+        // The divider's handle sits outside the pane's view: a touch there goes through too.
+        if isEditingAddress, sidePaneDividerMayActOnceSearchCloses, let divider = sidePaneUI.divider,
+           !divider.strip.isNull, divider.strip.contains(view.convert(point, from: sheet)) {
+            return true
+        }
+        guard isEditingAddress,
+              let paneView = sidePaneUI.controller?.viewIfLoaded,
+              paneView.window != nil,
+              !paneView.isHidden,
+              paneView.alpha > 0.01 else { return false }
+        let paneFrame = sheet.convert(paneView.bounds, from: paneView)
+        return SearchSheetGeometry.passesToPane(point, paneFrame: paneFrame)
+    }
+
+    /// Focus (Full Keyboard Access, a keyboard's Tab) reached `item`: inside the side pane while
+    /// the search sheet is open, the sheet closes, so the control focused there acts with the
+    /// sheet gone, as after a touch. Elsewhere nothing happens.
+    /// A control acting on VoiceOver's own activation (`plainActivatesWithoutTouch`): inside the
+    /// side pane, as focus moving in.
+    @objc func paneControlActivatesWithoutTouch(_ note: Notification) {
+        sidePaneTookFocus(note.object as? UIView)
+    }
+
+    func sidePaneTookFocus(_ item: UIFocusItem?) {
+        guard isEditingAddress, let item, let pane = sidePaneUI.controller?.viewIfLoaded, !pane.isHidden else { return }
+        var environment: UIFocusEnvironment? = item
+        while let current = environment {
+            if (current as? UIView) === pane { return dismissSearchSheet(.messages) }
+            if (current as? UIViewController)?.viewIfLoaded === pane { return dismissSearchSheet(.messages) }
+            environment = current.parentFocusEnvironment
+        }
+    }
+
+    /// Clears any pending side-pane text-input touch state.
+    func clearPendingPaneTouch() {
+        sheetUI.paneTouchPending = false
+        sheetUI.pendingPaneTextInput = nil
+    }
+
+    /// A touch began on `view` inside the visible side pane while the search sheet may be open.
+    /// Non-text touches close the sheet at once so pane controls checking `isEditingAddress` can
+    /// act in the same tap; touches on an editable text input wait for lift so that input can take
+    /// first responder without dropping the keyboard.
+    func paneTouchDidBegin(on view: UIView?) {
+        guard isEditingAddress else { return }
+        if let input = SidePaneTouchWatcher.editableTextInput(for: view) {
+            sheetUI.paneTouchPending = true
+            sheetUI.pendingPaneTextInput = input
+        } else {
+            dismissSearchSheet(.messages)
+        }
+    }
+
+    /// A tracked touch on a side-pane text input cancelled or reset without lifting.
+    func paneTouchDidCancel() {
+        clearPendingPaneTouch()
+    }
+
+    /// A tracked touch on a side-pane text input lifted. If the sheet is still open (the input did
+    /// not take focus), close it now; if editing already ended, record `.messages` only when the
+    /// remembered text input holds first responder.
+    @objc func paneTouchedWhileSearching() {
+        guard sheetUI.paneTouchPending else { return }
+        let input = sheetUI.pendingPaneTextInput
+        clearPendingPaneTouch()
+        if isEditingAddress {
+            dismissSearchSheet(.messages)
+        } else if input?.isFirstResponder == true {
+            recordSearchSheetDismissal(.messages)
+        }
+    }
+
     /// The sheet was asked to close without going anywhere.
     func dismissSearchSheet(_ how: SearchSheet.Dismissal) {
         guard isEditingAddress else { return }
-        Signposts.signposter.emitEvent(Signposts.searchSheetDismiss, "\(how.rawValue, privacy: .public)")
+        // Any explicit dismissal consumes a pending pane touch so its lift cannot emit a second
+        // signpost for the same close.
+        clearPendingPaneTouch()
+        recordSearchSheetDismissal(how)
         // Only the field closes: a New Tab stays on its start screen, untouched or not (owner,
         // 2026-11-30, "It stays"; until then an untouched New Tab went back to its page).
         endEditing()
+    }
+
+    /// Emits the search-sheet dismissal signpost once for `how`.
+    private func recordSearchSheetDismissal(_ how: SearchSheet.Dismissal) {
+        #if DEBUG
+        sheetUI.debugLastDismissal = how
+        #endif
+        Signposts.signposter.emitEvent(Signposts.searchSheetDismiss, "\(how.rawValue, privacy: .public)")
     }
 
     /// A finger on the sheet: the progress follows it down, and the release collapses the sheet

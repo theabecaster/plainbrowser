@@ -175,7 +175,7 @@ public final class IntroViewController: UIViewController {
     /// iPad.
     private func clearWindowControls() {
         let current = additionalSafeAreaInsets.top
-        let extra = WindowControls.topInset(in: view, added: current, limit: CGFloat(FixedChoices.windowControlsInsetLimit))
+        let extra = WindowControls.topInset(in: view, limit: CGFloat(FixedChoices.windowControlsInsetLimit))
         guard abs(extra - current) > 0.5 else { return }
         additionalSafeAreaInsets.top = extra
     }
@@ -521,6 +521,8 @@ public final class IntroViewController: UIViewController {
         case .browseForMe: .browseForMe
         case .messages: .messages
         case .defaultBrowser: .defaultBrowser
+        // Never in onboarding (an update intro's slide, which plays its rung above).
+        case .packages: .update(slide: 0, of: 1)
         }
     }
 
@@ -539,9 +541,10 @@ public final class IntroViewController: UIViewController {
         view.isUserInteractionEnabled = false
         moveMark(to: .gone)
         // The step's own dissolve runs first; the browser comes up as it ends.
-        Task {
+        // Weak: an intro a command already took down is not kept for its finish (bug audit W15).
+        Task { [weak self] in
             try? await Task.sleep(for: .seconds(Motion.prefersCrossfade ? 0.15 : 0.22))
-            onFinish?()
+            self?.onFinish?()
         }
     }
 

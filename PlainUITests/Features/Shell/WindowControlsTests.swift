@@ -54,3 +54,265 @@ final class WindowControlsTests: XCTestCase {
         XCTAssertLessThan(top, Self.headingTopLimit, "the page's first heading starts \(top) pt down in landscape; at row 0 it starts at 47 pt")
     }
 }
+
+/// An iPad window made narrow and wide again (card-side-close, 2026-12-21): Plain froze in a narrow
+/// one, and again at the next launch, its page's top moving down past the window controls and back
+/// without end. At every size the app answers at once; in the phone's layout the page starts under
+/// the controls. No check depends on an exact size: the system picks it. The device matrix's window
+/// rows (`docs/device-matrix.md`) run the same check at their own sizes, in each writing direction.
+@MainActor
+final class IPadWindowSizeTests: XCTestCase {
+    private var server: TestServer!
+    private static let rightToLeft = ["-AppleTextDirection", "YES", "-NSForceRightToLeftWritingDirection", "YES"]
+
+    private func launch(_ extra: [String] = []) throws -> XCUIApplication {
+        try skipUnlessIPad()
+        continueAfterFailure = false
+        server = try startTestServer()
+        let app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainInMemoryStore"] + extra
+        app.launch()
+        XCTAssertTrue(app.waitForFirstScreen())
+        return app
+    }
+
+    /// The app is idle again (a tap waits for that) and the page is clear of the controls.
+    private func assertItSettles(_ app: XCUIApplication, _ what: String) {
+        let start = Date()
+        app.webViews.staticTexts["Long Read"].tap()
+        let took = Date().timeIntervalSince(start)
+        attachShowingScreen("window-\(what)")
+        let window = app.windowFrame, top = app.webViews.staticTexts["Long Read"].frame.minY - window.minY
+        print("WINDOWSIZE \(what): \(window) topBar=\(app.chromeOnTop) heading=\(top) idle after \(took) s")
+        XCTAssertLessThan(took, 15, "\(what): the app settles")
+        // The heading sits 27 pt into the page and the controls end 44 pt down; the page starts at
+        // the system's own clearance, 53 pt.
+        XCTAssertGreaterThanOrEqual(top, 80, "\(what): the page starts under the window controls")
+        if app.chromeOnTop {
+            assertTheTopBarIsWhole(app, what)
+        } else {
+            XCTAssertGreaterThan(app.buttons["addressPill"].firstMatch.frame.minY, window.midY, "\(what): the phone's bar")
+        }
+    }
+
+    /// Every control of the top bar is there: inside the window, hittable, apart from each other
+    /// and from the window controls.
+    private func assertTheTopBarIsWhole(_ app: XCUIApplication, _ what: String) {
+        let window = app.windowFrame
+        // The window controls end 62 pt in from the left, the simulator's system being left to right
+        // whatever the app's direction; a full-screen window has none.
+        let floating = window.width < XCUIApplication(bundleIdentifier: "com.apple.springboard").frame.width - 1 || window.minY > 1
+        var frames: [(String, CGRect)] = []
+        for id in ["back", "addressPill", "bar.messages", "tabs", "newTab", "more"] {
+            let control = app.buttons[id].firstMatch
+            XCTAssertTrue(control.exists && control.isHittable, "\(what): \(id) is there")
+            XCTAssertTrue(window.contains(control.frame), "\(what): \(id) is in the window: \(control.frame) in \(window)")
+            frames.append((id, control.frame))
+        }
+        print("WINDOWSIZE \(what): bar \(frames.map { "\($0.0) \($0.1)" })")
+        XCTAssertGreaterThan(frames[1].1.width, 120, "\(what): the address has room")
+        for (index, one) in frames.enumerated() {
+            if floating { XCTAssertGreaterThanOrEqual(one.1.minX - window.minX, 62, "\(what): \(one.0) is clear of the window controls") }
+            for other in frames.dropFirst(index + 1) {
+                XCTAssertFalse(one.1.insetBy(dx: 1, dy: 1).intersects(other.1), "\(what): \(one.0) is over \(other.0)")
+            }
+        }
+    }
+
+    func testNarrowWideAndNarrowAgain() throws {
+        try XCTSkipIf(isMatrixWindowRow, "the row holds its window's size")
+        let app = try launch()
+        app.go(to: server.address("/long"), heading: "Long Read")
+        addTeardownBlock { @MainActor in self.widenWindow(of: app) }
+        widenWindow(of: app)
+        assertItSettles(app, "start")
+        narrowWindow(of: app)
+        assertItSettles(app, "narrow")
+        widenWindow(of: app)
+        assertItSettles(app, "wide")
+        narrowWindow(of: app)
+        assertItSettles(app, "narrow-again")
+        // Smaller both ways, by the grabber.
+        app.dragWindowGrabber(to: CGSize(width: 440, height: 560), inset: 16)
+        assertItSettles(app, "short")
+    }
+
+    /// The system's controls stay on its own side, the left here, whatever the app's direction.
+    func testNarrowRightToLeft() throws {
+        try XCTSkipIf(isMatrixWindowRow, "the row holds its window's size")
+        let app = try launch(Self.rightToLeft)
+        addTeardownBlock { @MainActor in self.widenWindow(of: app) }
+        app.go(to: server.address("/long"), heading: "Long Read")
+        narrowWindow(of: app)
+        assertItSettles(app, "narrow-rtl")
+    }
+
+    /// At whatever size the window has: a matrix window row's, or the full screen.
+    func testTheWindowAsItIs() throws { try settleAsItIs("ltr", []) }
+    func testTheWindowAsItIsRightToLeft() throws { try settleAsItIs("rtl", Self.rightToLeft) }
+
+    private func settleAsItIs(_ name: String, _ extra: [String]) throws {
+        let app = try launch(extra)
+        app.go(to: server.address("/long"), heading: "Long Read")
+        assertItSettles(app, "as-is-\(name)")
+    }
+
+    /// Launched again in the narrow window it was left in, then the first run's intro there.
+    func testLaunchInANarrowWindow() throws {
+        try XCTSkipIf(isMatrixWindowRow, "the row holds its window's size")
+        var app = try launch()
+        app.go(to: server.address("/long"), heading: "Long Read")
+        narrowWindow(of: app)
+        app.terminate()
+        app = try launch()
+        XCTAssertFalse(app.chromeOnTop, "the window is still narrow: \(app.windowFrame)")
+        app.go(to: server.address("/long"), heading: "Long Read")
+        assertItSettles(app, "launch")
+        app.terminate()
+
+        app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainInMemoryStore", "-PlainShowIntro"]
+        app.launch()
+        let skip = app.buttons["introSkip"]
+        XCTAssertTrue(skip.waitFor(timeout: 10), "the intro shows")
+        // The system may open this launch full screen: narrow it with the intro up.
+        narrowWindow(of: app)
+        XCTAssertTrue(skip.waitForStableFrame(), "the intro settles in the narrow window")
+        let window = app.windowFrame
+        print("WINDOWSIZE intro: \(window) skip=\(skip.frame)")
+        attachShowingScreen("window-intro")
+        XCTAssertLessThan(window.width, 640, "the intro is in the narrow window")
+        XCTAssertGreaterThan(skip.frame.midY - window.minY, 44, "Skip is under the window controls")
+        let start = Date()
+        skip.tap()
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 10), "the intro ends")
+        XCTAssertLessThan(Date().timeIntervalSince(start), 20, "the intro settles")
+
+        // The same launch can be made wide again. A page first: the search keyboard covers the grabber.
+        let keyboard = app.keyboards.firstMatch
+        print("WINDOWSIZE after the intro: window \(app.windowFrame) keyboard \(keyboard.exists ? "\(keyboard.frame)" : "none")")
+        app.go(to: server.address("/long"), heading: "Long Read")
+        widenWindow(of: app)
+    }
+}
+
+extension XCTestCase {
+    /// One of the device matrix's iPad window rows; its other rows pass an empty size.
+    var isMatrixWindowRow: Bool { ProcessInfo.processInfo.environment["PLAIN_MATRIX_WINDOW"]?.isEmpty == false }
+
+    /// False, with a failure, when Plain is a card in the system's app switcher: the frames then read
+    /// scaled down though nothing was resized, so a full-screen window can pass for a narrow one. A
+    /// window lies on half points on every iPad (2x) once it has settled; a scaled card does not.
+    @MainActor
+    private func isAWindow(_ app: XCUIApplication, file: StaticString, line: UInt) -> Bool {
+        let settled = waitUntil(timeout: 2) {
+            let frame = app.windowFrame
+            return !frame.isEmpty && [frame.minX, frame.minY, frame.width, frame.height].allSatisfy { abs($0 * 2 - ($0 * 2).rounded()) < 0.004 }
+        }
+        if !settled { XCTFail("Plain is a card in the app switcher, not a window: \(app.windowFrame)", file: file, line: line) }
+        return settled
+    }
+
+    private var springboardSize: CGSize {
+        @MainActor get { XCUIApplication(bundleIdentifier: "com.apple.springboard").frame.size }
+    }
+
+    /// The lowest a window's corner can be and still be dragged: above the software keyboard, which
+    /// covers the corner of a window that reaches under it, or the screen's bottom.
+    @MainActor
+    private func reachableBottom(_ app: XCUIApplication) -> CGFloat {
+        let keyboard = app.keyboards.firstMatch
+        guard keyboard.exists, !keyboard.frame.isEmpty else { return springboardSize.height }
+        return min(springboardSize.height, keyboard.frame.minY - 24)
+    }
+
+    /// Where to take the grabber on try `attempt` (0 to 3), from the window's corner, read again
+    /// before each drag. At the screen's bottom edge never closer than 16 pt: a drag that starts
+    /// nearer opens the app switcher.
+    @MainActor
+    private func grabberInset(_ app: XCUIApplication, _ attempt: Int) -> CGFloat {
+        (app.windowFrame.maxY > springboardSize.height - 12 ? [16, 26, 20, 32] : [16, 8, 26, 12])[attempt]
+    }
+
+    /// Moves a window that does not fill the screen by its top edge, so its corner starts at `origin`.
+    @MainActor
+    private func moveWindow(of app: XCUIApplication, to origin: CGPoint) {
+        let window = app.windowFrame
+        let zero = app.coordinate(withNormalizedOffset: .zero), appOrigin = app.frame.origin
+        let top = zero.withOffset(CGVector(dx: window.midX - appOrigin.x, dy: window.minY - appOrigin.y + 8))
+        top.press(
+            forDuration: 0.3, thenDragTo: top.withOffset(CGVector(dx: origin.x - window.minX, dy: origin.y - window.minY)),
+            withVelocity: .slow, thenHoldForDuration: 0.4
+        )
+        pause(1.5)
+        print("WINDOWSIZE moved: \(app.windowFrame)")
+    }
+
+    /// Makes a wide iPad window short and puts it at the screen's top, still wide, so its corner
+    /// stays above the software keyboard that a field opens later: `narrowWindow` and `widenWindow`
+    /// can then work with the keyboard up. Call it with the keyboard down.
+    @MainActor
+    func keepCornerAboveTheKeyboard(of app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        // The keyboard takes up to a third of an iPad held upright.
+        let screen = springboardSize, bottom = screen.height * 0.62
+        func isClear() -> Bool { app.windowFrame.maxY <= bottom + 8 }
+        for attempt in 0..<4 where !isClear() {
+            guard isAWindow(app, file: file, line: line) else { return }
+            let inset = grabberInset(app, attempt)
+            if app.windowFrame.height > bottom - 40 {
+                app.dragWindowGrabber(to: CGSize(width: app.windowFrame.width, height: bottom - 60), inset: inset)
+                print("WINDOWSIZE shortened: \(app.windowFrame)")
+            }
+            // Not to the very top, where the system would fill the screen with it.
+            if !isClear(), app.windowFrame.height <= bottom - 40 { moveWindow(of: app, to: CGPoint(x: app.windowFrame.minX, y: 40)) }
+        }
+        guard isAWindow(app, file: file, line: line) else { return }
+        XCTAssertTrue(isClear(), "the window's corner is still low: \(app.windowFrame) on \(screen)", file: file, line: line)
+        XCTAssertGreaterThanOrEqual(app.windowFrame.width, 700, "the window is still wide", file: file, line: line)
+    }
+
+    /// Makes an iPad window too narrow for the top bar, by the system's grabber. With the keyboard up
+    /// the window's corner must be above it (`keepCornerAboveTheKeyboard`): it fails here if not.
+    @MainActor
+    func narrowWindow(of app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        func isNarrow() -> Bool { app.windowFrame.width < 560 }
+        for attempt in 0..<4 where !isNarrow() {
+            guard isAWindow(app, file: file, line: line) else { return }
+            let inset = grabberInset(app, attempt)
+            let window = app.windowFrame, bottom = reachableBottom(app)
+            guard window.maxY <= bottom + 1 else {
+                return XCTFail("the keyboard covers the window's grabber: \(window), keyboard from \(bottom + 24)", file: file, line: line)
+            }
+            app.dragWindowGrabber(to: CGSize(width: 392, height: window.height * 0.8), inset: inset)
+            print("WINDOWSIZE narrowed: \(app.windowFrame)")
+        }
+        guard isAWindow(app, file: file, line: line) else { return }
+        XCTAssertTrue(isNarrow(), "the window is still \(app.windowFrame)", file: file, line: line)
+    }
+
+    /// Makes it wide again: moved by its top edge to the screen's left and as low as its grabber can
+    /// be reached, then the grabber out to the screen's corner, or to just above the keyboard.
+    @MainActor
+    func widenWindow(of app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        func isWide() -> Bool { app.windowFrame.width >= 700 }
+        let screen = springboardSize
+        for attempt in 0..<4 where !isWide() {
+            guard isAWindow(app, file: file, line: line) else { return }
+            let window = app.windowFrame, bottom = reachableBottom(app)
+            // Below zero: up, off the keyboard.
+            let down = max(bottom - 30 - window.maxY, 40 - window.minY)
+            if window.minX > 20 || down > 60 || window.maxY > bottom {
+                moveWindow(of: app, to: CGPoint(x: 4, y: window.minY + down))
+            }
+            let now = app.windowFrame
+            guard now.maxY <= bottom + 1 else {
+                return XCTFail("the keyboard covers the window's grabber: \(now), keyboard from \(bottom + 24)", file: file, line: line)
+            }
+            let inset = grabberInset(app, attempt)
+            app.dragWindowGrabber(to: CGSize(width: screen.width - now.minX, height: bottom - now.minY), inset: inset)
+            print("WINDOWSIZE widened: \(app.windowFrame) on \(screen)")
+        }
+        guard isAWindow(app, file: file, line: line) else { return }
+        XCTAssertTrue(isWide(), "the window is still \(app.windowFrame)", file: file, line: line)
+    }
+}

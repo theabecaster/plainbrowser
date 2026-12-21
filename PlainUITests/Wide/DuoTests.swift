@@ -50,9 +50,7 @@ final class DuoTests: XCTestCase {
     }
 
     private func tabsMenu(_ app: XCUIApplication, pick item: String) {
-        let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitFor(timeout: 2))
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu()
         let action = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", item)).firstMatch
         XCTAssertTrue(action.waitFor(timeout: 3), "\"\(item)\" is not in the tabs menu")
         action.tap()
@@ -185,6 +183,7 @@ final class DuoTests: XCTestCase {
     func testPhoneLandscapePageRunsEdgeToEdge() throws {
         continueAfterFailure = false
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "phones only")
+        try skipIfDuoRotation()
         XCUIDevice.shared.orientation = .landscapeLeft
         addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
         let app = try launch(["-PlainInMemoryStore", "-PlainPaneProbe"])
@@ -228,22 +227,8 @@ final class DuoTests: XCTestCase {
         waitForPill(app, showing: "/b")
     }
 
-    /// Settings > Tab Layout > `choice`, then Done.
     private func chooseTabLayout(_ app: XCUIApplication, _ choice: String, file: StaticString = #filePath, line: UInt = #line) {
-        // Beside the sidebar the bar has no More: the sidebar's footer has it (2026-12-01).
-        let more = app.buttons["more"]
-        (more.exists ? more : app.buttons["sideTabs.more"]).tap()
-        let settings = app.buttons["menu.settings"]
-        XCTAssertTrue(settings.waitFor(timeout: 3), file: file, line: line)
-        settings.tap()
-        let layout = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Tab Layout'")).firstMatch
-        XCTAssertTrue(layout.waitFor(timeout: 3), "Tab Layout is in Settings", file: file, line: line)
-        XCTAssertTrue(layout.isEnabled, "Tab Layout applies on the inner screen", file: file, line: line)
-        layout.tap()
-        let option = app.buttons[choice]
-        XCTAssertTrue(option.waitFor(timeout: 2), "\"\(choice)\" is not a Tab Layout choice", file: file, line: line)
-        option.tap()
-        app.buttons["Done"].tap()
+        app.chooseTabLayout(choice, file: file, line: line)
     }
 
     func testTabLayoutAboveByDefaultThenLeftThenRightAndItSurvivesRelaunch() throws {
@@ -276,10 +261,10 @@ final class DuoTests: XCTestCase {
         XCTAssertFalse(app.buttons["newTab"].exists)
 
         // The Tabs button hides the sidebar and brings it back.
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         let hidden = NSPredicate { _, _ in !sidebar.exists }
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: hidden, object: nil)], timeout: 3), .completed)
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         XCTAssertTrue(sidebar.waitFor(timeout: 3))
 
         chooseTabLayout(app, "Right")
@@ -306,6 +291,7 @@ final class DuoTests: XCTestCase {
     /// it stays through a rotation to portrait, where the titles open as a drawer over the page.
     func testSidebarWidensToTitlesAndStaysInPortrait() throws {
         try skipUnlessAWideWindowIsPossible()
+        try skipIfDuoRotation()
         let app = try launch(["-PlainInMemoryStore", "-PlainTabLayout", "left"])
         try requireInnerLandscape(app)
         app.go(to: server.address("/a"), heading: "Page A")
@@ -372,7 +358,7 @@ final class DuoTests: XCTestCase {
         let rows = sidebar.descendants(matching: .any).matching(identifier: "sideTab")
         wait("two rows") { rows.count == 2 }
         XCTAssertEqual(app.webViews.firstMatch.frame.minX, pageMinX, accuracy: 2, "the second tab moves nothing")
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         wait("the toggle hid it") { !sidebar.exists }
         wait("the page has the whole width") { abs(app.webViews.firstMatch.frame.width - window.frame.width) < 2 }
     }

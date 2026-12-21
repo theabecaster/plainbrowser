@@ -2,11 +2,14 @@ package comments_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"plainbrowser.com/server/internal/comments"
 	"plainbrowser.com/server/internal/ids"
@@ -119,7 +122,7 @@ func TestPostRules(t *testing.T) {
 	e.want(e.tryPost(ana, host, "the first"), 201, "")
 
 	// The word filter, by whole words, after width, case, accents and
-	// punctuation are folded away (wordfilter_test.go has the rules).
+	// punctuation are folded away (wordlist/filter_test.go has the rules).
 	e.app.Cmts.SetBlockedWords([]string{"Zz-Bad Token"})
 	e.want(e.tryPost(ana, host, "you ZZ-bad ＴＯＫＥＮ!"), 422, "blocked_text")
 	e.want(e.tryPost(ana, host, "you zz b.a.d tokens"), 422, "blocked_text")
@@ -449,7 +452,7 @@ func TestHiddenOnEveryRoute(t *testing.T) {
 	}
 	// A ban hides, an unban shows; the ban removes the account's likes for
 	// good.
-	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "test")
+	e.mustOps("ban", "@ana", "--rule", "3", "--reason", "account")
 	if shown() {
 		t.Fatal("a banned author's root is readable")
 	}
@@ -482,7 +485,7 @@ func TestHiddenOnEveryRoute(t *testing.T) {
 	if !replyShown() || e.count(`SELECT reply_count FROM comments WHERE id = $1`, root) != 1 {
 		t.Fatal("a restored reply")
 	}
-	e.mustOps("ban", "@ben", "--rule", "3", "--reason", "test")
+	e.mustOps("ban", "@ben", "--rule", "3", "--reason", "account")
 	if replyShown() || !shown2(e, root) {
 		t.Fatal("a banned author's reply")
 	}
@@ -491,9 +494,13 @@ func TestHiddenOnEveryRoute(t *testing.T) {
 	if replyShown() || e.state(rep) != "removed" || e.count(`SELECT reply_count FROM comments WHERE id = $1`, root) != 0 {
 		t.Fatal("a removed reply")
 	}
-	if _, err := e.ops("comments", "restore", rep.String()); err == nil {
-		t.Fatal("a removed reply was restored")
+	// A removal can be undone (mod-notices: restore takes removed too),
+	// and done again.
+	e.mustOps("comments", "restore", rep.String())
+	if !replyShown() || e.count(`SELECT reply_count FROM comments WHERE id = $1`, root) != 1 {
+		t.Fatal("a restored reply")
 	}
+	e.mustOps("comments", "remove", rep.String(), "--rule", "2")
 	// The removed root, for good.
 	e.mustOps("comments", "remove", root.String(), "--rule", "2")
 	if read, index, get, one := e.seen(host, root); read || index || get || one {
@@ -572,7 +579,7 @@ func TestReportsAndOwnerCommands(t *testing.T) {
 	if _, err := e.ops("ban", "@cat", "--rule", "2", "--comment-report", first.String()); err == nil || !strings.Contains(err.Error(), "not written by that account") {
 		t.Fatalf("a ban on someone else's comment report: %v", err)
 	}
-	if _, err := e.ops("ban", "@ana", "--rule", "2", "--comment-report", first.String(), "--reason", "x"); err == nil {
+	if _, err := e.ops("ban", "@ana", "--rule", "2", "--comment-report", first.String(), "--reason", "account"); err == nil {
 		t.Fatal("two kinds of evidence were accepted")
 	}
 	e.mustOps("ban", "@ana", "--rule", "2", "--comment-report", first.String())
@@ -616,8 +623,17 @@ func TestReportsAndOwnerCommands(t *testing.T) {
 		t.Fatal("ops_log holds a comment's text")
 	}
 
-	// expire_reports: 90 days, a held one never.
+	// expire_reports: 90 days, a held one never, one a decision rests on
+	// while that decision can be appealed (at most 180 days after it).
 	e.clock.Advance(91 * day)
+	e.run("expire_reports")
+	if e.count(`SELECT count(*) FROM comment_reports r WHERE r.id <> $1 AND NOT EXISTS (SELECT 1 FROM report_holds h WHERE h.kind = 'comment' AND h.report_id = r.id)`, first) != 0 ||
+		e.count(`SELECT count(*) FROM comment_reports r WHERE EXISTS (SELECT 1 FROM report_holds h WHERE h.kind = 'comment' AND h.report_id = r.id)`) == 0 ||
+		e.count(`SELECT count(*) FROM comment_reports WHERE id = $1`, first) != 1 {
+		t.Fatal("expire_reports at 91 days")
+	}
+	e.clock.Advance(90 * day)
+	e.run("expire_mod_events")
 	e.run("expire_reports")
 	if e.count(`SELECT count(*) FROM comment_reports`) != 1 || e.count(`SELECT count(*) FROM comment_reports WHERE id = $1`, first) != 1 {
 		t.Fatal("expire_reports")
@@ -937,7 +953,7 @@ func TestDeleteAccountAndPendingCase(t *testing.T) {
 	dan := e.old("dan")
 	dans := e.post(dan, host, "dan's root")
 	e.reply(ben, host, dans, "under dan", nil)
-	e.mustOps("ban", "@dan", "--rule", "3", "--reason", "test")
+	e.mustOps("ban", "@dan", "--rule", "3", "--reason", "account")
 	if err := e.app.Auth.DeleteWithoutSession(ctx, dan.id, true, nil, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -988,7 +1004,22 @@ func TestRepliesReadWithTheirRoot(t *testing.T) {
 	ana, ben := e.old("ana"), e.old("ben")
 	root := e.post(ana, host, "root")
 	rep := e.reply(ben, host, root, "reply", nil)
-	if err := comments.Hold(ctx, e.app.Pool, rep); err != nil {
+	hold := func(id ids.ID, by *user) error {
+		// A hold after an earlier decision names that decision's last
+		// revision, as the operator's command does.
+		var rev *int
+		if last := e.count(`SELECT coalesce(max(rev), 0) FROM mod_events WHERE comment_id = $1`, id); last > 0 {
+			rev = &last
+		}
+		_, err := comments.Hold(ctx, e.app.Pool, id, comments.Target{Account: &by.id, Rev: rev, Now: e.clock.Now()})
+		return err
+	}
+	restore := func(id ids.ID, by *user) error {
+		rev := e.count(`SELECT rev FROM mod_events WHERE comment_id = $1 AND state = 'active'`, id)
+		_, err := comments.Restore(ctx, e.app.Pool, id, comments.Target{Account: &by.id, Rev: &rev, Now: e.clock.Now()}, false)
+		return err
+	}
+	if err := hold(rep, ben); err != nil {
 		t.Fatal(err)
 	}
 	stop := make(chan struct{})
@@ -1000,10 +1031,10 @@ func TestRepliesReadWithTheirRoot(t *testing.T) {
 			// root visible, reply held: hold the root, restore the reply,
 			// hold the reply, restore the root.
 			steps := []func() error{
-				func() error { return comments.Hold(ctx, e.app.Pool, root) },
-				func() error { return comments.Restore(ctx, e.app.Pool, rep, e.clock.Now()) },
-				func() error { return comments.Hold(ctx, e.app.Pool, rep) },
-				func() error { return comments.Restore(ctx, e.app.Pool, root, e.clock.Now()) },
+				func() error { return hold(root, ana) },
+				func() error { return restore(rep, ben) },
+				func() error { return hold(rep, ben) },
+				func() error { return restore(root, ana) },
 			}
 			for _, step := range steps {
 				if err := step(); err != nil {
@@ -1058,7 +1089,7 @@ func TestReplyCountFollowsBans(t *testing.T) {
 		}
 		return n
 	}
-	ban := func(u *user) { t.Helper(); e.mustOps("ban", "@"+u.handle, "--rule", "3", "--reason", "test") }
+	ban := func(u *user) { t.Helper(); e.mustOps("ban", "@"+u.handle, "--rule", "3", "--reason", "account") }
 	if count() != 1 {
 		t.Fatal("at the start")
 	}
@@ -1235,4 +1266,44 @@ func TestLikedFollowsTheAccount(t *testing.T) {
 	}
 	e.want(e.call("GET", "/v1/comments/liked?cursor=x", ben.token, nil), 400, "malformed")
 	e.want(e.call("GET", "/v1/comments/liked?host="+host, ben.token, nil), 400, "malformed")
+}
+
+// A comment move and its audit row are one transaction: when the row
+// cannot be written, the move does not happen (the hold, its decision and
+// its report holds are all rolled back).
+func TestAMoveWhoseAuditRowFailsChangesNothing(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	ana := e.old("ana")
+	c := e.post(ana, host, "held, then not")
+	failed := errors.New("the audit row could not be written")
+	moved := false
+	_, err := comments.Hold(ctx, e.app.Pool, c, comments.Target{Account: &ana.id, Now: e.clock.Now(),
+		Moved: func(ctx context.Context, tx pgx.Tx, res *comments.Result) error {
+			moved = res.State == "held"
+			return failed
+		}})
+	if !errors.Is(err, failed) || !moved {
+		t.Fatalf("err %v, moved %v", err, moved)
+	}
+	if e.count(`SELECT count(*) FROM comments WHERE id = $1 AND state = 'visible'`, c) != 1 ||
+		e.count(`SELECT count(*) FROM mod_events WHERE comment_id = $1`, c) != 0 {
+		t.Fatal("the hold stayed without its audit row")
+	}
+}
+
+// A comment id a moderation decision still names (its comment expired
+// while an appeal waits, say) is never taken by a new comment: the old
+// decision and its commands would act on it. Another account and the same
+// one are both refused.
+func TestACommentIDADecisionNamesIsNotTakenAgain(t *testing.T) {
+	e := newEnv(t)
+	ana, ben := e.old("ana"), e.old("ben")
+	c := e.post(ana, host, "held, then expired")
+	if _, err := comments.Hold(context.Background(), e.app.Pool, c, comments.Target{Account: &ana.id, Now: e.clock.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	e.exec(`DELETE FROM comments WHERE id = $1`, c) // its thread expired
+	e.want(e.call("POST", "/v1/comments", ben.token, postBody(c, host, "a new comment under an old id", nil, nil)), 409, "id_reused")
+	e.want(e.call("POST", "/v1/comments", ana.token, postBody(c, host, "held, then expired", nil, nil)), 409, "id_reused")
 }

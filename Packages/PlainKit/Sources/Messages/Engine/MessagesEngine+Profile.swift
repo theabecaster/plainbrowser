@@ -25,20 +25,57 @@ extension MessagesEngine {
 
     var ownPhotoURL: URL? { config.directory?.appending(path: "profile-photo.jpg") }
 
-    /// The photo, read from its file the first time it is asked for.
-    func ownPhoto() -> Data? {
-        if !profilePhotoLoaded {
-            profilePhotoLoaded = true
-            profilePhoto = ownPhotoURL.flatMap { try? Data(contentsOf: $0) }
+    enum OwnPhotoRead: Equatable {
+        case absent
+        case loaded(Data)
+        case unreadable
+    }
+
+    /// Reads `profile-photo.jpg`, distinguishing verified absence from a read failure so a
+    /// transient failure never caches `nil` or overwrites the server profile with no photo.
+    func readOwnPhoto() -> OwnPhotoRead {
+        guard let s = scope, s.stored != nil else { return .absent }
+        if s.profilePhotoLoaded {
+            return s.profilePhoto.map(OwnPhotoRead.loaded) ?? .absent
         }
-        return profilePhoto
+        guard let url = ownPhotoURL else {
+            s.profilePhotoLoaded = true
+            s.profilePhoto = nil
+            return .absent
+        }
+        if profilePhotoReadFailuresRemaining > 0 {
+            profilePhotoReadFailuresRemaining -= 1
+            return .unreadable
+        }
+        switch FileRead.bytes(at: url) {
+        case .present(let data):
+            s.profilePhoto = data
+            s.profilePhotoLoaded = true
+            return .loaded(data)
+        case .absent:
+            s.profilePhoto = nil
+            s.profilePhotoLoaded = true
+            return .absent
+        case .unreadable:
+            return .unreadable
+        }
+    }
+
+    /// The photo, read from its file the first time it is asked for (only for a live session
+    /// with stored ownership, never an ownerless file while signed out, C4/A4).
+    func ownPhoto() -> Data? {
+        switch readOwnPhoto() {
+        case .loaded(let data): data
+        case .absent, .unreadable: nil
+        }
     }
 
     func storePhoto(_ data: Data?) {
+        guard let s = scope, s.stored != nil else { return }
         // One kept from before friends got photos may be larger than they take: made to fit.
         let data = data.map { Self.fitPhoto($0) ?? $0 }
-        profilePhoto = data
-        profilePhotoLoaded = true
+        s.profilePhoto = data
+        s.profilePhotoLoaded = true
         guard let url = ownPhotoURL, let directory = config.directory else { return }
         guard let data else {
             try? FileManager.default.removeItem(at: url)
@@ -51,12 +88,42 @@ extension MessagesEngine {
         #endif
     }
 
+    /// Removes `profile-photo.jpg` only when `current.key == expected` (erase path, design §5, A5).
+    /// Attempts removal directly (only a missing-file error counts as already removed) and
+    /// verifies absence through `FileRead.stat` (round 12). Returns true when absent afterwards.
+    @discardableResult
+    func removeProfilePhotoFile(expected: SessionKey) -> Bool {
+        guard current.key == expected else { return false }
+        guard let url = ownPhotoURL else {
+            current.profilePhoto = nil
+            current.profilePhotoLoaded = true
+            return true
+        }
+        if profilePhotoRemoveFails {
+            if case .absent = FileRead.stat(at: url) {
+                current.profilePhoto = nil
+                current.profilePhotoLoaded = true
+                return true
+            }
+            return false
+        }
+        do {
+            try FileRead.removeIfPresent(at: url)
+        } catch {
+            return false
+        }
+        guard case .absent = FileRead.stat(at: url) else { return false }
+        current.profilePhoto = nil
+        current.profilePhotoLoaded = true
+        return true
+    }
+
     var currentProfile: MessagesProfile {
         guard let session else { return MessagesProfile() }
         return MessagesProfile(name: session.profileName, photoJPEG: ownPhoto(), needsName: session.profileAsk == true)
     }
 
-    func emitProfile() { emit(.profile(currentProfile)) }
+    func emitProfile() { emit(.profile(signOutQuarantined ? MessagesProfile() : currentProfile)) }
 
     static func cleanName(_ name: String) -> String {
         String(String.UnicodeScalarView(BodyEncoder.clean(name).unicodeScalars.prefix(64)))
@@ -68,32 +135,36 @@ extension MessagesEngine {
     /// enrolled, else once it is (the handle step saves before the keys exist).
     func setProfile(_ profile: MessagesProfile) async throws {
         await boot()
-        guard session != nil else { throw MessagesError.notSignedIn }
-        if let photo = profile.photoJPEG, photo.count > ProfileSeal.maxPhotoBytes { throw MessagesError.tooLong }
-        let name = Self.cleanName(profile.name)
-        let renamed = name != session?.profileName
-        let rephotographed = profile.photoJPEG != ownPhoto()
-        session?.profileName = name
-        session?.profilePending = .saved
-        session?.profileAsk = nil
-        profileEdits += 1
-        saveSession()
-        if rephotographed { storePhoto(profile.photoJPEG) }
-        emitProfile()
-        // The device where the person saved tells every conversation; the account's other
-        // devices only show it (one upload per conversation, not one per device).
-        if renamed || rephotographed { await announceProfile(removed: rephotographed && profile.photoJPEG == nil) }
-        if rephotographed { await publishAll() }
-        if session?.enrolled == true, store != nil { await syncProfile() }
+        try await withSession {
+            guard session != nil else { throw MessagesError.notSignedIn }
+            if let photo = profile.photoJPEG, photo.count > ProfileSeal.maxPhotoBytes { throw MessagesError.tooLong }
+            let name = Self.cleanName(profile.name)
+            let renamed = name != session?.profileName
+            let rephotographed = profile.photoJPEG != ownPhoto()
+            session?.profileName = name
+            session?.profilePending = .saved
+            session?.profileAsk = nil
+            profileEdits += 1
+            saveSession()
+            if rephotographed { storePhoto(profile.photoJPEG) }
+            emitProfile()
+            // The device where the person saved tells every conversation; the account's other
+            // devices only show it (one upload per conversation, not one per device).
+            if renamed || rephotographed { await announceProfile(removed: rephotographed && profile.photoJPEG == nil) }
+            if rephotographed { await publishAll() }
+            if session?.enrolled == true, store != nil { await syncProfile() }
+        }
     }
 
     /// Not Now on the name step: nothing is asked again on this device.
     func declineProfileName() async {
         await boot()
-        guard session?.profileAsk == true else { return }
-        session?.profileAsk = nil
-        saveSession()
-        emitProfile()
+        await withSession(orElse: ()) {
+            guard session?.profileAsk == true else { return }
+            session?.profileAsk = nil
+            saveSession()
+            emitProfile()
+        }
     }
 
     /// Every accepted conversation hears the new name and photo (they never reach the server in
@@ -110,7 +181,7 @@ extension MessagesEngine {
     /// The account key that opens and seals the profile: this device's, and only while it is the
     /// key of the account's list as this device pinned it.
     func profileKey(_ account: ID16) -> AccountKey? {
-        guard let key = (try? config.secrets.accountKey(account)).flatMap({ $0 }) else { return nil }
+        guard let key = ownAccountKey(account) else { return nil }
         if let pinned = trust[account]?.head.list.accountKey, pinned != key.publicKey { return nil }
         return key
     }
@@ -122,44 +193,48 @@ extension MessagesEngine {
     /// one, review N9), at most every `messagesProfileRecheck`; `force`: the account's other
     /// phone wrote it (a `profile` event, its own `profile` body), read now.
     func syncProfile(force: Bool = false) async {
-        guard !profileSyncing else {
-            profileAgain = profileAgain || force
+        guard let s = scope else { return }
+        guard !s.profileSyncing else {
+            s.profileAgain = s.profileAgain || force
             return
         }
-        if !force, session?.profilePending == nil, session?.profileRevision != nil, let at = profileReadAt,
+        if !force, s.stored?.profilePending == nil, s.stored?.profileRevision != nil, let at = s.profileReadAt,
            nowMs - min(nowMs, at) < UInt64(FixedChoices.messagesProfileRecheck * 1000) {
             return
         }
-        profileSyncing = true
-        defer { profileSyncing = false }
+        s.profileSyncing = true
+        defer { s.profileSyncing = false }
         repeat {
-            profileAgain = false
+            s.profileAgain = false
             await syncProfileOnce()
-        } while profileAgain
+        } while s.live && s.profileAgain
     }
 
     private func syncProfileOnce() async {
+        guard let s = scope else { return }
         // A conflict, or a save made while a request was out, goes round again; three at most.
         for _ in 0..<3 {
-            guard let session, let token, let account = ID16(uuidString: session.accountID), let key = profileKey(account) else { return }
-            let edits = profileEdits
+            guard s.live, let session = s.stored, let token = s.token, let account = ID16(uuidString: session.accountID),
+                  let key = profileKey(account)
+            else { return }
+            let edits = s.profileEdits
             let read: ProfileWire.Read
             do { read = try await api.call("GET", "/v1/account/profile", token: token) } catch {
                 handleSessionError(error, token: token)
                 Self.logFailure("messages.profileRead", error)
                 return
             }
-            guard self.session?.accountID == session.accountID, self.token == token else { return }
-            profileReadAt = nowMs
+            guard s.live, s.token == token else { return }
+            s.profileReadAt = nowMs
             // A save made meanwhile is the newer word: read again with it pending.
-            guard profileEdits == edits else { continue }
+            guard s.profileEdits == edits else { continue }
             let opened = read.blob.map { ProfileSeal.open($0.data, accountKey: key, account: account) }
-            let pending = self.session?.profilePending
+            let pending = s.stored?.profilePending
             switch opened {
             case .newerVersion?:
                 // A newer Plain wrote it: left alone, and this device's copy stays its own.
-                self.session?.profileRevision = read.revision
-                self.session?.profilePending = nil
+                s.stored?.profileRevision = read.revision
+                s.stored?.profilePending = nil
                 saveSession()
                 return
             case .profile(let stored)?:
@@ -169,11 +244,13 @@ extension MessagesEngine {
                 }
             case .otherKey?, .unreadable?, nil:
                 if case .unreadable? = opened { Self.log.error("profile blob unreadable; written anew") }
-                let hasLocal = !(self.session?.profileName.isEmpty ?? true) || ownPhoto() != nil
+                let photoRead = readOwnPhoto()
+                if photoRead == .unreadable { return }
+                let hasLocal = !(s.stored?.profileName.isEmpty ?? true) || photoRead != .absent
                 guard pending != nil || hasLocal else {
                     // Nothing to restore and nothing here: the name is asked for once.
-                    self.session?.profileRevision = read.revision
-                    self.session?.profileAsk = true
+                    s.stored?.profileRevision = read.revision
+                    s.stored?.profileAsk = true
                     saveSession()
                     emitProfile()
                     return
@@ -189,9 +266,15 @@ extension MessagesEngine {
     private enum WriteOutcome { case written, conflict, failed }
 
     private func writeProfile(base: UInt64, key: AccountKey, account: ID16, token: String) async -> WriteOutcome {
-        guard let session else { return .failed }
-        let edits = profileEdits
-        let profile = ProfileSeal.Profile(name: session.profileName, photo: ownPhoto(), updatedAt: nowMs)
+        guard let s = scope, let session = s.stored else { return .failed }
+        let edits = s.profileEdits
+        let photo: Data?
+        switch readOwnPhoto() {
+        case .loaded(let data): photo = data
+        case .absent: photo = nil
+        case .unreadable: return .failed
+        }
+        let profile = ProfileSeal.Profile(name: session.profileName, photo: photo, updatedAt: nowMs)
         let blob: Data
         do { blob = try ProfileSeal.seal(profile, accountKey: key, account: account) } catch {
             Self.log.error("profile too large to seal")
@@ -201,20 +284,27 @@ extension MessagesEngine {
             let written: ProfileWire.Written = try await api.call(
                 "PUT", "/v1/account/profile", token: token, body: ProfileWire.Write(base: base, blob: Wire.B64(blob))
             )
-            guard self.session?.accountID == session.accountID else { return .failed }
-            self.session?.profileRevision = written.revision
-            self.session?.profileAsk = nil
+            guard s.live else { return .failed }
+            s.stored?.profileRevision = written.revision
+            s.stored?.profileAsk = nil
             // A save made while this one was out still waits for its own write.
-            if profileEdits == edits { self.session?.profilePending = nil }
+            if s.profileEdits == edits { s.stored?.profilePending = nil }
             saveSession()
             emitProfile()
-            return profileEdits == edits ? .written : .conflict
+            return s.profileEdits == edits ? .written : .conflict
         } catch {
             if error.code == "revision_conflict" { return .conflict }
             handleSessionError(error, token: token)
             Self.logFailure("messages.profileWrite", error)
             return .failed
         }
+    }
+
+    /// This account's name as its friends' phones show it (`ShownName`): what a mention of it
+    /// covers (docs/research/group-mentions-design.md §4.3).
+    var ownShownName: String? {
+        guard let handle = own?.handle ?? session?.handle else { return ShownName.given(session?.profileName) }
+        return ShownName.of(name: session?.profileName, handle: handle)
     }
 
     private func adoptProfile(_ stored: ProfileSeal.Profile, revision: UInt64) async {

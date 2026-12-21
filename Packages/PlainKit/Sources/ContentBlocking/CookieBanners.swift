@@ -374,6 +374,7 @@ public final class CookieBanners {
             "enableHeuristicDetection": false,
             "heuristicMode": "off",
             "detectRetries": FixedChoices.cookieBannerDetectRetries,
+            "detectionBatchSize": FixedChoices.cookieBannerDetectionBatchSize,
             "isMainWorld": false,
             "prehideTimeout": FixedChoices.cookieBannerPrehideTimeout,
             "logs": ["lifecycle": false, "rulesteps": false, "detectionsteps": false, "evals": false,
@@ -381,11 +382,24 @@ public final class CookieBanners {
         ]
     }
 
+    /// How a banner was answered, for the signpost, once a message settles it. Only the last
+    /// message of a success says whether the rule clicked a rejection or just hid the banner.
+    static func answer(type: String, body: [String: Any]) -> String? {
+        switch type {
+        case "optOutResult": body["result"] as? Bool == true ? nil : "failed"
+        case "autoconsentDone": body["isCosmetic"] as? Bool == true ? "hidden" : "rejected"
+        default: nil
+        }
+    }
+
     fileprivate func receive(_ message: WKScriptMessage) async -> Any? {
         guard let body = message.body as? [String: Any], let type = body["type"] as? String,
               let webView = message.webView, let resources else { return nil }
         let frame = message.frameInfo
         onMessage?(type, body)
+        if let answer = Self.answer(type: type, body: body) {
+            Signposts.signposter.emitEvent(Signposts.cookieBannerAnswered, "\(answer)")
+        }
         switch type {
         case "page":
             // The probe's first word: a site turned off stops it, a site with its own rule gets
@@ -446,7 +460,6 @@ public final class CookieBanners {
         case "optOutResult":
             unhide(in: webView, frame: frame)
             let succeeded = body["result"] as? Bool ?? false
-            Signposts.signposter.emitEvent(Signposts.cookieBannerAnswered, "\(succeeded ? "rejected" : "failed")")
             if succeeded { noteAnswer(on: webView.url, in: webView) }
             onAnswered?(webView, succeeded)
             return nil

@@ -1,6 +1,7 @@
 #if canImport(UIKit)
-import UIKit
+import DesignSystem
 import PlainTestSupport
+import UIKit
 import XCTest
 @testable import TabGalleryUI
 
@@ -62,6 +63,23 @@ final class TabGalleryViewTests: XCTestCase {
         XCTAssertLessThan(screenX(left, in: gallery) - leftBefore, 20)
     }
 
+    /// M2 (bug audit): Search Tabs needs a second card; one split card is one card, so the wide
+    /// grid offers none for it (docs/state-rules.md, "More -> Search Tabs").
+    func testOneSplitCardOffersNoSearch() {
+        let data = SplitPairData()
+        let gallery = show(data, size: CGSize(width: 951, height: 669))
+        gallery.traitOverrides.horizontalSizeClass = .regular
+        gallery.view.setNeedsLayout()
+        gallery.view.layoutIfNeeded()
+        XCTAssertEqual(gallery.metrics.style, .grid)
+        XCTAssertFalse(gallery.canSearchTabs, "one split card is one card")
+        // A third tab is a second card.
+        data.tabs.append(TabGalleryItem(id: UUID(), title: "C", url: URL(string: "https://c.example")))
+        gallery.reloadTabs(animated: false)
+        gallery.view.layoutIfNeeded()
+        XCTAssertTrue(gallery.canSearchTabs)
+    }
+
     func testRegularWidthIsAGrid() {
         let data = TabGalleryDemoData(count: 30)
         let gallery = show(data, size: CGSize(width: 951, height: 669))
@@ -116,6 +134,175 @@ final class TabGalleryViewTests: XCTestCase {
         XCTAssertEqual(gallery.scrollView.contentOffset.x, gallery.metrics.restingOffset(for: 3), accuracy: 0.5)
         XCTAssertGreaterThan(gallery.motion.scrollShift, 0)
         XCTAssertEqual(screenX(gallery.cards[previous]!, in: gallery), before, accuracy: 0.5)
+    }
+
+    /// Closing a card shrinks and fades its body as it rises off the screen, then resets it when
+    /// it returns to the pool.
+    func testAClosedCardShrinksAndFadesAsItRises() throws {
+        // Pure mapping across the close flight's progress.
+        let atStart = CardDrag.closeLook(progress: 0)
+        XCTAssertEqual(atStart.scale, 1, accuracy: 0.0001)
+        XCTAssertEqual(atStart.alpha, 1, accuracy: 0.0001)
+        let atMid = CardDrag.closeLook(progress: 0.5)
+        XCTAssertGreaterThan(atMid.scale, Motion.closeScale)
+        XCTAssertLessThan(atMid.scale, 1)
+        XCTAssertGreaterThan(atMid.alpha, 0)
+        XCTAssertLessThan(atMid.alpha, 1)
+        let atEnd = CardDrag.closeLook(progress: 1)
+        XCTAssertEqual(atEnd.scale, Motion.closeScale, accuracy: 0.0001)
+        XCTAssertEqual(atEnd.alpha, 0, accuracy: 0.0001)
+
+        // Live flight from closing a card in a 5-card gallery.
+        let data = TabGalleryDemoData(count: 5, selectedIndex: 2)
+        let gallery = show(data)
+        let closingID = data.tabs[2].id
+        let card = try XCTUnwrap(gallery.cards[closingID])
+        gallery.closeTab(closingID)
+        XCTAssertTrue(card.isLeaving)
+
+        // Step the SpringDriver at 120 Hz to roughly halfway through the rise.
+        var frames = 0
+        while (card.closeProgressForTesting ?? 0) < 0.45, card.isSwiping, frames < 600 {
+            card.stepFlightForTesting(by: 1.0 / 120)
+            frames += 1
+        }
+        let midProgress = try XCTUnwrap(card.closeProgressForTesting)
+        XCTAssertGreaterThanOrEqual(midProgress, 0.45)
+        XCTAssertLessThan(midProgress, 0.8, "stepping at 120 Hz catches the card mid-fade")
+        XCTAssertLessThan(card.body.transform.ty, 0, "the card is rising")
+        XCTAssertGreaterThan(card.body.transform.a, Motion.closeScale)
+        XCTAssertLessThan(card.body.transform.a, 1)
+        XCTAssertEqual(card.body.transform.d, card.body.transform.a, accuracy: 0.0001)
+        XCTAssertGreaterThan(card.body.alpha, 0)
+        XCTAssertLessThan(card.body.alpha, 1)
+
+        // Clear before the end of the flight, while still flying off screen.
+        while (card.closeProgressForTesting ?? 0) < 0.85, card.isSwiping, frames < 600 {
+            card.stepFlightForTesting(by: 1.0 / 120)
+            frames += 1
+        }
+        XCTAssertTrue(card.isSwiping, "the card is still flying when it finishes fading")
+        XCTAssertEqual(card.body.alpha, 0, accuracy: 0.0001)
+
+        // Finish the flight: retired to the pool, reset for reuse.
+        card.settleFlightForTesting()
+        XCTAssertFalse(card.isSwiping)
+        XCTAssertFalse(card.isLeaving)
+        XCTAssertTrue(card.isHidden)
+        XCTAssertEqual(card.body.alpha, 1, accuracy: 0.0001)
+        XCTAssertEqual(card.body.transform, .identity)
+    }
+
+    /// Closing a card away from the selected tab keeps the scroll offset steady and reflows the
+    /// visible cards in place without jumping back to the selected card.
+    func testACloseKeepsTheScrollOffsetAndTheCardsInView() throws {
+        let data = TabGalleryDemoData(count: 10, selectedIndex: 0)
+        let gallery = show(data)
+        gallery.scrollView.contentOffset.x = gallery.metrics.restingOffset(for: 6)
+        gallery.layoutCards()
+
+        let card5ID = data.tabs[5].id
+        let card6ID = data.tabs[6].id
+        let card7ID = data.tabs[7].id
+        let card5 = try XCTUnwrap(gallery.cards[card5ID])
+        let card6 = try XCTUnwrap(gallery.cards[card6ID])
+        let card7 = try XCTUnwrap(gallery.cards[card7ID])
+        let offsetBefore = gallery.scrollView.contentOffset.x
+        let card5X = screenX(card5, in: gallery)
+        let card6X = screenX(card6, in: gallery)
+        let card7X = screenX(card7, in: gallery)
+        XCTAssertGreaterThan(card7X, card6X, "card 7 starts to the right of card 6")
+
+        gallery.closeTab(card6ID)
+        gallery.motion.settleForTesting()
+        gallery.settleDeparturesForTesting()
+
+        XCTAssertEqual(gallery.scrollView.contentOffset.x, offsetBefore, accuracy: 0.5)
+        let card5After = try XCTUnwrap(gallery.cards[card5ID])
+        let card7After = try XCTUnwrap(gallery.cards[card7ID])
+        XCTAssertEqual(screenX(card7After, in: gallery), card6X, accuracy: 0.5)
+        XCTAssertEqual(screenX(card5After, in: gallery), card5X, accuracy: 0.5)
+        XCTAssertTrue(card6.isHidden, "the departed card retired to the pool")
+    }
+
+    /// The `gallery.cardClose` interval stays open until both the reflow and the departing card's
+    /// flight finish, even when closing the trailing card has little or no reflow of its own.
+    func testTheCardCloseIntervalWaitsForTheFlight() throws {
+        let data = TabGalleryDemoData(count: 5, selectedIndex: 4)
+        let gallery = show(data)
+        let trailing = data.tabs[4].id
+        let card = try XCTUnwrap(gallery.cards[trailing])
+        XCTAssertEqual(gallery.pendingCardCloses, 0)
+
+        gallery.closeTab(trailing)
+        XCTAssertEqual(gallery.pendingCardCloses, 1)
+
+        gallery.motion.settleForTesting()
+        XCTAssertFalse(gallery.motion.isRunning, "reflow finished")
+        XCTAssertTrue(card.isLeaving, "the departing card is still flying")
+        XCTAssertEqual(gallery.pendingCardCloses, 1, "the close waits for the card's flight")
+
+        gallery.settleDeparturesForTesting()
+        XCTAssertFalse(card.isLeaving)
+        XCTAssertEqual(gallery.pendingCardCloses, 0)
+
+        // Closing a trailing card when the scroll offset already fits the shorter list finishes
+        // reflow synchronously (CardMotion has nothing to move), and still waits for the flight.
+        gallery.scrollView.contentOffset.x = gallery.metrics.restingOffset(for: 2)
+        gallery.layoutCards()
+        let nextTrailing = data.tabs[3].id
+        let nextCard = try XCTUnwrap(gallery.cards[nextTrailing])
+        gallery.closeTab(nextTrailing)
+        XCTAssertFalse(gallery.motion.isRunning, "no reflow to run")
+        XCTAssertTrue(nextCard.isLeaving)
+        XCTAssertEqual(gallery.pendingCardCloses, 1)
+
+        gallery.settleDeparturesForTesting()
+        XCTAssertFalse(nextCard.isLeaving)
+        XCTAssertEqual(gallery.pendingCardCloses, 0)
+    }
+
+    /// Closing the last card empties the list without ending `gallery.cardClose` early: the
+    /// interval stays open until the departing card's flight finishes.
+    func testTheLastCardsCloseIntervalWaitsForItsFlight() throws {
+        let data = TabGalleryDemoData(count: 1, selectedIndex: 0)
+        let gallery = show(data)
+        let only = data.tabs[0].id
+        let card = try XCTUnwrap(gallery.cards[only])
+        XCTAssertEqual(gallery.pendingCardCloses, 0)
+
+        gallery.closeTab(only)
+        XCTAssertTrue(data.tabs.isEmpty)
+        XCTAssertTrue(card.isLeaving)
+        XCTAssertEqual(gallery.pendingCardCloses, 1)
+
+        gallery.settleDeparturesForTesting()
+        XCTAssertFalse(card.isLeaving)
+        XCTAssertEqual(gallery.pendingCardCloses, 0)
+    }
+
+    /// Leaving the window mid-flight stops the departing card's update link; `viewDidDisappear`
+    /// finishes the flight at once so the card retires to the pool and `gallery.cardClose` ends.
+    func testAFlightCutShortByLeavingTheWindowEndsTheClose() throws {
+        let data = TabGalleryDemoData(count: 3, selectedIndex: 0)
+        let gallery = show(data)
+        let first = data.tabs[0].id
+        let card = try XCTUnwrap(gallery.cards[first])
+        XCTAssertEqual(gallery.pendingCardCloses, 0)
+
+        gallery.closeTab(first)
+        gallery.motion.settleForTesting()
+        XCTAssertTrue(card.isLeaving, "the departing card is still flying")
+        XCTAssertEqual(gallery.pendingCardCloses, 1)
+
+        gallery.view.removeFromSuperview()
+        gallery.viewDidDisappear(false)
+        XCTAssertEqual(gallery.pendingCardCloses, 0)
+        XCTAssertFalse(card.isLeaving)
+        XCTAssertFalse(card.isSwiping)
+        XCTAssertTrue(card.isHidden, "the departed card retired to the pool")
+        XCTAssertEqual(card.body.alpha, 1, accuracy: 0.0001)
+        XCTAssertEqual(card.body.transform, .identity)
     }
 
     func testTransitionZoomsTheGalleryAroundTheCard() async {
@@ -905,6 +1092,30 @@ private final class LateIconData: TabGalleryDataSource {
         faviconRequests += 1
         return iconReady ? UIImage(systemName: "star") : nil
     }
+    func selectTab(_ id: UUID) {}
+    func closeTab(_ id: UUID) {}
+    func closeAllTabs() {}
+    func moveTab(_ id: UUID, to index: Int) {}
+    func newTab() -> UUID { UUID() }
+    func reopenClosedTab() -> UUID? { nil }
+}
+/// Two tabs as one split, with Search Tabs available.
+@MainActor
+private final class SplitPairData: TabGalleryDataSource {
+    var tabs = [
+        TabGalleryItem(id: UUID(), title: "A", url: URL(string: "https://a.example")),
+        TabGalleryItem(id: UUID(), title: "B", url: URL(string: "https://b.example")),
+    ]
+    let splitID = UUID()
+    var selectedTabID: UUID? { tabs.first?.id }
+    var canReopenClosedTab: Bool { false }
+    var canSearchTabs: Bool { true }
+    var splits: [TabListSplit] {
+        [TabListSplit(id: splitID, left: tabs[0].id, right: tabs[1].id, focused: 0, isOnScreen: true)]
+    }
+
+    func thumbnail(for id: UUID) async -> UIImage? { nil }
+    func favicon(for id: UUID) async -> UIImage? { nil }
     func selectTab(_ id: UUID) {}
     func closeTab(_ id: UUID) {}
     func closeAllTabs() {}

@@ -137,7 +137,7 @@ import Testing
         func url(_ s: String) -> URL { URL(string: s)! }
         #expect(HostCorrection.isPublicName(url("https://developer.apple.clm/documentation")))
         #expect(HostCorrection.isPublicName(url("http://example.com")))
-        #expect(!HostCorrection.isPublicName(url("http://192.168.1.159")))
+        #expect(!HostCorrection.isPublicName(url("http://192.168.0.10")))
         #expect(!HostCorrection.isPublicName(url("http://localhost:8080")))
         #expect(!HostCorrection.isPublicName(url("https://example.com:8443")))
         #expect(!HostCorrection.isPublicName(url("http://printer.local")))

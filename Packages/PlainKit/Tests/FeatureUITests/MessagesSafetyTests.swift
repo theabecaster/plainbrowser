@@ -108,8 +108,9 @@ import Testing
     }
 
     @Test func ruleTitles() {
-        #expect((1...9).allSatisfy { MessagesRule.title($0) != nil })
-        #expect(MessagesRule.title(0) == nil && MessagesRule.title(10) == nil)
+        // 1 to 9 for everyone; 10 and 11 are Site Comments' own (named on Notices, 2026-12-09).
+        #expect((1...11).allSatisfy { MessagesRule.title($0) != nil })
+        #expect(MessagesRule.title(0) == nil && MessagesRule.title(12) == nil)
         #expect(ReportCategory.allCases.map(\.rawValue) == [1, 2, 3, 4, 5])
     }
 
@@ -141,6 +142,80 @@ import Testing
         #expect(sent.chosen == [chosen] && sent.context == model.selection.context)
         #expect(sent.reported == [message.sender.accountID])
         #expect(engine.blockedIDs == [message.sender.accountID] && model.blocked)
+    }
+
+    // MARK: Reactions and group members (App Review 1.2, ugc-report-block)
+
+    /// The group "Saturday hike": Eli's "Count me in", with Dario's ❤️ on it.
+    private func hike(_ engine: FakeEngine) async throws -> (group: String, message: MessageItem, dario: Friend) {
+        _ = try await ana(engine) // the conversations are in
+        let group = try #require(engine.conversations.first { $0.title == "Saturday hike" })
+        // A report's load waits for the group's first window; the thread lives while the model holds it.
+        let loader = ReportModel(target: .conversation(id: group.id), engine: engine)
+        await loader.load()
+        let thread = engine.thread(for: group.id)
+        defer { withExtendedLifetime(loader) {} }
+        let message = try #require(thread.messages.first { $0.text == "Count me in" })
+        let map = try #require(thread.messages.first { $0.text == "Who has the map?" })
+        let dario = Friend(id: map.sender.accountID, handle: map.sender.handle ?? "", name: map.sender.name, conversationID: group.id)
+        return (group.id, message, dario)
+    }
+
+    @Test func aReactionIsReportedAsItsEmoji() async throws {
+        let engine = FakeEngine()
+        let (group, message, dario) = try await hike(engine)
+        let target = ReportTarget.reaction(
+            conversationID: group, messageID: message.id, authorID: message.sender.accountID, reactor: dario, emoji: "❤️"
+        )
+        let model = ReportModel(target: target, engine: engine)
+        await model.load()
+        #expect(model.phase == .ready)
+        let id = ReportedReactionID.make(messageID: message.id, authorID: message.sender.accountID, reactorID: dario.id, emoji: "❤️")
+        #expect(model.selection.chosen == [id])
+        let reaction = try #require(model.candidates.first { $0.id == id })
+        #expect(reaction.reportFullText == "❤️" && reaction.sender.accountID == dario.id)
+        #expect(model.person?.id == dario.id)
+        model.category = .harassment
+        model.alsoBlock = true
+        await model.send()
+        #expect(model.phase == .done(queued: false))
+        let sent = try #require(engine.reports.first)
+        #expect(sent.chosen == [id] && sent.reported == [dario.id])
+        #expect(engine.blockedIDs == [dario.id])
+    }
+
+    /// A reaction this device keeps no envelope for, or changed since the card showed it: nothing
+    /// to send, Block is the way.
+    @Test func aReactionWithoutItsEnvelopeOffersBlock() async throws {
+        let engine = FakeEngine()
+        let (group, message, dario) = try await hike(engine)
+        let nobody = Friend(id: "00000000-0000-7000-8000-00000000ffff", handle: "nobody", conversationID: group)
+        let author = message.sender.accountID
+        for (who, emoji) in [(nobody, "👍"), (dario, "👍")] {
+            let model = ReportModel(
+                target: .reaction(conversationID: group, messageID: message.id, authorID: author, reactor: who, emoji: emoji), engine: engine
+            )
+            await model.load()
+            #expect(model.phase == .empty && model.person?.id == who.id)
+        }
+    }
+
+    /// A group member's row: their latest message in the group starts chosen.
+    @Test func aGroupMemberIsReportedFromTheGroup() async throws {
+        let engine = FakeEngine()
+        let (_, _, dario) = try await hike(engine)
+        let model = ReportModel(target: .person(dario), engine: engine)
+        await model.load()
+        #expect(model.phase == .ready)
+        let chosen = try #require(model.candidates.first { model.selection.isChosen($0.id) })
+        #expect(chosen.text == "Who has the map?" && model.person?.id == dario.id)
+    }
+
+    @Test func reactionIDsRoundTrip() {
+        let parts = ReportedReactionID.parse(ReportedReactionID.make(messageID: "AB-1", authorID: "EF-3", reactorID: "CD-2", emoji: "👩🏽‍🚀"))
+        #expect(parts == ReportedReactionID.Parts(messageID: "ab-1", authorID: "ef-3", reactorID: "cd-2", emoji: "👩🏽‍🚀"))
+        #expect(ReportedReactionID.parse("018f2f6e-0000-7000-8000-000000000001") == nil)
+        #expect(ReportedReactionID.parse("reaction:a::c:x") == nil)
     }
 
     @Test func hiddenMessagesAreNeverChoicesNorContext() async throws {
@@ -293,6 +368,108 @@ import Testing
         #expect(noticed == 6)
     }
 
+    /// The message menu's Report… shows only on a message the sheet can send (docs/state-rules.md,
+    /// "Report… (message menu)"): never one that would open on "No messages to report."
+    @Test func messageMenuOffersReportOnlyForAReportableMessage() {
+        let engine = FakeEngine()
+        let now = Date(timeIntervalSince1970: 100 * 24 * 3600)
+        let ana = MessageItem.Sender(accountID: "a1", handle: "ana", isMe: false)
+        let me = MessageItem.Sender(accountID: "me", handle: "me", isMe: true)
+        func offers(_ sender: MessageItem.Sender, _ content: MessageItem.Content, daysAgo: Double = 1) -> Bool {
+            let item = MessageItem(id: "m", conversationID: "c", sender: sender, sentAt: now.addingTimeInterval(-daysAgo * 24 * 3600), content: content)
+            return engine.canReport(item, now: now)
+        }
+        #expect(offers(ana, .text("hi")))
+        #expect(offers(ana, .text("hi"), daysAgo: 29.9))
+        #expect(!offers(ana, .text("hi"), daysAgo: 30), "its evidence is kept 30 days")
+        #expect(!offers(ana, .text("hi"), daysAgo: 45))
+        #expect(!offers(me, .text("hi")), "never one's own")
+        #expect(!offers(ana, .unsent))
+        #expect(!offers(ana, .unreadable))
+        #expect(!offers(ana, .unsupported))
+    }
+
+    /// A hidden message offers no Report…, even while its cover is lifted for a look: the sheet
+    /// leaves it out (unhide it first to report it).
+    @Test func aHiddenMessageOffersNoReport() async throws {
+        let engine = FakeEngine()
+        let dm = try await ana(engine)
+        let model = ReportModel(target: .conversation(id: dm.id), engine: engine)
+        await model.load()
+        let item = try #require(model.candidates.last)
+        #expect(engine.canReport(item))
+        engine.service.setHidden(true, messageID: item.id, conversationID: dm.id)
+        #expect(!engine.canReport(item), "a Hide set on this device counts at once")
+    }
+
+    /// report-gaps: a stranger from People Nearby, with no conversation, is reported by what their
+    /// row showed (username and name), with no message; the report names them alone.
+    @Test func aStrangerNearbyIsReportedByTheirProfile() async throws {
+        let engine = FakeEngine()
+        _ = try await ana(engine)
+        let zed = Friend(id: "00000000-0000-7000-8000-00000000abcd", handle: "zed", name: "Zed Fake")
+        let model = ReportModel(target: .nearby(zed), engine: engine)
+        await model.load()
+        #expect(model.phase == .ready)
+        #expect(model.profile == ReportedProfile(handle: "zed", name: "Zed Fake"))
+        #expect(model.selection.chosen.isEmpty && model.person?.id == zed.id)
+        #expect(!model.canSend, "a reason first")
+        model.category = .spam
+        #expect(model.canSend)
+        model.alsoBlock = true
+        await model.send()
+        #expect(model.phase == .done(queued: false))
+        let sent = try #require(engine.reports.first)
+        #expect(sent.profile == ReportedProfile(handle: "zed", name: "Zed Fake"))
+        #expect(sent.reported == [zed.id] && sent.chosen.isEmpty && sent.conversation.isEmpty)
+        #expect(engine.blockedIDs == [zed.id])
+    }
+
+    /// A person nearby with a conversation: their profile goes, and their latest message there
+    /// starts chosen with it.
+    @Test func aPersonNearbyWithAConversationSendsBoth() async throws {
+        let engine = FakeEngine()
+        let dm = try await ana(engine)
+        let thread = engine.thread(for: dm.id)
+        while !thread.isLoaded {
+            await withCheckedContinuation { (loaded: CheckedContinuation<Void, Never>) in
+                withObservationTracking { _ = thread.isLoaded } onChange: { loaded.resume() }
+            }
+        }
+        let last = try #require(thread.messages.last { !$0.sender.isMe && $0.text != nil })
+        let anaFriend = Friend(id: last.sender.accountID, handle: last.sender.handle ?? "ana", name: "Ana", conversationID: dm.id)
+        let model = ReportModel(target: .nearby(anaFriend), engine: engine)
+        await model.load()
+        #expect(model.phase == .ready && model.profile != nil)
+        #expect(model.selection.chosen == [last.id])
+        // The profile is evidence enough: the message may be left out, and back in.
+        model.toggle(last.id)
+        #expect(model.selection.chosen.isEmpty && model.phase == .ready)
+        model.toggle(last.id)
+        #expect(model.selection.chosen == [last.id])
+        model.category = .harassment
+        await model.send()
+        let sent = try #require(engine.reports.first)
+        #expect(sent.profile?.handle == anaFriend.handle.lowercased() && sent.chosen == [last.id] && sent.reported == [anaFriend.id])
+    }
+
+    /// report-gaps: a group's new name or photo by someone else is a report's choice, as its line
+    /// reads, but only when this device keeps its envelope; one's own line never is.
+    @Test func aGroupLineIsReportableOnlyWithItsEnvelope() {
+        let dario = MessageItem.Sender(accountID: "d", handle: "dario", name: "Dario", isMe: false)
+        let me = MessageItem.Sender(accountID: "m", handle: "me", name: "Me", isMe: true)
+        let now = Date()
+        let rename = MessageItem(id: "R", conversationID: "g", sender: dario, sentAt: now, content: .notice(.renamed("Rude name")))
+        let photo = MessageItem(id: "P", conversationID: "g", sender: dario, sentAt: now, content: .notice(.photoChanged(removed: false)))
+        let older = MessageItem(id: "O", conversationID: "g", sender: dario, sentAt: now, content: .notice(.renamed("Before")))
+        let mine = MessageItem(id: "M", conversationID: "g", sender: me, sentAt: now, content: .notice(.renamed("Mine")))
+        let added = MessageItem(id: "A", conversationID: "g", sender: dario, sentAt: now, content: .notice(.added([me])))
+        let list = ReportModel.reportable([rename, photo, older, mine, added], hidden: [], groupLines: ["R", "P", "M", "A"], now: now)
+        #expect(list.map(\.id) == ["R", "P"])
+        #expect(rename.reportFullText == "Dario named the group “Rude name”.")
+        #expect(photo.reportFullText == "Dario changed the group photo.")
+    }
+
     @Test func aPersonWithNothingToReportIsEmpty() async throws {
         let engine = FakeEngine()
         _ = try await ana(engine)
@@ -321,7 +498,11 @@ import Testing
 /// The preview engine, with reports recorded and failures on demand.
 @MainActor
 private final class FakeEngine: MessagesSafetyEngine {
-    struct Sent { let category: Int; let note: String; let reported: [String]; let chosen: [String]; let context: [String] }
+    struct Sent {
+        let category: Int; let note: String; let reported: [String]; let chosen: [String]; let context: [String]
+        var conversation = ""
+        var profile: ReportedProfile?
+    }
 
     let service = MessagesService.preview()
     var failure: MessagesError?
@@ -350,13 +531,24 @@ private final class FakeEngine: MessagesSafetyEngine {
     }
     func report(
         conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
-        contextMessageIDs: [String], seenThroughSeq: Int64?
+        contextMessageIDs: [String], seenThroughSeq: Int64?, profile: ReportedProfile?
     ) async throws -> Bool {
         if let failure { throw failure }
-        reports.append(Sent(category: category, note: note, reported: reportedAccountIDs, chosen: chosenMessageIDs, context: contextMessageIDs))
+        reports.append(Sent(
+            category: category, note: note, reported: reportedAccountIDs, chosen: chosenMessageIDs, context: contextMessageIDs,
+            conversation: conversationID, profile: profile
+        ))
         return true
     }
     func readReceipts() async -> Bool { true }
     func setReadReceipts(_ on: Bool) async throws {}
     func banRule() async throws -> Int? { rule }
+    func mediaHiddenAhead(in conversationID: String) -> Bool? { service.mediaHiddenAhead(in: conversationID) }
+    func hiddenAheadIDs(in conversationID: String) -> Set<String> { service.hiddenAheadIDs(in: conversationID) }
+    func reportableReaction(_ reaction: ReportedReactionID.Parts, conversationID: String) async -> Date? {
+        await service.reportableReaction(reaction, conversationID: conversationID)
+    }
+    func reportableNoticeIDs(in conversationID: String) async -> Set<String> {
+        await service.reportableNoticeIDs(in: conversationID)
+    }
 }

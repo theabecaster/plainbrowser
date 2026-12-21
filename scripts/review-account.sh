@@ -14,9 +14,10 @@
 #   scripts/review-account.sh bot-keychain <host>  copy plain-review-team into <host>'s login Keychain
 #                                                  (the Mac that runs `launchagent.sh --review`): a
 #                                                  test Mac's alias (mac2) or an ssh host name
-#   scripts/review-account.sh reset [api]          delete the reviewer's account through the API, as the
+#   scripts/review-account.sh reset [team <id>] [api]  delete the reviewer's (or, with team, Plain Team's
+#                                                  account <id>) through the API, as the
 #                                                  app's Delete Account does (default api: production);
-#                                                  then run `railway ssh -- plain-server review setup`
+#                                                  then run `railway ssh -- ./plain-server review setup`
 #   scripts/review-account.sh address              print the reviewer's address (for App Store Connect)
 #   scripts/review-account.sh code                 copy the reviewer's code to the clipboard (not printed)
 set -eu
@@ -68,7 +69,7 @@ rotate)
   store $REVIEW "$(account_of $REVIEW)" "$r"
   store $TEAM "$(account_of $TEAM)" "$t"
   unset r t old_r old_t
-  print "new codes for $REVIEW and $TEAM (same addresses); now: railway, a redeploy, bot-keychain <host>, then railway ssh -- plain-server review unlock"
+  print "new codes for $REVIEW and $TEAM (same addresses); now: railway, a redeploy, bot-keychain <host>, then railway ssh -- ./plain-server review unlock"
   ;;
 railway)
   have $REVIEW && have $TEAM || die "run generate first"
@@ -98,10 +99,15 @@ bot-keychain)
   print "copied $TEAM to $host's login Keychain"
   ;;
 reset)
-  api=${2:-https://api.plainbrowser.com}
-  have $REVIEW || die "run generate first"
+  # reset [team [<expected account id>]] [api]: the reviewer by default; `team` deletes Plain Team's
+  # review-made account (docs/messages-prod-deploy.md §11 step 3), and only when it is the expected id.
+  item=$REVIEW who=reviewer expect=""
+  if [ "${2:-}" = team ]; then item=$TEAM who=team expect=${3:-}; shift 2; [ -n "$expect" ] && shift; else shift; fi
+  [ "$who" = team ] && [ -z "$expect" ] && die "reset team needs the account id it must delete (review status prints it)"
+  api=${1:-https://api.plainbrowser.com}
+  have $item || die "run generate first"
   # The address and code go to Python on stdin, never in its arguments or environment.
-  { account_of $REVIEW; code_of $REVIEW; } | /usr/bin/python3 -I -c '
+  { account_of $item; code_of $item; } | /usr/bin/python3 -I -c '
 import json, sys, urllib.request, urllib.error
 api = sys.argv[1]
 email, code = sys.stdin.readline().strip(), sys.stdin.readline().strip()
@@ -119,12 +125,14 @@ if s != 204: sys.exit("start: %d %s (retry in a minute if rate_limited)" % (s, b
 s, b = call("/v1/auth/email/finish", {"email": email, "code": code, "allow_create": False})
 if s == 401 and b.get("error") == "email_code_expired":
     # The server stores the review code only for the marked account: none to delete.
-    print("the reviewer has no account to delete (check: railway ssh -- plain-server review status)"); sys.exit(0)
+    print("the reviewer has no account to delete (check: railway ssh -- ./plain-server review status)"); sys.exit(0)
 if s != 200: sys.exit("finish: %d %s (a wrong code: are the Keychain and Railway codes the same?)" % (s, b.get("error")))
 account = b["account"]["id"]
+who, expect = sys.argv[2], sys.argv[3]
+if expect and account != expect: sys.exit("refused: signed in as %s, expected %s; nothing deleted" % (account, expect))
 s, b = call("/v1/account/delete", {}, b["session_token"])
 if s != 200: sys.exit("delete: %d %s" % (s, b.get("error")))
-print("deleted the reviewer account %s; now run: railway ssh -- plain-server review setup" % account)' "$api"
+print("deleted the %s account %s; now run: railway ssh -- ./plain-server review setup" % (who, account))' "$api" "$who" "$expect"
   ;;
 address)
   have $REVIEW || die "run generate first"

@@ -397,6 +397,56 @@ func TestPingCap(t *testing.T) {
 	}
 }
 
+// The hourly ping cap (group mentions): 10 pinging messages a clock hour per sender per
+// conversation; a message the minute cap lowered does not count toward the hour.
+func TestPingHourCap(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, _, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	ben, _, btok := e.signUp("ben")
+	ben.first(btok)
+	e.friends(ana, ben)
+	conv, hash := e.dm(ana, ad, ben)
+	to := append(e.targets(atok, ana.account), e.targets(atok, ben.account)...)
+	e.clock.Set(time.Date(2026, 12, 6, 9, 0, 1, 0, time.UTC))
+	got := []string{}
+	send := func() {
+		d := e.newDraft(ana.account, conv, 1, hash, protocol.ClassMessage, protocol.NotifyPing, to)
+		e.want(e.call("POST", "/v1/bundles", atok, d.wire()), 200, "")
+	}
+	// Four in the first minute: three pings, one lowered by the minute (not counted for the hour).
+	for i := 0; i < 4; i++ {
+		send()
+	}
+	// Then three a minute: the hour lets 7 more through (10 in all), the rest are normal.
+	for m := 1; m <= 4; m++ {
+		e.clock.Set(time.Date(2026, 12, 6, 9, m, 1, 0, time.UTC))
+		for i := 0; i < 3; i++ {
+			send()
+		}
+	}
+	for _, r := range rowsOf(e.queue(btok, 1)) {
+		got = append(got, r["notify"].(string))
+	}
+	pings := 0
+	for _, n := range got {
+		if n == "ping" {
+			pings++
+		}
+	}
+	if len(got) != 16 || pings != 10 || got[3] != "normal" || got[15] != "normal" {
+		t.Fatalf("notify values: %v", got)
+	}
+	// The next clock hour starts again.
+	e.clock.Set(time.Date(2026, 12, 6, 10, 0, 1, 0, time.UTC))
+	send()
+	rows := rowsOf(e.queue(btok, 1))
+	if last := rows[len(rows)-1]["notify"].(string); last != "ping" {
+		t.Fatalf("the next hour: %s", last)
+	}
+}
+
 // Protocol §10 through the endpoints: a group's create, add, remove and
 // leave, the commit rows, staleness and idempotency.
 func TestGroupCommits(t *testing.T) {

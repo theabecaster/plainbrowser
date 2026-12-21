@@ -12,8 +12,16 @@ import WebKit
 public final class ThumbnailService {
     public let directory: URL
     private let cache = NSCache<NSUUID, UIImage>()
-    /// Bumped on every capture and removal, so a stale capture is never cached or written.
+    /// A new number on every capture and removal (from `clock`, so never one used before), so a
+    /// stale capture or read is never cached or written. A closed tab's entry goes
+    /// (`forget`, `remove`): no number is kept for every tab the session closed.
     private var generations: [UUID: Int] = [:]
+    /// The last number handed out.
+    private var clock = 0
+    /// Reads in flight per tab, and the number a read gave a tab that had none: it goes when the
+    /// last read ends, unless a capture or removal took its place.
+    private var readers: [UUID: Int] = [:]
+    private var readNumbers: [UUID: Int] = [:]
     /// File writes and deletes run one after another in the order issued, so an older write can
     /// never land after a newer one or after the removal.
     private var fileWork: Task<Void, Never>?
@@ -60,8 +68,7 @@ public final class ThumbnailService {
         }
         let id = tab.id
         let isPrivate = tab.isPrivate
-        let generation = generations[id, default: 0] + 1
-        generations[id] = generation
+        let generation = bump(id)
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.tabSnapshot, id: signposter.makeSignpostID())
         let started = ContinuousClock.now
@@ -148,26 +155,65 @@ public final class ThumbnailService {
     public func thumbnail(for id: UUID) async -> UIImage? {
         if removed.contains(id) { return nil }
         if let image = cache.object(forKey: id as NSUUID) { return image }
-        let generation = generations[id]
-        guard let image = await Self.read(fileURL(for: id)), generations[id] == generation else { return nil }
+        // A number of its own, so a removal or a forget while it reads (which drops the entry)
+        // always tells.
+        let generation: Int
+        if let known = generations[id] {
+            generation = known
+        } else {
+            generation = bump(id)
+            readNumbers[id] = generation
+        }
+        readers[id, default: 0] += 1
+        let read = await Self.read(fileURL(for: id))
+        let current = generations[id]
+        let left = (readers[id] ?? 1) - 1
+        readers[id] = left > 0 ? left : nil
+        if left <= 0, let number = readNumbers.removeValue(forKey: id), current == number {
+            generations[id] = nil
+        }
+        guard let image = read, current == generation else { return nil }
         cache.setObject(image, forKey: id as NSUUID, cost: Self.cost(of: image))
         return image
     }
 
     func remove(_ id: UUID) {
         removed.insert(id)
-        generations[id, default: 0] += 1
+        let generation = bump(id)
         cache.removeObject(forKey: id as NSUUID)
         let url = fileURL(for: id)
-        enqueue { await Self.delete(url) }
+        enqueue {
+            // A file that could not be deleted is still held back (`removed`): a read would bring
+            // it back.
+            guard await Self.delete(url) else { return }
+            // The file is gone: nothing is left to hold back, unless a capture came since (a
+            // forget since leaves no number, and nothing to hold back either).
+            guard self.generations[id] == generation || self.generations[id] == nil else { return }
+            self.generations[id] = nil
+            self.removed.remove(id)
+        }
     }
 
     /// Drops the tab's thumbnail from memory and stops a capture in flight, but keeps its file: a
-    /// closed or archived tab can come back with its card.
+    /// closed or archived tab can come back with its card. A capture or read in flight finds no
+    /// number and is dropped.
     func forget(_ id: UUID) {
-        generations[id, default: 0] += 1
+        generations[id] = nil
         cache.removeObject(forKey: id as NSUUID)
     }
+
+    /// A new number for `id`'s capture, read or removal.
+    private func bump(_ id: UUID) -> Int {
+        clock += 1
+        generations[id] = clock
+        return clock
+    }
+
+    /// Tests: the tabs it keeps a number or a removal for.
+    var trackedTabs: Int { Set(generations.keys).union(removed).union(readers.keys).union(readNumbers.keys).count }
+
+    /// Tests: returns once every file write and delete queued so far has run.
+    func fileWorkSettled() async { await fileWork?.value }
 
     /// Deletes thumbnail files of tabs not in `keep` (no row names them any more) that were written
     /// before `cutoff`, so a tab opened meanwhile keeps its new file. Off the main thread; run once
@@ -222,9 +268,16 @@ public final class ThumbnailService {
         return await image.byPreparingForDisplay()
     }
 
+    /// Deletes `url`; true when it is gone (already missing counts).
     @concurrent
-    private nonisolated static func delete(_ url: URL) async {
-        try? FileManager.default.removeItem(at: url)
+    @discardableResult
+    private nonisolated static func delete(_ url: URL) async -> Bool {
+        do {
+            try FileManager.default.removeItem(at: url)
+            return true
+        } catch {
+            return !FileManager.default.fileExists(atPath: url.path)
+        }
     }
 }
 #endif

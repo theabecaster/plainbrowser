@@ -97,17 +97,19 @@ final class IntroCaptureTests: XCTestCase {
         let about = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'About'")).firstMatch
         // Wait for the list, not a row in it: rows below the first screen (About; Import too,
         // since AutoFill came above it) are made only once scrolled to.
-        XCTAssertTrue(app.collectionViews.firstMatch.waitFor(timeout: 3), "Settings opened")
-        for _ in 0..<8 where !(about.exists && about.isHittable) { app.collectionViews.firstMatch.swipeUp() }
+        let sheet = app.otherElements["settingsSheet"]
+        XCTAssertTrue(sheet.collectionViews.firstMatch.waitFor(timeout: 3), "Settings opened")
+        for _ in 0..<8 where !(about.exists && about.isHittable) { app.scroll(sheet) }
         XCTAssertTrue(about.waitFor(timeout: 3))
         about.tap()
         let credits = app.buttons["Intro Music"]
-        XCTAssertTrue(credits.waitFor(timeout: 3), "no Intro Music in About")
+        _ = credits.waitFor(timeout: 3)
+        XCTAssertTrue(app.scroll(sheet, until: credits), "no Intro Music in About")
         credits.tap()
         pause(1.0)
         shot("11-about-credits", app)
-        app.swipeUp(velocity: .slow)
-        pause(0.8)
+        // To the end: a drag there moves nothing more.
+        for _ in 0..<6 { app.scroll(sheet) }
         shot("11b-about-credits-end", app)
     }
 
@@ -132,6 +134,33 @@ final class IntroCaptureTests: XCTestCase {
         next.tap()
         pause(2.2)
         shot("h3-inside", app)
+    }
+
+    /// The device's volume at zero (owner, 2026-12-17), for the device matrix: the glyph Off, the
+    /// volume slider opening beside it (two shots apart), the glyph On once the volume is up,
+    /// and the row after the slider tucked away.
+    func testCaptureVolumeAtZero() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainInMemoryStore", "-PlainShowIntro", "-PlainAlternateIcons", "on", "-PlainSoundtrack", "silent", "-PlainIntroHaptics", "fake", "-PlainSystemVolume", "0"]
+        app.launch()
+        XCTAssertTrue(app.buttons["introNext"].waitFor(timeout: 8))
+        pause(1.8)
+        shot("v1-volume-zero-off", app)
+        let glyph = app.descendants(matching: .any)["introMusicToggle"].firstMatch
+        XCTAssertTrue(glyph.waitFor(timeout: 3), "no music glyph")
+        glyph.tap()
+        pause(0.12)
+        shot("v2a-slider-opening", app)
+        pause(0.6)
+        shot("v2b-slider-open", app)
+        let slider = app.sliders["introVolumeSlider"]
+        XCTAssertTrue(slider.waitFor(timeout: 2), "no volume slider")
+        slider.adjust(toNormalizedSliderPosition: 0.6)
+        pause(0.3)
+        shot("v3-volume-up-on", app)
+        pause(2.0)
+        shot("v4-slider-tucked", app)
     }
 
     /// The Browse for Me step in one availability state, for the device matrix:
@@ -186,8 +215,8 @@ final class IntroCaptureTests: XCTestCase {
         pause(1.0)
         if field.exists, field.hasKeyboardFocus { app.closeSearchSheet() }
         pause(1.0)
-        guard app.buttons["tabs"].firstMatch.waitFor(timeout: 3) else { return }
-        app.buttons["tabs"].firstMatch.tap()
+        guard app.hasPhoneBar() || app.tabsButton.waitFor(timeout: 3) else { return }
+        app.openSwitcher()
         pause(1.5)
         shot("start-card-2-switcher", app)
         let card = app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard").firstMatch

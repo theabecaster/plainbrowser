@@ -32,6 +32,9 @@ nonisolated struct ChatTimeline: Sendable {
         case retrying
         /// Retry was tapped and the send failed again: "Couldn't send · Try Again".
         case failedAgain
+        /// Not sent, in a chat that never takes it (the chat with Plain Team): "Not sent" with no
+        /// Retry, which could only fail again; Delete is in its menu.
+        case refused
         /// Sent, but not to these people yet: on every such message, not only the last.
         case notDelivered([String])
         /// Held until the other person accepts the user's request: the clock on every such
@@ -53,34 +56,108 @@ nonisolated struct ChatTimeline: Sendable {
             case .separator(let id, _), .notice(let id, _), .bubble(let id, _), .keyChange(let id, _): id
             }
         }
+
+        var isBubble: Bool { if case .bubble = self { true } else { false } }
+
+        /// A bubble's message: what its open stack or shown edits are kept by.
+        var messageID: UUID? { if case .bubble(_, let bubble) = self { bubble.message.id } else { nil } }
     }
 
     var rows: [Row] = []
+
+    /// What a failed message's menu offers: Retry (when the chat takes it) and Delete.
+    enum FailedAction: Equatable, Sendable { case retry, delete }
+    static func failedActions(takesRetries: Bool) -> [FailedAction] {
+        takesRetries ? [.retry, .delete] : [.delete]
+    }
 
     /// - Parameter now: for "Today" and "Yesterday".
     /// - Parameter retrying: messages whose Retry was just tapped; `failedAgain`: those whose
     ///   Retry failed again.
     /// - Parameter acceptName: who a held message waits for (a DM's other person).
+    /// - Parameter takesRetries: false in a chat that refuses every message for good (the chat
+    ///   with Plain Team): a failed message there is `.refused`, with no Retry.
     init(
         messages: [ChatMessage], isGroup: Bool, now: Date, calendar: Calendar = .current,
-        retrying: Set<UUID> = [], failedAgain: Set<UUID> = [], acceptName: String? = nil
+        retrying: Set<UUID> = [], failedAgain: Set<UUID> = [], acceptName: String? = nil, takesRetries: Bool = true
     ) {
+        guard !messages.isEmpty else { return }
         rows.reserveCapacity(messages.count + messages.count / 8)
         // The user's last message that left (or tried to): its state shows under it. A failed one
         // always shows its line.
         let lastOwn = messages.lastIndex { $0.isOwn && $0.kind == .message }
         // The last message held for an accept says so in words; the ones before it show the clock.
         let lastHeld = messages.lastIndex { $0.isOwn && $0.kind == .message && $0.delivery == .waitingForAccept && $0.notDeliveredTo.isEmpty }
+
+        // Precompute `now`'s day boundary and year once, and cache the active message's calendar
+        // day interval `[dayStart, dayEnd)` + formatted day label so consecutive messages on the
+        // same day check day boundaries with two floating-point comparisons instead of two ICU
+        // `Calendar.isDate(_:inSameDayAs:)` calls per message.
+        let nowStart = calendar.startOfDay(for: now)
+        let nowYear = calendar.component(.year, from: now)
+        // `MessagesDates` formats weekday/monthDay/full in the system time zone, so only cache
+        // `dayLabel` across a calendar day when `calendar` uses the system time zone.
+        let canCacheDayLabel = calendar.timeZone == TimeZone.current
+        let firstInterval = calendar.dateInterval(of: .day, for: messages[0].date)
+        var dayStart = firstInterval?.start.timeIntervalSinceReferenceDate ?? .infinity
+        var dayEnd = firstInterval?.end.timeIntervalSinceReferenceDate ?? -.infinity
+        var dayStartDate = firstInterval?.start
+        var dayLabel: String? = nil
+        var separated = true
         var previous: ChatMessage?
-        for (index, message) in messages.enumerated() {
-            let newDay = previous.map { !calendar.isDate($0.date, inSameDayAs: message.date) } ?? true
-            let longSilence = previous.map { message.date.timeIntervalSince($0.date) >= FixedChoices.messagesTimeBreakSeconds } ?? false
-            let separated = newDay || longSilence
+
+        for index in messages.indices {
+            let message = messages[index]
             if separated {
+                let label: String
+                if canCacheDayLabel, let cached = dayLabel {
+                    label = cached
+                } else {
+                    let built = if let dayStartDate {
+                        MessagesDates.day(message.date, dayStart: dayStartDate, nowStart: nowStart, nowYear: nowYear, calendar: calendar)
+                    } else {
+                        MessagesDates.day(message.date, now: now, calendar: calendar)
+                    }
+                    if canCacheDayLabel { dayLabel = built }
+                    label = built
+                }
                 rows.append(.separator(
-                    RowID(message: message.id, part: .separator), MessagesDates.separator(message.date, now: now, calendar: calendar)
+                    RowID(message: message.id, part: .separator), "\(label) \(MessagesDates.time(message.date))"
                 ))
             }
+
+            // Look ahead once to compute whether `next` starts a new section: `nextSeparated` for
+            // `index` is identical to `separated` for `index + 1` (`isDate(_:inSameDayAs:)` is
+            // symmetric and the time gap is the same).
+            let next = index + 1 < messages.count ? messages[index + 1] : nil
+            let nextSeparated: Bool
+            var nextDayStart = dayStart
+            var nextDayEnd = dayEnd
+            var nextDayStartDate = dayStartDate
+            var nextDayLabel = dayLabel
+            if let next {
+                let nextT = next.date.timeIntervalSinceReferenceDate
+                let nextInSameDay: Bool
+                if dayStartDate != nil && nextT >= dayStart && nextT < dayEnd {
+                    nextInSameDay = true
+                } else if let interval = calendar.dateInterval(of: .day, for: next.date) {
+                    nextDayStart = interval.start.timeIntervalSinceReferenceDate
+                    nextDayEnd = interval.end.timeIntervalSinceReferenceDate
+                    nextDayStartDate = interval.start
+                    nextInSameDay = dayStartDate != nil && nextDayStart == dayStart
+                    if !nextInSameDay { nextDayLabel = nil }
+                } else {
+                    nextInSameDay = calendar.isDate(next.date, inSameDayAs: message.date)
+                    nextDayStart = .infinity
+                    nextDayEnd = -.infinity
+                    nextDayStartDate = nil
+                    nextDayLabel = nil
+                }
+                nextSeparated = !nextInSameDay || next.date.timeIntervalSince(message.date) >= FixedChoices.messagesTimeBreakSeconds
+            } else {
+                nextSeparated = true
+            }
+
             let id = RowID(message: message.id, part: .message)
             switch message.kind {
             case .notice:
@@ -88,16 +165,13 @@ nonisolated struct ChatTimeline: Sendable {
             case .keyChange:
                 rows.append(.keyChange(id, message))
             case .waiting, .message:
-                let next = index + 1 < messages.count ? messages[index + 1] : nil
                 let startsRun = separated || !Self.continues(previous, message)
-                let nextSeparated = next.map { next in
-                    !calendar.isDate(next.date, inSameDayAs: message.date)
-                        || next.date.timeIntervalSince(message.date) >= FixedChoices.messagesTimeBreakSeconds
-                } ?? true
                 let endsRun = nextSeparated || !Self.continues(message, next)
                 var status: Status?
                 if message.isOwn, let delivery = message.delivery {
-                    if retrying.contains(message.id), delivery == .failed || delivery == .sending {
+                    if !takesRetries, delivery == .failed {
+                        status = .refused
+                    } else if retrying.contains(message.id), delivery == .failed || delivery == .sending {
                         status = .retrying
                     } else if delivery == .failed {
                         status = failedAgain.contains(message.id) ? .failedAgain : .failed
@@ -117,6 +191,11 @@ nonisolated struct ChatTimeline: Sendable {
                 )))
             }
             previous = message
+            separated = nextSeparated
+            dayStart = nextDayStart
+            dayEnd = nextDayEnd
+            dayStartDate = nextDayStartDate
+            dayLabel = nextDayLabel
         }
     }
 
@@ -125,7 +204,8 @@ nonisolated struct ChatTimeline: Sendable {
     static func continues(_ message: ChatMessage?, _ next: ChatMessage?) -> Bool {
         guard let message, let next, message.kind != .notice, next.kind != .notice, message.kind != .keyChange, next.kind != .keyChange
         else { return false }
-        return message.sender.id == next.sender.id && message.isOwn == next.isOwn
+        // In Plain Team's chat, Abe's words and automatic answers are two runs, each with its line.
+        return message.sender.id == next.sender.id && message.isOwn == next.isOwn && message.team?.byline == next.team?.byline
             && next.date.timeIntervalSince(message.date) < FixedChoices.messagesGroupingSeconds
     }
 }

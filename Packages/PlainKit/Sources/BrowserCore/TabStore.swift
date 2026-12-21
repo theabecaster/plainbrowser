@@ -26,8 +26,10 @@ public final class TabStore {
     /// Fallback tabs: the empty tab Plain made where a list's last tab closed, or at launch with
     /// none (docs/state-rules.md, principle 1: a window always shows a tab). Reopen and content
     /// arriving from outside fill it instead of adding a tab; an empty tab the user opened is
-    /// never filled. A tab stops being one once something loads in it or another tab of its list
-    /// shows. Memory only: a relaunch brings it back as an ordinary empty tab.
+    /// never filled. A tab stops being one once something loads in it. When another tab of its
+    /// list shows in its place, it goes with no trace (it held nothing, and the user never opened
+    /// it: left in the list it was a New Tab nobody asked for, lane fix-phantom-new-tabs). Memory
+    /// only: a relaunch brings it back as an ordinary empty tab.
     public private(set) var fallbackTabIDs: Set<TabID> = []
     /// Empty halves: the empty tab Plain made for a split's empty pane (a split's pane is never
     /// nil, docs/research/tab-model-2026-11-30.md, section 4). A tab chosen into that pane takes
@@ -35,14 +37,43 @@ public final class TabStore {
     /// trace. It stops being one once something loads in it. Memory only: at launch an empty tab
     /// in a split on screen is one again, since it stands where the empty pane stood.
     public private(set) var emptyHalfTabIDs: Set<TabID> = []
+    /// Profiles this store named (made, renamed, or named by iCloud sync) and deleted: a store
+    /// that takes over from it (`AppTabs`, a session read late) keeps those changes over its own.
+    /// Memory only.
+    @ObservationIgnored public private(set) var namedProfileIDs: Set<ProfileID> = []
+    @ObservationIgnored public private(set) var deletedProfileIDs: Set<ProfileID> = []
 
     /// The engine's answer to "must this tab stay open?": playing media, in picture in picture or
     /// fullscreen, capturing camera or microphone, or downloading. Such tabs are never archived.
     @ObservationIgnored public var isTabInUse: ((TabID) -> Bool)?
+    /// Whether a load asked for in the tab still waits to start (the saved cookies, a restore),
+    /// from the engine (`Tab.askedURL`). Such a tab is no untouched empty half: another tab
+    /// chosen does not take its pane. Its fallback and empty-half marks stay, so a Stop before the
+    /// load went out leaves it as it was.
+    @ObservationIgnored public var isLoadWaiting: (TabID) -> Bool = { _ in false }
+    /// Whether the engine's tab shows or loads something (a page, a load under way, an error
+    /// page): its address reaches the store a turn later (`TabWatch`), so an entry with no address
+    /// is no proof the tab is empty. Plain never lets such a tab go as an empty one.
+    @ObservationIgnored public var holdsContent: (TabID) -> Bool = { _ in false }
 
     /// Tabs the archive passes moved since the switcher last said so, by profile (D5 of
     /// docs/research/tab-model-2026-11-30.md): the switcher says "3 tabs archived" once, then the
     /// count clears (`takeArchiveNotice(for:)`). In memory only: a relaunch never repeats it.
+    /// True while a window's archive pass runs: the archive's room is counted once per pass, so a
+    /// second window's pass waits for the next (it covers every window's tabs anyway).
+    @ObservationIgnored public var isArchivePassRunning = false
+    /// Goes up each time this store changes what the archive holds (a pass moved tabs, a tab came
+    /// back, tabs were deleted): every window compares it, so one emptied in one window is never
+    /// offered in another (W14e of the bug audit).
+    @ObservationIgnored public private(set) var archiveRevision = 0
+    /// Archived tabs that left the archive in this run (restored or deleted) and were not archived
+    /// again since: a second restore of one (another window's list, read before it left) brings
+    /// back nothing new (W14d of the bug audit). In memory only: a relaunch reads the archive anew.
+    @ObservationIgnored private var leftArchive: Set<TabID> = []
+    /// The latest prune's cutoff: rows archived before it are gone (`pruneArchive`).
+    @ObservationIgnored private var prunedBefore: Date?
+    /// When the whole archive was last deleted: rows archived until then are gone (`clearArchive`).
+    @ObservationIgnored private var clearedAt: Date?
     @ObservationIgnored public private(set) var unannouncedArchived: [ProfileID: Int] = [:]
 
     @ObservationIgnored private let persistence: (any TabPersistence)?
@@ -221,9 +252,17 @@ public final class TabStore {
 
     /// Moves every tab of `source` to the end of `target`'s lists and removes `source`: a window
     /// whose scene is gone for good joins one that has a scene, so no tab is left where no window
-    /// shows it. `target`'s panes stay as they are.
+    /// shows it. `target`'s panes stay as they are. Its fallbacks (the empty tab Plain made, as for
+    /// a New Window opened empty, untouched) are not the user's and not the target window's: they
+    /// go with no trace instead of joining as New Tabs nobody opened there (lane
+    /// fix-phantom-new-tabs). Every other tab comes along, an empty one the user opened too (an
+    /// idle one leaves with the archive pass, `closeIdleEmptyTabs`).
     public func mergeWindow(_ source: WindowID, into target: WindowID) {
         guard source != target, let from = windowIndex(source), windowIndex(target) != nil else { return }
+        for id in windows[from].tabIDs + windows[from].privateTabIDs
+        where fallbackTabIDs.contains(id) && isUntouchedEmpty(id) && tabs[id]?.isPinned != true && windows[from].split(of: id) == nil {
+            removeEmptyHalf(id, windowIndex: from)
+        }
         let moving = windows.remove(at: from)
         let index = windowIndex(target)!
         windows[index].tabIDs += moving.tabIDs
@@ -294,12 +333,23 @@ public final class TabStore {
         tabs[entry.id] = entry
         windowOfTab[entry.id] = windowID
 
+        // A split's two halves sit together in the list (one entry, one switcher card): a tab is
+        // never put between them.
+        let splits = windows[index].splits
+        func isSplitPair(_ a: TabID, _ b: TabID) -> Bool {
+            splits.contains { $0.tabs.contains(a) && $0.tabs.contains(b) }
+        }
         func insert(into list: inout [TabID]) {
             var position = list.count
             if FixedChoices.childTabsOpenNextToOpener, let opener = openerEntry?.id,
                let openerIndex = list.firstIndex(of: opener) {
                 position = openerIndex + 1
+                // A child of a split's left half goes after the whole split.
+                if position < list.count, isSplitPair(opener, list[position]) { position += 1 }
                 while position < list.count, tabs[list[position]]?.openerID == opener {
+                    position += 1
+                }
+                if position > 0, position < list.count, isSplitPair(list[position - 1], list[position]) {
                     position += 1
                 }
             }
@@ -536,6 +586,7 @@ public final class TabStore {
         guard canAddProfile, let clean = Profile.cleanName(name), !isProfileNameTaken(clean) else { return nil }
         let profile = Profile(name: clean)
         profiles.append(profile)
+        namedProfileIDs.insert(profile.id)
         saveSession()
         return profile.id
     }
@@ -545,6 +596,7 @@ public final class TabStore {
     public func renameProfile(_ id: ProfileID, to name: String) -> Bool {
         guard let index = profiles.firstIndex(where: { $0.id == id }), let clean = Profile.cleanName(name),
               !isProfileNameTaken(clean, besides: id) else { return false }
+        namedProfileIDs.insert(id)
         guard profiles[index].name != clean else { return true }
         profiles[index].name = clean
         saveSession()
@@ -561,6 +613,8 @@ public final class TabStore {
         var changed = false
         for incoming in remote {
             guard let name = Profile.cleanName(incoming.name) else { continue }
+            namedProfileIDs.insert(incoming.id)
+            deletedProfileIDs.remove(incoming.id)
             if let index = profiles.firstIndex(where: { $0.id == incoming.id }) {
                 if profiles[index].name != name {
                     profiles[index].name = name
@@ -635,14 +689,19 @@ public final class TabStore {
         clearOpeners(of: Set(removed))
         recentlyClosed = Self.batches(recentlyClosed, keeping: Set(profiles.map(\.id)).subtracting([id]))
         profiles.removeAll { $0.id == id }
+        namedProfileIDs.remove(id)
+        deletedProfileIDs.insert(id)
         persistence?.enqueue(.deleteProfile(id))
+        // Its archive goes too: open archive lists follow.
+        archiveRevision += 1
         saveSession()
         return removed
     }
 
-    /// The newest recently closed batch of `profile`: what Reopen Closed Tab brings back there.
+    /// The newest recently closed batch of `profile`: what Reopen Closed Tab brings back there. A
+    /// closed window's batch may hold several profiles' tabs: it counts for each of them.
     public func lastClosedBatch(in profile: ProfileID) -> ClosedTabBatch? {
-        recentlyClosed.last { $0.tabs.first?.entry.profileID == profile }
+        recentlyClosed.last { $0.tabs.contains { $0.entry.profileID == profile } }
     }
 
     /// Personal first, then the others once each, in their saved order.
@@ -788,8 +847,12 @@ public final class TabStore {
     /// (rule 3 of `settleSplits` still brings it when one of them is on screen). Refused (false)
     /// when the two can't be a split (one tab, another window, another mode or profile: D9), one
     /// of them is in a split already, or they are another profile's than the window's (F14).
+    /// `id`: the split's identity, kept when a split moves to another store (`adoptPrivateTabs`),
+    /// so a menu opened on it still acts on it.
     @discardableResult
-    public func pair(_ left: TabID, _ right: TabID, focused: Int, in window: WindowID, show: Bool) -> Bool {
+    public func pair(
+        _ left: TabID, _ right: TabID, focused: Int, in window: WindowID, show: Bool, id: UUID = UUID()
+    ) -> Bool {
         guard let index = windowIndex(window), canPair(left, right, in: window), let entry = tabs[left], let other = tabs[right],
               windows[index].split(of: left) == nil, windows[index].split(of: right) == nil,
               entry.isPrivate || entry.profileID == windows[index].profileID else { return false }
@@ -809,7 +872,7 @@ public final class TabStore {
         fallbackTabIDs.remove(left)
         fallbackTabIDs.remove(right)
         let half = focused == 1 ? 1 : 0
-        let split = TabSplit(tabs: [left, right], focused: half)
+        let split = TabSplit(id: id, tabs: [left, right], focused: half)
         windows[index].splits.append(split)
         if show {
             let focusedTab = half == 1 ? right : left
@@ -827,18 +890,37 @@ public final class TabStore {
 
     /// Private tabs a window had before the saved session was read, put back in `window`: the
     /// store read from disk never holds them (`early` is the store of that first moment, `source`
-    /// its window). They come back in their order with their splits whole, and the private tab
-    /// that was on screen shows again (its split with it, that half focused). Pairing waits until
-    /// every tab is in, as a split needs both of its halves.
-    public func adoptPrivateTabs(of source: WindowID, from early: TabStore, into window: WindowID) {
+    /// its window). They come back whole (opener, dates) in their order with their splits whole,
+    /// and the private tab that was on screen shows again (its split with it, that half focused).
+    /// Pairing waits until every tab is in, as a split needs both of its halves. `homes`: a tab
+    /// named there goes to that window instead, when it is in this store and the tab was neither
+    /// on screen nor in a split.
+    public func adoptPrivateTabs(
+        of source: WindowID, from early: TabStore, into window: WindowID, homes: [TabID: WindowID] = [:]
+    ) {
         guard let earlyWindow = early.window(source), windowIndex(window) != nil else { return }
-        for entry in early.tabs(in: source, private: true) where tabs[entry.id] == nil {
-            open(entry.url, title: entry.title, in: window, inBackground: true, isPrivate: true, id: entry.id)
+        let held = Set(earlyWindow.panes.compactMap { $0 } + earlyWindow.splits.flatMap(\.tabs))
+        for entry in early.tabs(in: source, private: true) {
+            let home = homes[entry.id].flatMap { held.contains(entry.id) || windowIndex($0) == nil ? nil : $0 }
+            restorePrivateTabs([entry], in: home ?? window)
         }
         for split in earlyWindow.splits where split.tabs.count == 2 && split.tabs.allSatisfy({ early.tabs[$0]?.isPrivate == true }) {
-            pair(split.tabs[0], split.tabs[1], focused: split.focused, in: window, show: false)
+            pair(split.tabs[0], split.tabs[1], focused: split.focused, in: window, show: false, id: split.id)
         }
         if let id = early.selectedTabID(in: source), early.tabs[id]?.isPrivate == true, tabs[id] != nil { select(id) }
+    }
+
+    /// Takes `early`'s empty halves for its tabs this store holds (a store that took over from it):
+    /// `init` counts every empty tab of a split on screen as one, which an empty tab the user
+    /// paired is not, and none off screen, which a split's empty half off screen still is.
+    public func keepEmptyHalves(of early: TabStore) {
+        for id in early.tabs.keys where tabs[id] != nil {
+            if early.emptyHalfTabIDs.contains(id), tabs[id]?.url == nil {
+                emptyHalfTabIDs.insert(id)
+            } else {
+                emptyHalfTabIDs.remove(id)
+            }
+        }
     }
 
     /// Private tabs a relaunch brings back (docs/decisions.md, "Private tabs come back, locked"),
@@ -1022,10 +1104,12 @@ public final class TabStore {
     /// batch closed in the window comes first; tabs whose window is gone come back in `window`.
     @discardableResult
     public func reopenLastClosed(in profile: ProfileID? = nil, window: WindowID? = nil) -> [TabID] {
-        let candidates = profile.map { id in recentlyClosed.filter { $0.tabs.first?.entry.profileID == id } } ?? recentlyClosed
+        // A closed window's batch may hold several profiles' tabs: it is a batch of each of them.
+        let candidates = profile.map { id in recentlyClosed.filter { $0.tabs.contains { $0.entry.profileID == id } } }
+            ?? recentlyClosed
         let mine = window.flatMap { id in candidates.last { $0.tabs.contains { $0.windowID == id } } }
         guard let batch = mine ?? candidates.last else { return [] }
-        return reopenClosed(batch.id, fallbackWindow: window)
+        return reopenClosed(batch.id, fallbackWindow: window, profile: profile)
     }
 
     /// Whether a closed batch holds a tab of `profile` (a closed window's batch may hold several
@@ -1131,24 +1215,29 @@ public final class TabStore {
     /// Returns the archived ids; the shell drops their engine tabs but keeps their state files,
     /// so a restored tab comes back where it was. Run it at launch and on each return to the
     /// foreground. The due check runs off the main thread; the store changes on it.
+    /// - Parameter room: how many tabs the archive can still take (`archivedTabLimit` minus what
+    ///   it holds). Past it the archive would drop its oldest tabs, so only the longest idle
+    ///   `room` tabs move now and the rest wait for a pass with room.
     @discardableResult
-    public func archiveIdleTabs(after setting: ArchiveAfter) async -> [TabID] {
+    public func archiveIdleTabs(after setting: ArchiveAfter, room: Int = .max) async -> [TabID] {
         guard setting.interval != nil else { return [] }
         let date = now()
         let visible = visibleTabIDs
         let candidates = windows.flatMap(\.tabIDs).compactMap { id -> IdleCandidate? in
             // An empty tab stays open: archived, it would bring nothing back.
-            guard let entry = tabs[id], entry.url != nil, !entry.isPinned, !visible.contains(id) else { return nil }
+            guard let entry = tabs[id], entry.url != nil, !entry.isPinned, !entry.isPrivate, !visible.contains(id) else { return nil }
             return IdleCandidate(id: id, lastActiveAt: entry.lastActiveAt)
         }
         guard !candidates.isEmpty else { return [] }
         let due = await Self.dueTabs(candidates, setting: setting, now: date)
-        guard !due.isEmpty else { return [] }
+        guard !due.isEmpty, room > 0 else { return [] }
 
         // The store may have changed during the hop: check every rule again.
         let visibleNow = visibleTabIDs
         var archived: [TabEntry] = []
         for id in due {
+            // The room counts tabs that moved, not tabs tried: a busy one does not use a slot.
+            guard archived.count < room else { break }
             guard let entry = tabs[id], !entry.isPrivate, !entry.isPinned, !visibleNow.contains(id),
                   setting.isDue(lastActive: entry.lastActiveAt, now: date), isTabInUse?(id) != true,
                   let windowID = windowOfTab[id], let index = windowIndex(windowID) else { continue }
@@ -1156,11 +1245,55 @@ public final class TabStore {
             archived.append(entry)
         }
         guard !archived.isEmpty else { return [] }
-        for entry in archived { unannouncedArchived[entry.profileID, default: 0] += 1 }
+        for entry in archived {
+            unannouncedArchived[entry.profileID, default: 0] += 1
+            leftArchive.remove(entry.id)
+        }
         clearOpeners(of: Set(archived.map(\.id)))
         persistence?.enqueue(.archive(archived, at: date))
+        archiveRevision += 1
         saveSession()
         return archived.map(\.id)
+    }
+
+    /// Closes empty tabs not opened for `setting`'s interval, with no trace (no batch, no archive
+    /// row: archived, an empty tab would bring nothing back). Runs with each archive pass, so an
+    /// empty tab left behind (by an older build, a gone window, a New Tab never used) leaves the
+    /// list as the pages around it leave for the archive, instead of staying for good (lane
+    /// fix-phantom-new-tabs). The same rules as the archive: never pinned or private tabs, tabs
+    /// on screen, tabs the engine reports in use, or one with a load waiting; nor a split's empty
+    /// half, which stays with its split (state rules, principle 7). Returns the closed
+    /// ids, for the shell to drop their engine tabs.
+    @discardableResult
+    public func closeIdleEmptyTabs(after setting: ArchiveAfter) -> [TabID] {
+        guard setting.interval != nil else { return [] }
+        let date = now()
+        let visible = visibleTabIDs
+        var closed: [TabID] = []
+        for index in windows.indices {
+            let inSplits = Set(windows[index].splits.flatMap(\.tabs))
+            let idle = windows[index].tabIDs.filter { id in
+                guard let entry = tabs[id], !entry.isPinned, !entry.isPrivate, !visible.contains(id),
+                      isUntouchedEmpty(id), !inSplits.contains(id), setting.isDue(lastActive: entry.lastActiveAt, now: date),
+                      isTabInUse?(id) != true else { return false }
+                return true
+            }
+            guard !idle.isEmpty else { continue }
+            // In one pass, not one list scan per tab: a list may have piled up hundreds of them.
+            let gone = Set(idle)
+            windows[index].tabIDs.removeAll { gone.contains($0) }
+            for id in idle {
+                tabs[id] = nil
+                windowOfTab[id] = nil
+                fallbackTabIDs.remove(id)
+                emptyHalfTabIDs.remove(id)
+            }
+            closed += idle
+        }
+        guard !closed.isEmpty else { return [] }
+        clearOpeners(of: Set(closed))
+        saveSession()
+        return closed
     }
 
     /// How many of `profile`'s tabs the archive passes moved since the switcher last said so, and
@@ -1171,16 +1304,29 @@ public final class TabStore {
 
     /// Brings an archived tab (from `AppDatabase.archivedTabs` or its search) back as an open tab
     /// at the end of the window's list, shown unless `inBackground`.
+    ///
+    /// A tab leaves the archive once (W14d of the bug audit). Restored again (two windows' lists
+    /// read before it left), it stays where it is: shown here when it is in `window` (any window
+    /// when nil), else untouched, for its own window to show (`windowID(of:)`). One deleted, or
+    /// restored and closed since, comes back as nothing: returns nil. So does one whose row a
+    /// prune or a clear took (by `archivedAt`, the row's), or whose profile was deleted.
     @discardableResult
-    public func restoreArchived(_ archived: TabEntry, in window: WindowID? = nil, inBackground: Bool = false) -> TabID {
+    public func restoreArchived(
+        _ archived: TabEntry, archivedAt: Date? = nil, in window: WindowID? = nil, inBackground: Bool = false
+    ) -> TabID? {
         if tabs[archived.id] != nil {
-            if !inBackground { select(archived.id) }
+            if !inBackground, window == nil || windowOfTab[archived.id] == window { select(archived.id) }
             return archived.id
         }
+        guard !leftArchive.contains(archived.id) else { return nil }
+        if let archivedAt {
+            if let prunedBefore, archivedAt < prunedBefore { return nil }
+            if let clearedAt, archivedAt <= clearedAt { return nil }
+        }
+        // Its own profile's tab again; a deleted profile's archive went with it.
+        guard let profileID = profile(archived.profileID)?.id else { return nil }
         let windowID = window.flatMap { windowIndex($0) != nil ? $0 : nil } ?? windows[0].id
         let index = windowIndex(windowID)!
-        // Its own profile's tab again; one deleted meanwhile has no archive left to restore from.
-        let profileID = profile(archived.profileID)?.id ?? windows[index].profileID
         let entry = TabEntry(
             id: archived.id, url: archived.url, title: archived.title, profileID: profileID,
             createdAt: archived.createdAt, lastActiveAt: now(), thumbnail: archived.thumbnail
@@ -1190,6 +1336,8 @@ public final class TabStore {
         windows[index].tabIDs.append(entry.id)
         if !inBackground { show(entry.id, inPane: nil, windowIndex: index) }
         persistence?.enqueue(.unarchive([entry.id]))
+        leftArchive.insert(entry.id)
+        archiveRevision += 1
         saveSession()
         return entry.id
     }
@@ -1197,7 +1345,9 @@ public final class TabStore {
     /// Deletes archived tabs for good.
     public func deleteArchived(_ ids: [TabID]) {
         guard !ids.isEmpty else { return }
+        leftArchive.formUnion(ids)
         persistence?.enqueue(.deleteArchived(ids))
+        archiveRevision += 1
     }
 
     /// Archived tabs clear themselves `FixedChoices.archivedTabLifetime` after they moved there,
@@ -1205,15 +1355,26 @@ public final class TabStore {
     /// (launch, each return) and when the app moves to the background; the delete is written off
     /// the main thread, after every change before it.
     public func pruneArchive() {
-        persistence?.enqueue(.pruneArchive(archivedBefore: now().addingTimeInterval(-FixedChoices.archivedTabLifetime)))
+        let cutoff = now().addingTimeInterval(-FixedChoices.archivedTabLifetime)
+        prunedBefore = max(prunedBefore ?? cutoff, cutoff)
+        persistence?.enqueue(.pruneArchive(archivedBefore: cutoff))
+        archiveRevision += 1
     }
 
     /// Deletes the whole archive (Clear History and Data).
     public func clearArchive() {
+        clearedAt = now()
         persistence?.enqueue(.deleteArchived(nil))
+        archiveRevision += 1
     }
 
     // MARK: Persistence
+
+    /// Writes the session as it is now, with no change behind it: after a load that took in tabs
+    /// opened before it (`AppTabs.load`), so they never wait for a later change to be written.
+    public func save() {
+        saveSession()
+    }
 
     /// Writes every change so far. Call it when the app moves to the background.
     public func flush() async {
@@ -1246,7 +1407,9 @@ public final class TabStore {
 
     @concurrent
     private nonisolated static func dueTabs(_ candidates: [IdleCandidate], setting: ArchiveAfter, now: Date) async -> [TabID] {
-        candidates.filter { setting.isDue(lastActive: $0.lastActiveAt, now: now) }.map(\.id)
+        // Oldest first, so a pass that has room for only some archives the longest idle.
+        candidates.filter { setting.isDue(lastActive: $0.lastActiveAt, now: now) }
+            .sorted { $0.lastActiveAt < $1.lastActiveAt }.map(\.id)
     }
 
     private func saveSession() {
@@ -1282,8 +1445,11 @@ public final class TabStore {
     private func show(
         _ id: TabID, inPane pane: Int?, windowIndex index: Int, refillVacated: Bool = false, alone: Bool = false
     ) {
-        defer { settleSplits(index) }
-        endFallbacks(besides: id, windowIndex: index)
+        let ended = endFallbacks(besides: id, windowIndex: index)
+        defer {
+            dropFallbacksLeftBehind(ended, windowIndex: index)
+            settleSplits(index)
+        }
         var window = windows[index]
         // A tab of no split chosen while the focused pane shows the split's empty half (the empty
         // tab Plain made, untouched): it takes that half's place, and the empty half goes with no
@@ -1292,6 +1458,7 @@ public final class TabStore {
         // split stays an entry, its other half untouched (F17).
         if pane == nil, !alone, !window.panes.contains(id), window.split(of: id) == nil, window.panes.count == 2,
            let half = window.panes[window.focusedPane], emptyHalfTabIDs.contains(half), tabs[half]?.url == nil,
+           !isLoadWaiting(half),
            let other = window.panes[1 - window.focusedPane], canPair(other, id, in: window.id) {
             let focused = window.focusedPane
             removeEmptyHalf(half, windowIndex: index)
@@ -1355,8 +1522,9 @@ public final class TabStore {
         touch(id)
     }
 
-    /// Takes an empty half out of its list and its split without a trace (no batch: nothing to
-    /// reopen). Its pane is left for the caller to fill.
+    /// Takes an empty half (or any untouched empty tab Plain lets go: a fallback another tab
+    /// replaced, a gone window's empty tab, an idle empty tab) out of its list and its split
+    /// without a trace (no batch: nothing to reopen). Its pane is left for the caller to fill.
     private func removeEmptyHalf(_ id: TabID, windowIndex index: Int) {
         guard let entry = tabs[id] else { return }
         emptyHalfTabIDs.remove(id)
@@ -1372,14 +1540,39 @@ public final class TabStore {
         clearOpeners(of: [id])
     }
 
-    /// Another tab of a fallback's list shows: the fallback is an ordinary empty tab from then on
-    /// (`fallbackTabIDs`).
-    private func endFallbacks(besides id: TabID, windowIndex index: Int) {
-        guard !fallbackTabIDs.isEmpty, let entry = tabs[id] else { return }
+    /// Another tab of a fallback's list shows: the fallback stops being one (`fallbackTabIDs`).
+    /// Returns those that stopped, for `dropFallbacksLeftBehind`.
+    private func endFallbacks(besides id: TabID, windowIndex index: Int) -> [TabID] {
+        guard !fallbackTabIDs.isEmpty, let entry = tabs[id] else { return [] }
         let list = entry.isPrivate ? windows[index].privateTabIDs : windows[index].tabIDs
+        var ended: [TabID] = []
         for other in list where other != id && fallbackTabIDs.contains(other) {
-            if entry.isPrivate || tabs[other]?.profileID == entry.profileID { fallbackTabIDs.remove(other) }
+            if entry.isPrivate || tabs[other]?.profileID == entry.profileID {
+                fallbackTabIDs.remove(other)
+                ended.append(other)
+            }
         }
+        return ended
+    }
+
+    /// The fallbacks `endFallbacks` ended that are off screen now, still empty: another tab took
+    /// their place, so they go with no trace (no batch: nothing to reopen), as New Tab and
+    /// arriving content take a fallback instead of adding beside it. Left in the list, each was a
+    /// New Tab the user never opened, written down and kept for good (the archive leaves empty
+    /// tabs open): a link from Messages, an archived tab, a link from another app or a summary's
+    /// source opened over the start screen each left one (lane fix-phantom-new-tabs). One still on
+    /// screen (the other pane) or with a load waiting stays, as an ordinary empty tab.
+    private func dropFallbacksLeftBehind(_ ended: [TabID], windowIndex index: Int) {
+        for id in ended where isUntouchedEmpty(id) && !windows[index].panes.contains(id) {
+            removeEmptyHalf(id, windowIndex: index)
+        }
+    }
+
+    /// A tab with nothing in it and nothing on its way: no address, no load waiting, and nothing
+    /// in its engine tab the store has not heard of yet (`holdsContent`).
+    private func isUntouchedEmpty(_ id: TabID) -> Bool {
+        guard let entry = tabs[id] else { return false }
+        return entry.url == nil && !isLoadWaiting(id) && !holdsContent(id)
     }
 
     /// Removes a tab from window `index` and from every pane, filling those panes per `close`.
@@ -1449,41 +1642,443 @@ public final class TabStore {
     /// as it was before any of them closed, so reopening rebuilds the same order.
     @discardableResult
     private func closeTabs(_ ids: [TabID]) -> Set<TabID> {
-        var batch: [ClosedTab] = []
-        var targets: [(id: TabID, window: WindowID)] = []
-        for id in ids where !targets.contains(where: { $0.id == id }) {
-            guard let windowID = windowOfTab[id], let window = window(windowID), let entry = tabs[id] else { continue }
-            targets.append((id, windowID))
-            // An empty tab closes like any tab, but has nothing to reopen: it joins no batch, so
-            // a close of empty tabs alone offers no Reopen (docs/state-rules.md, principle 7).
+        guard !ids.isEmpty else { return [] }
+        // Single-tab fast path: avoid batch lookup and linked-list allocations on ordinary close.
+        if ids.count == 1 {
+            let id = ids[0]
+            guard let windowID = windowOfTab[id], let index = windowIndex(windowID), let entry = tabs[id] else {
+                return []
+            }
+            let window = windows[index]
+            var batch: [ClosedTab] = []
             if !entry.isPrivate, entry.url != nil, let position = window.tabIDs.firstIndex(of: id) {
-                // A split closed whole comes back a split. A half closed without its partner comes
-                // back a tab of its own: back in its pane it would pair with whatever shows then.
-                // An empty half has nothing to reopen, so its page comes back alone.
                 let split = window.split(of: id)
-                let whole = split.map { $0.tabs.allSatisfy { ids.contains($0) && tabs[$0]?.url != nil } } ?? false
                 batch.append(ClosedTab(
                     entry: entry, windowID: windowID, index: position,
                     previousTabID: position > 0 ? window.tabIDs[position - 1] : nil,
-                    pane: split != nil && !whole ? nil : window.panes.firstIndex(of: id),
+                    pane: split != nil ? nil : window.panes.firstIndex(of: id),
                     wasFocused: window.selectedTabID == id,
-                    splitID: whole ? split?.id : nil, splitSide: whole ? split?.tabs.firstIndex(of: id) : nil,
-                    splitFocused: whole && split.map { $0.tabs.firstIndex(of: id) == $0.focused } == true
+                    splitID: nil, splitSide: nil, splitFocused: false
                 ))
+            }
+            remove(id, windowIndex: index)
+            let closed: Set<TabID> = [id]
+            clearOpeners(of: closed)
+            pushClosed(batch)
+            return closed
+        }
+
+        let windowIndexByID = Dictionary(uniqueKeysWithValues: windows.enumerated().map { ($1.id, $0) })
+        let requested = Set(ids)
+        var seen = Set<TabID>(minimumCapacity: ids.count)
+        var regularPositionsByWindow: [Int: [TabID: Int]] = [:]
+        var splitByTabByWindow: [Int: [TabID: TabSplit]] = [:]
+        var batch: [ClosedTab] = []
+        var targets: [(id: TabID, windowIndex: Int)] = []
+        targets.reserveCapacity(ids.count)
+
+        for id in ids where seen.insert(id).inserted {
+            guard let windowID = windowOfTab[id], let wi = windowIndexByID[windowID], let entry = tabs[id] else {
+                continue
+            }
+            targets.append((id, wi))
+            // An empty tab closes like any tab, but has nothing to reopen: it joins no batch, so
+            // a close of empty tabs alone offers no Reopen (docs/state-rules.md, principle 7).
+            if !entry.isPrivate, entry.url != nil {
+                let window = windows[wi]
+                let positions: [TabID: Int]
+                if let cached = regularPositionsByWindow[wi] {
+                    positions = cached
+                } else {
+                    var built: [TabID: Int] = [:]
+                    built.reserveCapacity(window.tabIDs.count)
+                    for (pos, tabID) in window.tabIDs.enumerated() where built[tabID] == nil {
+                        built[tabID] = pos
+                    }
+                    regularPositionsByWindow[wi] = built
+                    positions = built
+                }
+                if let position = positions[id] {
+                    let splitMap: [TabID: TabSplit]
+                    if let cached = splitByTabByWindow[wi] {
+                        splitMap = cached
+                    } else {
+                        var built: [TabID: TabSplit] = [:]
+                        built.reserveCapacity(window.splits.count * 2)
+                        for split in window.splits {
+                            for member in split.tabs where built[member] == nil {
+                                built[member] = split
+                            }
+                        }
+                        splitByTabByWindow[wi] = built
+                        splitMap = built
+                    }
+                    // A split closed whole comes back a split. A half closed without its partner comes
+                    // back a tab of its own: back in its pane it would pair with whatever shows then.
+                    // An empty half has nothing to reopen, so its page comes back alone.
+                    let split = splitMap[id]
+                    let whole = split.map { $0.tabs.allSatisfy { requested.contains($0) && tabs[$0]?.url != nil } } ?? false
+                    batch.append(ClosedTab(
+                        entry: entry, windowID: windowID, index: position,
+                        previousTabID: position > 0 ? window.tabIDs[position - 1] : nil,
+                        pane: split != nil && !whole ? nil : window.panes.firstIndex(of: id),
+                        wasFocused: window.selectedTabID == id,
+                        splitID: whole ? split?.id : nil, splitSide: whole ? split?.tabs.firstIndex(of: id) : nil,
+                        splitFocused: whole && split.map { $0.tabs.firstIndex(of: id) == $0.focused } == true
+                    ))
+                }
             }
         }
         guard !targets.isEmpty else { return [] }
-        for target in targets {
-            guard let index = windowIndex(target.window) else { continue }
-            remove(target.id, windowIndex: index)
+
+        var touchedWindowIndices: [Int] = []
+        var touchedWindowSet = Set<Int>()
+        for target in targets where touchedWindowSet.insert(target.windowIndex).inserted {
+            touchedWindowIndices.append(target.windowIndex)
         }
+
+        removeBatch(targets, touchedWindows: touchedWindowIndices, regularPositionsByWindow: &regularPositionsByWindow)
+
         let closed = Set(targets.map(\.id))
         clearOpeners(of: closed)
         // Window order, so each tab's predecessor is back before it.
-        let order = Dictionary(uniqueKeysWithValues: windows.enumerated().map { ($1.id, $0) })
-        batch.sort { (order[$0.windowID] ?? 0, $0.index) < (order[$1.windowID] ?? 0, $1.index) }
+        batch.sort { (windowIndexByID[$0.windowID] ?? 0, $0.index) < (windowIndexByID[$1.windowID] ?? 0, $1.index) }
         pushClosed(batch)
         return closed
+    }
+
+    /// Per-window O(1)-unlink working state used by `removeBatch(_:touchedWindows:regularPositionsByWindow:)`.
+    /// Regular tabs are linked within each profile bucket and private tabs in their own list, so
+    /// finding a closing pane's next/previous same-profile replacement is O(1) worst-case.
+    /// Reference type to avoid Copy-on-Write array copies when mutating through the per-window map.
+    private final class BatchRemoveState {
+        var window: TabWindow
+        var nodeIDs: [TabID]
+        var prevNode: [Int]
+        var nextNode: [Int]
+        var nodeOfTab: [TabID: Int]
+        var liveSplitByTab: [TabID: TabSplit]
+        /// Tabs belonging to a valid split that is not currently adjacent in its list (e.g. after
+        /// opening a background child tab inside a split or moving a tab). As long as none of these
+        /// tabs is shown or promoted onto screen during the batch, `seat` never runs and the O(N)
+        /// pass stays bit-for-bit identical; if one does enter `panes`, this window flushes its
+        /// removals so far and delegates remaining targets in this window to sequential `remove`.
+        var unseatedSplitTabs: Set<TabID>
+        var closed: Set<TabID> = []
+        var fellBackToSequential = false
+
+        init(
+            window: TabWindow, nodeIDs: [TabID], prevNode: [Int], nextNode: [Int],
+            nodeOfTab: [TabID: Int], liveSplitByTab: [TabID: TabSplit],
+            unseatedSplitTabs: Set<TabID>
+        ) {
+            self.window = window
+            self.nodeIDs = nodeIDs
+            self.prevNode = prevNode
+            self.nextNode = nextNode
+            self.nodeOfTab = nodeOfTab
+            self.liveSplitByTab = liveSplitByTab
+            self.unseatedSplitTabs = unseatedSplitTabs
+        }
+    }
+
+    /// Removes `targets` in order in O(N + K) time while preserving exact per-step pane refill,
+    /// opener fallback, two-pane collapse, and split-promotion semantics. Per-window fallback to
+    /// sequential `remove` handles malformed duplicate list entries or an unseated split that
+    /// actually needs `seat` on screen mid-batch, without penalizing other windows or parked splits.
+    private func removeBatch(
+        _ targets: [(id: TabID, windowIndex: Int)],
+        touchedWindows: [Int],
+        regularPositionsByWindow: inout [Int: [TabID: Int]]
+    ) {
+        var states: [Int: BatchRemoveState] = [:]
+        states.reserveCapacity(touchedWindows.count)
+
+        for wi in touchedWindows {
+            let window = windows[wi]
+            let total = window.tabIDs.count + window.privateTabIDs.count
+            var nodeIDs: [TabID] = []
+            var prevNode: [Int] = []
+            var nextNode: [Int] = []
+            var nodeOfTab: [TabID: Int] = [:]
+            nodeIDs.reserveCapacity(total)
+            prevNode.reserveCapacity(total)
+            nextNode.reserveCapacity(total)
+            nodeOfTab.reserveCapacity(total)
+
+            var hasDuplicateInList = false
+            var lastByProfile: [ProfileID: Int] = [:]
+            for tabID in window.tabIDs {
+                if nodeOfTab[tabID] != nil || windowOfTab[tabID] != window.id {
+                    hasDuplicateInList = true
+                    break
+                }
+                guard let profile = tabs[tabID]?.profileID else { continue }
+                let node = nodeIDs.count
+                let prev = lastByProfile[profile] ?? -1
+                nodeIDs.append(tabID)
+                prevNode.append(prev)
+                nextNode.append(-1)
+                if prev >= 0 { nextNode[prev] = node }
+                lastByProfile[profile] = node
+                nodeOfTab[tabID] = node
+            }
+
+            if !hasDuplicateInList {
+                var lastPrivate = -1
+                for tabID in window.privateTabIDs {
+                    if nodeOfTab[tabID] != nil || windowOfTab[tabID] != window.id {
+                        hasDuplicateInList = true
+                        break
+                    }
+                    let node = nodeIDs.count
+                    nodeIDs.append(tabID)
+                    prevNode.append(lastPrivate)
+                    nextNode.append(-1)
+                    if lastPrivate >= 0 { nextNode[lastPrivate] = node }
+                    lastPrivate = node
+                    nodeOfTab[tabID] = node
+                }
+            }
+
+            if hasDuplicateInList {
+                // Malformed duplicate list membership: delegate only this window to sequential `remove`.
+                continue
+            }
+
+            var liveSplitByTab: [TabID: TabSplit] = [:]
+            var unseatedSplitTabs = Set<TabID>()
+            if !window.splits.isEmpty {
+                var used = Set<TabID>()
+                var splitIDs = Set<UUID>()
+                var privatePositions: [TabID: Int]?
+                liveSplitByTab.reserveCapacity(window.splits.count * 2)
+                for split in window.splits {
+                    guard split.tabs.count == 2, canPair(split.tabs[0], split.tabs[1], in: window.id),
+                          !used.contains(split.tabs[0]), !used.contains(split.tabs[1]),
+                          splitIDs.insert(split.id).inserted
+                    else { continue }
+                    used.formUnion(split.tabs)
+                    liveSplitByTab[split.tabs[0]] = split
+                    liveSplitByTab[split.tabs[1]] = split
+
+                    if let left = tabs[split.tabs[0]], let right = tabs[split.tabs[1]],
+                       left.isPinned == right.isPinned {
+                        let first: Int?
+                        let second: Int?
+                        if left.isPrivate {
+                            let map: [TabID: Int]
+                            if let cached = privatePositions {
+                                map = cached
+                            } else {
+                                var built: [TabID: Int] = [:]
+                                built.reserveCapacity(window.privateTabIDs.count)
+                                for (pos, tabID) in window.privateTabIDs.enumerated() where built[tabID] == nil {
+                                    built[tabID] = pos
+                                }
+                                privatePositions = built
+                                map = built
+                            }
+                            first = map[left.id]
+                            second = map[right.id]
+                        } else {
+                            let map: [TabID: Int]
+                            if let cached = regularPositionsByWindow[wi] {
+                                map = cached
+                            } else {
+                                var built: [TabID: Int] = [:]
+                                built.reserveCapacity(window.tabIDs.count)
+                                for (pos, tabID) in window.tabIDs.enumerated() where built[tabID] == nil {
+                                    built[tabID] = pos
+                                }
+                                regularPositionsByWindow[wi] = built
+                                map = built
+                            }
+                            first = map[left.id]
+                            second = map[right.id]
+                        }
+                        if let first, let second, second != first + 1 {
+                            unseatedSplitTabs.insert(left.id)
+                            unseatedSplitTabs.insert(right.id)
+                        }
+                    }
+                }
+            }
+
+            // If an unseated split is already shown on screen at batch entry, the very first
+            // `settleSplits` would reseat it; delegate only this window to sequential `remove`.
+            if !unseatedSplitTabs.isEmpty,
+               window.panes.compactMap({ $0 }).contains(where: { unseatedSplitTabs.contains($0) }) {
+                continue
+            }
+
+            states[wi] = BatchRemoveState(
+                window: window,
+                nodeIDs: nodeIDs,
+                prevNode: prevNode,
+                nextNode: nextNode,
+                nodeOfTab: nodeOfTab,
+                liveSplitByTab: liveSplitByTab,
+                unseatedSplitTabs: unseatedSplitTabs
+            )
+        }
+
+        func flushBatchWindow(_ wi: Int, _ state: BatchRemoveState) {
+            guard !state.closed.isEmpty else { return }
+            state.window.tabIDs.removeAll { state.closed.contains($0) }
+            state.window.privateTabIDs.removeAll { state.closed.contains($0) }
+            state.closed.removeAll(keepingCapacity: true)
+            windows[wi] = state.window
+            settleSplits(wi)
+        }
+
+        for target in targets {
+            let id = target.id
+            let wi = target.windowIndex
+            guard let state = states[wi], !state.fellBackToSequential else {
+                remove(id, windowIndex: wi)
+                continue
+            }
+            guard let entry = tabs[id] else { continue }
+
+            // If closing this on-screen tab would promote an unseated split onto screen (which
+            // invokes `seat` and reorders the physical list), flush prior removals for this window
+            // and let sequential `remove` handle this target and any remaining targets in this window.
+            if !state.unseatedSplitTabs.isEmpty,
+               let pane = state.window.panes.firstIndex(of: id) {
+                let willRefill = !(state.window.panes.count == 2 && state.window.panes[1 - pane] != nil)
+                if willRefill {
+                    let node = state.nodeOfTab[id]
+                    let beforeNode = node.map { state.prevNode[$0] } ?? -1
+                    let afterNode = node.map { state.nextNode[$0] } ?? -1
+                    let candidate = batchReplacement(
+                        after: afterNode, before: beforeNode, in: state, opener: entry.openerID,
+                        isPrivate: entry.isPrivate, profile: entry.profileID
+                    )
+                    if let candidate, state.unseatedSplitTabs.contains(candidate) {
+                        state.fellBackToSequential = true
+                        flushBatchWindow(wi, state)
+                        remove(id, windowIndex: wi)
+                        continue
+                    }
+                }
+            }
+
+            fallbackTabIDs.remove(id)
+            emptyHalfTabIDs.remove(id)
+            state.closed.insert(id)
+
+            var beforeNode = -1
+            var afterNode = -1
+            if let node = state.nodeOfTab.removeValue(forKey: id) {
+                beforeNode = state.prevNode[node]
+                afterNode = state.nextNode[node]
+                if beforeNode >= 0 { state.nextNode[beforeNode] = afterNode }
+                if afterNode >= 0 { state.prevNode[afterNode] = beforeNode }
+                state.prevNode[node] = -1
+                state.nextNode[node] = -1
+            }
+
+            tabs[id] = nil
+            windowOfTab[id] = nil
+            if let dead = state.liveSplitByTab.removeValue(forKey: id) {
+                for member in dead.tabs {
+                    state.liveSplitByTab.removeValue(forKey: member)
+                    state.unseatedSplitTabs.remove(member)
+                }
+            }
+
+            if let pane = state.window.panes.firstIndex(of: id) {
+                if state.window.panes.count == 2, let other = state.window.panes[1 - pane] {
+                    state.window.panes = [other]
+                    state.window.focusedPane = 0
+                    if let otherEntry = tabs[other], !otherEntry.isPrivate {
+                        state.window.profileID = otherEntry.profileID
+                    }
+                } else {
+                    state.window.panes[pane] = nil
+                    state.window.panes[pane] = batchReplacement(
+                        after: afterNode, before: beforeNode, in: state, opener: entry.openerID,
+                        isPrivate: entry.isPrivate, profile: entry.profileID
+                    )
+                }
+
+                // Apply `settleSplits`'s pane rules in O(1) so subsequent targets in the same
+                // batch see the exact same on-screen panes and splits as sequential `remove`.
+                if state.window.panes.count == 2, let left = state.window.panes[0], let right = state.window.panes[1] {
+                    if !canPair(left, right, in: state.window.id) {
+                        state.window.panes = [state.window.panes[state.window.focusedPane]]
+                        state.window.focusedPane = 0
+                    } else if var existing = state.liveSplitByTab[left], Set(existing.tabs) == [left, right] {
+                        existing.tabs = [left, right]
+                        existing.focused = state.window.focusedPane
+                        state.liveSplitByTab[left] = existing
+                        state.liveSplitByTab[right] = existing
+                    } else {
+                        if let old = state.liveSplitByTab.removeValue(forKey: left) {
+                            for member in old.tabs { state.liveSplitByTab.removeValue(forKey: member) }
+                        }
+                        if let old = state.liveSplitByTab.removeValue(forKey: right) {
+                            for member in old.tabs { state.liveSplitByTab.removeValue(forKey: member) }
+                        }
+                        let split = TabSplit(tabs: [left, right], focused: state.window.focusedPane)
+                        state.liveSplitByTab[left] = split
+                        state.liveSplitByTab[right] = split
+                    }
+                }
+                if state.window.panes.count == 2, state.window.panes.allSatisfy({ $0 == nil }) {
+                    state.window.panes = [nil]
+                    state.window.focusedPane = 0
+                }
+                let hasShownSplit = state.window.panes.count == 2
+                    && state.window.panes[0] != nil && state.window.panes[1] != nil
+                if !hasShownSplit {
+                    let onScreen = ([state.window.panes[state.window.focusedPane]] + state.window.panes).compactMap { $0 }
+                    if let shownID = onScreen.first(where: { state.liveSplitByTab[$0] != nil }),
+                       var split = state.liveSplitByTab[shownID] {
+                        let focused = split.tabs.firstIndex(of: shownID) ?? 0
+                        split.focused = focused
+                        state.liveSplitByTab[split.tabs[0]] = split
+                        state.liveSplitByTab[split.tabs[1]] = split
+                        state.window.panes = split.tabs
+                        state.window.focusedPane = focused
+                    }
+                }
+            }
+        }
+
+        for wi in touchedWindows {
+            guard let state = states[wi], !state.fellBackToSequential, !state.closed.isEmpty else { continue }
+            flushBatchWindow(wi, state)
+        }
+    }
+
+    private func batchReplacement(
+        after afterNode: Int, before beforeNode: Int, in state: BatchRemoveState,
+        opener: TabID?, isPrivate: Bool, profile: ProfileID
+    ) -> TabID? {
+        if FixedChoices.closingChildSelectsOpener,
+           let opener,
+           state.nodeOfTab[opener] != nil,
+           let openerEntry = tabs[opener],
+           openerEntry.isPrivate == isPrivate,
+           isPrivate || openerEntry.profileID == profile,
+           !state.window.panes.contains(opener) {
+            return opener
+        }
+        var cur = afterNode
+        while cur >= 0 {
+            let candidate = state.nodeIDs[cur]
+            if !state.window.panes.contains(candidate) { return candidate }
+            cur = state.nextNode[cur]
+        }
+        cur = beforeNode
+        while cur >= 0 {
+            let candidate = state.nodeIDs[cur]
+            if !state.window.panes.contains(candidate) { return candidate }
+            cur = state.prevNode[cur]
+        }
+        return nil
     }
 
     private func recordClosed(_ ids: [TabID], from window: TabWindow) {

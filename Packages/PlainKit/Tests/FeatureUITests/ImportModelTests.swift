@@ -41,7 +41,7 @@ import Testing
         await settle(model) { $0.phase == .ready }
         #expect(model.historySource == 1, "the history named like the window's profile")
         #expect(model.summary.map(\.title) == ["1 Favorite", "2 History Pages"])
-        #expect(model.summaryFooter == "Into Work. Pages you already have aren't added twice.")
+        #expect(model.summaryFooter == "Into Work.")
         model.historySource = 0
         #expect(model.summary.map(\.title) == ["1 Favorite", "1 History Page"])
     }

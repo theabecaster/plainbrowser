@@ -55,6 +55,9 @@ type Service struct {
 	// OwnerPush queues the owner's "New report" push after a report is
 	// stored. A failure never fails the report.
 	OwnerPush func(ctx context.Context) error
+	// ReportStored is called after a report is stored (the alert job's
+	// wake). It must not block. Nil: nothing.
+	ReportStored func()
 }
 
 // Report is the request body.
@@ -240,6 +243,9 @@ func (s *Service) Handle(w http.ResponseWriter, r *http.Request) error {
 		if err := s.OwnerPush(context.WithoutCancel(ctx)); err != nil {
 			s.Log.Error("ai report", "kind", "owner_push")
 		}
+	}
+	if stored && s.ReportStored != nil {
+		s.ReportStored()
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"report_id": req.ReportID, "status": "received"})
 	return nil

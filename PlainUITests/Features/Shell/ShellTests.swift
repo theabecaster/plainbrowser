@@ -43,7 +43,7 @@ final class ShellTests: XCTestCase {
 
         let pill = app.buttons["addressPill"]
         XCTAssertTrue(pill.waitFor(timeout: 2))
-        XCTAssertEqual(pill.value as? String, "http://" + server.address("/a"))
+        XCTAssertEqual(pill.addressShown, "http://" + server.address("/a"))
         XCTAssertFalse(app.textFields["searchField"].exists, "the field should rest as the pill after submit")
     }
 
@@ -64,7 +64,7 @@ final class ShellTests: XCTestCase {
         XCTAssertTrue(row.waitFor(timeout: 5), "history suggestion for page A did not show")
         row.tap()
         app.waitForPage("Page A")
-        XCTAssertEqual(app.buttons["addressPill"].value as? String, "http://" + server.address("/a"))
+        XCTAssertEqual(app.buttons["addressPill"].addressShown, "http://" + server.address("/a"))
     }
 
     func testBackAndForward() throws {
@@ -78,7 +78,7 @@ final class ShellTests: XCTestCase {
         XCTAssertTrue(back.waitFor(timeout: 2))
         back.tap()
         app.waitForPage("Page A")
-        XCTAssertEqual(app.buttons["addressPill"].value as? String, "http://" + server.address("/a"))
+        XCTAssertEqual(app.buttons["addressPill"].addressShown, "http://" + server.address("/a"))
 
         let forward = app.buttons["forward"]
         XCTAssertTrue(forward.isEnabled)
@@ -127,6 +127,14 @@ final class ShellTests: XCTestCase {
         !pill.exists || !pill.isHittable
     }
 
+    /// These tests are the bottom bar's: one that hides while reading, with the page's last line
+    /// and a fixed footer above it and its home-indicator edge to tap. Where the bar is at the top
+    /// (a top band: the iPad, the Duo's inner screen), read from the app on screen and never from
+    /// the device, they skip: the top bar's own are testTopBarCollapsesWhileReadingAndComesBackWhole, StickyHeaderTests and TopBarOrderTests.
+    private func skipWhereTheBarIsAtTheTop(_ app: XCUIApplication) throws {
+        try XCTSkipIf(app.buttons["topBand"].exists, "the bar is at the top here: no bottom bar to hide, clear or tap")
+    }
+
     func testToolbarCollapsesOnScrollAndComesBackAtTheTop() throws {
         let app = try launch()
         app.submit(server.address("/long"))
@@ -149,6 +157,7 @@ final class ShellTests: XCTestCase {
         let app = try launch()
         app.submit(server.address("/long"))
         app.waitForPage("Long Read")
+        try skipWhereTheBarIsAtTheTop(app)
         let pill = app.buttons["addressPill"]
         let expanded = pill.frame.height
 
@@ -163,11 +172,43 @@ final class ShellTests: XCTestCase {
         waitUntil("bar back whole") { pill.exists && abs(pill.frame.height - expanded) < 1 }
     }
 
+    /// The top bar's own version (the Duo's inner screen, the iPad): reading on, it collapses (the
+    /// pill and the band shrink; it never hides), a move up brings the pill back whole. No nudge
+    /// rule here: between expanded and collapsed the bar follows the finger 1:1 (`ChromeRest`), so
+    /// a nudge regrows it by its own length (the iPad's 10 pt collapse came back whole on a 10 pt
+    /// nudge); the 24 pt reveal is the hidden bar's (`chromeRevealDistance`), which a top bar never
+    /// is. Mid-page the strip comes back with it once the move up passes 8 pt (owner, 2026-12-18).
+    /// The bottom bar's hide test passed on the Duo's inner screen only
+    /// because XCUITest calls the collapsed pill not hittable (2026-12-16: pill 44 to 33.6 pt,
+    /// band 74 to 45 pt, still on screen).
+    func testTopBarCollapsesWhileReadingAndComesBackWhole() throws {
+        let app = try launch()
+        app.submit(server.address("/long"))
+        app.waitForPage("Long Read")
+        let band = app.buttons["topBand"]
+        try XCTSkipUnless(band.exists, "no top bar here: the bottom bar's tests cover it")
+        let pill = app.buttons["addressPill"]
+        pill.waitForStableFrame()
+        let expanded = pill.frame.height
+        let bandHeight = band.frame.height
+
+        app.webViews.firstMatch.swipeUp(velocity: .slow)
+        waitUntil("bar collapsed") { pill.exists && pill.frame.height < expanded - 4 && band.frame.height < bandHeight - 4 }
+        pill.waitForStableFrame()
+        XCTAssertTrue(band.exists && band.frame.height > 0, "collapsed, never hidden: the band stays")
+
+        let collapsedBand = band.frame.height
+
+        drag(app, from: 0.4, to: 0.5)
+        waitUntil("bar back whole") { abs(pill.frame.height - expanded) < 1 && band.frame.height > collapsedBand + 4 }
+    }
+
     /// A tap on the bottom edge (the home-indicator zone) brings a hidden bar back.
     func testTapOnTheBottomEdgeBringsAHiddenBarBack() throws {
         let app = try launch()
         app.submit(server.address("/long"))
         app.waitForPage("Long Read")
+        try skipWhereTheBarIsAtTheTop(app)
         let pill = app.buttons["addressPill"]
         let expanded = pill.frame.height
 
@@ -184,6 +225,7 @@ final class ShellTests: XCTestCase {
         let app = try launch()
         app.submit(server.address("/long"))
         app.waitForPage("Long Read")
+        try skipWhereTheBarIsAtTheTop(app)
         let pill = app.buttons["addressPill"]
         let expanded = pill.frame.height
         let webView = app.webViews.firstMatch
@@ -205,6 +247,7 @@ final class ShellTests: XCTestCase {
         let app = try launch()
         app.submit(server.address("/footer"))
         app.waitForPage("Footer Page")
+        try skipWhereTheBarIsAtTheTop(app)
         let pill = app.buttons["addressPill"]
         let footer = app.webViews.staticTexts["Fixed Footer"]
         XCTAssertTrue(footer.waitFor(timeout: 5))

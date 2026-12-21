@@ -5,9 +5,10 @@
   refuses an upload whose code uses a required-reason API without a reason here (since 2024-05-01).
   PlainKit is linked statically, so its modules count as the app's own code. Each extension is its
   own executable and has its own manifest in its folder.
-  Collected data: what Plain's server can read and keeps for an account (Messages and Site
-  Comments only; browsing uses no server of Plain's). Never tracking. The App Store Connect
-  privacy answers repeat this table. docs/privacy.md is the policy.
+  Collected data: what Plain's server can read and keeps: for an account, Messages and Site
+  Comments; with no account or device, a summary report the person sends and the request log
+  (browsing itself uses no server of Plain's). Never tracking. The App Store Connect privacy
+  answers repeat this table (docs/app-store-submission.md, item 3). docs/privacy.md is the policy.
 -->
 <plist version="1.0">
 <dict>
@@ -43,6 +44,21 @@
 				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
 			</array>
 		</dict>
+		<!-- Plain Team (docs/research/team-friend-design.md §10.6): a Send to Abe report or a message written to it from an older version (the
+		     person's words, a subject, the version, iOS, the kind of device, the language), read by
+		     Plain's owner. Linked: Plain Team knows the sender, so he can reply. -->
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeCustomerSupport</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<true/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
 		<!-- Each device's push token and public keys, for message delivery. -->
 		<dict>
 			<key>NSPrivacyCollectedDataType</key>
@@ -56,7 +72,7 @@
 				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
 			</array>
 		</dict>
-		<!-- Only messages a user picks for a report (Messages are otherwise end-to-end encrypted). -->
+		<!-- Messages a user picks for a report, and messages written to Plain Team from an older version of Plain (other chats are end-to-end encrypted). -->
 		<dict>
 			<key>NSPrivacyCollectedDataType</key>
 			<string>NSPrivacyCollectedDataTypeEmailsOrTextMessages</string>
@@ -69,7 +85,7 @@
 				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
 			</array>
 		</dict>
-		<!-- Site Comments (public), likes, and a report's note. -->
+		<!-- Site Comments (public), likes, a report's note, and the questions a person agreed to send to Plain Team for answers with AI. -->
 		<dict>
 			<key>NSPrivacyCollectedDataType</key>
 			<string>NSPrivacyCollectedDataTypeOtherUserContent</string>
@@ -121,6 +137,45 @@
 				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
 			</array>
 		</dict>
+		<!-- Reporting a summary (the Report row; docs/privacy.md): the page's address, or the addresses a Browse for Me answer was written from, in the report the person sends. No account or device. Not linked. -->
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeBrowsingHistory</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<!-- Reporting a Browse for Me summary: the search it answered, in the report the person sends. No account or device. Not linked. -->
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeSearchHistory</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<!-- The server's request log: route, status, duration and an error code per request, with no account, device or address. Not linked. -->
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeOtherDiagnosticData</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
 	</array>
 	<key>NSPrivacyAccessedAPITypes</key>
 	<array>
@@ -150,6 +205,15 @@
 			<key>NSPrivacyAccessedAPITypeReasons</key>
 			<array>
 				<string>35F9.1</string>
+			</array>
+		</dict>
+		<!-- 54BD.1: a reaction's emoji field asks for the emoji keyboard when it is one of the person's active keyboards (activeInputModes; Messages, any-emoji-reactions). Never sent off the device. -->
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryActiveKeyboards</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>54BD.1</string>
 			</array>
 		</dict>
 	</array>

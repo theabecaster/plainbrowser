@@ -13,4 +13,7 @@ extension Signposts {
     public static let messagesShareSend: StaticString = "messages.share.send"
     /// Event: Send Later from Plain, after a send that did not go.
     public static let messagesShareLater: StaticString = "messages.share.later"
+    /// Event: the Share extension's card closed without sending: Cancel ("cancel"), a tap above
+    /// the card ("outside") or a swipe down ("swipe").
+    public static let messagesShareDismiss: StaticString = "messages.share.dismiss"
 }

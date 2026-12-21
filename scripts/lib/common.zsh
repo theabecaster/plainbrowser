@@ -27,3 +27,16 @@ check_device_unlocked() {
     return 2
   fi
 }
+
+# Names the UI tests that skipped because the simulator delivered no key to their launch
+# (`typeKeyReachingPlain`, docs/decisions.md, "⌘-key UI tests on the Duo simulator"), so a key test
+# that skips in every run is seen in the summary, as a FLAKY one is, never only counted. The caller
+# (test.sh, matrix.sh) has `note` and `$summary`.
+note_key_skips() {
+  local log=$1 label=$2 ids
+  [[ -f $log ]] || return 0  # nothing ran (a warm-up that timed out)
+  ids=(${(f)"$(sed -nE "s/.*-\[PlainUITests\.([A-Za-z0-9_]+) ([A-Za-z0-9_]+)\] : Test skipped - the simulator delivered no key event.*/PlainUITests\/\1\/\2/p" $log 2>/dev/null | sort -u)"})
+  (( ${#ids} )) || return 0
+  note "KEY-SKIPPED $label: ${#ids} key tests skipped, the simulator delivered no key to their launch"
+  print -l -- ${ids/#/  } | tee -a $summary
+}

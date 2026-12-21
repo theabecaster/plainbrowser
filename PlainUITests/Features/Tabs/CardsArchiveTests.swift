@@ -7,7 +7,7 @@ import XCTest
 @MainActor
 final class CardsArchiveTests: XCTestCase {
     private var server: TestServer!
-    /// Eight days: past the default archive interval (a week). The tabs' clock runs this far ahead.
+    /// Eight days: past every archive interval up to a week (the default is a day). The tabs' clock runs this far ahead.
     private static let weekAway = ["-PlainAwayOffset", "691200"]
 
     private func launch(_ arguments: [String]) throws -> XCUIApplication {
@@ -36,9 +36,7 @@ final class CardsArchiveTests: XCTestCase {
 
     /// Picks `item` from the tabs button's menu (a long press).
     private func tabsMenu(_ app: XCUIApplication, pick item: String) {
-        let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitFor(timeout: 2))
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu()
         let inMenu = NSPredicate(
             format: "label BEGINSWITH %@ AND NOT (identifier IN %@)", item, ["tabStrip.newTab", "sideTabs.newTab"]
         )
@@ -64,13 +62,11 @@ final class CardsArchiveTests: XCTestCase {
     }
 
     private func openGallery(_ app: XCUIApplication) -> XCUIElement {
-        let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitFor(timeout: 3))
         let gallery = app.scrollViews["tabGallery"]
         // On a wide screen the bar may rest collapsed into its band after a launch: the first tap
         // brings it back, the second reaches Tabs.
         for _ in 0..<2 {
-            tabs.tap()
+            app.openSwitcher()
             if gallery.waitFor(timeout: 3) { break }
         }
         XCTAssertTrue(gallery.exists, "the switcher opened")

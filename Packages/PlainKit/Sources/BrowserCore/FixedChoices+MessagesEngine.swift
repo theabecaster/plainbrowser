@@ -45,11 +45,19 @@ extension FixedChoices {
         }
     }
 
-    /// How long a new phone waits for the account key to arrive through iCloud Keychain before
-    /// it asks the person what to do (review B3). iCloud Keychain usually brings it within
-    /// seconds of signing in; a minute covers a slow first sync without leaving a first-time
-    /// user staring at a spinner, and Keep Waiting waits again.
-    public static let messagesAccountKeyWait: TimeInterval = 60
+    /// How long a new phone shows only a spinner before it offers Start Fresh, when the account
+    /// key is not on it (docs/research/new-device-keys.md §3.1; was 60 s, review B3). A key that
+    /// iCloud Keychain already brought is read at once, before anything shows. One still on its
+    /// way can take minutes and nothing tells the phone it is coming, so a long spinner only
+    /// hides the way forward: the owner read a minute of it as stuck. Ten seconds cover a key
+    /// that lands just after sign-in (a new item usually syncs in that time), so a person on
+    /// the same Apple ID is rarely offered Start Fresh at all; the phone goes on looking for the
+    /// key while it asks, so the short wait costs nothing.
+    public static let messagesAccountKeyWait: TimeInterval = 10
+    /// How long setup rests after the server could not be reached before it tries again by
+    /// itself. Short enough that a network that just came back is used within a breath of the
+    /// person noticing the spinner; long enough not to hammer a server that is down.
+    public static let messagesEnrollRetryDelay: TimeInterval = 10
     /// How often the wait above looks for the key: a Keychain read is cheap and off the main
     /// thread, and two seconds is quicker than a person notices.
     public static let messagesAccountKeyPoll: TimeInterval = 2
@@ -80,6 +88,21 @@ extension FixedChoices {
     /// of repeating the network call at once. Long enough not to spin on a disk that stays full,
     /// short enough that a send whose answer is already known is stored soon after space frees.
     public static let messagesWriteRetryDelay: TimeInterval = 15
+    /// The waits before each new try of a history pass (`readHistory`, `flushHistory`) after one of
+    /// its writes failed with an error that may pass (a busy or locked database, a full disk). The
+    /// first is `messagesWriteRetryDelay`; each doubles, so a disk that stays broken costs a few
+    /// tries over about 15 minutes instead of one every 15 s for ever (battery). After the last,
+    /// history waits until the app comes back to the foreground.
+    public static let messagesHistoryRetryBackoff: [TimeInterval] = [15, 30, 60, 120, 240, 480]
+    /// The waits before each new try of a history read the server refused as too many (429), each
+    /// at least the server's own `retry_after_s`. A phone held at the limit costs a few reads over
+    /// about 15 minutes instead of one per connect and stream event; after the last, reads wait
+    /// for one that gets through or for the foreground. Uploads are never held by it.
+    public static let messagesHistoryReadLimitBackoff: [TimeInterval] = [30, 60, 120, 240, 480]
+    /// Maximum encoded size of records sent in one history upload (`POST /v1/history/records`).
+    /// The server takes at most 4 MiB per history upload (`historyBodyLimit`), and records are
+    /// base64 in JSON; 3 MiB of encoded records leaves room for the JSON around them.
+    public static let messagesHistoryUploadBodyBytes = 3 << 20
     /// An item the outbox could not deliver for this long shows "Not Delivered" with Retry
     /// instead of "Sending" forever. The server refuses a bundle older than 30 days anyway; a
     /// person wants to know within minutes.
@@ -185,6 +208,15 @@ extension FixedChoices {
     /// one a refusal held back) and friends' photos still to fetch: often enough that a photo
     /// is never a day late, rare enough to cost nothing on quick app switches.
     public static let messagesProfilePhotoCheck: TimeInterval = 6 * 3_600
+    /// A card's picture that failed for a passing reason (no network, a timeout, a 429, a 5xx) is
+    /// tried again within the run after about 2 s, 15 s and 60 s: a person on a train sees the
+    /// picture once the train is out of the tunnel, not at the next launch (owner, 2026-12-16).
+    /// Three waits: the first catches a blip, the last a longer outage, and after it the next try
+    /// comes when the network or Plain comes back. A 429's Retry-After is waited out if longer.
+    public static let messagesCardPictureRetryDelays: [TimeInterval] = [2, 15, 60]
+    /// Each wait is moved by up to this share either way, so cards that failed together do not
+    /// all ask again in the same instant.
+    public static let messagesCardPictureRetryJitter: Double = 0.2
     /// A group's photo is any member's to set, like its name (owner, 2026-12-09: "any member
     /// should be able to change it, along with the name"); members and admins stay the admins'.
     /// It is stored, sent again and checked with the profile photo's own values
@@ -211,6 +243,9 @@ extension FixedChoices {
     /// name), waiting at most this long: the erase never hangs on a slow network, and what did
     /// not go is kept with the pending sign-out and sent later. A few round trips fit.
     public static let messagesSignOutFlushWait: TimeInterval = 3
+    /// A server's "try again after" is believed up to a day: no limit of Plain's is longer, and a
+    /// value past it (or below zero, or not a number) is not a wait anyone meant.
+    public static let messagesRetryAfterRange: ClosedRange<TimeInterval> = 0...86_400
 }
 
 // Photos, videos and files in Messages (media-send, owner 2026-12-07).
@@ -246,6 +281,20 @@ extension FixedChoices {
     /// One upload or download may run this long: a 100 MB video over a slow cellular link
     /// (about 2 Mbit/s) takes about 7 minutes; past an hour it is stuck, and its retry starts over.
     public static let messagesTransferTimeout: TimeInterval = 3600
+    /// Minimum time between consecutive download progress callbacks when progress moved by at
+    /// least `messagesDownloadProgressMinDelta` (~8 Hz max): smooth for a progress ring without
+    /// spawning an actor hop per TCP chunk.
+    public static let messagesDownloadProgressMinInterval: Duration = .milliseconds(125)
+    /// Maximum silence between download progress callbacks while bytes are still arriving (4 Hz,
+    /// matching upload polling): keeps a slow cellular transfer visibly moving.
+    public static let messagesDownloadProgressMaxSilence: Duration = .milliseconds(250)
+    /// Minimum fraction change (1%) required to emit a download progress callback before
+    /// `messagesDownloadProgressMaxSilence` elapses; initial and completion updates always emit.
+    public static let messagesDownloadProgressMinDelta: Double = 0.01
+    /// Maximum unread SSE framed lines buffered in memory between `URLSession` and the engine's
+    /// stream loop before failing the connection so the engine reconnects cleanly (never silently
+    /// dropping event lines).
+    public static let messagesStreamMaxBufferedLines = 4096
 }
 
 // Typing indicators (docs/decisions.md, "Messages: typing indicators").
@@ -263,4 +312,22 @@ extension FixedChoices {
     /// per 3 s per device per conversation (api §10); half a second more covers two requests
     /// that arrive closer together than they left. A "stopped" inside the gap waits for its end.
     public static let messagesTypingMinGap: TimeInterval = 3.5
+}
+
+// Batching, caching and cleanup bounds (Messages performance).
+extension FixedChoices {
+    /// Simultaneous `/v1/accounts/{id}/devices` fetches allowed when sealing to a group in the
+    /// app or Share extension: 6 matches URLSession's per-host comfort zone, cutting a 30-member
+    /// group from 30 sequential round trips to about 5 without spiking rate limits or memory in
+    /// an extension.
+    public static let messagesDeviceFetchConcurrency = 6
+    /// Maximum verified `TrustSnapshot` entries kept in `SnapshotCache` keyed by path and POSIX
+    /// `stat`: normal operation holds one App Group snapshot file, and 4 leaves room for tests or
+    /// container transitions without unbounded memory growth.
+    public static let messagesSnapshotCacheCapacity = 4
+    /// Maximum attachment file removals performed inside a single SQLite write transaction during
+    /// `sweepAttachmentFiles`: small cleanups finish in one transaction, while clearing a large
+    /// media conversation yields the writer lock between chunks so incoming messages and sends
+    /// never stall behind thousands of unlinks.
+    public static let messagesAttachmentSweepChunkSize = 64
 }

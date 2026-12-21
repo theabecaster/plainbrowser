@@ -133,6 +133,9 @@ public struct ChromeState: Sendable, Equatable {
     /// The bar swipe has a neighbour on that side in `list`.
     public var hasPrevious = false
     public var hasNext = false
+    /// A tab switch is running or presses are waiting behind it: Next/Previous Tab still reach the
+    /// queue and resolve against the tab on screen when their turn comes.
+    public var isSwitchingTabs = false
     /// The recently closed stack holds a batch.
     public var hasClosed = false
     /// The archive holds at least one tab.
@@ -338,6 +341,27 @@ public struct ControlRules: Sendable, Equatable {
         state.sideTabs || galleryHasCards ? .tabs : .hidden
     }
 
+    /// The phone bar draws the tabs slot as the grabber inside the pill (lead, variant B), not as
+    /// a button in the trailing capsule (owner, 2026-12-11: "the bottom bar seems too
+    /// overloaded ... maybe the tab switcher toggle since you can already go by swiping up the
+    /// bar, but that also needs to somehow be designed to be intuitive"). On a page the row is
+    /// Back, the pill, Messages and More; on Start the pill with Messages and More beside it (one
+    /// bar language on a phone; lead, 2026-12-11). The grabber says the bar pulls up and takes no
+    /// touch: the bar's swipe up opens the switcher, More's hold the tabs menu. The Duo's bars and
+    /// the top bar keep their Tabs.
+    public var tabsSlotIsGrabber: Bool { usesPhoneBar && !state.sideTabs }
+
+    /// The Tabs button in the bar: wherever the slot shows, except where the grabber is its face.
+    public var tabsButton: ControlVisibility {
+        tabsSlot == .hidden || tabsSlotIsGrabber ? .hidden : .shown
+    }
+
+    /// The grabber inside the phone bar's pill: the tabs slot's face on a page, while the bar shows
+    /// (it steps aside with the bar for editing, Find and Hide Items).
+    public var barGrabber: ControlVisibility {
+        tabsSlotIsGrabber && tabsSlot == .tabs && barShown ? .shown : .hidden
+    }
+
     /// The gallery has a card to show: another tab, or the tab on screen, an empty one too (one
     /// tab shows its card alone, with New Tab in the bar under it). An empty tab is a tab with a
     /// New Tab card (owner, 2026-11-29), as one page tab has its card (owner, 2026-11-27). Only
@@ -385,15 +409,17 @@ public struct ControlRules: Sendable, Equatable {
     /// Always, as New Tab.
     public var menuNewPrivateTab: Bool { true }
 
-    /// A pair shown with 2 or more tabs in the list; each dims at its end.
+    /// A pair shown with 2 or more tabs in the list; each dims at its end unless a tab switch is
+    /// running or queued (keys and the menu agree: presses queue and resolve against the tab on
+    /// screen when their turn comes).
     public var menuPreviousTab: ControlVisibility {
         guard state.listCount >= 2 else { return .hidden }
-        return state.hasPrevious ? .shown : .dimmed
+        return state.hasPrevious || state.isSwitchingTabs ? .shown : .dimmed
     }
 
     public var menuNextTab: ControlVisibility {
         guard state.listCount >= 2 else { return .hidden }
-        return state.hasNext ? .shown : .dimmed
+        return state.hasNext || state.isSwitchingTabs ? .shown : .dimmed
     }
 
     /// The gallery from the menu, with the swipe up's predicate. With side tabs too, as the button
@@ -598,6 +624,11 @@ public struct ControlRules: Sendable, Equatable {
     /// (principle 8), and not with no tab at all (the start screen's Search is the new tab).
     public var moreNewTab: Bool { usesPhoneBar && !standsForNoTab }
 
+    /// Show All Tabs in the page sheet, beside New Tab, where the tabs slot is the phone bar's
+    /// grabber: the one way to the switcher that is neither a gesture nor a small target (lead,
+    /// 2026-12-11). The swipe up's predicate (principle 3).
+    public var moreShowAllTabs: Bool { tabsSlotIsGrabber && swipeUpOpensGallery }
+
     // MARK: The search field (§6)
 
     /// Browse for Me beside the field: while the text would search (an address opens, there is
@@ -691,6 +722,9 @@ public struct GalleryState: Sendable, Equatable {
     public var profileCount = 0
     /// The data source can search its tabs (the shell's can; previews can't).
     public var canSearch = false
+    /// Another device sent open tabs of the shown list's profile (iCloud sync), as last read off
+    /// the main thread: More's On Other Devices section has something to list.
+    public var hasOtherDevices = false
 
     public init() {}
 }
@@ -738,8 +772,12 @@ public struct GalleryRules: Sendable, Equatable {
     /// to find (docs/decisions.md, "Find an open tab").
     public var searchTabs: Bool { state.canSearch && (state.listCount >= 2 || archivedTabs) }
 
-    /// A menu button with an empty menu is a dead end.
-    public var more: Bool { searchTabs || reopenClosedTab || archivedTabs || closeAllTabs || newProfile }
+    /// On Other Devices in More: the window's own regular list only (never private; the data
+    /// source says nothing for another profile's list).
+    public var otherDevices: Bool { state.hasOtherDevices && !state.isPrivateList }
+
+    /// A menu button with an empty menu is a dead end; one with an item always shows.
+    public var more: Bool { searchTabs || reopenClosedTab || archivedTabs || otherDevices || closeAllTabs || newProfile }
 
     /// Whether a card's close offers Reopen: private tabs never come back, and an empty tab has
     /// nothing to bring back (its close adds no batch).

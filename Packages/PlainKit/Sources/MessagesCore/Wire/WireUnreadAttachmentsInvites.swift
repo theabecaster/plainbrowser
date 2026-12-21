@@ -136,12 +136,14 @@ extension Wire {
         public let note: String
         public let reportedAccountIDs: [ID16]
         public let items: [Item]
+        /// A person as People Nearby showed them; absent from a report of messages only.
+        public let profile: ReportManifest.Profile?
         public let createdAt: UInt64
         public let manifestSig: B64
 
         public init(
             reportID: ID16, conversationID: ID16, category: UInt8, note: String, reportedAccountIDs: [ID16],
-            items: [Item], createdAt: UInt64, manifestSig: Data
+            items: [Item], profile: ReportManifest.Profile? = nil, createdAt: UInt64, manifestSig: Data
         ) {
             self.reportID = reportID
             self.conversationID = conversationID
@@ -149,6 +151,7 @@ extension Wire {
             self.note = note
             self.reportedAccountIDs = reportedAccountIDs
             self.items = items
+            self.profile = profile
             self.createdAt = createdAt
             self.manifestSig = B64(manifestSig)
         }
@@ -165,13 +168,13 @@ extension Wire {
                         itemHash: ReportManifest.itemHash(header: $0.h.data, body: $0.body.data, sig: $0.sig.data)
                     )
                 },
-                createdAt: createdAt
+                profile: profile, createdAt: createdAt
             )
         }
 
         enum CodingKeys: String, CodingKey {
             case reportID = "report_id", conversationID = "conversation_id", category, note,
-                 reportedAccountIDs = "reported_account_ids", items, createdAt = "created_at", manifestSig = "manifest_sig"
+                 reportedAccountIDs = "reported_account_ids", items, profile, createdAt = "created_at", manifestSig = "manifest_sig"
         }
     }
 

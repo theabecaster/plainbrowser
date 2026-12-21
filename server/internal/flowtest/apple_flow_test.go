@@ -107,7 +107,7 @@ func TestAppleNonces(t *testing.T) {
 	// Spent by its first use even when the rest fails.
 	body = e.appleBody("sign_in", subA, "", map[string]any{"iss": "x"})
 	e.want(e.call("POST", "/v1/auth/apple", "", body), 401, "apple_token")
-	body["identity_token"] = e.signer.Token(e.claims(subA, body["nonce"].(string), nil))
+	body["identity_token"] = e.secret(e.signer.Token(e.claims(subA, body["nonce"].(string), nil)))
 	e.want(e.call("POST", "/v1/auth/apple", "", body), 401, "apple_nonce")
 
 	// A sign_in nonce presented for link, and for reauth.
@@ -126,7 +126,7 @@ func TestAppleNonces(t *testing.T) {
 	// Expired: at exactly 5 minutes the nonce is dead.
 	body = e.appleBody("sign_in", subA, "", nil)
 	e.clock.Advance(5 * time.Minute)
-	body["identity_token"] = e.signer.Token(e.claims(subA, body["nonce"].(string), nil))
+	body["identity_token"] = e.secret(e.signer.Token(e.claims(subA, body["nonce"].(string), nil)))
 	e.want(e.call("POST", "/v1/auth/apple", "", body), 401, "apple_nonce")
 
 	// reauth and link nonces need a session to be issued at all.
@@ -170,7 +170,7 @@ func TestAppleSignUpWithInvite(t *testing.T) {
 	code := e.invite()
 	body := e.appleBody("sign_in", subA, "", nil)
 	r := e.want(e.call("POST", "/v1/auth/apple", "", body), 403, "invite_required")
-	ticket := r.str("signup_ticket")
+	ticket := e.secret(r.str("signup_ticket"))
 	if len(ticket) != 43 {
 		t.Fatalf("ticket %q", ticket)
 	}
@@ -178,7 +178,7 @@ func TestAppleSignUpWithInvite(t *testing.T) {
 	if len(e.apple.ExchangedCodes()) != 0 {
 		t.Fatal("the code was exchanged before the invite")
 	}
-	spaced := strings.ToLower(code[:4] + "-" + code[4:8] + " " + code[8:])
+	spaced := e.secret(strings.ToLower(code[:4] + "-" + code[4:8] + " " + code[8:]))
 	r = e.want(e.call("POST", "/v1/auth/signup", "", map[string]any{"signup_ticket": ticket, "invite_code": spaced}), 201, "")
 	if r.Body["created"] != true || len(e.apple.ExchangedCodes()) != 1 {
 		t.Fatalf("%v", r.Body)
@@ -204,7 +204,7 @@ func TestAppleSignUpWithInvite(t *testing.T) {
 	// A ticket dies with the code's life: 4 minutes.
 	r = e.want(e.call("POST", "/v1/auth/apple", "", e.appleBody("sign_in", subB, "", nil)), 403, "invite_required")
 	e.clock.Advance(4 * time.Minute)
-	e.want(e.call("POST", "/v1/auth/signup", "", map[string]any{"signup_ticket": r.str("signup_ticket"), "invite_code": e.invite()}), 401, "apple_expired")
+	e.want(e.call("POST", "/v1/auth/signup", "", map[string]any{"signup_ticket": e.secret(r.str("signup_ticket")), "invite_code": e.invite()}), 401, "apple_expired")
 }
 
 // A7: the code exchange.
@@ -312,8 +312,8 @@ func notice(e *env, typ, sub, jti string, eventTime int64, asString bool) map[st
 	if asString {
 		ev = `{"type":"` + typ + `","sub":"` + sub + `","event_time":` + itoa(eventTime) + `}`
 	}
-	return map[string]any{"payload": e.signer.Token(map[string]any{
-		"iss": apple.Issuer, "aud": prodAud, "iat": e.clock.Now().Unix(), "jti": jti, "events": ev})}
+	return map[string]any{"payload": e.secret(e.signer.Token(map[string]any{
+		"iss": apple.Issuer, "aud": prodAud, "iat": e.clock.Now().Unix(), "jti": jti, "events": ev}))}
 }
 
 func itoa(n int64) string {
@@ -345,10 +345,10 @@ func TestAppleNotices(t *testing.T) {
 	// A bad signature and an iat 61 s ahead: 400.
 	bad := notice(e, "consent-revoked", subA, "j-bad", t0.Unix()+10, false)
 	p := bad["payload"].(string)
-	bad["payload"] = p[:len(p)-6] + "AAAAAA"
+	bad["payload"] = e.secret(p[:len(p)-6] + "AAAAAA")
 	e.want(post(bad), 400, "bad_request")
-	ahead := map[string]any{"payload": e.signer.Token(map[string]any{"iss": apple.Issuer, "aud": prodAud,
-		"iat": t0.Unix() + 61, "jti": "j-ahead", "events": map[string]any{"type": "consent-revoked", "sub": subA, "event_time": t0.Unix() + 10}})}
+	ahead := map[string]any{"payload": e.secret(e.signer.Token(map[string]any{"iss": apple.Issuer, "aud": prodAud,
+		"iat": t0.Unix() + 61, "jti": "j-ahead", "events": map[string]any{"type": "consent-revoked", "sub": subA, "event_time": t0.Unix() + 10}}))}
 	e.want(post(ahead), 400, "bad_request")
 	e.want(post(map[string]any{"payload": 5}), 400, "bad_request")
 

@@ -63,7 +63,19 @@ func (s *Service) HandleAccountStatus(w http.ResponseWriter, r *http.Request) er
 			return nil
 		}
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"state": "active"})
+	// team_assist is "on" wherever there is a Plain Team (team.go); the app
+	// reads it when the help chat opens (TeamAssistFor). team_ai_provider is
+	// the provider's id: the app ties the person's yes to it, so a new
+	// provider asks again, and never shows it. No company's name goes to the
+	// app (owner, 2026-12-10, "No name, link to privacy"): the policy page
+	// names the processor (web, from the same configuration).
+	out := map[string]any{"state": "active"}
+	assist, provider := s.TeamAssistFor(r.Context())
+	out["team_assist"] = assist
+	if provider != "" {
+		out["team_ai_provider"] = provider
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
 	return nil
 }
 
@@ -175,6 +187,9 @@ func (s *Service) HandleHandleCheck(w http.ResponseWriter, r *http.Request) erro
 		return err
 	}
 	h, reason := handles.Normalize(req.Handle)
+	if reason == "" && s.handleBlocked(h) {
+		reason = handles.Reserved
+	}
 	if reason == "" {
 		taken, err := handleTaken(ctx, s.Pool, h, sess.Account, s.now())
 		if err != nil {
@@ -212,6 +227,9 @@ func (s *Service) HandleHandleSet(w http.ResponseWriter, r *http.Request) error 
 		return err
 	}
 	h, reason := handles.Normalize(req.Handle)
+	if reason == "" && s.handleBlocked(h) {
+		reason = handles.Reserved
+	}
 	switch reason {
 	case "":
 	case handles.Reserved:
@@ -432,4 +450,9 @@ func (s *Service) dropAppleIdentity(ctx context.Context, tx pgx.Tx, account ids.
 	// Tickets and held tokens of this subject die with the identity.
 	_, err = tx.Exec(ctx, `DELETE FROM signup_tickets WHERE sub = $1`, sub)
 	return err
+}
+
+// handleBlocked reports whether the word list refuses the handle (audit A6).
+func (s *Service) handleBlocked(h string) bool {
+	return s.HandleBlocked != nil && s.HandleBlocked(h)
 }

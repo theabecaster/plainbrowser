@@ -142,7 +142,8 @@ func TestE2E(t *testing.T) {
 		t.Fatal("return:", err)
 	}
 	mu.Lock()
-	before := got["text"]
+	// Ana answers a text or, sometimes, a link card: either is an answer.
+	before := got["text"] + got["card"]
 	mu.Unlock()
 	if _, _, err := me.sayText(ctx, dm, "back again", nil); err != nil {
 		t.Fatal("say after return:", err)
@@ -151,7 +152,7 @@ func TestE2E(t *testing.T) {
 	for end := time.Now().Add(30 * time.Second); time.Now().Before(end) && !returned; time.Sleep(time.Second) {
 		me.poll(ctx)
 		mu.Lock()
-		returned = got["text"] > before
+		returned = got["text"]+got["card"] > before
 		mu.Unlock()
 	}
 	if !returned {

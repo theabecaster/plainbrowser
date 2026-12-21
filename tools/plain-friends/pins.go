@@ -25,6 +25,7 @@ type Recipient struct {
 // identity change or a fork by itself, as a person would tap Accept
 // (protocol §6), and logs it.
 func (f *Friend) pinList(ctx context.Context, account proto.ID, list proto.SignedList) (*proto.Pin, error) {
+	defer f.st.touchPin(account)
 	pin := f.st.Pins[account]
 	if pin == nil {
 		p, err := proto.NewPin(list)
@@ -59,6 +60,18 @@ func (f *Friend) pinList(ctx context.Context, account proto.ID, list proto.Signe
 	case errors.Is(err, proto.ErrRollback):
 		return pin, nil // the server is behind: keep the pin
 	case errors.Is(err, proto.ErrKey), errors.Is(err, proto.ErrFork):
+		// The plain-dev CLI takes no new key by itself (agent.go).
+		if f.keyChange != nil {
+			if kerr := f.keyChange(account, err); kerr != nil {
+				return nil, kerr
+			}
+		}
+		// Review mode takes a new key by itself for the review account
+		// only (a reviewer started fresh on another phone); it talks to
+		// no one else, and accepts no one else's.
+		if f.cfg.Review != nil && !f.isReviewer(ctx, account) {
+			return nil, err
+		}
 		f.logf("%s: %v; accepted, as a tap on Accept would", account, err)
 		if err := pin.Replace(list); err != nil {
 			return nil, err
@@ -77,7 +90,11 @@ func (f *Friend) remember(account proto.ID, l *proto.DeviceList) {
 		f.st.Keys = map[string][]byte{}
 	}
 	for _, d := range l.Devices {
-		f.st.Keys[account.String()+"/"+d.ID.String()] = d.Key
+		k := account.String() + "/" + d.ID.String()
+		if old, ok := f.st.Keys[k]; !ok || !bytes.Equal(old, d.Key) {
+			f.st.Keys[k] = d.Key
+			f.st.touchKey(k)
+		}
 	}
 }
 
@@ -183,9 +200,17 @@ func (f *Friend) learnHistory(ctx context.Context, account proto.ID) error {
 // recipients are the current, non-dormant devices of an account, each
 // with the verified prekey whose window holds now (protocol §7 rule 3).
 func (f *Friend) recipients(ctx context.Context, account proto.ID) ([]Recipient, error) {
-	d, err := f.c.Devices(ctx, account)
-	if err != nil {
-		return nil, err
+	return f.recipientsWith(ctx, account, nil)
+}
+
+// recipientsWith is recipients from a devices read already made (nil:
+// read it now), so team mode reads it without holding the state lock.
+func (f *Friend) recipientsWith(ctx context.Context, account proto.ID, d *api.Devices) ([]Recipient, error) {
+	if d == nil {
+		var err error
+		if d, err = f.c.Devices(ctx, account); err != nil {
+			return nil, err
+		}
 	}
 	if d.Deleted || d.List == nil {
 		return nil, nil

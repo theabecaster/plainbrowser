@@ -114,6 +114,11 @@ struct PassportSignInForm: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var width: CGFloat = 0
     @State private var confirmsNewAccount = false
+    @State private var confirmsStartFresh = false
+    /// Its question, while up: Plain's own question at the accessibility sizes (`AccessibleQuestion`).
+    @State private var startFreshAsAlert: Bool?
+    @State private var showsJoinCode = false
+    private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
     @State private var fit = PassportFormFit()
     /// Room under the form so the open field can sit at the top of the room (`keepInView`).
     @State private var slack: CGFloat = 0
@@ -149,6 +154,9 @@ struct PassportSignInForm: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = SheetDragTrace.body("form")
+        #endif
         VStack(spacing: Spacing.m) {
             switch stage {
             case .handle:
@@ -171,18 +179,62 @@ struct PassportSignInForm: View {
                     // happening and what to do, never only Continue. Continue goes on; the
                     // Messages list and the Passport keep saying it until it is done.
                     if let setup = flow.setup {
-                        PassportSetupStatus(setup: setup, centered: true)
+                        PassportSetupStatus(setup: setup, problem: flow.service.setupProblem, centered: true)
                             .padding(.bottom, Spacing.s)
                             .transition(arrival)
                             .accessibilityIdentifier("introMessagesSetup")
-                        if !setup.waits {
-                            Button { flow.checkSetupAgain() } label: {
-                                Text(setup == .keyMissing ? MessagesWording.checkAgain : MessagesWording.tryAgain)
+                            .task(id: setup) { if setup == .keyMissing { flow.service.refreshJoinAvailability() } }
+                        if setup == .keyMissing, flow.service.joinAvailability != .none {
+                            // A scan can work (key-recovery-design §2): offered here too.
+                            Button { showsJoinCode = true } label: {
+                                Text(JoinWording.useAnotherDevice)
                                     .font(.body.weight(.semibold))
                                     .foregroundStyle(Style.accent)
                                     .frame(maxWidth: .infinity, minHeight: MessagesButtons.height)
                                     .contentShape(.rect)
                             }
+                            .disabled(flow.isStartingFresh || flow.service.setupProblem != nil)
+                            .accessibilityIdentifier("introMessagesUseAnotherDevice")
+                            .transition(arrival)
+                        }
+                        if setup == .keyMissing {
+                            // The same action as everywhere (docs/research/new-device-keys.md
+                            // §3.2); Continue stays the step's main button.
+                            Button { confirmsStartFresh = true } label: {
+                                HStack(spacing: Spacing.s) {
+                                    if flow.isStartingFresh { ProgressView().controlSize(.small) }
+                                    Text(MessagesWording.startFresh)
+                                }
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(Style.accent)
+                                .frame(maxWidth: .infinity, minHeight: MessagesButtons.height)
+                                .contentShape(.rect)
+                            }
+                            .disabled(flow.isStartingFresh || flow.service.setupProblem != nil)
+                            .accessibilityIdentifier("introMessagesStartFresh")
+                            .transition(arrival)
+                            .accessibleQuestion(
+                                MessagesWording.startFreshTitle(isPad: isPad), message: MessagesWording.startFreshWarning(isPad: isPad),
+                                isPresented: $confirmsStartFresh, asAlert: $startFreshAsAlert
+                            ) {
+                                Button(MessagesWording.startFresh, role: .destructive) { Task { await flow.startFresh() } }
+                            }
+                            if flow.startFreshFailed {
+                                Text(flow.startFreshNeedsPassport ? MessagesWording.startFreshLater : MessagesWording.startFreshFailed)
+                                    .font(.footnote)
+                                    .foregroundStyle(Style.inkSecondary)
+                                    .multilineTextAlignment(.center)
+                                    .accessibilityIdentifier("introMessagesStartFreshFailed")
+                            }
+                        } else if !setup.waits {
+                            Button { flow.checkSetupAgain() } label: {
+                                Text(MessagesWording.tryAgain)
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(Style.accent)
+                                    .frame(maxWidth: .infinity, minHeight: MessagesButtons.height)
+                                    .contentShape(.rect)
+                            }
+                            .disabled(flow.service.setupProblem != nil)
                             .accessibilityIdentifier("introMessagesSetupAgain")
                             .transition(arrival)
                         }
@@ -190,6 +242,24 @@ struct PassportSignInForm: View {
                     Button(action: finished) { PassportButtonLabel(title: "Continue") }
                         .passportMainButton()
                         .accessibilityIdentifier("introMessagesContinue")
+                        // On the step's one button that always stays, so a change of the setup's
+                        // state never tears them down mid-way.
+                        .sheet(isPresented: $showsJoinCode) {
+                            JoinCodeView(service: flow.service) { showsJoinCode = false }
+                        }
+                        .alert(
+                            "Enter the code we just emailed you",
+                            isPresented: Binding(get: { flow.introAsksCode }, set: { if !$0, flow.introAsksCode { flow.answerIntroCode(nil) } })
+                        ) {
+                            TextField("6-digit code", text: Binding(get: { flow.introCodeText }, set: { flow.introCodeText = $0 }))
+                                .textContentType(.oneTimeCode)
+                                .keyboardType(.numberPad)
+                                .accessibilityIdentifier("introEmailCode")
+                            Button("Continue") { flow.answerIntroCode(flow.introCodeText) }
+                            Button("Cancel", role: .cancel) { flow.answerIntroCode(nil) }
+                        } message: {
+                            Text("To start fresh on this \(isPad ? "iPad" : "iPhone"), confirm it's you.")
+                        }
                 }
             case .stopped(let line):
                 Text(line)
@@ -257,12 +327,16 @@ struct PassportSignInForm: View {
             if let line = failure?.line { UIAccessibility.post(notification: .announcement, argument: line) }
         }
         // "Sign in again" reached another account (review M10): nothing is erased unless asked.
-        .confirmationDialog(
+        // An alert, centered: the sign-in raised it, not a control (a dialog on the whole form
+        // pointed at the screen's top on a wide screen).
+        .alert(
             "This is a different account",
-            isPresented: Binding(get: { flow.asksAccountSwitch }, set: { if !$0 { Task { await flow.cancelAccountSwitch() } } }),
-            titleVisibility: .visible
+            isPresented: Binding(get: { flow.asksAccountSwitch }, set: { if !$0 { Task { await flow.cancelAccountSwitch() } } })
         ) {
-            Button("Use This Account", role: .destructive) { Task { await flow.confirmAccountSwitch() } }
+            Button("Use This Account", role: .destructive) {
+                let delivery = flow.prepareSignInDelivery()
+                Task { await flow.confirmAccountSwitch(preparedDelivery: delivery) }
+            }
             Button("Cancel", role: .cancel) { Task { await flow.cancelAccountSwitch() } }
         } message: {
             Text("Messages on this device from your other account will be deleted.")
@@ -282,8 +356,7 @@ struct PassportSignInForm: View {
             // Apple's own button, the main action; it signs in and signs up alike. It stays while
             // the email opens, so changing one's mind is one tap (HIG: never less prominent).
             AppleContinueButton(busy: flow.busy == .apple, identifier: place.appleID) {
-                if place.isIntro { Signposts.signposter.emitEvent(Signposts.introMessagesAction, "apple") }
-                Task { await flow.continueWithApple() }
+                triggerAppleContinue()
             }
             .frame(maxWidth: .infinity, minHeight: MessagesButtons.height, maxHeight: MessagesButtons.height)
             .opacity(hidesApple ? 0 : 1)
@@ -329,7 +402,10 @@ struct PassportSignInForm: View {
                 }
                 if phase == .code, flow.canSubmitCode, let failure = flow.failure, ![.codeWrong, .codeExpired, .differentAccount, .noAccount].contains(failure) {
                     // The code was not checked (offline, the server): the same digits again.
-                    Button("Try Again") { Task { await flow.submitCode() } }
+                    Button("Try Again") {
+                        let delivery = flow.canSubmitCode && flow.sentTo != nil ? flow.prepareSignInDelivery() : nil
+                        Task { await flow.submitCode(preparedDelivery: delivery) }
+                    }
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Style.accent)
                         .frame(minHeight: Metrics.tapTarget)
@@ -532,7 +608,10 @@ struct PassportSignInForm: View {
         if flow.canUseDevelopmentSignIn {
             switch phase {
             case .start:
-                Button("Test Sign-In") { Task { await flow.signInForDevelopment() } }
+                Button("Test Sign-In") {
+                    let delivery = flow.canUseDevelopmentSignIn ? flow.prepareSignInDelivery() : nil
+                    Task { await flow.signInForDevelopment(preparedDelivery: delivery) }
+                }
                     .font(.footnote)
                     .foregroundStyle(Style.inkSecondary)
                     .frame(minHeight: Metrics.tapTarget)
@@ -580,7 +659,7 @@ struct PassportSignInForm: View {
                     // runs; otherwise the line under the field says why.
                     .onSubmit {
                         focus = .handle
-                        Task { await flow.submitHandle() }
+                        triggerHandleSubmit()
                     }
                     .accessibilityLabel("Username")
                     .accessibilityIdentifier("passportHandleField")
@@ -604,7 +683,7 @@ struct PassportSignInForm: View {
                     .frame(minHeight: Metrics.tapTarget)
                     .accessibilityIdentifier("passportHandleRetry")
             }
-            Button { Task { await flow.setHandle() } } label: {
+            Button { triggerHandleContinue() } label: {
                 PassportButtonLabel(title: "Continue", isBusy: flow.busy == .handle)
             }
             .passportMainButton()
@@ -626,7 +705,8 @@ struct PassportSignInForm: View {
                 .focused($focus, equals: .name)
                 .onSubmit {
                     focus = .name
-                    Task { await flow.saveName() }
+                    let delivery = flow.prepareSaveNameDelivery()
+                    Task { await flow.saveName(preparedDelivery: delivery) }
                 }
                 .accessibilityLabel("Name, optional")
                 .accessibilityIdentifier("passportNameField")
@@ -636,7 +716,10 @@ struct PassportSignInForm: View {
             PassportLine(text: flow.failure?.line ?? "People you message see your name.", isProblem: flow.failure != nil)
                 .accessibilityIdentifier("passportNameLine")
                 .id(PassportFormAnchor.nameLine).formBottom(of: .nameLine, in: fit)
-            Button { Task { await flow.saveName() } } label: {
+            Button {
+                let delivery = flow.prepareSaveNameDelivery()
+                Task { await flow.saveName(preparedDelivery: delivery) }
+            } label: {
                 PassportButtonLabel(title: "Continue", isBusy: flow.busy == .name)
             }
             .passportMainButton()
@@ -650,6 +733,24 @@ struct PassportSignInForm: View {
     private var handleRing: PassportFieldRing {
         if flow.handleStatus.isUnavailable { return .problem }
         return flow.handleStatus == .available ? .good : .rest
+    }
+
+    // MARK: Actions
+
+    func triggerAppleContinue() {
+        if place.isIntro { Signposts.signposter.emitEvent(Signposts.introMessagesAction, "apple") }
+        let delivery = flow.prepareSignInDelivery()
+        Task { await flow.continueWithApple(preparedDelivery: delivery) }
+    }
+
+    func triggerHandleSubmit() {
+        let delivery = flow.prepareSubmitHandleDelivery()
+        Task { await flow.submitHandle(preparedDelivery: delivery) }
+    }
+
+    func triggerHandleContinue() {
+        let delivery = flow.prepareSetHandleDelivery()
+        Task { await flow.setHandle(preparedDelivery: delivery) }
     }
 
     // MARK: Focus
@@ -684,6 +785,9 @@ struct PassportSignInForm: View {
     /// Keeps the open field in view: the whole form when it fits over the keyboard (the intro's Not
     /// Now with it), else the field with its line and the controls under it.
     private func keepInView(_ field: PassportFormField?, after delay: TimeInterval) {
+        #if DEBUG
+        SheetDragTrace.body("keep")
+        #endif
         fit.pending?.cancel()
         guard let field, let scroll else {
             if slack != 0 { withAnimation(reveal) { slack = 0 } }
@@ -856,13 +960,16 @@ private struct HandleMark: View {
         .animation(Motion.quick, value: status)
     }
 }
-/// Update Plain: TestFlight, else its App Store page (`FixedChoices.passportUpdateURL`).
+/// Update Plain: Plain's App Store page, for every install (`FixedChoices.passportUpdateURLs`:
+/// App Review's install can't be told from TestFlight's, and the page is right for review and
+/// the App Store).
 @MainActor
 enum PassportUpdate {
     static func open() {
         Signposts.signposter.emitEvent(Signposts.passportUpdate)
-        UIApplication.shared.open(FixedChoices.passportUpdateURL) { opened in
-            if !opened { UIApplication.shared.open(FixedChoices.passportUpdateFallbackURL) }
+        let urls = FixedChoices.passportUpdateURLs
+        UIApplication.shared.open(urls.first) { opened in
+            if !opened { UIApplication.shared.open(urls.fallback) }
         }
     }
 }

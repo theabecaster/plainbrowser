@@ -12,6 +12,9 @@ import UIKit
 /// - `/fresh`: "Fresh N" and the request's cache headers ("Cache no-cache" for a reload from the
 ///   origin), N counting its loads (the pill's Reload and Reload Without Cache).
 /// - `/long`: a long article, for scrolling and the toolbar collapse.
+/// - `/long-viewport`: the long article with a line that says the lowest and highest layout
+///   viewport height the page's resize events saw, and how many there were ("Viewport heights 659
+///   to 659, resizes 0"), for the bar's motion.
 /// - `/footer`: a long page with a `position: fixed` footer, for the page's bottom inset.
 /// - `/fixed-header`, `/sticky-header`, `/dark-header`: long pages with a fixed, a sticky, and a
 ///   dark page's fixed black header, for the top bar's inset on the Duo's inner screen. A
@@ -58,6 +61,8 @@ import UIKit
 ///   chain), and to `/b` (a tracker that ends on a plain page).
 /// - `/schemes`: links to other apps' schemes (`spotify:`, `shortcuts:`, `mailto:`), and buttons
 ///   whose script clicks one a moment later with no touch (AppLinkTests).
+/// - `/carrier/<carrier host>/<path>`: "Carrier Tracking", a carrier's page at that address for the
+///   pill's package glyph (`-PlainPackagePagesTestSite`, PillPackageTests).
 /// - `/post-links`, `/post/<host>/<path>`, `/embed/<platform>/<id>`: Post View's stand-ins for
 ///   the platforms (`-PlainPostViewTestSite`): a page linking to two posts, a post's own page and
 ///   its embed (`ABC123` shows, `GONE99` never measures).
@@ -81,6 +86,9 @@ final class TestServer: @unchecked Sendable {
     private var loads = 0
     /// Requests for `/long?reload=slow` so far: the first answers at once, later ones slowly.
     private var slowReloads = 0
+    /// Requests for `/launch-slow` so far: the first answers at once, later ones after 5 s (a
+    /// relaunch over a slow network, fix-relaunch-white).
+    private var slowLaunches = 0
     private var freshLoads = 0
     /// Answers to `/held` requests not sent yet (`releaseHeld`).
     private var held: [Int: @Sendable () -> Void] = [:]
@@ -167,6 +175,8 @@ final class TestServer: @unchecked Sendable {
             // `/slow` answers after a few seconds: a page that stays loading (Stop, the progress bar).
             // `/long?reload=slow` loads at once and reloads slowly: a pull to refresh keeps spinning.
             var delay: Double = path.hasPrefix("/slow") ? 8 : 0
+            // Counted in `page(for:)`, which also gives the late answer its own colour.
+            if path.hasPrefix("/launch-slow"), self.slowLaunches > 1 { delay = 5 }
             if path.contains("reload=slow") {
                 self.slowReloads += 1
                 if self.slowReloads > 1 { delay = 3 }
@@ -232,6 +242,24 @@ final class TestServer: @unchecked Sendable {
     /// opens with a screen of its own and asks the system for nothing. The id names no shortcut.
     static let appLink = "https://www.icloud.com/shortcuts/0123456789abcdef0123456789abcdef"
     private static let redirects = ["/to-app": appLink, "/hop-app": "/to-app", "/hop-b": "/b"]
+
+    /// Sends every `/held` answer waiting `seconds` from now: the load ends while the test is busy
+    /// (a press under way).
+    /// A request not in yet is sent as it comes (looked for every 50 ms, up to 2 s).
+    func releaseHeld(after seconds: Double) {
+        queue.asyncAfter(deadline: .now() + seconds) { [weak self] in self?.sendHeldWhenIn(tries: 40) }
+    }
+
+    private func sendHeldWhenIn(tries: Int) {
+        guard held.isEmpty else {
+            let waiting = held.values
+            held = [:]
+            waiting.forEach { $0() }
+            return
+        }
+        guard tries > 0 else { return }
+        queue.asyncAfter(deadline: .now() + 0.05) { [weak self] in self?.sendHeldWhenIn(tries: tries - 1) }
+    }
 
     /// Sends every `/held` answer waiting so far.
     func releaseHeld() {
@@ -476,6 +504,14 @@ final class TestServer: @unchecked Sendable {
             let stripes = String(repeating: "<i></i>", count: 14)
             return ("200 OK", styled("Tab \(n)", css, "<h1>\(n)</h1><p>Tab \(n)</p>" + stripes))
         }
+        // `/upright`: two bands of color at the page's top, magenta then green, each named for
+        // accessibility: a screenshot is the right way up when each is found in its own frame
+        // (FocusCaptureTests). The page has its own dark style, so Plain never recolors it.
+        if path == "/upright" {
+            let css = ":root{color-scheme:light dark}body{margin:0}h1,h2{margin:0;height:60px;font-size:20px;line-height:60px}"
+                + "h1{background:#f0f;color:#f0f}h2{background:#0f0;color:#0f0}"
+            return ("200 OK", styled("Upright", css, "<h1>Magenta Band</h1><h2>Green Band</h2>"))
+        }
         // `/titled<n>`: a page whose title runs well past a resting strip tab's (StripCaptureTests).
         if path.hasPrefix("/titled"), let n = Int(path.dropFirst(7)) {
             let title = "Field notes \(n): reading a long page title in the tab strip"
@@ -486,6 +522,11 @@ final class TestServer: @unchecked Sendable {
         // embed. Post `ABC123` measures itself as Instagram's embed does and links to its own
         // post (the embed's picture); `GONE99` never does, as Instagram's page for a post it will
         // not show.
+        // The carriers' stand-ins (`-PlainPackagePagesTestSite`, PillPackageTests):
+        // `/carrier/<carrier host>/<path>` is that carrier's page at that address.
+        if path.hasPrefix("/carrier/") {
+            return ("200 OK", html("Carrier Tracking", "<h1>Carrier Tracking</h1><p>A carrier's page, as its address says.</p>"))
+        }
         if path.hasPrefix("/post/") {
             let id = path.split(separator: "/").last.map(String.init) ?? ""
             return ("200 OK", html("Post Website", "<h1>Post Website \(id)</h1><p>The platform's own page.</p>"))
@@ -553,6 +594,13 @@ final class TestServer: @unchecked Sendable {
                 + "<p><a id=\"plain\" href=\"/long\">Read the long page</a></p>" + paragraphs.joined()))
         case "/b":
             return ("200 OK", html("Plain Test B", "<h1>Page B</h1>"))
+        case "/key-count", "/tally":
+            // Count the key presses the page itself receives (GestureTests: a key typed right
+            // after a tab switch reaches the page on screen, never the one that left).
+            let heading = path == "/key-count" ? "Key Count" : "Key Count Two"
+            return ("200 OK", html("Plain " + heading, "<h1>\(heading)</h1><p id=\"n\">Keys 0</p>"
+                + "<script>let n = 0; addEventListener('keydown', () => { n += 1; "
+                + "document.getElementById('n').textContent = 'Keys ' + n })</script>"))
         case "/popper":
             // A page that opens a window by itself, a moment after it shows, with no tap
             // (PopupNoticeTests): Plain holds it back and says so once.
@@ -589,6 +637,13 @@ final class TestServer: @unchecked Sendable {
                 + "<p><button \(later("history.back()"))>Back later</button></p>"))
         case "/c":
             return ("200 OK", html("Plain Test C", "<h1>Page C</h1><p>A third page, for tab switching.</p>"))
+        case "/launch-slow":
+            // The first answer is the page left behind (blue, as `/launch`); a later one is the live
+            // page after a relaunch, green, so a shot tells the picture from the page.
+            slowLaunches += 1
+            let ground = slowLaunches > 1 ? "#1FA855" : "#2973FF"
+            return ("200 OK", html("Plain Launch", "<style>html,body{background:\(ground);color:#fff;min-height:100%}</style>"
+                + "<h1>Launch Page</h1><p>The last tab, back from the first frame.</p>"))
         case "/launch":
             // A page in one strong color, so a screenshot tells it from Plain's paper at a glance
             // (the launch tests: the last tab's picture must be on the very first screen).
@@ -716,6 +771,35 @@ final class TestServer: @unchecked Sendable {
                 "<p>Paragraph \($0). A browser shows pages, and Plain promises nothing extra: the page gets the screen, and the chrome steps aside while you read.</p>"
             }
             return ("200 OK", html("Plain Long Read", "<h1>Long Read</h1>" + paragraphs.joined()))
+        case "/ground-dark", "/ground-grey", "/ground-busy":
+            // Grounds under the phone bar's grabber (GrabberCaptureTests): a page of its own dark
+            // design, a mid-grey one (the grabber's own tone), and a busy, photo-like one.
+            let paragraphs = (1...40).map { "<p>Paragraph \($0). What sits under the bar decides what the grabber must stand off.</p>" }
+            let css: String
+            switch path {
+            case "/ground-dark": css = "html,body{background:#0d0d0f;color:#e8e8ea}"
+            case "/ground-grey": css = "html,body{background:#7a7f85;color:#111}"
+            default:
+                css = "html,body{color:#fff;text-shadow:0 1px 2px #000;background:"
+                    + "radial-gradient(circle at 20% 30%,#ffcf4a 0 8%,transparent 9%),"
+                    + "radial-gradient(circle at 70% 60%,#1b6fd8 0 12%,transparent 13%),"
+                    + "repeating-linear-gradient(45deg,#2f7d4a 0 14px,#d9d2c3 14px 22px,#8a3b2e 22px 40px),"
+                    + "linear-gradient(#5aa0e0,#1c2a3a);background-attachment:fixed}"
+            }
+            return ("200 OK", styled("Plain Ground", css, "<h1>Ground</h1>" + paragraphs.joined(),
+                                     head: path == "/ground-dark" ? "<meta name=\"color-scheme\" content=\"dark\">" : ""))
+        case "/long-viewport":
+            // The layout viewport as the page sees it: a bar that moves without relaying out the
+            // page never changes its height (BarScrollMotionTests).
+            let paragraphs = (1...120).map {
+                "<p>Paragraph \($0). The bar follows the finger and the page keeps its layout while it moves.</p>"
+            }
+            let line = "<p id=\"viewport\">Viewport heights</p>"
+            let script = "<script>let resizes = 0, low = innerHeight, high = innerHeight; const line = document.getElementById('viewport');"
+                + " const say = () => { line.textContent = 'Viewport heights ' + low + ' to ' + high + ', resizes ' + resizes; };"
+                + " addEventListener('resize', () => { resizes += 1; low = Math.min(low, innerHeight); high = Math.max(high, innerHeight); say(); });"
+                + " say();</script>"
+            return ("200 OK", html("Plain Long Viewport", "<h1>Long Viewport</h1>" + line + paragraphs.joined() + script))
         case "/smooth-top":
             // The long page with a button that scrolls back to the top smoothly, as many sites'
             // "back to top" buttons do (StripCollapseTests: the last step under a top bar).
@@ -912,6 +996,11 @@ final class TestServer: @unchecked Sendable {
                 <p>Venez tôt pour trouver le meilleur pain de la région.</p>
                 """
             return ("200 OK", html("Le marché", body).replacingOccurrences(of: "<html>", with: "<html lang=\"fr\">"))
+        case "/order":
+            // A shop's order page with a UPS tracking code: the page menu's Save Package.
+            let body = "<h1>Your order</h1><p>Order 4417-2209 has shipped.</p>"
+                + "<p>Carrier: UPS. Tracking number: <b>1Z999AA10123456784</b></p><p>Thanks for shopping.</p>"
+            return ("200 OK", html("Your order", body))
         case "/french-article":
             // Readerable and foreign at once: the page menu's tallest page state (Show Reader and
             // Translate Page both apply).

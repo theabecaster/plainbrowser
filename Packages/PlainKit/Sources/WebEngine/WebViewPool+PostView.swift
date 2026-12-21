@@ -39,6 +39,14 @@ extension WebViewPool {
             return action.navigationType == .other
         }()
         if isHop { return }
+        // A link the user taps in the page an outside link opened is met inside Plain. A real
+        // tap only: WebKit calls a script's `click()` a link activation too, and a page an
+        // outside link opened must not click its way into Post View.
+        if let tab = slot.tab, tab.arrivedFromOutside,
+           action.navigationType == .linkActivated || action.navigationType == .formSubmitted,
+           isTapped(tab, isLinkActivation: true) {
+            tab.arrivedFromOutside = false
+        }
         guard let link = SocialLink(url), FixedChoices.postFramePlatforms.contains(link.platform) else {
             slot.postView.pending = nil
             return
@@ -51,7 +59,10 @@ extension WebViewPool {
             // address for a load Plain starts (a typed address, a link from another app or a
             // chat), which made such a post look like a tap inside its own site.
             isFormSubmission: isForm, isRestoring: slot.isRestoring, from: webView.backForwardList.currentItem?.url,
-            websiteWanted: slot.tab?.postViewWebsiteWanted ?? []
+            websiteWanted: slot.tab?.postViewWebsiteWanted ?? [],
+            // The load Plain started for a link from outside, its redirects and whatever the
+            // page it shows does by itself; a real tap in that page is a link met inside Plain.
+            isFromOutside: slot.tab?.arrivedFromOutside == true
         ), action.mainFrameNavigation)
     }
 
@@ -72,6 +83,7 @@ extension WebViewPool {
         Signposts.signposter.emitEvent(Signposts.postViewShow, "\(link.platform.rawValue, privacy: .public) \(coversPage ? "over" : "new", privacy: .public)")
         framePost(FramedPost(link: link), in: tab)
         tab.postFrame?.coversPage = coversPage
+        TestIsolation.note("postView")
         // A change of what the page area shows, in place: a crossfade from the page the link was
         // on (ui-motion §4.2), never a cut.
         if let surface = tab.postFrame?.surface, surface.window != nil {

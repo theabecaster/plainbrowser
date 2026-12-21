@@ -35,6 +35,10 @@ public final class PackagesModel {
     /// Names the person gave that the store has not taken yet: shown over what it reads, and
     /// written again on the next read, so a failed write never loses the name (bug audit W12).
     @ObservationIgnored private var pendingNames: [Int64: String] = [:]
+    /// Packages whose newest name the store refused: the sheet says "Couldn't save." with Try
+    /// Again, and the typed name stays until a write takes it or the sheet closes (owner,
+    /// 2026-12-20).
+    public private(set) var unsavedNames: Set<Int64> = []
     /// The last run of `writeNames`: the next one waits for it.
     @ObservationIgnored private var nameWrites: Task<Void, Never>?
 
@@ -102,6 +106,10 @@ public final class PackagesModel {
             }.value
             // A name written is the store's now, unless a newer one replaced it meanwhile.
             for (id, name) in written where self.pendingNames[id] == name { self.pendingNames[id] = nil }
+            var unsaved = self.unsavedNames.filter { self.pendingNames[$0] != nil }
+            for (id, name) in names where written[id] == nil && self.pendingNames[id] == name { unsaved.insert(id) }
+            for id in written.keys where self.pendingNames[id] == nil { unsaved.remove(id) }
+            if unsaved != self.unsavedNames { self.unsavedNames = unsaved }
         }
         nameWrites = run
         await run.value
@@ -137,7 +145,10 @@ public final class PackagesModel {
         )
         if saved == nil { savedKeys.remove(code.key) }
         // Saving it again named it: an older name still waiting is not put back over it.
-        if let saved { pendingNames[saved.id] = nil }
+        if let saved {
+            pendingNames[saved.id] = nil
+            unsavedNames.remove(saved.id)
+        }
         await reload()
         return saved
     }
@@ -148,6 +159,14 @@ public final class PackagesModel {
         pendingNames[package.id] = name
         if let index = packages.firstIndex(where: { $0.id == package.id }) { packages[index].name = name }
         await reload()
+    }
+
+    /// The sheet closed: a name the store refused is given up, and the stored one shows again.
+    public func dropUnsavedNames() {
+        guard !unsavedNames.isEmpty else { return }
+        for id in unsavedNames { pendingNames[id] = nil }
+        unsavedNames = []
+        refresh()
     }
 
     public func setReceived(_ package: SavedPackage, _ received: Bool) async {
@@ -162,6 +181,7 @@ public final class PackagesModel {
         packages.removeAll { $0.id == package.id }
         savedKeys.remove(package.key)
         pendingNames[package.id] = nil
+        unsavedNames.remove(package.id)
         try? await store.removePackage(id: package.id)
         await reload()
     }

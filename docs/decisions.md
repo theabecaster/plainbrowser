@@ -19591,9 +19591,11 @@ From the pre-submission bug audit (W1, W2, W10, W12, M11) and fix-messages-engin
 - **Packages: a failed first read says "Couldn't load." with Try Again**, never a blank sheet; a
   later failed read keeps the list. **A rename shows at once and is kept until the store takes
   it:** the name stays over what the store reads, and each later read writes it again, one write
-  run at a time, so an older name never lands after a newer one. The name lives in memory until
-  then: a store that refuses every write and a quit lose it, with no line about it (a failed
-  SQLite write is rare; no new words for it).
+  run at a time, so an older name never lands after a newer one. **A refused rename says
+  "Couldn't save."** (es "No se pudo guardar.") with Try Again, styled as "Couldn't load.", under
+  the name in the detail and at the top of the list; the typed name stays until a write takes it
+  or the sheet closes, which gives it up and shows the stored name (owner, 2026-12-20, "Show an
+  error"). Debug captures refuse every rename with `-PlainPackagesRenameFails`.
 - **An open menu's countdown section is built again at zero.** I'm In, Late and Can't (and +5 Min,
   Cancel) leave the open menu at the countdown's end; the watch reads the chat again at each zero
   it reaches, since +5 Min moves it.

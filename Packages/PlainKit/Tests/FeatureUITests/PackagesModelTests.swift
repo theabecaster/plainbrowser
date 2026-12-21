@@ -77,6 +77,31 @@ import Testing
         #expect(model.packages.map(\.name) == ["Shoes"])
         #expect(try await database.packages(limit: 10).map(\.name) == ["Shoes"], "written on the next read")
     }
+
+    /// Owner, 2026-12-20: a refused name says "Couldn't save." (`unsavedNames`) until Try Again
+    /// writes it; closing the sheet gives it up and the stored name shows again.
+    @Test func aRefusedNameSaysSoUntilWrittenOrGivenUp() async throws {
+        let database = try AppDatabase.inMemory()
+        let store = FlakyPackagesStore(database)
+        let model = PackagesModel(store: store)
+        let saved = try #require(await model.save(ups, name: "Speakers"))
+        store.failsRenames = true
+        await model.rename(saved, to: "Shoes")
+        #expect(model.unsavedNames == [saved.id], "the sheet says Couldn't save.")
+        #expect(model.packages.map(\.name) == ["Shoes"], "the typed name stays")
+        store.failsRenames = false
+        await model.reload()  // Try Again
+        #expect(model.unsavedNames.isEmpty)
+        #expect(try await database.packages(limit: 10).map(\.name) == ["Shoes"])
+
+        store.failsRenames = true
+        await model.rename(model.packages[0], to: "Boots")
+        #expect(model.unsavedNames == [saved.id])
+        model.dropUnsavedNames()  // the sheet closed
+        #expect(model.unsavedNames.isEmpty)
+        await model.reload()
+        #expect(model.packages.map(\.name) == ["Shoes"], "the stored name shows again")
+    }
 }
 
 /// The store with reads or renames that fail on demand.

@@ -129,6 +129,7 @@
         "StateRulesTests",
         "HapticsTests",
         "WindowControlsTests",
+        "IPadWindowSizeTests",
         "TopBarOrderTests",
         "DuoStatusCornerTests",
         "StickyHeaderTests",

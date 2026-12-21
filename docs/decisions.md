@@ -19918,7 +19918,7 @@ about y 40 (38 went either way, 40 to 50 always reached the sheet).
   A menu opened as a sheet stays a sheet when the window widens.
 - **Save Package's card on a phone on its side** filled the window, and only Save left it. Its
   sheet now prefers the edge in compact height and keeps the card's own width there, so the page
-  shows around it with the keyboard up. A tap outside or a swipe down closes it, nothing saved. It
+  shows around it with the keyboard up. A tap outside closes it, nothing saved. It
   shows no handle there: the keyboard pushes the sheet to the window's top, where a drag is iOS's own.
   Upright, the popover and the docked form are as they were.
 - **A card opened in a compact window is a sheet and stays one** when the window widens, as the page
@@ -19928,3 +19928,16 @@ about y 40 (38 went either way, 40 to 50 always reached the sheet).
 - **The other popovers** are the system's (share sheets, confirmations, tips) and keep its forms.
 - Tests: `PackageCardOnItsSideTests`; `PopoverTurnsCompactTests` drags an iPad window narrow and
   wide, and folds the Duo when the job presses Device Hub (`TEST_RUNNER_PLAIN_DUO_STEPS=1`).
+
+## A narrow iPad window no longer freezes (2026-12-21, card-side-close)
+
+- **The bug.** An iPad window dragged to about 392 pt wide froze Plain in an endless layout, and the
+  next launch froze again. `WindowControls.topInset` moves the page's top under the window controls.
+  It read the corner from the view it had just moved: below the controls nothing reaches in from the
+  side, so it answered 0, the inset came off, and the next pass put it back.
+- **The rule.** It reads the window's own safe area and corner, which an added inset never reaches.
+  The same window gives the same answer whatever was added, so there is nothing to alternate. The
+  browser and the intro share it.
+- **Unchanged:** 0 on every window that fills its screen (iPhone, the Duo, a full-screen iPad).
+- Tests: `IPadWindowSizeTests` (narrow, wide, sizes between, right to left, launch and intro in a
+  narrow window), `WindowControlsRuleTests`.

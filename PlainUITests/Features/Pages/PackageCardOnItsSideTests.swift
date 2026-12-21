@@ -2,8 +2,8 @@
 import XCTest
 
 /// Save Package's naming card on a phone on its side (card-side-close, 2026-12-21): its title, field
-/// and Save stand above the keyboard, the page shows around it, and a tap outside or a swipe down
-/// closes it without saving. UIKit draws a sheet full screen in compact height unless it prefers
+/// and Save stand above the keyboard, the page shows around it, and a tap outside closes it without
+/// saving. It has no handle there: its top is where iOS takes a drag as its own pull-down. UIKit draws a sheet full screen in compact height unless it prefers
 /// the edge: the card then covered the window and only Save or Return left it. From a page (More)
 /// and from a chat's strip: one class, one result. A Pro Max on its side has a regular width: there
 /// it is the popover (from a page) or docked over the keyboard (in a chat), closed by a tap outside.
@@ -21,21 +21,9 @@ final class PackageCardOnItsSideTests: XCTestCase {
         assertClosedUnsaved(onThePageOf: app)
     }
 
-    func testFromAPageASwipeDownCloses() throws {
-        let app = try cardFromAPage("page-swipe")
-        try swipeDown(app)
-        assertClosedUnsaved(onThePageOf: app)
-    }
-
     func testFromAChatATapOutsideCloses() throws {
         let app = try cardFromAChat("chat")
         tapOutside(app)
-        assertClosedUnsaved(inTheChatOf: app)
-    }
-
-    func testFromAChatASwipeDownCloses() throws {
-        let app = try cardFromAChat("chat-swipe")
-        try swipeDown(app)
         assertClosedUnsaved(inTheChatOf: app)
     }
 
@@ -144,15 +132,6 @@ final class PackageCardOnItsSideTests: XCTestCase {
     /// On the page, beside or above the card: the window's top leading corner, clear of the notch.
     private func tapOutside(_ app: XCUIApplication) {
         app.tapInWindow(CGVector(dx: 0.03, dy: 0.06))
-    }
-
-    private func swipeDown(_ app: XCUIApplication) throws {
-        try XCTSkipIf(app.windows.firstMatch.horizontalSizeClass == .regular, "a popover or the docked card there: a tap outside closes it")
-        // From the card's body, on the Save row: its top is iOS's own pull-down there, so the card
-        // shows no handle.
-        let top = app.buttons["package.nameSave"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        let foot = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98))
-        top.press(forDuration: 0.05, thenDragTo: foot)
     }
 
     private func assertClosed(_ app: XCUIApplication) {

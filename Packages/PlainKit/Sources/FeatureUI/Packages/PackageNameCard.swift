@@ -77,8 +77,7 @@ public final class PackageNameCard: UIViewController, UIPopoverPresentationContr
     }
 
     /// No handle on a phone on its side: with the keyboard up the sheet reaches the window's top,
-    /// where a drag is iOS's own pull-down (`FixedChoices.fittedSheetTopGap`). A tap outside and a
-    /// swipe down on the card close it there.
+    /// where a drag is iOS's own pull-down (`FixedChoices.fittedSheetTopGap`). A tap outside closes it.
     private func showHandle(in traits: UITraitCollection) {
         let sheet = modalPresentationStyle == .popover
             ? popoverPresentationController?.adaptiveSheetPresentationController : sheetPresentationController

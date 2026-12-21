@@ -5,13 +5,16 @@ import UIKit
 /// plain safe area. Screens whose own layout keeps nothing up there (the phone's layout in a compact
 /// window, the intro) move their safe area's top down past them with this.
 public enum WindowControls {
-    /// The top inset to add (`additionalSafeAreaInsets.top`) so `view`'s safe area clears the
-    /// window controls: how far the vertical corner-adaptive safe area reaches below the plain one,
-    /// where the window is smaller than its screen and the corner is the leading one (window
-    /// controls); 0 on every window that fills its screen (phones in either orientation, the Duo,
-    /// a full-screen iPad) and for a trailing corner. `added` is the inset already added, so the reading settles in
-    /// one pass: the adaptive top is the lower of the two tops, never their sum.
-    public static func topInset(in view: UIView, added: CGFloat, limit: CGFloat) -> CGFloat {
+    /// The top inset to add (`additionalSafeAreaInsets.top`) so the safe area of `view`, which
+    /// fills its window, clears the window controls: 0 on every window that fills its screen
+    /// (phones in either orientation, the Duo, a full-screen iPad) and for a trailing corner.
+    ///
+    /// Read from the window, never from the view: what a view controller adds to its own safe area
+    /// does not reach its window's. The answer is then the same whatever was added before, and the
+    /// layout settles. Read from the view, the added inset moved it below the controls, the corner
+    /// no longer reached in from the side, the answer was 0, the inset came off and the next pass
+    /// put it back: a narrow iPad window froze (card-side-close, 2026-12-21).
+    public static func topInset(in view: UIView, limit: CGFloat) -> CGFloat {
         // Window controls exist only on a window smaller than its screen (an iPad window in
         // Windowed Apps or Stage Manager). A window filling its screen has none: phones in either
         // orientation and the Duo's outer screen (plain safe top 0, while the corner-adaptive top
@@ -21,23 +24,24 @@ public enum WindowControls {
         guard let window = view.window, let screen = window.windowScene?.screen,
               window.bounds.width < screen.bounds.width - 1 || window.bounds.height < screen.bounds.height - 1,
               view.traitCollection.verticalBarEdge == .unspecified else { return 0 }
-        let safe = view.safeAreaInsets
-        let plainTop = safe.top - added
-        let vertical = view.edgeInsets(for: .safeArea(cornerAdaptation: .vertical))
-        guard vertical.top - plainTop > 0.5 else { return 0 }
-        // Already added: which corner was settled then. Below the controls nothing reaches in from
-        // the side any more, so asking again answered 0, took the inset off, and the next pass put
-        // it back: an endless layout, the app frozen in a narrow iPad window (card-side-close,
-        // 2026-12-21).
-        if added > 0.5 { return min(vertical.top - plainTop, limit) }
-        let horizontal = view.edgeInsets(for: .safeArea(cornerAdaptation: .horizontal))
-        let leftReach = horizontal.left - safe.left
-        let rightReach = horizontal.right - safe.right
-        let leftToRight = view.effectiveUserInterfaceLayoutDirection == .leftToRight
-        let leadingReach = leftToRight ? leftReach : rightReach
-        let trailingReach = leftToRight ? rightReach : leftReach
-        guard leadingReach > 0.5, leadingReach > trailingReach else { return 0 }
-        return min(vertical.top - plainTop, limit)
+        let safe = window.safeAreaInsets
+        let vertical = window.edgeInsets(for: .safeArea(cornerAdaptation: .vertical))
+        let horizontal = window.edgeInsets(for: .safeArea(cornerAdaptation: .horizontal))
+        return topInset(
+            safeTop: safe.top, clearTop: vertical.top, leftReach: horizontal.left - safe.left, rightReach: horizontal.right - safe.right,
+            leftToRight: view.effectiveUserInterfaceLayoutDirection == .leftToRight, limit: limit
+        )
+    }
+
+    /// The rule: how far the vertical corner-adaptive top (`clearTop`) reaches below the plain one
+    /// (`safeTop`), where the corner reaching in from the side is the leading one.
+    static func topInset(
+        safeTop: CGFloat, clearTop: CGFloat, leftReach: CGFloat, rightReach: CGFloat, leftToRight: Bool, limit: CGFloat
+    ) -> CGFloat {
+        let leading = leftToRight ? leftReach : rightReach
+        let trailing = leftToRight ? rightReach : leftReach
+        guard clearTop - safeTop > 0.5, leading > 0.5, leading > trailing else { return 0 }
+        return min(clearTop - safeTop, limit)
     }
 }
 #endif

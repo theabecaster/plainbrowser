@@ -40,10 +40,10 @@ final class PopoverTurnsCompactTests: XCTestCase {
         let full = app.windowFrame.size
         addTeardownBlock { @MainActor in
             // The system keeps a window's size for the next launch.
-            if abs(app.windowFrame.width - full.width) > 24 { self.resize(app, to: full) }
+            if abs(app.windowFrame.width - full.width) > 24 { self.dragWindow(of: app, to: full) }
         }
-        let narrow = CGSize(width: 400, height: full.height * 0.8)
-        walk(app, name, open, toCompact: { self.resize(app, to: narrow) }, toWide: { self.resize(app, to: full) })
+        let narrow = CGSize(width: 392, height: full.height * 0.8)
+        walk(app, name, open, toCompact: { self.dragWindow(of: app, to: narrow) }, toWide: { self.dragWindow(of: app, to: full) })
     }
 
     private func onTheDuo(_ name: String, _ open: (XCUIApplication) -> XCUIElement) throws {
@@ -125,20 +125,5 @@ final class PopoverTurnsCompactTests: XCTestCase {
         print("DUOSTEP \(Self.steps) \(step)")
         // The job presses Device Hub outside this process: nothing here says when it is done.
         pause(12)
-    }
-
-    /// Drags the system's resize grabber, at the window's bottom trailing corner.
-    private func resize(_ app: XCUIApplication, to size: CGSize) {
-        for inset in [CGFloat(16), 8, 26] {
-            let window = app.windowFrame
-            // Both from the window's corner: an offset from an offset point replaces it.
-            let corner = app.coordinate(withNormalizedOffset: .zero)
-            let start = corner.withOffset(CGVector(dx: window.width - inset, dy: window.height - inset))
-            let end = corner.withOffset(CGVector(dx: size.width - inset, dy: size.height - inset))
-            start.press(forDuration: 0.8, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
-            pause(2)
-            if abs(app.windowFrame.width - size.width) < 24 { return }
-        }
-        XCTFail("the window is \(app.windowFrame.size), not \(size)")
     }
 }

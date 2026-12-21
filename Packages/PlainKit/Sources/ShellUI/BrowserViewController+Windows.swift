@@ -36,7 +36,7 @@ extension BrowserViewController {
         var extra: CGFloat = 0
         // Not on the Duo's outer screen (its vertical side bar): its page stays at row 0.
         if !chromeOnTop, !usesVerticalBar {
-            extra = WindowControls.topInset(in: view, added: current, limit: CGFloat(FixedChoices.windowControlsInsetLimit))
+            extra = WindowControls.topInset(in: view, limit: CGFloat(FixedChoices.windowControlsInsetLimit))
         }
         guard abs(extra - current) > 0.5 else { return }
         additionalSafeAreaInsets.top = extra

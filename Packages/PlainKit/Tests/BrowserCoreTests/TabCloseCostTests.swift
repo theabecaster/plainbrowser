@@ -59,14 +59,16 @@ import Testing
         }
         Self.report("tabStore.closeOthers500", 500, closeOthers500)
 
-        // An unseated parked split (background child opened inside a split) must not disable the
-        // O(N) batch path when other tabs close.
+        // An unseated parked split (a tab moved between its halves; a background child no longer
+        // goes there, W6 of the bug audit) must not disable the O(N) batch path when other tabs
+        // close.
         var closeUnseated500: [Double] = []
         for _ in 0..<7 {
             let (store, windowID, ids) = Self.makeLoadedStore(tabCount: 500)
             store.select(ids[498])
             store.split(windowID, showing: ids[499])
-            _ = store.open(URL(string: "https://child.example/")!, in: windowID, opener: ids[498], inBackground: true)
+            let child = store.open(URL(string: "https://child.example/")!, in: windowID, opener: ids[498], inBackground: true)
+            store.move(child, to: 499)
             store.select(ids[0])
             let i1 = store.windows[0].tabIDs.firstIndex(of: ids[498])
             let i2 = store.windows[0].tabIDs.firstIndex(of: ids[499])

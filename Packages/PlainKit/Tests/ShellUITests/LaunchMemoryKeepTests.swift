@@ -35,5 +35,40 @@ import UIKit
         #expect(kept.leftAt == later, "only the time away moves on")
         #expect(FileManager.default.fileExists(atPath: directory.appending(path: kept.picture).path(percentEncoded: false)))
     }
+
+    #if DEBUG
+    /// M1 (bug audit): the launch hint is decoded once on the main thread, at the first frame;
+    /// later reads (each leave's `keep`) and what this memory wrote itself never decode again.
+    /// Bytes another window writes are still read.
+    @Test func theHintIsDecodedOncePerValue() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "launch-decode-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let suite = "launch-decode-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let window = UUID()
+        // The last launch's hint.
+        let earlier = LaunchMemory(directory: directory, defaults: defaults, windowID: window)
+        let hint = LaunchHint(tabID: UUID(), windowID: window, url: URL(string: "https://example.com/a")!, leftAt: Date(timeIntervalSince1970: 1_000))
+        earlier.saveHintOnly(hint, generation: earlier.beginSave())
+
+        let memory = LaunchMemory(directory: directory, defaults: defaults, windowID: window)
+        #expect(memory.hint?.tabID == hint.tabID)
+        #expect(memory.hint?.tabID == hint.tabID)
+        #expect(memory.decodeCount == 1, "one decode for the first frame")
+        memory.keep(leftAt: Date(timeIntervalSince1970: 2_000), generation: memory.beginSave())
+        #expect(memory.hint?.leftAt == Date(timeIntervalSince1970: 2_000))
+        #expect(memory.decodeCount == 1, "a leave reads what it wrote without decoding")
+
+        // Another window leaves last: a window-less memory reads its new hint.
+        let other = UUID()
+        let elsewhere = LaunchMemory(directory: directory, defaults: defaults, windowID: other)
+        let otherHint = LaunchHint(tabID: UUID(), windowID: other, url: URL(string: "https://example.com/b")!, leftAt: Date(timeIntervalSince1970: 3_000))
+        let windowless = LaunchMemory(directory: directory, defaults: defaults, windowID: nil)
+        #expect(windowless.hint?.tabID == hint.tabID)
+        elsewhere.saveHintOnly(otherHint, generation: elsewhere.beginSave())
+        #expect(windowless.hint?.tabID == otherHint.tabID)
+    }
+    #endif
 }
 #endif

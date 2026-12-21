@@ -181,6 +181,28 @@ import Testing
         #expect(store.window(third)?.selectedTabID == p2 && store.profileID(of: third) == Profile.defaultID)
     }
 
+    /// W14a (bug audit): a closed window's batch counts for every profile it holds, not only its
+    /// first tab's: Reopen Closed Tab in a Work list finds it and shows Work's tab.
+    @Test func aClosedWindowsBatchReopensForEachOfItsProfiles() throws {
+        let store = makeStore()
+        let first = store.windows[0].id
+        store.open(url("keep"))
+        let work = try #require(store.addProfile(named: "Work"))
+        let workWindow = store.addWindow()
+        let mine = store.open(url("mine"), in: workWindow, profile: work)
+        #expect(store.profileID(of: workWindow) == work)
+        let second = store.addWindow()
+        let p = store.open(url("p"), in: second)
+        let w = store.open(url("w"), in: second, inBackground: true, profile: work)
+        store.closeWindow(second)
+        #expect(store.recentlyClosed.last?.tabs.first?.entry.id == p, "the batch's first tab is Personal's")
+        #expect(store.lastClosedBatch(in: work)?.tabs.contains { $0.entry.id == w } == true)
+        let back = store.reopenLastClosed(in: work, window: workWindow)
+        #expect(Set(back) == [p, w])
+        #expect(store.window(workWindow)?.selectedTabID == w, "Work's tab shows in the Work window")
+        #expect(store.tabs[mine] != nil && store.profileID(of: first) == Profile.defaultID)
+    }
+
     /// A window whose page is another profile's than the saved one (a link's tab made before the
     /// saved tabs were read) takes the page's profile: New Tab never disagrees with the page.
     @Test func aLoadedWindowTakesItsPagesProfile() throws {

@@ -720,7 +720,14 @@ extension BrowserViewController: GalleryHost {
         if galleryListedProfile.map({ $0 == session.tabs.activeProfile }) ?? true {
             tabsUI.galleryTabs?.setShowingProfile(session.tabs.activeProfile)
         }
-        return ids.first
+        // A closed window's batch may hold several profiles' tabs, and tabs of a window still
+        // open go back to it: the card to scroll to is one this list shows.
+        let shownProfile = tabsUI.galleryTabs?.shownProfile ?? session.tabs.activeProfile
+        let store = session.tabs.store
+        return ids.first { id in
+            store.windowID(of: id) == session.tabs.windowID
+                && store.tabs[id].map { $0.isPrivate || $0.profileID == shownProfile } == true
+        } ?? ids.first
     }
 
     var galleryLastClosedBatch: UUID? { tabsUI.galleryCloseBatch }

@@ -367,5 +367,36 @@ import WebEngine
         #expect(browser.currentTab === c)
         #expect(refreshedTabs == [a.id, b.id, c.id])
     }
+
+    /// W7 (bug audit): a bar swipe past half the width that the system cancels (a call, Control
+    /// Center, another gesture) springs back; only a finger let go switches tabs.
+    @Test func aCancelledSwipeStaysOnTheTab() async throws {
+        let browser = try makeBrowser()
+        defer { browser.tabsUI.swipe.cancel() }
+        let width = browser.webContainer.bounds.width
+        #expect(width > 0)
+
+        let a = browser.session.tabs.newTab()
+        let b = browser.session.tabs.newTab()
+        browser.show(a)
+        #expect(browser.currentTab === a)
+
+        browser.tabsUI.swipe.dragForTests(-width * 0.8, ended: false)
+        for _ in 0..<50 {
+            if !browser.tabsUI.swipe.isSwitchingTabs { break }
+            await drainMainQueue()
+        }
+        #expect(!browser.tabsUI.swipe.isSwitchingTabs)
+        #expect(browser.currentTab === a)
+        #expect(browser.session.tabs.selectedID == a.id)
+
+        // The same drag let go switches.
+        browser.tabsUI.swipe.dragForTests(-width * 0.8, ended: true)
+        for _ in 0..<50 {
+            if !browser.tabsUI.swipe.isSwitchingTabs { break }
+            await drainMainQueue()
+        }
+        #expect(browser.currentTab === b)
+    }
 }
 #endif

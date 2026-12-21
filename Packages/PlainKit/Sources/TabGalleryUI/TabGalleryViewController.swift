@@ -792,7 +792,8 @@ public final class TabGalleryViewController: UIViewController {
     /// The shown list in the terms of the state rules.
     private var galleryState: GalleryState {
         var state = GalleryState()
-        state.listCount = items.count
+        // Cards, not tabs: a split's two tabs are one card in the grid (`pairs`).
+        state.listCount = items.count - pairs.values.count { !$0.isLeft }
         state.closableCount = items.values.count { !$0.isPinned }
         state.isPrivateList = dataSource.isShowingPrivateTabs
         // A list with no tabs but the fallback on screen: Done goes back to its "no tabs" screen.

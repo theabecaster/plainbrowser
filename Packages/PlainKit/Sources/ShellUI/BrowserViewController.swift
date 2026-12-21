@@ -694,7 +694,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             let watcher = BarTouchWatcher(
                 onBar: { [weak self] touch in MainActor.assumeIsolated { self?.touchIsOnABar(touch) ?? false } },
                 began: { MainActor.assumeIsolated { gate.touchBegan() } },
-                ended: { MainActor.assumeIsolated { gate.touchEnded() } }
+                ended: { cancelled in MainActor.assumeIsolated { gate.touchEnded(cancelled: cancelled) } }
             )
             barWatchers.append(watcher)
             window.addGestureRecognizer(watcher)

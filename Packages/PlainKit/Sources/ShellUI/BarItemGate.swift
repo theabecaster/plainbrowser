@@ -43,6 +43,9 @@ final class BarItemGate {
     /// looked at; tests shorten them to wait for the event, not the clock.
     var holdLimitSeconds: TimeInterval = FixedChoices.barChangeHoldLimit
     var menuCheckInterval: TimeInterval = 0.3
+    /// How long a cancelled press keeps the hold before the first look for a menu
+    /// (`FixedChoices.barMenuLiftGrace`).
+    var menuLiftGraceSeconds: TimeInterval = FixedChoices.barMenuLiftGrace
 
     /// Runs `change` now, or keeps it (the last of its key) until the hold ends.
     func apply(_ key: Key, _ change: @escaping () -> Void) {
@@ -106,16 +109,23 @@ final class BarItemGate {
 
     /// A finger left the bar (lifted or cancelled). The release waits for the next turn of the
     /// main queue, so the pressed control gets its touch-up (and a menu its start) first; it lasts
-    /// while a menu shows, looked at every 0.3 s, and only then.
-    func touchEnded() {
+    /// while a menu shows, looked at every 0.3 s, and only then. A press the system `cancelled`
+    /// may be a menu starting to lift, which the menu check cannot see yet: the first look waits
+    /// `menuLiftGraceSeconds`.
+    func touchEnded(cancelled: Bool = false) {
         touches = max(0, touches - 1)
         guard touches == 0 else { return }
         let scheduled = generation
-        DispatchQueue.main.async { [weak self] in
+        let release: @Sendable () -> Void = { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.touches == 0, self.generation == scheduled else { return }
                 self.releaseWhenNoMenu()
             }
+        }
+        if cancelled {
+            DispatchQueue.main.asyncAfter(deadline: .now() + menuLiftGraceSeconds, execute: release)
+        } else {
+            DispatchQueue.main.async(execute: release)
         }
     }
 
@@ -167,12 +177,13 @@ final class BarItemGate {
 /// touch, and lets every other gesture run with it. Fingers and a pointer's clicks alike.
 final class BarTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
     private let began: () -> Void
-    private let ended: () -> Void
+    /// The touches ended: `true` when the system cancelled them (a menu's lift starts so).
+    private let ended: (Bool) -> Void
     /// Whether a touch landed on a bar (the window's other touches are not the bars').
     private let onBar: (UITouch) -> Bool
     private var down: Set<ObjectIdentifier> = []
 
-    init(onBar: @escaping (UITouch) -> Bool, began: @escaping () -> Void, ended: @escaping () -> Void) {
+    init(onBar: @escaping (UITouch) -> Bool, began: @escaping () -> Void, ended: @escaping (Bool) -> Void) {
         self.onBar = onBar
         self.began = began
         self.ended = ended
@@ -195,19 +206,20 @@ final class BarTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
         if first { began() }
     }
 
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches) }
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches) }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches, cancelled: false) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches, cancelled: true) }
 
-    private func lift(_ touches: Set<UITouch>) {
+    private func lift(_ touches: Set<UITouch>, cancelled: Bool) {
         guard !down.isEmpty else { return }
         down.subtract(touches.map(ObjectIdentifier.init))
         guard down.isEmpty else { return }
-        ended()
+        ended(cancelled)
     }
 
+    /// Touches still down at a reset were taken away without an end: as a cancel.
     override func reset() {
         super.reset()
-        if !down.isEmpty { down = []; ended() }
+        if !down.isEmpty { down = []; ended(true) }
     }
 
     override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }

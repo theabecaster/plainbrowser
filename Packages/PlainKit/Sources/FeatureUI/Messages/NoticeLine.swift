@@ -1,7 +1,7 @@
 import Foundation
 import Messages
 
-extension MessageItem.Notice {
+nonisolated extension MessageItem.Notice {
     /// A group's notice row as one sentence: who did what, "you" for this account. The chat's line
     /// and the report sheet's row of a reported group line (report-gaps) say the same.
     public func line(by actor: MessageItem.Sender) -> String {

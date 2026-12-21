@@ -928,9 +928,11 @@ final class CaptureTests: XCTestCase {
             search.typeText("Page")
             pause(1.5)
             attachEveryScreen("h2-history-searching")
-            // Out of search (its close button).
-            let close = app.buttons.matching(NSPredicate(format: "label IN {'Cancel', 'Close', 'close'}")).firstMatch
-            if close.exists { close.tap() }
+            // Out of search: the field's own Clear, or the rows stay filtered to two and there is
+            // nothing to scroll; then the keyboard down, off the rows.
+            app.buttons["Clear"].firstMatch.tap()
+            search.typeText("\n")
+            XCTAssertTrue(app.keyboards.firstMatch.waitForAbsence(timeout: 3), "the keyboard is down")
             pause(1)
         }
         // Rows scrolled a little way (the sheet's field scrolls away under the title), then further.
@@ -948,10 +950,15 @@ final class CaptureTests: XCTestCase {
             )
             pause(1.5)
         }
+        // The newest row goes up with the list, unless the oldest already shows (a tall iPad).
+        let newest = history.staticTexts["La page tranquille"].firstMatch, oldest = history.staticTexts["Plain Test A"].firstMatch
+        let scrolls = !oldest.exists || oldest.frame.maxY > list.frame.maxY
+        let top = newest.frame.minY
         dragList(from: 0.6, to: 0.45)
         attachEveryScreen("h3-history-scrolled")
         dragList(from: 0.8, to: 0.3)
         attachEveryScreen("h4-history-scrolled-more")
+        XCTAssertTrue(!scrolls || !newest.exists || newest.frame.minY < top - 40, "History's rows scrolled")
         // The pane's X, or the sheet's Done: its header stays put over the scrolled rows.
         let close = inPane ? app.buttons["sidePane.close"].firstMatch : sheet.buttons["Done"].firstMatch
         XCTAssertTrue(close.exists, "History's way out")

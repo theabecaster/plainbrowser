@@ -59,7 +59,9 @@ final class MentionsTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["chat.menu.reply"].firstMatch.waitFor(timeout: 5), "the hold's menu")
         pause(0.6)
         shot("mention-held")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.55)).tap()
+        // Above the middle: sideways the simulator's Dynamic Island sits at the leading edge's
+        // middle and takes the tap.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.3)).tap()
         pause(1)
         // A tap on the name opens the person with no request: her person card, or the group's
         // Info (where she is listed) when no Passport is installed.

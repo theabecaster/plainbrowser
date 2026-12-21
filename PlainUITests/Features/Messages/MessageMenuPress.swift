@@ -47,8 +47,9 @@ extension XCUIApplication {
             // A menu without the item (Edit is only on recent messages) closes first.
             if descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.menu.'")).firstMatch.exists {
                 // On the dimmed history at the leading edge: own messages' menus open at the
-                // trailing side, and the header's title would open Info.
-                coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.55)).tap()
+                // trailing side, and the header's title would open Info. Above the middle: sideways
+                // the simulator's Dynamic Island sits at the leading edge's middle and takes the tap.
+                coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.3)).tap()
                 RunLoop.current.run(until: Date().addingTimeInterval(1))
             }
         }

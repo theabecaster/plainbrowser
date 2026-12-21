@@ -21,12 +21,13 @@ import UIKit
         conversation.view.frame = window.bounds
         conversation.view.layoutIfNeeded()
 
-        /// Real time passes between looks: the rows are applied on the conversation's own turns.
-        @MainActor func settle(_ what: String, _ done: () -> Bool) async throws {
-            let deadline = ContinuousClock.now + .seconds(30)
-            while !done(), ContinuousClock.now < deadline {
-                try await Task.sleep(for: .milliseconds(10))
-                conversation.view.layoutIfNeeded()
+        /// The rows are applied on the conversation's own turns: each look follows its rows shown
+        /// or measured (`onRowsShownForTests`, `onMeasureSettledForTests`), 30 s at most.
+        @MainActor func settle(_ what: String, _ done: @escaping @MainActor () -> Bool) async throws {
+            conversation.view.layoutIfNeeded()
+            if !done() {
+                let waiter = SwipeSettleWaiter(conversation, done)
+                await withCheckedContinuation { waiter.start($0) }
             }
             #expect(done(), "\(what)")
         }
@@ -76,6 +77,44 @@ import UIKit
         }
     }
 }
+/// Resumes once `done` holds, looking after each rows shown or measured; 30 s at most.
+@MainActor
+private final class SwipeSettleWaiter {
+    private let conversation: ConversationViewController
+    private let done: @MainActor () -> Bool
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var deadline: Timer?
+
+    init(_ conversation: ConversationViewController, _ done: @escaping @MainActor () -> Bool) {
+        self.conversation = conversation
+        self.done = done
+    }
+
+    func start(_ continuation: CheckedContinuation<Void, Never>) {
+        self.continuation = continuation
+        conversation.onRowsShownForTests = { [weak self] _ in Task { @MainActor in self?.look() } }
+        conversation.onMeasureSettledForTests = { [weak self] in Task { @MainActor in self?.look() } }
+        let timer = Timer(timeInterval: 30, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.finish() } }
+        RunLoop.main.add(timer, forMode: .common)
+        deadline = timer
+        look()
+    }
+
+    private func look() {
+        conversation.view.layoutIfNeeded()
+        if done() { finish() }
+    }
+
+    private func finish() {
+        guard let continuation else { return }
+        self.continuation = nil
+        deadline?.invalidate()
+        conversation.onRowsShownForTests = nil
+        conversation.onMeasureSettledForTests = nil
+        continuation.resume()
+    }
+}
+
 private final class SwipeHost: ConversationHost {
     func conversation(_ conversation: ConversationViewController, openPost message: ChatMessage) {}
     func conversation(_ conversation: ConversationViewController, openLink url: URL) {}

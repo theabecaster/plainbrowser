@@ -108,9 +108,13 @@ struct LargeTextFitTests {
     func thePageSheetsWordsStopShortOfTheChevron(category: UIContentSizeCategory, width: CGFloat) throws {
         let window = window(category, width: width)
         defer { window.isHidden = true }
+        // The row's symbol keeps the grids' size in the app, whose own text size is the large one
+        // (20 pt wide on the iPhone SE at the largest size). Here only the window's is, and the
+        // symbol grew on its way into it, so a picture a little wider than the symbol stands in.
+        let icon = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 20)).image { _ in }
         var model = PageSheetModel()
         model.rows = [.menu(UIMenu(
-            title: "Site Settings", subtitle: "localhost", image: UIImage(systemName: "slider.horizontal.3"),
+            title: "Site Settings", subtitle: "localhost", image: icon,
             identifier: .init("siteSettings"), children: [UIAction(title: "Zoom") { _ in }]
         ))]
         let sheet = PageSheetController { model }

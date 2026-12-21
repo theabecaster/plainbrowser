@@ -728,6 +728,24 @@ final class PrivateModeTests: XCTestCase {
         shot("p3-private-start")
     }
 
+    /// The start screens at rest, private and regular, for design review on every screen, with
+    /// `PLAIN_CAPTURE=1` only.
+    func testCaptureStartScreens() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        for (name, extra) in [("private", ["-PlainPrivate"]), ("regular", [String]())] {
+            let app = try launch(["-PlainInMemoryStore"] + extra)
+            if name == "private" {
+                XCTAssertTrue(app.staticTexts["start.privateTitle"].waitFor(timeout: 8))
+            }
+            if app.textFields["searchField"].waitFor(timeout: 3), app.textFields["searchField"].hasKeyboardFocus {
+                closeSearch(app)
+            }
+            pause(1.5)
+            shotScreens("start-\(name)")
+            app.terminate()
+        }
+    }
+
     /// The switcher opened from an empty private tab with a regular page open: the private list
     /// with that tab's card, for design review, with `PLAIN_CAPTURE=1` only. Run once per appearance.
     func testCaptureEmptyPrivateList() throws {

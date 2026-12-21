@@ -148,12 +148,13 @@ extension BrowserViewController {
         }
     }
 
-    /// A layout pass: a rotation, a resize or a pane change gives the start screen a new size or
-    /// safe area, a new look for every empty card, drawn again at idle. One comparison per pass.
+    /// A layout pass: a rotation, a resize or a pane change gives the start screen a new size,
+    /// safe area or bar, a new look for every empty card, drawn again at idle. One comparison per pass.
     func startGeometryMayHaveChanged() {
         let start = tabsUI.start
         let geometry = [start.bounds.width, start.bounds.height, start.safeAreaInsets.top, start.safeAreaInsets.left,
-                        start.safeAreaInsets.bottom, start.safeAreaInsets.right]
+                        start.safeAreaInsets.bottom, start.safeAreaInsets.right,
+                        start.chromeInsets.top, start.chromeInsets.bottom]
         guard geometry != tabsUI.startGeometry else { return }
         tabsUI.startGeometry = geometry
         scheduleStartLookRefresh()
@@ -176,12 +177,12 @@ extension BrowserViewController {
     // MARK: Drawing
 
     /// What a start picture shows: the mode (private is always Night), the appearance, text size,
-    /// contrast and bold text, the size and safe area it is drawn in, the strip left out at the
+    /// contrast and bold text, the size, safe area and bar it is drawn in, the strip left out at the
     /// top, its sentence (the profile's name), the default-browser card and its shortcuts.
     func startPictureKey(private isPrivate: Bool, profile: ProfileID) -> String {
         let start = tabsUI.start
         let traits = view.traitCollection
-        let size = start.bounds.size, insets = start.safeAreaInsets
+        let size = start.bounds.size, insets = start.safeAreaInsets, chrome = start.chromeInsets
         let style = isPrivate ? "night" : "\(traits.userInterfaceStyle.rawValue)"
         var shortcuts = startShortcuts(private: isPrivate, profile: profile).map { "\($0)" }.joined(separator: ",")
         // Messages' count is drawn on its shortcut.
@@ -191,6 +192,7 @@ extension BrowserViewController {
             "\(traits.legibilityWeight.rawValue)", "\(UIAccessibility.isReduceTransparencyEnabled)",
             "\(Int(size.width))x\(Int(size.height))",
             "\(Int(insets.top)) \(Int(insets.left)) \(Int(insets.bottom)) \(Int(insets.right)) \(Int(startPictureTop))",
+            "\(Int(chrome.top)) \(Int(chrome.bottom))",
             startScreenMessage(private: isPrivate, profile: profile),
             startShowsOffer(private: isPrivate, profile: profile) ? "offer" : "", shortcuts,
         ].joined(separator: "|")
@@ -234,6 +236,7 @@ extension BrowserViewController {
         let offer = startShowsOffer(private: isPrivate, profile: profile) ? startOffer() : nil
         let copy = Self.restingStartCopy(private: isPrivate, traits: view.traitCollection, size: size) { copy in
             copy.restingInsets = live.safeAreaInsets
+            copy.chromeInsets = live.chromeInsets
             copy.bottomReserve = live.bottomReserve
             copy.buttonTitle = live.buttonTitle
             copy.message = message

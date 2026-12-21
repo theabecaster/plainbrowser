@@ -103,11 +103,13 @@ final class IntroCaptureTests: XCTestCase {
         XCTAssertTrue(about.waitFor(timeout: 3))
         about.tap()
         let credits = app.buttons["Intro Music"]
-        XCTAssertTrue(credits.waitFor(timeout: 3), "no Intro Music in About")
+        _ = credits.waitFor(timeout: 3)
+        XCTAssertTrue(app.scroll(sheet, until: credits), "no Intro Music in About")
         credits.tap()
         pause(1.0)
         shot("11-about-credits", app)
-        app.scroll(sheet)
+        // To the end: a drag there moves nothing more.
+        for _ in 0..<6 { app.scroll(sheet) }
         shot("11b-about-credits-end", app)
     }
 

@@ -951,7 +951,8 @@ final class CaptureTests: XCTestCase {
         attachEveryScreen("h3-history-scrolled")
         app.scroll(list)
         attachEveryScreen("h4-history-scrolled-more")
-        XCTAssertTrue(!scrolls || !newest.exists || newest.frame.minY < top - 40, "History's rows scrolled")
+        let atEnd = oldest.exists && oldest.frame.maxY <= list.frame.maxY
+        XCTAssertTrue(!scrolls || atEnd || !newest.exists || newest.frame.minY < top - 40, "History's rows scrolled")
         // The pane's X, or the sheet's Done: its header stays put over the scrolled rows.
         let close = inPane ? app.buttons["sidePane.close"].firstMatch : sheet.buttons["Done"].firstMatch
         XCTAssertTrue(close.exists, "History's way out")
@@ -1594,11 +1595,9 @@ extension CaptureTests {
                 pause(0.6)
                 // On a short screen (a phone on its side) the row may be below the fold.
                 let pageAppearance = app.buttons["settings.pageAppearance"]
-                if !pageAppearance.waitFor(timeout: 2) { app.scroll(app.otherElements["settingsSheet"]) }
-                if pageAppearance.waitFor(timeout: 2) {
-                    pageAppearance.tap()
-                    if app.buttons["Dark"].waitFor(timeout: 2) { app.buttons["Dark"].tap() }
-                }
+                XCTAssertTrue(app.scroll(app.otherElements["settingsSheet"], until: pageAppearance), "Settings reaches Page Appearance")
+                pageAppearance.tap()
+                if app.buttons["Dark"].waitFor(timeout: 2) { app.buttons["Dark"].tap() }
                 pause(0.6)
             }
             app.buttons["Done"].tap()

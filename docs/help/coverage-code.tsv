@@ -300,7 +300,7 @@ Sync	iCloud sync	(no switch)	iOS Settings › your name › iCloud › Plain	dev
 Sync	iCloud full	(a note that iCloud is full)	Tabs menu › On Other Devices	dev	icloud-full	covered	not mentioned
 Plain Team	Send to the Team card	Send to the Team	Plain Team chat › describe a problem	dev	report-problem	covered	
 Plain Team	Tour	(a broad question, answered with a tour)	Plain Team chat › a broad question (what can you do, what is Plain)	dev	plain-tour	covered	the bot's answer to a broad question: what people do in Plain and what this chat can do (owner, 2026-12-17)
-Plain Team	AI answers	(every question goes to Plain's AI; no switch)	Plain Team chat	dev	ai-answers	covered	no consent card and no AI Answers switch (owner, 2026-12-17)
+Plain Team	AI answers	(once allowed on its card, Plain's AI answers; after Not Now, answers are automatic)	Plain Team chat	dev	ai-answers	covered	the card asks once; Allow stays on for the account, Not Now is only a choice before it, and "Automatic answers" shows the card again (owner, 2026-12-20)
 Site Comments	Mention a friend in a comment	(type @ and pick a friend)	Site Comments › type @ at a word's start	comment-mentions	site-comments	covered	article has no mentions
 Site Comments	Page capsule on a mention	(the page address above the field, with its ×)	Site Comments › a comment with a name › capsule above the field	comment-mentions	site-comments	covered	
 Site Comments	Mention card and notification	(a card in your chat and a notification)	Chat with the commenter › mention card, or the notification	comment-mentions	site-comments	covered	tapping opens the comment, tinted

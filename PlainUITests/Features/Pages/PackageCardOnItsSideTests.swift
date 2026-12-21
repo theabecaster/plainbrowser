@@ -148,7 +148,9 @@ final class PackageCardOnItsSideTests: XCTestCase {
 
     private func swipeDown(_ app: XCUIApplication) throws {
         try XCTSkipIf(app.windows.firstMatch.horizontalSizeClass == .regular, "a popover or the docked card there: a tap outside closes it")
-        let top = card(app).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 10))
+        // From the card's body, on the Save row: its top is iOS's own pull-down there, so the card
+        // shows no handle.
+        let top = app.buttons["package.nameSave"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         let foot = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98))
         top.press(forDuration: 0.05, thenDragTo: foot)
     }

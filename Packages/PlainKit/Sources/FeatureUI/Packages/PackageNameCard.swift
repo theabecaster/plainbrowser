@@ -78,6 +78,13 @@ public final class PackageNameCard: UIViewController, UIPopoverPresentationContr
         super.viewDidLoad()
         Paper.apply(to: view)
         view.accessibilityIdentifier = "package.nameCard"
+        if dock == nil {
+            // Turned with the card up.
+            registerForTraitChanges([UITraitVerticalSizeClass.self]) { (card: PackageNameCard, _) in
+                card.popoverPresentationController?.adaptiveSheetPresentationController.prefersGrabberVisible =
+                    card.traitCollection.verticalSizeClass != .compact
+            }
+        }
         titleLabel.text = PackagesWording.savePackage
         titleLabel.font = UIFontMetrics(forTextStyle: .headline).scaledFont(for: .systemFont(ofSize: 17, weight: .semibold))
         titleLabel.adjustsFontForContentSizeCategory = true
@@ -164,7 +171,11 @@ public final class PackageNameCard: UIViewController, UIPopoverPresentationContr
     }
 
     public func adaptivePresentationStyle(for controller: UIPresentationController, traitCollection: UITraitCollection) -> UIModalPresentationStyle {
-        traitCollection.horizontalSizeClass == .compact ? .pageSheet : .none
+        // No handle on a phone on its side: with the keyboard up the sheet reaches the window's top,
+        // where a drag is iOS's own pull-down (`FixedChoices.fittedSheetTopGap`). A tap outside and
+        // a swipe down on the card close it there.
+        popoverPresentationController?.adaptiveSheetPresentationController.prefersGrabberVisible = traitCollection.verticalSizeClass != .compact
+        return traitCollection.horizontalSizeClass == .compact ? .pageSheet : .none
     }
 
     public func prepareForPopoverPresentation(_ popover: UIPopoverPresentationController) {

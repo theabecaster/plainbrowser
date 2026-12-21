@@ -44,8 +44,8 @@ Plain follows the interface style of Pteron, the owner's iOS remote for Rex: few
   Plain's in Settings, one line says so where it happened, in Plain's words: a toast ("Camera is
   off for Plain", "Saving to Photos is off for Plain") with Settings, which opens Plain's page in
   the Settings app; on the error page, "Cellular data is off for Plain." with Open Settings. A
-  site's request is explained once per site until the switch changes; Save Image, the user's own
-  action, every time. Screen Time's limits are explained with no button, since Plain's page can't
+  site's request is explained once per site until the switch changes; Save Image and Dictate, the
+  user's own actions, every time. Screen Time's limits are explained with no button, since Plain's page can't
   change them. Never an alert, never a dead button, never a repeated nag; silent where nothing
   wanted is blocked (Spotlight, Handoff, Siri, Low Power Mode). Site Settings lists the
   permissions a site asked for with their value, "Off in Settings" included.
@@ -485,8 +485,9 @@ Every text field's Return says what it does and does it, as iOS users expect:
   it is the next step (Try Again where a second try can help, Search Instead for a search), so
   the line never repeats it.
 - The intro promises only what this screen can do: "Made for iPhone Duo" shows only on a phone
-  that folds: UIKit's `UIHingeInteraction` reports a hinge, or the window is a foldable's (a
-  vertical bar edge, or both size classes regular). Never the device model.
+  that folds: the phone idiom, and UIKit's `UIHingeInteraction` reports a hinge or the window is a
+  foldable's (a vertical bar edge, or both size classes regular). Never on an iPad. Never the
+  device model.
 - No AI provider's name anywhere the app shows or ships (owner, 2026-12-10: "dont mention
   anythgin about or llm provider in the UI as that cold change int he future"): not on a card,
   in a setting, in VoiceOver, in the help or the release notes, and not in Plain Team's answers.

@@ -20035,3 +20035,28 @@ about y 40 (38 went either way, 40 to 50 always reached the sheet).
   `MallocScribble` did not reproduce it (0 crashes in 100 launches, unchanged code): the URL
   WebKit reads is on the main thread's stack, which malloc's scribbling never touches. Reports in
   `build/cookie-launch-crash-proof/`.
+
+## Dictate answers every tap (2026-12-21)
+
+- **Found on a test iPhone with the 1.0 code:** Dictate with a permission denied did nothing and
+  said nothing. Allowed, the microphone lit for about 0.2 s and quit. iOS's first question closed
+  the address sheet.
+- **A denied switch is said** with the toast a site's request gets (`SystemAccessRules.notice`,
+  `showNotice`), at every tap, since the tap is the user's own (as Save Image). `SystemFeature`
+  gains `speech`, so speech recognition is named in the same words. Nothing after a Don't Allow in
+  iOS's own question: the rule for every switched-off feature.
+- **The 0.2 s.** Apple's table of recognition errors (`SFSpeechRecognitionTask.error`) lists
+  `kLSRErrorDomain` 201, "Siri or Dictation is disabled". The audio had started (the orange dot was
+  on), so the recogniser had said it was available, and the task then failed. On that phone the
+  keyboard's own microphone offered "Turn on Dictation", so Dictation was off. The code itself was
+  not logged then; a failure now logs its domain and code (category `dictation`). 201 says
+  "Dictation is off. Turn it on in Settings."; anything else that stops it before a word says
+  "Dictation isn't available right now." Silence (`kAFAssistantErrorDomain` 1110) stays silent.
+- **No Settings button for Dictation:** apps can only open their own page in Settings, and
+  Dictation is under General, Keyboard.
+- **The first Allow listens.** The question ends the field's editing, and that stopped the run. A
+  run now outlives the field while the question is up; on Allow, once Plain is active again, the
+  field opens empty and dictation starts. Rejected: keeping the sheet open under the question
+  (UIKit ends the editing, and the sheet follows the field everywhere else).
+- **"Made for iPhone Duo" needs the phone idiom.** "Both size classes regular" was written when
+  Plain ran on iPhones only; every full-screen iPad matches it.

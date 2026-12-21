@@ -1359,7 +1359,7 @@ extension CaptureTests {
         pause(2)
         attachMainScreen("gestures-pull-after")
 
-        app.typeKey("n", modifierFlags: [.command, .shift])
+        try app.typeKeyReachingPlain("n", modifierFlags: [.command, .shift])
         let field = app.textFields["searchField"]
         XCTAssertTrue(field.waitFor(timeout: 6))
         field.typeText(server.address("/long") + "\n")

@@ -259,7 +259,7 @@ final class FocusCaptureTests: XCTestCase {
         // Closed, the sheet is out of the hierarchy's reach.
         XCTAssertFalse(app.otherElements["searchCard"].exists, "the sheet is gone after the first close")
         print("MARK open")
-        app.typeKey("l", modifierFlags: .command)
+        try app.typeKeyReachingPlain("l", modifierFlags: .command)
         pause(0.05)
         shot("3-page-focus-first-frames")
         XCTAssertTrue(field.waitFor(timeout: 5), "Command-L opened the search sheet")
@@ -269,11 +269,11 @@ final class FocusCaptureTests: XCTestCase {
         pause(1.5)
         shot("5-page-typing")
         print("MARK close")
-        app.typeKey(".", modifierFlags: .command)
+        try app.typeKeyReachingPlain(".", modifierFlags: .command)
         pause(1.5)
         shot("6-closed")
         XCTAssertFalse(app.keyboards.firstMatch.exists, "Command-period closed the search sheet")
-        app.typeKey("l", modifierFlags: .command)
+        try app.typeKeyReachingPlain("l", modifierFlags: .command)
         pause(1.5)
         // Held open while the window is resized from outside (a fold, a rotation).
         print("MARK hold")
@@ -281,7 +281,7 @@ final class FocusCaptureTests: XCTestCase {
             shot(String(format: "hold-%02d", step))
             pause(3)
         }
-        app.typeKey(".", modifierFlags: .command)
+        try app.typeKeyReachingPlain(".", modifierFlags: .command)
         pause(1.5)
         shot("hold-closed")
     }

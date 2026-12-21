@@ -190,7 +190,8 @@ gate's self-test (`scripts/lib/phone-gate-test.zsh`) runs in `check.sh --lint`.
   the second try.
 - A key test whose launch got no key from the simulator skips (`typeKeyReachingPlain`;
   docs/decisions.md, "⌘-key UI tests on the Duo simulator"). The summary names each one as
-  **KEY-SKIPPED**, so a key test that skips in every run is seen, never only counted
+  **KEY-SKIPPED**, so a key test that skips in every run is seen, never only counted; so does
+  `scripts/matrix.sh`'s summary
   (fix-cmdz-undo-close, 2026-12-18: TabCloseTests' ⌘Z test failed on test Mac 1 after
   KeyCommandTests, keys:0 before and after the key).
 - A package test process that dies is a **CRASH**, never FLAKY (2026-12-16: ShellUITests' death

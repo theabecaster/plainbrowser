@@ -705,6 +705,8 @@ for row in $rows; do
     (( xcb_rc == 124 )) && idle_note="; xcodebuild stopped after $xcb_idle s without output"
     note "$id: $verdict${counts:+ ($counts)}$([[ -f $result/Info.plist ]] || print ' (no complete result bundle)')${idle_note}; log: $id/xcodebuild.log"
   fi
+  # A key test whose launch got no key skipped: named, so it never reads as a pass.
+  note_key_skips $dir/xcodebuild.log $id
   # The idle probe's log is in the app's container, which goes with the simulator: keep it first.
   if (( ${app_args[(I)-PlainIdleProbe]} )); then
     container=$(with_timeout 60 xcrun simctl get_app_container $udid dev.abrahamgonzalez.plainbrowser data 2>/dev/null) \

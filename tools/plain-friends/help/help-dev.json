@@ -15221,6 +15221,38 @@
      "text": "Undoing or deleting while something is syncing no longer loses the change."
     }
    ]
+  },
+  {
+   "build": 2612210651,
+   "order": 2612210651,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "plain-team",
+     "text": "You can ask Plain Team up to 100 questions a day."
+    },
+    {
+     "kind": "Fixed",
+     "article": "windows",
+     "text": "On iPad, a narrow Plain window no longer freezes, and a wide one keeps its address bar and every button."
+    },
+    {
+     "kind": "Fixed",
+     "article": "packages",
+     "text": "Save Package from the page menu no longer closes Plain on the unfolded Duo and on iPad."
+    },
+    {
+     "kind": "Fixed",
+     "article": "more-menu",
+     "text": "The page menu follows the Duo as you fold or unfold it, and no longer covers a Pro Max on its side."
+    },
+    {
+     "kind": "Fixed",
+     "article": "dictate",
+     "text": "Tapping the microphone when no microphone can be used no longer closes Plain."
+    }
+   ]
   }
  ]
 }

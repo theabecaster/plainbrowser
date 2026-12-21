@@ -61,7 +61,7 @@ extension ConversationViewController {
     }
 
     /// The strip's glyph: the naming card on it, or, saved, the package's detail.
-    func savePackage(_ code: PackageCode, of message: ChatMessage, from cell: ChatMessageCell?) {
+    func savePackage(_ code: PackageCode, of message: ChatMessage) {
         if packageState(code.key).saved {
             Signposts.signposter.emitEvent(Signposts.packageDetail, "strip")
             host?.conversation(self, showPackage: code.key)
@@ -69,24 +69,12 @@ extension ConversationViewController {
         }
         guard let packages, presentedViewController == nil else { return }
         let interval = Signposts.signposter.beginInterval(Signposts.packageSaveCard)
-        let source: UIView
-        let rect: CGRect
-        if let strip = cell?.packageStrip(for: code.key) {
-            source = strip
-            rect = strip.glyph.frame
-        } else if let cell, let focus = cell.focusFrame {
-            source = cell
-            rect = focus
-        } else {
-            source = view
-            rect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
-        }
         let first = message.sender.name.split(separator: " ").first.map(String.init)
         let suggestion = PackagesWording.suggestion(carrier: code.carrier, from: message.isOwn ? nil : first)
-        // The window's width decides, as it does the popover's adaptation: the chat's pane may
-        // be compact inside a regular window (the Duo open).
+        // The window's width decides, not the pane's: the chat's pane may be
+        // compact inside a regular window (the Duo open).
         let docks = (view.window?.traitCollection ?? traitCollection).horizontalSizeClass == .regular
-        let card = PackageNameCard(suggestion: suggestion, source: source, rect: rect, dockedIn: docks ? view : nil) { [weak self, weak packages] name in
+        let card = PackageNameCard(suggestion: suggestion, dockedIn: docks ? view : nil) { [weak self, weak packages] name in
             guard let packages else { return }
             Task { @MainActor [weak self] in
                 await packages.save(code, name: name)
@@ -136,13 +124,13 @@ extension ConversationViewController {
                 guard let self else { return }
                 let id = message.id
                 self.menuLeftConversation = true
-                // The card hangs on the strip, which shows again once the message has landed.
+                // The card comes once the message has landed.
                 self.afterMenuLanded = { [weak self] in
                     guard let self, let index = self.indexByMessage[id],
                           let cell = self.collectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? ChatMessageCell,
                           let shown = cell.message
                     else { return }
-                    self.savePackage(code, of: shown, from: cell)
+                    self.savePackage(code, of: shown)
                 }
             }
             save.accessibilityIdentifier = "chat.menu.savePackage"

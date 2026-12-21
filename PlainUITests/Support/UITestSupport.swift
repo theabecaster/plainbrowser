@@ -469,6 +469,48 @@ extension XCUIApplication {
         item.tap()
     }
 
+    /// An item of the menu on screen, scrolled to where the menu is taller than the screen gives it
+    /// (the largest text sizes, a phone on its side). Fails when scrolling does not reach it.
+    func reachInMenu(_ item: XCUIElement, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        // New Tab, the menu's first item, says the menu is up; its column is the menu's.
+        let first = buttons["menu.newTab"].firstMatch
+        XCTAssertTrue(first.waitFor(timeout: 3), "the tabs menu is open", file: file, line: line)
+        let x = first.frame.midX - windowFrame.minX
+        for _ in 0 ..< 8 where !(item.exists && item.isHittable) {
+            let start = windowPoint(CGVector(dx: 0, dy: 0.8)).withOffset(CGVector(dx: x, dy: 0))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -windowFrame.height * 0.35)),
+                        withVelocity: .slow, thenHoldForDuration: 0.1)
+        }
+        XCTAssertTrue(item.exists && item.isHittable, "scrolling the menu reaches the item", file: file, line: line)
+        return item
+    }
+
+    /// Closes Site Settings' menu, which leaves the page sheet it opened from on screen: a tap by
+    /// the window's leading edge, near its top. The menu reaches the top edge in the middle on a
+    /// small phone on its side, and higher up the status bar and the Dynamic Island take the tap.
+    func closeSiteSettings(file: StaticString = #filePath, line: UInt = #line) {
+        let item = buttons["menu.zoomOut"].firstMatch
+        guard item.exists else { return }
+        if chromeOnTop { tapOutsideOverlay() } else { tapInWindow(CGVector(dx: 0.04, dy: 0.1)) }
+        XCTAssertTrue(item.waitForNonExistence(timeout: 3), "Site Settings closed", file: file, line: line)
+    }
+
+    /// Closes the page sheet: a tap on the page outside it, or a swipe down where the sheet leaves
+    /// no page to tap (the largest text sizes on a small phone).
+    func closePageSheet(file: StaticString = #filePath, line: UInt = #line) {
+        let sheet = otherElements["pageSheet"]
+        guard sheet.exists else { return }
+        let covered = sheet.frame.minY - windowFrame.minY < windowFrame.height * 0.1 + 8
+        if chromeOnTop {
+            tapOutsideOverlay()
+        } else if covered {
+            sheet.swipeDown(velocity: .fast)
+        } else {
+            tapInWindow(CGVector(dx: 0.04, dy: 0.1))
+        }
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 3), "the page sheet closed", file: file, line: line)
+    }
+
     /// Opens the page sheet's Site Settings (More, then Site Settings): Zoom, Hide Distracting
     /// Items and the site's other remembered choices are in it.
     func openSiteSettings(file: StaticString = #filePath, line: UInt = #line) {

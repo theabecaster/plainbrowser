@@ -129,6 +129,7 @@
         "StateRulesTests",
         "HapticsTests",
         "WindowControlsTests",
+        "IPadWindowSizeTests",
         "TopBarOrderTests",
         "DuoStatusCornerTests",
         "StickyHeaderTests",
@@ -546,6 +547,8 @@
       "classes": [
         "PageFeatureTests",
         "PageSheetLandscapeTests",
+        "TopBarPopoverTests",
+        "PopoverTurnsCompactTests",
         "PageSheetHandleTests",
         "MoreMenuCaptureTests",
         "StateRulesTests/testFailedPillAndFindReplacesTheBar",
@@ -909,6 +912,7 @@
         "PackageStripTests",
         "PackagesPlaceTests",
         "PagePackageTests",
+        "PackageCardOnItsSideTests",
         "PillPackageTests",
         "UpdateIntroTests/testPackagesDoneEndsInTheSearch"
       ]

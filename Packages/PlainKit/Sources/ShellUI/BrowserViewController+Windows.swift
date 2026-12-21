@@ -28,7 +28,7 @@ extension BrowserViewController {
     /// the plain safe area. Under the top bar the row keeps clear of them itself (`StatusCorner`);
     /// in the phone's layout (a compact window) nothing would, and the page's first line, a fixed
     /// header and the status edge would sit under them. There the safe area's top grows to the
-    /// corner-adaptive one's (`WindowControls.topInset`, a leading corner only), so the page starts
+    /// corner-adaptive one's (`WindowControls.topInset`, the controls' corner only), so the page starts
     /// under them as it starts under a phone's status bar. 0 on phones, a full-screen iPad and the
     /// Duo's outer screen, whose status items keep to a trailing corner.
     func updateWindowControlsInset() {
@@ -36,7 +36,7 @@ extension BrowserViewController {
         var extra: CGFloat = 0
         // Not on the Duo's outer screen (its vertical side bar): its page stays at row 0.
         if !chromeOnTop, !usesVerticalBar {
-            extra = WindowControls.topInset(in: view, added: current, limit: CGFloat(FixedChoices.windowControlsInsetLimit))
+            extra = WindowControls.topInset(in: view, limit: CGFloat(FixedChoices.windowControlsInsetLimit))
         }
         guard abs(extra - current) > 0.5 else { return }
         additionalSafeAreaInsets.top = extra

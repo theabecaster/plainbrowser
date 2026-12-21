@@ -131,6 +131,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     weak var pageSheet: PageSheetController?
     /// The view the page sheet's popover hangs from, for what it hands on (Share).
     weak var pageSheetAnchor: UIView?
+    /// The window's size classes changed with the page menu or Save Package's card open.
+    private var popoverTurned = false
     /// The open `pageSheet.show` interval: More's tap to the sheet at rest.
     private var pageSheetShow: OSSignpostIntervalState?
     /// Show Tabs asked for before the saved tabs were in (a cold launch from Siri); it runs once
@@ -393,6 +395,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         registerForTraitChanges(traits) { (controller: BrowserViewController, _) in
             controller.setNeedsUpdateOfVerticalBarConfiguration()
             controller.updateBarMode()
+            controller.popoverTurned = controller.hungPopover != nil
             controller.view.setNeedsLayout()
         }
         data.observeSettings { [weak self] in self?.settingsDidChange() }
@@ -914,6 +917,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     override public func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        // After this pass, once the bar's own layout has placed More.
+        if popoverTurned { DispatchQueue.main.async { [weak self] in self?.pointPopoverAgain() } }
         placeVerticalBarGround()
         layoutMessagesSurface()
         layoutPostViewer()
@@ -2391,13 +2396,34 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
     }
 
-    /// Where the sheet points from on a wide screen: More in the bar, or the pill.
+    /// Where the page sheet, and what it hands on (Share, Save Package's card), points from: always
+    /// something on screen now. UIKit ends the app on a popover from anything else.
     var moreSource: any UIPopoverPresentationControllerSourceItem {
+        // What the page sheet hung from, while it is still there.
+        if let anchor = pageSheetAnchor, Self.isOnScreen(anchor) { return anchor }
         // The skinny bar has no More: the pill, whose long press opens the same sheet.
         if rules.usesSkinnyBar { return pill }
-        if usesVerticalBar || chromeOnTop, let item = barItems[.more] { return item }
+        // The system's bar only while it shows: under a top bar it is hidden, its items with it,
+        // and More is the top bar's own button.
+        if usesVerticalBar, navigationController?.isToolbarHidden == false, let item = barItems[.more] { return item }
         let button = buttonBar.button(.more)
-        return button.window == nil ? pill : button
+        return Self.isOnScreen(button) ? button : pill
+    }
+
+    /// The popover that hangs from `moreSource`: the page menu, or Save Package's card.
+    private var hungPopover: UIPopoverPresentationController? {
+        guard let presented = presentedViewController, !presented.isBeingDismissed, presented.modalPresentationStyle == .popover,
+              presented is PageSheetController || presented is PackageNameCard else { return nil }
+        return presented.popoverPresentationController
+    }
+
+    /// The sheet turned back into the popover while the bar was still moving: UIKit placed it by
+    /// where More was at that moment. Each layout pass until it closes, it points at More again.
+    private func pointPopoverAgain() {
+        guard let popover = hungPopover else { return popoverTurned = false }
+        guard PageSheetController.fitsPopover(traitCollection) else { return }
+        popover.sourceItem = moreSource
+        popover.containerView?.setNeedsLayout()
     }
 
     #if DEBUG
@@ -2447,17 +2473,27 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             controller?.dismiss(animated: true)
             self?.beginEditingPageAddress()
         }
-        let anchor = source ?? moreSource
+        // A view that left the window while the page's marks were read gives way to More.
+        pageSheetAnchor = source as? UIView
+        let anchor = source is UIView ? moreSource : source ?? moreSource
         pageSheetAnchor = anchor as? UIView
-        // A wide screen (the Duo's inner screen): a popover under More, as Safari's page menu
-        // there. Otherwise a bottom sheet over the dimmed page, sized to its content.
-        if traitCollection.horizontalSizeClass == .regular {
+        // A wide screen (the Duo's inner screen, an iPad): a popover under More, as Safari's page
+        // menu there. Otherwise a bottom sheet over the dimmed page, sized to its content. Regular
+        // width alone is not wide: a Pro Max on its side has it with a compact height, where UIKit
+        // draws a popover over the whole window with no way out. A window that turns compact with
+        // the popover open turns it into that same sheet (`PageSheetController`, its delegate).
+        if PageSheetController.fitsPopover(traitCollection) {
             controller.modalPresentationStyle = .popover
-            controller.popoverPresentationController?.sourceItem = anchor
-            controller.popoverPresentationController?.permittedArrowDirections = [.up, .down]
-            // Arrow and card as one paper surface (PaperPopoverBackground), not a glass arrow
-            // and rim around a paper card.
-            controller.popoverPresentationController?.popoverBackgroundViewClass = PaperPopoverBackground.self
+            if let popover = controller.popoverPresentationController {
+                popover.sourceItem = anchor
+                popover.permittedArrowDirections = [.up, .down]
+                // Arrow and card as one paper surface (PaperPopoverBackground), not a glass arrow
+                // and rim around a paper card.
+                popover.popoverBackgroundViewClass = PaperPopoverBackground.self
+                popover.delegate = controller
+                controller.fit(popover.adaptiveSheetPresentationController)
+            }
+            controller.currentSource = { [weak self] in self?.moreSource }
             // It grows out of the button (PagePopoverMotion) in place of the system's fade,
             // which stays under Reduce Motion: a crossfade.
             controller.growsFromSource = !Motion.prefersCrossfade
@@ -2467,13 +2503,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             }
         } else {
             controller.modalPresentationStyle = .pageSheet
-            if let sheet = controller.sheetPresentationController {
-                sheet.preferredCornerRadius = Radius.large * 2
-                // Sized to its content, on the bottom edge on a phone on its side too (`fitContent`).
-                sheet.fitContent { [weak controller] in
-                    controller.map { $0.fittingHeight(width: $0.view.bounds.width) }
-                }
-            }
+            if let sheet = controller.sheetPresentationController { controller.fit(sheet) }
         }
         controller.onDismissed = { [weak self] in self?.sheetDidClose() }
         pageSheet = controller
@@ -2592,10 +2622,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         tiles += translateMenuItems(for: tab, item: rules.translate).compactMap { $0 as? UIAction }
         let share = UIAction(title: "Share", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
             guard let self else { return }
-            // From the button the sheet hung from: a bar item that isn't on screen has no view
-            // to point from, and UIKit raises on presenting from it.
-            let anchor = self.pageSheetAnchor.flatMap { $0.window == nil ? nil : $0 }
-            self.share(from: anchor ?? self.moreSource)
+            self.share(from: self.moreSource)
         }
         share.accessibilityIdentifier = "menu.share"
         model.tiles = Array(tiles.prefix(3)) + [share]

@@ -183,14 +183,21 @@ extension BrowserViewController {
             focusedPane: session.tabs.focusedPane,
             division: division?.frame,
             isDivisionActive: division?.isActive ?? false,
-            occlusions: occlusions,
+            occlusions: occlusions.map(onLayoutSide),
             chromeBand: chromeOnTop
                 ? row.rowTop...row.rowBottom
                 : min(pillFrame.minY, bounds.maxY - ChromeGeometry.pillHeight * 2)...bounds.maxY,
             stripBand: chromeOnTop ? row.stripTop...(row.stripTop + stripHeight) : nil,
-            statusCorner: duo.statusCorner,
+            statusCorner: duo.statusCorner.map(onLayoutSide),
             sidePaneOpen: sidePaneUI.isRequested, sidePaneWidth: sidePaneUI.restWidth, sidePaneTakesOver: sidePaneUI.takesOver
         )
+    }
+
+    /// `rect`, as the system reports it on the screen, where the layout counts from: its lanes run
+    /// from the leading edge (`chromeLane`), the right one in a right-to-left app.
+    private func onLayoutSide(_ rect: CGRect) -> CGRect {
+        guard view.effectiveUserInterfaceLayoutDirection == .rightToLeft else { return rect }
+        return CGRect(x: view.bounds.width - rect.maxX, y: rect.minY, width: rect.width, height: rect.height)
     }
 
     /// `layoutInput()` with `sidePaneOpen` replaced, to ask what the layout would be open or closed.

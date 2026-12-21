@@ -19878,3 +19878,81 @@ about y 40 (38 went either way, 40 to 50 always reached the sheet).
 - **Considered:** `preferredScreenEdgesDeferringSystemGestures` (Notification Center would need a
   second pull; not tried).
 - `PageSheetHandleTests` drags from the handle at the largest text; `FittedSheetTests` has the rule.
+
+## The page menu on a Pro Max on its side is the bottom sheet (2026-12-21, page-menu-max-land)
+
+- **The bug.** More covered the whole window on a Pro Max on its side: no page beside it, no
+  handle, no Done, nothing outside to tap. `presentPageSheet` chose the popover from regular width
+  alone. A Pro Max on its side has regular width and compact height, and UIKit draws a popover full
+  screen in compact height.
+- **The rule.** The popover needs regular width and regular height (the Duo's inner screen, an
+  iPad). Every other window gets the bottom sheet of "In compact height it takes at most 80% of the
+  room" (`fitContent`). From the size classes only, never the device.
+- **Turned while open:** a Pro Max gets the sheet both ways, so the menu keeps its form.
+- Test: `PageSheetLandscapeTests` no longer skips the Pro Max. It also covers the drag on the
+  handle and a turn each way with the menu open.
+
+## Save Package under a top bar points at a More that is on screen (2026-12-21, page-menu-max-land)
+
+- **The bug.** Save Package in the page menu ended the app on the Duo's inner screen and on every
+  iPad. `moreSource` returned the system toolbar's More whenever a top bar showed. That toolbar is
+  hidden there, and UIKit raises on a popover from an item that is not on screen. Share, beside it,
+  had its own way around this.
+- **The rule.** `moreSource` returns only what is on screen: what the page sheet hung from while it
+  shows (`isOnScreen`: in a window and not hidden), the system bar's More only while that bar
+  shows, the bar's own More, else the pill. Share, Save Package's card and the page sheet all take it from there.
+- **The tabs anchors were right already:** they use the system bar's item only under the vertical
+  bar.
+- Tests, in the Wide plan: `PagePackageTests/testUnderATopBarTheNamingCardHangsFromMore`, and
+  `TopBarPopoverTests` (the menu, Share and the card inside the window, held each way and turned
+  while open).
+
+## A popover in a window that turns compact becomes the bottom sheet (2026-12-21, card-side-close)
+
+- **The bug.** Fold the Duo, or make an iPad window narrow, with the page menu open, and the menu
+  covered the whole window: no handle, nothing outside to tap. UIKit adapts a popover to a full
+  cover unless its delegate names another form, and the page menu had no delegate.
+- **The rule.** `PageSheetController` is its popover's delegate. In any window that is not regular
+  both ways it is the fitted bottom sheet (`fit`, the same form a phone gets), through UIKit's own
+  `adaptiveSheetPresentationController`. In a wide window again it is the popover again, under More.
+  A menu opened as a sheet stays a sheet when the window widens.
+- **Save Package's card on a phone on its side** filled the window, and only Save left it. Its
+  sheet now prefers the edge in compact height and keeps the card's own width there, so the page
+  shows around it with the keyboard up. A tap outside closes it, nothing saved. It
+  shows no handle there: the keyboard pushes the sheet to the window's top, where a drag is iOS's own.
+  Upright, the popover and the docked form are as they were.
+- **A card opened in a compact window is a sheet and stays one** when the window widens, as the page
+  menu does. So a chat's card is never a popover: it is this sheet, or docked over the keyboard.
+- **A popover that comes back points at More again** once the bar has settled (`pointPopoverAgain`);
+  UIKit placed it by where More was in the middle of the fold.
+- **The other popovers** are the system's (share sheets, confirmations, tips) and keep its forms.
+- Tests: `PackageCardOnItsSideTests`; `PopoverTurnsCompactTests` drags an iPad window narrow and
+  wide, and folds the Duo when the job presses Device Hub (`TEST_RUNNER_PLAIN_DUO_STEPS=1`).
+
+## A narrow iPad window no longer freezes (2026-12-21, card-side-close)
+
+- **The bug.** An iPad window dragged to about 392 pt wide froze Plain in an endless layout, and the
+  next launch froze again. `WindowControls.topInset` moves the page's top under the window controls.
+  It read the corner from the view it had just moved: below the controls nothing reaches in from the
+  side, so it answered 0, the inset came off, and the next pass put it back.
+- **The rule.** It reads the window's own safe area and corner, which an added inset never reaches.
+  The same window gives the same answer whatever was added, so there is nothing to alternate. The
+  browser and the intro share it.
+- **The side.** On an iPad, whichever corner reaches in is the controls'. They sit on the system's
+  leading side, not the app's: on the right on an iPad in Arabic or Hebrew, where Plain itself runs
+  left to right. Elsewhere (the Duo) such a corner is the status items', and moves nothing. The right
+  side is proven by unit test only: the simulator's system language was not switched.
+- **Unchanged:** 0 on every window that fills its screen (iPhone, the Duo, a full-screen iPad).
+- Tests: `IPadWindowSizeTests` (narrow, wide, narrow again, launch and intro in a narrow window, and
+  each window row of the device matrix, right to left too), `WindowControlsRuleTests`.
+
+## A wide iPad window short of its screen keeps its top bar (2026-12-21, card-side-close)
+
+- **The bug.** Such a window reports the status bar as an occlusion across its whole width, over the
+  top bar's row. `DuoLayout` kept the bar's lane to the wider side of it, both 0 pt: no address, and
+  the buttons squeezed to the left or gone.
+- **The rule.** A region as wide as the pages moves no lane. The window controls' own region still
+  does, so the row starts beside them. Down, the row clears a status bar by the safe area: 32 pt in
+  a window at the screen's top, 10 pt in one lower down, which no status bar covers. The Duo's status
+  region covers one side only and is as it was.
+- Tests: `DuoLayoutTests` (`aRegionAcrossTheWholeWindowLeavesTheBarItsWidth`), `IPadWindowSizeTests`.

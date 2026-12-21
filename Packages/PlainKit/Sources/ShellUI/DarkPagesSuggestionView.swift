@@ -28,11 +28,16 @@ final class DarkPagesSuggestionView: UIView {
     private let message = UILabel()
     private let noThanks = UIButton(type: .system)
     private let turnOn = UIButton(type: .system)
+    private let buttons = UIStackView()
+    private let buttonsSpacer = UIView()
     private var timeout: Task<Void, Never>?
     private(set) var isShowing = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        // Past this size the question and its answers would cover the page on the smallest phone,
+        // and not fit at all on one on its side; the card never blocks the page.
+        maximumContentSizeCategory = .accessibilityExtraLarge
         glass.translatesAutoresizingMaskIntoConstraints = false
         addSubview(glass)
 
@@ -68,7 +73,7 @@ final class DarkPagesSuggestionView: UIView {
         let top = UIStackView(arrangedSubviews: [icon, words])
         top.alignment = .firstBaseline
         top.spacing = Spacing.s
-        let buttons = UIStackView(arrangedSubviews: [UIView(), noThanks, turnOn])
+        for view in [buttonsSpacer, noThanks, turnOn] { buttons.addArrangedSubview(view) }
         buttons.spacing = Spacing.xs
         let column = UIStackView(arrangedSubviews: [top, buttons])
         column.axis = .vertical
@@ -87,11 +92,44 @@ final class DarkPagesSuggestionView: UIView {
             column.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -Spacing.s),
         ])
 
+        // A swipe that lands on the card is meant for the page: the card goes, as it does when the
+        // bar collapses. At the large text sizes it covers the page's middle, and it kept every
+        // swipe there, so the page stood still under it.
+        addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(swiped)))
+
         wordsElement = UIAccessibilityElement(accessibilityContainer: self)
         accessibilityIdentifier = "darkPagesSuggestion"
         alpha = 0
         isHidden = true
         applyTheme()
+        fitTextSize()
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (card: DarkPagesSuggestionView, _) in
+            card.fitTextSize()
+        }
+    }
+
+    /// At the accessibility sizes the words take the icon's room (beside it they broke mid-word),
+    /// and the buttons stand one over the other where they don't fit side by side.
+    private func fitTextSize() {
+        icon.isHidden = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        for button in [noThanks, turnOn] { button.setNeedsUpdateConfiguration() }
+        setNeedsLayout()
+    }
+
+    private func stackButtonsIfNeeded() {
+        var stacked = false
+        if traitCollection.preferredContentSizeCategory.isAccessibilityCategory {
+            let open = CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+            let needed = noThanks.sizeThatFits(open).width + turnOn.sizeThatFits(open).width + buttons.spacing
+            stacked = needed > bounds.width - Spacing.l - Spacing.s
+        }
+        let axis: NSLayoutConstraint.Axis = stacked ? .vertical : .horizontal
+        guard buttons.axis != axis else { return }
+        buttons.axis = axis
+        // Stacked, each has the card's whole width: hugging its title, a button kept the width it
+        // was squeezed to side by side and went on wrapping.
+        for button in [noThanks, turnOn] { button.contentHorizontalAlignment = stacked ? .trailing : .center }
+        buttonsSpacer.isHidden = stacked
     }
 
     /// What it suggests: Dark or Light (never Off). Set before `show()`.
@@ -116,6 +154,7 @@ final class DarkPagesSuggestionView: UIView {
     private var wordsElement: UIAccessibilityElement?
 
     override func layoutSubviews() {
+        stackButtonsIfNeeded()
         super.layoutSubviews()
         var elements: [Any] = []
         if let wordsElement, let words = title.superview {
@@ -130,9 +169,10 @@ final class DarkPagesSuggestionView: UIView {
         configuration.title = title
         configuration.baseForegroundColor = color
         configuration.contentInsets = .init(top: 0, leading: Spacing.s, bottom: 0, trailing: Spacing.s)
-        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { [weak button] attributes in
             var attributes = attributes
-            let font = UIFont.preferredFont(forTextStyle: .subheadline)
+            // The button's own size, which the card caps.
+            let font = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: button?.traitCollection)
             attributes.font = weight == .regular ? font : font.bold()
             return attributes
         }
@@ -171,6 +211,10 @@ final class DarkPagesSuggestionView: UIView {
     /// place). Counts as ignored.
     func hide() {
         finish(.hidden)
+    }
+
+    @objc private func swiped(_ pan: UIPanGestureRecognizer) {
+        if pan.state == .began { hide() }
     }
 
     private func finish(_ outcome: Outcome) {

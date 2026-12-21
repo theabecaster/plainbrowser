@@ -2,6 +2,20 @@ import XCTest
 
 @MainActor
 extension XCUIApplication {
+    /// Drags the system's resize grabber, at an iPad window's bottom trailing corner, by `inset`
+    /// from that corner. From the window's own frame, not the screen's corner: the system centers a
+    /// window it takes out of full screen.
+    func dragWindowGrabber(to size: CGSize, inset: CGFloat) {
+        let origin = coordinate(withNormalizedOffset: .zero), appOrigin = frame.origin, window = windowFrame
+        func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
+            origin.withOffset(CGVector(dx: x - appOrigin.x, dy: y - appOrigin.y))
+        }
+        let start = point(window.maxX - inset, window.maxY - inset)
+        let end = point(window.minX + size.width - inset, window.minY + size.height - inset)
+        start.press(forDuration: 0.8, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
+        Thread.sleep(forTimeInterval: 2)
+    }
+
     /// The app as a returning user launches it: the first-run intro already seen. The argument
     /// sets the same user default the intro writes (argument domain), in Release builds too.
     static func introSeen() -> XCUIApplication {
@@ -223,31 +237,33 @@ final class IsolatedApplication: XCUIApplication {
         checkIsolated()
         Thread.sleep(forTimeInterval: 2)
         if reached() { return }
-        let origin = coordinate(withNormalizedOffset: .zero)
-        let appOrigin = frame.origin
-        func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate {
-            origin.withOffset(CGVector(dx: x - appOrigin.x, dy: y - appOrigin.y))
-        }
-        func drag(from start: XCUICoordinate, by window: CGRect, inset: CGFloat) {
-            let end = point(window.minX + target.width - inset, window.minY + target.height - inset)
-            start.press(forDuration: 0.8, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
+        // 1. The window's bottom trailing corner, where the system draws its resize grabber, with
+        //    the keyboard down: the launch opens to search, and its keyboard covers the grabber.
+        var lowered = false
+        for inset in [CGFloat(16), 8, 26, 12] {
+            if lowerKeyboard() { lowered = true }
+            dragWindowGrabber(to: target, inset: inset)
+            print("MATRIXWINDOW \(windows.firstMatch.frame) for \(target)")
+            guard reached() else { continue }
+            guard lowered else { return }
+            // The test starts from the app's own first screen: launched again, in this window.
+            terminate()
+            super.launch()
+            checkIsolated()
             Thread.sleep(forTimeInterval: 2)
-        }
-        // 1. The window's bottom trailing corner, where the system draws its resize grabber.
-        for inset in [CGFloat(16), 8, 26] {
-            let window = windows.firstMatch.frame
-            drag(from: point(window.maxX - inset, window.maxY - inset), by: window, inset: inset)
             if reached() { return }
         }
-        // 2. The system's tiling keys (Globe-Control-Left: the left half), then the grabber again.
-        typeKey(XCUIKeyboardKey.leftArrow, modifierFlags: [.function, .control])
-        Thread.sleep(forTimeInterval: 2)
-        if !reached() {
-            let window = windows.firstMatch.frame
-            drag(from: point(window.maxX - 16, window.maxY - 16), by: window, inset: 16)
-        }
-        if reached() || Self.isMatrixWindowWarmUp { return }
+        if Self.isMatrixWindowWarmUp { return }
         XCTFail("the window is \(windows.firstMatch.frame.size), not the matrix row's \(target): its shots would show another layout")
+    }
+
+    /// Closes the search the app opened to, if its keyboard is up. True when it did.
+    private func lowerKeyboard() -> Bool {
+        let keyboard = keyboards.firstMatch
+        guard keyboard.exists else { return false }
+        closeSearchSheet()
+        _ = keyboard.waitForNonExistence(timeout: 5)
+        return true
     }
 
     private var isolationRequested: Bool {
@@ -374,12 +390,19 @@ extension XCUIApplication {
     /// outside a text field to an app launched after the first key test of a run: not one event
     /// reaches the app's windows, so the test can't check anything there (docs/decisions.md,
     /// "⌘-key UI tests on the Duo simulator"). A key that arrives and does nothing still fails.
+    /// With the address field open the simulator loses some keys (no event reaches
+    /// `UIApplication`) and delivers a later one in the same launch (probed 2026-12-21): a key
+    /// that never arrived is typed once more.
     func typeKeyReachingPlain(_ key: String, modifierFlags: XCUIElement.KeyModifierFlags) throws {
         // A build that counts no keys: the test's own checks decide, as before.
         guard let before = keyEventsReached else { return typeKey(key, modifierFlags: modifierFlags) }
         typeKey(key, modifierFlags: modifierFlags)
         let arrived = NSPredicate { [unowned self] _, _ in (keyEventsReached ?? 0) > before }
-        let result = fastWait(for: [XCTNSPredicateExpectation(predicate: arrived, object: nil)], timeout: 3)
+        var result = fastWait(for: [XCTNSPredicateExpectation(predicate: arrived, object: nil)], timeout: 3)
+        if result != .completed {
+            typeKey(key, modifierFlags: modifierFlags)
+            result = fastWait(for: [XCTNSPredicateExpectation(predicate: arrived, object: nil)], timeout: 3)
+        }
         if result != .completed {
             throw XCTSkip("the simulator delivered no key event to Plain (keys:\(before) before and after; "
                 + "docs/decisions.md, \"⌘-key UI tests on the Duo simulator\")")

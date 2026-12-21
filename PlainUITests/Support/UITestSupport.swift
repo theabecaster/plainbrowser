@@ -485,12 +485,13 @@ extension XCUIApplication {
         return item
     }
 
-    /// Closes Site Settings' menu, which leaves the page sheet it opened from on screen: a tap at
-    /// the window's top edge, clear of the menu and of the sheet's own controls.
+    /// Closes Site Settings' menu, which leaves the page sheet it opened from on screen: a tap in
+    /// the window's top leading corner, clear of the sheet's own controls and of the menu, which
+    /// reaches the top edge in the middle on a small phone on its side.
     func closeSiteSettings(file: StaticString = #filePath, line: UInt = #line) {
         let item = buttons["menu.zoomOut"].firstMatch
         guard item.exists else { return }
-        if chromeOnTop { tapOutsideOverlay() } else { tapInWindow(CGVector(dx: 0.5, dy: 0.04)) }
+        if chromeOnTop { tapOutsideOverlay() } else { tapInWindow(CGVector(dx: 0.04, dy: 0.04)) }
         XCTAssertTrue(item.waitForNonExistence(timeout: 3), "Site Settings closed", file: file, line: line)
     }
 

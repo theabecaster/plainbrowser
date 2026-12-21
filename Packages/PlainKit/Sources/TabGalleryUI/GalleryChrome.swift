@@ -56,9 +56,11 @@ final class GalleryBottomBar: UIView {
         done.title = "Done"
         // Glass content draws text in the label color unless the button names its own.
         done.baseForegroundColor = Palette.accentOnGlass
-        done.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+        done.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { [weak doneButton] attributes in
             var attributes = attributes
-            attributes.font = UIFont.preferredFont(forTextStyle: .headline)
+            // The bar's capped size, not the app's: at the accessibility sizes "Done" read "D…".
+            // A long press shows it large.
+            attributes.font = UIFont.preferredFont(forTextStyle: .headline, compatibleWith: doneButton?.traitCollection)
             return attributes
         }
         done.contentInsets = .init(top: 0, leading: Spacing.m, bottom: 0, trailing: Spacing.m)

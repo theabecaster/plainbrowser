@@ -566,13 +566,17 @@ final class PageSheetController: UIViewController {
         }
         configuration.titleAlignment = .leading
         configuration.contentInsets = NSDirectionalEdgeInsets(top: Spacing.m, leading: Spacing.l, bottom: Spacing.m, trailing: Spacing.l)
+        let mark = chevron ? UIImageView(image: UIImage(glyph: .disclosure, size: .disclosure)) : nil
+        // At the accessibility sizes the words reach the chevron: they wrap short of it.
+        if let mark, traitCollection.preferredContentSizeCategory.isAccessibilityCategory {
+            configuration.contentInsets.trailing += mark.intrinsicContentSize.width + Spacing.m
+        }
         let button = UIButton(configuration: configuration)
         button.contentHorizontalAlignment = .leading
         Pointer.highlight(button, .rounded(Radius.large))
         button.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget + Spacing.xs).isActive = true
-        if chevron {
+        if let mark {
             // `chevron.forward`, which turns around in right-to-left languages.
-            let mark = UIImageView(image: UIImage(glyph: .disclosure))
             mark.tintColor = Palette.inkSecondary
             mark.preferredSymbolConfiguration = GlyphSize.disclosure.configuration
             mark.translatesAutoresizingMaskIntoConstraints = false

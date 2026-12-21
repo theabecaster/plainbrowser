@@ -24,6 +24,9 @@ final class BrowseForMeRow: UIControl {
         icon.image = UIImage(systemName: "binoculars")
         icon.tintColor = Palette.accentOnPaper
         icon.contentMode = .center
+        // The symbol stops growing where its 24 pt column still holds it; past that it was cut at
+        // the sheet's edge and ran into the words, which keep growing.
+        icon.maximumContentSizeCategory = .extraExtraExtraLarge
         icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body, scale: .medium)
         title.text = String(localized: "Browse for Me")
         title.font = UIFont.preferredFont(forTextStyle: .body).withWeight(.semibold)

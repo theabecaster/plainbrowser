@@ -121,11 +121,14 @@ struct LargeTextFitTests {
             window.layoutIfNeeded()
         }
         let button = try #require(all(UIButton.self, in: sheet.view).first { $0.titleLabel?.text == "Site Settings" })
+        // A wrapped title settles on the button's second pass, as it does while the sheet arrives.
+        button.setNeedsLayout()
+        window.layoutIfNeeded()
         let mark = try #require(button.subviews.compactMap { $0 as? UIImageView }.first { $0.frame.maxX > button.bounds.width - 40 })
         let label = try #require(button.titleLabel)
         let words = label.convert(label.bounds, to: button)
         #expect(words.maxX + Spacing.s <= mark.frame.minX, "words to \(words.maxX), chevron from \(mark.frame.minX)")
-        #expect(label.bounds.width + 0.5 >= widestWord("Site Settings", label.font), "no word breaks")
+        #expect(label.bounds.width + 0.5 >= widestWord("Site Settings", label.font), "no word breaks: label \(label.frame), button \(button.bounds)")
     }
 }
 #endif

@@ -126,7 +126,9 @@ final class DarkPagesSuggestionView: UIView {
         let axis: NSLayoutConstraint.Axis = stacked ? .vertical : .horizontal
         guard buttons.axis != axis else { return }
         buttons.axis = axis
-        buttons.alignment = stacked ? .trailing : .fill
+        // Stacked, each has the card's whole width: hugging its title, a button kept the width it
+        // was squeezed to side by side and went on wrapping.
+        for button in [noThanks, turnOn] { button.contentHorizontalAlignment = stacked ? .trailing : .center }
         buttonsSpacer.isHidden = stacked
     }
 

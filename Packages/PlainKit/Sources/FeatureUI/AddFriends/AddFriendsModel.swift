@@ -357,12 +357,15 @@ public final class AddFriendsModel {
     // MARK: People Nearby
 
     /// The people nearby the section lists: arrival order (a newcomer joins at the end, never
-    /// above a row under a finger), and not anyone already in Friend Requests.
+    /// above a row under a finger), and not anyone already in Friend Requests. Never someone
+    /// this account blocked: the server leaves them out of its answers, and one heard before the
+    /// block (or over Wi-Fi alone) goes the moment the block is made (report-gaps).
     public var nearbyPeople: [NearbySession.Person] {
         guard let nearby else { return [] }
         let asking = Set(requests.map { $0.from.id.lowercased() })
+        let blocked = Set(service.blockedAccountIDs.map { $0.lowercased() })
         return nearby.session.people
-            .filter { !asking.contains($0.accountID.lowercased()) }
+            .filter { !asking.contains($0.accountID.lowercased()) && !blocked.contains($0.accountID.lowercased()) }
             .sorted { $0.firstHeard == $1.firstHeard ? $0.accountID < $1.accountID : $0.firstHeard < $1.firstHeard }
     }
 

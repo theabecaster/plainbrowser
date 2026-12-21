@@ -594,3 +594,9 @@ Kept for the record, not to pick up: nothing here can be done with what the plat
   It shows once per opening, 0.6 s after it, and on a fallback. Fix if wanted: the stamp and the
   outline from one source on both, as the mark is (`PassportMark`).
   Proof: build/passport-flip-mesh-proof/diff-rest-tilt0-iphone17.png, diff-rest-tilt045-iphone17.png.
+
+- **Report… on a group member reads the loaded window only** (report-gaps review r1, 2026-12-20,
+  open): a member whose only act is a rename or photo change more than a window (60 messages)
+  back gets "No messages to report." and Block, as a member whose only message is that far back
+  already did (ugc-report-block). Fix: the engine finds the member's latest reportable item
+  (message or group line, evidence kept) whatever the window, and the sheet lists it.

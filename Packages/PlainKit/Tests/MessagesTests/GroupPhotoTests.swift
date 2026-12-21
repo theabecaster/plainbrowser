@@ -181,6 +181,58 @@ import Testing
         await stop(ana, ben, cy)
     }
 
+    /// report-gaps: Ben's new name and photo for the group are Ben's own acts, so Ana can report
+    /// them: her phone keeps each one's signed envelope on its line, and the report sends it as a
+    /// chosen item. Ben's own phone keeps none of his own.
+    @Test func aNameAndAPhotoAreReportedByTheirOwnEnvelopes() async throws {
+        await server.useClock(clock)
+        let ana = try await signUp("ana"), ben = try await signUp("ben")
+        let group = try await group(ana, ben)
+        try await ben.engine.renameGroup(conversationID: group, name: "A rude name")
+        try await ben.engine.setGroupPhoto(conversationID: group, jpeg: ProfilePhotoTests.photo(red: 0.3))
+        let benID = await ben.accountID
+        @Sendable func benLines() async -> [MessageItem] {
+            await ana.engine.messages(conversationID: group, limit: 500).items.filter { item in
+                guard item.sender.accountID.lowercased() == benID.lowercased() else { return false }
+                switch item.content {
+                case .notice(.renamed), .notice(.photoChanged): return true
+                default: return false
+                }
+            }
+        }
+        try await eventually("Ana shows both of Ben's lines") { await benLines().count == 2 }
+        let lines = await benLines()
+        try await eventually("Ana keeps both envelopes") {
+            await ana.engine.reportableNoticeIDs(in: group) == Set(lines.map(\.id))
+        }
+        // Ben's phone keeps Ana's naming of the group, never his own lines.
+        #expect(await ben.engine.reportableNoticeIDs(in: group).isDisjoint(with: lines.map(\.id)), "never one's own")
+        await server.fail("/v1/reports", times: 1)
+        let sent = try await ana.engine.report(
+            conversationID: group, category: 2, note: "", reportedAccountIDs: [benID], chosenMessageIDs: lines.map(\.id),
+            contextMessageIDs: [], seenThroughSeq: nil
+        )
+        #expect(sent == false)
+        let store = try #require(await ana.engine.store)
+        let bytes = try #require(try await store.read { db in try Data.fetchOne(db, sql: "SELECT request FROM report_outbox") })
+        let request = try Wire.decode(Wire.ReportRequest.self, from: bytes)
+        #expect(request.items.count == 2 && request.items.allSatisfy { $0.role == .chosen })
+        var said: [String] = []
+        for item in request.items {
+            guard case .groupMeta(_, let change) = try Body.parse(item.body.data) else {
+                Issue.record("not a group_meta")
+                continue
+            }
+            switch change {
+            case .name(let name, nil): said.append(name)
+            case .photo(_, _, nil): said.append("photo")
+            default: Issue.record("not a change: \(change)")
+            }
+        }
+        #expect(Set(said) == ["A rude name", "photo"])
+        await stop(ana, ben)
+    }
+
     /// A new photo replaces the one before on every phone; Remove takes it away. Someone changing
     /// it several times in a row is one line, the last.
     @Test func changeAndRemoveReachEveryone() async throws {

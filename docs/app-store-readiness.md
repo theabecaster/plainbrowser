@@ -68,7 +68,10 @@ rest are as the audit left them.
   production prints a reported reaction as "Could not be verified".
 - **A5:** a People Nearby row has a ••• with Report… and Block @handle. Report… sends the person's
   latest message in a conversation with them, if one exists; for a stranger with none it shows
-  "No messages to report." and Block (reports cover messages only, moderation §14).
+  "No messages to report." and Block (reports cover messages only, moderation §14). **Lane
+  report-gaps** (2026-12-20, not merged yet): Report… there sends the profile the row showed, so a
+  stranger can be reported; a group member's new name or photo is reportable too; a blocked person
+  never shows nearby. Server first.
 - **A13:** `-PlainSyntheticPresses`, `-PlainMessagesFixtures` (and the `-PlainJoin*` preview
   hooks it gates), `-PlainDevAccount`, `-PlainHardwareProbe` and `-PlainNotices` are read in
   Debug builds only. `-PlainMessagesDesign` and `-PlainMessagesOpen` stay in Release, because the

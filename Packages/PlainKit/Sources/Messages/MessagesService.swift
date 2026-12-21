@@ -525,13 +525,15 @@ public final class MessagesService {
     /// when the chosen messages and their edits make more than 10 items. Context is trimmed to
     /// the limits by itself. `seenThroughSeq` is `MessagesThread.latestSeq` as it was when the
     /// reporter looked: evidence that landed later (an edit while the sheet is open) is not sent.
+    /// `profile`: a person as People Nearby showed them, reported with no message needed (one
+    /// reported account; `conversationID` empty when there is no conversation with them).
     public func report(
         conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
-        contextMessageIDs: [String], seenThroughSeq: Int64? = nil
+        contextMessageIDs: [String], seenThroughSeq: Int64? = nil, profile: ReportedProfile? = nil
     ) async throws -> Bool {
         try await backend.report(
             conversationID: conversationID, category: category, note: note, reportedAccountIDs: reportedAccountIDs,
-            chosenMessageIDs: chosenMessageIDs, contextMessageIDs: contextMessageIDs, seenThroughSeq: seenThroughSeq
+            chosenMessageIDs: chosenMessageIDs, contextMessageIDs: contextMessageIDs, seenThroughSeq: seenThroughSeq, profile: profile
         )
     }
 
@@ -540,6 +542,12 @@ public final class MessagesService {
     /// days). Nil otherwise.
     public func reportableReaction(_ reaction: ReportedReactionID.Parts, conversationID: String) async -> Date? {
         await backend.reportableReaction(reaction, conversationID: conversationID)
+    }
+
+    /// The group lines (someone else's new name or photo) a report can send: this device keeps
+    /// their signed envelope (30 days). Lines from before that was kept are not among them.
+    public func reportableNoticeIDs(in conversationID: String) async -> Set<String> {
+        await backend.reportableNoticeIDs(in: conversationID)
     }
 
     /// The read-receipts switch (plan §5): on by default, off both ways.

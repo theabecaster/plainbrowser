@@ -176,6 +176,11 @@ message: {
     "sent_at": "<time>" | null,
     "lines": ["Text: …", "Attachment (not shown)"]   // [] when not verified
   }, …],
+  "profile": {                         // a person reported from People Nearby; null otherwise
+    "handle": "ana", "name": "Ana",    // as the reporter saw them
+    "handle_matches": true,            // the handle is the reported account's now
+    "lines": ["Profile shown in People Nearby", "Username: @ana (the account's handle)", "Name: Ana (as the reporter saw it)"]
+  } | null,
   "reported_accounts": [{
     "account": Account, "deleted": false, "member": 12 | null, "created_at": "<time>" | null,
     "invited_by": Account | null, "banned": false,

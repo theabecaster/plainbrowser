@@ -294,5 +294,27 @@ import Testing
         #expect(make(nearby: makeNearby(), defaults: defaults).nearbyOn)
         model.setShown(false)
     }
+
+    /// report-gaps: someone this account blocked never shows under People Nearby, even when their
+    /// phone was heard before the block (the server leaves them out of its own answers).
+    @Test func aBlockedPersonNeverShowsNearby() async throws {
+        let radio = ScriptedNearbyTransport(), directory = ScriptedNearbyDirectory()
+        let leoID = "00000000-0000-7000-8000-000000000044"
+        let broadcast = await directory.add(name: "Leo", handle: "leo.m", accountID: leoID)
+        let session = NearbySession(transport: radio, directory: directory, me: PassportNearby.me(service), runsTimer: false)
+        let nearby = PassportNearby(session: session, service: service)
+        let model = make(nearby: nearby)
+        nearby.setShown(true)
+        await settle { session.phase == .starting || session.phase == .looking }
+        radio.emit(.radio(.ready))
+        await settle { false }
+        radio.emit(.heard(broadcast: broadcast))
+        session.tick()
+        await settle { !session.people.isEmpty }
+        #expect(model.nearbyPeople.map(\.handle) == ["leo.m"])
+        service.blockedAccountIDs = [leoID.uppercased()]
+        #expect(model.nearbyPeople.isEmpty)
+        nearby.setShown(false)
+    }
 }
 #endif

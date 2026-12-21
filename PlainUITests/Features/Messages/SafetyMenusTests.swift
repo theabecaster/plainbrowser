@@ -91,7 +91,8 @@ final class SafetyMenusTests: XCTestCase {
         XCTAssertTrue(app.alerts.firstMatch.waitForAbsence(timeout: 5))
     }
 
-    /// Someone listed under People Nearby: the row's ••• has Report… and Block.
+    /// Someone listed under People Nearby: the row's ••• has Report… and Block; Report… sends their
+    /// profile, with no message needed.
     func testAPersonNearbyOffersReportAndBlock() throws {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainPassport", "nearby-found"]
@@ -115,6 +116,17 @@ final class SafetyMenusTests: XCTestCase {
         XCTAssertTrue(app.buttons["addFriends.personReport"].firstMatch.waitFor(timeout: 5), "Report…")
         XCTAssertTrue(app.buttons["addFriends.personBlock"].firstMatch.exists, "and Block")
         shot("nearby-menu")
+        // A stranger with no conversation: the report sends what the row showed (report-gaps).
+        app.buttons["addFriends.personReport"].firstMatch.tap()
+        let profile = app.descendants(matching: .any)["report.profile"].firstMatch
+        XCTAssertTrue(profile.waitFor(timeout: 10), "the report lists the person's profile")
+        XCTAssertFalse(app.staticTexts["No messages to report."].exists, "never the empty sheet")
+        let send = app.buttons["report.send"].firstMatch
+        XCTAssertTrue(send.exists && !send.isEnabled, "Send waits for a reason")
+        app.descendants(matching: .any)["report.category.4"].firstMatch.tap()
+        XCTAssertTrue(send.isEnabled, "a reason is all a profile report needs")
+        shot("nearby-report")
+        cancelReport(app)
     }
 
     // MARK: Pieces

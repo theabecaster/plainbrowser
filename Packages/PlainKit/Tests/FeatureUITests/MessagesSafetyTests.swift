@@ -402,6 +402,70 @@ import Testing
         #expect(!engine.canReport(item), "a Hide set on this device counts at once")
     }
 
+    /// report-gaps: a stranger from People Nearby, with no conversation, is reported by what their
+    /// row showed (username and name), with no message; the report names them alone.
+    @Test func aStrangerNearbyIsReportedByTheirProfile() async throws {
+        let engine = FakeEngine()
+        _ = try await ana(engine)
+        let zed = Friend(id: "00000000-0000-7000-8000-00000000abcd", handle: "zed", name: "Zed Fake")
+        let model = ReportModel(target: .nearby(zed), engine: engine)
+        await model.load()
+        #expect(model.phase == .ready)
+        #expect(model.profile == ReportedProfile(handle: "zed", name: "Zed Fake"))
+        #expect(model.selection.chosen.isEmpty && model.person?.id == zed.id)
+        #expect(!model.canSend, "a reason first")
+        model.category = .spam
+        #expect(model.canSend)
+        model.alsoBlock = true
+        await model.send()
+        #expect(model.phase == .done(queued: false))
+        let sent = try #require(engine.reports.first)
+        #expect(sent.profile == ReportedProfile(handle: "zed", name: "Zed Fake"))
+        #expect(sent.reported == [zed.id] && sent.chosen.isEmpty && sent.conversation.isEmpty)
+        #expect(engine.blockedIDs == [zed.id])
+    }
+
+    /// A person nearby with a conversation: their profile goes, and their latest message there
+    /// starts chosen with it.
+    @Test func aPersonNearbyWithAConversationSendsBoth() async throws {
+        let engine = FakeEngine()
+        let dm = try await ana(engine)
+        let thread = engine.thread(for: dm.id)
+        for _ in 0..<300 where !thread.isLoaded { try await Task.sleep(for: .milliseconds(10)) }
+        let last = try #require(thread.messages.last { !$0.sender.isMe && $0.text != nil })
+        let anaFriend = Friend(id: last.sender.accountID, handle: last.sender.handle ?? "ana", name: "Ana", conversationID: dm.id)
+        let model = ReportModel(target: .nearby(anaFriend), engine: engine)
+        await model.load()
+        #expect(model.phase == .ready && model.profile != nil)
+        #expect(model.selection.chosen == [last.id])
+        // The profile is evidence enough: the message may be left out, and back in.
+        model.toggle(last.id)
+        #expect(model.selection.chosen.isEmpty && model.phase == .ready)
+        model.toggle(last.id)
+        #expect(model.selection.chosen == [last.id])
+        model.category = .harassment
+        await model.send()
+        let sent = try #require(engine.reports.first)
+        #expect(sent.profile?.handle == anaFriend.handle.lowercased() && sent.chosen == [last.id] && sent.reported == [anaFriend.id])
+    }
+
+    /// report-gaps: a group's new name or photo by someone else is a report's choice, as its line
+    /// reads, but only when this device keeps its envelope; one's own line never is.
+    @Test func aGroupLineIsReportableOnlyWithItsEnvelope() {
+        let dario = MessageItem.Sender(accountID: "d", handle: "dario", name: "Dario", isMe: false)
+        let me = MessageItem.Sender(accountID: "m", handle: "me", name: "Me", isMe: true)
+        let now = Date()
+        let rename = MessageItem(id: "R", conversationID: "g", sender: dario, sentAt: now, content: .notice(.renamed("Rude name")))
+        let photo = MessageItem(id: "P", conversationID: "g", sender: dario, sentAt: now, content: .notice(.photoChanged(removed: false)))
+        let older = MessageItem(id: "O", conversationID: "g", sender: dario, sentAt: now, content: .notice(.renamed("Before")))
+        let mine = MessageItem(id: "M", conversationID: "g", sender: me, sentAt: now, content: .notice(.renamed("Mine")))
+        let added = MessageItem(id: "A", conversationID: "g", sender: dario, sentAt: now, content: .notice(.added([me])))
+        let list = ReportModel.reportable([rename, photo, older, mine, added], hidden: [], groupLines: ["R", "P", "M", "A"], now: now)
+        #expect(list.map(\.id) == ["R", "P"])
+        #expect(rename.reportFullText == "Dario named the group “Rude name”.")
+        #expect(photo.reportFullText == "Dario changed the group photo.")
+    }
+
     @Test func aPersonWithNothingToReportIsEmpty() async throws {
         let engine = FakeEngine()
         _ = try await ana(engine)
@@ -430,7 +494,11 @@ import Testing
 /// The preview engine, with reports recorded and failures on demand.
 @MainActor
 private final class FakeEngine: MessagesSafetyEngine {
-    struct Sent { let category: Int; let note: String; let reported: [String]; let chosen: [String]; let context: [String] }
+    struct Sent {
+        let category: Int; let note: String; let reported: [String]; let chosen: [String]; let context: [String]
+        var conversation = ""
+        var profile: ReportedProfile?
+    }
 
     let service = MessagesService.preview()
     var failure: MessagesError?
@@ -459,10 +527,13 @@ private final class FakeEngine: MessagesSafetyEngine {
     }
     func report(
         conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
-        contextMessageIDs: [String], seenThroughSeq: Int64?
+        contextMessageIDs: [String], seenThroughSeq: Int64?, profile: ReportedProfile?
     ) async throws -> Bool {
         if let failure { throw failure }
-        reports.append(Sent(category: category, note: note, reported: reportedAccountIDs, chosen: chosenMessageIDs, context: contextMessageIDs))
+        reports.append(Sent(
+            category: category, note: note, reported: reportedAccountIDs, chosen: chosenMessageIDs, context: contextMessageIDs,
+            conversation: conversationID, profile: profile
+        ))
         return true
     }
     func readReceipts() async -> Bool { true }
@@ -472,5 +543,8 @@ private final class FakeEngine: MessagesSafetyEngine {
     func hiddenAheadIDs(in conversationID: String) -> Set<String> { service.hiddenAheadIDs(in: conversationID) }
     func reportableReaction(_ reaction: ReportedReactionID.Parts, conversationID: String) async -> Date? {
         await service.reportableReaction(reaction, conversationID: conversationID)
+    }
+    func reportableNoticeIDs(in conversationID: String) async -> Set<String> {
+        await service.reportableNoticeIDs(in: conversationID)
     }
 }

@@ -1471,3 +1471,110 @@ func TestSharedTombstoneTag(t *testing.T) {
 			e.count(`SELECT count(*) FROM tombstones WHERE account_id = $1`, first), own, e.count(`SELECT count(*) FROM tombstones WHERE tag = $1`, foreign))
 	}
 }
+
+// report-gaps (2026-12-20): a person from People Nearby is reported by what
+// their row showed, with no message; a group's new name or photo is
+// reported by its own signed envelope. Both go the way every report goes:
+// the same limit, queue and owner push.
+func TestReportProfileAndGroupMeta(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, _, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	ben, _, btok := e.signUp("ben")
+	bd := ben.first(btok)
+	own, _, otok := e.signUp("owner")
+	own.first(otok)
+	e.registerPush(otok, 0xd0, false)
+	e.mustOps("moderators", "add", "@owner")
+
+	// A stranger nearby: no conversation (the nil id), no item.
+	now := e.clock.Now()
+	profileReport := func(handle, name string, at time.Time, items []map[string]any) map[string]any {
+		rep := devices.Report{ReportID: ids.NewV7(at), Category: 4, Reported: []ids.ID{ana.account}, CreatedAt: uint64(at.UnixMilli()),
+			Profile: &devices.ReportProfile{Handle: handle, Name: name}}
+		for _, it := range items {
+			hb, _ := enc.DecodeString(it["h"].(string))
+			bb, _ := enc.DecodeString(it["body"].(string))
+			sb, _ := enc.DecodeString(it["sig"].(string))
+			rep.Items = append(rep.Items, devices.ReportItem{Role: it["role"].(string), H: hb, Body: bb, Sig: sb})
+		}
+		if items == nil {
+			items = []map[string]any{}
+		}
+		return map[string]any{"report_id": rep.ReportID, "conversation_id": rep.ConversationID, "category": 4,
+			"reported_account_ids": rep.Reported, "items": items, "profile": map[string]any{"handle": handle, "name": name},
+			"created_at": rep.CreatedAt, "manifest_sig": b(ed25519.Sign(bd.key, rep.Manifest(ben.account, bd.id)))}
+	}
+	body := profileReport("ana", "Ana \u202eFake", now, nil)
+	id := body["report_id"].(ids.ID)
+	e.want(e.call("POST", "/v1/reports", btok, body), 202, "")
+	if p := e.onePush(); p.aps["alert"].(map[string]any)["body"] != "New report" {
+		t.Fatalf("owner push: %s", p.N.Payload)
+	}
+	out := e.mustOps("reports", "show", id.String())
+	for _, want := range []string{"[chosen] @ana", "Profile shown in People Nearby", "Username: @ana (the account's handle)",
+		`Name: Ana \u{202E}Fake (as the reporter saw it)`} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("show lacks %q:\n%s", want, out)
+		}
+	}
+	var shown map[string]any
+	if err := json.Unmarshal([]byte(e.mustOps("reports", "show", id.String(), "--json")), &shown); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := shown["profile"].(map[string]any); p == nil || p["handle"] != "ana" || p["handle_matches"] != true {
+		t.Fatalf("json profile: %v", shown["profile"])
+	}
+	// A profile is the reporter's word: it never supports a ban.
+	if _, err := e.ops("ban", "@ana", "--rule", "4", "--report", id.String()); err == nil {
+		t.Fatal("a ban rested on a profile")
+	}
+	// Signed: a profile changed after signing is refused; so are a second
+	// account, a handle out of shape, and the old manifest.
+	tampered := profileReport("ana", "Ana", now.Add(time.Millisecond), nil)
+	tampered["profile"] = map[string]any{"handle": "ana", "name": "Someone"}
+	e.want(e.call("POST", "/v1/reports", btok, tampered), 400, "bad_signature")
+	for _, edit := range []func(map[string]any){
+		func(m map[string]any) { m["profile"] = map[string]any{"handle": "@ana", "name": ""} },
+		func(m map[string]any) {
+			two := []ids.ID{ana.account, own.account}
+			slices.SortFunc(two, func(a, b ids.ID) int { return bytes.Compare(a[:], b[:]) })
+			m["reported_account_ids"] = two
+		},
+		func(m map[string]any) { delete(m, "profile") },
+	} {
+		m := profileReport("ana", "", now.Add(2*time.Millisecond), nil)
+		edit(m)
+		e.want(e.call("POST", "/v1/reports", btok, m), 400, "malformed")
+	}
+
+	// A group's new name, reported by the envelope that said it. The commit
+	// is the envelope's own membership hash (zero in this header).
+	zero := strings.Repeat("A", 43)
+	rename := []byte(`{"t":"group_meta","commit":"` + zero + `","name":"A rude name"}`)
+	group := ids.NewV7(now)
+	hr, sr := headerOf(protocol.ClassControl, protocol.NotifyNone, ana, ad, ben.account, group, now.Add(-time.Minute), rename)
+	ref := `{"id":"018f2f6e-0000-7000-8000-000000000001","key":"` + zero + `","sha256":"` + zero + `","size":10,"type":"image/jpeg","w":1,"h":1,"expires_at":5}`
+	photo := []byte(`{"t":"group_meta","commit":"` + zero + `","photo":` + ref + `,"photo_hash":"` + zero + `"}`)
+	hp, sp := headerOf(protocol.ClassControl, protocol.NotifyNone, ana, ad, ben.account, group, now.Add(-time.Minute+time.Millisecond), photo)
+	// Another commit than the envelope's: never shown.
+	wrong := []byte(`{"t":"group_meta","commit":"` + strings.Repeat("B", 43) + `","name":"never shown"}`)
+	hw, sw := headerOf(protocol.ClassControl, protocol.NotifyNone, ana, ad, ben.account, group, now.Add(-time.Minute+2*time.Millisecond), wrong)
+	// A name in a message-class header: never shown either.
+	hm, sm := header(ana, ad, ben.account, group, now.Add(-time.Minute+3*time.Millisecond), rename)
+	items := []map[string]any{item("chosen", hr, rename, sr), item("chosen", hp, photo, sp), item("context", hw, wrong, sw), item("context", hm, rename, sm)}
+	meta := reportBody(ben, bd, group, 2, "", []ids.ID{ana.account}, items, now.Add(3*time.Millisecond))
+	e.want(e.call("POST", "/v1/reports", btok, meta), 202, "")
+	out = e.mustOps("reports", "show", meta["report_id"].(ids.ID).String())
+	if !strings.Contains(out, "Group name: A rude name") || !strings.Contains(out, "Attachment (not shown): group photo") ||
+		strings.Contains(out, "never shown") || strings.Count(out, "Could not be verified") != 2 || strings.Count(out, "A rude name") != 1 {
+		t.Fatalf("group_meta show:\n%s", out)
+	}
+	// The rename alone supports a ban: it is the member's own signed act.
+	only := reportBody(ben, bd, group, 2, "", []ids.ID{ana.account}, items[:1], now.Add(4*time.Millisecond))
+	e.want(e.call("POST", "/v1/reports", btok, only), 202, "")
+	if out := e.mustOps("ban", "@ana", "--rule", "2", "--report", only["report_id"].(ids.ID).String()); !strings.Contains(out, "banned (rule 2)") {
+		t.Fatal(out)
+	}
+}

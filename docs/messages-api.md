@@ -975,6 +975,12 @@ and item hashes are protocol §12:
 ```
 
 Items carry no opening secret: the sender's signature covers the plaintext (protocol §8, §12).
+A person from People Nearby is reported with `"profile": {"handle": "ana", "name": "Ana"}`: one
+account in `reported_account_ids`, 0 to 10 chosen items, `conversation_id` the nil id when there is
+no conversation, and the `plain.report.v2` manifest (protocol §12; report-gaps, 2026-12-20). A
+server from before it refuses such a report (`400 malformed` with no item, `400 bad_signature`
+with one), so the server ships first. A group's new name or photo goes as its own `group_meta`
+envelope (class `control`), like any item.
 `report_id` is the idempotency key (moderation: same hash returns the first answer, other hash 409
 `report_conflict`). 202 `{"report_id", "status": "received"}`.
 

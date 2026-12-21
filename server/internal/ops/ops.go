@@ -435,6 +435,15 @@ func (e *Env) warnf(format string, args ...any) {
 	fmt.Fprintf(w, format, args...)
 }
 
+// currentHandle is the account's handle now, nil when it is deleted.
+func (e *Env) currentHandle(ctx context.Context, id ids.ID) *string {
+	var h *string
+	if err := e.Pool.QueryRow(ctx, `SELECT handle FROM accounts WHERE id = $1`, id).Scan(&h); err != nil {
+		return nil
+	}
+	return h
+}
+
 func (e *Env) handleOf(ctx context.Context, id ids.ID) string {
 	var h *string
 	if err := e.Pool.QueryRow(ctx, `SELECT handle FROM accounts WHERE id = $1`, id).Scan(&h); err != nil || h == nil {
@@ -617,6 +626,12 @@ func (e *Env) reportsShow(ctx context.Context, id, kind string) error {
 		e.printf("Note: %s\n", devices.Safe(*req.Note))
 	}
 	e.printf("Selected by the reporter. Messages may be missing.\n\n")
+	if p := req.Profile; p != nil && len(r.Reported) == 1 {
+		e.printf("[chosen] %s\n", e.handleOf(ctx, r.Reported[0]))
+		for _, line := range p.Lines(e.currentHandle(ctx, r.Reported[0])) {
+			e.printf("    %s\n", line)
+		}
+	}
 	type shown struct {
 		view devices.ItemView
 		ts   uint64

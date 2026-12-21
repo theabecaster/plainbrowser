@@ -108,6 +108,11 @@ public final class ReportModel {
                 )
             }
         }
+        // A group's new name or photo goes by its own envelope: only a line whose envelope this
+        // device keeps is listed (report-gaps). Read before the snapshot below, so nothing lands
+        // between the snapshot and the list it makes.
+        let lines = thread.messages.contains { $0.isGroupLine } ? await engine.reportableNoticeIDs(in: conversationID) : []
+        guard !Task.isCancelled else { return }
         let date = now()
         // Only what this sheet showed is sent: an edit landing while it is open stays out.
         seenThroughSeq = thread.latestSeq
@@ -115,10 +120,6 @@ public final class ReportModel {
         // nearby messages would show what its cover hides (docs/state-rules.md, "Messages: hidden
         // messages"). Unhide it first to report it.
         let hidden = engine.hiddenIDs(in: conversationID, among: thread.messages)
-        // A group's new name or photo goes by its own envelope: only a line whose envelope this
-        // device keeps is listed (report-gaps).
-        let lines = thread.messages.contains { $0.isGroupLine } ? await engine.reportableNoticeIDs(in: conversationID) : []
-        guard !Task.isCancelled else { return }
         candidates = Self.reportable(thread.messages, hidden: hidden, groupLines: lines, now: date)
         if let reaction {
             candidates.append(reaction)
@@ -134,7 +135,7 @@ public final class ReportModel {
             candidates: candidates.map {
                 ReportCandidate(id: $0.id, senderID: $0.sender.accountID, sentAt: $0.sentAt, items: 1 + $0.editCount)
             },
-            chosen: first.map { [$0] } ?? []
+            chosen: first.map { [$0] } ?? [], keepsOne: profile == nil
         )
         phase = selection.chosen.isEmpty && profile == nil ? .empty : .ready
     }
@@ -162,7 +163,7 @@ public final class ReportModel {
             candidates: candidates.map {
                 ReportCandidate(id: $0.id, senderID: $0.sender.accountID, sentAt: $0.sentAt, items: 1 + $0.editCount)
             },
-            chosen: selection.chosen.filter { !hidden.contains($0.lowercased()) }
+            chosen: selection.chosen.filter { !hidden.contains($0.lowercased()) }, keepsOne: profile == nil
         )
         if selection.chosen.isEmpty, profile == nil, phase == .ready || phase == .failed { phase = .empty }
     }

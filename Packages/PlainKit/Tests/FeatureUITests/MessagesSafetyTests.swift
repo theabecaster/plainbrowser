@@ -438,6 +438,11 @@ import Testing
         await model.load()
         #expect(model.phase == .ready && model.profile != nil)
         #expect(model.selection.chosen == [last.id])
+        // The profile is evidence enough: the message may be left out, and back in.
+        model.toggle(last.id)
+        #expect(model.selection.chosen.isEmpty && model.phase == .ready)
+        model.toggle(last.id)
+        #expect(model.selection.chosen == [last.id])
         model.category = .harassment
         await model.send()
         let sent = try #require(engine.reports.first)

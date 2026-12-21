@@ -124,6 +124,24 @@ func attachmentRef(v any) bool {
 	return c.ok && isID(m["id"]) && b64Len(m["key"], 32) && b64Len(m["sha256"], 32)
 }
 
+// groupPhotoMax is the sealed size of the largest group photo: a JPEG or
+// PNG of at most 65,536 bytes (protocol §9 group_meta), one chunk, plus its
+// 16-byte tag.
+const groupPhotoMax = 65536 + 16
+
+// groupPhotoRef is an attachment ref that can be a group's photo: a JPEG
+// or PNG of at most 64 KiB, never a video.
+func groupPhotoRef(v any) bool {
+	m, isObject := v.(map[string]any)
+	if !isObject || !attachmentRef(v) {
+		return false
+	}
+	typ, _ := m["type"].(string)
+	size, _ := m["size"].(float64)
+	_, timed := m["duration_ms"]
+	return (typ == "image/jpeg" || typ == "image/png") && size <= groupPhotoMax && !timed
+}
+
 // fileRef checks a file ref (protocol §9 "File ref"): an attachment ref's
 // id, key, sha256, size and expires_at; a lowercase RFC 6838 type; a name
 // a recipient can show. The rules are the app's FileRef (MessagesCore).
@@ -288,18 +306,20 @@ func validBody(body map[string]any) bool {
 		if _, has := body["want_photo"]; has {
 			return false
 		}
+		// A photo beside a name or a removal is still an attachment ref
+		// (the app refuses the body otherwise); only a photo change's is read.
+		if photo, has := body["photo"]; has && !attachmentRef(photo) {
+			return false
+		}
 		switch {
 		case body["name"] != nil:
 			c.str("name", true, 0, 64)
-			if photo, has := body["photo"]; has && !attachmentRef(photo) {
-				return false
-			}
 		case body["no_photo"] != nil:
 			if body["no_photo"] != true {
 				return false
 			}
 		default:
-			if !attachmentRef(body["photo"]) || !b64Len(body["photo_hash"], 32) {
+			if !groupPhotoRef(body["photo"]) || !b64Len(body["photo_hash"], 32) {
 				return false
 			}
 		}

@@ -211,8 +211,11 @@ public struct ReportManifest: Equatable, Sendable {
         let reported = reportedAccounts.sorted()
         if let profile {
             guard reported.count == 1, items.count <= 50 else { throw CanonicalError.badCount }
-            guard (3...20).contains(profile.handle.utf8.count),
-                  profile.handle.utf8.allSatisfy({ (0x61...0x7A).contains($0) || (0x30...0x39).contains($0) || $0 == 0x2E || $0 == 0x5F }),
+            // The handle rules' shape, as the server checks it (`handles.Shape`).
+            let handle = profile.handle
+            guard (3...20).contains(handle.utf8.count),
+                  handle.utf8.allSatisfy({ (0x61...0x7A).contains($0) || (0x30...0x39).contains($0) || $0 == 0x2E || $0 == 0x5F }),
+                  !handle.hasPrefix("."), !handle.hasPrefix("_"), !handle.hasSuffix("."), !handle.contains(".."),
                   profile.name.unicodeScalars.count <= 64
             else { throw CanonicalError.badValue }
         } else {

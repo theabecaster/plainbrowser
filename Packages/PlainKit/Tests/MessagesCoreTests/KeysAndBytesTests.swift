@@ -332,6 +332,17 @@ import Testing
         )
         #expect(Crypto.sha256(manifest.encoded()).raw.map { String(format: "%02x", $0) }.joined()
             == "5d9112da93cbffd08696790b70b77b788ece6ae55215339d618eb7c6385edaab")
+        // The handle rules' shape, as the server's: no leading "_" or ".", no "..".
+        for bad in ["_ana", ".ana", "an..a", "ana.", "Ana", "an"] {
+            #expect(throws: CanonicalError.badValue) {
+                _ = try ReportManifest(
+                    reportID: try uuid("018f2f6e-0000-7000-8000-000000000001"), reporterAccount: try uuid("018f2f6e-0000-7000-8000-000000000002"),
+                    reporterDevice: try uuid("018f2f6e-0000-7000-8000-000000000003"), conversationID: try uuid("00000000-0000-0000-0000-000000000000"),
+                    category: 4, note: "", reportedAccounts: [try uuid("018f2f6e-0000-7000-8000-000000000004")], items: [],
+                    profile: .init(handle: bad, name: ""), createdAt: 1
+                )
+            }
+        }
         // A profile names one person; without one a report needs an item.
         #expect(throws: CanonicalError.badCount) {
             _ = try ReportManifest(

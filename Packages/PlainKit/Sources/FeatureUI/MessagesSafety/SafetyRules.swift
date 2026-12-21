@@ -73,9 +73,13 @@ nonisolated public struct ReportSelection: Equatable, Sendable {
     public let candidates: [ReportCandidate]
     /// Oldest first, the order sent.
     public private(set) var chosen: [String] = []
+    /// The last chosen message can't be unchosen: a report needs one. False when the report has
+    /// other evidence (a People Nearby profile, report-gaps): every message may go.
+    public let keepsOne: Bool
 
-    public init(candidates: [ReportCandidate], chosen: [String]) {
+    public init(candidates: [ReportCandidate], chosen: [String], keepsOne: Bool = true) {
         self.candidates = candidates.sorted { ($0.sentAt, $0.id) < ($1.sentAt, $1.id) }
+        self.keepsOne = keepsOne
         for id in chosen { _ = toggle(id) }
     }
 
@@ -86,7 +90,7 @@ nonisolated public struct ReportSelection: Equatable, Sendable {
     @discardableResult
     public mutating func toggle(_ id: String) -> Refusal? {
         if let index = chosen.firstIndex(of: id) {
-            guard chosen.count > 1 else { return .notReportable }
+            guard chosen.count > 1 || !keepsOne else { return .notReportable }
             chosen.remove(at: index)
             return nil
         }

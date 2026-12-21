@@ -15253,6 +15253,28 @@
      "text": "Tapping the microphone when no microphone can be used no longer closes Plain."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "about-plain",
+     "text": "Plain no longer closes, on rare occasions, right after you open it."
+    },
+    {
+     "kind": "Fixed",
+     "article": "tabs-menu",
+     "text": "Close Tab in the tabs menu no longer makes the menu jump to the screen's edge as it closes."
+    },
+    {
+     "kind": "Changed",
+     "article": "cookie-banners",
+     "text": "Plain answers cookie banners on more sites."
+    }
+   ]
   }
  ]
 }

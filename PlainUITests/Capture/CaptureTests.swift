@@ -980,12 +980,16 @@ final class CaptureTests: XCTestCase {
         attachEveryScreen("a1-archive")
         // The sheet's own list, not the tab strip beside it on a wide window, to its very end.
         let sheet = app.otherElements["archiveSheet"], list = sheet.collectionViews.firstMatch
+        let search = sheet.searchFields.firstMatch
+        // Where the search field rests at the top. Scrolled away it hides under the title bar, but
+        // its frame still lies inside the list (y 88 under a list from 68 on the Air), so only
+        // its resting place says the list is back at the top.
+        let restY = search.exists ? search.frame.minY : list.frame.minY
         let footer = sheet.staticTexts.matching(NSPredicate(format: "label ENDSWITH 'deleted after 30 days.'")).firstMatch
         XCTAssertTrue(app.scroll(list, until: footer), "the archive's footer is on screen")
         attachEveryScreen("a2-archive-footer")
         // Back to the top, no further: a drag down there would close the sheet.
-        let search = sheet.searchFields.firstMatch
-        for _ in 0..<12 where !(search.exists && search.frame.minY >= list.frame.minY) { list.swipeDown(velocity: .fast) }
+        for _ in 0..<12 where !(search.exists && search.frame.minY >= restY - 1) { list.swipeDown(velocity: .fast) }
         pause(1)
         if search.waitFor(timeout: 2) {
             search.tap()

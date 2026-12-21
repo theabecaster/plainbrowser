@@ -12,5 +12,9 @@ changed: {}
 Tap the address bar, then tap the microphone at the right end of the empty field and say what you want. Plain types it for you. Tap the microphone again to stop.
 
 The microphone shows only while the field is empty, and only where your iPhone can dictate.
+
+If a note says Microphone or Speech recognition is off for Plain, tap Settings and turn it on. If it says Dictation is off, turn it on in your iPhone's Settings, under General, Keyboard.
 <!-- es -->
 Toca la barra de direcciones y luego el micrófono al final del campo vacío. Di lo que buscas y Plain lo escribe. Toca el micrófono otra vez para parar. Solo aparece con el campo vacío y donde tu iPhone puede dictar.
+
+Si un aviso dice que Microphone o Speech recognition está apagado para Plain, toca Settings y enciéndelo. Si dice que Dictation está apagado, enciéndelo en los ajustes de tu iPhone, en General, Teclado.

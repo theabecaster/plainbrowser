@@ -582,8 +582,45 @@ extension BrowserViewController {
             self.pill.textField.text = text
             self.queryChanged()
         }
+        // The user's own tap: it is always answered.
+        dictation.onNotice = { [weak self] in self?.showNotice($0, haptic: .nothingThere) }
+        dictation.onAllowed = { [weak self] in self?.reopenFieldForDictation() }
+        #if DEBUG
+        if dictation.script != nil { scriptDictationPermissions() }
+        #endif
         dictation.prepare()
     }
+
+    /// The user allowed it in the system's question: a field that closed under it opens again,
+    /// empty as it was. Where it can't (another window is in front, the switcher or a sheet is up),
+    /// there is nothing to dictate into.
+    func reopenFieldForDictation() {
+        guard view.window?.windowScene?.activationState == .foregroundActive else { return focusUI.dictation.stop() }
+        guard !isEditingAddress else { return }
+        if !isShowingGallery, presentedViewController == nil { beginAddressEditing(text: "") }
+        if !isEditingAddress { focusUI.dictation.stop() }
+    }
+
+    #if DEBUG
+    /// With `-PlainTestDictation` iOS allows everything `-PlainSystemAccess` doesn't take away;
+    /// `-PlainTestDictationAsks` keeps the system's own questions,
+    /// and closes the field under them, as was seen on a phone (a simulator leaves it open).
+    private func scriptDictationPermissions() {
+        let asks = ProcessInfo.processInfo.arguments.contains("-PlainTestDictationAsks")
+        let monitor = session.pool.systemAccess
+        if asks {
+            focusUI.dictation.permissions.ask = { [weak self] feature in
+                self?.endAddressEditing()
+                return await FieldDictation.Permissions.system.ask(feature)
+            }
+        }
+        focusUI.dictation.permissions.status = { feature in
+            if asks { return await FieldDictation.Permissions.system.status(feature) }
+            let access = monitor.access(feature)
+            return access.isBlocked ? access : .allowed
+        }
+    }
+    #endif
 
     func toggleDictation() {
         let dictation = focusUI.dictation

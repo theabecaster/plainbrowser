@@ -45,14 +45,14 @@ final class IntroTests: XCTestCase {
     /// "Made for iPhone Duo" shows only where the window can be a foldable's: the outer screen's
     /// vertical bar edge or a regular-by-regular window (`IntroRules`). The test tells the
     /// simulators apart by width only: a portrait iPhone is under 450 pt wide (440 at most); the
-    /// Duo's outer screen (466) and inner screen (951 or 669) are not.
+    /// Duo's outer screen (466) and inner screen (951 or 669) are not. An iPad never shows it.
     func testUnfoldRowOnlyOnAFoldable() {
         let app = launch()
         tapNext(app, step: "promise")
         XCTAssertTrue(app.staticTexts["Private Tabs"].waitFor(timeout: 5))
         let window = app.windows.firstMatch.frame
-        let plainIPhone = window.width < 450
-        XCTAssertEqual(app.staticTexts["Made for iPhone Duo"].exists, !plainIPhone)
+        let isDuo = window.width >= 450 && UIDevice.current.userInterfaceIdiom == .phone
+        XCTAssertEqual(app.staticTexts["Made for iPhone Duo"].exists, isDuo)
     }
 
     func testTapSkipsTheSplash() {

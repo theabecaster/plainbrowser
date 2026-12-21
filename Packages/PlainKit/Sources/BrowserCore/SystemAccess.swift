@@ -9,8 +9,10 @@ import Foundation
 public nonisolated enum SystemFeature: String, Sendable, CaseIterable, Codable {
     /// Websites' camera (WebKit's media capture).
     case camera
-    /// Websites' microphone.
+    /// Websites' microphone, and Dictate's.
     case microphone
+    /// Dictate in the address field.
+    case speech
     /// Websites' location (WebKit asks Core Location, while in use).
     case location
     /// Adding images to Photos (Save Image).
@@ -145,9 +147,42 @@ public nonisolated enum SystemAccessRules {
         switch feature {
         case .camera: "Camera"
         case .microphone: "Microphone"
+        case .speech: "Speech recognition"
         case .location: "Location"
         case .photos: "Photos"
         case .cellular: "Cellular data"
+        }
+    }
+}
+
+/// Why Dictate could not listen although Plain may use the microphone and speech recognition.
+public nonisolated enum DictationFailure: Sendable, Equatable {
+    /// Dictation is off for the whole phone (Settings > General > Keyboard): the recogniser starts
+    /// and gives up at once.
+    case dictationOff
+    /// Anything else: the language's files are missing, a call holds the microphone, the
+    /// recogniser failed.
+    case unavailable
+
+    /// The domain of the recogniser's own errors.
+    public static let speechDomain = "kLSRErrorDomain"
+
+    /// From the error a recognition task ended with. Apple's table (`SFSpeechRecognitionTask.error`):
+    /// `kLSRErrorDomain` 201 is "Siri or Dictation is disabled"; `kAFAssistantErrorDomain` 1110 is
+    /// "Failed to recognize any speech", which is silence, not a failure (nil).
+    public init?(domain: String, code: Int) {
+        switch (domain, code) {
+        case (Self.speechDomain, 201): self = .dictationOff
+        case ("kAFAssistantErrorDomain", 1110): return nil
+        default: self = .unavailable
+        }
+    }
+
+    /// No button: Plain's page in Settings can't turn Dictation on.
+    public var notice: SystemAccessNotice {
+        switch self {
+        case .dictationOff: SystemAccessNotice(message: "Dictation is off. Turn it on in Settings.", opensSettings: false)
+        case .unavailable: SystemAccessNotice(message: "Dictation isn't available right now.", opensSettings: false)
         }
     }
 }

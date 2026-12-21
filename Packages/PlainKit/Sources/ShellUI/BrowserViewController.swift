@@ -878,7 +878,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // frame: with the bar still springing from its old frame, the menu showed at the window's
         // leading edge and flew back to More (frame probe on the test iPhone, menu-close-jump,
         // 2026-12-21). More keeps its place, so the menu shrinks into it.
-        if MenuPresence.isOpen { return UIView.performWithoutAnimation { view.layoutIfNeeded() } }
+        if buttonBar.showsMenu { return UIView.performWithoutAnimation { view.layoutIfNeeded() } }
         // A Core Animation spring (same curve): as a SwiftUI animation UIKit stepped it and kept
         // its state open when a tab change cut it, and UI tests waited 60 s (ci-green-2 idle probe).
         Motion.animate(spring: Motion.reflowSpring) { self.view.layoutIfNeeded() }

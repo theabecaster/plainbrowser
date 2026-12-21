@@ -698,22 +698,28 @@ falls back to the phone's own help, with no error line.
    app answers from its own help, and reports and replies work as before. The start log and
    `plain-team status` (`ai_gate`) say the same. TestFlight builds never wait for this.
 
-10. **After every TestFlight cut** (part of the build routine, lead): the cut commits the build's
-   bundle, `tools/plain-friends/help/help-<build>.json`, and changes `help-dev.json` (its release
-   note). The bot reads both only from its image, so it needs a deploy:
-   - Until then, a question from the new build gets no cloud answer. The bot has no help for
-     that build and sends nothing, so the app answers from its own help: nothing wrong is said,
-     the person only goes without the cloud's answer (and without the device card, which only
-     a cloud answer can bring).
+10. **After every TestFlight cut** (part of the build routine, lead): the lead promotes
+   `server-prod` right after every cut. The cut commits the build's bundle,
+   `tools/plain-friends/help/help-<build>.json`, and changes `help-dev.json` (its release note).
+   The bot reads both only from its image, so it needs a deploy:
+   - Until then, a question from the new build is answered from the **closest earlier build's
+     help** the image has, never a newer build's (`DirSource.Help`, `assist/help.go`). The bot
+     does not know what the new build added, renamed or moved: it may say it is not sure, or name
+     a control as it was. It does not say which version the person has unless its notes settle
+     it. The log says `no help for build … yet: using build …'s` for each such question.
+   - Still no answer for a build older than every help file, or whose number is no cut time
+     (`yyMMddHHmm`): the person sees "Can't answer right now, sorry. You can still send it to the
+     team:". The phone gives no help answers of its own (owner, 2026-12-17). The same line shows
+     for everyone while the AI gate is shut, and the earlier help does not change that.
    - **A cut that only adds the note** leaves the answer hash as it was: the gate stays open.
      The new build's note is left out of every answer (the bot says nothing about it, and the
      start log names it) until it has a record: on dev, after the dev deploy of the cut commit,
      `plain-team-eval -suite notes -record-notes` (the release rows and the place test on every
      note line, a few minutes), commit `last-notes.json`, promote, deploy.
    - **A cut that also changes an article, place, control, phrase or fixed line** changes the
-     answer hash: the gate shuts exactly as before, until step 9's three records are made again.
-     Until then the AI stays off in production (the app's own help answers), and nothing else
-     waits.
+     answer hash: an image without step 9's three records made again shuts the gate, and then
+     nobody gets an AI answer (the line above). So make the records on dev first and promote them
+     with the cut. Until that deploy the running bot answers the new build from the earlier help.
 
 11. **Plain Team for every account** (owner, 2026-12-16: "once it's live all users should have
    plain team as a thread on messages"). A new account is Plain Team's friend from sign-up and is

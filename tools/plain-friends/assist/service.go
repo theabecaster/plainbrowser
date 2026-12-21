@@ -422,10 +422,26 @@ func (s *Service) releasesFor(h, newest *Help, b int64, fixture bool, articles [
 	for _, a := range articles {
 		ids = append(ids, a.ID)
 	}
+	earlier := s.earlierHelp(h, b)
+	asker := b
+	if earlier {
+		b = notesPosition(notes, b)
+	}
 	// Each part of the question is matched on its own (lead, 2026-12-16): a
 	// question with two parts asks for both features, and the newer one must
 	// not be lost to the other's better match.
-	return SelectReleasesAskedAll(notes, b, ids, askedArticles(newest, question), s.cfg.Dev)
+	r := SelectReleasesAskedAll(notes, b, ids, askedArticles(newest, question), s.cfg.Dev)
+	if earlier && !versionKnown(notes, asker) {
+		r.Version = "" // the last note's version is the earlier build's, maybe not theirs
+	}
+	return r
+}
+
+// earlierHelp reports whether h is an earlier build's help, standing in for
+// build b's (DirSource.Help). Never on the dev server, whose help-dev.json has
+// no build.
+func (s *Service) earlierHelp(h *Help, b int64) bool {
+	return !s.cfg.Dev && h.Build > 0 && h.Build < b
 }
 
 // newestHelp is the help of the newest build the source knows (the one with
@@ -722,6 +738,9 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	if !ok {
 		tr.at(StageHelp, "")
 		return Outcome{}, nil
+	}
+	if s.earlierHelp(h, q.Build) {
+		s.cfg.Logf("assist: no help for build %d yet: using build %d's", q.Build, h.Build)
 	}
 	// A release eval question names a fixture build (fixtures.go): only an
 	// eval question, only on the dev server.

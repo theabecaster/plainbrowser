@@ -19812,3 +19812,17 @@ codex-review-1.md`, `AddFriendsView.swift:291` and `:565`) found two surfaces wh
   `bad_signature` with an item) and prints a `group_meta` item as "Could not be verified".
 - **Strings:** none new. The profile row shows the handle and the name verbatim; a group line uses
   the chat's own line.
+
+## Plain Team answers a build newer than its help (2026-12-21, team-new-build-help)
+
+The owner asked Plain Team from a ten-minute-old TestFlight build and got "Can't answer right now".
+The bot had no help file for that build until its next deploy, so it sent no answer.
+
+- **The closest earlier build's help stands in** (`DirSource.Help`), never a newer one's, so nobody
+  hears of a feature their build lacks. A build older than every file, a number that is no cut
+  time and the dev server stay as they were.
+- **The notes are placed by the person's build,** not the help's. What an earlier build brought is
+  never "newer", even when its note is ordered after its build number. The version is told only
+  when the notes on both sides of the build agree.
+- **The cost:** the bot does not know what the new build changed, until the deploy after the cut.
+- **The bot hash moves:** picking the help decides an answer, so the eval records are made again.

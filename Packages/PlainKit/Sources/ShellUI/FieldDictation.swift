@@ -169,14 +169,15 @@ final class FieldDictation {
                         self.engine = engine
                         let input = engine.inputNode
                         // No usable input (a Mac-less simulator, a route that dropped): a 0 Hz or
-                        // 0 channel format makes installTap raise an Objective-C exception.
+                        // 0 channel format made the old installTap raise an Objective-C exception.
                         let tapFormat = input.outputFormat(forBus: 0)
                         let hardware = input.inputFormat(forBus: 0)
                         guard FieldDictation.inputIsUsable(sampleRate: tapFormat.sampleRate, channelCount: tapFormat.channelCount),
                             FieldDictation.inputIsUsable(sampleRate: hardware.sampleRate, channelCount: hardware.channelCount)
                         else { throw NoInput() }
-                        input.installTap(onBus: 0, bufferSize: 1024, format: tapFormat) { buffer, _ in
-                            request.append(buffer)
+                        // The throwing tap: a bad format or a tap already there lands in the catch below.
+                        try input.installAudioTap(onBus: 0, bufferSize: 1024, format: tapFormat) { buffer, _ in
+                            request.append(AVAudioPCMBuffer(copying: buffer))
                         }
                         engine.prepare()
                         try engine.start()

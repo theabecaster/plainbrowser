@@ -160,7 +160,9 @@ extension XCUIApplication {
             forDuration: 0.05, thenDragTo: point(in: element, at: CGVector(dx: 0.5, dy: end)),
             withVelocity: .slow, thenHoldForDuration: 0.5
         )
-        Thread.sleep(forTimeInterval: 1)
+        // Settled when its first row holds still (rows that scroll past change which one is first).
+        let row = element.descendants(matching: .cell).firstMatch
+        if row.exists { _ = row.waitForStableFrame() }
     }
 
     /// Scrolls `scrollable` until the whole of `target` is inside it, at most `limit` drags. Says
@@ -268,12 +270,11 @@ final class IsolatedApplication: XCUIApplication {
             print("MATRIXWINDOW \(windows.firstMatch.frame) for \(target)")
             guard reached() else { continue }
             guard lowered else { return }
-            // The test starts from the app's own first screen: launched again, in this window. To the
-            // background first: the system saves the window's size there, and one killed in the
-            // foreground right after the drag came back full screen.
+            // The test starts from the app's own first screen: launched again, in this window. Home
+            // first: one killed in the foreground right after the drag came back full screen. The
+            // relaunch's size is checked below; a wrong one is dragged and relaunched again.
             XCUIDevice.shared.press(.home)
             print("MATRIXWINDOW in the background: \(wait(for: .runningBackground, timeout: 5))")
-            Thread.sleep(forTimeInterval: 1)
             terminate()
             super.launch()
             checkIsolated()

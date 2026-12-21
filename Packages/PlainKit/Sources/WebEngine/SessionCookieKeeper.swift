@@ -154,35 +154,33 @@ public final class SessionCookieKeeper {
         // launches. On iOS 27 WebKit's message held only a reference to the URL while WebKit
         // first read the app's app-bound domains, then read it after it was freed (three UI test
         // launches, 2026-12-16 to 12-21; reproduced by SessionCookieTests; docs/decisions.md, "The
-        // launch cookie check asks for every cookie"). The same list serves the restore, so a
-        // launch asks WebKit once.
+        // launch cookie check asks for every cookie").
         // No answer: the network process is frozen. Nothing is put back, and the next return
         // checks again.
-        guard let found = await webKit({ [cookies] in
-            let all = await cookies.allCookies().map { SavedCookie(keyOf: $0) }
-            return (keys: Set(all.map(\.key)), hasMarker: all.contains(where: \.isMarker))
+        guard let hasMarker = await webKit({ [cookies] in
+            await cookies.allCookies().contains { SavedCookie(keyOf: $0).isMarker }
         }) else { return }
-        let hasMarker = found.hasMarker
         lastCheckFoundLoss = !hasMarker
         guard !hasMarker else {
             hasChecked = true
             return
         }
-        guard case .cookies(let saved) = await vault.read(), await restore(saved, present: found.keys) else { return }
+        guard case .cookies(let saved) = await vault.read(), await restore(saved) else { return }
         guard let marker = Self.makeMarker(), await webKit({ [cookies] in await cookies.setCookie(marker) }) != nil else { return }
         hasChecked = true
     }
 
-    /// Puts back the saved cookies the store does not have (`present`, the keys of the cookies the
-    /// check found). False when it could not (no answer from WebKit, loads no longer waiting, a
-    /// clear under way): the marker stays unset, so the next return checks again and no save
-    /// writes over the file meanwhile.
-    private func restore(_ saved: [SavedCookie], present: Set<String>) async -> Bool {
+    /// Puts back the saved cookies the store does not have. False when it could not (no answer
+    /// from WebKit, loads no longer waiting, a clear under way): the marker stays unset, so the
+    /// next return checks again and no save writes over the file meanwhile.
+    private func restore(_ saved: [SavedCookie]) async -> Bool {
         guard !saved.isEmpty else { return true }
         let start = ContinuousClock.now
-        // The network process just started: only cookies a page set since are here. No page of
-        // the store loaded between the check and now: loads wait for `ready`, and once they stop
-        // waiting `restoreAllowed` is false.
+        // The network process just started: only cookies a page set since are here. Asked again,
+        // not taken from the check: a page already open may have set one while the file was read.
+        guard let present = await webKit({ [cookies] in Set(await cookies.allCookies().map { SavedCookie(keyOf: $0).key }) }) else {
+            return false
+        }
         guard restoreAllowed, forgetting == 0 else { return false }
         let now = Date()
         let missing = saved.filter { !present.contains($0.key) && !$0.hasExpired(at: now) }.compactMap(\.cookie)
@@ -297,7 +295,7 @@ private final class Countdown {
     }
 }
 
-private extension SavedCookie {
+extension SavedCookie {
     /// Only what identifies a cookie (`key`), of any cookie, for the presence check.
     init(keyOf cookie: HTTPCookie) {
         self.init(name: cookie.name, value: "", domain: cookie.domain, path: cookie.path, isSecure: false, isHTTPOnly: false, sameSite: nil)

@@ -353,14 +353,18 @@ struct SessionCookieTests {
             let start = ContinuousClock.now
             _ = await call()
             let took = ContinuousClock.now - start
+            // The stretch since the last tick counts too: a stall at the end would hide there.
+            ticks.gap = max(ticks.gap, ContinuousClock.now - ticks.last)
             ticks.running = false
             await ticker.value
             return (ms(took), ms(ticks.gap))
         }
         for round in 1...3 {
-            let all = await measure { await cookies.allCookies().count }
+            // What the check and the restore do with the answer, not the request alone.
+            let all = await measure { await cookies.allCookies().filter { SavedCookie(keyOf: $0).isMarker }.count }
+            let keys = await measure { Set(await cookies.allCookies().map { SavedCookie(keyOf: $0).key }).count }
             let one = await measure { await cookies.cookies(for: SessionCookieKeeper.markerURL).count }
-            print("cookie-cost round \(round), \(count) cookies: allCookies \(all.ms) ms (main thread's longest gap \(all.mainGapMs) ms), cookies(for:) \(one.ms) ms (gap \(one.mainGapMs) ms)")
+            print("cookie-cost round \(round), \(count) cookies: check \(all.ms) ms (main thread's longest gap \(all.mainGapMs) ms), restore's keys \(keys.ms) ms (gap \(keys.mainGapMs) ms), cookies(for:) \(one.ms) ms (gap \(one.mainGapMs) ms)")
         }
         await setup.cleanUp()
     }
@@ -396,8 +400,11 @@ struct SessionCookieTests {
         withUnsafeTemporaryAllocation(of: UInt64.self, capacity: 64) { buffer in
             buffer.initialize(repeating: 0x4141_4141_4141_4141)
             if depth > 0 { scribbleStack(depth: depth - 1) }
-            _ = buffer.reduce(0, &+)
+            // Kept, so no optimizer drops the writes.
+            scribbleSum &+= buffer.reduce(0, &+)
         }
     }
+
+    nonisolated(unsafe) private static var scribbleSum: UInt64 = 0
 }
 #endif

@@ -867,8 +867,9 @@ final class TeamAICardView: UIView {
     var controls: [UIView] { accessibilityElements?.compactMap { $0 as? UIView } ?? [] }
 }
 
-/// The AI card's folded line: secondary text, no button look. "Automatic answers" takes a tap on
-/// the whole bubble and VoiceOver reads it as a button; "Answers from Plain's AI" is text.
+/// The AI card's folded line. "Automatic answers" is the way back to the card: it takes the
+/// link's colour (as Privacy Policy), a 44 pt target, and VoiceOver reads it as a button (design
+/// lead, 2026-12-20). "Answers from Plain's AI" has nothing to tap: quiet secondary text.
 final class TeamQuietLine: UIControl {
     private let label = UILabel()
 
@@ -889,6 +890,7 @@ final class TeamQuietLine: UIControl {
         self.frame = frame
         label.font = fonts.cardMeta
         label.text = text
+        label.textColor = hint == nil ? Palette.inkSecondary : Palette.accentOnPaper
         label.textAlignment = .natural
         label.frame = bounds
         accessibilityLabel = text
@@ -896,9 +898,11 @@ final class TeamQuietLine: UIControl {
         accessibilityTraits = hint == nil ? .staticText : .button
     }
 
-    /// The bubble's insets count as the line: at least the 44 pt target on a one-line bubble.
+    /// At least a 44 pt target around the line.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        bounds.insetBy(dx: -ChatMetrics.bubbleInsets.left, dy: -ChatMetrics.bubbleInsets.top - 4).contains(point)
+        let dy = max(ChatMetrics.bubbleInsets.top + 4, (44 - bounds.height) / 2)
+        let dx = max(ChatMetrics.bubbleInsets.left, (44 - bounds.width) / 2)
+        return bounds.insetBy(dx: -dx, dy: -dy).contains(point)
     }
 
     override var isHighlighted: Bool {

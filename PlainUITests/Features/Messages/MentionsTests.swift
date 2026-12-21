@@ -59,9 +59,11 @@ final class MentionsTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["chat.menu.reply"].firstMatch.waitFor(timeout: 5), "the hold's menu")
         pause(0.6)
         shot("mention-held")
-        // Above the middle: sideways the simulator's Dynamic Island sits at the leading edge's
-        // middle and takes the tap.
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.3)).tap()
+        // From the history's own corner, above its middle: sideways the simulator's Dynamic Island
+        // sits at the window's leading edge, at its middle, and takes a tap there.
+        let history = app.descendants(matching: .any).matching(identifier: "chat.messages").allElementsBoundByIndex
+            .first { $0.isHittable } ?? app.descendants(matching: .any)["chat.messages"].firstMatch
+        history.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.3)).tap()
         pause(1)
         // A tap on the name opens the person with no request: her person card, or the group's
         // Info (where she is listed) when no Passport is installed.

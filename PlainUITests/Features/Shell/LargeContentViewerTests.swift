@@ -196,14 +196,21 @@ final class LargeContentViewerTests: XCTestCase {
         pause(1.2)
         // The close button: the card's top trailing 44 pt (`TabCardView`).
         let close = card.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: card.frame.width - 22, dy: 22))
+        // On the Duo's inner screen the tab strip under the switcher has a Close Tab of its own, so
+        // the menu's is one more than before the hold, and Copy Link, the menu's alone, says
+        // whether the menu shows.
+        let closeItems = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Close Tab'"))
+        let others = closeItems.count
+        let copyLink = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Copy Link'")).firstMatch
+        XCTAssertFalse(copyLink.exists, "no menu before the hold")
         mark("card-close")
         close.press(forDuration: 2.5)
-        let closeItem = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Close Tab'")).firstMatch
-        XCTAssertTrue(closeItem.waitFor(timeout: 3), "the card's menu opens")
+        XCTAssertTrue(copyLink.waitFor(timeout: 3), "the card's menu opens")
+        XCTAssertEqual(closeItems.count, others + 1, "the card's menu names Close Tab")
         attachMainScreen("card-menu")
         // On the Duo's inner screen this menu covers the leading edge, where the other menus are
         // closed: the tap goes above it.
-        dismissMenu(app, showing: closeItem, tapping: app.chromeOnTop ? CGVector(dx: 0.5, dy: 0.06) : nil)
+        dismissMenu(app, showing: copyLink, tapping: app.chromeOnTop ? CGVector(dx: 0.5, dy: 0.06) : nil)
         XCTAssertTrue(card.waitFor(timeout: 3), "the hold closed nothing")
         mark("card-end")
     }

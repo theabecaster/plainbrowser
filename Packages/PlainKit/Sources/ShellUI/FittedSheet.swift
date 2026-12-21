@@ -11,6 +11,10 @@ import UIKit
 /// it (fix-page-sheet-landscape, 2026-12-11). Edge-attached, it keeps its height, its grabber, the
 /// swipe down and the tap outside, as upright.
 ///
+/// Upright, a sheet that would fill the room stops `FixedChoices.fittedSheetTopGap` short of its
+/// top, so its handle sits clear of the strip where iOS starts its own pull-down
+/// (sheet-handle-room, 2026-12-21).
+///
 /// Every content-sized UIKit sheet goes through here. Sheets with a `.large` detent (Messages'
 /// Info, Send in Plain, a person's card) grow to the whole screen by design and keep UIKit's form.
 extension UISheetPresentationController {
@@ -21,15 +25,21 @@ extension UISheetPresentationController {
     func fitContent(_ height: @escaping @MainActor () -> CGFloat?) {
         prefersGrabberVisible = true
         detents = [.custom(identifier: Self.fittedIdentifier) { context in
-            var room = context.maximumDetentValue
-            if context.containerTraitCollection.verticalSizeClass == .compact {
-                room *= FixedChoices.compactHeightSheetFraction
-            }
-            guard let height = height() else { return room }
-            return min(height, room)
+            Self.fittedHeight(
+                content: height(), room: context.maximumDetentValue,
+                compactHeight: context.containerTraitCollection.verticalSizeClass == .compact
+            )
         }]
         prefersScrollingExpandsWhenScrolledToEdge = false
         prefersEdgeAttachedInCompactHeight = true
+    }
+
+    /// The fitted detent: the content's height, up to the room less what stays clear above it.
+    nonisolated static func fittedHeight(content: CGFloat?, room: CGFloat, compactHeight: Bool) -> CGFloat {
+        let most = compactHeight
+            ? room * FixedChoices.compactHeightSheetFraction
+            : room - FixedChoices.fittedSheetTopGap
+        return max(0, min(content ?? most, most))
     }
 }
 #endif

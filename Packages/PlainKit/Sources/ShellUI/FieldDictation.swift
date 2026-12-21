@@ -123,6 +123,13 @@ final class FieldDictation {
         onChange()
     }
 
+    /// An input format a tap can be installed on: audio comes in at some rate, on some channel.
+    nonisolated static func inputIsUsable(sampleRate: Double, channelCount: UInt32) -> Bool {
+        sampleRate > 0 && channelCount > 0
+    }
+
+    nonisolated private struct NoInput: Error {}
+
     nonisolated private static func askPermission() async -> Bool {
         let speech = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0 == .authorized) }
@@ -161,8 +168,16 @@ final class FieldDictation {
                         let engine = AVAudioEngine()
                         self.engine = engine
                         let input = engine.inputNode
-                        input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0)) { buffer, _ in
-                            request.append(buffer)
+                        // No usable input (a simulator on a Mac with no microphone, a route that dropped): a 0 Hz or
+                        // 0 channel format made the old installTap raise an Objective-C exception.
+                        let tapFormat = input.outputFormat(forBus: 0)
+                        let hardware = input.inputFormat(forBus: 0)
+                        guard FieldDictation.inputIsUsable(sampleRate: tapFormat.sampleRate, channelCount: tapFormat.channelCount),
+                            FieldDictation.inputIsUsable(sampleRate: hardware.sampleRate, channelCount: hardware.channelCount)
+                        else { throw NoInput() }
+                        // The throwing tap: a bad format or a tap already there lands in the catch below.
+                        try input.installAudioTap(onBus: 0, bufferSize: 1024, format: tapFormat) { buffer, _ in
+                            request.append(AVAudioPCMBuffer(copying: buffer))
                         }
                         engine.prepare()
                         try engine.start()

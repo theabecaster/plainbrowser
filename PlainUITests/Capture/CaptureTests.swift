@@ -114,7 +114,9 @@ final class CaptureTests: XCTestCase {
         app.buttons["History"].tap()
         pause(1.5)
         attachEveryScreen("s4-history")
-        app.buttons["Done"].tap()
+        // History is a sheet on a phone, the side pane on a wide screen (its X closes it).
+        let paneClose = app.buttons["sidePane.close"].firstMatch
+        (paneClose.exists ? paneClose : app.buttons["Done"]).tap()
         pause(1)
 
         app.buttons["addressPill"].tap()
@@ -1426,13 +1428,13 @@ extension CaptureTests {
         pause(1.5)
         newTabShot("nt-5-two-tabs")
 
-        // A stray "+": the field closed untouched goes back to the page, with frames of the way.
+        // A stray "+": the field closed untouched leaves the new tab, with frames of the way.
         app.tapNewTab()
         pause(1)
         newTabCloseSheet(app)
         for frame in 1...4 { newTabShot("nt-6-cancel-\(frame)") }
         pause(1.5)
-        newTabShot("nt-7-back-on-page")
+        newTabShot("nt-7-new-tab")
     }
 
     /// Closes the search sheet by hand, as a person would on any screen: its grabber, or Cancel
@@ -1441,9 +1443,11 @@ extension CaptureTests {
     private func newTabCloseSheet(_ app: XCUIApplication) {
         let grabber = app.buttons["search.close"]
         let cancel = app.buttons["search.cancel"]
-        let ready = NSPredicate { _, _ in grabber.isHittable || cancel.isHittable }
+        // Cancel under a top bar can report no hit point to XCUITest although it takes a tap
+        // (NewTabTests.closeSheet): its existence is the signal.
+        let ready = NSPredicate { _, _ in (grabber.exists && grabber.isHittable) || cancel.exists }
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: ready, object: nil)], timeout: 3), .completed)
-        (grabber.isHittable ? grabber : cancel).tap()
+        (grabber.exists && grabber.isHittable ? grabber : cancel).tap()
         let field = app.textFields["searchField"]
         let closed = NSPredicate { _, _ in !(field.exists && field.hasKeyboardFocus) }
         XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: closed, object: nil)], timeout: 3), .completed)

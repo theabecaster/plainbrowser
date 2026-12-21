@@ -443,19 +443,27 @@ extension BrowserViewController {
     }
 
     /// By the address bar, on the side away from the screen's edge: above the pill at the bottom,
-    /// under it in the top bar (the Duo's inner screen, iPad). As wide as the pill, capped.
+    /// under it in the top bar (the Duo's inner screen, iPad). As wide as the pill, capped; at the
+    /// accessibility text sizes as wide as the window less its margins, or its words would break.
     private func placeDarkPagesSuggestion(_ card: DarkPagesSuggestionView) {
         NSLayoutConstraint.deactivate(darkPagesUI.placement)
         view.bringSubviewToFront(card)
         let onTop = duo.top.isPillOnTop
-        let wide = card.widthAnchor.constraint(equalTo: pill.widthAnchor)
+        let isLargeText = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        let room = view.safeAreaLayoutGuide
+        let wide = isLargeText
+            ? card.widthAnchor.constraint(equalTo: room.widthAnchor, constant: -2 * Spacing.l)
+            : card.widthAnchor.constraint(equalTo: pill.widthAnchor)
         wide.priority = .defaultHigh
-        darkPagesUI.placement = [
-            card.centerXAnchor.constraint(equalTo: pill.centerXAnchor),
-            wide,
-            card.widthAnchor.constraint(lessThanOrEqualTo: pill.widthAnchor),
-            card.widthAnchor.constraint(lessThanOrEqualToConstant: 420),
-        ]
+        let centered = card.centerXAnchor.constraint(equalTo: pill.centerXAnchor)
+        if isLargeText { centered.priority = .defaultLow }
+        darkPagesUI.placement = [centered, wide, card.widthAnchor.constraint(lessThanOrEqualToConstant: 420)]
+        darkPagesUI.placement += isLargeText
+            ? [
+                card.leadingAnchor.constraint(greaterThanOrEqualTo: room.leadingAnchor, constant: Spacing.l),
+                card.trailingAnchor.constraint(lessThanOrEqualTo: room.trailingAnchor, constant: -Spacing.l),
+            ]
+            : [card.widthAnchor.constraint(lessThanOrEqualTo: pill.widthAnchor)]
         if onTop {
             // Under the whole top chrome: the row (pill and button capsules), the glass band
             // behind them and the tab strip when they show, as close under the lowest as it can be.

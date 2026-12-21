@@ -205,7 +205,8 @@ import Testing
         try await eventually("Ana keeps both envelopes") {
             await ana.engine.reportableNoticeIDs(in: group) == Set(lines.map(\.id))
         }
-        #expect(await ben.engine.reportableNoticeIDs(in: group).isEmpty, "never one's own")
+        // Ben's phone keeps Ana's naming of the group, never his own lines.
+        #expect(await ben.engine.reportableNoticeIDs(in: group).isDisjoint(with: lines.map(\.id)), "never one's own")
         await server.fail("/v1/reports", times: 1)
         let sent = try await ana.engine.report(
             conversationID: group, category: 2, note: "", reportedAccountIDs: [benID], chosenMessageIDs: lines.map(\.id),

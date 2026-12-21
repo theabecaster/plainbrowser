@@ -441,11 +441,37 @@ extension XCUIApplication {
         }
     }
 
-    /// Opens the tabs menu: a hold on Tabs, or on the phone bar a hold on More.
-    func openTabsMenu(holdFor duration: TimeInterval = 1.0, file: StaticString = #filePath, line: UInt = #line) {
+    /// How long to hold a bar button with a menu so the menu opens: `ordinary`, so an ordinary hold
+    /// stays proved, except on the Duo's system vertical bar at the accessibility text sizes. There
+    /// UIKit shows its own large view of the button first and the menu opens about 1.2 s in; a
+    /// shorter hold acts as a tap (docs/decisions.md, "Large Content Viewer"). Read it on a page,
+    /// with the bar on screen.
+    func barMenuHold(ordinary: TimeInterval = 1.0) -> TimeInterval {
+        usesAccessibilityTextSize && onSystemVerticalBar ? max(ordinary, 2.0) : ordinary
+    }
+
+    /// The system's vertical bar (the Duo's outer screen), read from the bar itself so it holds on
+    /// a real Duo too (`isDuoDevice` is the simulator's only): Tabs is on the bar (the phone bar
+    /// has none) and the bar is not Plain's own top bar (the inner screen, an iPad).
+    private var onSystemVerticalBar: Bool {
+        !hasPhoneBar() && !chromeOnTop
+    }
+
+    /// The app runs at an accessibility text size: the one its launch arguments set, else the
+    /// simulator's from the matrix (`PLAIN_MATRIX_TEXT_SIZE`).
+    private var usesAccessibilityTextSize: Bool {
+        if let name = launchArguments.lastIndex(of: "-UIPreferredContentSizeCategoryName") {
+            return launchArguments.dropFirst(name + 1).first?.contains("Accessibility") ?? false
+        }
+        return ProcessInfo.processInfo.environment["PLAIN_MATRIX_TEXT_SIZE"]?.hasPrefix("accessibility-") ?? false
+    }
+
+    /// Opens the tabs menu: a hold on Tabs, or on the phone bar a hold on More. `duration` nil:
+    /// as long as the bar needs (`barMenuHold`).
+    func openTabsMenu(holdFor duration: TimeInterval? = nil, file: StaticString = #filePath, line: UInt = #line) {
         let owner = hasPhoneBar() ? buttons["more"].firstMatch : tabsButton
         XCTAssertTrue(owner.waitFor(timeout: 3), "the tabs menu's button is on the bar", file: file, line: line)
-        owner.press(forDuration: duration)
+        owner.press(forDuration: duration ?? barMenuHold())
     }
 
     /// The tab count as the bar says it ("3 tabs", or "3 tabs, Work" with two profiles): Tabs'

@@ -1120,7 +1120,7 @@ extension CaptureTests {
         for kind in ["newTab", "tabs"] {
             let button = app.buttons[kind].firstMatch
             guard button.waitFor(timeout: 3), button.isHittable else { continue }
-            button.press(forDuration: 1.0)
+            button.press(forDuration: app.barMenuHold())
             pause(1.2)
             attachMainScreen("barmenu-lift-\(kind)")
             app.tapOutsideOverlay()
@@ -1318,7 +1318,7 @@ extension CaptureTests {
         let enabled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in back.exists && back.isEnabled }, object: nil)
         XCTAssertEqual(fastWait(for: [enabled], timeout: 6), .completed)
         pause(1)
-        back.press(forDuration: 1.2)
+        back.press(forDuration: app.barMenuHold(ordinary: 1.2))
         XCTAssertTrue(app.buttons["history.-1"].waitFor(timeout: 4))
         pause(0.6)
         attachMainScreen("gestures-history")
@@ -1426,7 +1426,7 @@ extension CaptureTests {
         XCTAssertTrue(app.buttons["more"].firstMatch.waitFor(timeout: 2))
         let menuItem: XCUIElement
         if app.barHasNewTab {
-            app.buttons["newTab"].firstMatch.press(forDuration: 1)
+            app.buttons["newTab"].firstMatch.press(forDuration: app.barMenuHold())
             menuItem = app.buttons["newTabMenu.private"].firstMatch
         } else {
             app.openTabsMenu()

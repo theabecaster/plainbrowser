@@ -105,6 +105,14 @@ final class PopoverTurnsCompactTests: XCTestCase {
         print("TURNS \(what): \(frame) in \(window)")
         XCTAssertTrue(window.insetBy(dx: -1, dy: -1).contains(frame), "\(what) is inside the window: \(frame) in \(window)")
         XCTAssertGreaterThan(frame.minY, window.minY + 20, "\(what) leaves the window's top: \(frame) in \(window)")
+        if app.chromeOnTop, frame.width < 380 {
+            // The popover: under More, where it would open.
+            let more = app.buttons["more"].firstMatch.frame
+            print("TURNS \(what): More \(more)")
+            XCTAssertTrue((frame.minX...frame.maxX).contains(more.midX), "\(what) is under More: \(frame), More \(more)")
+            XCTAssertGreaterThanOrEqual(frame.minY, more.midY, "\(what) is below More: \(frame), More \(more)")
+            XCTAssertLessThanOrEqual(frame.minY, more.maxY + 30, "\(what) is next to More: \(frame), More \(more)")
+        }
         // Above it, or beside it (a popover under the bar).
         let clear = frame.minX > window.minX + 24 ? CGVector(dx: 0.02, dy: 0.3) : CGVector(dx: 0.5, dy: 0.1)
         app.tapInWindow(clear)

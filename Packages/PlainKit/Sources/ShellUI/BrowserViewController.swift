@@ -131,6 +131,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     weak var pageSheet: PageSheetController?
     /// The view the page sheet's popover hangs from, for what it hands on (Share).
     weak var pageSheetAnchor: UIView?
+    /// The window's size classes changed with the page menu or Save Package's card open.
+    private var popoverTurned = false
     /// The open `pageSheet.show` interval: More's tap to the sheet at rest.
     private var pageSheetShow: OSSignpostIntervalState?
     /// Show Tabs asked for before the saved tabs were in (a cold launch from Siri); it runs once
@@ -393,6 +395,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         registerForTraitChanges(traits) { (controller: BrowserViewController, _) in
             controller.setNeedsUpdateOfVerticalBarConfiguration()
             controller.updateBarMode()
+            controller.popoverTurned = controller.hungPopover != nil
             controller.view.setNeedsLayout()
         }
         data.observeSettings { [weak self] in self?.settingsDidChange() }
@@ -914,6 +917,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     override public func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        // After this pass, once the bar's own layout has placed More.
+        if popoverTurned { DispatchQueue.main.async { [weak self] in self?.pointPopoverAgain() } }
         placeVerticalBarGround()
         layoutMessagesSurface()
         layoutPostViewer()
@@ -2403,6 +2408,22 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         if usesVerticalBar, navigationController?.isToolbarHidden == false, let item = barItems[.more] { return item }
         let button = buttonBar.button(.more)
         return Self.isOnScreen(button) ? button : pill
+    }
+
+    /// The popover that hangs from `moreSource`: the page menu, or Save Package's card.
+    private var hungPopover: UIPopoverPresentationController? {
+        guard let presented = presentedViewController, !presented.isBeingDismissed, presented.modalPresentationStyle == .popover,
+              presented is PageSheetController || presented is PackageNameCard else { return nil }
+        return presented.popoverPresentationController
+    }
+
+    /// The sheet turned back into the popover while the bar was still moving: UIKit placed it by
+    /// where More was at that moment. Each layout pass until it closes, it points at More again.
+    private func pointPopoverAgain() {
+        guard let popover = hungPopover else { return popoverTurned = false }
+        guard PageSheetController.fitsPopover(traitCollection) else { return }
+        popover.sourceItem = moreSource
+        popover.containerView?.setNeedsLayout()
     }
 
     #if DEBUG

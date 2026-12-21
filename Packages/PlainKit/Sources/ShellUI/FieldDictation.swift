@@ -228,12 +228,15 @@ final class FieldDictation {
     }
 
     /// iOS's own question. An Allow counts once Plain is active again: the question made it
-    /// inactive, and the field can't take the keyboard back before.
+    /// inactive, and the field can't take the keyboard back before. Leaving Plain first drops it: it
+    /// never starts to listen on a later return, without a tap.
     private static func askSystem(_ feature: SystemFeature) async -> Bool {
         let allowed = feature == .speech ? await askSpeech() : await AVAudioApplication.requestRecordPermission()
         guard allowed else { return false }
-        let returns = NotificationCenter.default.notifications(named: UIApplication.didBecomeActiveNotification).makeAsyncIterator()
-        if UIApplication.shared.applicationState != .active { _ = await returns.next() }
+        while UIApplication.shared.applicationState != .active {
+            guard UIApplication.shared.applicationState != .background else { return false }
+            try? await Task.sleep(for: .milliseconds(30))
+        }
         return true
     }
 

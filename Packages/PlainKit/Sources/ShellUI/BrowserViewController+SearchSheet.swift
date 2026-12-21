@@ -592,8 +592,10 @@ extension BrowserViewController {
     }
 
     /// The system's question closed the field and the user allowed it: the field opens again,
-    /// empty as it was. Where it can't, there is nothing to dictate into.
+    /// empty as it was. Where it can't (another window is in front, the switcher or a sheet is up),
+    /// there is nothing to dictate into.
     func reopenFieldForDictation() {
+        guard view.window?.windowScene?.activationState == .foregroundActive else { return focusUI.dictation.stop() }
         guard !isEditingAddress else { return }
         if !isShowingGallery, presentedViewController == nil { beginAddressEditing(text: "") }
         if !isEditingAddress { focusUI.dictation.stop() }

@@ -8,6 +8,7 @@ import Testing
 @MainActor
 @Suite("Dictation answers its tap", .timeLimit(.minutes(1)))
 struct FieldDictationTests {
+    @MainActor
     private final class Run {
         let dictation = FieldDictation()
         var texts: [String] = []

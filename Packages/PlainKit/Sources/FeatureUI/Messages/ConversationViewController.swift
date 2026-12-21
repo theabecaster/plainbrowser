@@ -31,6 +31,11 @@ protocol ConversationHost: AnyObject {
     func conversationDidDeliverSend(_ conversation: ConversationViewController)
     /// More items for a message's menu (Report, Block), from whoever shows Messages.
     func conversation(_ conversation: ConversationViewController, menuItemsFor message: ChatMessage) -> [UIMenuElement]
+    /// Report… and Block for someone else's reaction, on its row in the who-reacted card.
+    var conversationOffersReactionMenu: Bool { get }
+    func conversation(
+        _ conversation: ConversationViewController, menuItemsForReaction emoji: String, by person: ChatPerson, on message: ChatMessage
+    ) -> [UIMenuElement]
     /// A key change row's Check Code can open the Passport's scanner.
     var conversationCanCheckCode: Bool { get }
     func conversation(_ conversation: ConversationViewController, checkCodeOf person: ChatPerson)
@@ -45,6 +50,10 @@ protocol ConversationHost: AnyObject {
 }
 
 extension ConversationHost {
+    var conversationOffersReactionMenu: Bool { false }
+    func conversation(
+        _ conversation: ConversationViewController, menuItemsForReaction emoji: String, by person: ChatPerson, on message: ChatMessage
+    ) -> [UIMenuElement] { [] }
     func conversation(_ conversation: ConversationViewController, coveredAgain messages: Set<UUID>) {}
     func conversation(_ conversation: ConversationViewController, openPerson mention: ChatMention) {}
     func conversation(_ conversation: ConversationViewController, showPackage key: String) {}

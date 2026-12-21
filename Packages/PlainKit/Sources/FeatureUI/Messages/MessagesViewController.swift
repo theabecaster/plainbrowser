@@ -87,6 +87,11 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     /// the shell. The presenter for their sheets is this controller.
     public var messageMenuItems: ((_ conversation: UUID, _ message: UUID) -> [UIMenuElement])?
     public var conversationMenuItems: ((_ conversation: UUID) -> [UIMenuElement])?
+    /// Report… and Block for a group member who is not the user (Info's member list), and for
+    /// someone else's reaction (the who-reacted card): safety's, added by the shell (App Review
+    /// 1.2). Nil: the rows offer none.
+    public var memberMenuItems: ((_ conversation: UUID, _ member: ChatMember) -> [UIMenuElement])?
+    public var reactionMenuItems: ((_ conversation: UUID, _ message: UUID, _ author: UUID, _ person: ChatPerson, _ emoji: String) -> [UIMenuElement])?
     /// The requests row (the Passport's requests screen).
     public var onShowRequests: (() -> Void)?
     /// Check Code on a key change row: the Passport's scanner, whose match accepts the new key
@@ -300,6 +305,7 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
                 self?.showList(animated: true)
             },
             moreActions: { [weak self] in self?.conversationMenuItems?(id) ?? [] },
+            memberActions: { [weak self] member in self?.memberMenuItems?(id, member) ?? [] },
             onAddFriend: onAddFriend == nil ? nil : { [weak self] in self?.onAddFriend?() },
             host: bridge
         )
@@ -385,6 +391,14 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
 
     func conversation(_ conversation: ConversationViewController, menuItemsFor message: ChatMessage) -> [UIMenuElement] {
         messageMenuItems?(conversation.conversationID, message.id) ?? []
+    }
+
+    var conversationOffersReactionMenu: Bool { reactionMenuItems != nil }
+
+    func conversation(
+        _ conversation: ConversationViewController, menuItemsForReaction emoji: String, by person: ChatPerson, on message: ChatMessage
+    ) -> [UIMenuElement] {
+        reactionMenuItems?(conversation.conversationID, message.id, message.sender.id, person, emoji) ?? []
     }
 
     func conversation(_ conversation: ConversationViewController, say text: String) { say(text) }

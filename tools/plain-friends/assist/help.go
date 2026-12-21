@@ -386,8 +386,8 @@ var defaultLines = map[string]map[string]string{
 		"es": "No puedo ver los chats de otras personas, solo lo que me escribes aquí.",
 	},
 	"newer": {
-		"en": "That's in a newer version of Plain. Update it in the App Store or in TestFlight.",
-		"es": "Eso está en una versión más nueva de Plain. Actualízala en el App Store o en TestFlight.",
+		"en": "That's in a newer version of Plain. Update Plain in the App Store.",
+		"es": "Eso está en una versión más nueva de Plain. Actualiza Plain en la App Store.",
 	},
 	"provider": {
 		"en": "I'm the Plain Team AI. Want something shared with the team? Just say so.",

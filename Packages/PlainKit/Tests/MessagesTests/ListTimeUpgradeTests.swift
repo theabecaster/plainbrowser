@@ -127,7 +127,7 @@ import Testing
         print("UPGRADE times before \(before.times), after \(after.times), order \(after.order)")
 
         // Ran once, after the old ones.
-        #expect(after.applied == before.applied + ["m25.empty-chat-list-time", "m26.friends-and-deletes", "m27.package-mentions"])
+        #expect(after.applied == before.applied + ["m25.empty-chat-list-time", "m26.friends-and-deletes", "m27.package-mentions", "m28.reaction-evidence"])
         // Every chat by the rule: Cat's and Dan's back to when they were made; the others as
         // they were (Ben's by its last message, Eve's and the group's when they were made).
         for (id, t) in after.times { #expect(t.list == after.expected[id], "chat \(id)") }

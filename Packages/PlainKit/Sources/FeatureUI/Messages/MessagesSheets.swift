@@ -37,6 +37,8 @@ struct ChatInfoView: View {
     /// Safety's items for this conversation (Report, and Block for a DM), read each time the
     /// menu opens so Block follows the person's state.
     var moreActions: () -> [UIMenuElement] = { [] }
+    /// Safety's items for a group member's row (Report…, Block).
+    var memberActions: (ChatMember) -> [UIMenuElement] = { _ in [] }
     /// Add People's Add Friends row: Add Friends over the picker.
     var onAddFriend: (() -> Void)?
     /// Where the first row of the gallery ends, in the window: the sheet opens to there
@@ -49,18 +51,21 @@ struct ChatInfoView: View {
 
     init(
         model: any MessagesUIModel, conversation: UUID, onDone: @escaping () -> Void, onGone: @escaping () -> Void,
-        moreActions: @escaping () -> [UIMenuElement] = { [] }, onAddFriend: (() -> Void)? = nil, onFold: ((CGFloat) -> Void)? = nil,
-        host: (any ChatGalleryHost)? = nil
+        moreActions: @escaping () -> [UIMenuElement] = { [] }, memberActions: @escaping (ChatMember) -> [UIMenuElement] = { _ in [] },
+        onAddFriend: (() -> Void)? = nil, onFold: ((CGFloat) -> Void)? = nil, host: (any ChatGalleryHost)? = nil
     ) {
         self.model = model
         self.conversation = conversation
         self.onDone = onDone
         self.onGone = onGone
         self.moreActions = moreActions
+        self.memberActions = memberActions
         self.onAddFriend = onAddFriend
         self.onFold = onFold
         self.host = host
-        _state = State(initialValue: ChatInfoState(model: model, conversation: conversation))
+        let state = ChatInfoState(model: model, conversation: conversation)
+        state.memberActions = memberActions
+        _state = State(initialValue: state)
     }
 
     var body: some View {

@@ -26,18 +26,50 @@ break).
    (decisions, "Plain Team: the AI answers every question"). Apple's rule asks for explicit
    permission before personal data goes to a third-party AI. Proposed: bring back the one-time
    card, with the policy link and No Thanks. **Owner** decides; it changes user-facing words.
-2. **2.1(a) and 2.3.1, the review path and notes.** The notes say no personal data goes to any AI
-   service and call Plain Team a test account; the guide's review bot (`plain-friends -review` as
-   `@plain.team`) can no longer sign in once production's `@plain.team` is the AI bot, and review
-   accounts get no greeting from it. **Lead** proves the reviewer's path on production;
-   **Owner** approves the new notes.
+2. **2.1(a) and 2.3.1, the review path and notes.** As audited: the notes said no personal data
+   goes to any AI service and called Plain Team a test account, and the old review bot could not
+   sign in as production's `@plain.team`. Since then (see "State at the end of 2026-12-20"): the
+   notes are rewritten and owner-approved (A2), and the path is redesigned (B1). **Lead** still
+   proves the reviewer's path on production.
 
-Medium: Block is missing on a group member's row, on reactions (who reacted) and on People Nearby
-rows, and reactions can't be reported (1.2); handles skip the word filter (1.2); the help bot says
-"App Store or TestFlight". Low: help text names Windows and Android; "Update Plain" can pick
-TestFlight on a review install; the device-details card doesn't say where details go; screenshots
-are from 2026-12-09; leftover `team_dms` row after deletion; Release-compiled launch-argument
-hooks (not reachable from an App Store install).
+Medium: handles skip the word filter (1.2); the help bot says "App Store or TestFlight". Low: help
+text names Windows and Android; "Update Plain" can pick TestFlight on a review install; the
+device-details card doesn't say where details go; screenshots are from 2026-12-09; leftover
+`team_dms` row after deletion.
+
+**State at the end of 2026-12-20 (the audit's lettered rows).** Only the rows below changed; the
+rest are as the audit left them.
+- **A2 (2.1(a), 2.3.1), review notes: Done, owner-approved 2026-12-20** (dev `89cce574c`). The
+  notes now say Plain Team is Plain's help chat, answered by Plain's AI after the person taps Allow
+  on a card ("Answer with Plain's AI?"), and automatically from the help pages after Not Now.
+  The AI block says what goes to Plain's AI. The App Review guide's "The review accounts" and
+  risk 9, and the submission doc, are rewritten to match. The notes still need pasting into App
+  Store Connect with the sign-in code (the lead).
+- **B1 (2.1(a)), the reviewer's path: designed, proof on production still open (Lead).** Plain
+  Team (`@plain.team`) is the fresh reviewer's friend and says hello at the reviewer's first
+  sign-in; `plain-server review status` prints a `greeting` line; a flow test proves a reset
+  reviewer is greeted, can write, and that a block cancels the greeting (dev `04c6397a1`). Nothing
+  of this has run on production yet: the server deploy, the reset and setup, and a real sign-in on
+  the test iPhone are the lead's "Prove the reviewer path" in `docs/app-store-submission.md`.
+- **B6 (2.3.10), the site's "Android · Coming soon" line: Done.** Removed and the site deployed on
+  2026-12-20.
+
+**Fixed in lane ugc-report-block (2026-12-20), merged to `dev` (`9c4639e12`); the server deploy is still the lead's:**
+- **A3:** a group member's row in Info's member list has Report… and Block @handle in its hold
+  menu, the DM's own items and strings. Report… sends their latest message in the group.
+- **A4:** (client merged; the server deploy is open) someone else's row in the who-reacted card opens Report… and Block @handle on a tap. A
+  reaction is reported by its own signed envelope, its emoji the content: the device keeps it 30
+  days (migration `m28.reaction-evidence`). Reactions that arrived before the update have none:
+  their Report… shows "No messages to report." and Block. **Lead** deploys the server: until then
+  production prints a reported reaction as "Could not be verified".
+- **A5:** a People Nearby row has a ••• with Report… and Block @handle. Report… sends the person's
+  latest message in a conversation with them, if one exists; for a stranger with none it shows
+  "No messages to report." and Block (reports cover messages only, moderation §14).
+- **A13:** `-PlainSyntheticPresses`, `-PlainMessagesFixtures` (and the `-PlainJoin*` preview
+  hooks it gates), `-PlainDevAccount`, `-PlainHardwareProbe` and `-PlainNotices` are read in
+  Debug builds only. `-PlainMessagesDesign` and `-PlainMessagesOpen` stay in Release, because the
+  Release perf plan scrolls a long chat on them, but need an isolated run (`TestIsolation`). The
+  others were already Debug-only or isolated-only.
 
 Re-verified and holding: the policy, terms and support pages (200, text identical to `docs/`, the
 provider and retention filled); usage strings; the four privacy manifests (ActiveKeyboards `54BD.1`
@@ -55,6 +87,7 @@ Publish.
 effect with the next production server deploy (and, for B3, the next bot deploy). The app needs no
 change.
 
+- **Words (lane `review-words`, 2026-12-20): Done, owner-approved.** A7: the help bot says "Update Plain in the App Store." (es "Actualiza Plain en la App Store."), no TestFlight. A9: the help says "Plain is for iPhone and iPad." (es "Plain es para iPhone y iPad."), no Windows or Android. A14: one Packages sentence in both policy copies. A16: one line in the review notes for plainbrowser.com/@name and /c (notes now 3923 bytes of 4,000).
 - **A6 (1.2), handles and the word list. Fixed.** Setting or changing a handle runs the Site
   Comments word list by the same whole-word rule (`.` and `_` end a word; spaced letters and plurals
   count; trailing digits are also dropped and checked). A hit is refused as reserved: the check
@@ -107,7 +140,7 @@ All read 2026-12-06.
 | B4 | CoreBluetooth in the binary without a usage string | **Closed (nearby-mpc lane, 2026-12-06)** | People Nearby moved to Network.framework Bonjour (Multipeer Connectivity is deprecated in iOS 27). The CoreBluetooth transport is deleted. A Release build for iOS links no CoreBluetooth in the app or any extension, and `nm -m` finds no `CBCentralManager`, `CBPeripheralManager` or `CBUUID` symbol |
 | B5 | Site Comments' word filter is empty | **Fixed (word-filter lane, 2026-12-06); Owner deploys** | 1.2 asks for "a method for filtering objectionable material from being posted". `server/internal/wordlist/blocked-words.txt` (then `comments/`) now holds 249 slurs, hate terms and sexually explicit terms from LDNOOBW (en, es; CC-BY-4.0), trimmed of words with innocent uses, matched by whole words. It goes live with the next production server deploy |
 | B7 | People Nearby ships dormant (2.5.19) | **Closed (nearby-mpc lane, 2026-12-06)** | People Nearby is wired whenever Info.plist lists its Bonjour service, which Release does: it ships visible and working |
-| B6 | A reviewer can sign in | **Blocker (2026-12-20): Lead.** The fixed-code sign-in still works on `dev`, but the `@plain.team` review bot conflicts with production's Plain Team AI account; prove the path on production | A fixed-code review account `@plain.review` and its friend `@plain.team` (a bot), safe on production: `docs/app-review-guide.md`, decisions "App Review: the review accounts". Sign-up must stay open and under `max_accounts` while in review, and the away switch off |
+| B6 | A reviewer can sign in | **Blocker (2026-12-20): Lead.** Path designed and merged to `dev` (a fresh `@plain.review` is Plain Team's friend and gets its hello at its first sign-in); the proof on production is still open ("Prove the reviewer path", `docs/app-store-submission.md`) | A fixed-code review account `@plain.review` and its friend `@plain.team` (Plain's help chat, not a review bot), safe on production: `docs/app-review-guide.md`, "The review accounts". Sign-up must stay open and under `max_accounts` while in review, and the away switch off |
 
 ## Info.plist and entitlements, every target
 
@@ -200,9 +233,9 @@ History and Search History. AutoFill (2026-12-07) changes no answer and adds not
 | Requirement | Messages | Site Comments | Status |
 |---|---|---|---|
 | Filter objectionable material | E2EE, so no content filter is possible; what stands in: a stranger's request carries one text message until accepted, 3 declined requests stop that person for good, rate limits (moderation §4), Block | Word filter (LDNOOBW, trimmed; B5), link filter (URL shorteners), duplicates, rate limits, per-host switches | **Owner** deploys (B5). **Watch** for Messages: Apple has approved end-to-end encrypted messengers without content scanning, but no guideline exempts them; App Review notes must explain the request gate |
-| Report offensive content | Long press, Report…; chat menu; requests | Comment menu, Report | **Done**, except reactions (any emoji since 2026-12-17) and People Nearby rows: no Report (2026-12-20, medium) |
+| Report offensive content | Long press, Report…; chat menu; requests; a group member's row; someone else's reaction in the who-reacted card (the reaction itself, its emoji the content); People Nearby rows | Comment menu, Report | **Done** (ugc-report-block, 2026-12-20; the server deploy prints reactions) |
 | Timely response | Owner reads every report within 24 hours (moderation §10), with a push per report | Same | **Owner**: keep the 24-hour promise during review and after |
-| Block abusive users | Chat menu, Block; requests | Comment menu, Block @handle (their comments leave the view) | **Done** for DMs, requests and comments. Missing (2026-12-20, medium): a group member's row, the who-reacted card, People Nearby rows |
+| Block abusive users | Chat menu, Block; requests; a group member's row; the who-reacted card; People Nearby rows | Comment menu, Block @handle (their comments leave the view) | **Done** (ugc-report-block, 2026-12-20) |
 | Published contact | `/support` (also the App Store support URL), About > Support, the ban notice | Same | **Done** |
 | Terms that do not tolerate objectionable content, agreed before posting | `/terms`, agreed at sign-in | Same (posting needs an account); rule 11 bars sexual content, nudity and graphic violence in public comments | **Fixed** (B2) |
 | No anonymous or random chat | Signed-in handles, no directory or matching | Signed-in handles | **Done** |

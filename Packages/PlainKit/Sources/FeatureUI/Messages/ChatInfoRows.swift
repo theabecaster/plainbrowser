@@ -28,6 +28,9 @@ final class ChatInfoState {
     var confirmsDelete = false
     var removing: ChatMember?
     var showsMembers = false
+    /// Safety's items for a member who is not the user (Report…, Block), read each time the row's
+    /// menu is drawn so Block follows the person's state. The shell's; none without it.
+    @ObservationIgnored var memberActions: (ChatMember) -> [UIMenuElement] = { _ in [] }
     /// Info's list is short (a landscape form sheet, a small phone): the header sits in one row,
     /// picture beside the name, so the tabs and a row of tiles show at the first height. From
     /// the list's height, never the device (lead, captures-3).
@@ -397,6 +400,22 @@ struct ChatMembersView: View {
             }
         }
         .contextMenu {
+            // Report… and Block, as a DM's ••• has them (App Review 1.2): someone in a group can
+            // rename it, change its picture or react, and is reported and blocked from here.
+            if !member.isMe {
+                ForEach(Array(ChatInfoView.leaves(state.memberActions(member)).enumerated()), id: \.offset) { _, action in
+                    Button(role: action.attributes.contains(.destructive) ? .destructive : nil) {
+                        action.performWithSender(nil, target: nil)
+                    } label: {
+                        if let image = action.image {
+                            Label { Text(action.title) } icon: { Image(uiImage: image) }
+                        } else {
+                            Text(action.title)
+                        }
+                    }
+                    .accessibilityIdentifier("chat.member." + (action.accessibilityIdentifier ?? action.title))
+                }
+            }
             if canRemove {
                 Button(MessagesWording.remove, systemImage: "person.badge.minus", role: .destructive) { state.removing = member }
             }

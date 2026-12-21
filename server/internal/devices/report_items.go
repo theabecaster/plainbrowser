@@ -116,11 +116,11 @@ func VerifyItem(ctx context.Context, q db.Querier, it ReportItem, reporter, conv
 }
 
 // reportClass is the class protocol §8's matrix gives a kind a report may
-// show: text, card, media and file are messages, an edit is control. Any other
-// kind gets 0, which no header carries.
+// show: text, card, media, file and reaction are messages, an edit is
+// control. Any other kind gets 0, which no header carries.
 func reportClass(kind string) uint8 {
 	switch kind {
-	case "text", "card", "media", "file":
+	case "text", "card", "media", "file", "reaction":
 		return protocol.ClassMessage
 	case "edit":
 		return protocol.ClassControl
@@ -159,6 +159,10 @@ func (v ItemView) Lines() []string {
 	switch str("t") {
 	case "text":
 		add("", str("text"))
+	case "reaction":
+		// The emoji someone reacted with, as words: the message it was on is
+		// not in the item (the reporter may send it as context).
+		add("Reaction: ", str("emoji"))
 	case "edit":
 		add("Edit: ", str("text"))
 		for _, k := range []string{"title", "author", "handle", "caption", "url"} {

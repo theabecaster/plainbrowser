@@ -222,10 +222,10 @@ final class SearchSheetTests: XCTestCase {
             mic.tap()
             let toast = app.staticTexts[line]
             XCTAssertTrue(toast.waitFor(timeout: 3), "\(name): nothing said why")
-            XCTAssertEqual(app.buttons["toastButton"].exists, button, name)
+            dictateShot(name)
+            XCTAssertEqual(app.buttons["toastButton"].isHittable, button, name)
             XCTAssertTrue(toast.isHittable, "\(name): the line is covered")
             XCTAssertTrue(field.hasKeyboardFocus, "\(name): the field stays open")
-            dictateShot(name)
             app.terminate()
         }
     }
@@ -240,8 +240,10 @@ final class SearchSheetTests: XCTestCase {
         let mic = launched.buttons["field.mic"]
         XCTAssertTrue(mic.waitFor(timeout: 2))
         mic.tap()
-        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"]
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"].firstMatch
         XCTAssertTrue(allow.waitFor(timeout: 10), "the system did not ask")
+        // Long enough for the field to close under it, as it does on a phone.
+        _ = launched.keyboards.firstMatch.waitForNonExistence(timeout: 2)
         dictateShot("first-question")
         allow.tap()
         let heard = NSPredicate { _, _ in (field.value as? String) == "plain browser" }

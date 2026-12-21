@@ -5,7 +5,7 @@ import XCTest
 /// Each becomes its bottom sheet, with a handle and the page above it, or closes: never a cover over
 /// the whole window with no way out. Widened again with it open, it still closes.
 ///
-/// The iPad's window is dragged by the system's resize grabber, and put back after. The Duo folds
+/// The iPad's window is made narrow by the system's own keys or grabber, and put back after. The Duo folds
 /// only with Device Hub: with `TEST_RUNNER_PLAIN_DUO_STEPS=1` the test prints `DUOSTEP <n> <C|O>`
 /// and waits while the job presses it (`scripts/duo-fold.sh`); elsewhere that test skips.
 @MainActor
@@ -36,14 +36,11 @@ final class PopoverTurnsCompactTests: XCTestCase {
 
     private func inAnIPadWindow(_ name: String, _ open: (XCUIApplication) -> XCUIElement) throws {
         try skipUnlessIPad()
+        try XCTSkipIf(ProcessInfo.processInfo.environment["PLAIN_MATRIX_WINDOW"] != nil, "the row holds its window's size")
         let app = try launchOnTheOrder()
-        let full = app.windowFrame.size
-        addTeardownBlock { @MainActor in
-            // The system keeps a window's size for the next launch.
-            if abs(app.windowFrame.width - full.width) > 24 { self.dragWindow(of: app, to: full) }
-        }
-        let narrow = CGSize(width: 392, height: full.height * 0.8)
-        walk(app, name, open, toCompact: { self.dragWindow(of: app, to: narrow) }, toWide: { self.dragWindow(of: app, to: full) })
+        // The system keeps a window's size for the next launch.
+        addTeardownBlock { @MainActor in self.widenWindow(of: app) }
+        walk(app, name, open, toCompact: { self.narrowWindow(of: app) }, toWide: { self.widenWindow(of: app) })
     }
 
     private func onTheDuo(_ name: String, _ open: (XCUIApplication) -> XCUIElement) throws {
@@ -71,7 +68,7 @@ final class PopoverTurnsCompactTests: XCTestCase {
         element = open(app)
         toCompact()
         toWide()
-        assertAWayOut(element, app, "\(name)-wide-again")
+        assertAWayOut(element, app, "\(name)-wide-again", underMore: true)
     }
 
     private func openMenu(_ app: XCUIApplication) -> XCUIElement {
@@ -95,7 +92,7 @@ final class PopoverTurnsCompactTests: XCTestCase {
 
     /// Still running; `element` closed itself, or shows inside the window without covering it and a
     /// tap outside closes it.
-    private func assertAWayOut(_ element: XCUIElement, _ app: XCUIApplication, _ what: String) {
+    private func assertAWayOut(_ element: XCUIElement, _ app: XCUIApplication, _ what: String, underMore: Bool = false) {
         XCTAssertEqual(app.state, .runningForeground, "\(what): the app is still running")
         pause(1)
         attachShowingScreen("turns-\(what)")
@@ -105,8 +102,8 @@ final class PopoverTurnsCompactTests: XCTestCase {
         print("TURNS \(what): \(frame) in \(window)")
         XCTAssertTrue(window.insetBy(dx: -1, dy: -1).contains(frame), "\(what) is inside the window: \(frame) in \(window)")
         XCTAssertGreaterThan(frame.minY, window.minY + 20, "\(what) leaves the window's top: \(frame) in \(window)")
-        if app.chromeOnTop, frame.width < 380 {
-            // The popover: under More, where it would open.
+        if underMore {
+            // Opened wide, so the popover again: under More, where it would open.
             let more = app.buttons["more"].firstMatch.frame
             print("TURNS \(what): More \(more)")
             XCTAssertTrue((frame.minX...frame.maxX).contains(more.midX), "\(what) is under More: \(frame), More \(more)")
@@ -114,7 +111,7 @@ final class PopoverTurnsCompactTests: XCTestCase {
             XCTAssertLessThanOrEqual(frame.minY, more.maxY + 30, "\(what) is next to More: \(frame), More \(more)")
         }
         // Above it, or beside it (a popover under the bar).
-        let clear = frame.minX > window.minX + 24 ? CGVector(dx: 0.02, dy: 0.3) : CGVector(dx: 0.5, dy: 0.1)
+        let clear = frame.minX > window.minX + 60 ? CGVector(dx: 0.02, dy: 0.3) : CGVector(dx: 0.5, dy: 0.1)
         app.tapInWindow(clear)
         XCTAssertTrue(element.waitForAbsence(timeout: 4), "a tap outside closes \(what)")
     }

@@ -146,7 +146,7 @@ final class LargeContentViewerTests: XCTestCase {
     /// menu and Tabs' menu, on the bars that show them. The one exception is the Duo's system
     /// vertical bar, where UIKit's own large view comes first: there the hold is `barMenuHold`'s
     /// longer one, and it must still open the menu and not act as a tap.
-    func testAOneSecondHoldOpensTheBarButtonsMenus() throws {
+    func testAnOrdinaryHoldOpensTheBarButtonsMenus() throws {
         let app = try launch()
         app.submit(server.address("/a"))
         app.waitForPage("Page A")
@@ -156,22 +156,22 @@ final class LargeContentViewerTests: XCTestCase {
 
         let back = app.buttons["back"].firstMatch
         XCTAssertTrue(back.waitFor(timeout: 3))
-        mark("back-1s")
+        mark("back-bar-hold")
         back.press(forDuration: app.barMenuHold())
         let pageA = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Plain Test A'")).firstMatch
         XCTAssertTrue(pageA.waitFor(timeout: 3), "the hold opens Back's history menu")
-        attachMainScreen("back-menu-1s")
+        attachMainScreen("back-menu-bar-hold")
         dismissMenu(app, showing: pageA)
         XCTAssertTrue(app.webViews.staticTexts["Page B"].exists, "the hold did not go back")
 
-        mark("tabs-1s")
+        mark("tabs-bar-hold")
         app.openTabsMenu()
         let newPrivate = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Private Tab'")).firstMatch
         XCTAssertTrue(newPrivate.waitFor(timeout: 3), "the hold opens the tabs menu")
-        attachMainScreen("tabs-menu-1s")
+        attachMainScreen("tabs-menu-bar-hold")
         dismissMenu(app, showing: newPrivate)
         XCTAssertFalse(app.scrollViews["tabGallery"].exists, "the hold did not open the switcher")
-        mark("end-1s")
+        mark("end-bar-hold")
     }
 
     /// A card's close button has no viewer of its own: a hold there is the card's, whose menu

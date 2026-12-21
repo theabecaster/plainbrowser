@@ -450,10 +450,11 @@ extension XCUIApplication {
         usesAccessibilityTextSize && onSystemVerticalBar ? max(ordinary, 2.0) : ordinary
     }
 
-    /// The Duo's outer screen with the system's vertical bar: Tabs is on the bar (the phone bar
-    /// has none) and the bar is not Plain's own top bar (the inner screen).
+    /// The system's vertical bar (the Duo's outer screen), read from the bar itself so it holds on
+    /// a real Duo too (`isDuoDevice` is the simulator's only): Tabs is on the bar (the phone bar
+    /// has none) and the bar is not Plain's own top bar (the inner screen, an iPad).
     private var onSystemVerticalBar: Bool {
-        isDuoDevice && !hasPhoneBar() && !chromeOnTop
+        !hasPhoneBar() && !chromeOnTop
     }
 
     /// The app runs at an accessibility text size: the one its launch arguments set, else the

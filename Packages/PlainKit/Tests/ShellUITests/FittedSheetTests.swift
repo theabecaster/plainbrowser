@@ -41,7 +41,7 @@ struct FittedSheetTests {
     }
 
     @Test func onItsSideOnlyTheShareCounts() {
-        let most = room * FixedChoices.compactHeightSheetFraction
+        let most: CGFloat = room * FixedChoices.compactHeightSheetFraction
         #expect(height(2000, compact: true) == most)
         #expect(height(nil, compact: true) == most)
         #expect(height(most - 1, compact: true) == most - 1)

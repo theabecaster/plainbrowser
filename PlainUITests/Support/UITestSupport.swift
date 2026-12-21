@@ -492,14 +492,33 @@ extension XCUIApplication {
         let first = buttons["menu.newTab"].firstMatch
         XCTAssertTrue(first.waitFor(timeout: 3), "the tabs menu is open", file: file, line: line)
         let x = first.frame.midX - windowFrame.minX
-        for _ in 0 ..< 8 where !(item.exists && item.isHittable) {
+        for _ in 0 ..< 8 where !wholeInMenu(item) {
+            let before = item.exists ? item.frame : .null
             let start = windowPoint(CGVector(dx: 0, dy: 0.8)).withOffset(CGVector(dx: x, dy: 0))
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -windowFrame.height * 0.35)),
                         withVelocity: .slow, thenHoldForDuration: 0.1)
+            // The menu's end: the drag moved nothing, so the item sits where the menu can show it.
+            if before != .null, item.exists, item.frame == before { break }
         }
+        print("MENUREACH \(item.identifier): item \(item.frame), window \(windowFrame)")
         XCTAssertTrue(item.exists && item.isHittable, "scrolling the menu reaches the item", file: file, line: line)
         return item
     }
+
+    /// `item` is hittable and clear of the menu's bottom edge. `isHittable` alone passes an item
+    /// that edge cuts: on an iPhone mini on its side one drag left Close All (y 335 to 377 in a
+    /// 375-pt window) half under the menu's edge at about 354, and the tap at its middle fell
+    /// just outside the menu and closed it. The menu's list reports no visible frame (its frame
+    /// runs past the window), so the measure is the window's bottom less the menu's margin there.
+    private func wholeInMenu(_ item: XCUIElement) -> Bool {
+        guard item.exists, item.isHittable else { return false }
+        let window = windowFrame
+        return item.frame.minY >= window.minY && item.frame.maxY <= window.maxY - Self.menuBottomMargin
+    }
+
+    /// The menu's distance from the window's bottom on a phone on its side (21 pt, the bottom safe
+    /// area), and a little more.
+    private static let menuBottomMargin: CGFloat = 24
 
     /// Closes Site Settings' menu, which leaves the page sheet it opened from on screen: a tap by
     /// the window's leading edge, near its top. The menu reaches the top edge in the middle on a

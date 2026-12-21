@@ -168,7 +168,25 @@ public final class PackageNameCard: UIViewController, UIPopoverPresentationContr
     }
 
     public func prepareForPopoverPresentation(_ popover: UIPopoverPresentationController) {
-        print("ADAPT card prepare")
+        pointAgain(popover)
+    }
+
+    /// The sheet turns into the popover in a window made wide with the card open: it points at the
+    /// control again once the bar has moved with the window.
+    public func presentationController(
+        _ presentationController: UIPresentationController, willPresentWithAdaptiveStyle style: UIModalPresentationStyle,
+        transitionCoordinator: (any UIViewControllerTransitionCoordinator)?
+    ) {
+        guard style == .none, let popover = presentationController as? UIPopoverPresentationController else { return }
+        pointAgain(popover)
+        transitionCoordinator?.animate(alongsideTransition: nil) { [weak self, weak popover] _ in
+            guard let self, let popover, !self.isBeingDismissed else { return }
+            self.pointAgain(popover)
+            popover.containerView?.setNeedsLayout()
+        }
+    }
+
+    private func pointAgain(_ popover: UIPopoverPresentationController) {
         if let source = currentSource?() { popover.sourceItem = source }
     }
 }

@@ -123,9 +123,10 @@ final class PopoverTurnsCompactTests: XCTestCase {
     private func resize(_ app: XCUIApplication, to size: CGSize) {
         for inset in [CGFloat(16), 8, 26] {
             let window = app.windowFrame
-            let start = app.coordinate(withNormalizedOffset: .zero)
-                .withOffset(CGVector(dx: window.width - inset, dy: window.height - inset))
-            let end = start.withOffset(CGVector(dx: size.width - window.width, dy: size.height - window.height))
+            // Both from the window's corner: an offset from an offset point replaces it.
+            let corner = app.coordinate(withNormalizedOffset: .zero)
+            let start = corner.withOffset(CGVector(dx: window.width - inset, dy: window.height - inset))
+            let end = corner.withOffset(CGVector(dx: size.width - inset, dy: size.height - inset))
             start.press(forDuration: 0.8, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.4)
             pause(2)
             if abs(app.windowFrame.width - size.width) < 24 { return }

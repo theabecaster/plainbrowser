@@ -370,7 +370,6 @@ final class PageSheetController: UIViewController {
     }
 
     fileprivate func setAdaptedToSheet(_ adapted: Bool) {
-        print("ADAPT menu", adapted)
         guard adapted != isAdaptedToSheet else { return }
         isAdaptedToSheet = adapted
         loosen()
@@ -792,7 +791,6 @@ extension PageSheetController: UIPopoverPresentationControllerDelegate {
     /// The button it hung from may have left the screen meanwhile (the bar moved with the window),
     /// and UIKit ends the app on a popover from anything not on screen.
     func prepareForPopoverPresentation(_ popover: UIPopoverPresentationController) {
-        print("ADAPT menu prepare")
         if let source = currentSource() { popover.sourceItem = source }
     }
 }

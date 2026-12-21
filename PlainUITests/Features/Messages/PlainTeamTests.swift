@@ -329,7 +329,7 @@ final class PlainTeamTests: XCTestCase {
         ask("where do I keep my cards", in: app)
         let allow = app.buttons["team.ai.allow"].firstMatch
         XCTAssertTrue(allow.waitFor(timeout: 8), "the card")
-        allow.tap()
+        tapOnceStill(allow, in: app)
         XCTAssertTrue(reveal(answer(app), in: app, timeout: 8), "the AI's answer")
         let line = element("team.ai.state", in: app)
         XCTAssertTrue(reveal(line, in: app), "the folded line")
@@ -351,7 +351,7 @@ final class PlainTeamTests: XCTestCase {
         ask("where do I keep my cards", in: app)
         let notNow = app.buttons["team.ai.notNow"].firstMatch
         XCTAssertTrue(notNow.waitFor(timeout: 8), "the card")
-        notNow.tap()
+        tapOnceStill(notNow, in: app)
         let line = element("team.ai.state", in: app)
         XCTAssertTrue(reveal(line, in: app), "the folded line")
         XCTAssertEqual(line.label, "Automatic answers")
@@ -369,14 +369,14 @@ final class PlainTeamTests: XCTestCase {
         ask("how do I zoom", in: app)
         let notNow = app.buttons["team.ai.notNow"].firstMatch
         XCTAssertTrue(notNow.waitFor(timeout: 8), "the card")
-        notNow.tap()
+        tapOnceStill(notNow, in: app)
         let line = element("team.ai.state", in: app)
         XCTAssertTrue(reveal(line, in: app), "the folded line")
-        line.tap()
+        tapOnceStill(line, in: app)
         let allow = app.buttons["team.ai.allow"].firstMatch
         XCTAssertTrue(allow.waitFor(timeout: 3), "the card again")
         shot("team-ai-reopened")
-        allow.tap()
+        tapOnceStill(allow, in: app)
         let allowed = app.descendants(matching: .any).matching(identifier: "team.ai.state").matching(NSPredicate(format: "label == %@", "Answers from Plain's AI")).firstMatch
         XCTAssertTrue(reveal(allowed, in: app), "allowed")
         ask("where do I keep my cards", in: app)

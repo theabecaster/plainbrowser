@@ -511,6 +511,8 @@ nonisolated public struct ChatTeamMark: Hashable, Sendable {
     public var reportLine: String?
     /// The device card under it (docs/research/team-assistant-next.md §2).
     public var device: TeamDeviceCard?
+    /// The card that asks whether Plain's AI may answer (team-ai-consent).
+    public var aiCard: TeamAICard?
     /// An entry of the help log on this phone, not a message: no menu, no reply, no reactions.
     public var isLocal: Bool
     /// A welcome's notice level (2: Abe can read this chat); once its cell was on screen, the
@@ -518,7 +520,8 @@ nonisolated public struct ChatTeamMark: Hashable, Sendable {
     public var notice: Int?
 
     public init(byline: Byline?, places: [HelpPlace] = [], report: TeamReportDraft? = nil, reportState: TeamEntry.ReportState? = nil,
-                reportFailed: Bool = false, reportLine: String? = nil, device: TeamDeviceCard? = nil, isLocal: Bool, notice: Int? = nil) {
+                reportFailed: Bool = false, reportLine: String? = nil, device: TeamDeviceCard? = nil, aiCard: TeamAICard? = nil, isLocal: Bool,
+                notice: Int? = nil) {
         self.notice = notice
         self.byline = byline
         self.places = places
@@ -527,10 +530,11 @@ nonisolated public struct ChatTeamMark: Hashable, Sendable {
         self.reportFailed = reportFailed
         self.reportLine = reportLine
         self.device = device
+        self.aiCard = aiCard
         self.isLocal = isLocal
     }
 
-    public var hasCard: Bool { !places.isEmpty || report != nil || device != nil }
+    public var hasCard: Bool { !places.isEmpty || report != nil || device != nil || aiCard != nil }
 }
 
 /// A countdown on a message, as the bubble draws it (docs/research/chat-timer-plan.md §4.1, §13):

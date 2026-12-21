@@ -17,6 +17,11 @@ import Testing
         var refusedIDs: Set<String> = []
         var sentIDs: [String] = []
         var onAnswer: (@MainActor (TeamAnswer) -> Void)?
+        /// The account's AI choice as Plain Team keeps it (team-ai-consent): an ask hears it, and a
+        /// choice sent is kept. "yes" by default, as for a person who already talked to Plain Team.
+        var accountChoice = "yes"
+        /// Every `team_consent` sent, apart from `sent` (which holds the rest, in order).
+        var consents: [[String: Any]] = []
         var failSends = false
         var blocked = false
         func isBlocked() -> Bool { blocked }
@@ -78,7 +83,18 @@ import Testing
             let kind = (try? JSONSerialization.jsonObject(with: body) as? [String: Any])?["t"] as? String
             if holdsSends || (holdsQuestions && kind == "team_q") { await withCheckedContinuation { sendWaiters.append($0) } }
             if failSends || !stillWanted() { throw CancellationError() }
-            sent.append((try? JSONSerialization.jsonObject(with: body) as? [String: Any]) ?? [:])
+            let object = (try? JSONSerialization.jsonObject(with: body) as? [String: Any]) ?? [:]
+            if kind == "team_consent" {
+                consents.append(object)
+                if object["state"] as? String == "ask" {
+                    let choice = accountChoice
+                    Task { @MainActor in self.onAnswer?(TeamAnswer(inReplyTo: "consent", kind: TeamAnswer.consentKind, text: choice, epoch: 1)) }
+                } else if let state = object["state"] as? String, accountChoice != "yes" {
+                    accountChoice = state
+                }
+                return clientID ?? UUID().uuidString.lowercased()
+            }
+            sent.append(object)
             let id = clientID ?? UUID().uuidString.lowercased()
             sentIDs.append(id)
             return id
@@ -117,10 +133,15 @@ import Testing
 
     nonisolated static func data() -> Data? { try? JSONEncoder().encode(help) }
 
-    func make(_ recorder: Recorder) async -> TeamChat {
+    /// The person allowed Plain's AI on the card (team-ai-consent): the chat these tests start with.
+    static let allowed = TeamConsent(provider: TeamChat.autoProvider, yes: true, cardVersion: FixedChoices.teamConsentCardVersion, epoch: 1)
+
+    func make(_ recorder: Recorder) async -> TeamChat { await make(recorder, consent: Self.allowed) }
+
+    func make(_ recorder: Recorder, consent: TeamConsent?) async -> TeamChat {
         let chat = TeamChat(
             conversation: UUID(), transport: recorder, facts: TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en"),
-            logURL: nil, helpData: { Self.data() }
+            logURL: nil, consent: consent, helpData: { Self.data() }
         )
         await until("the first read of the trust and the kill switch") { chat.refreshes > 0 }
         return chat
@@ -539,7 +560,7 @@ import Testing
         await until("the question sent") { recorder.sent.count == 1 }
         #expect(recorder.kinds() == ["team_q"])
         let question = recorder.sent[0]
-        #expect(question["provider"] as? String == "auto" && question["epoch"] as? Int == 0)
+        #expect(question["provider"] as? String == "auto" && question["epoch"] as? Int == 1)
         #expect(chat.answersWithAI)
         #expect(chat.isWriting)
         // An answer to some other question is dropped.
@@ -829,7 +850,7 @@ import Testing
         let chat = await makeWithAI(recorder)
         let entry = try #require(await deviceAsk(chat, recorder))
         // This build says it can show the card.
-        #expect(recorder.sent[0]["can"] as? [String] == [TeamAnswer.deviceCardCapability])
+        #expect(recorder.sent[0]["can"] as? [String] == [TeamAnswer.deviceCardCapability, TeamAnswer.consentCardCapability])
         let card = try #require(entry.device)
         #expect(entry.text == TeamWording.deviceAsk(.version, lang: "en"))
         #expect(entry.ai == nil, "a fixed line: never the AI byline")

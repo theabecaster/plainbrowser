@@ -15,6 +15,18 @@ final class FixtureTeamTransport: TeamChatTransport {
     /// No network (`team-offline`).
     private let offline: Bool
     private var inFlight: Set<String> = []
+    /// The account's AI choice on the made-up Plain Team: `-PlainFixtureTeamAccountChoice yes|no`
+    /// (Debug) says another device answered; "none" by default.
+    private var accountChoice: (text: String, epoch: Int) = {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        if let i = arguments.firstIndex(of: "-PlainFixtureTeamAccountChoice"), i + 1 < arguments.count,
+           ["yes", "no"].contains(arguments[i + 1]) {
+            return (arguments[i + 1], 5)
+        }
+        #endif
+        return ("none", 0)
+    }()
     var onAnswer: (@MainActor (TeamAnswer) -> Void)?
 
     /// - Parameter offer: what the made-up server offers; nil: no AI to answer.
@@ -55,8 +67,23 @@ final class FixtureTeamTransport: TeamChatTransport {
             inFlight.remove(id)
         }
         let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
+        // The account's AI choice as the made-up Plain Team keeps it: an ask hears it, and a
+        // choice is kept (team-ai-consent).
+        if object?["t"] as? String == "team_consent", let state = object?["state"] as? String {
+            if state == "ask" {
+                let choice = accountChoice
+                Task {
+                    try? await Task.sleep(for: .milliseconds(300))
+                    onAnswer?(TeamAnswer(inReplyTo: "consent", kind: TeamAnswer.consentKind, text: choice.text, epoch: choice.epoch))
+                }
+            } else {
+                accountChoice = (state == "yes" ? "yes" : "no", (object?["epoch"] as? Int) ?? 0)
+            }
+        }
         if object?["t"] as? String == "team_q", let question = object?["id"] as? String {
             let device = asksDevice
+            // A question about history gets its own answer, so a second question's shot is honest.
+            let aboutHistory = (object?["text"] as? String)?.localizedCaseInsensitiveContains("history") == true
             Task {
                 try? await Task.sleep(for: .milliseconds(1200))
                 if device {
@@ -65,7 +92,7 @@ final class FixtureTeamTransport: TeamChatTransport {
                     ))
                     return
                 }
-                onAnswer?(Self.autofill(question, ai: true))
+                onAnswer?(aboutHistory ? Self.history(question) : Self.autofill(question, ai: true))
             }
         }
         if object?["t"] as? String == "team_device", let question = object?["in_reply_to"] as? String {
@@ -83,6 +110,10 @@ final class FixtureTeamTransport: TeamChatTransport {
             text: "That's AutoFill. Your cards stay on this iPhone, and Plain asks for Face ID, Touch ID or your passcode each time it fills one.",
             place: "settings.autofill", ai: ai
         )
+    }
+
+    private static func history(_ question: String) -> TeamAnswer {
+        TeamAnswer(inReplyTo: question, kind: "answer", text: "Open More and tap History. Type in Search History at the top to find a page.", ai: true)
     }
 
     func states(_ ids: [String]) async -> [String: TeamSendState] {

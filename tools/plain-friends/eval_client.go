@@ -32,7 +32,7 @@ import (
 // evalCardV is the consent card version the eval client's yes carries: the
 // phone's current card (docs/research/team-consent-card.json "current"; a test
 // checks it), never older than the bot's minimum (assist.MinConsentCardV).
-const evalCardV = 2
+const evalCardV = 3
 
 // evalFriend opens the account file as a friend's state, after the server
 // and file checks.

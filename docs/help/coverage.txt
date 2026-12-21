@@ -338,6 +338,9 @@ control Post View: the post frame | Share, Copy Link, Send in Plain, Favorite, R
 control Post View: the post frame | Reader, Find on Page, Translate, Zoom, Hide Distracting Item = post-view
 control Messages: Plain Team's chat | Its row in the Messages list = plain-team
 control Messages: Plain Team's chat | "Answers with AI" under the name = plain-team, ai-answers
+control Messages: Plain Team's chat | AI card = ai-answers
+control Messages: Plain Team's chat | The AI card folded: "Answers from Plain's AI" = ai-answers
+control Messages: Plain Team's chat | The AI card folded: "Automatic answers" = ai-answers
 control Messages: Plain Team's chat | "Automatic" / "AI" under a run = plain-team
 control Messages: Plain Team's chat | Composer = plain-team
 control Messages: Plain Team's chat | Place card = plain-team

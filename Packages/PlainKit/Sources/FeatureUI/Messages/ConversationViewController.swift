@@ -1897,6 +1897,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // device), wherever the rows put them (an earlier page comes in above the first kept row).
         if hasShownFirstRows, let newest = freshNewest {
             arrived(freshCount, newest: newest, own: freshOwn)
+            teamAICardMayNeedTheRoom(newest)
         }
         // Whether the view follows the newest message with nothing else moving it.
         let follows = mayMove && followsNewest

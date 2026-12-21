@@ -589,7 +589,7 @@ func (t *Team) cmdNewDevice(o *cliOut) error {
 // it to that policy's date in the same commit; the sentences must carry
 // chatReadMarker (TestChatReadPolicyFollowsThePublishedPolicy holds the
 // three together). A var only so tests can set it.
-var chatReadPolicy = "2026-12-17"
+var chatReadPolicy = "2026-12-20"
 
 // chatReadMarker is a phrase the owner's reading-log sentences carry (approved
 // 2026-12-11: "... go encrypted to Plain Team, kept 30 days for him."). If the
@@ -713,6 +713,14 @@ func runTeam(path string, getenv func(string) string, stderr io.Writer) int {
 	if err := t.startWorkers(ctx, f); err != nil {
 		logger.Print("plain-team: ", err)
 		return 1
+	}
+	// Accounts that had written to Plain Team before the AI card came back
+	// count as allowed (team_consent.go); a failure is logged and tried at
+	// the next start, never a reason to stop this one.
+	if n, err := t.allowEarlyWriters(ctx); err != nil {
+		logger.Printf("plain-team: allow early writers: %v (allowed %d; the rest at the next start)", err, n)
+	} else if n > 0 {
+		logger.Printf("plain-team: allowed %d accounts that wrote before the AI card", n)
 	}
 	warmUp(ctx, t.ai, logger)
 	err = f.run(ctx)

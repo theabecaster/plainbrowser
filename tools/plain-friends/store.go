@@ -260,6 +260,16 @@ ALTER TABLE questions ADD COLUMN auto INTEGER NOT NULL DEFAULT 0;
 	`
 ALTER TABLE report_groups ADD COLUMN title TEXT NOT NULL DEFAULT '';
 `,
+	// 11: the AI card comes back (team-ai-consent, 2026-12-20). The owner:
+	// "take them already talking to it as the allow". Every account that
+	// had written to Plain Team when this bot first started counts as
+	// allowed: the snapshot is taken here, once, and allowEarlyWriters turns
+	// each row into a yes and deletes it (team_consent.go). An account that
+	// writes later is not in it: it gets the card.
+	`
+CREATE TABLE allow_backfill (account TEXT PRIMARY KEY);
+INSERT INTO allow_backfill (account) SELECT account FROM wrote;
+`,
 }
 
 func migrate(db *sql.DB) error {

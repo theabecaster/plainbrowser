@@ -360,15 +360,8 @@ func TestRound2NoAnswerAfterPurgeOrOff(t *testing.T) {
 	if fx.count(`SELECT count(*) FROM outbox`) != 0 {
 		t.Fatal("an answer was written after the purge")
 	}
-	q := fx.fs.person()
-	ai.during = func() {
-		fx.deliver(q, `{"t":"team_consent","v":1,"provider":"openai","card_v":1,"state":"off","epoch":9}`)
-	}
-	fx.deliver(q, question(proto.NewV4().String(), fx.clock.now().Add(5*time.Second).Unix()))
-	fx.team.answerOne(fx.ctx)
-	if fx.count(`SELECT count(*) FROM outbox WHERE kind = 'answer'`) != 0 {
-		t.Fatal("an answer was written after consent was turned off")
-	}
+	// An off during the call no longer ends it: a yes is for good (owner, 2026-12-20,
+	// team-ai-consent), so only a purge can.
 }
 
 func TestRound2QuestionsErasedWithAIOff(t *testing.T) {

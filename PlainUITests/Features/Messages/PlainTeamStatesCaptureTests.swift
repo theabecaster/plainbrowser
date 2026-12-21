@@ -44,7 +44,7 @@ final class PlainTeamStatesCaptureTests: XCTestCase {
     }
 
     func testCaptureAQuestionBeforeTheTrustIsKnown() throws {
-        let app = launch("team-unknown")
+        let app = launch("team-unknown", extra: ["-PlainFixtureTeamAccountChoice", "yes"])
         XCTAssertTrue(openPlainTeam(app), "Plain Team opens")
         ask("why does a site look different in reader view than on my laptop", in: app)
         shot("team-unknown-waiting")
@@ -57,7 +57,12 @@ final class PlainTeamStatesCaptureTests: XCTestCase {
         let app = launch("team-ai")
         XCTAssertTrue(openPlainTeam(app), "Plain Team opens")
         ask("¿por qué una web se ve distinta en el lector que en mi portátil?", in: app)
-        XCTAssertFalse(app.buttons["team.consent.yes"].firstMatch.exists, "no consent card")
+        // The AI card speaks the question's language (team-ai-consent, 2026-12-20).
+        let title = app.descendants(matching: .any).matching(identifier: "team.ai.title").firstMatch
+        XCTAssertTrue(title.waitFor(timeout: 8), "the AI card")
+        XCTAssertEqual(title.label, "¿Responder con la IA de Plain?")
+        shot("team-spanish-card")
+        app.buttons["team.ai.allow"].firstMatch.tap()
         let answer = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "That's AutoFill.")).firstMatch
         XCTAssertTrue(answer.waitFor(timeout: 10), "the AI's answer")
         shot("team-spanish-answer")
@@ -65,9 +70,9 @@ final class PlainTeamStatesCaptureTests: XCTestCase {
 
     // MARK: Helpers
 
-    private func launch(_ scenario: String) -> XCUIApplication {
+    private func launch(_ scenario: String, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainMessagesDesign", scenario, "-PlainMessagesOpen", "list"]
+        app.launchArguments += ["-PlainMessagesDesign", scenario, "-PlainMessagesOpen", "list"] + extra
         app.launch()
         return app
     }

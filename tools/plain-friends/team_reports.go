@@ -567,6 +567,7 @@ func (t *Team) purge(ctx context.Context, f *Friend, account proto.ID) error {
 		`UPDATE mail SET body = '', subject = '', account = '' WHERE account = ?`,
 		`DELETE FROM outbox WHERE account = ?`,
 		`DELETE FROM wrote WHERE account = ?`,
+		`DELETE FROM allow_backfill WHERE account = ?`,
 	} {
 		if _, err := tx.Exec(q, a); err != nil {
 			return err

@@ -16,6 +16,8 @@ import (
 // replay record, its seq and the cursor wait for the handler.
 func TestReviewConsentRetriedAfterAFailure(t *testing.T) {
 	fx := newTeamFixture(t)
+	// No yes on the account: an off after a yes changes nothing (team-ai-consent).
+	fx.ai.noYes = true
 	p := fx.fs.person()
 	row := fx.envelope(p, `{"t":"team_consent","v":1,"provider":"openai","card_v":1,"state":"off","epoch":7}`, 1)
 	dm := row.ConversationID

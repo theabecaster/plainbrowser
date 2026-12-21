@@ -20,12 +20,16 @@ break).
 
 **Not ready to submit.** Two high risks:
 
-1. **5.1.2(i), Plain Team's AI.** Since 2026-12-17 every Plain Team question, with the last day of
-   the chat, goes to the AI provider with no permission asked (`TeamChat.swift`, provider `auto`;
-   the bot's `ImplyConsent` records a yes nobody gave). The owner accepted that risk on 2026-12-17
-   (decisions, "Plain Team: the AI answers every question"). Apple's rule asks for explicit
-   permission before personal data goes to a third-party AI. Proposed: bring back the one-time
-   card, with the policy link and No Thanks. **Owner** decides; it changes user-facing words.
+1. **5.1.2(i), Plain Team's AI.** **Fixed (2026-12-20, team-ai-consent; audit A1).** From
+   2026-12-17 to 12-20 every Plain Team question went to Plain's AI with no permission asked. Now a
+   person who never wrote to Plain Team sees the AI card at their first question: "Answer with
+   Plain's AI?", what it reads, a Privacy Policy link, and Not Now / Allow. Nothing leaves for the AI
+   before Allow, and Not Now gives automatic answers from the phone. The bot never implies a yes
+   again (`ImplyConsent` only checks). By the owner's rule, accounts that had already written to
+   Plain Team count as allowed (decisions, "Plain Team asks before its AI reads"). The reviewer's
+   fresh account has no record, so the reviewer sees the card. Audit A8 (the device card doesn't
+   say where details go) is covered: that card shows only after Allow, which says Plain's AI reads
+   the chat.
 2. **2.1(a) and 2.3.1, the review path and notes.** As audited: the notes said no personal data
    goes to any AI service and called Plain Team a test account, and the old review bot could not
    sign in as production's `@plain.team`. Since then (see "State at the end of 2026-12-20"): the
@@ -262,7 +266,7 @@ History and Search History. AutoFill (2026-12-07) changes no answer and adds not
 | 3.1 payments | **Done** | No StoreKit, purchases or tips |
 | 4.2 minimum functionality, 4.3 spam | **Done** | A full browser with its own engine features, sync and Messages |
 | 4.5.4 push | **Done** | Notifications are asked for after sign-up, never required, never marketing; pushes carry only ciphertext |
-| 5.1.2 data use | **Blocker (2026-12-20)** | No sharing for advertising, no data brokers, no analytics. But Plain Team's questions go to a third-party AI with no permission asked (5.1.2(i)); see "Audit of 2026-12-20" |
+| 5.1.2 data use | **Fixed (2026-12-20)** | No sharing for advertising, no data brokers, no analytics. Plain Team's questions go to a third-party AI only after Allow on the AI card (5.1.2(i)), or for an account that wrote to Plain Team before the card came back (owner's rule); see "Audit of 2026-12-20" |
 | Debug-only scenes and dev routes | **Done** | Proofs, design prototypes, the update-intro replay (Plain Dev only) and the test sign-in are Debug or dev-server only. The Release binary names `api.dev.plainbrowser.com` only in `FixedChoices.MessagesServer`, which picks prod for the App Store bundle id |
 | dSYMs | **Done** | Release `DEBUG_INFORMATION_FORMAT = dwarf-with-dsym`; the Release build writes a dSYM for the app and each extension |
 | Music licensing | **Done** | `docs/research/intro-sound.md` §9; CC BY 4.0 credits (jRhodes3d, GuitarSet) in Settings > About > Intro Music and on plainbrowser.com |

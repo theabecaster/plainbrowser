@@ -303,7 +303,16 @@ type Consent struct {
 // FixedChoices.teamConsentCardVersion; docs/research/team-consent-card.json
 // holds both, and a test on each side checks its constant against it. Raise it
 // with every card change that a yes must have seen.
+//
+// The phone's card is version 3 since 2026-12-20 (team-ai-consent); the
+// minimum stays 2 (owner, 2026-12-20: "users that already spoke to plain team
+// ai should be auto allowed and not asked again"): the old card's yeses and
+// the yeses implied from 2026-12-17 to 12-20 still count.
 const MinConsentCardV = 2
+
+// ErrNoConsent: the account has no current yes for this service's provider
+// (ImplyConsent), so its question does not reach the provider.
+var ErrNoConsent = errors.New("assist: no consent")
 
 // Consent states.
 const (
@@ -1368,32 +1377,58 @@ func (s *Service) drop(now time.Time) {
 // aiSmallTalk are the small-talk groups the AI answers, not a fixed line.
 var aiSmallTalk = map[string]bool{"hello": true, "thanks": true, "rough": true}
 
-// ImplyConsent records a yes to this service's provider for a question from
-// a build with no consent card (provider "auto", owner 2026-12-17: writing to
-// Plain Team is the person's choice). A current yes to the same provider is
-// kept; anything else becomes a yes from now, never older than a withdrawal,
-// so the question is asked under it. It returns the provider and the epoch.
+// ImplyConsent is the check a question with provider "auto" passes (a build
+// that sends no provider: the phone never knows it). It never records a yes
+// (team-ai-consent, 2026-12-20; it did from 2026-12-17): only an account whose
+// current record is a yes to this service's provider, on a card no older than
+// MinConsentCardV and not older than its last withdrawal, gets the provider
+// and the epoch to ask under. Anyone else gets ErrNoConsent.
 func (s *Service) ImplyConsent(ctx context.Context, account string) (string, int64, error) {
 	provider := s.ans.Provider()
 	var p, state string
 	var epoch, withdrawn, cardV int64
 	err := s.db.QueryRowContext(ctx, `SELECT provider, state, epoch, withdrawn_epoch, card_v FROM assist_consent WHERE account = ?`, account).
 		Scan(&p, &state, &epoch, &withdrawn, &cardV)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", 0, ErrNoConsent
+	}
+	if err != nil {
 		return "", 0, err
 	}
-	if err == nil && state == ConsentYes && p == provider && cardV >= MinConsentCardV && epoch >= withdrawn {
+	if state == ConsentYes && p == provider && cardV >= MinConsentCardV && epoch >= withdrawn {
 		return provider, epoch, nil
 	}
-	now := s.now().UnixMilli()
-	if now <= withdrawn {
-		now = withdrawn + 1
+	return "", 0, ErrNoConsent
+}
+
+// ConsentState is the account's choice as the phone shows it: "yes" (a
+// current yes, as ImplyConsent passes it), "no" (a no or an off, for any
+// provider or card), or "none" (never answered, or only a yes the current
+// card or provider does not cover: the card is shown again). The epoch is the
+// record's, 0 for none.
+func (s *Service) ConsentState(ctx context.Context, account string) (string, int64, error) {
+	var p, state string
+	var epoch, withdrawn, cardV int64
+	err := s.db.QueryRowContext(ctx, `SELECT provider, state, epoch, withdrawn_epoch, card_v FROM assist_consent WHERE account = ?`, account).
+		Scan(&p, &state, &epoch, &withdrawn, &cardV)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "none", 0, nil
 	}
-	if err := s.SetConsent(ctx, account, Consent{Provider: provider, State: ConsentYes, CardV: MinConsentCardV, Epoch: now}); err != nil {
+	if err != nil {
 		return "", 0, err
 	}
-	return provider, now, nil
+	switch {
+	case state == ConsentNo || state == ConsentOff:
+		return "no", epoch, nil
+	case state == ConsentYes && p == s.ans.Provider() && cardV >= MinConsentCardV && epoch >= withdrawn:
+		return "yes", epoch, nil
+	}
+	return "none", 0, nil
 }
+
+// OwnProvider is the provider this service answers with: a team_consent
+// with provider "auto" is a choice about it.
+func (s *Service) OwnProvider() string { return s.ans.Provider() }
 
 func (s *Service) SetConsent(ctx context.Context, account string, c Consent) error {
 	if account == "" || c.Provider == "" || c.Epoch < 0 {

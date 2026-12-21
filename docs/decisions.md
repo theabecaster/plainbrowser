@@ -18735,6 +18735,8 @@ plus `ensuredMargin` (0.25 s) if the bridge never calls, once either way.
 
 ## Plain Team: the AI answers every question; no consent card, no AI Answers switch (owner, 2026-12-17)
 
+Replaced on 2026-12-20 by "Plain Team asks before its AI reads".
+
 The owner: "no need to have automated responses, just have it be AI, and no need to approve anything
 in the chat; just have AI reply, marked as AI is fine, but the accepting thing I don't like." He
 accepts the App Review 5.1.2(i) risk of no in-chat permission; the privacy policy says it.
@@ -19457,6 +19459,49 @@ that the state is being transitioned."
 - **No words.** The wait and the refusal are shown with motion, a symbol and Coral; no new string.
 - **Considered:** buttons only (the dead 1.5 s above); `symbolEffect` loops (not run on a Live Activity); a newer
   timestamp for the waiting redraw (a server push with an older stamp would then be dropped).
+
+## Plain Team asks before its AI reads (owner, 2026-12-20, team-ai-consent)
+
+App Review 5.1.2(i) asks for explicit permission before personal data goes to a third-party AI. The
+card of 12-17 and before confused people, so it came back redesigned
+(`build/team-ai-consent-proof/design.md`). This replaces "Plain Team: the AI answers every
+question" (2026-12-17).
+
+- **The words, approved by the owner on 2026-12-20:** "Answer with Plain's AI?"; "Your messages
+  here go to Plain's AI so it can answer." (owner, 19:35: one sentence; the person sees the AI as
+  something that answers their message, and talk of earlier messages confused); Privacy Policy;
+  Not Now / Allow. The folded lines are "Answers from Plain's AI" and "Automatic answers". Spanish:
+  "¿Responder con la IA de Plain?"; "Tus mensajes aquí van a la IA de Plain para que responda.";
+  Política de privacidad; Ahora no / Permitir; "Respuestas de la IA de Plain" / "Respuestas
+  automáticas". No provider's name.
+- **The device card says where its details go** (A8, owner-approved 2026-12-20): a quiet line
+  under the details, "Goes to Plain's AI for today's answers." ("Va a la IA de Plain para las
+  respuestas de hoy.").
+- **Not Now gives automatic answers** (owner, #35): the help on the phone answers, as before
+  12-17, and the chat is never a dead end.
+- **The owner's rule: allow later, and a yes is for good.** "just give them a way to allow if they
+  declined. if they allowed then it stays at that and can't be turned off". After Not Now, a tap on
+  "Automatic answers" opens the card again with Allow. After Allow, the line is plain text. There is
+  no switch in Info. The bot ignores a no after a yes, and the app takes a yes over its own no.
+- **People who already talked to Plain Team are allowed** (owner, 2026-12-20: "users that already
+  spoke to plain team ai should be auto allowed and not asked again"; "take them already talking to
+  it as the allow"). The bot's migration 11 copies its `wrote` record (accounts that sent the bot
+  a message) into `allow_backfill` once. At each start, `allowEarlyWriters` writes a yes for each,
+  and deletes the row only after. An old card's no counts as allowed too. The rule is from the bot's
+  record, not the phone's. Accounts that first write after the deploy see the card.
+- **The choice follows the account.** The bot keeps it (`assist_consent`). A device that does not know
+  it asks (`team_consent` state `ask`), and every device hears each choice (`team_a` kind `consent`).
+  `ImplyConsent` only checks. `MinConsentCardV` stays 2, so the old yeses count. The phone's card is
+  version 3.
+- **Old builds** (12-17 to now, no card) with no yes get a plain-text line, "Update Plain to get
+  answers from Plain's AI. You can still send this to the team:", with Send to the Team. No link,
+  so it never opens TestFlight (audit A10).
+- **The risk left:** the backfilled yeses were not given on a card. That is the owner's call. The
+  reviewer's account is fresh, so App Review sees the card.
+- **The privacy policy** (both copies, dated December 20, 2026; owner approved 2026-12-20): Plain
+  Team's bullet now says Plain's AI answers "once you allow it"; with Not Now, Plain answers
+  automatically and nothing goes to the provider.
+- **Deploy:** the bot first, then the app. No plain-server change.
 
 ## App Review server fixes: handles, the request gate, team_dms, one provider (2026-12-20, server-review-fixes)
 

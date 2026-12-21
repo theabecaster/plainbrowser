@@ -73,7 +73,7 @@ final class PlainTeamViewsCaptureTests: XCTestCase {
 
     /// A question while the AI writes (two shots apart), then its answer.
     func testViews4Writing() throws {
-        let app = launch("team-ai", extra: ["-PlainTeamAnswerDelay", "4"])
+        let app = launch("team-ai", extra: ["-PlainTeamAnswerDelay", "4", "-PlainFixtureTeamAccountChoice", "yes"])
         openPlainTeam(app)
         ask("where do I keep my cards", in: app)
         pause(0.6)

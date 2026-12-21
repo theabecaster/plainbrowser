@@ -398,6 +398,9 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     /// The message is only a tracking code: its bubble is the strip, no text bubble above it
     /// (owner, 2026-12-19).
     var packageOnly = false
+    /// The message is only Plain Team's AI card (or its folded line): the card is its own frame,
+    /// with no bubble around it (design lead, team-ai-consent).
+    var teamCardOnly = false
     /// A code here waits on Apple's word (`PackageAgreements`): the row is measured again once
     /// it is known.
     var packageAgreementPending = false
@@ -500,6 +503,7 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
         covered.packageCodes = []
         covered.packageStrips = []
         covered.packageOnly = false
+        covered.teamCardOnly = false
         covered.packageAgreementPending = false
         covered.isEmojiOnly = false
         covered.reactions = nil
@@ -898,7 +902,8 @@ nonisolated enum ChatMeasurer {
                 message.mentions.first { $0.range.location == range.start }?.name
             }
         let text = isWaiting ? MessagesWording.waitingForMessage : shown?.text ?? message.text
-        words: if !text.isEmpty || message.quote != nil {
+        // Plain Team's AI card has no words of its own: its bubble is the card (team-ai-consent).
+        words: if !text.isEmpty || message.quote != nil || message.team?.hasCard == true {
             if layout.card != nil || layout.media != nil { y += 3 }
             // A Plain Team answer with a card is a bubble with its card, whatever its words.
             let emojiOnly = !isWaiting && message.quote == nil && message.countdown == nil && shown == nil && message.team?.hasCard != true
@@ -1016,8 +1021,20 @@ nonisolated enum ChatMeasurer {
                 textSize.width = min(textSize.width, contentWidth)
                 // Plain Team's cards are part of the bubble (design §6.3): the bubble takes the
                 // full width and grows by the cards, so the answer and its card arrive as one.
-                let teamCards = message.team.map { TeamCardMetrics.height($0, width: maxText, fonts: fonts) } ?? 0
-                if teamCards > 0 { contentWidth = maxText }
+                // A folded AI card alone is as wide as its quiet line (team-ai-consent).
+                let cardWidth = message.team.flatMap { TeamCardMetrics.foldedAIWidth($0, maxWidth: maxText, fonts: fonts) } ?? maxText
+                let teamCards = message.team.map { TeamCardMetrics.height($0, width: cardWidth, fonts: fonts) } ?? 0
+                if teamCards > 0 { contentWidth = max(cardWidth, fonts.bodyMinWidth) }
+                if teamCards > 0, text.isEmpty, message.quote == nil, countdown == nil, let mark = message.team, mark.aiCard != nil,
+                   mark.places.isEmpty, mark.report == nil, mark.device == nil {
+                    // Only the AI card: the card is the message, one frame, no bubble around it.
+                    let frame = place(CGSize(width: cardWidth, height: teamCards), at: y)
+                    layout.bubble = frame
+                    layout.teamCard = frame
+                    layout.teamCardOnly = true
+                    y += teamCards
+                    break words
+                }
                 let countdownHeight = countdown.map { $0.size.height + ChatRowLayout.countdownGap } ?? 0
                 let bubbleSize = CGSize(
                     width: contentWidth + insets.left + insets.right, height: top + textSize.height + teamCards + countdownHeight + insets.bottom
@@ -1047,7 +1064,7 @@ nonisolated enum ChatMeasurer {
                     }
                 }
                 if teamCards > 0 {
-                    layout.teamCard = CGRect(x: frame.minX + insets.left, y: frame.minY + top + textSize.height, width: maxText, height: teamCards)
+                    layout.teamCard = CGRect(x: frame.minX + insets.left, y: frame.minY + top + textSize.height, width: cardWidth, height: teamCards)
                 }
                 if var quote = layout.quote {
                     quote.origin.x += frame.minX

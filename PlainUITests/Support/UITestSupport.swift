@@ -485,23 +485,31 @@ extension XCUIApplication {
         return item
     }
 
-    /// Closes Site Settings' menu, which leaves the page sheet it opened from on screen: a tap in
-    /// the window's top leading corner, clear of the sheet's own controls and of the menu, which
-    /// reaches the top edge in the middle on a small phone on its side.
+    /// Closes Site Settings' menu, which leaves the page sheet it opened from on screen: a tap by
+    /// the window's leading edge, near its top. The menu reaches the top edge in the middle on a
+    /// small phone on its side, and higher up the status bar and the Dynamic Island take the tap.
     func closeSiteSettings(file: StaticString = #filePath, line: UInt = #line) {
         let item = buttons["menu.zoomOut"].firstMatch
         guard item.exists else { return }
-        if chromeOnTop { tapOutsideOverlay() } else { tapInWindow(CGVector(dx: 0.04, dy: 0.04)) }
+        if chromeOnTop { tapOutsideOverlay() } else { tapInWindow(CGVector(dx: 0.04, dy: 0.1)) }
         XCTAssertTrue(item.waitForNonExistence(timeout: 3), "Site Settings closed", file: file, line: line)
     }
 
-    /// Closes the page sheet: a tap on the page above it, or a swipe down where the sheet leaves
-    /// no page to tap (the largest text sizes on a small phone).
+    /// Closes the page sheet: a tap on the page outside it, or a swipe down where the sheet leaves
+    /// no page to tap (the largest text sizes on a small phone). A large phone on its side shows it
+    /// as a popover, with the page beside it.
     func closePageSheet(file: StaticString = #filePath, line: UInt = #line) {
         let sheet = otherElements["pageSheet"]
         guard sheet.exists else { return }
-        let covered = !chromeOnTop && sheet.frame.minY - windowFrame.minY < windowFrame.height * 0.1 + 8
-        if covered { sheet.swipeDown(velocity: .fast) } else { tapOutsideOverlay() }
+        let frame = sheet.frame, window = windowFrame
+        let covered = frame.minY - window.minY < window.height * 0.1 + 8 && frame.width > window.width * 0.9
+        if chromeOnTop {
+            tapOutsideOverlay()
+        } else if covered {
+            sheet.swipeDown(velocity: .fast)
+        } else {
+            tapInWindow(CGVector(dx: 0.04, dy: 0.1))
+        }
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 3), "the page sheet closed", file: file, line: line)
     }
 

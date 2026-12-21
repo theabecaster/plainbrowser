@@ -139,7 +139,7 @@ func TestChatNoticeComesOnceToEveryAccount(t *testing.T) {
 			t.Fatalf("%d texts, want %d: %+v", len(got), c.want, got)
 		}
 		last := got[len(got)-1]
-		if last.body["text"] != "Hey, this is Plain Team. Ask anything about Plain and Plain's AI answers right away." ||
+		if last.body["text"] != "Hey, this is Plain Team. Ask anything about Plain." ||
 			mark(last.body) != noticeMark || last.class != "message" || last.notify != "normal" {
 			t.Fatalf("the notice %+v", last)
 		}

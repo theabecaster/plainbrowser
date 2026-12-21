@@ -44,7 +44,7 @@ final class PlainTeamLiveTests: XCTestCase {
         note("welcome", "after=\(Int(Date().timeIntervalSince(started)))s row=\(row.label)")
         shot("02-list-with-welcome")
         XCTAssertTrue(open(app), "Plain Team opens")
-        let welcome = text(containing: "Plain's AI answers right away", in: app)
+        let welcome = text(containing: "Ask anything about Plain", in: app)
         XCTAssertTrue(welcome.waitFor(timeout: 10), "the welcome")
         // The welcome carries no label, from the first frame (the trust is known before it).
         shot("02-welcome-first-moment")
@@ -156,7 +156,7 @@ final class PlainTeamLiveTests: XCTestCase {
         XCTAssertTrue(found.waitFor(timeout: 15), "Plain Team in New Message")
         found.tap()
         XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 10), "the chat again")
-        XCTAssertFalse(text(containing: "Plain's AI answers right away", in: app).exists, "empty: the welcome does not come back")
+        XCTAssertFalse(text(containing: "Ask anything about Plain", in: app).exists, "empty: the welcome does not come back")
         XCTAssertFalse(app.descendants(matching: .any)["chat.typing"].firstMatch.waitFor(timeout: 3), "no welcome dots: its welcome came once")
         shot("09-back-empty")
 
@@ -192,7 +192,7 @@ final class PlainTeamLiveTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 10) { plainTeamRow(app).label.contains("Hola, esto es Plain Team") }, "the row's welcome in Spanish: \(plainTeamRow(app).label)")
         XCTAssertTrue(open(app), "Plain Team opens")
         XCTAssertTrue(text(containing: "Hola, esto es Plain Team", in: app).waitFor(timeout: 10), "the welcome in Spanish")
-        XCTAssertFalse(text(containing: "Plain's AI answers right away", in: app).exists, "not the English")
+        XCTAssertFalse(text(containing: "Ask anything about Plain", in: app).exists, "not the English")
         shot("11-es-welcome")
         ask("¿cómo cambio el buscador?", in: app)
         // The AI card, in Spanish; Permitir sends the question to Plain's AI.

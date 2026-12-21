@@ -437,5 +437,5 @@ Outside the app › Plain in iPhone search		shows only Plain's actions, never a 
 Settings › Import: another file, cancel, result	Choose Another File…	picks a different file before importing	after a file is read, before you tap Import	
 Settings › Import: another file, cancel, result	Import Another File…	starts a new import	after an import finishes, under what it added	
 Plain Team › Tour		a short tour of what people do in Plain and what this chat can do	in Plain Team's chat, when you ask what Plain or the chat can do, how to use it or what features it has	
-Plain Team › AI answers		every question goes to Plain's AI, and its answers are marked AI	always, in Plain Team's chat; there's no switch and no card	
+Plain Team › AI answers		once allowed, Plain's AI answers here, and its answers are marked AI	in Plain Team's chat, after Allow on its card; after Not Now, answers are automatic, and tapping "Automatic answers" shows the card again to allow it; Not Now is only a choice before Allow	
 Outside the app › Plain links		opens Plain's search or a page from any app or shortcut	when another app or a shortcut opens a plainbrowser link; each does only what a tap in Plain does	

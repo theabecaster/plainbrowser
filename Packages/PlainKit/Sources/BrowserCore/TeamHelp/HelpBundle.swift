@@ -203,7 +203,7 @@ public enum HelpLine: String, Sendable, CaseIterable {
         case .privacy: "That's in the Privacy Policy: Settings › About."
         case .unavailable: "Can't answer right now, sorry. You can still send it to the team:"
         case .welcome:
-            "Hey, this is Plain Team. Ask anything about Plain and Plain's AI answers right away."
+            "Hey, this is Plain Team. Ask anything about Plain."
         }
     }
 }

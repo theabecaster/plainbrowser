@@ -207,7 +207,7 @@ extension XCTestCase {
     private func isAWindow(_ app: XCUIApplication, file: StaticString, line: UInt) -> Bool {
         let settled = waitUntil(timeout: 2) {
             let frame = app.windowFrame
-            return [frame.minX, frame.minY, frame.width, frame.height].allSatisfy { abs($0 * 2 - ($0 * 2).rounded()) < 0.004 }
+            return !frame.isEmpty && [frame.minX, frame.minY, frame.width, frame.height].allSatisfy { abs($0 * 2 - ($0 * 2).rounded()) < 0.004 }
         }
         if !settled { XCTFail("Plain is a card in the app switcher, not a window: \(app.windowFrame)", file: file, line: line) }
         return settled
@@ -226,11 +226,12 @@ extension XCTestCase {
         return min(springboardSize.height, keyboard.frame.minY - 24)
     }
 
-    /// Where to take the grabber, from the window's corner. At the screen's bottom edge never closer
-    /// than 16 pt: a drag that starts nearer opens the app switcher.
+    /// Where to take the grabber on try `attempt` (0 to 3), from the window's corner, read again
+    /// before each drag. At the screen's bottom edge never closer than 16 pt: a drag that starts
+    /// nearer opens the app switcher.
     @MainActor
-    private func grabberInsets(_ app: XCUIApplication) -> [CGFloat] {
-        app.windowFrame.maxY > springboardSize.height - 12 ? [16, 26, 20, 32] : [16, 8, 26, 12]
+    private func grabberInset(_ app: XCUIApplication, _ attempt: Int) -> CGFloat {
+        (app.windowFrame.maxY > springboardSize.height - 12 ? [16, 26, 20, 32] : [16, 8, 26, 12])[attempt]
     }
 
     /// Moves a window that does not fill the screen by its top edge, so its corner starts at `origin`.
@@ -255,8 +256,9 @@ extension XCTestCase {
         // The keyboard takes up to a third of an iPad held upright.
         let screen = springboardSize, bottom = screen.height * 0.62
         func isClear() -> Bool { app.windowFrame.maxY <= bottom + 8 }
-        for inset in grabberInsets(app) where !isClear() {
+        for attempt in 0..<4 where !isClear() {
             guard isAWindow(app, file: file, line: line) else { return }
+            let inset = grabberInset(app, attempt)
             if app.windowFrame.height > bottom - 40 {
                 app.dragWindowGrabber(to: CGSize(width: app.windowFrame.width, height: bottom - 60), inset: inset)
                 print("WINDOWSIZE shortened: \(app.windowFrame)")
@@ -274,8 +276,9 @@ extension XCTestCase {
     @MainActor
     func narrowWindow(of app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         func isNarrow() -> Bool { app.windowFrame.width < 560 }
-        for inset in grabberInsets(app) where !isNarrow() {
+        for attempt in 0..<4 where !isNarrow() {
             guard isAWindow(app, file: file, line: line) else { return }
+            let inset = grabberInset(app, attempt)
             let window = app.windowFrame, bottom = reachableBottom(app)
             guard window.maxY <= bottom + 1 else {
                 return XCTFail("the keyboard covers the window's grabber: \(window), keyboard from \(bottom + 24)", file: file, line: line)
@@ -293,7 +296,7 @@ extension XCTestCase {
     func widenWindow(of app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         func isWide() -> Bool { app.windowFrame.width >= 700 }
         let screen = springboardSize
-        for inset in grabberInsets(app) where !isWide() {
+        for attempt in 0..<4 where !isWide() {
             guard isAWindow(app, file: file, line: line) else { return }
             let window = app.windowFrame, bottom = reachableBottom(app)
             // Below zero: up, off the keyboard.
@@ -302,6 +305,10 @@ extension XCTestCase {
                 moveWindow(of: app, to: CGPoint(x: 4, y: window.minY + down))
             }
             let now = app.windowFrame
+            guard now.maxY <= bottom + 1 else {
+                return XCTFail("the keyboard covers the window's grabber: \(now), keyboard from \(bottom + 24)", file: file, line: line)
+            }
+            let inset = grabberInset(app, attempt)
             app.dragWindowGrabber(to: CGSize(width: screen.width - now.minX, height: bottom - now.minY), inset: inset)
             print("WINDOWSIZE widened: \(app.windowFrame) on \(screen)")
         }

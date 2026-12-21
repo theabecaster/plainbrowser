@@ -365,25 +365,28 @@ struct SessionCookieTests {
         await setup.cleanUp()
     }
 
-    /// The launch crash (docs/decisions.md, "The launch cookie check asks for every cookie"),
-    /// made certain. Opt-in (`PLAIN_COOKIE_CRASH_PROOF=1`, `TEST_RUNNER_PLAIN_COOKIE_CRASH_PROOF`
-    /// through xcodebuild) and run alone: the keeper's check must be the process's first cookie
-    /// request, made before WebKit has read the app-bound domains. While WebKit waits for them the
-    /// main thread fills its stack with junk, where a request that carried a URL left the only
-    /// copy WebKit's message pointed to. With the old marker request (`cookies(for:)`) the test
-    /// process crashes in `_platform_memmove`; with the request for every cookie it passes.
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["PLAIN_COOKIE_CRASH_PROOF"] == "1"))
-    func theLaunchCheckSurvivesTheStackBeingReusedWhileWebKitWaits() async throws {
+    /// The launch crash (docs/decisions.md, "The launch cookie check asks for every cookie"), at
+    /// WebKit's level. Opt-in and run alone (`PLAIN_COOKIE_CRASH_PROOF=url` or `all`,
+    /// `TEST_RUNNER_PLAIN_COOKIE_CRASH_PROOF` through xcodebuild): the request must be the
+    /// process's first, made before WebKit has read the app-bound domains, as the keeper's launch
+    /// check is. Right after the request the main thread fills its stack with junk, where a
+    /// request that carries a URL left the URL WebKit's message points to. `url` asks for one
+    /// URL's cookies, as the old check did; `all` asks for every cookie, as the check does now.
+    @Test(.enabled(if: ["url", "all"].contains(ProcessInfo.processInfo.environment["PLAIN_COOKIE_CRASH_PROOF"] ?? "")))
+    func aFirstCookieRequestSurvivesTheStackBeingReusedWhileWebKitWaits() async throws {
+        let byURL = ProcessInfo.processInfo.environment["PLAIN_COOKIE_CRASH_PROOF"] == "url"
+        @MainActor final class Answer { var count: Int? }
+        let answer = Answer()
         let setup = try await Setup()
-        let store = setup.makeStore()
-        let keeper = setup.makeKeeper(for: store)
-        let end = ContinuousClock.now + .seconds(2)
-        while ContinuousClock.now < end {
-            Self.scribbleStack(depth: 96)
-            await Task.yield()
+        let cookies = setup.makeStore().httpCookieStore
+        if byURL {
+            cookies.getCookies(for: SessionCookieKeeper.markerURL) { answer.count = $0.count }
+        } else {
+            cookies.getAllCookies { answer.count = $0.count }
         }
-        await keeper.check().value
-        #expect(keeper.lastCheckFoundLoss)
+        Self.scribbleStack(depth: 96)
+        try await waitUntil("answered") { answer.count != nil }
+        #expect(answer.count == 0)
         await setup.cleanUp()
     }
 

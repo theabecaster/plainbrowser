@@ -744,6 +744,13 @@ public enum FixedChoices {
     /// How many times the engine looks for a banner on a page (autoconsent's default): banners
     /// that load late are still found, and a page without one stops costing anything after it.
     public static let cookieBannerDetectRetries = 20
+    /// How many generic rules the engine checks before it lets the page run. WebKit's pause between
+    /// batches costs a few milliseconds, and autoconsent's 25 makes about 40 of them: a page that
+    /// locks scrolling under its banner stayed locked for 797 ms against 547 ms in the version
+    /// without batches. 100 brings it back to 561 ms with no longer page block (13 ms against 15 ms;
+    /// everything at once 19 ms). Medians of 12 loads, iPhone 17 simulator, 2026-12-21
+    /// (docs/decisions.md, "Cookie banners").
+    public static let cookieBannerDetectionBatchSize = 100
     /// Known banners are hidden from the first frame while they are judged, so they never flash;
     /// after this many milliseconds a banner the engine could not answer shows again.
     public static let cookieBannerPrehideTimeout = 2_000

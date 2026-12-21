@@ -1,5 +1,6 @@
 // Cookie banner handling (DuckDuckGo autoconsent in Plain's content world). The page tests need
 // WebKit with a window, so they run on an iOS simulator only; the rule split runs everywhere.
+import BrowserCore
 @testable import ContentBlocking
 import Foundation
 import PlainTestSupport
@@ -308,6 +309,55 @@ final class CookiePage: NSObject, WKNavigationDelegate {
         #expect(await page.value("getComputedStyle(document.getElementById('onetrust-banner-sdk')).display") == "none")
         try await Task.sleep(for: .milliseconds(200))
         #expect(answered == true)
+    }
+
+    /// The engine really checks its generic rules in Plain's batches: a script in the engine's own
+    /// world notes the size of every batch it cuts from its rules.
+    @Test func theEngineChecksRulesInPlainsBatches() async throws {
+        let page = await CookiePage(banners: CookieBanners())
+        page.webView.configuration.userContentController.addUserScript(WKUserScript(
+            source: """
+                globalThis.__batches = [];
+                const slice = Array.prototype.slice;
+                Array.prototype.slice = function (from, to) {
+                  if (this[0] && this[0].detectCmp && to !== undefined) __batches.push(to - from);
+                  return slice.call(this, from, to);
+                };
+                """,
+            injectionTime: .atDocumentStart, forMainFrameOnly: true, in: CookieBanners.world
+        ))
+        await page.load(CookiePage.oneTrust)
+        let deadline = ContinuousClock.now + .seconds(15)
+        while await page.value("document.body.dataset.consent") == "none", ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let batches = try await page.webView.evaluateJavaScript("__batches", in: nil, contentWorld: CookieBanners.world) as? [Int]
+        #expect((batches ?? []).count > 1, "the rules were not checked in batches")
+        #expect(Set(batches ?? []) == [FixedChoices.cookieBannerDetectionBatchSize])
+    }
+
+    /// A rule that only hides the banner is logged as "hidden", never as a rejection.
+    @Test func aHiddenBannerIsNotCalledRejected() async throws {
+        func answers(_ html: String, site: String) async throws -> [String] {
+            let page = await CookiePage(banners: CookieBanners())
+            var answers: [String] = []
+            page.banners?.onMessage = { type, body in
+                if let answer = CookieBanners.answer(type: type, body: body) { answers.append(answer) }
+            }
+            await page.load(html, site: site)
+            let deadline = ContinuousClock.now + .seconds(15)
+            while answers.isEmpty, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            return answers
+        }
+        let hideOnly = """
+            <!doctype html><html><body><h1>Events</h1><div class="consent-banner" style="position:fixed;bottom:0;
+            left:0;right:0;padding:20px;background:#fff"><p>We use cookies.</p></div></body></html>
+            """
+        #expect(try await answers(hideOnly, site: "www.eventbrite.com") == ["hidden"])
+        #expect(try await answers(CookiePage.oneTrust, site: "shop.example") == ["rejected"])
+        #expect(CookieBanners.answer(type: "optOutResult", body: ["result": false]) == "failed")
     }
 
     /// A known consent manager's banner found by the probe (no site rule, so the engine comes only

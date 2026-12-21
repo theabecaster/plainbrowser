@@ -19653,6 +19653,8 @@ From the pre-submission bug audit (W6, W7, W14, M1, M2) and investigate-flakes (
   A finger lifted still lets go on the next turn. Open: W14d (one archived tab restored from a
   stale archive list in a second window gets a second engine tab) needs the restore's callers
   (`BrowserViewController+Tabs.swift`, `+TabFind.swift`) to accept no tab; not in this lane.
+
+
 ## Messages, Site Comments and Packages screens: audit fixes (2026-12-20, fix-messages-ui)
 
 From the pre-submission bug audit (W1, W2, W10, W12, M11) and fix-messages-engine's leftovers.

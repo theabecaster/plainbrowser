@@ -520,8 +520,12 @@ None of these can be done from the repo. Each is read-only unless it says otherw
 1. **CloudKit production schema.** An App Store build reads only the Production environment;
    if the schema was never deployed there, sync fails with no message. One of:
    - CloudKit Console > `iCloud.dev.abrahamgonzalez.plainbrowser` > Production > Schema > Record
-     Types: the seven types of `CloudSync/SyncRecords.swift`, with their fields. If they are
-     missing: Development > Deploy Schema Changes (a write; additive).
+     Types: the eight types of `Config/CloudKit/Plain.ckdb` (Device, Favorite, FavoritesOrder,
+     HistoryClear, HistoryPage, Package, Profile, ReadingItem) and CloudKit's own Users, each with
+     the file's fields (Package: 15 with the six system fields). If one is missing: put it in
+     Development first (Schema > Import Schema with the file, or a new record type by hand), check
+     it there, then Development > Deploy Schema Changes (a write; additive). A type missing in
+     Production drops that kind's records with no message (docs/decisions.md, "iCloud sync").
    - `xcrun cktool export-schema --team-id R2PVQ496X7 --container-id
      iCloud.dev.abrahamgonzalez.plainbrowser --environment production`, the same with
      `development`, and `diff` (needs a CloudKit management token: `xcrun cktool save-token`).

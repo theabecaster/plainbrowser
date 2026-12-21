@@ -7637,6 +7637,16 @@ entry's bullets).
   (`aps-environment`), in both entitlements files; `PlainCloudContainer` in Info.plist. Plain Dev
   uses the container's Development environment, TestFlight its Production one. The account steps
   (container, capabilities, schema deploy) are the lead's.
+- **Schema (ck-package-schema, 2026-12-21):** `Config/CloudKit/Plain.ckdb` is the CloudKit schema
+  in the language `xcrun cktool export-schema` writes, derived from `SyncRecordCodec`: every record
+  type and field Plain sends, no indexes (the engine fetches zone changes and never queries), the
+  default grants. `SyncSchemaFileTests` fails when a `SyncKind`, record type or field is not in it
+  with the same CloudKit type. Production refuses a type or field it does not hold
+  (`invalidArguments`, "Cannot create new type … in production schema"); the coordinator drops
+  that record's change as refused for good, so it is not sent again until it changes, while the
+  other kinds go on. A change to the file is a schema deploy for the lead (Development, then
+  Deploy Schema Changes) before the TestFlight build that sends it. Found when `Package` (synced
+  since TestFlight 2612191241) was in neither environment.
 - **Signposts:** `sync.fetch`, `sync.send`, `sync.apply`, `sync.initialUpload`, `sync.account`,
   `sync.openRemoteTab`.
 

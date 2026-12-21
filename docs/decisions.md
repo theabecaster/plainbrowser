@@ -19599,7 +19599,8 @@ From the pre-submission bug audit (D1, D7, W5, W8, W17, M4).
 - **A group member is reported from the group.** Their latest message in the group starts chosen;
   with none, Block alone. **A person nearby** is reported from the conversation with them, if one
   exists; a stranger with none gets Block alone: reports cover messages, not profiles (moderation
-  §14). A profile report would need a server endpoint and new words: not added here.
+  §14). A profile report would need a server endpoint and new words: not added here. (Superseded
+  by report-gaps, below: Nearby reports the profile.)
 - **Where the menus are.** Group members keep Remove in the same hold menu, after Report… and
   Block. The who-reacted card's own row still takes the reaction back on a tap; someone else's
   row, a tap, opens the menu (`showsMenuAsPrimaryAction`); the row for people the store cannot
@@ -19612,3 +19613,44 @@ From the pre-submission bug audit (D1, D7, W5, W8, W17, M4).
   needs (`-PlainMessagesDesign`, `-PlainMessagesOpen`) is read only in an isolated run
   (`TestIsolation`). None was reachable from an App Store install; this is tidiness.
 
+
+## Report where only Block worked: People Nearby and a group's name or photo (2026-12-20, report-gaps)
+
+Owner decision 2026-12-20: before 1.0. The ugc-report-block review (`build/ugc-report-block-proof/
+codex-review-1.md`, `AddFriendsView.swift:291` and `:565`) found two surfaces whose Report… led to
+"No messages to report." and a Nearby guard that could not fire.
+
+- **The rule.** Wherever Plain shows Block on someone, Report… sends what that surface showed of
+  them. No surface offers Report… that can only end in "No messages to report." for content it
+  shows; the empty sheet stays only for content this device no longer keeps (over 30 days, or from
+  before it was kept).
+- **People Nearby reports the profile.** A Nearby row's Report… sends the row as it was shown: the
+  username and the name (`profile`, moderation §5.1; Nearby shows no photo, so none goes), and the
+  person's latest message in the conversation with them, if there is one, starts chosen with it.
+  A stranger with no conversation is reported by the profile alone, under the nil conversation id.
+  The same endpoint, limit, queue, owner push and alert as any report: one more optional member
+  and a `plain.report.v2` manifest that signs it, so no migration. The sheet lists the profile as
+  its first row (the handle and the name, checked, not a choice), with the existing reasons.
+  - **The profile is the reporter's word.** A Nearby card is sealed by the person's token, which
+    the server never sees, and its rows are gone within the hour: nothing proves the name later.
+    The server checks the handle against the account's own when the report is shown and says
+    which; a profile never supports a ban (moderation 7.1). The owner bans an impersonation with
+    `--reason`.
+  - **Considered:** sending the heard token and card so the server proves the name (a phone
+    matched by network has no token, the row is swept within an hour, and a queued report would
+    fail later); a new endpoint (the same rules twice).
+- **A group's new name or photo is reportable by its own envelope.** Someone else's change keeps
+  its signed `group_meta` envelope on its line, 30 days, in `message_evidence` (the line is a
+  `message` row already: no app migration). Report… on that member (Info's member list) lists the
+  line, as the chat words it ("Dario named the group “…”."), and starts their latest line or
+  message chosen. The server verifies it as any item: class `control`, a change only (a repeat or
+  an ask is never a line), `commit` equal to its own `membership_hash`; it prints the name, or
+  "Attachment (not shown): group photo". A line from before this build keeps no envelope and is
+  not listed. A verified name supports a ban: it is the member's own signed act.
+- **A blocked person never shows under People Nearby** (`AddFriendsModel.nearbyPeople`). The
+  server already leaves them out of its answers; one heard over Wi-Fi before the block stayed
+  until the session ended. Now the row goes the moment the block is made.
+- **Deploy order:** the server first. An older server refuses a profile report (`malformed`, or
+  `bad_signature` with an item) and prints a `group_meta` item as "Could not be verified".
+- **Strings:** none new. The profile row shows the handle and the name verbatim; a group line uses
+  the chat's own line.

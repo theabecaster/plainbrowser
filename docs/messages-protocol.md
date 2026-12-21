@@ -1550,7 +1550,9 @@ moderator's tool MUST check: `H` parses (§8); `body_len` = the body's length an
 the server's list history (`messages-api.md` §4; kept 90 days after an account is deleted,
 `messages-operations.md`); `recipient_account` is the reporter; `conversation_id` is the reported
 conversation; `class` is the one §8's matrix gives the body's kind (`message` for `text`, `card`,
-`media` and `file`; `control` for `edit`; review N20). An item that fails is shown as "Could not be verified" and never as text. A report of an
+`media`, `file` and `reaction`; `control` for `edit` and `group_meta`; review N20). A `group_meta`
+item is a change only (no `of`, no `want_photo`), and its `commit` MUST equal the item's own
+`membership_hash` (report-gaps, 2026-12-20). An item that fails is shown as "Could not be verified" and never as text. A report of an
 edited message carries the original envelope and each `edit` envelope applied to it, each an item
 checked the same way, so the words shown at the time of the report are proven too. A report
 cannot add or change words without failing these checks. It can omit messages: the up to 20
@@ -1574,6 +1576,14 @@ u64   created_at
 
 `item_hash` = `SHA-256(label("plain.reportitem.v1") || u32 len(H) || H || u32 len(body) || body
 || sig)`. Items need no opening secret: the signature covers the plaintext (§8).
+
+**A profile (report-gaps, 2026-12-20).** A report of a person as People Nearby showed them carries
+`profile` = `{handle, name}` and signs `label("plain.report.v2")`: the same fields, with `n` from
+0, then `hash profile_hash` right before `created_at`, where `profile_hash` =
+`SHA-256(label("plain.reportprofile.v1") || u32 len(handle) || handle || u32 len(name) || name)`
+(UTF-8). `r` is then exactly 1, and `conversation_id` is the conversation with that person, or the
+nil id when there is none. The profile is the reporter's word, not a signed envelope: nothing about
+it verifies but the handle, which the server compares with the account's own.
 
 ## 13. Safety numbers and the code
 

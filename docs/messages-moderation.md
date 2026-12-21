@@ -160,8 +160,9 @@ sent to Plain."). The request is the wire spec's §12; the signed manifest is pr
 | `conversation_id` | Any conversation id. Membership is not checked at receipt; an item counts only if it verifies (6.3), and a verified item was sealed to the reporter |
 | `category` | 1 to 5 (section 3) |
 | `note` | Optional. At most 280 Unicode scalar values and 1,120 UTF-8 bytes. **Normalized** means: no character that 6.3's output rule escapes, and no Unicode white space at either end; no other change (no Unicode normalization form). The device normalizes before it signs. The server refuses (`400 malformed`) a note that is not normalized or whose UTF-8 bytes do not hash to the manifest's `note_hash` |
-| `reported_account_ids` | 1 to 5 accounts, sorted, unique, none the reporter |
-| items with role `chosen` | 1 to 10. An edited message is sent as its original envelope and each applied `edit` envelope, each an item with the message's role (protocol §12). Someone's reaction is sent as its own `reaction` envelope (class `message`), kept on the device 30 days like a message's (ugc-report-block, 2026-12-20) |
+| `reported_account_ids` | 1 to 5 accounts, sorted, unique, none the reporter; exactly 1 with a `profile` |
+| `profile` | Optional (report-gaps, 2026-12-20): a person as their People Nearby row showed them, `{handle, name}`. `handle` is of the handle rules' shape (3 to 20 characters, lowercase); `name` is at most 64 scalar values, empty when the row showed none. Nearby shows no photo, so none is sent. Signed under the `plain.report.v2` manifest (protocol §12). It is the reporter's word: the server checks only the handle (6.3) |
+| items with role `chosen` | 1 to 10 (0 to 10 with a `profile`). An edited message is sent as its original envelope and each applied `edit` envelope, each an item with the message's role (protocol §12). Someone's reaction is sent as its own `reaction` envelope (class `message`), kept on the device 30 days like a message's (ugc-report-block, 2026-12-20). A group's new name or photo is sent as its own `group_meta` envelope (class `control`), kept on its line 30 days; only a change (no `of`, no `want_photo`), whose `commit` is its own `membership_hash` (report-gaps, 2026-12-20) |
 | items with role `context` | 0 to 40: the app offers up to 20 messages around each chosen one |
 | all items | At most 50, each at most 64 KiB (`H`, body and signature together), the request at most 2 MiB (wire) |
 | `created_at`, `manifest_sig` | Protocol §12 |
@@ -326,6 +327,14 @@ Only what the reporter's device sent, plus facts the server already holds.
   Verification runs each time the report is shown, from the stored request and the list
   history; nothing about it is stored.
 - A reaction prints "Reaction: " and its emoji (ugc-report-block, 2026-12-20).
+- A group's new name prints "Group name: " and the name ("Group name removed" when cleared); a
+  new photo prints "Attachment (not shown): group photo" ("Group photo removed" when removed); the
+  picture is never fetched (report-gaps, 2026-12-20).
+- A profile prints first, as `[chosen]` with the reported account: "Profile shown in People
+  Nearby", then "Username: @handle" with "(the account's handle)", "(the account's handle is now
+  @other)" or "(the account is deleted)", then "Name: … (as the reporter saw it)". `--json` gives
+  it as `profile` (`handle`, `name`, `handle_matches`, `lines`; null without one). A profile never
+  supports a ban (7.1 needs a verified item); an impersonating handle is banned with `--reason`.
 - A card prints its text fields (platform, author, caption, address) as text. An attachment
   prints "Attachment (not shown)" with its kind. A `file` prints "Attachment (not shown): file"
   with its type, then its name and caption as text (audit 2026-12-08: a file once never
@@ -640,7 +649,7 @@ Each gets its own spec text and Codex review then.
 | Viewing reported images and video: evidence copies that outlive the attachment's 30 days, a safe viewer | Phase 1 sends no photos or videos; only card images exist |
 | Sensitive Content Analysis on the device | Comes with photos, phase 2 |
 | Automatic protection: holds on accounts reported by several people, flood triage, per-reporter quality | The account cap and the inviter chain bound abuse in the alpha |
-| Profile and group-name reports, forced rename | The owner bans an impersonating handle with `--reason` |
+| Forced rename | The owner bans an impersonating handle with `--reason`. Profile reports from People Nearby and group-name and group-photo reports exist since report-gaps (2026-12-20); a profile is the reporter's word and supports no ban |
 | Stopping a replacement account made during a pending case | By hand through the inviter (7.5) |
 | The final child-safety procedure, NCMEC reporting, DSA contact point, UK risk assessment | The lawyer's read (plan section 10); the alpha procedure of section 9 holds until then |
 | The demo account for App Review, the age-rating answers | Needed only for review |
@@ -682,6 +691,12 @@ Go tests with the fake clock and a local Postgres; two-worker tests for every ra
   that does not match `note_hash`; category 0 and 6; the same `report_id` twice (one row, one
   count) and with another hash (`409`); two concurrent posts of one `report_id`; the 11th of
   the day.
+- **Profile and group lines (report-gaps)**: a profile with no item is received, pushed to the
+  owner and shown with the handle checked; a changed profile is `bad_signature`; a profile with two
+  accounts, a handle out of shape, or no profile and no item is `malformed`; a profile supports no
+  ban. A `group_meta` name and photo verify and print; one whose `commit` is not its own
+  `membership_hash`, a repeat (`of`), an ask, or one in a `message` header does not; a name alone
+  supports a ban. The manifest's vector is shared with the app.
 - **Show**: an item that verifies; a changed body; a signature by a device not in the sender's
   history; an item sealed to another account; an item of another conversation; control and
   bidi characters printed escaped; a card and an attachment print as section 6.3 says and no

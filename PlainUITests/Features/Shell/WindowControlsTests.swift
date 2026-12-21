@@ -85,8 +85,9 @@ final class IPadWindowSizeTests: XCTestCase {
         let window = app.windowFrame, top = app.webViews.staticTexts["Long Read"].frame.minY - window.minY
         print("WINDOWSIZE \(what): \(window) topBar=\(app.chromeOnTop) heading=\(top) idle after \(took) s")
         XCTAssertLessThan(took, 15, "\(what): the app settles")
-        // 47 pt at row 0 (`WindowControlsTests`); the controls are a 44 pt row.
-        XCTAssertGreaterThan(top, 80, "\(what): the page starts under the window controls")
+        // The heading sits 27 pt into the page and the controls end 44 pt down; the page starts at
+        // the system's own clearance, 53 pt.
+        XCTAssertGreaterThanOrEqual(top, 80, "\(what): the page starts under the window controls")
         if !app.chromeOnTop {
             XCTAssertGreaterThan(app.buttons["addressPill"].firstMatch.frame.minY, window.midY, "\(what): the phone's bar")
         }

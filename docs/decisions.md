@@ -19939,5 +19939,5 @@ about y 40 (38 went either way, 40 to 50 always reached the sheet).
   The same window gives the same answer whatever was added, so there is nothing to alternate. The
   browser and the intro share it.
 - **Unchanged:** 0 on every window that fills its screen (iPhone, the Duo, a full-screen iPad).
-- Tests: `IPadWindowSizeTests` (narrow, wide, sizes between, right to left, launch and intro in a
-  narrow window), `WindowControlsRuleTests`.
+- Tests: `IPadWindowSizeTests` (narrow, wide, narrow again, launch and intro in a narrow window, and
+  each window row of the device matrix, right to left too), `WindowControlsRuleTests`.

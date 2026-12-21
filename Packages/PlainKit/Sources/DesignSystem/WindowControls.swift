@@ -29,21 +29,19 @@ public enum WindowControls {
         let horizontal = window.edgeInsets(for: .safeArea(cornerAdaptation: .horizontal))
         return topInset(
             safeTop: safe.top, clearTop: vertical.top, leftReach: horizontal.left - safe.left, rightReach: horizontal.right - safe.right,
-            leftToRight: view.effectiveUserInterfaceLayoutDirection == .leftToRight, limit: limit
+            hasControls: view.traitCollection.userInterfaceIdiom == .pad, limit: limit
         )
     }
 
     /// The rule: how far the vertical corner-adaptive top (`clearTop`) reaches below the plain one
-    /// (`safeTop`), where the corner reaching in from the side is the controls'. On the left it always
-    /// is: the system puts them on its own leading side, so an app shown right to left on an iPad in
-    /// English has them on the left too. On the right only in a right-to-left app: in a left-to-right
-    /// one that corner is the Duo's status items.
+    /// (`safeTop`), where a corner reaches in from one side. `hasControls`: only an iPad's windows
+    /// have controls, and there that corner is theirs, on the system's leading side: the right one on
+    /// an iPad in Arabic or Hebrew, whichever way the app itself runs. Elsewhere (the Duo) such a
+    /// corner is the status items'.
     static func topInset(
-        safeTop: CGFloat, clearTop: CGFloat, leftReach: CGFloat, rightReach: CGFloat, leftToRight: Bool, limit: CGFloat
+        safeTop: CGFloat, clearTop: CGFloat, leftReach: CGFloat, rightReach: CGFloat, hasControls: Bool, limit: CGFloat
     ) -> CGFloat {
-        let onLeft = leftReach > 0.5 && leftReach > rightReach
-        let onRight = !leftToRight && rightReach > 0.5 && rightReach > leftReach
-        guard clearTop - safeTop > 0.5, onLeft || onRight else { return 0 }
+        guard hasControls, clearTop - safeTop > 0.5, abs(leftReach - rightReach) > 0.5, max(leftReach, rightReach) > 0.5 else { return 0 }
         return min(clearTop - safeTop, limit)
     }
 }

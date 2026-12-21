@@ -415,6 +415,33 @@ final class TabCloseTests: XCTestCase {
         XCTAssertFalse(app.buttons["menu.reopenClosedTab"].exists, "More has no Reopen Closed Tab")
     }
 
+    /// A phone on its side: the tabs menu held open, then closed by a tap on the page, closes no
+    /// tab, and More's next tap opens the page sheet, not the menu's Close Tab (b121's matrix,
+    /// 17-land and max-land: the dismissing tap went to the simulator's Dynamic Island, the menu
+    /// stayed, and the tap on More landed on Close Tab, which covers More on a phone's side).
+    func testATapOnThePageClosesTheTabsMenuSidewaysAndKeepsTheTab() throws {
+        try skipIfDuoRotation()
+        addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
+        let app = try launch(["-PlainUITestNoMenuDrag"])
+        // Turned after the launch, which sets the matrix's orientation; a window that does not
+        // turn (an iPad's window held at a size) skips.
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let window = app.windows.firstMatch
+        try XCTSkipUnless(PlainUITests.waitUntil(timeout: 5) { window.frame.width > window.frame.height }, "the window did not turn")
+        app.go(to: server.address("/a"), heading: "Page A")
+        app.openTabsMenu()
+        let closeTab = app.buttons["menu.closeTab"].firstMatch
+        XCTAssertTrue(closeTab.waitFor(timeout: 3), "the tabs menu opened")
+        app.tapOutsideOverlay()
+        XCTAssertTrue(closeTab.waitForNonExistence(timeout: 3), "the tap on the page closed the menu")
+        XCTAssertFalse(app.buttons["toastButton"].waitFor(timeout: 1), "no tab closed")
+        app.waitForPage("Page A")
+        guard app.hasPhoneBar() else { return }
+        app.buttons["more"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["more.newTab"].waitFor(timeout: 3), "More opened its page sheet")
+        XCTAssertFalse(app.buttons["toastButton"].exists, "More closed no tab")
+    }
+
     // MARK: Lane 10: Close Other Tabs
 
     /// Launches with `pages` open (the last on screen), then `privatePages`, in Tab Layout `layout`

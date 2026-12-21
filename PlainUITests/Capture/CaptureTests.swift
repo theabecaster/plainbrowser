@@ -1420,15 +1420,24 @@ extension CaptureTests {
         // The other kind's menu: the long press on "+" (the Duo), or the tabs menu (a phone,
         // whose bar has no "+").
         XCTAssertTrue(app.buttons["more"].firstMatch.waitFor(timeout: 2))
+        let menuItem: XCUIElement
         if app.barHasNewTab {
             app.buttons["newTab"].firstMatch.press(forDuration: 1)
+            menuItem = app.buttons["newTabMenu.private"].firstMatch
         } else {
             app.openTabsMenu()
+            menuItem = app.buttons["menu.closeTab"].firstMatch
         }
+        XCTAssertTrue(menuItem.waitFor(timeout: 3), "the menu opened")
         pause(0.8)
         newTabShot("nt-2-plus-menu")
-        // Close the menu without choosing: a tap on the page, far from the menu on every screen.
-        app.tapInWindow(CGVector(dx: 0.04, dy: 0.55))
+        // Close the menu without choosing: a tap on the page, away from the menu and from the
+        // Dynamic Island. On a phone on its side the island sits at the window's left edge, and
+        // the simulator's island takes a tap there: the old point (0.04, 0.55) never reached
+        // Plain, the menu stayed open, and the next tap on More landed on its Close Tab row
+        // (17-land and max-land in b121's matrix; a real phone passes the tap to the app).
+        app.tapOutsideOverlay()
+        XCTAssertTrue(menuItem.waitForNonExistence(timeout: 3), "the tap on the page closed the menu")
         pause(0.8)
 
         // The tap, and the frames right after it, as fast as the runner takes them.

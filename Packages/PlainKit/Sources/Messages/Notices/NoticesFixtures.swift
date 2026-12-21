@@ -7,9 +7,14 @@ public enum NoticesFixtures {
 
     /// The scenario a launch asked for, if any.
     public static var requested: String? {
+        // Debug builds only: Release never reads it (App Store audit A13).
+        #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         guard let index = arguments.firstIndex(of: argument), index + 1 < arguments.count else { return nil }
         return arguments[index + 1]
+        #else
+        nil
+        #endif
     }
 
     /// Ids the UI tests name.

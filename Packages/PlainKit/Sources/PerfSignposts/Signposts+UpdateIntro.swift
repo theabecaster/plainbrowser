@@ -9,6 +9,9 @@ extension Signposts {
     public static let updateIntroHold: StaticString = "updateIntro.hold"
     /// Interval (off the main thread): the intro's eligibility check, from start to its answer.
     public static let updateIntroChecks: StaticString = "updateIntro.checks"
+    /// Event: the check missed its wait after the splash; the keyboard is given back and the
+    /// attempt goes on waiting for the answer (`UpdateIntroAttempt.checkIsLate`).
+    public static let updateIntroLate: StaticString = "updateIntro.late"
     /// Event: once per eligible attempt, `show` or the reason it was abandoned.
     public static let updateIntroDecide: StaticString = "updateIntro.decide"
     /// Interval: from the splash's end to the update intro's window on screen.

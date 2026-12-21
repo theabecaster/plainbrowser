@@ -511,6 +511,8 @@ nonisolated public struct ChatTeamMark: Hashable, Sendable {
     public var reportLine: String?
     /// The device card under it (docs/research/team-assistant-next.md §2).
     public var device: TeamDeviceCard?
+    /// The card that asks whether Plain's AI may answer (team-ai-consent).
+    public var aiCard: TeamAICard?
     /// An entry of the help log on this phone, not a message: no menu, no reply, no reactions.
     public var isLocal: Bool
     /// A welcome's notice level (2: Abe can read this chat); once its cell was on screen, the
@@ -518,7 +520,8 @@ nonisolated public struct ChatTeamMark: Hashable, Sendable {
     public var notice: Int?
 
     public init(byline: Byline?, places: [HelpPlace] = [], report: TeamReportDraft? = nil, reportState: TeamEntry.ReportState? = nil,
-                reportFailed: Bool = false, reportLine: String? = nil, device: TeamDeviceCard? = nil, isLocal: Bool, notice: Int? = nil) {
+                reportFailed: Bool = false, reportLine: String? = nil, device: TeamDeviceCard? = nil, aiCard: TeamAICard? = nil, isLocal: Bool,
+                notice: Int? = nil) {
         self.notice = notice
         self.byline = byline
         self.places = places
@@ -527,10 +530,11 @@ nonisolated public struct ChatTeamMark: Hashable, Sendable {
         self.reportFailed = reportFailed
         self.reportLine = reportLine
         self.device = device
+        self.aiCard = aiCard
         self.isLocal = isLocal
     }
 
-    public var hasCard: Bool { !places.isEmpty || report != nil || device != nil }
+    public var hasCard: Bool { !places.isEmpty || report != nil || device != nil || aiCard != nil }
 }
 
 /// A countdown on a message, as the bubble draws it (docs/research/chat-timer-plan.md §4.1, §13):
@@ -825,6 +829,10 @@ public protocol MessagesUIModel: ChatGalleryModel {
     func discard(_ message: UUID, in conversation: UUID)
     /// Adds the user's reaction, or takes it back when it is already theirs.
     func toggleReaction(_ emoji: String, on message: UUID, in conversation: UUID)
+    /// The quick reactions' row, adapted to the emoji the account reacts with
+    /// (`ReactionUses.quickRow`): read when a message's menu or the double tap opens, so it is
+    /// a stored value, never worked out there.
+    var quickReactions: QuickReactions { get }
     /// False when the edit was refused (`failure` says why): the caller keeps the new text.
     func edit(_ message: UUID, text: String, mentions: [ChatComposerMention], in conversation: UUID) async -> Bool
     func unsend(_ message: UUID, in conversation: UUID)
@@ -922,6 +930,8 @@ nonisolated public struct ChatCommentMention: Hashable, Sendable {
 
 extension MessagesUIModel {
     public var setup: ChatSetup? { nil }
+    /// A model that learns nothing: the defaults.
+    public var quickReactions: QuickReactions { .defaults }
     /// A model with no pin order (tests' counting models) moves nothing.
     public func setPinOrder(_ conversations: [UUID]) {}
     public func send(text: String, mentions: [ChatComposerMention], card: PostCard?, replyingTo: UUID?, countdown: Int, in conversation: UUID) -> UUID {

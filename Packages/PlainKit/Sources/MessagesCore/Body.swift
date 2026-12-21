@@ -358,7 +358,8 @@ public enum Body: Equatable, Sendable {
         case .reaction:
             let raw = MessageText.sanitized(try o.string("emoji"))
             // "One grapheme, ≤ 32 bytes"; a recipient that sees more than one shows the first.
-            guard raw.utf8.count <= 32, let first = raw.first else { throw BodyError.malformed }
+            // That grapheme must be an emoji (any-emoji-reactions): letters or words are malformed.
+            guard raw.utf8.count <= 32, let first = raw.first, ReactionEmoji.isEmoji(first) else { throw BodyError.malformed }
             return .reaction(
                 target: try o.id("target"), targetAuthor: try o.id("target_author"), emoji: String(first),
                 remove: try o.bool("remove")

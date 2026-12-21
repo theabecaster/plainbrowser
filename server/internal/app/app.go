@@ -521,6 +521,9 @@ func (a *App) buildAuth() error {
 	}, comments.UnbanTx
 	a.Cmts = comments.New(a.Pool, deps.Clock, deps.Log, a.Auth, cfg.RateKey, cfg.BlockedWords)
 	a.Cmts.OwnerPush = a.Devs.OwnerReportPush
+	// Handles are public (Site Comments, /@handle): the same word list
+	// refuses them (App Review 1.2, audit A6).
+	a.Auth.HandleBlocked = a.Cmts.BlockedHandle
 	a.Jobs.Add(jobs.Job{Name: "expire_comments", Interval: 24 * time.Hour, Run: a.Cmts.Expire})
 	// People Nearby (docs/research/nearby.md): tokens live minutes; the sweep keeps the table small.
 	a.Near = &nearby.Service{Pool: a.Pool, Clock: deps.Clock, Auth: a.Auth, RateKey: cfg.RateKey}

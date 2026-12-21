@@ -14,9 +14,16 @@ import Observation
 @Observable
 @MainActor
 public final class MessagesService {
-    /// The launch argument that makes the app use `preview()`.
+    /// The launch argument that makes the app use `preview()`. Debug builds only: Release never
+    /// reads it (App Store audit A13).
     public nonisolated static let fixturesArgument = "-PlainMessagesFixtures"
-    public nonisolated static var wantsFixtures: Bool { ProcessInfo.processInfo.arguments.contains(fixturesArgument) }
+    public nonisolated static var wantsFixtures: Bool {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains(fixturesArgument)
+        #else
+        false
+        #endif
+    }
 
     // MARK: State
 
@@ -30,6 +37,10 @@ public final class MessagesService {
     public private(set) var friends: [Friend] = []
     /// Unread messages across accepted conversations: the chip's "2 new" and the app badge.
     public private(set) var unreadCount = 0
+
+    /// The quick reactions' row: the defaults, adapted to the emoji this account reacts with
+    /// (`ReactionUses.quickRow`; any-emoji-reactions). Ready before any hold: the menu reads it.
+    public private(set) var quickReactions = QuickReactions.defaults
 
     /// Every account this one blocked, not only friends.
     public private(set) var blockedAccountIDs: Set<String> = []
@@ -222,6 +233,8 @@ public final class MessagesService {
                     lastTeamAssist = nil
                     // A read for the account that left is never kept.
                     plainTeamTrustKept = plainTeamTrustTickets
+                    // Another account's emoji are not this one's: the defaults until its own come.
+                    if quickReactions != .defaults { quickReactions = .defaults }
                 }
                 account = state
                 if case .signedOut = state { galleryRemovals.removeAll() }
@@ -328,6 +341,8 @@ public final class MessagesService {
             if setupProblem != value { setupProblem = value }
         case .joinedKey(let value):
             if holdsJoinedKey != value { holdsJoinedKey = value }
+        case .quickReactions(let row):
+            if quickReactions != row { quickReactions = row }
         }
     }
 
@@ -518,6 +533,13 @@ public final class MessagesService {
             conversationID: conversationID, category: category, note: note, reportedAccountIDs: reportedAccountIDs,
             chosenMessageIDs: chosenMessageIDs, contextMessageIDs: contextMessageIDs, seenThroughSeq: seenThroughSeq
         )
+    }
+
+    /// When someone's current reaction on a message was sent, if a report can send it: it is
+    /// still the emoji shown, and this device keeps its signed envelope (someone else's, under 30
+    /// days). Nil otherwise.
+    public func reportableReaction(_ reaction: ReportedReactionID.Parts, conversationID: String) async -> Date? {
+        await backend.reportableReaction(reaction, conversationID: conversationID)
     }
 
     /// The read-receipts switch (plan §5): on by default, off both ways.

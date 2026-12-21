@@ -28,7 +28,9 @@ import Testing
     let facts = TeamDeviceFacts(version: "1.0", build: 7, ios: "27.2", device: "phone-large", lang: "en")
     let tests = TeamChatTests()
 
-    func make(_ recorder: Recorder, consent: TeamConsent? = nil) async -> TeamChat {
+    func make(_ recorder: Recorder) async -> TeamChat { await make(recorder, consent: TeamChatTests.allowed) }
+
+    func make(_ recorder: Recorder, consent: TeamConsent?) async -> TeamChat {
         let chat = TeamChat(conversation: UUID(), transport: recorder, facts: facts, logURL: nil, consent: consent, helpData: { Self.data() })
         await tests.until("the first read of the trust and the kill switch") { chat.refreshes > 0 }
         return chat

@@ -161,7 +161,7 @@ fills the code in: **UNVERIFIED**, the lane checks each in Plain):
 | Mercado Libre | none public | — |
 
 A carrier with no URL that takes the code (Estafeta, Mercado Libre, unknown S10 posts): the tap
-opens the carrier's tracking page and copies the code, with the toast "Code copied" / "Código
+opens the carrier's tracking page and copies the code, with the toast "Tracking number copied" / "Número de rastreo
 copiado" so the user pastes it. Owner decision D3 covers the alternative.
 
 ## 4. Live status (later)
@@ -315,7 +315,7 @@ chats that sent it.
 - **A tap on the underlined code**: opens tracking in a new tab, as links do (`openLink`), with
   Plain's link cleaning; the chat closes where it covers the page, as for any chat link.
 - **Long press on the message**: the menu gains, after Open/Copy Link: **Track Package**, **Save
-  Package…** (or **Show Package** once saved), **Copy Code**. With two codes, each item names its
+  Package…** (or **Show Package** once saved), **Copy Tracking Number**. With two codes, each item names its
   carrier ("Track UPS Package").
 
 ### 7.3 Save with a name
@@ -396,7 +396,7 @@ Signed out of Messages: the detail has no Mentioned In; nothing else changes.
 | Menu | Track Package | Rastrear paquete |
 | Menu, two codes | Track UPS Package | Rastrear paquete de UPS |
 | Menu | Save Package… / Show Package | Guardar paquete… / Ver paquete |
-| Menu | Copy Code | Copiar código |
+| Menu | Copy Tracking Number | Copiar número de rastreo |
 | Page row (saved) | Package Saved | Paquete guardado |
 | Detail button | Track | Rastrear |
 | Detail section | Mentioned In | Mencionado en |
@@ -406,10 +406,10 @@ Signed out of Messages: the detail has no Mentioned In; nothing else changes.
 | Delete confirmation | Delete "Shoes"? / Delete | ¿Eliminar «Zapatos»? / Eliminar |
 | Empty | Packages you save show here. | Aquí aparecen los paquetes que guardas. |
 | Search prompt | Search Packages | Buscar paquetes |
-| No URL for the carrier (toast) | Code copied | Código copiado |
+| No URL for the carrier (toast) | Tracking number copied | Número de rastreo copiado |
 | More rows (with a count) | +1 more | +1 más |
 
-"Código" over "número de guía" (Mexico) or "número de seguimiento" (Spain): one short word that
+Owner, 2026-12-20: people read "tracking number" (Spanish "número de rastreo", plural "números de rastreo"), never "code". Earlier choice, "Código" over "número de guía" (Mexico) or "número de seguimiento" (Spain), was one short word that
 reads right in both.
 
 ## 8. Data model and sync

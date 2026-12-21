@@ -7,7 +7,7 @@ import UIKit
 
 // Package tracking codes in a conversation (docs/research/tracking-codes.md §7.2, §7.3): a code's
 // tap tracks it in a new tab, the strip's glyph saves it with a name, and the long-press menu has
-// Track Package, Save Package… (Show Package once saved) and Copy Code.
+// Track Package, Save Package… (Show Package once saved) and Copy Tracking Number.
 
 extension ConversationViewController {
     /// Whether `key` is saved, and its name.
@@ -113,8 +113,7 @@ extension ConversationViewController {
         }
     }
 
-    /// `inEditMenu`: from "+N more" (an edit menu, no lifted message to wait for).
-    private func packageItems(for code: PackageCode, of message: ChatMessage, named: Bool, inEditMenu: Bool = false) -> [UIMenuElement] {
+    private func packageItems(for code: PackageCode, of message: ChatMessage, named: Bool) -> [UIMenuElement] {
         let track = UIAction(
             title: named ? PackagesWording.trackPackage(code.carrier.name) : PackagesWording.trackPackage, image: UIImage(systemName: "shippingbox")
         ) { [weak self] _ in
@@ -136,11 +135,6 @@ extension ConversationViewController {
             let save = UIAction(title: PackagesWording.savePackageEllipsis, image: UIImage(systemName: "plus.square.on.square")) { [weak self] _ in
                 guard let self else { return }
                 let id = message.id
-                if inEditMenu {
-                    let cell = self.indexByMessage[id].flatMap { self.collectionView.cellForItem(at: IndexPath(item: $0, section: 0)) as? ChatMessageCell }
-                    self.savePackage(code, of: message, from: cell)
-                    return
-                }
                 self.menuLeftConversation = true
                 // The card hangs on the strip, which shows again once the message has landed.
                 self.afterMenuLanded = { [weak self] in
@@ -160,38 +154,6 @@ extension ConversationViewController {
         copy.accessibilityIdentifier = "chat.menu.copyCode"
         items.append(copy)
         return items
-    }
-
-    /// "+1 more": the codes past the strips, in a menu on the line.
-    func showMenuForMore(of message: ChatMessage, cell: ChatMessageCell) {
-        guard let frame = cell.packageMoreFrame else { return }
-        Signposts.signposter.emitEvent(Signposts.packageMoreMenu)
-        let point = cell.convert(CGPoint(x: frame.midX, y: frame.midY), to: collectionView)
-        failedMenu.presentEditMenu(with: UIEditMenuConfiguration(identifier: "package:\(message.id.uuidString)" as NSString, sourcePoint: point))
-    }
-
-    func packageMoreMenu(_ identifier: String) -> UIMenu? {
-        guard let message = packageMoreMessage(identifier), let index = indexByMessage[message.id] else { return nil }
-        let codes = rows[index].packageCodes.dropFirst(FixedChoices.packageStripsPerMessage)
-        guard !codes.isEmpty else { return nil }
-        return UIMenu(children: codes.map { code in
-            UIMenu(
-                title: "\(code.carrier.name) · \(PackageCode.shortened(code.key))", image: UIImage(systemName: "shippingbox"),
-                children: packageItems(for: code, of: message, named: true, inEditMenu: true)
-            )
-        })
-    }
-
-    func packageMoreRect(_ identifier: String) -> CGRect? {
-        guard let message = packageMoreMessage(identifier), let index = indexByMessage[message.id],
-              let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? ChatMessageCell, let frame = cell.packageMoreFrame
-        else { return nil }
-        return cell.convert(frame, to: collectionView)
-    }
-
-    private func packageMoreMessage(_ identifier: String) -> ChatMessage? {
-        guard identifier.hasPrefix("package:"), let id = UUID(uuidString: String(identifier.dropFirst("package:".count))) else { return nil }
-        return shownMessages().first { $0.id == id }
     }
 
     /// Rows measured before Apple's word on a weak code (`packageAgreementPending`): asked once,

@@ -226,7 +226,7 @@ final class PlainTeamTests: XCTestCase {
         let app = launch("team-device")
         XCTAssertTrue(open(app), "Plain Team opens")
         let state = app.descendants(matching: .any).matching(identifier: "team.device.state")
-        XCTAssertTrue(state.matching(NSPredicate(format: "label == 'Not shared'")).firstMatch.waitFor(timeout: 5), "the earlier Not Now")
+        XCTAssertTrue(reveal(state.matching(NSPredicate(format: "label == 'Not shared'")).firstMatch, in: app, timeout: 5), "the earlier Not Now")
         ask("can I save my card on this version", in: app)
         let share = app.buttons["team.device.share"].firstMatch
         XCTAssertTrue(share.waitFor(timeout: 5), "the device card")
@@ -238,6 +238,9 @@ final class PlainTeamTests: XCTestCase {
         XCTAssertTrue(rows.matching(NSPredicate(format: "label BEGINSWITH 'iOS '")).firstMatch.exists, "the iOS row")
         XCTAssertTrue(rows.matching(NSPredicate(format: "label == 'iPhone 17 Pro'")).firstMatch.exists, "the exact model")
         XCTAssertTrue(rows.matching(NSPredicate(format: "label == 'English'")).firstMatch.exists, "the language")
+        let note = app.descendants(matching: .any).matching(identifier: "team.device.note").firstMatch
+        XCTAssertEqual(note.label, "Goes to Plain's AI for today's answers.", "where the details go (A8)")
+        XCTAssertTrue(rows.firstMatch.frame.minY < note.frame.minY && note.frame.maxY <= share.frame.minY + 1, "under the details, above the buttons")
         shot("team-device-card")
         tapOnceStill(share, in: app)
         XCTAssertTrue(state.matching(NSPredicate(format: "label == 'Shared'")).firstMatch.waitFor(timeout: 5), "it folds to Shared")
@@ -291,6 +294,130 @@ final class PlainTeamTests: XCTestCase {
         XCTAssertTrue(heading.waitFor(timeout: 10), "the Links heading")
         XCTAssertEqual(heading.label, "Links")
         XCTAssertFalse(linked.segmentedControls["chat.gallery.tabs"].firstMatch.exists, "no switcher")
+    }
+
+    // MARK: The AI card (team-ai-consent, 2026-12-20)
+
+    /// An account that never answered: the first question shows the card and waits on it. Nothing
+    /// is answered until a choice; VoiceOver reads the card top to bottom.
+    func testTheFirstQuestionShowsTheAICardAndWaits() throws {
+        let app = launch("team-ai")
+        XCTAssertTrue(open(app), "Plain Team opens")
+        ask("where do I keep my cards", in: app)
+        let title = element("team.ai.title", in: app)
+        XCTAssertTrue(title.waitFor(timeout: 8), "the card")
+        XCTAssertEqual(title.label, "Answer with Plain's AI?")
+        let body = element("team.ai.body", in: app), privacy = element("team.ai.privacy", in: app)
+        let notNow = app.buttons["team.ai.notNow"].firstMatch, allow = app.buttons["team.ai.allow"].firstMatch
+        XCTAssertTrue(body.exists && privacy.exists && notNow.exists && allow.exists, "the card's parts")
+        XCTAssertTrue(title.frame.minY < body.frame.minY && body.frame.minY < privacy.frame.minY && privacy.frame.minY < notNow.frame.minY,
+                      "title, body, link, then the buttons")
+        // Side by side: Not Now, then Allow. Stacked where they don't fit (a narrow pane, large
+        // text): Allow on top, the system's order for a stacked pair.
+        let sideBySide = abs(notNow.frame.midY - allow.frame.midY) < 4
+        XCTAssertTrue(sideBySide ? notNow.frame.minX < allow.frame.minX : allow.frame.minY < notNow.frame.minY, "the buttons' order")
+        XCTAssertFalse(answer(app).waitFor(timeout: 2), "nothing answered before a choice")
+        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Plain Team, Automatic answers'")).firstMatch.exists,
+                       "no line under the name before a choice")
+        shot("team-ai-card")
+    }
+
+    /// Allow: the card folds to its line, plain text, and the question goes to Plain's AI.
+    func testAllowSendsTheQuestionToPlainsAI() throws {
+        let app = launch("team-ai")
+        XCTAssertTrue(open(app), "Plain Team opens")
+        ask("where do I keep my cards", in: app)
+        let allow = app.buttons["team.ai.allow"].firstMatch
+        XCTAssertTrue(allow.waitFor(timeout: 8), "the card")
+        tapOnceStill(allow, in: app)
+        XCTAssertTrue(reveal(answer(app), in: app, timeout: 8), "the AI's answer")
+        let line = element("team.ai.state", in: app)
+        XCTAssertTrue(reveal(line, in: app), "the folded line")
+        XCTAssertEqual(line.label, "Answers from Plain's AI")
+        XCTAssertNotEqual(line.elementType, .button, "a yes is for good: its line is no button")
+        XCTAssertFalse(app.buttons["team.ai.allow"].firstMatch.exists, "the card folded")
+        // The card is not shown again.
+        ask("and where is my history", in: app)
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Search History")).firstMatch
+            .waitFor(timeout: 8), "the second answer")
+        XCTAssertFalse(element("team.ai.title", in: app).exists, "no second card")
+        shot("team-ai-allowed")
+    }
+
+    /// Not Now: the card folds to "Automatic answers", and the question gets the automatic answer.
+    func testNotNowGivesTheAutomaticAnswers() throws {
+        let app = launch("team-ai")
+        XCTAssertTrue(open(app), "Plain Team opens")
+        ask("where do I keep my cards", in: app)
+        let notNow = app.buttons["team.ai.notNow"].firstMatch
+        XCTAssertTrue(notNow.waitFor(timeout: 8), "the card")
+        tapOnceStill(notNow, in: app)
+        let line = element("team.ai.state", in: app)
+        XCTAssertTrue(reveal(line, in: app), "the folded line")
+        XCTAssertEqual(line.label, "Automatic answers")
+        let bylines = app.descendants(matching: .any).matching(identifier: "team.byline")
+        XCTAssertTrue(bylines.matching(NSPredicate(format: "label == 'Automatic'")).firstMatch.waitFor(timeout: 5), "an automatic answer")
+        XCTAssertFalse(answer(app).exists, "nothing from Plain's AI")
+        shot("team-ai-not-now")
+    }
+
+    /// Declined, then allow later (owner, 2026-12-20): a tap on "Automatic answers" opens the same
+    /// card; Allow there, and the next question goes to Plain's AI.
+    func testDeclinedThenAllowLater() throws {
+        let app = launch("team-ai")
+        XCTAssertTrue(open(app), "Plain Team opens")
+        ask("how do I zoom", in: app)
+        let notNow = app.buttons["team.ai.notNow"].firstMatch
+        XCTAssertTrue(notNow.waitFor(timeout: 8), "the card")
+        tapOnceStill(notNow, in: app)
+        let line = element("team.ai.state", in: app)
+        XCTAssertTrue(reveal(line, in: app), "the folded line")
+        tapOnceStill(line, in: app)
+        let allow = app.buttons["team.ai.allow"].firstMatch
+        XCTAssertTrue(allow.waitFor(timeout: 3), "the card again")
+        shot("team-ai-reopened")
+        tapOnceStill(allow, in: app)
+        let allowed = app.descendants(matching: .any).matching(identifier: "team.ai.state").matching(NSPredicate(format: "label == %@", "Answers from Plain's AI")).firstMatch
+        XCTAssertTrue(reveal(allowed, in: app), "allowed")
+        ask("where do I keep my cards", in: app)
+        XCTAssertTrue(answer(app).waitFor(timeout: 8), "the AI's answer")
+        XCTAssertFalse(element("team.ai.title", in: app).exists, "no card")
+    }
+
+    /// The account answered on another device (or before a reinstall): no card.
+    func testAnAccountThatAllowedSeesNoCard() throws {
+        let app = launch("team-ai", extra: ["-PlainFixtureTeamAccountChoice", "yes"])
+        XCTAssertTrue(open(app), "Plain Team opens")
+        ask("where do I keep my cards", in: app)
+        XCTAssertTrue(answer(app).waitFor(timeout: 8), "the AI's answer")
+        XCTAssertFalse(element("team.ai.title", in: app).exists, "no card")
+    }
+
+    /// On a short chat (the Duo's side pane with the keyboard up) the line may sit above what
+    /// shows: the chat scrolls back to it.
+    /// On the simulator the keyboard typing hid comes back up as the card folds, and the chat can
+    /// stop following the newest: Jump to Latest brings it, as a person would tap it.
+    private func reveal(_ element: XCUIElement, in app: XCUIApplication, timeout: TimeInterval = 3) -> Bool {
+        if element.waitFor(timeout: timeout) { return true }
+        let jump = app.descendants(matching: .any)["chat.jump"].firstMatch
+        if jump.exists, jump.isHittable {
+            jump.tap()
+            if element.waitFor(timeout: 3) { return true }
+        }
+        let chat = app.descendants(matching: .any)["chat.conversation"].firstMatch
+        for _ in 0..<4 where !element.exists {
+            chat.swipeDown()
+            pause(0.5)
+        }
+        return element.exists
+    }
+
+    private func element(_ id: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    private func answer(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "That's AutoFill.")).firstMatch
     }
 
     // MARK: Helpers

@@ -24,12 +24,18 @@ struct CountdownAnswerIntent: LiveActivityIntent {
     @Parameter(title: "Account")
     var accountTag: String?
 
+    /// The card was drawn with an answer waiting when this button was made (countdown-answer-pending):
+    /// a tap on it does nothing, however late iOS hands it to Plain. Nil on cards from older builds.
+    @Parameter(title: "During a Wait")
+    var duringWait: Bool?
+
     init() {}
 
-    init(key: String, answer: String, accountTag: String? = nil) {
+    init(key: String, answer: String, accountTag: String? = nil, duringWait: Bool = false) {
         self.key = key
         self.answer = answer
         self.accountTag = accountTag
+        self.duringWait = duringWait ? true : nil
     }
 
     @MainActor
@@ -38,6 +44,10 @@ struct CountdownAnswerIntent: LiveActivityIntent {
             // Only the app sets the handler: an answer performed anywhere else goes nowhere.
             Logger(subsystem: "dev.abrahamgonzalez.plainbrowser", category: "countdown-card")
                 .error("card answer dropped: performed with no handler (\(Bundle.main.bundleIdentifier ?? "-", privacy: .public))")
+            return .result()
+        }
+        if duringWait == true {
+            await CountdownActivityActions.tappedDuringWait?(key, accountTag)
             return .result()
         }
         await handler(key, answer, accountTag)

@@ -68,10 +68,12 @@ public struct TeamAnswer: Sendable, Equatable {
     /// Kind `device` only: why it asks for the device details (`TeamDeviceReason`); a device ask
     /// without a known reason is not an answer at all.
     public var reason: TeamDeviceReason?
+    /// Kind `consent` only: the epoch of the account's choice the text names.
+    public var epoch: Int?
 
     public init(
         inReplyTo: String, kind: String, text: String, place: String? = nil, offer: String? = nil, ai: Bool = false,
-        reason: TeamDeviceReason? = nil
+        reason: TeamDeviceReason? = nil, epoch: Int? = nil
     ) {
         self.inReplyTo = inReplyTo
         self.kind = kind
@@ -80,7 +82,15 @@ public struct TeamAnswer: Sendable, Equatable {
         self.offer = offer
         self.ai = ai
         self.reason = reason
+        self.epoch = epoch
     }
+
+    /// The kind that carries the account's choice about Plain's AI (team-ai-consent): `yes`, `no`
+    /// or `none` as its text, the choice's epoch in `epoch`. Never shown: the AI card's state.
+    public static let consentKind = "consent"
+    /// What a question says when this build shows the AI card: without the account's yes, Plain
+    /// Team answers with its choice (`consentKind`) instead of an answer.
+    public static let consentCardCapability = "consent"
 
     /// The kind of a device ask (docs/research/team-assistant-next.md §2).
     public static let deviceKind = "device"
@@ -102,10 +112,13 @@ public struct TeamAnswer: Sendable, Equatable {
         // A device ask names why it asks; one with no reason the app knows is dropped.
         let reason = TeamBodies.shortString(o, "reason", max: 16).flatMap(TeamDeviceReason.init(rawValue:))
         if kind == deviceKind, reason == nil { return nil }
+        // The account's choice names one of three states, nothing else.
+        if kind == consentKind, !["yes", "no", "none"].contains(text) { return nil }
+        let epoch = kind == consentKind ? (try? o.int("epoch")).flatMap { $0 <= UInt64(Int.max) ? Int($0) : nil } : nil
         return TeamAnswer(
             inReplyTo: reply, kind: kind, text: text, place: TeamBodies.shortString(o, "place", max: 64),
             offer: TeamBodies.shortString(o, "offer", max: 16), ai: (try? o.bool("ai")) == true,
-            reason: kind == deviceKind ? reason : nil
+            reason: kind == deviceKind ? reason : nil, epoch: epoch
         )
     }
 }
@@ -261,7 +274,8 @@ public enum TeamBodies {
     /// the envelope's sender.
     public static func forget() -> Data { json(["t": "team_forget", "v": 1]) }
 
-    public enum ConsentState: String, Sendable { case yes, no, off }
+    /// `ask` records nothing: Plain Team answers this device with the account's choice.
+    public enum ConsentState: String, Sendable { case yes, no, off, ask }
 
     public static func consent(provider: String, cardVersion: Int, state: ConsentState, epoch: Int) -> Data {
         json(["t": "team_consent", "v": 1, "provider": provider, "card_v": cardVersion, "state": state.rawValue, "epoch": epoch])

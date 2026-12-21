@@ -2107,6 +2107,7 @@ actor MessagesEngine: MessagesBackend {
             continuation.yield(.codeFingerprint(nil))
             continuation.yield(.photos([:]))
             continuation.yield(.joinedKey(false))
+            continuation.yield(.quickReactions(QuickReactions.defaults))
         }
     }
 

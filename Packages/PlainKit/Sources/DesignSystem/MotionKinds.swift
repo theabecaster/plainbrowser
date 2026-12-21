@@ -94,6 +94,17 @@ extension Motion {
     public static let typingDotRest: CGFloat = 0.35
     public static let typingDotStill: CGFloat = 0.6
 
+    // MARK: Waiting: an answer being taken
+
+    /// A countdown answer tapped in the chat until the bubble shows it (countdown-answer-pending,
+    /// owner 2026-12-19): the tapped button holds the press's tint and its emoji breathes between
+    /// full ink and `answerWaitRest`, one breath every `answerWaitPeriod` (the typing dots' pace:
+    /// the conversation's one waiting rhythm). Opacity only, by Core Animation. The other answers
+    /// step back to `answerWaitCalm`. Under Reduce Motion the emoji stands at `typingDotStill`.
+    public static let answerWaitPeriod: TimeInterval = typingDotPeriod
+    public static let answerWaitRest: CGFloat = typingDotRest
+    public static let answerWaitCalm: CGFloat = 0.45
+
     // MARK: Moments
 
     /// A moment the user earned (an account made, the first friend added, the Passport printed):

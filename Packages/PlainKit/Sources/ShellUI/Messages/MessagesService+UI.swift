@@ -1075,6 +1075,8 @@ final class MessagesServiceModel: MessagesUIModel {
         )
     }
 
+    var quickReactions: QuickReactions { service.quickReactions }
+
     func toggleReaction(_ emoji: String, on message: UUID, in conversation: UUID) {
         guard let item = item(message, in: conversation) else { return }
         let mine = item.reactions.first { $0.includesMe }?.emoji
@@ -1284,6 +1286,14 @@ final class MessagesServiceModel: MessagesUIModel {
 
     func enginePeer(of conversation: UUID) -> Friend? {
         service.conversations.first { $0.id == Self.string(conversation) }?.peer
+    }
+
+    /// Someone met in `conversation` (a group's member, a reactor) as safety's sheets take them: a
+    /// report of them reads that conversation; Block or Unblock follows the block list now.
+    func enginePerson(_ person: ChatPerson, in conversation: UUID) -> Friend {
+        let id = Self.string(person.id)
+        let blocked = service.blockedAccountIDs.contains { $0.lowercased() == id }
+        return Friend(id: id, handle: person.handle, name: person.name, conversationID: Self.string(conversation), isBlocked: blocked)
     }
 
     func card(for url: URL, textReady: @escaping @MainActor (PostCard) -> Void) async -> PostCard? {

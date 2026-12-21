@@ -494,6 +494,22 @@ actor FakeServer: MessagesTransport {
     }
     private var reversedHistory: Set<String> = []
 
+    /// Lists the account's own phone signed and published one after another, as `PUT
+    /// /v1/account/devices` takes them: each is the current list in turn and kept for
+    /// `devices/history`. Devices the last one leaves out lose their prekeys. No one is told.
+    func publishLists(_ name: String, _ signed: [SignedDeviceList]) {
+        guard var me = accounts[name] else { return }
+        for list in signed {
+            let json: [String: Any] = ["dl": Base64URL.encode(list.dl), "sig": Base64URL.encode(list.sig)]
+            me.list = json
+            noteList(json, of: name)
+            logList(name, json)
+        }
+        let kept = Self.listDevices(me.list)
+        for d in me.devices.keys where !kept.contains(d) { me.devices[d] = nil }
+        accounts[name] = me
+    }
+
     private func logList(_ name: String, _ list: [String: Any]?) {
         guard let list else { return }
         listLog[name, default: []].append(list)

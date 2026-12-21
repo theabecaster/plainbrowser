@@ -5,17 +5,18 @@ import PerfSignposts
 import SwiftUI
 
 // The Packages update intro's one slide (docs/research/packages-update-intro.md §2; owner,
-// 2026-12-18). Informational: the headline, a small chat made of the real pieces (a bubble with a
-// tracking code, the package strip under it whose glyph fills in as it is saved), the saved
-// package's live status moving from in transit to out for delivery, and one line. No buttons of
-// its own: the update's Done is the way out.
+// 2026-12-18). Informational: the headline, a small chat made of the real pieces (a friend's
+// message, then their next message that is only a tracking code, drawn as the package strip
+// alone, whose glyph fills in as it is saved: packages-polish, owner 2026-12-19), the saved
+// package as Packages lists it, and one line. No buttons of its own: the update's Done is the way
+// out.
 
 /// The words the slide shows (EN here; Spanish in the instance doc's table).
 enum PackagesIntroWording {
-    static let line = String(localized: "Tap a code to open the carrier's page, or save it with a name.")
+    static let line = String(localized: "Tap a tracking number to open the carrier's page, or save it with a name.")
     static let message = String(localized: "Your shoes shipped!")
     static let name = String(localized: "Shoes")
-    static let example = String(localized: "Example: a tracking code in a chat, saved with a name.")
+    static let example = String(localized: "Example: a tracking number in a chat, saved with a name.")
     /// A real UPS test code (its check digit is right): carriers' own examples use it.
     static let code = "1Z999AA10123456784"
     static let carrier = "UPS"
@@ -75,9 +76,9 @@ struct PackagesLine: View {
     }
 }
 
-/// The demo: a friend's message with a code, the strip under it (`ChatPackageStripView`'s look,
-/// drawn in SwiftUI), and once its glyph fills in, the saved package as the Packages place lists
-/// it, named, with the way to its carrier's page. It plays once by itself; a fold rebuilds it at
+/// The demo: a friend's message, then their message that is only a code, which a chat draws as
+/// the strip alone (`ChatPackageStripView`'s look, drawn in SwiftUI), and once its glyph fills in,
+/// the saved package as the Packages place lists it, named, with the way to its carrier's page. It plays once by itself; a fold rebuilds it at
 /// its end (`IntroModel.packagesDemoPlayed`). Under Reduce Motion it shows its end at once.
 struct PackagesDemo: View {
     @Bindable var model: IntroModel
@@ -107,12 +108,11 @@ struct PackagesDemo: View {
         .onDisappear { run?.cancel() }
     }
 
-    /// A friend's message, the code underlined like a link (tracking-codes §7.2).
+    /// A friend's message; the code follows as a message of its own.
     private var bubble: some View {
-        Text("\(PackagesIntroWording.message) \(Text(PackagesIntroWording.code).underline())")
+        Text(PackagesIntroWording.message)
             .font(.body)
             .foregroundStyle(IntroStyle.text)
-            // Wraps, never cut: the code is the point (the Duo's outer screen cut it short).
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
@@ -124,8 +124,9 @@ struct PackagesDemo: View {
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// The strip: the carrier, the code (truncated in the middle) and the package glyph at its
-    /// trailing end, in ink until saved, then filled in the accent.
+    /// The message that is only a code: the strip alone, no bubble around it (the carrier, the
+    /// code truncated in the middle, the package glyph at its trailing end, in ink until saved,
+    /// then filled in the accent), as wide as its words, like a chat's.
     private var strip: some View {
         HStack(spacing: 6) {
             Text(PackagesIntroWording.carrier)
@@ -136,7 +137,6 @@ struct PackagesDemo: View {
                 .foregroundStyle(Color(uiColor: Palette.inkSecondary))
                 .lineLimit(1)
                 .truncationMode(.middle)
-            Spacer(minLength: 4)
             Image(systemName: saved ? "shippingbox.fill" : "shippingbox")
                 .font(.footnote.weight(.semibold))
                 .imageScale(.large)
@@ -150,6 +150,7 @@ struct PackagesDemo: View {
             Capsule().fill(Color(uiColor: Palette.paperCard))
                 .overlay { Capsule().strokeBorder(Color(uiColor: Palette.paperHairline), lineWidth: 0.5) }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     /// The saved package as Packages lists it: its name, the carrier and code, and the way to

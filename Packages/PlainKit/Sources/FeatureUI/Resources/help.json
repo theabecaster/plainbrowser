@@ -275,10 +275,10 @@
   },
   {
    "id": "ai-answers",
-   "title": "AI Answers in this chat",
+   "title": "Plain's AI in this chat",
    "titles": {
-    "en": "AI Answers in this chat",
-    "es": "AI Answers: respuestas con IA en este chat"
+    "en": "Plain's AI in this chat",
+    "es": "La IA de Plain en este chat"
    },
    "keys": {
     "en": [
@@ -289,8 +289,8 @@
      "answers with ai",
      "stop sending to ai",
      "consent",
-     "no thanks",
-     "continue"
+     "not now",
+     "allow"
     ],
     "es": [
      "respuestas con ia",
@@ -300,8 +300,8 @@
     ]
    },
    "context": {
-    "en": "Chat with Plain Team: every question goes to Plain's AI, with no switch.",
-    "es": "Chat con Plain Team: cada pregunta va a la IA de Plain, sin interruptor."
+    "en": "Chat with Plain Team: the first question asks once whether Plain's AI may answer; Not Now gives automatic answers.",
+    "es": "Chat con Plain Team: la primera pregunta pide una vez permiso para la IA de Plain; Ahora no da respuestas automáticas."
    },
    "asks": {
     "en": [
@@ -310,7 +310,7 @@
      "what gets sent along with my question",
      "what is that card asking about ai",
      "how do i turn ai answers back on",
-     "i tapped continue and want to undo it",
+     "i tapped not now and want ai answers",
      "keep my questions on my phone"
     ],
     "es": [
@@ -325,12 +325,12 @@
    "kind": "privacy",
    "since": 2612091530,
    "answer": {
-    "en": "Every question you write here goes to Plain's AI, which answers from Plain's help, and its answers are marked as AI. There's no switch or card for it: writing here is the choice. Older versions of Plain asked first with an Answers with AI card; there's none now.",
-    "es": "Cada pregunta que escribes aquí va a la IA de Plain, que responde con la ayuda de Plain, y sus respuestas llevan la etiqueta AI. No hay interruptor ni tarjeta: escribir aquí es la elección. Las versiones anteriores de Plain preguntaban antes con una tarjeta Answers with AI; ya no."
+    "en": "The first time you ask here, a card asks \"Answer with Plain's AI?\". Allow: your messages here go to Plain's AI so it can answer, and its answers are marked as AI. Not Now keeps Plain's AI out: answers are automatic, from Plain's help on your iPhone.",
+    "es": "La primera vez que preguntas aquí, una tarjeta dice \"¿Responder con la IA de Plain?\". Con Permitir, tus mensajes aquí van a la IA de Plain para que responda, y sus respuestas llevan la etiqueta AI. Con Ahora no, las respuestas son automáticas, de la ayuda de Plain en tu iPhone."
    },
    "body": {
-    "en": "Every question you write here goes to Plain's AI, which answers from Plain's help, and its answers are marked as AI. There's no switch or card for it: writing here is the choice. Older versions of Plain asked first with an Answers with AI card; there's none now.\n\nYou can mute, delete or block this chat like any other.",
-    "es": "Cada pregunta que escribes aquí va a la IA de Plain, que responde con la ayuda de Plain, y sus respuestas llevan la etiqueta AI. No hay interruptor ni tarjeta: escribir aquí es la elección. Las versiones anteriores de Plain preguntaban antes con una tarjeta Answers with AI; ya no."
+    "en": "The first time you ask here, a card asks \"Answer with Plain's AI?\". Allow: your messages here go to Plain's AI so it can answer, and its answers are marked as AI. Not Now keeps Plain's AI out: answers are automatic, from Plain's help on your iPhone.\n\nChanged your mind after Not Now? Tap \"Automatic answers\" in the chat and choose Allow. Once you allow it, it stays on for your account on every device. If you wrote to Plain Team before the card came back, it's already allowed.\n\nThere is no switch to turn it off. You can mute, delete or block this chat like any other.",
+    "es": "La primera vez que preguntas aquí, una tarjeta dice \"¿Responder con la IA de Plain?\". Con Permitir, tus mensajes aquí van a la IA de Plain para que responda, y sus respuestas llevan la etiqueta AI. Con Ahora no, las respuestas son automáticas, de la ayuda de Plain en tu iPhone.\n\n¿Cambiaste de idea después de Ahora no? Toca \"Respuestas automáticas\" en el chat y elige Permitir. Una vez que la permites, sigue así para tu cuenta en todos tus dispositivos. Si escribiste a Plain Team antes de que volviera la tarjeta, ya está permitida."
    },
    "changed": []
   },
@@ -823,6 +823,8 @@
      "autocompletar",
      "tarjeta",
      "guardar tarjeta",
+     "guardar dirección",
+     "aviso para guardar",
      "dirección",
      "rellenar formularios",
      "llenar tarjeta",
@@ -4412,8 +4414,8 @@
     "es": "Los mensajes están cifrados de extremo a extremo: solo los teléfonos de la conversación pueden leerlos. La excepción es este chat: Plain Team es un programa de Plain, que lee lo que le envías."
    },
    "body": {
-    "en": "Messages are end-to-end encrypted: only the phones in the conversation can read them, and Plain's server can't. The exception is this chat: Plain Team is Plain's own program, which reads what you send it.\n\nThat's what you Send to the Team, and your questions with the answers shown, which the team can read for 30 days. Your questions there also go on to Plain's AI. The server sees your username, who is in which chat, and when messages move and how big they are.",
-    "es": "Los mensajes están cifrados de extremo a extremo: solo los teléfonos de la conversación pueden leerlos. La excepción es este chat: Plain Team es un programa de Plain, que lee lo que le envías.\n\nEso es lo que envías con Send to the Team, y tus preguntas con las respuestas que ves, que el equipo puede leer 30 días. Tus preguntas también van a la IA de Plain."
+    "en": "Messages are end-to-end encrypted: only the phones in the conversation can read them, and Plain's server can't. The exception is this chat: Plain Team is Plain's own program, which reads what you send it.\n\nThat's what you Send to the Team, and your questions with the answers shown, which the team can read for 30 days. Once you allow Plain's AI there, your questions also go to it. The server sees your username, who is in which chat, and when messages move and how big they are.",
+    "es": "Los mensajes están cifrados de extremo a extremo: solo los teléfonos de la conversación pueden leerlos. La excepción es este chat: Plain Team es un programa de Plain, que lee lo que le envías.\n\nEso es lo que envías con Send to the Team, y tus preguntas con las respuestas que ves, que el equipo puede leer 30 días. Si permites la IA de Plain, tus preguntas también van a ella."
    },
    "changed": []
   },
@@ -5069,12 +5071,12 @@
    "kind": "absent",
    "since": 2612091530,
    "answer": {
-    "en": "Plain is for iPhone and iPad. There's no Mac, Windows or Android app. With iCloud on, your favorites and reading list follow you to your iPad.",
-    "es": "Plain es para iPhone y iPad. No hay app para Mac, Windows ni Android."
+    "en": "Plain is for iPhone and iPad. With iCloud on, your favorites and reading list follow you to your iPad.",
+    "es": "Plain es para iPhone y iPad. Con iCloud activado, también ves tus favoritos y tu lista de lectura en tu iPad."
    },
    "body": {
-    "en": "Plain is for iPhone and iPad. There's no Mac, Windows or Android app. With iCloud on, your favorites and reading list follow you to your iPad.",
-    "es": "Plain es para iPhone y iPad. No hay app para Mac, Windows ni Android.\n\nCon iCloud activado, también ves tus favoritos y tu lista de lectura en tu iPad."
+    "en": "Plain is for iPhone and iPad. With iCloud on, your favorites and reading list follow you to your iPad.",
+    "es": "Plain es para iPhone y iPad. Con iCloud activado, también ves tus favoritos y tu lista de lectura en tu iPad."
    },
    "changed": []
   },
@@ -5507,6 +5509,81 @@
    "body": {
     "en": "Copy a link anywhere, then tap the address bar in Plain. The first row is Open Copied Link, with the address under it. Tap it and the page opens.\n\nIf the link came from another app, your iPhone may ask first whether Plain can paste it. Allow it once and the page opens.\n\nThe row is there only while a link is copied and you haven't used it yet.",
     "es": "Copia un enlace en cualquier app y toca la barra de direcciones de Plain. La primera fila es Open Copied Link, con la dirección debajo. Tócala y se abre la página. Si el enlace viene de otra app, el iPhone puede preguntar antes si Plain puede pegarlo."
+   },
+   "changed": []
+  },
+  {
+   "id": "packages",
+   "title": "Packages",
+   "titles": {
+    "en": "Packages",
+    "es": "Paquetes"
+   },
+   "keys": {
+    "en": [
+     "packages",
+     "package",
+     "tracking number",
+     "track a package",
+     "track my package",
+     "save a tracking number",
+     "add package",
+     "parcel",
+     "shipment",
+     "delivery",
+     "carrier",
+     "received",
+     "mark received",
+     "where is my package"
+    ],
+    "es": [
+     "paquetes",
+     "paquete",
+     "número de seguimiento",
+     "rastrear un paquete",
+     "guardar un número de seguimiento",
+     "añadir paquete",
+     "envío",
+     "transportista",
+     "recibido",
+     "marcar como recibido",
+     "dónde está mi paquete"
+    ]
+   },
+   "context": {
+    "en": "More menu: tracking numbers you saved, how to save one, how to mark it received.",
+    "es": "Menú More: números de seguimiento guardados, cómo guardar uno y cómo marcarlo como recibido."
+   },
+   "asks": {
+    "en": [
+     "how do i track a package",
+     "save a tracking number",
+     "where are my saved packages",
+     "add a tracking number by hand",
+     "mark a package as received",
+     "delete a saved package",
+     "tracking number in a message",
+     "save the package from the carrier's page"
+    ],
+    "es": [
+     "como rastreo un paquete",
+     "guardar un numero de seguimiento",
+     "donde estan mis paquetes guardados",
+     "anadir un numero de seguimiento a mano",
+     "marcar un paquete como recibido",
+     "borrar un paquete guardado"
+    ]
+   },
+   "place": null,
+   "kind": "howto",
+   "since": 2612202100,
+   "answer": {
+    "en": "Packages keeps your tracking numbers, so the carrier's page is a tap away. They are in More › Packages.",
+    "es": "Paquetes guarda tus números de seguimiento, con la página del transportista a un toque. Están en More › Packages."
+   },
+   "body": {
+    "en": "Packages keeps your tracking numbers, so the carrier's page is a tap away. They are in More › Packages.\n\nTo save one from a chat, tap the tracking number's chip, then Save Package, and give it a name. On a carrier's tracking page, tap the package icon in the address bar to save that page's number. Once saved, the icon is filled, and a tap opens the package.\n\nTo type one in, open More › Packages and tap Add Package (the + in the list's header once you have packages). Type the tracking number and a name, then tap Save.\n\nTap a package, then Track Package to open the carrier's page. There you can also tap Copy Tracking Number, Received or Delete Package. Touch and hold a row for the same.\n\nSwipe a row right for Received: Plain keeps it there for 30 days. Swipe left to delete.",
+    "es": "Paquetes guarda tus números de seguimiento, con la página del transportista a un toque. Están en More › Packages.\n\nPara guardar uno desde un chat, toca el chip del número de seguimiento, luego Save Package, y ponle un nombre. En la página de seguimiento de un transportista, toca el icono de paquete de la barra de direcciones para guardar el número de esa página. Una vez guardado, el icono se rellena, y al tocarlo se abre el paquete.\n\nPara escribir uno a mano, abre More › Packages y toca Add Package (el + del encabezado de la lista cuando ya tienes paquetes). Escribe el número de seguimiento y un nombre, y toca Save.\n\nToca un paquete y luego Track Package para abrir la página del transportista. Ahí también puedes tocar Copy Tracking Number, Received o Delete Package. Mantén pulsada una fila para lo mismo.\n\nDesliza una fila a la derecha para Received: Plain lo guarda ahí 30 días. Desliza a la izquierda para eliminarlo."
    },
    "changed": []
   },
@@ -6431,12 +6508,12 @@
    "kind": "about",
    "since": 2612091530,
    "answer": {
-    "en": "I'm Plain Team: Plain's AI answers here from Plain's help, and its answers are marked as AI.",
-    "es": "Soy Plain Team: la IA de Plain responde aquí con la ayuda de Plain, y sus respuestas llevan la etiqueta AI. No veo chats de otros ni envío mensajes por ti."
+    "en": "I'm Plain Team: once you allow it, Plain's AI answers here from Plain's help, and its answers are marked as AI.",
+    "es": "Soy Plain Team: si la permites, la IA de Plain responde aquí con la ayuda de Plain, y sus respuestas llevan la etiqueta AI. No veo chats de otros ni envío mensajes por ti."
    },
    "body": {
-    "en": "I'm Plain Team: Plain's AI answers here from Plain's help, and its answers are marked as AI.\n\nWhen you tap Send to the Team, what the card shows is shared with the team. You can mute, delete or block this chat like any other. I can't see anyone else's chats, and I can't send messages or change settings for you.\n\nTouch and hold a message here for Copy; my own answers also have Report…. An answer may end with a row naming a place in Plain: tap it to go there.",
-    "es": "Soy Plain Team: la IA de Plain responde aquí con la ayuda de Plain, y sus respuestas llevan la etiqueta AI. No veo chats de otros ni envío mensajes por ti.\n\nMantén pulsado un mensaje para Copy. Si una respuesta termina con una fila que nombra un lugar de Plain, tócala para ir ahí."
+    "en": "I'm Plain Team: once you allow it, Plain's AI answers here from Plain's help, and its answers are marked as AI.\n\nWhen you tap Send to the Team, what the card shows is shared with the team. You can mute, delete or block this chat like any other. I can't see anyone else's chats, and I can't send messages or change settings for you.\n\nTouch and hold a message here for Copy; my own answers also have Report…. An answer may end with a row naming a place in Plain: tap it to go there.",
+    "es": "Soy Plain Team: si la permites, la IA de Plain responde aquí con la ayuda de Plain, y sus respuestas llevan la etiqueta AI. No veo chats de otros ni envío mensajes por ti.\n\nMantén pulsado un mensaje para Copy. Si una respuesta termina con una fila que nombra un lugar de Plain, tócala para ir ahí."
    },
    "changed": []
   },
@@ -6774,8 +6851,8 @@
     "es": "Tu historial, pestañas y datos de sitios se quedan en tu iPhone, y en tu iCloud si lo usas. Plain bloquea rastreadores y no vende nada."
    },
    "body": {
-    "en": "Your history, tabs and website data stay on your iPhone, and in your own iCloud if it's on. Plain blocks trackers on every site, sells nothing, and summaries and translations are made on your iPhone.\n\nOnly Messages, Site Comments, this chat and reporting a summary use Plain's server, and only when you use them. Here, your questions also go to Plain's AI. The full policy is Settings › About › Privacy Policy.",
-    "es": "Tu historial, pestañas y datos de sitios se quedan en tu iPhone, y en tu iCloud si lo usas. Plain bloquea rastreadores y no vende nada.\n\nLos resúmenes y las traducciones se hacen en tu iPhone. Solo Messages, Site Comments, este chat y reportar un resumen usan el servidor de Plain, y solo cuando los usas. Aquí, tus preguntas también van a la IA de Plain. La política completa está en Settings › About › Privacy Policy."
+    "en": "Your history, tabs and website data stay on your iPhone, and in your own iCloud if it's on. Plain blocks trackers on every site, sells nothing, and summaries and translations are made on your iPhone.\n\nOnly Messages, Site Comments, this chat and reporting a summary use Plain's server, and only when you use them. Here, once you allow Plain's AI, your questions also go to it. The full policy is Settings › About › Privacy Policy.",
+    "es": "Tu historial, pestañas y datos de sitios se quedan en tu iPhone, y en tu iCloud si lo usas. Plain bloquea rastreadores y no vende nada.\n\nLos resúmenes y las traducciones se hacen en tu iPhone. Solo Messages, Site Comments, este chat y reportar un resumen usan el servidor de Plain, y solo cuando los usas. Aquí, si permites la IA de Plain, tus preguntas también van a ella. La política completa está en Settings › About › Privacy Policy."
    },
    "changed": []
   },
@@ -6938,7 +7015,10 @@
      "tapback",
      "double tap",
      "remove reaction",
-     "reacting"
+     "reacting",
+     "any emoji",
+     "more emoji",
+     "recent reactions"
     ],
     "es": [
      "reaccionar",
@@ -6948,7 +7028,9 @@
      "corazón",
      "me gusta",
      "doble toque",
-     "reacciono a un mensaje"
+     "reacciono a un mensaje",
+     "cualquier emoji",
+     "más emojis"
     ]
    },
    "context": {
@@ -6960,18 +7042,18 @@
      "put a heart on a message",
      "thumbs up a message",
      "react without writing",
-     "add an emoji to what a friend said",
      "take back a reaction",
      "how do i like a message",
      "double tap to react",
-     "send a quick emoji",
-     "who reacted to my message"
+     "who reacted to my message",
+     "react with any emoji",
+     "why did my reactions change"
     ],
     "es": [
+     "reaccionar con cualquier emoji",
      "poner un corazon a un mensaje",
      "dar un pulgar arriba a un mensaje",
      "reaccionar sin escribir",
-     "agregar un emoji a lo que dijo un amigo",
      "quitar una reaccion",
      "como le doy me gusta a un mensaje",
      "quien reacciono a mi mensaje"
@@ -6981,12 +7063,12 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "In a chat, double-tap a message's text, or touch and hold the message. A row of emoji shows: tap one to react.",
-    "es": "En un chat, toca dos veces el texto de un mensaje, o mantenlo pulsado. Aparece una fila de emoji: toca uno para reaccionar. Tócalo otra vez para quitarlo."
+    "en": "In a chat, double-tap a message's text, or touch and hold the message. A row of emoji shows: tap one to react. For any other emoji, tap the smiley button at the row's end and pick one from the emoji keyboard.",
+    "es": "En un chat, toca dos veces el texto de un mensaje, o mantenlo pulsado. Aparece una fila de emoji: toca uno para reaccionar. Para cualquier otro emoji, toca el botón sonriente al final de la fila y elige uno en el teclado de emojis. Tócalo otra vez para quitarlo."
    },
    "body": {
-    "en": "In a chat, double-tap a message's text, or touch and hold the message. A row of emoji shows: tap one to react.\n\nTap your own emoji again to take it back. You can't react to a message that didn't send.\n\nTo see who reacted, tap the reactions under the message. Each person shows with their emoji, you first: tap your own row to take your reaction back. With more than one kind of emoji, tap one at the top to see only its people, or All for everyone. On a countdown the same list shows who is in, who is late and who can't.",
-    "es": "En un chat, toca dos veces el texto de un mensaje, o mantenlo pulsado. Aparece una fila de emoji: toca uno para reaccionar. Tócalo otra vez para quitarlo.\n\nPara ver quién reaccionó, toca las reacciones debajo del mensaje. Cada persona aparece con su emoji, tú primero: toca tu fila para quitar tu reacción. Con más de un tipo de emoji, toca uno arriba para ver solo a quienes lo usaron, o Todas para ver a todos. En una cuenta atrás la misma lista muestra quién va, quién llega tarde y quién no puede."
+    "en": "In a chat, double-tap a message's text, or touch and hold the message. A row of emoji shows: tap one to react. For any other emoji, tap the smiley button at the row's end and pick one from the emoji keyboard.\n\nThe row learns: an emoji you react with often takes the place of one you don't use, and stays in that place. Your row follows you to your other devices.\n\nTap your own emoji again to take it back. You can't react to a message that didn't send.\n\nTo see who reacted, tap the reactions under the message. Each person shows with their emoji, you first: tap your own row to take your reaction back. With more than one kind of emoji, tap one at the top to see only its people, or All for everyone. On a countdown the same list shows who is in, who is late and who can't.",
+    "es": "En un chat, toca dos veces el texto de un mensaje, o mantenlo pulsado. Aparece una fila de emoji: toca uno para reaccionar. Para cualquier otro emoji, toca el botón sonriente al final de la fila y elige uno en el teclado de emojis. Tócalo otra vez para quitarlo.\n\nLa fila aprende: un emoji con el que reaccionas a menudo ocupa el lugar de uno que no usas, y se queda en ese lugar. Tu fila te sigue a tus otros dispositivos.\n\nPara ver quién reaccionó, toca las reacciones debajo del mensaje. Cada persona aparece con su emoji, tú primero: toca tu fila para quitar tu reacción. Con más de un tipo de emoji, toca uno arriba para ver solo a quienes lo usaron, o Todas para ver a todos. En una cuenta atrás la misma lista muestra quién va, quién llega tarde y quién no puede."
    },
    "changed": []
   },
@@ -10943,7 +11025,7 @@
    "personAuto": "Nope, I'm Plain Team's auto-helper. Want something shared with the team? Just say so.",
    "botAuto": "Yep, I'm Plain Team's auto-helper. Want something shared with the team? Just say so.",
    "privacy": "That's in the Privacy Policy: Settings › About.",
-   "newer": "That's in a newer version of Plain. Update it in the App Store or in TestFlight.",
+   "newer": "That's in a newer version of Plain. Update Plain in the App Store.",
    "othersChats": "I can't see other people's chats, only what you write to me here.",
    "unavailable": "Can't answer right now, sorry. You can still send it to the team:",
    "flowEnd": "Best to send this one to the team: tap Send to the Team."
@@ -10975,7 +11057,7 @@
    "personAuto": "No, soy el ayudante automático de Plain Team. ¿Le paso algo al equipo? Solo dilo.",
    "botAuto": "Sí, soy el ayudante automático de Plain Team. ¿Le paso algo al equipo? Solo dilo.",
    "privacy": "Está en la Privacy Policy: Settings › About.",
-   "newer": "Eso está en una versión más nueva de Plain. Actualízala en el App Store o en TestFlight.",
+   "newer": "Eso está en una versión más nueva de Plain. Actualiza Plain en la App Store.",
    "othersChats": "No puedo ver los chats de otras personas, solo lo que me escribes aquí.",
    "unavailable": "Ahora no puedo responder, perdona. Aún puedes mandárselo al equipo:",
    "flowEnd": "Mejor mandárselo al equipo: toca Send to the Team."

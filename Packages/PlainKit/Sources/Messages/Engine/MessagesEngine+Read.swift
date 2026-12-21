@@ -124,6 +124,8 @@ extension MessagesEngine {
             var photos: [(account: String, file: String)] = []
             /// Changed contacts with an active conversation that has no waiting row yet.
             var keyRowMissing: Set<String> = []
+            /// The quick reactions' row (`ReactionUses.quickRow`).
+            var quickReactions: (revision: UInt64, rows: QuickReactions) = (0, .defaults)
         }
         let waits = waitsSQL()
         // Countdowns are read against server time, shown on this phone's clock (§14 G2).
@@ -147,6 +149,7 @@ extension MessagesEngine {
             // Others' Read shows only while this account sends its own (plan §5, M18).
             let receiptsOn = try Self.readReceiptsOn(db)
             out.blocked = try String.fetchSet(db, sql: "SELECT account_id FROM block")
+            out.quickReactions = try Self.quickReactions(in: db, nowMs: wallNow)
             out.unsent = Int(try db.int("SELECT count(*) FROM outbox WHERE kind = 0 AND state IN (0, 1, 2, 6)") ?? 0)
             out.photos = try Row.fetchAll(
                 db,
@@ -409,6 +412,7 @@ extension MessagesEngine {
         emit(.friends(lists.friends))
         emit(.blocked(lists.blocked))
         emit(.unsentCount(lists.unsent))
+        emitQuickReactions(lists.quickReactions, in: s)
         publishPhotos(friends: lists.photos)
         if let key = s.trust[own.account]?.pinnedKey { emit(.codeFingerprint(SafetyNumber.codeFingerprint(accountKey: key))) }
     }

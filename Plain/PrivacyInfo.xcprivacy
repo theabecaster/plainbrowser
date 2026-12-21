@@ -207,6 +207,15 @@
 				<string>35F9.1</string>
 			</array>
 		</dict>
+		<!-- 54BD.1: a reaction's emoji field asks for the emoji keyboard when it is one of the person's active keyboards (activeInputModes; Messages, any-emoji-reactions). Never sent off the device. -->
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryActiveKeyboards</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>54BD.1</string>
+			</array>
+		</dict>
 	</array>
 </dict>
 </plist>

@@ -42,5 +42,28 @@ struct BlankThumbnailTests {
         }
         #expect(await !ThumbnailService.isFlat(page))
     }
+
+    /// M4: a closed tab, kept for Reopen or not, leaves nothing in the service's bookkeeping, and
+    /// a read of a tab with no picture leaves nothing either: no entry per closed tab for the
+    /// whole session.
+    @Test func closedTabsLeaveNoBookkeeping() async throws {
+        let harness = try await Harness(tabStates: true)
+        defer { harness.cleanUp() }
+        let thumbnails = harness.pool.thumbnails
+        thumbnails.keepsFlatSnapshots = true
+        var stored = 0
+        thumbnails.onStored = { _, _, _ in stored += 1 }
+        for (index, keep) in [false, true, false].enumerated() {
+            let tab = try await harness.loadedTab("/a")
+            let webView = try #require(harness.pool.existingWebView(for: tab))
+            thumbnails.capture(webView, for: tab)
+            try await waitUntil("stored") { stored == index + 1 }
+            #expect(await thumbnails.thumbnail(for: tab.id) != nil)
+            harness.pool.close(tab, keepingSavedState: keep)
+        }
+        for _ in 0..<3 { _ = await thumbnails.thumbnail(for: UUID()) }
+        await thumbnails.fileWorkSettled()
+        #expect(thumbnails.trackedTabs == 0)
+    }
 }
 #endif

@@ -24,6 +24,7 @@ control Every bar control | Page appearance control = page-appearance
 control Every bar control | Pill long press = more-menu
 control Every bar control | Messages glyph in the pill - gone from the app (history only)
 control Every bar control | Site Comments glyph in the pill = site-comments
+control Every bar control | Package glyph in the pill = packages
 control Every bar control | Listen glyph in the pill = listen
 control Every bar control | Reload in the pill - Reload needs no help article
 control Every bar control | Progress bar - how it looks or moves, not something a person asks about
@@ -82,6 +83,7 @@ control 4. The page sheet | Leave Private = private-tabs
 control 4. The page sheet | New Private Tab, Reopen Closed Tab, Archived Tabs = private-tabs, reopen-tab, archived-tabs
 control 4. The page sheet | Downloads = downloads
 control 4. The page sheet | Reading List = reading-list
+control 4. The page sheet | Packages = packages
 control 4. The page sheet | History, Favorites, Settings = add-favorite
 control 5. The tabs menu | New Tab = new-tab
 control 5. The tabs menu | New Private Tab = private-tabs
@@ -287,6 +289,8 @@ control Messages: the interface | Card preview - a chat works as in any messagin
 control Messages: the interface | Jump to latest - a chat works as in any messaging app; no question of its own
 control Messages: the interface | A hold on a message: the message lifts, its menu opens - a chat works as in any messaging app; no question of its own
 control Messages: the interface | Message menu: reactions, Reply - a chat works as in any messaging app; no question of its own
+control Messages: the interface | The quick reactions = reactions
+control Messages: the interface | The emoji button = reactions
 control Messages: the interface | Message menu: Open, Open in <platform>, Copy Link - a chat works as in any messaging app; no question of its own
 control Messages: the interface | Message menu: Copy - a chat works as in any messaging app; no question of its own
 control Messages: the interface | Message menu: Save - a chat works as in any messaging app; no question of its own
@@ -334,6 +338,9 @@ control Post View: the post frame | Share, Copy Link, Send in Plain, Favorite, R
 control Post View: the post frame | Reader, Find on Page, Translate, Zoom, Hide Distracting Item = post-view
 control Messages: Plain Team's chat | Its row in the Messages list = plain-team
 control Messages: Plain Team's chat | "Answers with AI" under the name = plain-team, ai-answers
+control Messages: Plain Team's chat | AI card = ai-answers
+control Messages: Plain Team's chat | The AI card folded: "Answers from Plain's AI" = ai-answers
+control Messages: Plain Team's chat | The AI card folded: "Automatic answers" = ai-answers
 control Messages: Plain Team's chat | "Automatic" / "AI" under a run = plain-team
 control Messages: Plain Team's chat | Composer = plain-team
 control Messages: Plain Team's chat | Place card = plain-team

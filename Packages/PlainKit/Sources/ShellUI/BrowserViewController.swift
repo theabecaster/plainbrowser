@@ -110,6 +110,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     let listenUI = ListenUIState()
     /// Site Comments in this window: the app's hooks, drafts and the open sheet (`SiteComments/`).
     let siteCommentsUI = SiteCommentsUIState()
+    /// The pill's package glyph on a carrier's tracking page (`+PagePackage`).
+    let pagePackageUI = PagePackageUIState()
     /// The gallery, the bar swipe, neighbour previews and the toast.
     let tabsUI = TabsUIState()
     /// Dark Pages' suggestion and crossfades (`+DarkPages`).
@@ -336,6 +338,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Messages, opposite Reload (owner, 2026-12-07; docs/decisions.md, "Messages, easy to find").
         pill.onMessages = { [weak self] in self?.messagesEntryTapped(source: "pill", cause: .user) }
         pill.onComments = { [weak self] in self?.siteCommentsPillTapped() }
+        pill.onPackage = { [weak self] in self?.pagePackageTapped() }
         pill.onReloadFromOrigin = { [weak self] in
             Signposts.signposter.emitEvent(Signposts.reload, "pill from origin")
             self?.bringPageForwardForItsBar()
@@ -691,7 +694,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             let watcher = BarTouchWatcher(
                 onBar: { [weak self] touch in MainActor.assumeIsolated { self?.touchIsOnABar(touch) ?? false } },
                 began: { MainActor.assumeIsolated { gate.touchBegan() } },
-                ended: { MainActor.assumeIsolated { gate.touchEnded() } }
+                ended: { cancelled in MainActor.assumeIsolated { gate.touchEnded(cancelled: cancelled) } }
             )
             barWatchers.append(watcher)
             window.addGestureRecognizer(watcher)
@@ -2507,11 +2510,17 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Tabs. Both make a row of their own (six chips do not fit one row); alone, New Tab
         // leads the places as before.
         let tabsChips = newTabItemForMore(rules) + showAllTabsItemForMore(rules)
+        let places = placesForMore()
         if tabsChips.count > 1 {
             tail.append(.chips(tabsChips))
-            tail.append(.chips(placesForMore()))
+            tail.append(.chips(places))
+        } else if tabsChips.count + places.count > FixedChoices.placesChipsPerRow, let newTab = tabsChips.first {
+            // New Tab and the five places are six: New Tab is a row of its own above them, as a
+            // lone chip is (packages-polish: Packages is always a place now).
+            tail.append(.action(newTab))
+            tail.append(.chips(places))
         } else {
-            tail.append(.chips(tabsChips + placesForMore()))
+            tail.append(.chips(tabsChips + places))
         }
 
         guard rules.shareAndCopy, let tab = currentTab, let url = pageAddress else {
@@ -2666,6 +2675,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// History, Reading List, Favorites and Settings: the app's places, the sheet's last row on
     /// every screen. They dim only while the database opens (the first moments after launch).
+
     private func placesForMore() -> [UIAction] {
         let history = UIAction(title: "History", image: UIImage(systemName: "clock")) { [weak self] _ in
             self?.showHistory(cause: .user)
@@ -2681,8 +2691,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             self?.showSettings()
         }
         settings.accessibilityIdentifier = "menu.settings"
-        // Packages once something is saved (tracking-codes §7.5), after Reading List.
-        let places = [history, readingList] + [packagesMenuItem()].compactMap { $0 } + [favorites, settings]
+        // Packages after Reading List, always (packages-polish, owner 2026-12-19).
+        let places = [history, readingList, packagesMenuItem(), favorites, settings]
         if !sheets.isReady { for item in places { item.attributes = .disabled } }
         return places
     }

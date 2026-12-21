@@ -64,7 +64,7 @@ public actor SyncCoordinator {
     /// What each record carried when it was built for sending (or queued for deletion): the
     /// change's revision (acknowledged exactly, never a newer one), when it was written, and the
     /// value's fingerprint.
-    private struct Sent {
+    private struct Sent: Equatable {
         var revision: Int64?
         var modifiedAt: Date?
         var hash: String?
@@ -445,7 +445,11 @@ public actor SyncCoordinator {
                     if let name = known {
                         let id = CKRecord.ID(recordName: name, zoneID: zone)
                         // The same value as last sent or applied: nothing to send (an echo of a fetched change).
-                        if snapshot.lastHash == payload.fingerprint, snapshot.systemFields != nil, !(entity.kind == .device && deviceRefreshDue) {
+                        // Not while a send of another value (or a delete) is on its way: that one
+                        // lands after, so this change still goes (an edit undone mid-send).
+                        let landing = inflight[id].map { $0.hash != payload.fingerprint } ?? false
+                        if snapshot.lastHash == payload.fingerprint, snapshot.systemFields != nil, !landing,
+                           !(entity.kind == .device && deviceRefreshDue) {
                             toMarkSent.append((entity, change.revision))
                             loserWinners.append((name, zone))
                             continue
@@ -600,10 +604,17 @@ public actor SyncCoordinator {
             }
             var groups: [SavedGroup] = []
             var groupIndex: [ObjectIdentifier: Int] = [:]
+            // Each record stays in flight until its acknowledgment is stored: a push meanwhile
+            // must not take the old `lastHash` for what iCloud holds.
+            var acknowledged: [(CKRecord.ID, Sent?)] = []
             for record in saved {
                 let id = record.recordID
-                guard let database = await resolveDatabase(for: id.zoneID, cache: &zoneCache) else { continue }
-                let sent = inflight.removeValue(forKey: id)
+                guard let database = await resolveDatabase(for: id.zoneID, cache: &zoneCache) else {
+                    inflight[id] = nil
+                    continue
+                }
+                let sent = inflight[id]
+                acknowledged.append((id, sent))
                 let savedRecord = SyncSavedRecord(
                     recordName: id.recordName,
                     systemFields: SyncRecordCodec.encodeSystemFields(record),
@@ -622,6 +633,9 @@ public actor SyncCoordinator {
             for group in groups {
                 do {
                     let result = try await group.database.recordSyncSaves(group.items.map(\.record))
+                    // Changed again while on its way: the engine may have dropped the save queued
+                    // meanwhile with the one it just finished, so the change goes on its own push.
+                    if result.changedSince { schedulePush() }
                     if !result.losers.isEmpty {
                         var loserIDs: [CKRecord.ID] = []
                         for item in group.items {
@@ -646,6 +660,7 @@ public actor SyncCoordinator {
                     WriteFailures.note("sync.markSent", error)
                 }
             }
+            landed(acknowledged)
         }
         if !deleted.isEmpty {
             await forgetDeletedBatch(deleted, zoneCache: &zoneCache)
@@ -659,6 +674,11 @@ public actor SyncCoordinator {
         if !missingDeletes.isEmpty {
             await forgetDeletedBatch(missingDeletes, zoneCache: &zoneCache)
         }
+    }
+
+    /// Acknowledged sends leave `inflight`, unless a newer send of the record replaced them.
+    private func landed(_ acknowledged: [(CKRecord.ID, Sent?)]) {
+        for (id, sent) in acknowledged where inflight[id] == sent { inflight[id] = nil }
     }
 
     private func resolveDatabase(
@@ -680,9 +700,15 @@ public actor SyncCoordinator {
         }
         var groups: [DeletedGroup] = []
         var groupIndex: [ObjectIdentifier: Int] = [:]
+        var acknowledged: [(CKRecord.ID, Sent?)] = []
+        defer { landed(acknowledged) }
         for id in ids {
-            guard let database = await resolveDatabase(for: id.zoneID, cache: &zoneCache) else { continue }
-            let sent = inflight.removeValue(forKey: id)
+            guard let database = await resolveDatabase(for: id.zoneID, cache: &zoneCache) else {
+                inflight[id] = nil
+                continue
+            }
+            let sent = inflight[id]
+            acknowledged.append((id, sent))
             let isPlain = id.zoneID == SyncZone.plain
             let item = SyncDeletedRecord(recordName: id.recordName, revision: sent?.revision, isPlainZone: isPlain)
             let key = ObjectIdentifier(database)
@@ -697,7 +723,8 @@ public actor SyncCoordinator {
         }
         for group in groups {
             do {
-                try await group.database.forgetSyncDeleted(group.items)
+                // Added back while the delete was on its way: it goes again as a new record.
+                if try await group.database.forgetSyncDeleted(group.items) { schedulePush() }
                 if !group.plainNames.isEmpty {
                     retiredDeviceIDs.subtract(group.plainNames)
                 }
@@ -709,6 +736,8 @@ public actor SyncCoordinator {
 
     private func failedSave(_ record: CKRecord, _ error: CKError) async {
         let id = record.recordID
+        // Refused, it is no longer on its way (a retry builds it again, `record(for:)`).
+        let sent = inflight.removeValue(forKey: id)
         switch error.code {
         case .serverRecordChanged:
             if let server = error.serverRecord, server.recordType == SyncRecordType.device {
@@ -734,7 +763,6 @@ public actor SyncCoordinator {
             if let profile = SyncZone.profileID(of: id.zoneID), profile != Profile.defaultID {
                 // Deleted with its profile on another device, or lost (a reset): the next fetch
                 // tells which. Nothing here is deleted for it; only the profile's record does that.
-                inflight[id] = nil
                 missingZones.insert(id.zoneID)
                 transport?.fetchSoon()
             } else {
@@ -749,7 +777,6 @@ public actor SyncCoordinator {
             guard let (_, database) = await database(for: id.zoneID),
                   let entity = try? await database.syncEntity(forRecordName: id.recordName)
             else { return }
-            inflight[id] = nil
             transport?.removePending(saves: [id])
             do { try await database.forgetSyncRecord(id.recordName) } catch { WriteFailures.note("sync.forgetRecord", error) }
             if !(entity.kind == .device && devicePurged) {
@@ -769,7 +796,7 @@ public actor SyncCoordinator {
                   let entity = try? await database.syncEntity(forRecordName: id.recordName)
             else { return }
             // Only the change this request carried; a newer one (a fix) still goes.
-            if let revision = inflight.removeValue(forKey: id)?.revision {
+            if let revision = sent?.revision {
                 do { try await database.markSyncSent(entity, revision: revision) } catch { WriteFailures.note("sync.markSent", error) }
             }
         }
@@ -1102,7 +1129,8 @@ public actor SyncCoordinator {
     /// copy is never left without the data this device holds.
     private func markEverything(_ database: AppDatabase, zone: CKRecordZone.ID) async {
         do {
-            try await database.markEverythingForSync(now: now())
+            // Only what that zone held: a delete waiting for the other zone keeps its record name.
+            try await database.markEverythingForSync(now: now(), kinds: SyncZone.kinds(in: zone))
         } catch {
             WriteFailures.note("sync.markEverything", error)
             // The engine's state is not saved past this, so a quit before the retry lands
@@ -1149,6 +1177,10 @@ public actor SyncCoordinator {
                 WriteFailures.note("sync.devicePurged", error)
                 if isSameRun(generation: generation) { mustRefetch = true }
             }
+            // iCloud holds nothing a history delete held in a profile's database would clear.
+            for (profile, database) in await databases() where profile != Profile.defaultID {
+                do { try await database.dropHeldHistoryClears() } catch { WriteFailures.note("sync.heldClears", error) }
+            }
             return
         }
         do {
@@ -1158,14 +1190,15 @@ public actor SyncCoordinator {
             guard isRunning, isSameRun(generation: generation) else { return }
             mustRefetch = true
             do {
-                try await main.stopSyncTracking()
+                try await main.stopSyncTracking(holdingClears: false)
             } catch {
                 WriteFailures.note("sync.stopTracking", error)
             }
         }
         guard isRunning, isSameRun(generation: generation) else { return }
         for (profile, database) in await databases() where profile != Profile.defaultID {
-            do { try await database.stopSyncTracking() } catch { WriteFailures.note("sync.stopTracking", error) }
+            // iCloud holds nothing a held history delete would clear.
+            do { try await database.stopSyncTracking(holdingClears: false) } catch { WriteFailures.note("sync.stopTracking", error) }
         }
         guard isRunning, isSameRun(generation: generation) else { return }
         for task in observers.values { task.cancel() }

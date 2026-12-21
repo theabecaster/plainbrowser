@@ -1004,6 +1004,14 @@ func (s *Service) DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.
 		`DELETE FROM request_messages WHERE sender = $1 OR conversation_id IN (
 			SELECT m.conversation_id FROM conversation_members m JOIN conversations c ON c.id = m.conversation_id
 			WHERE m.account_id = $1 AND c.kind = 'dm')`,
+		`DELETE FROM request_controls WHERE sender = $1 OR conversation_id IN (
+			SELECT m.conversation_id FROM conversation_members m JOIN conversations c ON c.id = m.conversation_id
+			WHERE m.account_id = $1 AND c.kind = 'dm')`,
+		// Plain Team's record of its DMs with this account (App Review 5.1.1(v), audit A12): the
+		// row is the conversation id alone, but it says the two of them talked.
+		`DELETE FROM team_dms WHERE conversation_id IN (
+			SELECT m.conversation_id FROM conversation_members m JOIN conversations c ON c.id = m.conversation_id
+			WHERE m.account_id = $1 AND c.kind = 'dm')`,
 		`UPDATE conversation_members SET muted_until = NULL, state = 'accepted', requested_by = NULL WHERE account_id = $1`,
 		`DELETE FROM typing_marks WHERE device_id IN (SELECT device_id FROM devices WHERE account_id = $1)`,
 		`DELETE FROM rate_counters WHERE account_id = $1`,

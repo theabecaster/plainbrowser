@@ -35,9 +35,8 @@ New items go under "Open" or "New".
 
 ### Message menu (2026-12-16, lead's design read of ui-reaction-rows)
 
-- **Two rows of reactions sit left:** where a narrow pane splits the six reactions into two rows
-  of three (`reactionRows`), the rows fill about the menu's left 60 % and leave the right empty.
-  Centre them or spread them across the menu, if the system palette allows it.
+- ~~**Two rows of reactions sit left**~~: gone with the rows themselves (any-emoji-reactions,
+  2026-12-19): the menu's reactions are always one row, as many as fit, then the emoji button.
 
 ### Held messages and countdowns (2026-12-15, fix-countdown-hold-lift)
 

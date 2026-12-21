@@ -144,6 +144,80 @@ import Testing
         #expect(engine.blockedIDs == [message.sender.accountID] && model.blocked)
     }
 
+    // MARK: Reactions and group members (App Review 1.2, ugc-report-block)
+
+    /// The group "Saturday hike": Eli's "Count me in", with Dario's ❤️ on it.
+    private func hike(_ engine: FakeEngine) async throws -> (group: String, message: MessageItem, dario: Friend) {
+        _ = try await ana(engine) // the conversations are in
+        let group = try #require(engine.conversations.first { $0.title == "Saturday hike" })
+        // A report's load waits for the group's first window; the thread lives while the model holds it.
+        let loader = ReportModel(target: .conversation(id: group.id), engine: engine)
+        await loader.load()
+        let thread = engine.thread(for: group.id)
+        defer { withExtendedLifetime(loader) {} }
+        let message = try #require(thread.messages.first { $0.text == "Count me in" })
+        let map = try #require(thread.messages.first { $0.text == "Who has the map?" })
+        let dario = Friend(id: map.sender.accountID, handle: map.sender.handle ?? "", name: map.sender.name, conversationID: group.id)
+        return (group.id, message, dario)
+    }
+
+    @Test func aReactionIsReportedAsItsEmoji() async throws {
+        let engine = FakeEngine()
+        let (group, message, dario) = try await hike(engine)
+        let target = ReportTarget.reaction(
+            conversationID: group, messageID: message.id, authorID: message.sender.accountID, reactor: dario, emoji: "❤️"
+        )
+        let model = ReportModel(target: target, engine: engine)
+        await model.load()
+        #expect(model.phase == .ready)
+        let id = ReportedReactionID.make(messageID: message.id, authorID: message.sender.accountID, reactorID: dario.id, emoji: "❤️")
+        #expect(model.selection.chosen == [id])
+        let reaction = try #require(model.candidates.first { $0.id == id })
+        #expect(reaction.reportFullText == "❤️" && reaction.sender.accountID == dario.id)
+        #expect(model.person?.id == dario.id)
+        model.category = .harassment
+        model.alsoBlock = true
+        await model.send()
+        #expect(model.phase == .done(queued: false))
+        let sent = try #require(engine.reports.first)
+        #expect(sent.chosen == [id] && sent.reported == [dario.id])
+        #expect(engine.blockedIDs == [dario.id])
+    }
+
+    /// A reaction this device keeps no envelope for, or changed since the card showed it: nothing
+    /// to send, Block is the way.
+    @Test func aReactionWithoutItsEnvelopeOffersBlock() async throws {
+        let engine = FakeEngine()
+        let (group, message, dario) = try await hike(engine)
+        let nobody = Friend(id: "00000000-0000-7000-8000-00000000ffff", handle: "nobody", conversationID: group)
+        let author = message.sender.accountID
+        for (who, emoji) in [(nobody, "👍"), (dario, "👍")] {
+            let model = ReportModel(
+                target: .reaction(conversationID: group, messageID: message.id, authorID: author, reactor: who, emoji: emoji), engine: engine
+            )
+            await model.load()
+            #expect(model.phase == .empty && model.person?.id == who.id)
+        }
+    }
+
+    /// A group member's row: their latest message in the group starts chosen.
+    @Test func aGroupMemberIsReportedFromTheGroup() async throws {
+        let engine = FakeEngine()
+        let (_, _, dario) = try await hike(engine)
+        let model = ReportModel(target: .person(dario), engine: engine)
+        await model.load()
+        #expect(model.phase == .ready)
+        let chosen = try #require(model.candidates.first { model.selection.isChosen($0.id) })
+        #expect(chosen.text == "Who has the map?" && model.person?.id == dario.id)
+    }
+
+    @Test func reactionIDsRoundTrip() {
+        let parts = ReportedReactionID.parse(ReportedReactionID.make(messageID: "AB-1", authorID: "EF-3", reactorID: "CD-2", emoji: "👩🏽‍🚀"))
+        #expect(parts == ReportedReactionID.Parts(messageID: "ab-1", authorID: "ef-3", reactorID: "cd-2", emoji: "👩🏽‍🚀"))
+        #expect(ReportedReactionID.parse("018f2f6e-0000-7000-8000-000000000001") == nil)
+        #expect(ReportedReactionID.parse("reaction:a::c:x") == nil)
+    }
+
     @Test func hiddenMessagesAreNeverChoicesNorContext() async throws {
         let engine = FakeEngine()
         let dm = try await ana(engine)
@@ -396,4 +470,7 @@ private final class FakeEngine: MessagesSafetyEngine {
     func banRule() async throws -> Int? { rule }
     func mediaHiddenAhead(in conversationID: String) -> Bool? { service.mediaHiddenAhead(in: conversationID) }
     func hiddenAheadIDs(in conversationID: String) -> Set<String> { service.hiddenAheadIDs(in: conversationID) }
+    func reportableReaction(_ reaction: ReportedReactionID.Parts, conversationID: String) async -> Date? {
+        await service.reportableReaction(reaction, conversationID: conversationID)
+    }
 }

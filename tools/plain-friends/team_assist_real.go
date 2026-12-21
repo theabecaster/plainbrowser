@@ -188,8 +188,20 @@ func (a assistAdapter) ChatGen(ctx context.Context, q assist.Querier, account st
 
 // ImplyConsent is assist.Service.ImplyConsent (AssistImplied).
 func (a assistAdapter) ImplyConsent(ctx context.Context, account string) (string, int64, error) {
-	return a.s.ImplyConsent(ctx, account)
+	p, e, err := a.s.ImplyConsent(ctx, account)
+	if errors.Is(err, assist.ErrNoConsent) {
+		return "", 0, errNoConsent
+	}
+	return p, e, err
 }
+
+// ConsentState is assist.Service.ConsentState (AssistImplied).
+func (a assistAdapter) ConsentState(ctx context.Context, account string) (string, int64, error) {
+	return a.s.ConsentState(ctx, account)
+}
+
+// OwnProvider is the provider a team_consent with provider "auto" is about.
+func (a assistAdapter) OwnProvider() string { return a.s.OwnProvider() }
 
 func (a assistAdapter) SetConsent(ctx context.Context, account string, c AssistConsent) error {
 	return a.s.SetConsent(ctx, account, assist.Consent{Provider: c.Provider, State: c.State, CardV: c.CardV, Epoch: c.Epoch})

@@ -31,6 +31,11 @@ protocol ConversationHost: AnyObject {
     func conversationDidDeliverSend(_ conversation: ConversationViewController)
     /// More items for a message's menu (Report, Block), from whoever shows Messages.
     func conversation(_ conversation: ConversationViewController, menuItemsFor message: ChatMessage) -> [UIMenuElement]
+    /// Report… and Block for someone else's reaction, on its row in the who-reacted card.
+    var conversationOffersReactionMenu: Bool { get }
+    func conversation(
+        _ conversation: ConversationViewController, menuItemsForReaction emoji: String, by person: ChatPerson, on message: ChatMessage
+    ) -> [UIMenuElement]
     /// A key change row's Check Code can open the Passport's scanner.
     var conversationCanCheckCode: Bool { get }
     func conversation(_ conversation: ConversationViewController, checkCodeOf person: ChatPerson)
@@ -45,6 +50,10 @@ protocol ConversationHost: AnyObject {
 }
 
 extension ConversationHost {
+    var conversationOffersReactionMenu: Bool { false }
+    func conversation(
+        _ conversation: ConversationViewController, menuItemsForReaction emoji: String, by person: ChatPerson, on message: ChatMessage
+    ) -> [UIMenuElement] { [] }
     func conversation(_ conversation: ConversationViewController, coveredAgain messages: Set<UUID>) {}
     func conversation(_ conversation: ConversationViewController, openPerson mention: ChatMention) {}
     func conversation(_ conversation: ConversationViewController, showPackage key: String) {}
@@ -131,6 +140,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// due until the account has it (`taught` in its settings record); the message it shows on in
     /// this visit; whether it showed on screen and its sweep played.
     var countdownIntroDue = false
+    /// Answers tapped on a countdown that the bubble has not shown yet (countdown-answer-pending):
+    /// the answer, its signpost interval, and the limit after which it goes back.
+    var countdownAnswersWaiting: [UUID: CountdownAnswerWait] = [:]
+    /// Answers that went back while their row was off screen: its Coral edge shows at its next draw.
+    var countdownAnswersRefused: [UUID: CountdownAnswer] = [:]
     var countdownIntroMessage: UUID?
     var countdownIntroShown = false
     var countdownIntroSwept = false
@@ -1883,6 +1897,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // device), wherever the rows put them (an earlier page comes in above the first kept row).
         if hasShownFirstRows, let newest = freshNewest {
             arrived(freshCount, newest: newest, own: freshOwn)
+            teamAICardMayNeedTheRoom(newest)
         }
         // Whether the view follows the newest message with nothing else moving it.
         let follows = mayMove && followsNewest
@@ -2580,6 +2595,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 cell.onTeamAction = { [weak self] message, action in self?.teamAction(action, on: message) }
             }
             cell.packageState = { [weak self] key in self?.packageState(key) ?? (saved: false, name: nil) }
+            // Before the row is filled in: it draws an answer being taken (countdown-answer-pending).
+            cell.countdownWaiting = { [weak self] message in self?.countdownAnswerWaiting(on: message) }
+            cell.countdownRefused = { [weak self] id in self?.takeCountdownRefusal(on: id) }
             cell.configure(rows[indexPath.item], fonts: fonts, pictures: pictures, media: mediaContext)
             cell.onActivateCover = { [weak self, weak cell] in
                 guard let self, let message = cell?.message, message.isCovered else { return false }
@@ -4394,7 +4412,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         for action in ChatInfoView.leaves([menu(for: message)]) where !countdownNames.contains(action.title) {
             if let id = action.accessibilityIdentifier, answerReacts.contains(id) { continue }
             var name = action.title
-            if let id = action.accessibilityIdentifier, id.hasPrefix("chat.react.") {
+            if let id = action.accessibilityIdentifier, id.hasPrefix("chat.react."), id != "chat.react.more" {
                 name = action.state == .on ? MessagesWording.removeReaction(action.title) : MessagesWording.react(action.title)
             }
             // The menu's second line goes with it (Show All, until you leave; Unhide, on all your
@@ -4453,17 +4471,25 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let failed = message.delivery == .failed
         if message.kind == .message, !failed {
             let mine = message.reactions.first { $0.isMine }?.emoji
-            let quick = FixedChoices.messagesQuickReactions.map { emoji in
+            // The account's row (it learns the emoji the person uses), with the user's own reaction
+            // in it however it was made, then the emoji button (any-emoji-reactions).
+            // As many as the menu holds in one row with the emoji button (its width shrinks in a
+            // narrow pane), the lowest-ranked left out first.
+            let count = FixedChoices.messagesMenuReactionCount(width: Double(collectionView.bounds.width))
+            var quick = ReactionUses.row(model.quickReactions.menu(fitting: count), showing: mine).map { emoji in
                 let action = UIAction(title: emoji) { [weak self] _ in self?.react(emoji, to: message) }
                 action.state = emoji == mine ? .on : .off
                 action.accessibilityIdentifier = "chat.react.\(emoji)"
                 return action
             }
-            for row in Self.reactionRows(quick, width: collectionView.bounds.width) {
-                let palette = UIMenu(options: [.displayInline, .displayAsPalette], children: row)
-                palette.preferredElementSize = .small
-                sections.append(palette)
+            let more = UIAction(title: MessagesWording.moreEmoji, image: UIImage(systemName: ChatTapbackView.anyEmojiSymbol)) { [weak self] _ in
+                self?.pickAnyEmoji(for: message)
             }
+            more.accessibilityIdentifier = "chat.react.more"
+            quick.append(more)
+            let palette = UIMenu(options: [.displayInline, .displayAsPalette], children: quick)
+            palette.preferredElementSize = .small
+            sections.append(palette)
         }
         var actions: [UIMenuElement] = []
         if failed {
@@ -4547,16 +4573,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         action.accessibilityIdentifier = "chat.menu.removeMyName"
         return action
-    }
-
-    /// The quick reactions as palette rows: one row of six, or two rows of three, in the same
-    /// order, where the conversation is too narrow for the menu to hold six
-    /// (`FixedChoices.messagesReactionsOneRowMinWidth`; from the bounds the menu gets, never the
-    /// device).
-    static func reactionRows<Element>(_ quick: [Element], width: CGFloat) -> [[Element]] {
-        guard width < CGFloat(FixedChoices.messagesReactionsOneRowMinWidth), quick.count > 3 else { return [quick] }
-        let half = (quick.count + 1) / 2
-        return [Array(quick.prefix(half)), Array(quick.dropFirst(half))]
     }
 
     /// The menu's last section, what takes the message away (`ChatMessageMenuRules.removals`):
@@ -4653,11 +4669,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         let configuration = UIContextMenuConfiguration(identifier: message.id as NSUUID, previewProvider: nil) { [weak self] _ in
             self?.menu(for: message)
-        }
-        // Two rows of reactions read top to bottom wherever the menu opens: the system's own
-        // order would flip them when the menu sits above the message (Codex, ui-reaction-rows).
-        if Self.reactionRows(FixedChoices.messagesQuickReactions, width: collectionView.bounds.width).count > 1 {
-            configuration.preferredMenuElementOrder = .fixed
         }
         return configuration
     }
@@ -4934,8 +4945,6 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             trackPackage(code, from: "tap")
         case .packageSave(let code):
             savePackage(code, of: message, from: cell)
-        case .packageMore:
-            showMenuForMore(of: message, cell: cell)
         case .bubble, .cover, .none:
             break
         }
@@ -5097,11 +5106,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         showTapback(for: message, over: focus)
     }
 
-    private func showTapback(for message: ChatMessage, over focus: UIView) {
+    private func showTapback(for message: ChatMessage, over focus: UIView, picking: Bool = false) {
         tapback?.dismiss(animated: false)
         // A running countdown of someone else's: the double tap offers the answers instead of the
         // reactions, so a stray emoji never wipes one (chat-timer-plan §4.1).
-        if let c = message.countdown, !c.isMine, c.isRunning(at: Date()) {
+        // The menu's emoji button asked for any emoji: the keyboard, not the answers.
+        if !picking, let c = message.countdown, !c.isMine, c.isRunning(at: Date()) {
             let answers = CountdownAnswer.allCases
             let picker = ChatTapbackView(emojis: answers.map(\.emoji), selected: c.myAnswer?.emoji)
             picker.onPick = { [weak self] emoji in
@@ -5114,14 +5124,63 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             return
         }
         let mine = message.reactions.first { $0.isMine }?.emoji
-        let picker = ChatTapbackView(emojis: FixedChoices.messagesQuickReactions, selected: mine)
-        picker.onPick = { [weak self] emoji in
-            guard let self else { return }
-            self.react(emoji, to: message)
-        }
+        let picker = ChatTapbackView(emojis: ReactionUses.row(model.quickReactions.row, showing: mine), selected: mine, anyEmoji: true)
+        // From the keyboard the emoji already on the message stays (`ChatTapbackView` leaves it):
+        // only the row's own button takes a reaction back.
+        picker.onPick = { [weak self] emoji in self?.react(emoji, to: message) }
         picker.onDismiss = { [weak self] in self?.tapback = nil }
+        let id = message.id
+        picker.onKeyboard = { [weak self, weak picker] top in
+            // After the history's own move for the keyboard (a turn later), before the card follows.
+            DispatchQueue.main.async { self?.keepAboveKeyboard(id, keyboardTop: top, room: (picker?.card.bounds.height ?? 0) + 2 * Spacing.s) }
+        }
         tapback = picker
         picker.show(over: focus, in: view, own: message.isOwn)
+        if picking { picker.pickAny() }
+    }
+
+    /// The emoji keyboard came for a message's reaction: the message stays in view between the
+    /// composer and the top, with `room` above it for the quick reactions' card. The history
+    /// moves only as far as it must.
+    private func keepAboveKeyboard(_ id: UUID, keyboardTop: CGFloat, room: CGFloat) {
+        guard let index = indexByMessage[id],
+              let attributes = collectionView.layoutAttributesForItem(at: IndexPath(item: index, section: 0)) else { return }
+        collectionView.layoutIfNeeded()
+        let frame = collectionView.convert(attributes.frame, to: view)
+        let composerTop = composer.convert(composer.bounds, to: view).minY
+        let bottom = min(keyboardTop, composerTop) - Spacing.s
+        let top = view.safeAreaLayoutGuide.layoutFrame.minY + room
+        var delta: CGFloat = 0
+        if frame.minY < top { delta = frame.minY - top } else if frame.maxY > bottom { delta = min(frame.maxY - bottom, frame.minY - top) }
+        guard abs(delta) > 0.5 else { return }
+        let inset = collectionView.adjustedContentInset
+        let maxY = max(-inset.top, collectionView.contentSize.height + inset.bottom - collectionView.bounds.height)
+        var offset = collectionView.contentOffset
+        offset.y = min(max(-inset.top, offset.y + delta), maxY)
+        // A layer animation, so the card that follows a turn later reads where the message lands.
+        if Motion.prefersCrossfade {
+            collectionView.setContentOffset(offset, animated: false)
+        } else {
+            UIView.animate(springDuration: Motion.popoverOpen.duration, bounce: 0) { self.collectionView.setContentOffset(offset, animated: false) }
+        }
+    }
+
+    /// The menu's emoji button: once the message has landed, the quick reactions' card stands
+    /// over it with the emoji keyboard up (any-emoji-reactions). The composer's keyboard does not
+    /// come back meanwhile: the keyboard is the picker's.
+    private func pickAnyEmoji(for message: ChatMessage) {
+        let id = message.id
+        let open = { [weak self] in
+            guard let self, let index = self.indexByMessage[id],
+                  let cell = self.collectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? ChatMessageCell,
+                  let shown = cell.message, let focus = cell.focusView else { return }
+            self.showTapback(for: shown, over: focus, picking: true)
+        }
+        // VoiceOver's action: no menu is closing, the card opens now.
+        guard menuPhase != .none else { return open() }
+        menuLeftConversation = true
+        // A turn after the landing: the menu's window gives the focus back first.
+        afterMenuLanded = { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { open() } }
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
@@ -5521,7 +5580,6 @@ extension ConversationViewController: UIEditMenuInteractionDelegate {
     func editMenuInteraction(
         _ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration, suggestedActions: [UIMenuElement]
     ) -> UIMenu? {
-        if let key = configuration.identifier as? String, let menu = packageMoreMenu(key) { return menu }
         guard let id = configuration.identifier as? UUID ?? (configuration.identifier as? NSUUID).map({ $0 as UUID }),
               let message = shownMessages().first(where: { $0.id == id }), message.delivery == .failed
         else { return nil }
@@ -5546,7 +5604,6 @@ extension ConversationViewController: UIEditMenuInteractionDelegate {
 
     /// The menu points at the message itself (its bubble, card or photos), not at the finger.
     func editMenuInteraction(_ interaction: UIEditMenuInteraction, targetRectFor configuration: UIEditMenuConfiguration) -> CGRect {
-        if let key = configuration.identifier as? String, let rect = packageMoreRect(key) { return rect }
         guard let id = configuration.identifier as? UUID ?? (configuration.identifier as? NSUUID).map({ $0 as UUID }),
               let index = indexByMessage[id],
               let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? ChatMessageCell, let focus = cell.focusFrame

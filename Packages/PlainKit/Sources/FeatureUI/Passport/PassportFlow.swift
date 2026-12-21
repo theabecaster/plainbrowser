@@ -897,10 +897,20 @@ public final class PassportFlow {
         }
     }
 
+    /// The launch's arguments in Debug builds; none in Release, which never reads
+    /// `-PlainDevAccount` (App Store audit A13).
+    private static var launchArguments: [String] {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments
+        #else
+        []
+        #endif
+    }
+
     /// The dev server's account is its name: `-PlainDevAccount <name>` picks one (a fresh name is
     /// a new account, for a sign-up walk), "tester" without it. Lowercased: the server takes only
     /// `[a-z0-9_]` (review round 2: "Tester" was refused).
-    static func developmentAccountName(arguments: [String] = ProcessInfo.processInfo.arguments) -> String {
+    static func developmentAccountName(arguments: [String] = launchArguments) -> String {
         guard let index = arguments.firstIndex(of: "-PlainDevAccount"), arguments.indices.contains(index + 1),
               !arguments[index + 1].isEmpty else { return "tester" }
         return arguments[index + 1].lowercased()

@@ -274,6 +274,20 @@ extension Schema {
         migrator.registerMigration("v17.packagesSync") { db in
             try SyncSchema.createPackages(in: db)
         }
+
+        // A favorite, reading list page or package deleted here leaves `syncExcluded`, so one
+        // added again after a switch of iCloud account syncs (`SyncSchema.createExcludedRelease`).
+        // Triggers only: rows excluded now stay as they are.
+        migrator.registerMigration("v18.syncExcludedRelease") { db in
+            try SyncSchema.createExcludedRelease(in: db)
+        }
+
+        // A kept download remembers its file's identity (`DownloadEntry.fileNumber`), so a file
+        // replaced or moved in Files while Plain was closed is never deleted as the row's. Rows
+        // kept before stay NULL: their identity is unknown, and Delete File removes only the row.
+        migrator.registerMigration("v19.downloadFileNumber") { db in
+            try db.execute(sql: #"ALTER TABLE "downloadEntry" ADD COLUMN "fileNumber" INTEGER"#)
+        }
     }
 
     /// An external-content FTS5 table over `content`, kept in step by triggers, then filled from

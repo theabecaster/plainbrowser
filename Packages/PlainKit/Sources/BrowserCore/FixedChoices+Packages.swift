@@ -10,15 +10,35 @@ extension FixedChoices {
         "tracking", "track", "shipment", "shipping", "package", "parcel", "delivery",
         "guia", "rastreo", "rastrear", "seguimiento", "envio", "paquete", "pedido", "entrega",
     ]
-    /// Strips under one message, at most: a third code and more go to the long-press menu ("+1
-    /// more"), so a pasted list never turns a bubble into a table.
-    public static let packageStripsPerMessage = 2
+    /// Codes drawn as chips inside one message's text, at most (packages-polish, owner
+    /// 2026-12-19): a chip replaces the code where it is written, so a message with a few codes
+    /// reads as written; past this a pasted list keeps its codes as underlined text (a tap still
+    /// tracks, the long-press menu still has every one), and a long list never costs a view per
+    /// code.
+    public static let packageChipsPerMessage = 8
+    /// What Packages takes as a code typed or pasted by hand that none of Plain's rules know
+    /// (`PackageCodes.typed`): one run of letters and digits this long, with at least
+    /// `packageTypedMinimumDigits` digits. Carriers Plain has no rule for (OnTrac, LaserShip,
+    /// China Post, regional couriers) use 8 to 35 characters; a word or a sentence is not a code.
+    public static let packageTypedLength = 8...40
+    public static let packageTypedMinimumDigits = 4
+    /// Captioned chips one row of More's page sheet holds on the narrowest phone (the SE): five
+    /// places fit with each caption whole (`PageSheet`, "Five places chips: measured"); six do not,
+    /// so with Packages always a place, New Tab takes a row of its own (packages-polish).
+    public static let placesChipsPerRow = 5
+    /// The most text Add Package reads for a code: a pasted message is a few lines; past this it
+    /// is a page's text, and no code is looked for in it.
+    public static let packageTypedInputLimit = 2_000
     /// A received package stays in Packages' Received section this long, then goes: a delivered
     /// package is clutter, and the chat still has the code.
     public static let packageReceivedKeep: TimeInterval = 30 * 24 * 60 * 60
     /// Digits a text needs before any rule runs (the prefilter): every code Plain knows has at
     /// least nine (an S10 code), so a message with fewer skips recognition at once.
     public static let packageMinimumDigits = 9
+    /// The longest value a carrier's tracking address may hold for the pill's package glyph
+    /// (`PackagePages`): a code is at most `packageTypedLength`'s 40 letters and digits, written
+    /// with a few spaces or dashes; a longer value is something else and is not read.
+    public static let packagePageValueLimit = 64
     /// Saved packages a list reads at most: years of parcels, one cheap indexed read.
     public static let packagesLimit = 1_000
 

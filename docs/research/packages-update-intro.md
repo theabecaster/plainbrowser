@@ -64,7 +64,7 @@ Informational: no buttons of its own. One slide, so no rings and no Skip; Done i
 - **Motion:** 1 s after it arrives the glyph turns `shippingbox.fill` in the accent (a symbol
   replace), and the card rises in (`IntroMotion.enter`). It plays once (`IntroModel.packagesDemoPlayed`); a fold rebuilds
   it at its end. **Reduce Motion:** the end at once, still. Signpost `intro.packagesDemo`.
-- **Line:** "Tap a code to open the carrier's page, or save it with a name."
+- **Line:** "Tap a tracking number to open the carrier's page, or save it with a name."
 - **Fit:** the phone layout is a `ViewThatFits`: near the window when it fits, else one scroll
   view (the largest text sizes, the Duo's outer screen at large sizes), like Browse for Me. The
   demo caps at `.xxxLarge`, as the other demos. **Wide and regular layouts:** the headline and the
@@ -80,12 +80,12 @@ Informational: no buttons of its own. One slide, so no rings and no Skip; Done i
 | Where | English | Spanish |
 |---|---|---|
 | Headline | Packages, *tracked* | Paquetes, *rastreados* |
-| Line under the demo | Tap a code to open the carrier's page, or save it with a name. | Toca un código para abrir la página de la paquetería, o guárdalo con un nombre. |
+| Line under the demo | Tap a tracking number to open the carrier's page, or save it with a name. | Toca un número de rastreo para abrir la página de la paquetería, o guárdalo con un nombre. |
 | Demo bubble | Your shoes shipped! | ¡Ya enviaron tus zapatos! |
 | Demo card's name | Shoes | Zapatos |
-| Demo, VoiceOver | Example: a tracking code in a chat, saved with a name. | Ejemplo: un código de rastreo en un chat, guardado con un nombre. |
+| Demo, VoiceOver | Example: a tracking number in a chat, saved with a name. | Ejemplo: un número de rastreo en un chat, guardado con un nombre. |
 | Onboarding row title | Packages, Tracked | Paquetes rastreados |
-| Onboarding row line | Codes in chats open the carrier's page. | Los códigos en los chats abren la página de la paquetería. |
+| Onboarding row line | Tracking numbers in chats open the carrier's page. | Los números de rastreo en los chats abren la página de la paquetería. |
 
 "UPS" and the code are not translated.
 

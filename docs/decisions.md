@@ -2003,6 +2003,14 @@ simulator's 24 pt status bar had hidden this.
   Duo simulator, Release, five launches each, `dev` then this branch back to back (machine load
   about 860, so noisy): `launch.firstFrame` median 937 → 908 ms, `launch` (main to field) 592 →
   634 ms (fastest runs 562 and 575 ms). Within noise; confirm with the device perf gate.
+- **A widget that could not read its favorites tries again** (bug audit W13, 2026-12-20). The
+  search widget's timeline is `.never`: the app reloads it when the favorites change. A read that
+  fails (a file the lock keeps closed, a damaged one; not a missing one, which is an empty list)
+  gets `.after(15 min)` (`SearchWidgetContent.retryAfterFailedRead`), about as often as WidgetKit's
+  budget refreshes a widget all day. On the app's side a failed write is never remembered as
+  written, so the same list is written again.
+- **A link with no host is no command** (bug audit M12): `https:///x`, from another app or in a
+  `plainbrowser://open` link, opens nothing and leaves the intro to show.
 
 ## UX audit fixes (2026-11-27)
 
@@ -7580,6 +7588,26 @@ entry's bullets).
   Plain keeps, with no question.
 - **Re-enabling iCloud for Plain merges** this device's data with iCloud's: deletes made while it
   was off don't reach the other devices.
+- **Integrity rules (fix-sync-integrity, 2026-12-20, bug audit D2 D4 D5 D8 D9 W16 M3):**
+  - A history delete not yet sent when sync stops (iCloud off, sign-out, a switch) is held for its
+    account (`heldHistoryClears`, kept across stops) and goes back into the outbox, and into the
+    deletes fetched visits are checked against, when that account starts again; never for another
+    account, and not after a purge (iCloud holds nothing to clear).
+  - "Same value as last sent" skips a send only when no send of another value (or a delete) of that
+    record is on its way; an acknowledged save or delete whose thing changed meanwhile pushes again.
+  - A `HistoryClear` whose `url` field is there but unreadable is dropped: only a record with no
+    `url` field deletes every page. No `scope` field: a new field needs a CloudKit Production
+    schema deploy, and a TestFlight build never depends on a console step.
+  - A zone lost in iCloud (`zoneNotFound`, encrypted data reset) forgets and re-marks only the
+    kinds that zone holds (`SyncZone.kinds(in:)`); the other zone's record names, and its pending
+    deletes, stay.
+  - A fetched reading list note that is a `SyncLimits.excerpt`-long prefix of the longer note kept
+    here never replaces it (notes are cut to 1,000 characters on the way up).
+  - Another device's page delete takes that page's address-bar picks only up to the delete's time.
+  - Another device's history delete stops an import under way, as a local one does.
+  - Deleting a favorite, reading list page or package drops it from `syncExcluded` (triggers,
+    `v18.syncExcludedRelease`): added again after a switch of account, it syncs to that account.
+    Rows excluded before this build stay excluded.
 - **Status:** no sync UI. iCloud full is the one state that needs the user: a toast once per
   launch. Everything else (offline, signed out, rate limits) waits quietly.
 - **Test isolation:** an isolated run never makes the engine or touches iCloud
@@ -9915,9 +9943,8 @@ routing.
   Accept, on the avatar's lower corner over the paper's color.
 - **"Can't verify this group. Start a new one."** The next step (protocol §10 rule 9: nothing
   brings such a group back; a new group does).
-- **Update Plain (review §4)** under "Update Plain to use Messages." opens TestFlight
-  (`itms-beta://`), where every build comes from until the App Store release changes
-  `FixedChoices.passportUpdateURL`; without TestFlight, its App Store page.
+- **Update Plain (review §4)** under "Update Plain to use Messages." opens Plain's App Store page
+  for every install (`FixedChoices.passportUpdateURLs`; 2026-12-20, see "Leftovers" below).
 - **The Name screen (M26 leftover):** "Name" while `profilePhotoToFriends` is off; "Name and
   Photo" again since 2026-12-07.
 - **Site Comments on a phone setting up (review §4):** `SiteCommentsAccount.settingUp`, one line
@@ -10435,6 +10462,14 @@ owner's call: move the transport to one with no prohibited string, or leave Peop
   the menu showed, so the step is decided by the focus at the press; the return tries a few
   times while the menu's window may still hold the focus. Test: `MessageMenuKeyboardTests` (it
   fails without the change: "the keyboard goes down for the menu").
+  The rule, as in iMessage: the keyboard comes back only when the composer held it at the press
+  (the keys up for typing, a draft or not); with it down, closing a menu never raises it. A
+  draft is not required: iMessage keeps keys that were up whether or not anything was typed.
+  The "composer takes the keyboard back" seen on the Duo's inner pane (2026-12-19) was the hold
+  tests' close tap at a fixed place landing on the menu's Reply, which rightly takes the field;
+  the tests now tap clear of the menu (`closeMessageMenu`) and assert no field holds the keys
+  after a close (`MessageHoldTests/testAClosedMenuLeavesTheKeyboardDown`,
+  `testAKeyboardUpBeforeAHoldComesBack`).
 - **People Nearby's capture on the Duo's inner sheet**: a test fault. Asking whether the row was
   hittable while it had no frame yet failed the test ("Activation point invalid"), and a whole
   `swipeDown` passed the row to the Passport's top, so the collapse tap never came. The test reads
@@ -18700,6 +18735,8 @@ plus `ensuredMargin` (0.25 s) if the bridge never calls, once either way.
 
 ## Plain Team: the AI answers every question; no consent card, no AI Answers switch (owner, 2026-12-17)
 
+Replaced on 2026-12-20 by "Plain Team asks before its AI reads".
+
 The owner: "no need to have automated responses, just have it be AI, and no need to approve anything
 in the chat; just have AI reply, marked as AI is fine, but the accepting thing I don't like." He
 accepts the App Review 5.1.2(i) risk of no in-chat permission; the privacy policy says it.
@@ -19056,10 +19093,11 @@ owner's decisions below override it where they differ.
 - **The carrier's own page, never Apple's.** `trackingURL` from DataDetector goes through
   Apple's redirect; Plain builds the carrier's address itself (`PackageCarrier.trackingURL`).
   Carriers with no address that takes a code (Estafeta, Correos de México, Correo Argentino) copy
-  the code, say "Code copied" and open their tracking page.
+  the code, say "Tracking number copied" and open their tracking page.
 - **The strip sits under the bubble** (and its reactions), not inside it: one per code, at most
-  two (`FixedChoices.packageStripsPerMessage`), then "+N more". Codes are not recognized in
-  messages still sending or failed, nor in automatic answers.
+  two, then "+N more". Replaced on 2026-12-19 by "Packages, polished" below: a message that is
+  only a code is the strip alone, and a code among other words is a chip where it is written.
+  Codes are not recognized in messages still sending or failed, nor in automatic answers.
 - **Saved packages are browser data, not Messages data.** They live in the profile's database
   (`package`, migration v17.packages) and sync with iCloud like the reading list. Clear History
   does not clear them, as it does not clear the reading list.
@@ -19105,8 +19143,140 @@ add Packages as one entry in its smaller-features list." Instance doc:
 - **Music and haptics:** nothing new (update-intro.md §7). One slide plays the update ladder's
   rung 4; the step has no cues or haptics of its own, as the other informational steps.
 - **Onboarding:** one row in "Built to stay out of your way" (`InsideStep` and the wide layout's
-  rows): `shippingbox.fill`, "Packages, Tracked", "Codes in chats open the carrier's page." The
+  rows): `shippingbox.fill`, "Packages, Tracked", "Tracking numbers in chats open the carrier's page." The
   step already scrolls, so it still fits the Duo's outer screen.
+
+## Packages, polished (owner, 2026-12-19, packages-polish)
+
+Owner feedback on TestFlight 2612191241: "packages message seems redundant should be a single
+bubble that looks just like the bottom bar one does now … just ensure there's ways to save and go
+to it like there is now", and "packages in more menu should show regardless of wether you have any
+or not … a way to add a new one from the empty list as well as the list with items already … the
+experience should just be improved over all".
+
+- **A message that is only a tracking code is the strip alone** (owner's choice): the carrier, the
+  code and the save glyph in the strip's capsule, with no text bubble. Whitespace and line breaks
+  around the code do not count (`PackageCodes.codeOnly`). It is the message's bubble: the hold
+  lifts the capsule, reactions sit on its foot, a reply swipe and the menu work as on any bubble,
+  on both sides of the chat the same paper capsule. A quote, a countdown, a photo, a card or a
+  mention keeps the text bubble.
+- **A code among other words is a chip where it is written**, in the same strip style (carrier,
+  code, glyph), and nothing sits under the bubble. Why a chip in place and not strips under the
+  bubble: the code is already in the words, so a strip under them said it twice (the owner's
+  "redundant"); in place, several codes read as the sentence wrote them ("RB…, TBA… and PQ…"), with
+  no second list to match against the first. The chip is a text attachment as wide as the strip
+  (a TextKit attachment, so a code never breaks across lines) with the strip's view over it, so
+  its glyph still fills when saved. Measured off the main thread with the rest of the row.
+- **"+N more" is gone.** It existed so strips under a bubble never stacked into a table; chips in
+  the text don't stack. Up to `FixedChoices.packageChipsPerMessage` (8) codes are chips; past that
+  a pasted list keeps its codes as underlined text (a tap tracks) so a long list never costs a
+  view per code. The long-press menu still lists every code, each its own submenu.
+- **Packages is always in More**, after Reading List, dimmed only while the database opens. With
+  New Tab that makes six chips on the phone bar's row, which the SE cannot fit: New Tab then
+  takes a row of its own above the places, as a lone chip does (`placesChipsPerRow`).
+- **Empty, Packages is designed, not blank:** its glyph, one sentence ("Tracking numbers you save from chats
+  and pages show here.") and one main button, Add Package; no search field over nothing. With
+  packages, "+" in the sheet's header adds one (the header's leading side, where Favorites' Edit
+  and Downloads' Clear sit; Done keeps the trailing side).
+- **Add Package by hand:** one screen pushed in the sheet: the code (monospaced, capitals, no
+  autocorrect), the carrier read under it as typed with the rules a chat uses, a name whose prompt
+  is what an empty name saves as ("UPS package"), and Save. A typed code is the person's word that
+  it is a code, so a digits-only form (FedEx, DHL, Estafeta) needs only its own check, no cue word
+  and no Apple agreement (`PackageCodes.typed`); a strong form is found in a pasted message too.
+  Read off the main thread as the field changes.
+- **An unknown code is saved, with no carrier** (`PackageCarrier.other`): one run of letters and
+  digits, 8 to 40 long with at least 4 digits, groups allowed ("1LS7 2345 …"), never words around a
+  number. Why: Plain's table has a dozen carriers and people get parcels from many more (OnTrac,
+  LaserShip, China Post, local couriers); refusing their codes would make Packages useless for
+  them, and a list of what is coming is worth keeping even without a carrier page. Its Track
+  searches the code with the person's search engine, which names the carrier; Plain still never
+  calls a tracker service (no server call, no status). The row shows its code and day; the add
+  screen says "Carrier unknown". A build before this one shows such a package's carrier as
+  "other" and its Track does nothing (TestFlight only).
+- **Paste with no paste alert:** the system Paste button (`PasteButton`), which hands the text over
+  only on the person's tap, so iOS asks nothing. It shows beside the empty field only when Apple's
+  detector sees a tracking number or a number on the clipboard (`detectedPatterns`: patterns,
+  never the text, so no alert either). The pasted message's code fills the field, its other words
+  stay out. The field's own Paste (the edit menu) works for anything the detector missed. An
+  isolated test run never looks at the clipboard.
+- **The code field asks for tracking numbers** (`textContentType(.shipmentTrackingNumber)`), so
+  iOS offers codes from Mail and Messages above the keyboard. The keyboard comes up once the
+  screen has arrived (`onArrival`: after the push's transition), never during it: rising
+  mid-push drops frames on a phone, and it left XCUITest waiting 60 s for animations that had
+  ended (Plain's main thread idle in the spindump, iPhone 17, 2026-12-19). The tests run this
+  same path; nothing is different in a test run.
+- **A code saved already says so** ("Saved as “Speakers”"), Save stays dimmed, and a tap opens
+  that package: never two of one code.
+- **The update intro's demo** shows the new look: the friend's words, then their message that is
+  only the code, drawn as the strip alone.
+- Signposts: `package.addShow` (Add Package asked for, to its field), `package.addRecognize`,
+  `package.addPaste`, `package.addSave`; `package.moreMenu` went with "+N more".
+
+## Packages from a carrier's page (owner, 2026-12-19, packages-from-page)
+
+Owner: "On a carrier's website, on the tracking page, add a package icon in the address bar,
+fitted into the space by the Site Comments button. It leads you to add the package you are
+tracking in that tab to the saved Packages list."
+
+- **Read from the address, never the page.** Every carrier Plain has a template for puts the code
+  in the address (`PackageCarrier.table`), so the code is read there (`PackagePages.code(in:)`),
+  off the main thread, once per address (`package.pageRead`). No page content is read for it:
+  the three carriers whose code is only in a form (Estafeta, Correos de México, Correo Argentino)
+  get no glyph, and More's Save Package still finds a strong code in a page's text as before.
+- **The shapes, and their sources** (`PackagePages.shapes`). The host is matched whole or as a
+  subdomain's parent, the path by prefix, https only; a value must be a code by Add Package's own
+  rules (`PackageCodes.typed`: a known form with its check, or one run of letters and digits of a
+  code's length), letters and digits only, the whole value (never a code inside other words).
+  "Template" is Plain's own (tracking-codes §3, checked 2026-12-18); "checked" is an HTTP status
+  or redirect read on 2026-12-19 with a phone's user agent and made-up codes.
+  - UPS, `ups.com` under `/track` or `/WebTracking`: `tracknum` (template; checked 200, also with
+    `loc=en_US`), `trackNums` (`/WebTracking/track?track=yes&trackNums=`, checked 200),
+    `InquiryNumber1` (`wwwapps.ups.com/WebTracking/processInputRequest`, checked 200).
+  - USPS, `tools.usps.com/go/TrackConfirmAction…`: `tLabels` (template), its first code when it
+    lists several with commas. USPS answers scripts 403, so no other shape could be checked.
+  - FedEx, `fedex.com` under `/fedextrack`, `/wtrk/track`, `/apps/fedextrack`: `trknbr`
+    (template; checked 301 to `/wtrk/track/?trknbr=`, where the page ends) and `tracknumbers`
+    (checked: `/apps/fedextrack/?tracknumbers=` 301 to `/fedextrack/?tracknumbers=`, 301 to
+    `/wtrk/track/?tracknumbers=`).
+  - DHL, `dhl.com`: `tracking-id` (template; DHL timed out to a script, so its other country and
+    language paths are taken on the template's parameter alone).
+  - Amazon, `track.amazon.com/tracking/<code>` (template; checked 200).
+  - Correos, `correos.es`: `tracking-number` (template; checked 200).
+  - Canada Post, `canadapost-postescanada.ca/track-reperage`: the fragment's `searchFor`
+    (template; the page reads it with its script).
+  - Royal Mail, `royalmail.com/track-your-item`: the fragment's `/tracking-results/<code>`
+    (template; royalmail.com answers scripts 403).
+  - Deutsche Post, `dhl.de`: `piececode` (template; checked 200).
+  - La Poste, `laposte.fr/outils/suivre-vos-envois` (template; checked 200) and its English
+    `/outils/track-a-parcel`, `code` (checked 200).
+- **The carrier is the page's.** A code read from a carrier's page is that carrier's, whatever
+  form it takes (a USPS page tracking an S10 code from China is USPS's; a DHL page's JJD code is
+  DHL's though Plain has no rule for it): the page tracked it, so its Track opens the same page.
+- **The glyph** sits right after Site Comments toward the host (`shippingbox`, outline, in the
+  ink, as Site Comments); once the code is saved, `shippingbox.fill` in the accent, the mark the
+  save left (as the chat strip's saved glyph). Never in a private tab (Packages are the profile's
+  data, and Save Package is never offered there). State rules: docs/state-rules.md §3, "Package
+  glyph in the pill".
+- **A tap, not saved:** Packages opens at Add Package with the code and its carrier filled in and
+  the name focused; the name's prompt ("UPS package") is what an empty name saves as, so Save
+  alone is two taps from the page. The page is kept as the package's source. Save closes the
+  whole sheet onto the page, where the glyph has filled; Back goes to the Packages list. **Saved:**
+  the package's detail opens. Signpost `package.pagePill` ("add" or "saved").
+- **What yields on a narrow pill.** The package glyph takes its place in the existing order: on
+  the phone bar's narrow pill Page Appearance gives its room first, as before; then Messages, the
+  package, Site Comments (Listen never yields). The package
+  goes before Site Comments because Site Comments is the owner's "always there" (2026-12-07) and
+  the package's action stays in More: Save Package offers the address's code first. Carrier hosts
+  are short ("ups.com", "fedex.com"; "tools.usps.com" shows as "usps.com" where the whole host has
+  no room), so on every phone in the matrix both glyphs fit beside the host (proof:
+  build/packages-from-page-proof/).
+- **Read once, decided at the tap.** The address is cut into its path segments, query items and
+  fragment as written, then each value is decoded once, so an encoded "/", "&" or "#" never makes
+  a parameter; routes match whole segments ("/trackanything" is not "/track"). A tap acts only on
+  the answer for the address on screen, and only once the saved packages are read (until then a
+  saved code would look unsaved, so the glyph waits). More's Save Package decides saved or not at
+  the tap too.
+- **No setting.** One FixedChoice: `packagePageValueLimit` (64), the longest value read as a code.
 
 ## Spotlight: no pages (owner, 2026-12-18; lane spotlight-exclude)
 
@@ -19143,6 +19313,75 @@ add Packages as one entry in its smaller-features list." Instance doc:
   activity, indexed App Entity, `updateAppShortcutParameters` or App Shortcut phrase with a
   parameter in app code.
 
+## Messages: react with any emoji; the quick row learns (owner, 2026-12-19, any-emoji-reactions)
+
+Owner: "I want a horizontal list like we have now but I want to add the ability to react with
+any emoji and the whole thing be smart enough so the ones you use ... show in the quick list ...
+have a default few that are what we have now and replace as users get usages." Research:
+docs/research/notes.md, "Tapbacks with any emoji in Messages".
+
+- **The row:** on the double tap's card six emoji, then an emoji button (`face.smiling`,
+  Messages' grey face). In the message menu one row, never two (lead's design review): as many as
+  fit the menu's width, at most five, then the button always last. UIKit's menu is about 250 pt
+  wide (the first capture cut a seventh element off) and narrower in a narrow pane, so the
+  count comes from the conversation's width (`FixedChoices.messagesMenuReactionCount`: five on
+  a phone, fewer in the Duo's side pane). The ones left out are the lowest-ranked (❓ first at
+  the start); the rest keep the row's order, and the user's own reaction always shows. This
+  replaces the side pane's two rows of three (ui-reaction-rows, 2026-12-16). The button brings up the system emoji keyboard (no custom
+  grid: the keyboard has search, skin tones, recents and every new emoji, at no cost to Plain).
+  The double tap's card stays over the message while the keyboard is up, riding above it where the
+  keyboard would cover it; the menu's button opens that card once the message has landed. The
+  typed emoji reacts and closes; a tap outside closes; a letter does nothing.
+- **Learning, unlike iMessage:** Messages keeps its six and adds recents behind a swipe. The owner
+  asked for defaults that give way, so Plain's row replaces them in place, one slot at a time
+  from the right. The rule is frecency (`FixedChoices.messagesReactionHalfLife`): uses worth 1
+  each, halving every 14 days; defaults start at 0.5 minus 0.01 per place. One fresh use takes
+  ❓'s slot and holds it 16 days; a default the person uses stays; what stays never moves; a
+  newcomer takes the slot of the default it beat. The row is worked out when uses change, never
+  while a menu is open, so nothing jumps under the finger. No setting.
+- **The user's own reaction** shows in the row (last slot) when the row lacks it, so it can be
+  taken back where it was made.
+- **Account data, not device:** the uses ride the account's settings record (`reaction_uses`,
+  protocol §9B; docs/messages-account-data.md §3): emoji → up to 8 newest use times (seconds),
+  the 24 emoji used last. Sealed under `settings_key`; the server never reads them. A phone's own
+  uses not yet on the record wait apart (`settings.reaction_unsent`, never in the pending
+  operations list); a sync puts them on the record as a union of times, then the same cut. The
+  row reads the record's uses with the unsent on top, set again from each record applied, so
+  every phone ends on the record's value (a bounded union kept per phone could differ: Codex
+  review 1). At the record's size limit the uses give way before any gallery pin. Not CloudKit:
+  Messages' other account data lives in this record, and it follows the Plain account, not the
+  Apple ID.
+- **What is a reaction:** one emoji (`ReactionEmoji`): a single one, a skin tone, a ZWJ
+  sequence, a flag, a keycap; never letters, digits or a run of emoji. Senders refuse anything
+  else; recipients treat a reaction whose first grapheme is not an emoji as `malformed` (a
+  failure record, nothing shown). Builds before this one only ever sent the six and ⏳, so no
+  sender breaks. An emoji newer than the phone's Unicode tables still counts.
+- **No server change:** reactions are end-to-end encrypted bodies; the server never sees the
+  emoji. The protocol already allowed one grapheme of up to 32 bytes; one reaction per person
+  per message is unchanged. Older builds show any emoji as a chip and in notifications already
+  (they never checked it against the six); an emoji their iOS cannot draw shows as the system
+  draws it, as in Messages.
+- **Countdowns unchanged:** 👍, ⏳, 👎 on someone else's running countdown are the vote, from the
+  row or the keyboard; the double tap there still offers In, Late, Can't. The menu's emoji
+  button on a running countdown opens the keyboard (a plain reaction clears a vote, as any other
+  emoji always did).
+- **Cost:** the row is one stored `[String]` on `MessagesService`, published off the main thread
+  with the lists and after each reaction; the menu reads it, nothing else. A reaction adds one
+  settings write (the record is small). Signposts `messages.react.picker` (tap to keyboard) and
+  `messages.react.any`.
+- **Rollback:** a build before this one keeps the record's `reaction_uses` (unknown members are
+  kept) and never meets a kind of pending operation it does not know: the uses stay out of that
+  list for this reason.
+- **Limits:** the protocol's 32-byte cap stays (older recipients refuse more), so the few
+  keyboard emoji past it (a kiss or couple with two skin tones, 35 bytes) do not react: the emoji
+  button shakes. Raising the cap would need every recipient first.
+- **Privacy manifest:** `activeInputModes` (to ask for the emoji keyboard) is a required-reason
+  API: the app's manifest declares `NSPrivacyAccessedAPICategoryActiveKeyboards`, reason 54BD.1
+  (the active keyboards shape the app's own text UI; never sent off the device).
+- **Sequence shape:** an emoji's scalars must form an emoji sequence (UTS #51): a tone only after
+  a base that takes one, joiners only between emoji, tags only in a black-flag tag sequence, a
+  keycap exactly. Recipients refuse the rest as `malformed`.
+
 ## Update intros fall through a "not needed" (2026-12-19, fix-intro-fallthrough)
 
 Owner, build 2612191241: "I don't get the update intro for packages like I asked for?!!" The
@@ -19161,3 +19400,317 @@ and gave up, so no intro showed, and Packages' waited for another cold launch.
   update intros are for updaters only).
 - **Why not show Packages first:** the order stays the owner's (Messages, then Packages); only an
   intro that cannot apply to this person gives way.
+
+## A countdown answer waits visibly (owner, 2026-12-19, countdown-answer-pending)
+
+Owner, testing a countdown on his iPhone: "I press the button and it doesn't feel like I did
+anything ... a regular user will keep tapping the same button. there needs to be a visual status
+that the state is being transitioned."
+
+- **Live Activity: the wait travels in the content state.** The card is drawn only from its
+  content state and its App Group record, and the work an answer needs (Plain woken, Messages
+  started, the effects pass, the card's update) takes a second or more. So the first thing Plain
+  does with a tap (`CountdownCardAnswerFlow`, before any pass or network work) is redraw the card
+  with `p` (the answer waiting) and `t` (when it was tapped), at the card's own stamp. The runner's
+  next update, built from the record, carries neither, so the wait ends with the answer drawn.
+  Refused (not signed in, another account's card, the runner did not take it): `f` for
+  2.5 s, then the card as it was. The pass not settling within the budget is not a refusal: the
+  card keeps waiting through the send and the last pass. A tap on the card while an answer waits
+  does nothing. iOS hands a tap to Plain a second or more late, so the buttons of a card drawn
+  waiting carry that in their intent (`duringWait`): such a tap does nothing however late it
+  arrives, and as its toggle drew itself on, Plain draws the card again.
+- **One writer for the card.** The marks go through the same `CountdownActivityKitCore` actor as
+  the runner's updates (`mark`), so they are ordered with them and read the content last drawn
+  when ActivityKit's read-back lags. A card with no stamp gets no mark: Plain never sends an update
+  without the server's stamp.
+- **Why a bar and not a spinner or a pulse.** A Live Activity runs no animation between updates;
+  only date-relative views move by themselves (docs/research/notes.md, "A countdown answer on a
+  Live Activity"). A `ProgressView(timerInterval:)` along the tapped capsule's foot is the one
+  motion the card can show while it waits; it fills over 6 s, longer than a normal answer takes,
+  so it is never full while waiting. It starts empty when Plain's wait is drawn: the toggle's
+  instant "on" is drawn by iOS from a copy made before the tap, which cannot know when the tap
+  was, so that moment shows the held answer without a bar (design review, 2026-12-19: a bar
+  started from the copy's time showed full).
+- **The held answer is unmistakable from the tap.** The moment before Plain has the tap can last
+  1.5 to 5 s, the longest the person looks at, and only the tapped toggle's own "on" look can show
+  it. So that look is strong: the chosen gradient's colors washed at 38% under a full-strength
+  1.5 pt edge of them, bold words at full ink, the emoji 18% larger, and the press's sink. It is
+  the chosen answer's family but never its solid fill (design review, 2026-12-19).
+- **Even, clear looks.** While an answer waits, the other two step back alike: the whole capsule,
+  emoji included, at 45%, as in the chat. A refused answer gets a Coral wash, a 1.5 pt Coral edge
+  and the Coral ! in place of its emoji. Before Plain's wait is drawn, a second tap can show a
+  second answer held (iOS draws each toggle on its own); Plain ignores that tap and its redraw
+  puts the answer back.
+- **The answers are toggles.** The tap reached Plain about 1.5 s after it on the simulator (the
+  system's dispatch of the intent), so a redraw from Plain alone left the tap looking dead for that
+  long. iOS draws a `Toggle`'s new state at the tap without waiting for its intent ("Toggle updates
+  its appearance optimistically", WidgetKit), so each answer is a toggle whose "on" look is the
+  waiting one: the tapped answer waits from the tap, and Plain's redraw then calms the others.
+  VoiceOver still hears a button (`isToggle` removed). `invalidatableContent` was tried and
+  dropped: on the simulator it dimmed the whole row, the waiting answer too, until Plain's update.
+- **The chat waits the same way.** The bubble's buttons stay until the answer is shown: the tapped
+  one holds the press's tint and its emoji breathes at the typing dots' pace (the conversation's
+  one waiting rhythm), the others step back. Not shown within 8 s: the buttons come back with the
+  tapped one's edge Coral and the `failed` haptic (the haptic even if the row scrolled away; the
+  Coral edge then shows when it is next drawn). Taps meanwhile do nothing.
+- **What "taken" means.** Plain's answer is local first (the countdown's journal), so the chosen
+  state shows when Plain has the answer, not when the server confirms it; a server refusal later
+  corrects the card and the bubble as before (fix-liveactivity-chosen).
+- **No words.** The wait and the refusal are shown with motion, a symbol and Coral; no new string.
+- **Considered:** buttons only (the dead 1.5 s above); `symbolEffect` loops (not run on a Live Activity); a newer
+  timestamp for the waiting redraw (a server push with an older stamp would then be dropped).
+
+## Plain Team asks before its AI reads (owner, 2026-12-20, team-ai-consent)
+
+App Review 5.1.2(i) asks for explicit permission before personal data goes to a third-party AI. The
+card of 12-17 and before confused people, so it came back redesigned
+(`build/team-ai-consent-proof/design.md`). This replaces "Plain Team: the AI answers every
+question" (2026-12-17).
+
+- **The words, approved by the owner on 2026-12-20:** "Answer with Plain's AI?"; "Your messages
+  here go to Plain's AI so it can answer." (owner, 19:35: one sentence; the person sees the AI as
+  something that answers their message, and talk of earlier messages confused); Privacy Policy;
+  Not Now / Allow. The folded lines are "Answers from Plain's AI" and "Automatic answers". Spanish:
+  "¿Responder con la IA de Plain?"; "Tus mensajes aquí van a la IA de Plain para que responda.";
+  Política de privacidad; Ahora no / Permitir; "Respuestas de la IA de Plain" / "Respuestas
+  automáticas". No provider's name.
+- **The device card says where its details go** (A8, owner-approved 2026-12-20): a quiet line
+  under the details, "Goes to Plain's AI for today's answers." ("Va a la IA de Plain para las
+  respuestas de hoy.").
+- **Not Now gives automatic answers** (owner, #35): the help on the phone answers, as before
+  12-17, and the chat is never a dead end.
+- **The owner's rule: allow later, and a yes is for good.** "just give them a way to allow if they
+  declined. if they allowed then it stays at that and can't be turned off". After Not Now, a tap on
+  "Automatic answers" opens the card again with Allow. After Allow, the line is plain text. There is
+  no switch in Info. The bot ignores a no after a yes, and the app takes a yes over its own no.
+- **People who already talked to Plain Team are allowed** (owner, 2026-12-20: "users that already
+  spoke to plain team ai should be auto allowed and not asked again"; "take them already talking to
+  it as the allow"). The bot's migration 11 copies its `wrote` record (accounts that sent the bot
+  a message) into `allow_backfill` once. At each start, `allowEarlyWriters` writes a yes for each,
+  and deletes the row only after. An old card's no counts as allowed too. The rule is from the bot's
+  record, not the phone's. Accounts that first write after the deploy see the card.
+- **The choice follows the account.** The bot keeps it (`assist_consent`). A device that does not know
+  it asks (`team_consent` state `ask`), and every device hears each choice (`team_a` kind `consent`).
+  `ImplyConsent` only checks. `MinConsentCardV` stays 2, so the old yeses count. The phone's card is
+  version 3.
+- **Old builds** (12-17 to now, no card) with no yes get a plain-text line, "Update Plain to get
+  answers from Plain's AI. You can still send this to the team:", with Send to the Team. No link,
+  so it never opens TestFlight (audit A10).
+- **The risk left:** the backfilled yeses were not given on a card. That is the owner's call. The
+  reviewer's account is fresh, so App Review sees the card.
+- **The privacy policy** (both copies, dated December 20, 2026; owner approved 2026-12-20): Plain
+  Team's bullet now says Plain's AI answers "once you allow it"; with Not Now, Plain answers
+  automatically and nothing goes to the provider.
+- **Deploy:** the bot first, then the app. No plain-server change.
+
+## App Review server fixes: handles, the request gate, team_dms, one provider (2026-12-20, server-review-fixes)
+
+The 2026-12-20 App Store audit's server items A6, A11, A12 and B3 (`docs/app-store-readiness.md`,
+"Audit of 2026-12-20").
+
+- **Handles pass the word list (A6, 1.2).** A handle is public (Site Comments, `/@handle`), so the
+  Site Comments word list now refuses it, with the comment filter's own whole-word rule: no new
+  list, no second matcher. A handle's `.` and `_` end a word, so `bad_word` is two words; and the
+  handle is checked again without its trailing digits, since `word123` is one word to the filter
+  and handles often end in a number. The refusal is the reserved list's (`reserved`,
+  `handle_reserved`), which the app already shows as "unavailable": no new reason code, no new
+  string, and nothing says which word. Handles taken before are not checked again: a sweep would
+  take a name from someone with no notice, and moderation already handles a reported handle.
+- **The request gate counts control bundles (A11, 1.2).** A request's sender had one message
+  bundle but unlimited control bundles, so edits, profiles and the rest could keep changing what
+  the person asked sees. Now at most two per request generation (`requestControlMax`): the app
+  sends exactly one, the profile that goes with the message, and one more is room for a resend.
+  A third is 403 `request_pending`, the answer the app already gives every outbox item a hold
+  until the accept, so an older app neither crashes nor retries in a loop. The server cannot tell
+  a profile from an edit (both are encrypted control bundles), so a sender who edits twice before
+  the profile is queued has the profile wait for the accept: the request then shows the handle
+  without the name, an accepted cost. A retract always goes when it is one (every envelope to
+  another device says retract, not just a `retract_seq`): it only takes the sender's own message
+  back. A deleted request counts the same way. Groups are
+  unchanged: they have no one-message gate, so a control bundle there is no worse than a message.
+  The server cannot see a message's kind, so the one message may still be a reaction.
+  - **Why a table (migration 0050) and not `rate_counters`:** those windows end after a day, which
+    would give two more every day; the gate is per request. No foreign key, so the previous
+    build's history purge cannot fail on it during the overlap.
+- **`team_dms` goes with the account (A12, 5.1.1(v)).** Delete Account deletes the row of Plain
+  Team's DM with the account, and the history purge deletes it with the conversation. A reply the
+  bot had on its way never records a DM whose other member's identity is deleted. The daily
+  `expire_history` job also sweeps rows an older build left (production's existing ones, and any
+  a previous build's Delete Account leaves during a deploy's overlap), with the `request_controls`
+  rows of a gone sender or conversation.
+- **One provider for the policy and the bot (B3, 5.1.2).** The bot and the server are two services
+  with their own copy of `PLAIN_TEAM_AI_PROVIDER`. The server is the source (its value fills the
+  policy's processor), so it answers `GET /v1/team/provider` with no session, and `plain-team
+  check-config` exits 2 when the bot's own value differs, when the server has none, or when it
+  cannot be read. The route tells nothing new: the policy page names the company already, and the
+  route names no company. At run time a mismatch was already safe: the app's consent carries the
+  server's provider and the bot answers no question whose provider is not its own.
+  - **Considered:** the bot reading the provider from the server at start instead of its own
+    variable. Rejected: the bot needs its provider's key and model anyway, and a start that
+    depends on the server's answer would keep the bot down whenever the server is.
+
+## Server push and alert fixes (fix-server-push, 2026-12-20)
+
+- **An unsend rebuilds a busy group's job.** A busy group's one job per device shows the newest
+  message; the earlier ones were folded into it. When that message is unsent, the job is deleted
+  and a new one is made for the newest remaining unread message that has no job of its own, with
+  the same due time. Messages that already had a job are not touched.
+- **A job that has failed a send is never folded into.** Coalescing only takes jobs with
+  `attempts = 0`; a later message gets its own job, so it is not given up with the old one.
+- **Owner pushes retry silently** (the same rule as messages: the sound is only on attempt 0), and
+  the hourly reminder makes one job per overdue report (`seq` 1 and the job id make its collapse id, so
+  reminders never replace the new-report alert or each other on the phone).
+- **The digest reads counts from the database**, and loads at most 100 rows per section.
+- **A stuck Plain Team mail does not stop the health check.** The check still runs and keeps the
+  problems current; it stores no second mail until the stored one is sent, and the send's error is
+  still returned.
+## Messages: refused for good means gone; the share sheet only promises what it holds (2026-12-20, fix-messages-engine)
+
+From the pre-submission bug audit (`build/bug-audit-proof/findings.md`, D3, D6, D10, D11, W9).
+
+- **An outbox item's day counts from its tap.** "Not Delivered" for want of an answer tries again
+  on the next connect within a day (`messagesOutboxAutoRetryWithin`). A message's day is its own
+  `sent_at`; an edit's, unsend's or reaction's is its client id's time (UUIDv7), never the
+  `sent_at` of the older message it names and never the `created_at` a requeue resets. A reaction
+  made offline to a week-old message still goes (D3). A reaction a later tap replaced is never
+  requeued: it leaves the outbox, so it cannot win over that tap at the server.
+- **A reaction refused for good goes.** No Retry exists for a reaction, so one the server refuses
+  for good (`not_member`, `plain_team`, a list that does not verify, any final code) is deleted with
+  its outbox item while the reaction row still holds its tap, as a refused countdown answer
+  already was. An earlier confirmed emoji is not kept on the phone, so it is not put back; keeping
+  it would need a field in `OutboxContent`. Rows an earlier build kept as refused go on the next
+  connect (`requeueUnanswered`, idempotent) (W9, feedback r39 e).
+- **An edit Plain Team's chat refuses is taken back.** The edit is found by its tap (its client id's
+  time is its `message_edit.edited_at`), and it and every later edit of the message go, history
+  rows and outbox items: each goes to the same chat and would be refused too. The text, count and
+  time before it come back; mentions are cleared (a DM has none). Edits an earlier build only
+  marked refused are taken back on the next connect (r39 e).
+- **A new phone reads every page of an actor's device-list history** before it judges a chat's
+  first commit (`fetchListHistory`); one page could not link a device from past version 100 to the
+  pin, and a valid chat was dropped. A refused history is logged apart from a chain that fails (D10).
+- **Send Later only for what the sheet holds.** `ShareResult.kept` names the picks whose record the
+  sheet keeps. Send Later is offered only when every pick still waiting has one; a pick that failed
+  before its record was written (the session file unreadable) leaves Try Again alone. `sendLater()` returns how many records went; with none the sheet never
+  says "Saved. Open Plain to send it." (D6).
+- **Cancel leaves a mark when it cannot remove.** A cancelled record that can be neither renamed
+  nor removed gets a `cancelled` file; the import deletes such a record unsent. Only when the mark
+  cannot be written either does the sheet keep holding the record and its lock, for the life of
+  the extension's process (D11).
+- **Not in this lane:** Delete or Undo pressed before a new send reaches the engine (needs
+  `MessagesService.swift` or `AccountSession.swift`), and Retry still offered on a refused message
+  (`ConversationViewController.swift`, r38 a).
+## Downloads, tab state, translation and reader: audit fixes (2026-12-20, fix-downloads-engine)
+
+From the pre-submission bug audit (D1, D7, W5, W8, W17, M4).
+
+- **A download never takes a name a row holds.** Before a name is picked, rows of that name whose
+  file was deleted in Files (or replaced there) go, and the names the other rows hold are not free.
+  Each finished row records its file's number (inode); Delete File deletes only that file, and a
+  different file at that path keeps its place (the row goes). The number is kept in memory: a
+  kept row reads it again at launch. Persisting it needs `DownloadEntry` (Storage), a follow-up.
+- **A tab state file that can't be read is never overwritten by what stands in for it.** A read
+  that fails with an I/O error (not a missing file, not one that doesn't decode) leaves the tab
+  on its address with its saves off. They start again only after a navigation the user asked
+  for commits (a load from Plain's chrome, a tapped link or form); a reload, a redirect or the
+  page's own script does not count. A later restore of the tab reads the file again.
+- **Translating always ends.** A start script that throws goes to the failed path (and stops what
+  it started); the first pass ends after its first visibility check when nothing near the screen
+  has text to translate. No timeout yet: it needs a `FixedChoices` value, outside this lane.
+- **A navigation that becomes a download gives the page its own content rules back** (also one
+  refused at its response, and Post View over a page). Blocked pages keep the destination's rules
+  until Go Back, as before.
+- **Reader's kept article lasts while the page is as it was.** Each read watches the page with one
+  MutationObserver in the reader world (text, nodes, `hidden`, `aria-hidden`), disconnected at its
+  first callback: no cost on busy pages after that.
+- **Summary text reads every text in document order**, each in its nearest block (`div` included),
+  never script, style or template text.
+- **Thumbnails keep no number for closed tabs.** Numbers come from one counter, so a number is
+  never used twice and an entry can go when its tab closes.
+
+## Tabs, windows and the bar: audit fixes (2026-12-20, fix-tabs-windows)
+
+From the pre-submission bug audit (W6, W7, W14, M1, M2) and investigate-flakes (PrivateModeTests).
+
+- **Nothing goes between a split's two halves.** A child of a split's left half goes after the
+  whole split (then after its siblings), so the split stays one entry and one switcher card.
+- **Only a finger let go switches tabs.** A bar swipe the system cancels (a call, Control Center,
+  another gesture) springs back, past half the width too, as the New Tab card already did.
+- **A closed window's batch belongs to every profile it holds.** Reopen Closed Tab in any of
+  those profiles finds it, and shows a tab of the profile asked for.
+- **A list's untouched fallback is no tab of another profile's.** Tabs never offers a list that
+  opens on nothing.
+- **A reopen that lands a tab on another window's screen asks that window to show it**
+  (`AppTabs.requestShow`), so its screen follows the store.
+- **The archive's changes reach every window.** The store counts each change to the archive
+  (`TabStore.archiveRevision`); a window told the store changed elsewhere counts its archive again
+  only when that number moved.
+- **The launch hint is decoded once per value.** The first frame decodes it (it needs it at once);
+  later reads of the same bytes, and the hint a window wrote itself, never decode again.
+- **Search Tabs counts cards.** One split card is one card.
+- **A cancelled press on a bar keeps the bar's changes held for the menu's lift.** A context menu's
+  lift starts with the system cancelling the press, and the menu reports itself visible only once
+  lifted; the gate waits `FixedChoices.barMenuLiftGrace` (0.5 s) before it first looks for a menu.
+  A finger lifted still lets go on the next turn. Open: W14d (one archived tab restored from a
+  stale archive list in a second window gets a second engine tab) needs the restore's callers
+  (`BrowserViewController+Tabs.swift`, `+TabFind.swift`) to accept no tab; not in this lane.
+
+## Report and Block wherever someone else's content shows (App Review 1.2, 2026-12-20, ugc-report-block)
+
+- **The rule.** Every surface that shows another person's content offers Report… and Block on
+  that content or that person, with the DM's own items and words ("Report…", "Block @handle",
+  the same confirmation and report sheet): a message (its menu), a conversation (Info's •••), a
+  request, a commenter's card, a group member's row (Info's member list, hold), someone else's row
+  in the who-reacted card (a tap) and a People Nearby row (its •••). A new surface that shows
+  someone's words, name, picture or reaction gets them too, or it does not ship.
+- **A reaction is reported by its own envelope.** A report sends signed envelopes the server
+  verifies (moderation §6.3), so a reaction is sent as itself, not as a note: the device keeps
+  someone else's current reaction's envelope 30 days, as it keeps a message's (`reaction.evidence`,
+  `keep_until`; migration `m28.reaction-evidence`). The sheet lists it as a line of its own, its
+  emoji the words, chosen, with the messages around it as context. The id the sheet chooses it by
+  is `ReportedReactionID` ("reaction:<message>:<author>:<reactor>:<emoji>"), which only the
+  engine reads back: the message by its client id and author (client ids are unique per sender),
+  and the emoji the card showed, so a reaction changed since is never sent in its place. Only an
+  envelope whose emoji is exactly the one shown is kept, and the server refuses a reaction item
+  with words in it (`emojiOnly`): the moderator sees what the reporter saw. The envelope is cleared
+  at its 30 days.
+  Reactions that came before the update have no envelope: their Report… shows "No messages to
+  report." with Block. The server takes `reaction` items (class `message`) and prints
+  "Reaction: <emoji>".
+- **A group member is reported from the group.** Their latest message in the group starts chosen;
+  with none, Block alone. **A person nearby** is reported from the conversation with them, if one
+  exists; a stranger with none gets Block alone: reports cover messages, not profiles (moderation
+  §14). A profile report would need a server endpoint and new words: not added here.
+- **Where the menus are.** Group members keep Remove in the same hold menu, after Report… and
+  Block. The who-reacted card's own row still takes the reaction back on a tap; someone else's
+  row, a tap, opens the menu (`showsMenuAsPrimaryAction`); the row for people the store cannot
+  name has nobody to report and stays words.
+- **Considered:** a note with the emoji (unverified, and a reaction on the reporter's own message
+  had no message to choose, so nothing could be sent); reporting the reacted message (often the
+  reporter's own).
+- **Test hooks out of Release (audit A13).** A launch argument that makes Plain use made-up data,
+  trust page-made presses or a dev account is read in Debug builds only. One the Release perf plan
+  needs (`-PlainMessagesDesign`, `-PlainMessagesOpen`) is read only in an isolated run
+  (`TestIsolation`). None was reachable from an App Store install; this is tidiness.
+
+
+## Leftovers from the audits: Update Plain, Translate timeout, download identity (2026-12-20, fix-leftovers)
+
+- **Update Plain opens the App Store page for every install** (app-store audit A10). It picked
+  TestFlight when the receipt was a `sandboxReceipt`, but App Review's install has one too, and
+  StoreKit's `AppTransaction.environment` says sandbox for both. Nothing tells them apart, so the
+  App Store page, right for review and for production, is the one answer. A TestFlight tester
+  learns of a new build from TestFlight itself.
+- **Translating times out** (W5): a first pass that hasn't reported
+  `FixedChoices.translateFirstPassTimeout` (20 s) after the translator started puts the page back
+  and fails as a start that threw does. The clock starts once the language pair is ready, so a
+  system download prompt never counts against it.
+- **A kept download's file identity is stored** (D1 leftover, `v19.downloadFileNumber`,
+  `DownloadEntry.fileNumber`). At launch a row whose path now holds another file (replaced or
+  moved in Files while Plain was closed) goes, and the file stays. Rows kept before this build
+  have no number: they are listed while a file has their name, with Open, Show in Files and Share
+  but no Delete File (its confirmation promises the file leaves Files, which Plain can't prove is
+  the row's); the user deletes such a file in Files, and Clear removes the row. Rule: Plain never
+  deletes a file whose identity it cannot prove. Accepted: the number is checked just before the
+  delete, not in the same system call; a file swapped into the path in that instant could go.
+- **The timeout watches the page's own report.** A reader over the page that finished first sets
+  the tab Translated, but the page's first pass still has to report, or the timeout fails both.

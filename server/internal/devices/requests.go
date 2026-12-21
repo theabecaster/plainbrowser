@@ -23,7 +23,12 @@ const (
 	// The sender's later messages reach no device of the recipient, as a block's do, and the
 	// sender is not told (moderation 4.1, review M17). Writing first ends it: the recipient's
 	// own message or Accept sets accepted(recipient, sender).
-	dmRequestMax      = 3
+	dmRequestMax = 3
+	// requestControlMax: control bundles other than a retract that the sender of a DM request
+	// may send in it per generation while it is one (audit A11). The app sends one, the profile
+	// that goes with the request's message; one more covers a resend. A later one is refused
+	// request_pending, which the app holds until the accept, as it holds a second message.
+	requestControlMax = 2
 	groupRequestLimit = 5
 	newAccountAge     = 7 * 24 * time.Hour
 	// mutedAlways is muted_until for "always": the largest wire integer.

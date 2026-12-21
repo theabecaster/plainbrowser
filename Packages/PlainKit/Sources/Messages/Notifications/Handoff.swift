@@ -273,6 +273,9 @@ public struct HandoffStore: Sendable {
     static let bundleName = "bundle.bin"
     static let sentName = "sent.json"
     static let pictureRefName = "picture-ref.json"
+    /// Written into a record its sheet cancelled when the record could be neither renamed nor
+    /// removed: the import deletes it unsent (bug audit D11).
+    static let cancelledName = "cancelled"
     /// Save for Later's records from shipped builds (signed out, S6.22). Not Messages' any more:
     /// the app's share-saves import (`ShareSaveInbox`, PlainShared) reads them into the reading
     /// list and deletes them, so the import here leaves them alone.
@@ -407,6 +410,7 @@ public struct HandoffStore: Sendable {
             // another importer, keeps it and this pass leaves the record alone.
             guard let lock = Lock(folder.appending(path: Self.lockName)) else { continue }
             defer { lock.release() }
+            guard keepsAfterCancel(folder) else { continue }
             var record: HandoffRecord
             switch readRecord(in: folder, expectedName: name) {
             case .unreadable:
@@ -502,6 +506,7 @@ public struct HandoffStore: Sendable {
             if name.hasPrefix(Self.savedPrefix) { continue }
             guard let lock = Lock(folder.appending(path: Self.lockName)) else { continue }
             defer { lock.release() }
+            guard keepsAfterCancel(folder) else { continue }
             let record: HandoffRecord
             switch readRecord(in: folder, expectedName: name) {
             case .unreadable:
@@ -515,6 +520,20 @@ public struct HandoffStore: Sendable {
             if Self.isExpired(record, nowMs: nowMs) {
                 try? fm.removeItem(at: folder)
             }
+        }
+    }
+
+    /// False for a record its sheet cancelled (deleted here, never sent) and for one whose mark
+    /// cannot be read (left for a later pass): only a record with no mark goes on.
+    private func keepsAfterCancel(_ folder: URL) -> Bool {
+        switch FileRead.stat(at: folder.appending(path: Self.cancelledName)) {
+        case .absent:
+            return true
+        case .present:
+            try? FileManager.default.removeItem(at: folder)
+            return false
+        case .unreadable:
+            return false
         }
     }
 
@@ -587,6 +606,9 @@ public final class OpenHandoff: @unchecked Sendable {
     let folder: URL
     private let guarded = NSLock()
     private var lock: HandoffStore.Lock?
+    /// `discard`'s rename and removal; tests fail them.
+    var moveAside: @Sendable (URL, URL) -> Bool = { rename($0.path, $1.path) == 0 }
+    var remove: @Sendable (URL) -> Bool = { (try? FileManager.default.removeItem(at: $0)) != nil }
 
     init(record: HandoffRecord, folder: URL, lock: HandoffStore.Lock) {
         self.record = record
@@ -659,8 +681,11 @@ public final class OpenHandoff: @unchecked Sendable {
 
     /// Deletes the record, still under its lock: it is never sent. First it loses its name (one
     /// atomic rename to a `.tmp-` name, which no import ever reads and the app sweeps after an
-    /// hour), so a process ended before the files are gone still sends nothing. False when
-    /// neither worked: the lock is kept, so nothing sends while this process lives.
+    /// hour), so a process ended before the files are gone still sends nothing. When neither
+    /// worked, a `cancelled` mark goes into the record, which the import honours: the extension
+    /// ends when its sheet closes and frees the lock, so the lock alone would let the app send
+    /// it (bug audit D11). False when the mark could not be written either: the lock is kept, so
+    /// nothing sends while this process lives.
     @discardableResult
     public func discard() -> Bool {
         guarded.withLock {
@@ -668,12 +693,14 @@ public final class OpenHandoff: @unchecked Sendable {
             let parent = folder.deletingLastPathComponent()
             let gone = parent.appending(path: HandoffStore.tmpPrefix + UUID().uuidString.lowercased(), directoryHint: .isDirectory)
             var target = folder
-            if rename(folder.path, gone.path) == 0 {
+            if moveAside(folder, gone) {
                 try? DurableFile.sync(directory: parent)
                 target = gone
             }
-            let removed = (try? FileManager.default.removeItem(at: target)) != nil
-            guard removed || target == gone else { return false }
+            let removed = remove(target)
+            guard removed || target == gone
+                || (try? DurableFile.write(Data(), to: folder.appending(path: HandoffStore.cancelledName))) != nil
+            else { return false }
             held.release()
             lock = nil
             return true
@@ -877,10 +904,16 @@ public struct ShareResult: Equatable, Sendable {
 
     public var sent: [ShareTarget]
     public var failed: [Failed]
+    /// The picks whose record this sheet holds: only these can go with Send Later. A pick can
+    /// fail with a reason that keeps a record before any record was written (the session file
+    /// unreadable, `needsPlain`), and then has none (bug audit D6).
+    public var kept: Set<ID16>
 
-    public init(sent: [ShareTarget], failed: [Failed]) {
+    /// `kept` nil: every failed pick whose reason keeps a record.
+    public init(sent: [ShareTarget], failed: [Failed], kept: Set<ID16>? = nil) {
         self.sent = sent
         self.failed = failed
+        self.kept = kept ?? Set(failed.filter(\.reason.keepsRecord).map(\.target.id))
     }
 
     /// The session ended (signed out, ended by the server, or banned): nothing was written, and
@@ -1167,7 +1200,7 @@ public struct ShareSession: Sendable {
             kept.discardAll()
             return ShareResult(sent: [], failed: targets.map { .init(target: $0, reason: reason) })
         case .unreadable:
-            return ShareResult(sent: [], failed: targets.map { .init(target: $0, reason: .needsPlain) })
+            return ShareResult(sent: [], failed: targets.map { .init(target: $0, reason: .needsPlain) }, kept: Set(targets.map(\.id).filter(kept.holds)))
         case .unreadableMark(let candidate, let token):
             let ended = await checkUnreadableMarkStatus(session: candidate, token: token)
             if let ended {
@@ -1175,7 +1208,7 @@ public struct ShareSession: Sendable {
                 kept.discardAll()
                 return ShareResult(sent: [], failed: targets.map { .init(target: $0, reason: reason) })
             }
-            return ShareResult(sent: [], failed: targets.map { .init(target: $0, reason: .needsPlain) })
+            return ShareResult(sent: [], failed: targets.map { .init(target: $0, reason: .needsPlain) }, kept: Set(targets.map(\.id).filter(kept.holds)))
         }
         // A conversation that left the snapshot since the sheet opened is gone. Only a snapshot
         // well under its size limit is complete (a full one leaves the oldest conversations out,
@@ -1184,7 +1217,7 @@ public struct ShareSession: Sendable {
         let listed = size < Self.completeSnapshotBytes
             ? environment.files.snapshot(secrets: secrets, session: session).map { Set($0.conversations.map(\.id)) } : nil
         let now = now()
-        var result = ShareResult(sent: [], failed: [])
+        var result = ShareResult(sent: [], failed: [], kept: [])
         for target in targets {
             // A sign-out between two sends: the picks not yet sent are not sent.
             if !result.sent.isEmpty || !result.failed.isEmpty {
@@ -1245,14 +1278,19 @@ public struct ShareSession: Sendable {
             }
         }
         if !result.sent.isEmpty { DarwinNotification.post(environment.handoffNotification) }
+        result.kept = Set(targets.map(\.id).filter(kept.holds))
         return result
     }
 
     /// "Send Later from Plain": the kept records go to the app's outbox, which sends them when
-    /// Plain next runs (a record with a stored bundle as those exact bytes).
-    public func sendLater() {
-        guard kept.releaseAll() > 0 else { return }
+    /// Plain next runs (a record with a stored bundle as those exact bytes). Returns how many
+    /// went: 0, nothing was saved, and the sheet must not say it was.
+    @discardableResult
+    public func sendLater() -> Int {
+        let handed = kept.releaseAll()
+        guard handed > 0 else { return 0 }
         DarwinNotification.post(environment.handoffNotification)
+        return handed
     }
 
     /// Cancel after a failed send: what was not sent is not sent later either.
@@ -1290,6 +1328,7 @@ final class KeptRecords: @unchecked Sendable {
 
     func keep(_ record: OpenHandoff, for conversation: ID16) { lock.withLock { records[conversation] = record } }
     func take(_ conversation: ID16) -> OpenHandoff? { lock.withLock { records.removeValue(forKey: conversation) } }
+    func holds(_ conversation: ID16) -> Bool { lock.withLock { records[conversation] != nil } }
     func holdsAll(_ conversations: [ID16]) -> Bool { lock.withLock { !conversations.isEmpty && conversations.allSatisfy { records[$0] != nil } } }
 
     private func takeAll() -> [OpenHandoff] {
@@ -1306,7 +1345,15 @@ final class KeptRecords: @unchecked Sendable {
         return all.count
     }
 
-    func discardAll() { takeAll().forEach { $0.discard() } }
+    /// Deletes every kept record. One that could be neither removed nor marked stays held, so
+    /// its lock is never let go while this process lives (an `OpenHandoff` let go frees it).
+    /// False when any stayed.
+    @discardableResult
+    func discardAll() -> Bool {
+        let stuck = takeAll().filter { !$0.discard() }
+        lock.withLock { for record in stuck { records[record.record.conversationID] = record } }
+        return stuck.isEmpty
+    }
 }
 
 /// Darwin notifications cross processes and carry nothing: "look again".

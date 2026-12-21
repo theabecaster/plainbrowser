@@ -17,6 +17,9 @@ enum CountdownActivities {
     private static var runner: CountdownEffectsRunner?
     private static var eventsTask: Task<Void, Never>?
     private static var activeObserver: (any NSObjectProtocol)?
+    /// The runner's own ActivityKit wrapper: a card answer's marks go through it, ordered with the
+    /// runner's updates. Before Messages started (a probe card), one of the answer flow's own.
+    fileprivate static var activityKit: SystemActivityKit?
 
     /// Live Activities on or off as the system says now, sent with the push token (§14 S2, C13):
     /// a choice made while Plain was not running reaches the server at the next launch.
@@ -32,6 +35,7 @@ enum CountdownActivities {
         guard !TestIsolation.isActive else { return }
         self.service = service
         self.runner = runner
+        self.activityKit = activityKit
 
         // Tier B: push-to-start token follows Live Activities enablement (§14 S2, S16).
         Task { @MainActor in
@@ -152,7 +156,64 @@ enum CountdownActivities {
         Signposts.signposter.emitEvent(Signposts.messagesCountdownAnswerDropped, "\(String(describing: reason), privacy: .public) (\(state, privacy: .public))")
     }
 
+    /// A card's answer through to the card (countdown-answer-pending): waiting on the card at
+    /// once, taken by `take`, sent by `finish` after the card has settled.
+    static let cardAnswers = CountdownCardAnswerFlow(surface: ActivityKitAnswerSurface())
+
     static func answer(key: String, raw: String, accountTag: String?) async {
+        #if DEBUG
+        let probe = CountdownActivityProbe.isProbeCard(key: key, accountTag: accountTag)
+        #else
+        let probe = false
+        #endif
+        // Messages first, so the card's marks go through the runner's own ActivityKit wrapper.
+        if !probe { _ = AppServices.shared.startMessages() }
+        var taken: Taken?
+        var finished = false
+        let outcome = await cardAnswers.answer(key: key, answer: raw, accountTag: accountTag) {
+            #if DEBUG
+            // A probe card's button (CountdownCardButtonsTests): written down, nothing sent.
+            if probe, let outcome = await CountdownActivityProbe.takeAnswer(key: key, answer: raw, accountTag: accountTag) { return outcome }
+            #endif
+            taken = await take(key: key, raw: raw, accountTag: accountTag)
+            guard let taken else { return .refused }
+            // The pass did not settle in time, so the card may not show the answer yet: it keeps
+            // waiting through the send and the last pass.
+            if !taken.settled {
+                await finish(taken)
+                finished = true
+            }
+            return .taken
+        }
+        if outcome == nil { dropped("an answer on this card was still waiting", "-") }
+        if let taken, !finished { await finish(taken) }
+    }
+
+    /// A tap on a card drawn while an answer waited: nothing is answered.
+    static func tappedDuringWait(key: String, accountTag: String?) async {
+        await cardAnswers.ignore(key: key, accountTag: accountTag)
+        dropped("an answer on this card was still waiting", "-")
+    }
+
+    /// An answer the runner took: what `finish` needs to send it.
+    struct Taken {
+        let service: MessagesService
+        let runner: CountdownEffectsRunner
+        let accountTag: String
+        let state: String
+        let deadline: ContinuousClock.Instant
+        let background: EffectsBackgroundTask
+        /// The runner's pass settled within the budget: the card shows the answer.
+        var settled = false
+
+        var remainingSeconds: TimeInterval {
+            let (seconds, attoseconds) = ContinuousClock.now.duration(to: deadline).components
+            return max(0, Double(seconds) + Double(attoseconds) / 1e18)
+        }
+    }
+
+    /// Up to the card's own redraw: the runner takes the answer and its pass draws the record.
+    private static func take(key: String, raw: String, accountTag: String?) async -> Taken? {
         // Read once, before any await: what the app was when the tap arrived.
         let state = switch UIApplication.shared.applicationState {
         case .active: "active"
@@ -162,59 +223,79 @@ enum CountdownActivities {
         }
         guard let service, let runner else {
             dropped(service == nil ? "Messages not started" : "no countdown runner", state)
-            return
+            return nil
         }
         guard let answer = CountdownAnswer(rawValue: raw) else {
             dropped("unknown answer", state)
-            return
+            return nil
         }
         guard let accountTag, !accountTag.isEmpty, !CountdownAccountEffectsStore.isWildcardSignOutTag(accountTag) else {
             dropped("the card has no account tag", state)
-            return
+            return nil
         }
         let bg = EffectsBackgroundTask(name: "countdown.effects")
-        defer { bg.end() }
         let deadline = ContinuousClock.now + .seconds(CountdownChoices.notificationAnswerBudgetSeconds)
-        let remainingBudgetSeconds: () -> TimeInterval = {
-            let remaining = ContinuousClock.now.duration(to: deadline)
-            let (seconds, attoseconds) = remaining.components
-            let total = Double(seconds) + Double(attoseconds) / 1e18
-            return max(0, total)
-        }
         let signedInTag = await service.countdownAccountTag()
         guard CountdownActivityRecord.matchesAccountTag(signedInTag, cardAccountTag: accountTag) else {
             dropped(signedInTag == nil ? "no signed-in account tag" : "the card is another account's", state)
-            return
+            bg.end()
+            return nil
         }
         let accepted = await runner.handleCardAnswer(answer, for: key, cardAccountTag: accountTag)
         guard accepted else {
             dropped("the countdown runner did not take it", state)
-            return
+            bg.end()
+            return nil
         }
         Signposts.signposter.emitEvent(Signposts.messagesCountdownAnswer, "activity")
-        let drainBudget = remainingBudgetSeconds()
+        var taken = Taken(service: service, runner: runner, accountTag: accountTag, state: state, deadline: deadline, background: bg)
+        let drainBudget = taken.remainingSeconds
         if drainBudget > 0 {
-            _ = await runner.waitUntilSettled(within: drainBudget)
+            taken.settled = await runner.waitUntilSettled(within: drainBudget)
         }
-        let stillSignedInTag = await service.countdownAccountTag()
-        guard CountdownActivityRecord.matchesAccountTag(stillSignedInTag, cardAccountTag: accountTag) else {
-            dropped("the signed-in account changed after it was taken", state)
+        return taken
+    }
+
+    /// After the card settled: the answer goes to the server and a last pass runs, within the
+    /// answer's budget.
+    private static func finish(_ taken: Taken) async {
+        defer { taken.background.end() }
+        let stillSignedInTag = await taken.service.countdownAccountTag()
+        guard CountdownActivityRecord.matchesAccountTag(stillSignedInTag, cardAccountTag: taken.accountTag) else {
+            dropped("the signed-in account changed after it was taken", taken.state)
             return
         }
-        let sendBudget = remainingBudgetSeconds()
+        let sendBudget = taken.remainingSeconds
         if sendBudget > 0 {
-            _ = await service.sendDueNow(within: sendBudget)
+            _ = await taken.service.sendDueNow(within: sendBudget)
         }
-        let finishBudget = remainingBudgetSeconds()
+        let finishBudget = taken.remainingSeconds
         if finishBudget > 0 {
-            await runner.schedulePass()
-            _ = await runner.waitUntilSettled(within: finishBudget)
+            await taken.runner.schedulePass()
+            _ = await taken.runner.waitUntilSettled(within: finishBudget)
         }
     }
 }
 
+/// The live countdown cards, for `CountdownCardAnswerFlow`: marks go through the runner's
+/// `SystemActivityKit` (its core orders them with the runner's updates and keeps the card's own
+/// stamp), or, before Messages started, through one of the flow's own.
 @MainActor
-private final class EffectsBackgroundTask {
+final class ActivityKitAnswerSurface: CountdownCardAnswerSurface {
+    private lazy var ownKit = SystemActivityKit(clock: nil, recordStore: nil)
+
+    @discardableResult
+    func mark(
+        key: String, accountTag: String?,
+        _ change: @escaping @Sendable (CountdownActivityAttributes.ContentState) -> CountdownActivityAttributes.ContentState?
+    ) async -> CountdownActivityAttributes.ContentState? {
+        let kit = CountdownActivities.activityKit ?? ownKit
+        return await kit.mark(key: key, accountTag: accountTag, change)
+    }
+}
+
+@MainActor
+final class EffectsBackgroundTask {
     private var id = UIBackgroundTaskIdentifier.invalid
 
     init(name: String) {

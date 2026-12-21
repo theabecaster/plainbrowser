@@ -245,6 +245,18 @@ At most one update intro per launch, and never onboarding and an update intro in
 **Accepted limit:** no deadline. Someone whose every cold launch comes from a link never sees it.
 The feature's own place in Plain is always there.
 
+**A cut-short launch tries again on the return** (owner bug, builds 2612191241 and 2612191358).
+An attempt abandoned for a reason that is not final (`UpdateIntroRules.retries`: anything but
+`notNeeded:*`, `seen`, `stillDue` and `onboarded`), or a launch that had none (a link), tries
+again the next time the scene comes back from the background (`UpdateIntroAttempt.resume`), by
+the same rules (`mightShow`, the check, validation with the ending `resume`). On a return the
+browser may show anything the person left; it shows unless something is over it (a sheet, the
+gallery, a menu) or words are being typed (`isCalmForUpdateIntro`, else `busy`), and the tip slot
+never holds it back. The keyboard goes down under it and comes back as it closes. Before this an
+abandoned intro waited for the next cold launch, which on a phone that keeps Plain suspended can
+be days away. Still once: marked seen as it shows. Never for a new user: onboarding marked every
+declared intro, and the launch onboarding showed in is never due.
+
 ### 3.2 Launch speed
 
 Launch to first frame is the top metric (`launchMs`, `searchFieldMs`, `lastTabMs`). An update
@@ -317,7 +329,11 @@ page from a link never opens under the chord or the pluck.
 turn. When the check has not answered yet (always so after a `.missed` splash, which ends before
 the first frame; the check starts after it), validation waits for the answer instead, at most
 `FixedChoices.updateIntroCheckWait` (1 s), and runs in the turn the answer arrives
-(`UpdateIntroRules.waitsForCheck`). Past the wait: `abandon("late")`. The scene hands the ending
+(`UpdateIntroRules.waitsForCheck`). Past the wait the keyboard is given back (`updateIntro.late`)
+and the attempt waits on: a late `.show` still validates, so it shows while the browser is as the
+launch left it, and step 5's `busy` otherwise (owner bug, build 2612191358: the first launch after
+an update is the slow one). The check starts as the attempt begins, before the first frame, on a
+utility task, so it is rarely late. The scene hands the ending
 on only once it is foreground active (a `.missed` splash ends before it is). The owner scene
 resigning active or going to the background while the attempt is pending, before or after its
 splash ended, abandons it (`sceneLeft`, reason `left`).

@@ -703,6 +703,12 @@ public enum FixedChoices {
     /// Text is translated once it is within this distance of the screen (a CSS margin): one and a
     /// half screens ahead, so scrolling at reading speed never shows the original.
     public static let translateLookahead = "150%"
+    /// Translate Page gives up when the first screen of text has not come back this long after
+    /// the translator started (the language pair is ready by then): the page shows its own text
+    /// again and the tab says it couldn't translate, instead of staying on Translating with no
+    /// way out (bug audit W5). On-device translation answers a screenful in a second or two,
+    /// loading its model included, so only a page that will never report waits this long.
+    public static let translateFirstPassTimeout: Duration = .seconds(20)
 
     // MARK: Print and Save as PDF (docs/research/print-pdf.md)
 
@@ -1108,6 +1114,13 @@ public enum FixedChoices {
     /// the check cannot see) costs at most this, then the bar is as it would have been anyway.
     /// Long enough for a menu read at leisure, short enough that a stale bar is never seen long.
     public static let barChangeHoldLimit: TimeInterval = 8
+    /// How long the bar's changes stay held after the system cancels a press on a bar
+    /// (`BarItemGate`): a context menu's lift starts with that cancel, and the menu reports itself
+    /// visible only once its lift has ended, so the gate waits past the lift (about 0.3 s) before
+    /// it asks. Set at once, the bar rebuilt the lifting item and dissolved its menu (the Duo's
+    /// vertical bar, b100, investigate-flakes 2026-12-20). A cancel that starts no menu (a call,
+    /// Control Center) costs the bar at most this.
+    public static let barMenuLiftGrace: TimeInterval = 0.5
     /// The sidebar's rail: site tiles only, one 44 pt target plus a 4 pt margin each side, close
     /// to Safari's vertical-tab strip. It is forced while a split shows or the screen is partly
     /// folded, where a wider sidebar would squeeze the pages.

@@ -30,9 +30,15 @@ final class PrivateModeTests: XCTestCase {
         field.typeText(server.address(path) + "\n")
     }
 
+    /// The page shows and has finished loading (the pill's Reload is back), as
+    /// `LaunchTests.leaveWithLaunchPage` waits: a hold on Tabs next never overlaps a load's end.
     private func waitForPage(_ app: XCUIApplication, _ heading: String, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(
             app.webViews.staticTexts[heading].waitFor(timeout: 10), "page \"\(heading)\" did not show",
+            file: file, line: line
+        )
+        XCTAssertTrue(
+            app.buttons["pill.reload"].waitFor(timeout: 10), "page \"\(heading)\" did not finish loading",
             file: file, line: line
         )
     }

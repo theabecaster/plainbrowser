@@ -396,7 +396,7 @@ private struct IntroFeatureRows: View {
             ("shield.lefthalf.filled", "Blocking Everywhere", "Ads, trackers and cookie banners stay off every site."),
             ("archivebox.fill", "Tabs Tidy Themselves", "Tabs you leave for a day move to a searchable archive."),
             ("eye.slash.fill", "Private Tabs", "No history, and their site data goes when you close them."),
-            ("shippingbox.fill", "Packages, Tracked", "Codes in chats open the carrier's page."),
+            ("shippingbox.fill", "Packages, Tracked", "Tracking numbers in chats open the carrier's page."),
         ] + (canUnfold ? [("rectangle.split.2x1.fill", "Made for iPhone Duo", "Unfold for two pages side by side.")] : [])
     }
 

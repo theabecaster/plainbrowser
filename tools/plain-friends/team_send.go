@@ -157,8 +157,13 @@ func (t *Team) sendRow(ctx context.Context, f *Friend, r outboxRow) bool {
 	}
 	s := Send{Conv: dm, Body: r.Body, To: func(a proto.ID) bool { return a == r.Account }}
 	if r.Kind == "answer" || r.Kind == "eval" {
-		dev := r.Device
-		s.Class, s.Device = proto.ClassControl, &dev
+		s.Class = proto.ClassControl
+		// One device (an answer), or every device of the account (the news
+		// of an AI choice, sendConsentState).
+		if !r.Device.IsZero() {
+			dev := r.Device
+			s.Device = &dev
+		}
 	} else {
 		s.Class = proto.ClassMessage
 		s.Notify = func(proto.ID) uint8 { return proto.NotifyNormal }

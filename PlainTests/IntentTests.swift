@@ -122,4 +122,22 @@ final class IntentTests: XCTestCase {
         XCTAssertEqual(receivedCountdownAnswers[1].answer, "out")
         XCTAssertNil(receivedCountdownAnswers[1].accountTag)
     }
+
+    /// countdown-answer-pending: a button on a card drawn while an answer waited answers nothing,
+    /// however late iOS hands its tap to Plain; the app only draws the card again.
+    func testATapMadeDuringAWaitAnswersNothing() async throws {
+        let prior = (CountdownActivityActions.answer, CountdownActivityActions.tappedDuringWait)
+        defer { (CountdownActivityActions.answer, CountdownActivityActions.tappedDuringWait) = prior }
+        receivedCountdownAnswers = []
+        var redrawn: [String] = []
+        CountdownActivityActions.answer = { [unowned self] key, answer, accountTag in
+            self.receivedCountdownAnswers.append((key, answer, accountTag))
+        }
+        CountdownActivityActions.tappedDuringWait = { key, _ in redrawn.append(key) }
+        _ = try await CountdownAnswerIntent(key: "k1", answer: "late", accountTag: "acctA", duringWait: true).perform()
+        XCTAssertTrue(receivedCountdownAnswers.isEmpty)
+        XCTAssertEqual(redrawn, ["k1"])
+        _ = try await CountdownAnswerIntent(key: "k1", answer: "late", accountTag: "acctA").perform()
+        XCTAssertEqual(receivedCountdownAnswers.map(\.answer), ["late"])
+    }
 }

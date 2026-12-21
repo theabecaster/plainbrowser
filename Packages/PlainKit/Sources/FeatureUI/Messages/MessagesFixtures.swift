@@ -73,8 +73,10 @@ public final class MessagesFixtureModel: MessagesUIModel {
         /// chat, its welcome from Abe and a help log with every answer state: a place card, the
         /// one-question form with two cards, a report card ready, a report sent, Abe's reply.
         case team
-        /// Plain Team with cloud answers offered: the first question shows the consent card;
-        /// Continue answers from the "cloud" a moment later.
+        /// Plain Team, its AI not answered yet on this account: the first question shows the AI card
+        /// and waits on it; Allow answers from the "cloud" a moment later, Not Now automatically.
+        /// `-PlainFixtureTeamAccountChoice yes|no` (Debug): another device of the account answered,
+        /// so no card shows.
         case teamAI = "team-ai"
         /// Plain Team whose key is not the shipped one: its labels, no cards or places, nothing
         /// sent, and the chat ends with the changed-key notice.
@@ -427,6 +429,8 @@ public final class MessagesFixtureModel: MessagesUIModel {
                 date: date.addingTimeInterval(60), delivery: .read
             ),
             ChatMessage(id: Self.id(9502), sender: leo, isOwn: false, text: "Call me on 986578788855 when they land", date: date.addingTimeInterval(120)),
+            // Only a code (a line break after it, as pasted): the strip alone, no text bubble.
+            ChatMessage(id: Self.id(9503), sender: leo, isOwn: false, text: "RR123456785GB\n", date: date.addingTimeInterval(180)),
         ]
         for message in messages { appendMessage(message, to: Conversation.leo) }
         refreshSummary(Conversation.leo)
@@ -809,7 +813,29 @@ public final class MessagesFixtureModel: MessagesUIModel {
         countdownIntroTaught = true
     }
 
+    /// How the made-up server takes an answer (countdown-answer-pending): after this many seconds
+    /// (`-PlainCountdownAnswerDelay <s>`), or never (`-PlainCountdownAnswerRefuse`). At once otherwise.
+    public var countdownAnswerDelay: TimeInterval = {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let i = arguments.firstIndex(of: "-PlainCountdownAnswerDelay"), arguments.indices.contains(i + 1) else { return 0 }
+        return TimeInterval(arguments[i + 1]) ?? 0
+    }()
+    public var countdownAnswerRefuses = ProcessInfo.processInfo.arguments.contains("-PlainCountdownAnswerRefuse")
+
     public func answerCountdown(_ answer: CountdownAnswer?, on message: UUID, in conversation: UUID) {
+        if countdownAnswerRefuses { return }
+        if countdownAnswerDelay > 0 {
+            let delay = countdownAnswerDelay
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(delay))
+                self?.applyCountdownAnswer(answer, on: message, in: conversation)
+            }
+            return
+        }
+        applyCountdownAnswer(answer, on: message, in: conversation)
+    }
+
+    private func applyCountdownAnswer(_ answer: CountdownAnswer?, on message: UUID, in conversation: UUID) {
         change(message, in: conversation) { m in
             guard var c = m.countdown, !c.isMine, c.isRunning(at: Date()) else { return }
             // The answer is the user's reaction, at once (answers-as-reactions).
@@ -1207,7 +1233,16 @@ public final class MessagesFixtureModel: MessagesUIModel {
         }
     }
 
+    /// The made-up account's reaction uses, learnt as the engine learns them (in memory only).
+    @ObservationIgnored private var reactionUses = ReactionUses()
+    public private(set) var quickReactions = QuickReactions.defaults
+
     public func toggleReaction(_ emoji: String, on message: UUID, in conversation: UUID) {
+        let mine = historyMessage(message, in: conversation)?.reactions.first { $0.isMine }?.emoji
+        if mine != emoji {
+            reactionUses.note(emoji, at: UInt64(Date().timeIntervalSince1970))
+            quickReactions = reactionUses.quickReactions(now: UInt64(Date().timeIntervalSince1970))
+        }
         change(message, in: conversation) { message in
             // One reaction per person: a new one replaces the user's old one.
             if let index = message.reactions.firstIndex(where: { $0.isMine }) {
@@ -2015,9 +2050,9 @@ extension MessagesFixtureModel {
         let transport = FixtureTeamTransport(
             trusted: trusted, offer: offer, asksDevice: scenario == .teamDevice, knownAtOpen: scenario != .teamUnknown, offline: scenario == .teamOffline
         )
-        // The chats with earlier answers have the consent their first question recorded.
+        // The chats with earlier AI answers had the person's Allow.
         let consent = [.team, .teamDevice, .teamOffline].contains(scenario)
-            ? TeamConsent(provider: provider, yes: true, cardVersion: FixedChoices.teamConsentCardVersion, epoch: 1) : nil
+            ? TeamConsent(provider: TeamChat.autoProvider, yes: true, cardVersion: FixedChoices.teamConsentCardVersion, epoch: 1) : nil
         teamChat = TeamChat(
             conversation: Conversation.plainTeam, transport: transport, facts: deviceFacts,
             logURL: nil, entries: entries, consent: consent, model: deviceModel, helpData: { TeamHelpResource.data() }

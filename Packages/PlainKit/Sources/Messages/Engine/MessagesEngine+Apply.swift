@@ -597,11 +597,20 @@ extension MessagesEngine {
                 // The newest reaction of a person wins, by `seq` (S6.6).
                 guard last.map({ UInt64($0) < fields.seq }) ?? true else { return result }
                 try Self.keepLegacyAnswer(messageRow: id, reactor: author, in: db)
+                // Someone else's reaction keeps its signed envelope for 30 days, as a message
+                // does: a report of the reaction sends it (docs/messages-moderation.md §5.1).
+                // Only one whose emoji was sent whole: a report shows the moderator what the
+                // reporter saw, never words after the emoji that the chat drops.
+                let keepsEvidence = !fromMe && !remove && Self.reactionSentWhole(opened.plaintext.body, emoji: emoji)
                 try db.execute(
-                    sql: "INSERT OR REPLACE INTO reaction (message_id, reactor_id, emoji, client_id, seq, sent_at, answer) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    sql: """
+                        INSERT OR REPLACE INTO reaction (message_id, reactor_id, emoji, client_id, seq, sent_at, answer, evidence, keep_until)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
                     arguments: [
                         id, author, remove ? nil : emoji, fields.clientID.bytes, Int64(fields.seq), Int64(header.senderTs),
                         CountdownBody.answer(inBody: opened.plaintext.body, emoji: emoji, remove: remove)?.rawValue,
+                        keepsEvidence ? evidence : nil, keepsEvidence ? Int64(now + 30 * MessagesRules.dayMs) : nil,
                     ]
                 )
                 try db.execute(sql: "DELETE FROM outbox WHERE client_id = ?", arguments: [fields.clientID.bytes])
@@ -1432,6 +1441,13 @@ extension MessagesEngine {
     }
 
     /// Unsend: the text leaves the file (S10.4, `secure_delete`), the row stays as "Message unsent".
+    /// The reaction's `emoji` as sent is exactly the one shown (one emoji grapheme, nothing the
+    /// parse dropped): only then can a report of it show what the reporter saw.
+    nonisolated static func reactionSentWhole(_ body: Data, emoji: String) -> Bool {
+        guard let json = try? StrictJSON.parse(body), let object = try? JSONObjectReader(json), let raw = try? object.string("emoji") else { return false }
+        return raw == emoji
+    }
+
     nonisolated static func eraseMessage(_ id: Int64, in db: Database) throws {
         try db.execute(
             sql: """

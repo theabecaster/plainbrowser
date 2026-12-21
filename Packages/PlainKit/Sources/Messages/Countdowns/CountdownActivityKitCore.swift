@@ -328,6 +328,48 @@ public actor CountdownActivityKitCore: ActivityKitLike {
             && effectiveContent(for: handle).state.key(for: handle.attributes) == request.key
     }
 
+    /// Plain's own mark on the live card that shows `key` for `accountTag` (countdown-answer-pending:
+    /// an answer waiting or refused, `ContentState.p`, `t`, `f`). `change` gets the card's content as
+    /// this core last applied it (ActivityKit's read-back may lag) and returns the content to draw,
+    /// or nil to leave the card alone. Sent at the card's own stamp, never ahead of the server's; a
+    /// card with no stamp is left alone. Through this actor, so it is ordered with the runner's own
+    /// updates, whose content (built from the record) carries no marks. Returns what was drawn.
+    @discardableResult
+    public func mark(
+        key: String,
+        accountTag: String?,
+        _ change: @Sendable (CountdownActivityAttributes.ContentState) -> CountdownActivityAttributes.ContentState?
+    ) async -> CountdownActivityAttributes.ContentState? {
+        let candidates = Array(handlesByID.values) + system.listed().filter { handlesByID[$0.id] == nil }
+        guard let handle = candidates.first(where: { handle in
+            handle.isLive && handle.attributes.a == accountTag
+                && effectiveContent(for: handle).state.key(for: handle.attributes) == key
+        }) else { return nil }
+        let current = effectiveContent(for: handle)
+        guard let stamp = current.state.w, let next = change(current.state), next != current.state else { return nil }
+        let cardID = handle.id
+        handlesByID[cardID] = handle
+        await handle.update(state: next, staleDate: current.staleDate, timestamp: Date(timeIntervalSince1970: Double(stamp)))
+        guard handle.isLive else {
+            handlesByID.removeValue(forKey: cardID)
+            metaByID.removeValue(forKey: cardID)
+            lastAppliedByID.removeValue(forKey: cardID)
+            return nil
+        }
+        let read = handle.state
+        if read.w.map({ $0 > stamp }) ?? false {
+            // A newer push won: it carries no marks.
+            lastAppliedByID.removeValue(forKey: cardID)
+            return nil
+        }
+        if read != next || handle.staleDate != current.staleDate {
+            lastAppliedByID[cardID] = AppliedContent(state: next, staleDate: current.staleDate)
+        } else {
+            lastAppliedByID.removeValue(forKey: cardID)
+        }
+        return next
+    }
+
     private func resolveHandle(for cardID: String) -> (any CountdownActivityHandleLike)? {
         if let kept = handlesByID[cardID] {
             return kept

@@ -1,5 +1,6 @@
 #if os(iOS)
 import BrowserCore
+import os
 import PerfSignposts
 import Storage
 import SwiftUI
@@ -27,26 +28,62 @@ public struct PackagesActions {
     }
 }
 
+/// A code to add from a carrier's tracking page (the pill's package glyph, packages-from-page):
+/// Add Package opens with it and its carrier filled in, the name focused, and saves the page as
+/// its source.
+public struct PackageAddSeed: Hashable, Sendable {
+    public var code: PackageCode
+    public var sourceURL: URL?
+    public var sourceTitle: String?
+
+    public init(code: PackageCode, sourceURL: URL?, sourceTitle: String?) {
+        self.code = code
+        self.sourceURL = sourceURL
+        self.sourceTitle = sourceTitle
+    }
+}
+
+/// Where the Packages sheet's stack goes: a package's detail, or Add Package (by hand, or with a
+/// page's code).
+enum PackagesRoute: Hashable {
+    case package(String)
+    case add
+    case addFrom(PackageAddSeed)
+}
+
 /// The Packages sheet: saved packages on their way first, then received ones (kept 30 days),
-/// searchable. A tap opens the detail; swipe right marks received or not, left deletes.
+/// searchable. A tap opens the detail; swipe right marks received or not, left deletes. Always
+/// in More (packages-polish, owner 2026-12-19): empty, it says where packages come from and
+/// offers Add Package; with packages, "+" in its header adds one by hand.
 public struct PackagesView: View {
     @Bindable private var model: PackagesModel
     private let actions: PackagesActions
     private let onDone: (() -> Void)?
-    @State private var path: [String]
+    @State private var path: [PackagesRoute]
+    /// Add Package asked for, until its field is on screen.
+    @State private var addShow: OSSignpostIntervalState?
 
-    /// `opening`: a package's key to show its detail at once (a strip's saved glyph).
-    public init(model: PackagesModel, opening: String? = nil, actions: PackagesActions, onDone: (() -> Void)? = nil) {
+    /// `opening`: a package's key to show its detail at once (a strip's saved glyph). `adding`: a
+    /// page's code, for Add Package at once; saved, the sheet closes (`onDone`) and the page's
+    /// glyph fills.
+    public init(
+        model: PackagesModel, opening: String? = nil, adding: PackageAddSeed? = nil, actions: PackagesActions, onDone: (() -> Void)? = nil
+    ) {
         self.model = model
         self.actions = actions
         self.onDone = onDone
-        _path = State(initialValue: opening.map { [$0] } ?? [])
+        _path = State(initialValue: adding.map { [.addFrom($0)] } ?? opening.map { [.package($0)] } ?? [])
     }
+
+    /// Nothing saved at all (not a search that found nothing): the empty state, no search field.
+    private var isEmpty: Bool { model.isLoaded && model.packages.isEmpty }
 
     public var body: some View {
         NavigationStack(path: $path) {
             List {
-                SheetSearchRow(prompt: PackagesWording.search, text: $model.query)
+                if !model.packages.isEmpty {
+                    SheetSearchRow(prompt: PackagesWording.search, text: $model.query)
+                }
                 if !model.onTheWay.isEmpty {
                     Section { rows(model.onTheWay) }
                 }
@@ -57,17 +94,42 @@ public struct PackagesView: View {
             .paperSheet()
             .animation(.snappy(duration: 0.25), value: model.packages)
             .overlay {
-                if model.isLoaded, model.onTheWay.isEmpty, model.received.isEmpty {
-                    if model.query.isEmpty {
-                        PaperEmptyState(message: PackagesWording.empty, systemImage: "shippingbox")
-                    } else {
-                        ContentUnavailableView.search(text: model.query)
-                    }
+                if isEmpty {
+                    PaperEmptyState(
+                        message: PackagesWording.empty, systemImage: "shippingbox",
+                        action: PaperEmptyAction(title: PackagesWording.addPackage, systemImage: "plus", identifier: "packages.add", perform: add)
+                    )
+                } else if model.isLoaded, model.onTheWay.isEmpty, model.received.isEmpty {
+                    ContentUnavailableView.search(text: model.query)
                 }
             }
-            .sheetTitle(PackagesWording.packages, onDone: onDone)
-            .navigationDestination(for: String.self) { key in
-                PackageDetailView(model: model, key: key, actions: actions)
+            .sheetTitle(PackagesWording.packages, onDone: onDone) {
+                // The list's way to add one by hand; the empty state has its own button.
+                if !model.packages.isEmpty {
+                    Button(PackagesWording.addPackage, systemImage: "plus", action: add)
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(SheetHeaderButtonStyle(font: .body.weight(.semibold), alignment: .leading))
+                        .accessibilityIdentifier("packages.add")
+                }
+            }
+            .navigationDestination(for: PackagesRoute.self) { route in
+                switch route {
+                case .package(let key):
+                    PackageDetailView(model: model, key: key, actions: actions)
+                case .add:
+                    PackageAddView(model: model) { key in
+                        // Saved already: its detail in place of Add Package.
+                        path = [.package(key)]
+                    }
+                    .onAppear {
+                        if let addShow { Signposts.signposter.endInterval(Signposts.packageAddShow, addShow) }
+                        addShow = nil
+                    }
+                case .addFrom(let seed):
+                    PackageAddView(model: model, seed: seed, onSaved: onDone) { key in
+                        path = [.package(key)]
+                    }
+                }
             }
         }
         .tint(Style.accent)
@@ -77,9 +139,14 @@ public struct PackagesView: View {
         }
     }
 
+    private func add() {
+        addShow = Signposts.signposter.beginInterval(Signposts.packageAddShow)
+        path.append(.add)
+    }
+
     private func rows(_ packages: [SavedPackage]) -> some View {
         ForEach(packages) { package in
-            NavigationLink(value: package.key) {
+            NavigationLink(value: PackagesRoute.package(package.key)) {
                 PackageRow(package: package)
             }
             .accessibilityIdentifier("packages.row")
@@ -134,7 +201,10 @@ struct PackageRow: View {
     let package: SavedPackage
 
     private var detail: String {
-        [package.carrier.name, PackageCode.shortened(package.key), package.savedAt.formatted(.dateTime.month(.abbreviated).day())]
+        // A code with no carrier shows its code and day only ("Package" there says nothing).
+        let carrier = package.carrier == .other ? nil : package.carrier.name
+        return [carrier, PackageCode.shortened(package.key), package.savedAt.formatted(.dateTime.month(.abbreviated).day())]
+            .compactMap { $0 }
             .joined(separator: " · ")
     }
 
@@ -197,7 +267,9 @@ struct PackageDetailView: View {
                     Section {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(package.carrier.name).font(.footnote).foregroundStyle(.secondary)
+                                if package.carrier != .other {
+                                    Text(package.carrier.name).font(.footnote).foregroundStyle(.secondary)
+                                }
                                 Text(package.code).font(.body.monospaced()).textSelection(.enabled)
                             }
                             Spacer()

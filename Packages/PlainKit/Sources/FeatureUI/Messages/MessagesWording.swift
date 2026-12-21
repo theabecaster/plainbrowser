@@ -143,6 +143,9 @@ nonisolated enum MessagesWording {
     /// reads by name, and a link by its site.
     static func react(_ emoji: String) -> String { String(localized: "React \(emoji)") }
     static func removeReaction(_ emoji: String) -> String { String(localized: "Remove \(emoji)") }
+    /// The quick reactions' last button: the emoji keyboard, to react with any emoji
+    /// (any-emoji-reactions). VoiceOver reads it; the button shows a face.
+    static let moreEmoji = String(localized: "More Emoji", comment: "The button after the quick reactions that opens the emoji keyboard. es: Más emojis")
     /// VoiceOver's action that opens who reacted.
     static let reactionsTitle = String(localized: "Reactions")
     /// The reactions' card's first filter: every reaction (reaction-details).

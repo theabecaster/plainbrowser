@@ -502,6 +502,52 @@ Apple's SwiftUI documentation (read 2026-12-15 via Context7):
   (`FixedChoices.messagesCountdownCardPressScale`, `…PressSeconds`), then the existing slower
   change to the chosen state.
 
+## A countdown answer on a Live Activity: what can show the wait (checked 2026-12-19, countdown-answer-pending)
+
+Apple's documentation (developer.apple.com, read 2026-12-19 from its JSON): WidgetKit "Adding
+interactivity to widgets and Live Activities" and "Animating data updates in widgets and Live
+Activities", SwiftUI `invalidatableContent(_:)` and `ProgressView.init(timerInterval:countsDown:...)`.
+
+- **Where the intent runs:** "if the intent conforms to ... `LiveActivityIntent` ... the system
+  performs the app intent in the app's process." So `perform()` can call `Activity.update` itself
+  before any other work: the card redraws as soon as Plain has the tap (Plain's
+  `allowedExecutionTargets` is `[.main]` too, fix-activity-locked).
+- **`invalidatableContent(_:)`:** "In an interactive widget a view is invalidated from the moment
+  the user interacts with a control on the widget to the moment when a new timeline update has
+  been presented"; the view "will change its appearance". Apple asks for it "to let a person know
+  that the widget is waiting to update its content". Seen on a Live Activity (iPhone 17 simulator,
+  iOS 27.2, 2026-12-19): the whole button row dims until the app's update is drawn.
+- **`Toggle` is drawn optimistically:** "`Toggle` updates its appearance optimistically and
+  indicates its new state immediately — without waiting for the result of the performed action."
+  A `Button` is not. Seen on a Live Activity (same run): a toggle's custom style drew its "on"
+  look in the shot taken right after the tap, while the app's own redraw came about 1.5 s later
+  (the system's dispatch of the `LiveActivityIntent` into the running app); on a freshly reset
+  simulator it came 4.5 to 5.5 s later (iPhone 17 and iPhone Duo, card matrix, same day).
+  The "on" look is drawn from a copy the extension made before the tap: a
+  `ProgressView(timerInterval:)` started at `Date()` in that copy showed full at the tap, so a
+  view in it cannot know when the tap was.
+- **Date-relative progress view:** seen filling from empty on the Lock Screen card between
+  updates (shots about 0.6 s apart, iPhone 17 and iPhone Duo simulators, 2026-12-19).
+- **The yellow card on a fresh iPhone 17 simulator** is not Plain's color (Plain's card is paper
+  or Deep Lagoon; no yellow in its code): the card shows yellow from its start until the app's
+  first update of it, on `dev` before countdown-answer-pending as well (same test, same row;
+  build/countdown-answer-pending-proof/yellow-on-dev). Cause not found; it does not show on the
+  iPhone Duo simulator or after the first update.
+- **XCUITest** does not report a Live Activity toggle's on state (neither `isSelected` nor
+  `value`): tests read the app's own record of what it took.
+- **Animation:** "Animations in widgets and Live Activities have a maximum duration of two
+  seconds"; they play when the content changes (an update), with the built-in transitions
+  (`opacity`, `move`, `slide`, `push`), `contentTransition`, and `animation(_:value:)`. Nothing
+  says a repeating animation or a repeating symbol effect runs between updates; none is relied on.
+  Always On: "the system doesn't perform animations".
+- **What moves with no update:** timer text (`Text(timerInterval:)`, `.timer`) and date-relative
+  progress views: `ProgressView(timerInterval:countsDown:)` "shows continuous progress within a date
+  range"; "Date-relative progress views ... don't support custom styles" (so no custom ring).
+- **Stamps:** an update at the card's own stamp with a different state is drawn (fix-liveactivity-chosen,
+  `d`); a newer stamp would make an older server push be dropped, so the waiting redraw keeps the
+  card's own `w`.
+- **Haptics:** still none available from a card or its intent (above, "Press feedback").
+
 ## The system's timer text: what it can draw (checked 2026-12-15, macOS 27.2 SDK)
 
 Printed from `SystemFormatStyle` itself (`format(_:)` on a 1 h 4 min 56 s countdown), the only
@@ -623,3 +669,37 @@ account, screenshots every ~2 s, a log in the App Group's `Library/` that device
   session all present. A run on an app installed by `xcodebuild test-without-building` wrote no
   log line from any process; that is the test install, not the extension.
 
+
+## Tapbacks with any emoji in Messages (checked 2026-12-19, any-emoji-reactions)
+
+- **The row (iOS 18 to 27):** a hold or a double tap on a message shows the six classic
+  Tapbacks (heart, thumbs up, thumbs down, haha, !!, ?), redesigned in iOS 18 in color. Swiping
+  the row left shows "suggested emoji and stickers"; a grey emoji face at the end of the row
+  opens the emoji keyboard, whose category icons sit to its right; a sticker button opens Live
+  Stickers ([Apple: React with Tapbacks, iPhone User Guide, iOS 27/26/18](https://support.apple.com/guide/iphone/react-with-tapbacks-iph018d3c336/ios) [V];
+  [MacRumors how-to](https://www.macrumors.com/how-to/ios-use-new-tapback-reactions-messages) [I];
+  [iPhone Life](https://iphonelife.com/content/iphone-tapback-imessage-emojis) [I]).
+- **Recents in the row:** the suggestions after the six follow the emoji used, and the person
+  cannot edit them ([iGeeksBlog](https://www.igeeksblog.com/how-to-use-emoji-tapbacks-in-imessage/) [I];
+  [Gadget Hacks](https://apple.gadgethacks.com/how-to/apples-tapback-reactions-messages-got-huge-makeover-with-more-options-heres-whats-new-0385586) [I]).
+  Apple does not say how many or in what order [U]. The six classics never give way: Messages
+  adds recents behind a swipe; it does not replace defaults.
+- **One per person:** "You can add only one Tapback per message"; tap a different emoji to change
+  it, the same one to remove it; only your own (Apple guide above) [V].
+- **Older software:** Apple requires iOS 18, iPadOS 18, macOS Sequoia, watchOS 11 or visionOS 2
+  on both sides for emoji Tapbacks "to work as intended"; an older device shows the reaction as a
+  message, `Reacted 🦖 to "…"` ([MacRumors guide](https://www.macrumors.com/guide/ios-18-messages/) [I];
+  forum report in the how-to above [I]).
+- **HIG:** no page on Tapbacks or emoji pickers (`/design/human-interface-guidelines/emoji` is a
+  404) [V]. The Keyboards and Menus pages apply: use the system keyboard, keep a menu's actions
+  short.
+- **APIs (iOS 27.3 SDK headers and `UIKit.swiftinterface`, grep `emoji`):** no emoji picker and no
+  emoji `UIKeyboardType` [V]. The public way to ask for the emoji keyboard is a responder whose
+  `textInputMode` returns the active mode whose `primaryLanguage` is `"emoji"`
+  (`UITextInputMode.activeInputModes`, `UIResponder.textInputMode`) [V]; when the person turned
+  the emoji keyboard off, their own keyboard comes and its globe key still reaches emoji.
+- **What is one emoji:** Swift's `Character` is an extended grapheme cluster, so a skin tone, a
+  ZWJ family, a flag (two regional indicators, or a tag sequence) and a keycap are each one;
+  `Unicode.Scalar.Properties.isEmoji` is true for ASCII digits, `#` and `*` too, which are
+  emoji only as keycaps [V]. An emoji newer than the phone's Unicode tables has an unassigned
+  scalar in U+1F000 to U+1FAFF.

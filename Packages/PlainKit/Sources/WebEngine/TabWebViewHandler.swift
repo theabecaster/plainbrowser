@@ -104,6 +104,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         tab.navigationCount &+= 1
         pool.noteTappedNavigation(tab, action)
         let slot = pool.slot(for: tab)
+        if let slot { pool.savedStateNavigationDecided(slot, action) }
         if action.navigationType == .backForward, let slot, !slot.isRestoring, pool.isAttached(tab) {
             pool.historyNavigations &+= 1
         }
@@ -161,6 +162,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             let post = pool.postViewAnswer(final: response.response.url, in: slot)
             if decision == .allow, response.canShowMIMEType, let post {
                 restorePageStyle(webView)
+                restorePageRules()
                 decisionHandler(.cancel)
                 pool.showPostView(post, in: tab)
                 return
@@ -173,11 +175,22 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         case .allow: decisionHandler(.allow)
         case .download:
             restorePageStyle(webView)
+            if response.isForMainFrame { restorePageRules() }
             decisionHandler(.download)
         case .cancel:
             restorePageStyle(webView)
+            if response.isForMainFrame { restorePageRules() }
             decisionHandler(.cancel)
         }
+    }
+
+    /// A main-frame navigation that became a download or was refused: the content rules were set
+    /// for its destination when it started, so the page still on screen gets its own back (a
+    /// file on a site with blocking off, opened from a site with it on, must not leave this page
+    /// unblocked). Its response is the newest main-frame one: no later navigation has set rules.
+    private func restorePageRules() {
+        guard let tab, let pool, let slot = pool.slot(for: tab), let page = slot.committed?.url else { return }
+        pool.reapplyContentRules(for: tab, mainFrameURL: page)
     }
 
     /// A main-frame navigation that won't commit (stopped, failed, a download): the page still on
@@ -223,8 +236,12 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
                 if !tab.showsPostFrame, let url = webView.url { tab.set(\.url, url) }
             }
             pool.navigationLeftProvisional(slot, navigation)
+            pool.savedStateNavigationCommitted(slot)
             slot.postView.pending = nil
             tab.isFormResult = slot.pendingNavigationIsFormSubmission
+            // Read once: a later document no main-frame web navigation decided (a `blob:` or
+            // `about:` one) is no form's result.
+            slot.pendingNavigationIsFormSubmission = false
             slot.endFormHold()
             settled(slot, pool)
             tab.set(\.isAwaitingResubmit, false)
@@ -283,6 +300,8 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         restorePageStyle(webView)
         let error = error as NSError
         if let tab, let pool, let slot = pool.slot(for: tab) {
+            // A form sent that never committed (failed, or a download) marks no later document.
+            slot.pendingNavigationIsFormSubmission = false
             pool.navigationLeftProvisional(slot, navigation)
             pool.appLinkNavigationEnded(navigation, in: slot, committed: false)
             pool.contentModeDidFail(slot, navigation: navigation)

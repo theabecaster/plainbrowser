@@ -768,6 +768,7 @@ The server lowercases ASCII letters first. Any byte outside ASCII fails rule 2. 
 | 5 | Domain-like: contains a `.` and the text after the last `.` is a top-level domain in the embedded IANA list | `reserved` |
 | 6 | Plain-like: after removing `.` and `_` and mapping `0→o 1→l 3→e 4→a 5→s 7→t`, starts with `plain`, or contains `plainbrowser`, or the handle ends with `.plain` or `_plain` | `reserved` |
 | 7 | In the reserved list below | `reserved` |
+| 7a | No word of the Site Comments word list, by its whole-word rule (`.` and `_` end a word; spaced letters and plurals count), checked on the handle and on the handle without its trailing digits (App Review 1.2, audit A6, 2026-12-20) | `reserved` |
 | 8 | Not held by another account (active, or released less than 30 days ago, §6.5) | `taken` |
 
 Reserved list (compared after the rule-6 mapping too): `about`, `abuse`, `account`,
@@ -783,6 +784,9 @@ Reserved list (compared after the rule-6 mapping too): `about`, `abuse`, `accoun
 - Rule 6 is narrow on purpose: `explain` and `theplain` pass. `plainly` is refused by the
   prefix test, an accepted cost. The owner can assign a reserved handle with a server command.
 - The app validates rules 1 to 4 as the user types and asks the server for the rest.
+- Rule 7a gives no reason of its own: the answer is the reserved list's, so the app says
+  "unavailable" and nothing tells which word. Handles held before 2026-12-20 are not checked
+  again.
 - The server is the authority. Uniqueness is a unique index on `handle` over accounts and held
   handles together (one `handles` table, §12).
 

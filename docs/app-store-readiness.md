@@ -8,9 +8,115 @@ things only the owner can do, mostly answers and URLs in App Store Connect.
 Audited again on 2026-12-09 against `dev` (ec890a58) for the 1.0 submission: the rows changed that
 day say so, and `docs/app-store-submission.md`, "Audit of 2026-12-09", lists every finding.
 
+Audited again on 2026-12-20 against `dev` (319eb88ea) and production, against the guidelines last
+updated 2026-10-16: see "Audit of 2026-12-20" below. It supersedes this file's older rows where
+they disagree.
+
 Status: **Done** (true in code, with a proof), **Fixed** (changed on `store-ready`), **Owner**
 (needs the owner), **Blocker** (blocks a submission until done), **Watch** (fine today, could
 break).
+
+## Audit of 2026-12-20
+
+**Not ready to submit.** Two high risks:
+
+1. **5.1.2(i), Plain Team's AI.** **Fixed (2026-12-20, team-ai-consent; audit A1).** From
+   2026-12-17 to 12-20 every Plain Team question went to Plain's AI with no permission asked. Now a
+   person who never wrote to Plain Team sees the AI card at their first question: "Answer with
+   Plain's AI?", what it reads, a Privacy Policy link, and Not Now / Allow. Nothing leaves for the AI
+   before Allow, and Not Now gives automatic answers from the phone. The bot never implies a yes
+   again (`ImplyConsent` only checks). By the owner's rule, accounts that had already written to
+   Plain Team count as allowed (decisions, "Plain Team asks before its AI reads"). The reviewer's
+   fresh account has no record, so the reviewer sees the card. Audit A8 (the device card doesn't
+   say where details go) is covered: that card shows only after Allow, which says Plain's AI reads
+   the chat.
+2. **2.1(a) and 2.3.1, the review path and notes.** As audited: the notes said no personal data
+   goes to any AI service and called Plain Team a test account, and the old review bot could not
+   sign in as production's `@plain.team`. Since then (see "State at the end of 2026-12-20"): the
+   notes are rewritten and owner-approved (A2), and the path is redesigned (B1). **Lead** still
+   proves the reviewer's path on production.
+
+Medium: handles skip the word filter (1.2); the help bot says "App Store or TestFlight". Low: help
+text names Windows and Android; "Update Plain" can pick TestFlight on a review install; the
+device-details card doesn't say where details go; screenshots are from 2026-12-09; leftover
+`team_dms` row after deletion.
+
+**State at the end of 2026-12-20 (the audit's lettered rows).** Only the rows below changed; the
+rest are as the audit left them.
+- **A2 (2.1(a), 2.3.1), review notes: Done, owner-approved 2026-12-20** (dev `89cce574c`). The
+  notes now say Plain Team is Plain's help chat, answered by Plain's AI after the person taps Allow
+  on a card ("Answer with Plain's AI?"), and automatically from the help pages after Not Now.
+  The AI block says what goes to Plain's AI. The App Review guide's "The review accounts" and
+  risk 9, and the submission doc, are rewritten to match. The notes still need pasting into App
+  Store Connect with the sign-in code (the lead).
+- **B1 (2.1(a)), the reviewer's path: designed, proof on production still open (Lead).** Plain
+  Team (`@plain.team`) is the fresh reviewer's friend and says hello at the reviewer's first
+  sign-in; `plain-server review status` prints a `greeting` line; a flow test proves a reset
+  reviewer is greeted, can write, and that a block cancels the greeting (dev `04c6397a1`). Nothing
+  of this has run on production yet: the server deploy, the reset and setup, and a real sign-in on
+  the test iPhone are the lead's "Prove the reviewer path" in `docs/app-store-submission.md`.
+- **B6 (2.3.10), the site's "Android · Coming soon" line: Done.** Removed and the site deployed on
+  2026-12-20.
+
+**Fixed in lane ugc-report-block (2026-12-20), merged to `dev` (`9c4639e12`); the server deploy is still the lead's:**
+- **A3:** a group member's row in Info's member list has Report… and Block @handle in its hold
+  menu, the DM's own items and strings. Report… sends their latest message in the group.
+- **A4:** (client merged; the server deploy is open) someone else's row in the who-reacted card opens Report… and Block @handle on a tap. A
+  reaction is reported by its own signed envelope, its emoji the content: the device keeps it 30
+  days (migration `m28.reaction-evidence`). Reactions that arrived before the update have none:
+  their Report… shows "No messages to report." and Block. **Lead** deploys the server: until then
+  production prints a reported reaction as "Could not be verified".
+- **A5:** a People Nearby row has a ••• with Report… and Block @handle. Report… sends the person's
+  latest message in a conversation with them, if one exists; for a stranger with none it shows
+  "No messages to report." and Block (reports cover messages only, moderation §14).
+- **A13:** `-PlainSyntheticPresses`, `-PlainMessagesFixtures` (and the `-PlainJoin*` preview
+  hooks it gates), `-PlainDevAccount`, `-PlainHardwareProbe` and `-PlainNotices` are read in
+  Debug builds only. `-PlainMessagesDesign` and `-PlainMessagesOpen` stay in Release, because the
+  Release perf plan scrolls a long chat on them, but need an isolated run (`TestIsolation`). The
+  others were already Debug-only or isolated-only.
+
+Re-verified and holding: the policy, terms and support pages (200, text identical to `docs/`, the
+provider and retention filled); usage strings; the four privacy manifests (ActiveKeyboards `54BD.1`
+added 2026-12-19 for the emoji field); entitlements; export compliance (no crypto library);
+account deletion; Sign in with Apple and email only; no purchases; debug scenes behind `#if DEBUG`;
+no permission at launch; Packages stays on the device and the person's iCloud; Site Comments'
+filter, Report and Block; countdowns reach accepted members only; on-device summaries; no Apple
+emoji images bundled (4.5.6); Night Shift is not in the iOS app.
+
+**App Privacy (Owner):** the published label has 9 types, the app's manifest 12. Add Customer
+Support (linked), Browsing History and Search History (not linked), all App Functionality, then
+Publish.
+
+**Server fixes (lane `server-review-fixes`, 2026-12-20): Fixed, the lead deploys.** All four take
+effect with the next production server deploy (and, for B3, the next bot deploy). The app needs no
+change.
+
+- **Words (lane `review-words`, 2026-12-20): Done, owner-approved.** A7: the help bot says "Update Plain in the App Store." (es "Actualiza Plain en la App Store."), no TestFlight. A9: the help says "Plain is for iPhone and iPad." (es "Plain es para iPhone y iPad."), no Windows or Android. A14: one Packages sentence in both policy copies. A16: one line in the review notes for plainbrowser.com/@name and /c (notes now 3923 bytes of 4,000).
+- **A6 (1.2), handles and the word list. Fixed.** Setting or changing a handle runs the Site
+  Comments word list by the same whole-word rule (`.` and `_` end a word; spaced letters and plurals
+  count; trailing digits are also dropped and checked). A hit is refused as reserved: the check
+  answers `unavailable`/`reserved` and the set 409 `handle_reserved`, which the app already shows
+  as "unavailable". Handles taken before the deploy are not checked again.
+- **A11 (1.2), the request gate. Fixed.** In a DM that is a request (or a deleted request) for
+  the recipient, the sender has one message bundle, as before, and now at most two control bundles
+  per request (the profile the app sends with the message, and one more). A third (an edit, a
+  profile, any other control) is 403 `request_pending`, which the app already holds until the
+  accept, as it holds a second message: no retry loop. A retract (unsend) always goes. If the sender
+  edits twice before the profile is queued, the profile waits for the accept. Migration 0050 adds
+  the counter table. A reaction sent as the request's one message is still possible: the
+  server cannot see a message's kind (end-to-end encrypted).
+- **A12 (5.1.1(v)), `team_dms`. Fixed.** Delete Account removes Plain Team's record of its DM with
+  the account, a late bot reply does not record it again, and the daily `expire_history` job
+  sweeps the rows production already holds for deleted accounts (within a day of the deploy).
+- **B3 (5.1.2), one provider. Fixed.** The server answers `GET /v1/team/provider` (no session)
+  with its `PLAIN_TEAM_AI_PROVIDER`, the provider whose processor the policy names.
+  `plain-team check-config` reads it and exits 2 when the bot's own `PLAIN_TEAM_AI_PROVIDER`
+  differs, when the server has no provider, or when it cannot read it. At run time a mismatch
+  already fails closed: the app's consent carries the server's provider and the bot answers no
+  question whose provider is not its own.
+
+The full list, with file and line for each fix, is in the lane's audit
+(`build/app-store-audit-proof/audit.md` on the lead's Mac; not in the repo).
 
 ## Sources
 
@@ -32,13 +138,13 @@ All read 2026-12-06.
 
 | # | Item | Status | What |
 |---|---|---|---|
-| B1 | Privacy policy URL works | **Blocker, Owner** | `plainbrowser.com/privacy` answered 404. The server now serves it (`/privacy`, from `docs/privacy.md`); it goes live with the next production server deploy. Check `curl -sI https://plainbrowser.com/privacy` answers 200, then enter it in App Store Connect |
-| B2 | Terms page and agreeing to it (1.2) | **Fixed; Owner deploys** | `/terms` answered 404, and nothing in the app asked users to agree to terms. `docs/terms.md` is served at `/terms`; the sign-in form says "By continuing, you agree to the Terms of Use and Privacy Policy." with both as links |
+| B1 | Privacy policy URL works | **Done (checked 2026-12-20: 200, text matches `docs/privacy.md`)** | `plainbrowser.com/privacy` answered 404. The server now serves it (`/privacy`, from `docs/privacy.md`); it goes live with the next production server deploy. Check `curl -sI https://plainbrowser.com/privacy` answers 200, then enter it in App Store Connect |
+| B2 | Terms page and agreeing to it (1.2) | **Done (checked 2026-12-20: 200)** | `/terms` answered 404, and nothing in the app asked users to agree to terms. `docs/terms.md` is served at `/terms`; the sign-in form says "By continuing, you agree to the Terms of Use and Privacy Policy." with both as links |
 | B3 | Privacy manifests | **Fixed** | No target had a `PrivacyInfo.xcprivacy`; App Store Connect refuses such uploads (since 2024-05-01). The app and the three extensions now have one; see "Privacy manifests" |
 | B4 | CoreBluetooth in the binary without a usage string | **Closed (nearby-mpc lane, 2026-12-06)** | People Nearby moved to Network.framework Bonjour (Multipeer Connectivity is deprecated in iOS 27). The CoreBluetooth transport is deleted. A Release build for iOS links no CoreBluetooth in the app or any extension, and `nm -m` finds no `CBCentralManager`, `CBPeripheralManager` or `CBUUID` symbol |
 | B5 | Site Comments' word filter is empty | **Fixed (word-filter lane, 2026-12-06); Owner deploys** | 1.2 asks for "a method for filtering objectionable material from being posted". `server/internal/wordlist/blocked-words.txt` (then `comments/`) now holds 249 slurs, hate terms and sexually explicit terms from LDNOOBW (en, es; CC-BY-4.0), trimmed of words with innocent uses, matched by whole words. It goes live with the next production server deploy |
 | B7 | People Nearby ships dormant (2.5.19) | **Closed (nearby-mpc lane, 2026-12-06)** | People Nearby is wired whenever Info.plist lists its Bonjour service, which Release does: it ships visible and working |
-| B6 | A reviewer can sign in | **Built (review-ready, 2026-12-07); Lead deploys** | A fixed-code review account `@plain.review` and its friend `@plain.team` (a bot), safe on production: `docs/app-review-guide.md`, decisions "App Review: the review accounts". Sign-up must stay open and under `max_accounts` while in review, and the away switch off |
+| B6 | A reviewer can sign in | **Blocker (2026-12-20): Lead.** Path designed and merged to `dev` (a fresh `@plain.review` is Plain Team's friend and gets its hello at its first sign-in); the proof on production is still open ("Prove the reviewer path", `docs/app-store-submission.md`) | A fixed-code review account `@plain.review` and its friend `@plain.team` (Plain's help chat, not a review bot), safe on production: `docs/app-review-guide.md`, "The review accounts". Sign-up must stay open and under `max_accounts` while in review, and the away switch off |
 
 ## Info.plist and entitlements, every target
 
@@ -68,12 +174,12 @@ review new reasons by hand against Apple's list.
 
 | Target | Required-reason APIs and reasons |
 |---|---|
-| Plain | UserDefaults `CA92.1`; File timestamp `C617.1` (own and App Group files), `3B52.1` (a file picked for import); System boot time `35F9.1` (the intro music's clock, Nearby's timers) |
+| Plain | UserDefaults `CA92.1`; File timestamp `C617.1` (own and App Group files), `3B52.1` (a file picked for import); System boot time `35F9.1` (the intro music's clock, Nearby's timers); Active keyboards `54BD.1` (the reaction field opens the emoji keyboard, 2026-12-19) |
 | PlainNotifications | UserDefaults `CA92.1`; File timestamp `C617.1` |
 | PlainShare | UserDefaults `CA92.1`; File timestamp `C617.1` |
 | PlainWidgets | UserDefaults `CA92.1` |
 
-None uses disk space or active keyboards. Tracking: no; tracking domains: none.
+None uses disk space; only the app uses active keyboards. Tracking: no; tracking domains: none.
 
 ## Privacy
 
@@ -81,8 +187,8 @@ None uses disk space or active keyboards. Tracking: no; tracking domains: none.
 
 | URL | Status |
 |---|---|
-| `https://plainbrowser.com/privacy` | Served by the server from this branch (B1); 404 in production until deployed |
-| `https://plainbrowser.com/terms` | Same |
+| `https://plainbrowser.com/privacy` | **Done**: 200 (2026-12-20); text matches `docs/privacy.md`, with the AI provider and retention filled |
+| `https://plainbrowser.com/terms` | **Done**: 200 (2026-12-20); text matches `docs/terms.md` |
 | `https://plainbrowser.com/support` | **Done**: 200, shows `support@plainbrowser.com` ("Questions, reports and appeals") |
 
 In the app: Settings > About has Privacy Policy, Terms of Use and Support; the sign-in form links
@@ -121,17 +227,19 @@ neither Browsing History nor Search History; the owner adds both, not linked, be
 not relied on: it asks that the form show the person's name or account, and this report is
 anonymous on purpose. The summary's text and reason are Other User Content, already on the label.
 
-The app's `PrivacyInfo.xcprivacy` lists the same collected types (11 since 2026-12-09: the eight
-linked ones, and Browsing History, Search History and Other Diagnostic Data, not linked). AutoFill (2026-12-07) changes no answer and adds nothing to the manifest: it collects nothing, uses no required-reason API beyond UserDefaults (already declared: the count of save offers let pass), and the Keychain and LocalAuthentication need no declaration.
+The app's `PrivacyInfo.xcprivacy` lists 12 collected types (since 2026-12-09: nine linked, with
+Customer Support for Plain Team, and Browsing History, Search History and Other Diagnostic Data,
+not linked). **2026-12-20:** the published label has 9; the owner adds Customer Support, Browsing
+History and Search History. AutoFill (2026-12-07) changes no answer and adds nothing to the manifest: it collects nothing, uses no required-reason API beyond UserDefaults (already declared: the count of save offers let pass), and the Keychain and LocalAuthentication need no declaration.
 
 ## User-generated content (1.2)
 
 | Requirement | Messages | Site Comments | Status |
 |---|---|---|---|
 | Filter objectionable material | E2EE, so no content filter is possible; what stands in: a stranger's request carries one text message until accepted, 3 declined requests stop that person for good, rate limits (moderation §4), Block | Word filter (LDNOOBW, trimmed; B5), link filter (URL shorteners), duplicates, rate limits, per-host switches | **Owner** deploys (B5). **Watch** for Messages: Apple has approved end-to-end encrypted messengers without content scanning, but no guideline exempts them; App Review notes must explain the request gate |
-| Report offensive content | Long press, Report…; chat menu; requests | Comment menu, Report | **Done** |
+| Report offensive content | Long press, Report…; chat menu; requests; a group member's row; someone else's reaction in the who-reacted card (the reaction itself, its emoji the content); People Nearby rows | Comment menu, Report | **Done** (ugc-report-block, 2026-12-20; the server deploy prints reactions) |
 | Timely response | Owner reads every report within 24 hours (moderation §10), with a push per report | Same | **Owner**: keep the 24-hour promise during review and after |
-| Block abusive users | Chat menu, Block; requests | Comment menu, Block @handle (their comments leave the view) | **Done** |
+| Block abusive users | Chat menu, Block; requests; a group member's row; the who-reacted card; People Nearby rows | Comment menu, Block @handle (their comments leave the view) | **Done** (ugc-report-block, 2026-12-20) |
 | Published contact | `/support` (also the App Store support URL), About > Support, the ban notice | Same | **Done** |
 | Terms that do not tolerate objectionable content, agreed before posting | `/terms`, agreed at sign-in | Same (posting needs an account); rule 11 bars sexual content, nudity and graphic violence in public comments | **Fixed** (B2) |
 | No anonymous or random chat | Signed-in handles, no directory or matching | Signed-in handles | **Done** |
@@ -154,11 +262,11 @@ linked ones, and Browsing History, Search History and Other Diagnostic Data, not
 | 2.5.1 public APIs only | **Done**; **Watch** | Wallet passes, calendar files and contact cards call public classes (PassKit, EventKitUI, ContactsUI) by name after loading the framework on first use, to keep launch fast (`WalletPasses.swift`, `SystemFiles.swift`): public API, but a static scan sees `dlopen` and class names as strings. The private selectors in the tree (`_killWebContentProcess`, `_webProcessIdentifier`, `_setDragInteractionPolicy:`, `IdleProbe`, `TestKeyboard`) are all inside `#if DEBUG`; the Release binary's strings carry none of them (symbol proof) |
 | 2.5.6 WebKit | **Done** | `WKWebView` only |
 | 2.5.16 extensions related to the app | **Done** | Widgets (search, favorites), notifications (Messages), share (send to a chat) |
-| 2.5.19 no hidden or dormant features | **Done** (B7 closed) | People Nearby ships visible and working. Launch-argument test hooks cannot be reached from an App Store install. "Update Plain" (shown when the server asks for a newer build) opens the App Store for an App Store install and TestFlight only for a TestFlight install (2026-12-09; it opened TestFlight for everyone) |
+| 2.5.19 no hidden or dormant features | **Done** (B7 closed) | People Nearby ships visible and working. Launch-argument test hooks cannot be reached from an App Store install. "Update Plain" (shown when the server asks for a newer build) opens Plain's App Store page for every install (2026-12-20, A10: App Review's install can't be told from TestFlight's) |
 | 3.1 payments | **Done** | No StoreKit, purchases or tips |
 | 4.2 minimum functionality, 4.3 spam | **Done** | A full browser with its own engine features, sync and Messages |
 | 4.5.4 push | **Done** | Notifications are asked for after sign-up, never required, never marketing; pushes carry only ciphertext |
-| 5.1.2 data use | **Done** | No sharing for advertising, no data brokers, no analytics |
+| 5.1.2 data use | **Fixed (2026-12-20)** | No sharing for advertising, no data brokers, no analytics. Plain Team's questions go to a third-party AI only after Allow on the AI card (5.1.2(i)), or for an account that wrote to Plain Team before the card came back (owner's rule); see "Audit of 2026-12-20" |
 | Debug-only scenes and dev routes | **Done** | Proofs, design prototypes, the update-intro replay (Plain Dev only) and the test sign-in are Debug or dev-server only. The Release binary names `api.dev.plainbrowser.com` only in `FixedChoices.MessagesServer`, which picks prod for the App Store bundle id |
 | dSYMs | **Done** | Release `DEBUG_INFORMATION_FORMAT = dwarf-with-dsym`; the Release build writes a dSYM for the app and each extension |
 | Music licensing | **Done** | `docs/research/intro-sound.md` §9; CC BY 4.0 credits (jRhodes3d, GuitarSet) in Settings > About > Intro Music and on plainbrowser.com |
@@ -188,7 +296,8 @@ algorithms. Plain is a mass-market product; Apple's table asks for no documents 
 
 ## Owner to-dos
 
-1. Deploy the server from this branch to production, then check `/privacy` and `/terms` answer 200 (B1, B2).
+0. **2026-12-20:** decide on Plain Team's AI consent (5.1.2(i)); approve the new review notes; republish App Privacy with 12 types (see "Audit of 2026-12-20").
+1. Done: `/privacy` and `/terms` answer 200 (checked 2026-12-20).
 2. App Store Connect: privacy policy URL `https://plainbrowser.com/privacy`, support URL `https://plainbrowser.com/support`.
 3. App Store Connect: the App Privacy answers above.
 4. App Store Connect: the age rating answers above (16+).

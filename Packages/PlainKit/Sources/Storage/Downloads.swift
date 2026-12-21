@@ -10,13 +10,19 @@ public struct DownloadEntry: Hashable, Sendable, Codable, Identifiable {
     public var sourceURL: URL?
     public var bytes: Int64
     public var finishedAt: Date
+    /// The saved file's identity on disk (its file number), so a file that took its name later
+    /// (replaced or moved in Files while Plain was closed) is never opened or deleted as this
+    /// one. Nil for a row an earlier build kept (`v19.downloadFileNumber`) or a number that could
+    /// not be read: Delete File then removes only the row, never a file it cannot prove is its.
+    public var fileNumber: UInt64?
 
-    public init(id: UUID, fileName: String, sourceURL: URL?, bytes: Int64, finishedAt: Date) {
+    public init(id: UUID, fileName: String, sourceURL: URL?, bytes: Int64, finishedAt: Date, fileNumber: UInt64? = nil) {
         self.id = id
         self.fileName = fileName
         self.sourceURL = sourceURL
         self.bytes = bytes
         self.finishedAt = finishedAt
+        self.fileNumber = fileNumber
     }
 }
 

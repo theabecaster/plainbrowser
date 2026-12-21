@@ -1024,6 +1024,48 @@ struct CountdownActivityKitCoreTests {
         #expect(handle.state.w == 701 && handle.state.d == shown.last?.d)
     }
 
+    /// A card answer's wait (countdown-answer-pending) is drawn at the card's own stamp, through
+    /// the core so it is ordered with the runner's updates; a lagging read-back still gives the
+    /// next mark the content last drawn, and the runner's next update (from the record) clears it.
+    @Test func anAnswersMarkIsDrawnAtTheCardsStampAndTheRecordClearsIt() async throws {
+        let clock = FakeClock(serverNowMs: Self.nowMs, sampled: true, bootSession: 1)
+        let system = LaggingActivitySystem(lagListing: false, lagUpdates: false)
+        let records = FakeRecordStore()
+        let core = CountdownActivityKitCore(system: system, clock: clock, recordStore: records)
+        let endMs = Self.nowMs + 600_000
+        let pushed = CountdownActivityAttributes.ContentState(e: CountdownActivityMapping.unixSeconds(fromMilliseconds: endMs), z: 0, w: 700)
+        let handle = LaggingActivityHandle(
+            id: "friends-card",
+            attributes: CountdownActivityAttributes(c: "key-A", a: Self.account, o: CountdownActivityAttributes.originPushed),
+            state: pushed,
+            staleDate: CountdownActivityMapping.staleDate(forWallMs: endMs),
+            lagUpdates: true
+        )
+        await core.adopt(handle)
+        let marked = await core.mark(key: "key-A", accountTag: Self.account) { CountdownCardPending.pending($0, answer: "late", since: 1) }
+        #expect(marked?.p == "late" && marked?.w == 700)
+        #expect(handle.updateCallCount == 1)
+        // The read-back lags: the next mark still sees the wait.
+        let seen = await core.mark(key: "key-A", accountTag: Self.account) { $0.p == "late" ? CountdownCardPending.settled($0) : nil }
+        #expect(seen?.p == nil && handle.updateCallCount == 2)
+        // Another account's card, or one with no stamp, is left alone.
+        #expect(await core.mark(key: "key-A", accountTag: "other") { CountdownCardPending.pending($0, answer: "in", since: 1) } == nil)
+        _ = await core.mark(key: "key-A", accountTag: Self.account) { CountdownCardPending.pending($0, answer: "in", since: 2) }
+        handle.releaseUpdates()
+        try await records.update { rev, all in
+            rev += 1
+            all["key-A"] = CountdownRecordContent(
+                rev: rev, accountTag: Self.account, key: "key-A", conversationID: "c", messageID: "m",
+                words: .full, label: "Dinner", senderName: "Ana", startServerMs: Self.nowMs,
+                selection: .going, buttons: true, serverMinusWallMs: 0, goingNames: [], isMine: false
+            )
+        }
+        let content = try #require(await core.liveActivities().first?.content)
+        _ = try await core.update(cardID: "friends-card", content: content, staleWallMs: endMs, timestampSeconds: content.stamp)
+        handle.releaseUpdates()
+        #expect(handle.state.p == nil && handle.state.t == nil && handle.state.w == 700, "the record's draw carries no wait")
+    }
+
     // Old builds (b68 to b76) decode the content state with no `k`: their decoder must read a
     // state that carries one, and this build must read theirs.
     @Test func theContentStatePointerIsSafeAcrossBuilds() throws {

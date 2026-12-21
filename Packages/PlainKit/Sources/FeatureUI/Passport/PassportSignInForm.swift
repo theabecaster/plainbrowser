@@ -960,16 +960,14 @@ private struct HandleMark: View {
         .animation(Motion.quick, value: status)
     }
 }
-/// Update Plain: the App Store for an App Store install, TestFlight for a TestFlight one
-/// (`FixedChoices.passportUpdateURLs`). Plain Dev and a simulator build have no receipt and get
-/// the App Store page too: neither updates from a store, and the page is the honest place to
-/// look for a newer Plain.
+/// Update Plain: Plain's App Store page, for every install (`FixedChoices.passportUpdateURLs`:
+/// App Review's install can't be told from TestFlight's, and the page is right for review and
+/// the App Store).
 @MainActor
 enum PassportUpdate {
     static func open() {
         Signposts.signposter.emitEvent(Signposts.passportUpdate)
-        let testFlight = Bundle.main.appStoreReceiptURL?.lastPathComponent == FixedChoices.testFlightReceiptName
-        let urls = FixedChoices.passportUpdateURLs(testFlight: testFlight)
+        let urls = FixedChoices.passportUpdateURLs
         UIApplication.shared.open(urls.first) { opened in
             if !opened { UIApplication.shared.open(urls.fallback) }
         }

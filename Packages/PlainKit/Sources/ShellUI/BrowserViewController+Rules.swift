@@ -197,6 +197,8 @@ extension BrowserViewController {
         // Site Comments' glyph in the pill, then Messages' glyph beside it, More's dot and the
         // start screen's count.
         pill.setComments(onPage && rules.pillComments)
+        // The package glyph beside it, on a carrier's tracking page (`+PagePackage`).
+        applyPagePackage(onPage: onPage)
         applyMessagesEntry()
         // Listen's glyph while the voice reads; a tab it read that closed stops it (`+Listen`).
         applyListen()

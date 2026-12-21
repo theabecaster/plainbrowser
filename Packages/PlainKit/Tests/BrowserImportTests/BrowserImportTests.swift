@@ -280,6 +280,38 @@ import Testing
         #expect(parsed.links[3].url.absoluteString == "https://quoted.example/")
     }
 
+    /// Bug audit W18: a `>` inside a quoted attribute ended the tag early, so the link was lost.
+    @Test func netscapeBookmarksKeepsLinkWhoseQuotedAttributeHoldsGreaterThan() throws {
+        let html = """
+            <!DOCTYPE NETSCAPE-Bookmark-file-1>
+            <DL><p>
+                <DT><H3 TITLE="a > b" PERSONAL_TOOLBAR_FOLDER="true">Toolbar</H3>
+                <DL><p>
+                    <DT><A TAGS="x>y" HREF="https://quoted.example/" ADD_DATE="1700000003">Quoted</A>
+                    <DT><A DESCRIPTION='it > that' HREF='https://single.example/'>Single</A>
+                    <DT><A HREF="https://after.example/">After</A>
+                </DL><p>
+            </DL>
+            """
+        let parsed = try NetscapeBookmarks(Data(html.utf8))
+        #expect(parsed.links.map(\.url.absoluteString) == [
+            "https://quoted.example/", "https://single.example/", "https://after.example/",
+        ])
+        #expect(parsed.links.allSatisfy { $0.inToolbar })
+        #expect(parsed.links[0].title == "Quoted")
+        #expect(parsed.links[0].added == Date(timeIntervalSince1970: 1_700_000_003))
+
+        // A quote that never closes in its tag does not take the next bookmark with it.
+        let broken = """
+            <DL><p>
+                <DT><A TITLE="broken>Bad</A>
+                <DT><A HREF="https://good.example/">Good</A>
+            </DL>
+            """
+        let kept = try NetscapeBookmarks(Data(broken.utf8))
+        #expect(kept.links.last?.url.absoluteString == "https://good.example/")
+    }
+
     @Test func netscapeBookmarksUsesLastValueForDuplicateAttributes() throws {
         let html = """
             <!DOCTYPE NETSCAPE-Bookmark-file-1>

@@ -834,3 +834,57 @@ func TestTeamSendsAtTenTimesAPersonsRate(t *testing.T) {
 	}
 	e.want(c.send(team, td.token, protocol.ClassMessage, protocol.NotifyNormal), 429, "rate_limited")
 }
+
+// App Review audit A12 (guideline 5.1.1(v)): Delete Account removes Plain
+// Team's record of its DM with the account; another person's stays.
+func TestTeamDMsGoWithDeleteAccount(t *testing.T) {
+	e, team, td := teamEnv(t)
+	ana, apk, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	ben, _, btok := e.signUp("ben")
+	ben.first(btok)
+	ca := e.dmChat(team, td, ana)
+	ca.say(team, td.token, protocol.NotifyNormal)
+	cb := e.dmChat(team, td, ben)
+	cb.say(team, td.token, protocol.NotifyNormal)
+	if e.count(`SELECT count(*) FROM team_dms WHERE conversation_id = $1`, ca.id) != 1 {
+		t.Fatal("Plain Team's DM was not recorded")
+	}
+	e.passkeyReauth(apk, atok)
+	e.want(e.call("POST", "/v1/account/delete", ad.token, map[string]any{}), 200, "")
+	if e.count(`SELECT count(*) FROM team_dms WHERE conversation_id = $1`, ca.id) != 0 {
+		t.Fatal("team_dms kept the deleted account's conversation")
+	}
+	if e.count(`SELECT count(*) FROM team_dms WHERE conversation_id = $1`, cb.id) != 1 {
+		t.Fatal("another person's Plain Team DM was deleted")
+	}
+	// A reply the bot had on its way does not bring the row back (review r1).
+	late := &chat{e: e, id: ca.id, version: ca.version, hash: ca.hash, people: []*person{team}}
+	if r := late.send(team, td.token, protocol.ClassMessage, protocol.NotifyNormal); r.Status == 200 &&
+		e.count(`SELECT count(*) FROM team_dms WHERE conversation_id = $1`, ca.id) != 0 {
+		t.Fatal("a late reply recorded the deleted account's DM again")
+	}
+	// A row an older build left is swept by the daily job; a live one stays.
+	e.exec(`INSERT INTO team_dms (conversation_id, first_at) VALUES ($1, $2) ON CONFLICT DO NOTHING`, ca.id, e.clock.Now())
+	e.run("expire_history")
+	if e.count(`SELECT count(*) FROM team_dms WHERE conversation_id = $1`, ca.id) != 0 ||
+		e.count(`SELECT count(*) FROM team_dms WHERE conversation_id = $1`, cb.id) != 1 {
+		t.Fatal("the sweep kept the deleted account's row or took a live one")
+	}
+}
+
+// Audit B3: GET /v1/team/provider, with no session, names the provider whose
+// processor the privacy policy names, or null on a server with no Plain Team.
+func TestTeamProviderRoute(t *testing.T) {
+	e, team, _ := teamEnv(t)
+	r := e.want(e.call("GET", "/v1/team/provider", "", nil), 200, "")
+	if r.Body["provider"] != "anthropic" || len(r.Body) != 1 {
+		t.Fatalf("with Plain Team: %v", r.Body)
+	}
+	e.beforeTeam(team, func() {
+		r := e.want(e.call("GET", "/v1/team/provider", "", nil), 200, "")
+		if v, ok := r.Body["provider"]; !ok || v != nil {
+			t.Fatalf("without Plain Team: %v", r.Body)
+		}
+	})
+}

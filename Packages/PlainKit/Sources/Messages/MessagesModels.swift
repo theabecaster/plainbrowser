@@ -761,3 +761,39 @@ public enum HiddenLines {
     public static let file = "File"
     public static let link = "Link"
 }
+
+/// Someone's reaction as a report's item (App Review 1.2, ugc-report-block): the id the report
+/// sheet chooses it by, among message ids, and the engine reads back to send the reaction's own
+/// signed envelope (docs/messages-moderation.md §5.1). A reaction is one per person per message:
+/// the message (its client id and author, client ids being unique per sender) and the reactor
+/// name it, and the emoji the sheet showed pins it, so a reaction changed since is never sent in
+/// its place.
+public enum ReportedReactionID {
+    private static let prefix = "reaction:"
+
+    public struct Parts: Hashable, Sendable {
+        public let messageID: String
+        public let authorID: String
+        public let reactorID: String
+        public let emoji: String
+
+        public init(messageID: String, authorID: String, reactorID: String, emoji: String) {
+            self.messageID = messageID
+            self.authorID = authorID
+            self.reactorID = reactorID
+            self.emoji = emoji
+        }
+    }
+
+    public static func make(messageID: String, authorID: String, reactorID: String, emoji: String) -> String {
+        prefix + [messageID.lowercased(), authorID.lowercased(), reactorID.lowercased(), emoji].joined(separator: ":")
+    }
+
+    /// The parts of an id `make` made; nil for a message's id. The emoji is last and whole.
+    public static func parse(_ id: String) -> Parts? {
+        guard id.hasPrefix(prefix) else { return nil }
+        let parts = id.dropFirst(prefix.count).split(separator: ":", maxSplits: 3, omittingEmptySubsequences: false)
+        guard parts.count == 4, parts.allSatisfy({ !$0.isEmpty }) else { return nil }
+        return Parts(messageID: String(parts[0]), authorID: String(parts[1]), reactorID: String(parts[2]), emoji: String(parts[3]))
+    }
+}

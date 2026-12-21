@@ -1,11 +1,12 @@
 #if DEBUG
 import XCTest
 
-/// Package tracking codes in a chat (docs/research/tracking-codes.md §7.2, §7.3), on the made-up
-/// data (`-PlainMessagesDesign packages`): Leo's UPS code gets a strip; its glyph saves the package
-/// with a name and fills; the long-press menu offers Track Package, Save Package… or Show Package,
-/// and Copy Code; the user's own message with three codes shows two strips and "+1 more"; a
-/// number with no cue word stays plain text.
+/// Package tracking codes in a chat (docs/research/tracking-codes.md §7.2, §7.3; packages-polish),
+/// on the made-up data (`-PlainMessagesDesign packages`): Leo's UPS code is a chip inside his
+/// words; its glyph saves the package with a name and fills; the long-press menu offers Track
+/// Package, Save Package… or Show Package, and Copy Tracking Number; the user's own message with three codes
+/// shows three chips; a number with no cue word stays plain text; Leo's message that is only a
+/// Royal Mail code is the strip alone, with no text bubble, and tracks, saves and has its menu.
 ///
 /// With `PLAIN_CAPTURE=1`: `testCapturePackageStrip` walks the save slowly with shots between,
 /// for the matrix's sheets and a screen recording made alongside (frame strips).
@@ -65,20 +66,83 @@ final class PackageStripTests: XCTestCase {
         }
     }
 
-    func testThreeCodesShowTwoStripsAndMoreAndANumberStaysPlain() throws {
+    func testThreeCodesShowThreeChipsAndANumberStaysPlain() throws {
         let app = launch()
         XCTAssertTrue(open("Leo Park", in: app), "Leo's chat opens")
         XCTAssertTrue(saveGlyph(carrier: "USPS", in: app).waitFor(timeout: 15), "the first of the three")
         XCTAssertTrue(saveGlyph(carrier: "Amazon", in: app).exists, "the second")
-        XCTAssertFalse(saveGlyph(carrier: "Correos", in: app).exists, "the third is past the strips")
-        let more = app.descendants(matching: .any)["chat.package.more"].firstMatch
-        XCTAssertTrue(more.exists)
-        XCTAssertEqual(more.label, "+1 more")
-        // "Call me on 986578788855": a FedEx-shaped number, no cue word: no strip.
+        XCTAssertTrue(saveGlyph(carrier: "Correos", in: app).exists, "the third is a chip too: no \"+1 more\"")
+        XCTAssertFalse(app.descendants(matching: .any)["chat.package.more"].firstMatch.exists)
+        // "Call me on 986578788855": a FedEx-shaped number, no cue word: no chip.
         XCTAssertFalse(saveGlyph(carrier: "FedEx", in: app).exists)
-        more.tap()
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Correos'")).firstMatch.waitFor(timeout: 3),
-                      "+1 more lists the third code")
+        // The chips sit inside the user's own bubble, where the codes are written.
+        let own = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier == 'chat.bubble.own' AND label CONTAINS %@", "Mine are coming too")
+        ).firstMatch
+        XCTAssertTrue(own.exists)
+        for carrier in ["USPS", "Amazon", "Correos"] {
+            let chip = trackElement(carrier: carrier, in: app)
+            XCTAssertTrue(chip.exists, carrier)
+            XCTAssertTrue(own.frame.insetBy(dx: -1, dy: -1).contains(chip.frame), "\(carrier)'s chip is inside the bubble: \(chip.frame) in \(own.frame)")
+        }
+        // Every code is in the menu, each its own submenu.
+        holdMessage(saying: "Mine are coming too", in: app)
+        for title in ["USPS", "Amazon", "Correos"] {
+            XCTAssertTrue(
+                app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "\(title) ·")).firstMatch.waitFor(timeout: 3),
+                "the menu lists \(title)"
+            )
+        }
+    }
+
+    func testAMessageThatIsOnlyACodeIsTheStripAloneAndTracksSavesAndHolds() throws {
+        let app = launch()
+        XCTAssertTrue(open("Leo Park", in: app), "Leo's chat opens")
+        let save = saveGlyph(carrier: "Royal Mail", in: app)
+        XCTAssertTrue(save.waitFor(timeout: 15), "the code's strip")
+        let strip = trackElement(carrier: "Royal Mail", in: app)
+        XCTAssertTrue(strip.exists)
+        // No text bubble: the message's own element is the strip's capsule, nothing above it.
+        let message = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier == 'chat.bubble.theirs' AND label CONTAINS %@", "RR123456785GB")
+        ).firstMatch
+        XCTAssertTrue(message.exists, "the message")
+        XCTAssertLessThan(message.frame.height, 50, "one strip tall, not a bubble with a strip under it: \(message.frame)")
+        XCTAssertEqual(message.frame.minY, strip.frame.minY, accuracy: 2, "the strip is the message")
+
+        // The glyph saves it with a name.
+        save.tap()
+        let field = app.textFields["package.nameField"]
+        XCTAssertTrue(field.waitFor(timeout: 5), "the naming card")
+        field.typeText("Lamp")
+        app.buttons["package.nameSave"].tap()
+        let saved = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier == 'chat.package.save' AND label == %@", "Saved, Lamp")
+        ).firstMatch
+        XCTAssertTrue(saved.waitFor(timeout: 5), "the glyph fills, by name")
+
+        // Its menu: Track Package, Show Package (saved), Copy Tracking Number.
+        holdMessage(saying: "RR123456785GB", in: app)
+        for item in ["chat.menu.trackPackage", "chat.menu.showPackage", "chat.menu.copyCode"] {
+            XCTAssertTrue(app.descendants(matching: .any)[item].firstMatch.waitFor(timeout: 3), item)
+        }
+        XCTAssertFalse(app.descendants(matching: .any)["chat.menu.savePackage"].firstMatch.exists)
+        app.descendants(matching: .any)["chat.menu.trackPackage"].firstMatch.tap()
+        // Track opens Royal Mail's own page with the code in a tab.
+        let pill = app.buttons["addressPill"].firstMatch
+        let opened = NSPredicate(format: "value CONTAINS 'royalmail.com'")
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: opened, evaluatedWith: pill)], timeout: 15), .completed, "the carrier's page")
+    }
+
+    func testTappingTheStripsWordsTracks() throws {
+        let app = launch()
+        XCTAssertTrue(open("Leo Park", in: app), "Leo's chat opens")
+        let strip = trackElement(carrier: "Royal Mail", in: app)
+        XCTAssertTrue(strip.waitFor(timeout: 15))
+        strip.tap()
+        let pill = app.buttons["addressPill"].firstMatch
+        let opened = NSPredicate(format: "value CONTAINS 'royalmail.com'")
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: opened, evaluatedWith: pill)], timeout: 15), .completed, "the carrier's page")
     }
 
     func testCapturePackageStrip() throws {
@@ -88,6 +152,7 @@ final class PackageStripTests: XCTestCase {
         let save = saveGlyph(carrier: "UPS", in: app)
         XCTAssertTrue(save.waitFor(timeout: 15))
         pause(2)
+        // Scrolled to its end: the message that is only a code, under the ones with chips.
         shot("packages-1-strips")
         print("package-capture: tap save")
         save.tap()
@@ -123,6 +188,13 @@ final class PackageStripTests: XCTestCase {
     private func saveGlyph(carrier: String, in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier == 'chat.package.save' AND (label == %@ OR label BEGINSWITH 'Saved')", "Save package, \(carrier)")
+        ).firstMatch
+    }
+
+    /// A strip's words (Track): the chip in a text, or the strip that is the whole message.
+    private func trackElement(carrier: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier == 'chat.package.strip' AND label BEGINSWITH %@", "Track Package, \(carrier),")
         ).firstMatch
     }
 

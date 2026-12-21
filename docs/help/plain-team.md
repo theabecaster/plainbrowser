@@ -9,12 +9,12 @@ kind: about
 since: 2612091530
 changed: {}
 ---
-I'm Plain Team: Plain's AI answers here from Plain's help, and its answers are marked as AI.
+I'm Plain Team: once you allow it, Plain's AI answers here from Plain's help, and its answers are marked as AI.
 
 When you tap Send to the Team, what the card shows is shared with the team. You can mute, delete or block this chat like any other. I can't see anyone else's chats, and I can't send messages or change settings for you.
 
 Touch and hold a message here for Copy; my own answers also have Report…. An answer may end with a row naming a place in Plain: tap it to go there.
 <!-- es -->
-Soy Plain Team: la IA de Plain responde aquí con la ayuda de Plain, y sus respuestas llevan la etiqueta AI. No veo chats de otros ni envío mensajes por ti.
+Soy Plain Team: si la permites, la IA de Plain responde aquí con la ayuda de Plain, y sus respuestas llevan la etiqueta AI. No veo chats de otros ni envío mensajes por ti.
 
 Mantén pulsado un mensaje para Copy. Si una respuesta termina con una fila que nombra un lugar de Plain, tócala para ir ahí.

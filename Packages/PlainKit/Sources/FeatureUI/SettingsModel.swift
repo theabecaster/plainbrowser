@@ -194,12 +194,22 @@ public final class SettingsModel {
         let store = store
         writes.enqueue({ [weak self] in
             let stored = try await store.settings()
-            await self?.apply(stored, ifUnchangedSince: mark)
+            // Unread, the custom engine on offer stays as it is; the settings still come back.
+            let savedCustom: SearchEngine?? = try? await store.savedCustomSearchEngine()
+            await self?.apply(stored, customEngine: savedCustom, ifUnchangedSince: mark)
         }, onError: { _ in })
     }
 
-    private func apply(_ stored: BrowserSettings, ifUnchangedSince mark: Int) {
-        if edits == mark { settings = stored } else { reconcile() }
+    private func apply(_ stored: BrowserSettings, customEngine savedCustom: SearchEngine??, ifUnchangedSince mark: Int) {
+        guard edits == mark else { return reconcile() }
+        settings = stored
+        // A custom engine whose save failed leaves the choices, and the stored one comes back
+        // (bug audit W11).
+        if let savedCustom {
+            customEngine = savedCustom ?? (stored.searchEngine.isCustom ? stored.searchEngine : nil)
+        } else if stored.searchEngine.isCustom {
+            customEngine = stored.searchEngine
+        }
     }
 
     /// Returns when every change so far is saved.

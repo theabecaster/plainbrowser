@@ -1,5 +1,6 @@
 import BrowserCore
 import Foundation
+import Synchronization
 #if canImport(ActivityKit) && os(iOS)
 import ActivityKit
 #endif
@@ -46,6 +47,18 @@ public struct CountdownActivityAttributes: Codable, Hashable, Sendable {
         /// 2026-12-18: In on a locked phone was taken, the card never showed it). Builds before it
         /// ignore it.
         public var d: Int?
+        /// An answer tapped on the card that Plain is taking now ("in", "late", "out";
+        /// countdown-answer-pending, owner 2026-12-19): set only by Plain's own update the moment
+        /// the tap reaches it, before any pass or network work, and gone with the next update that
+        /// draws the record. The card draws that answer waiting and the others calm. Never sent by
+        /// the server; builds before it ignore it.
+        public var p: String?
+        /// When `p` was tapped, Unix seconds on this phone's clock: the waiting answer's bar fills
+        /// from here by itself.
+        public var t: Double?
+        /// An answer Plain could not take ("in", "late", "out"): drawn with the failed mark for a
+        /// moment, then cleared by Plain's next update. Never sent by the server.
+        public var f: String?
 
         public init(e: Double, z: Int? = nil, w: Int64? = nil, k: String? = nil, d: Int? = nil) {
             self.e = e
@@ -56,7 +69,7 @@ public struct CountdownActivityAttributes: Codable, Hashable, Sendable {
         }
 
         private enum CodingKeys: String, CodingKey {
-            case e, z, w, k, d
+            case e, z, w, k, d, p, t, f
         }
 
         public init(from decoder: any Decoder) throws {
@@ -69,6 +82,10 @@ public struct CountdownActivityAttributes: Codable, Hashable, Sendable {
             k = (try? container.decodeIfPresent(String.self, forKey: .k)).flatMap { $0.isEmpty ? nil : $0 }
             // A mark of the wrong shape is ignored, never a failed decode.
             d = (try? container.decodeIfPresent(Int.self, forKey: .d)) ?? nil
+            // Marks of the wrong shape are ignored: the card then draws as it is.
+            p = CountdownCardPending.validAnswer((try? container.decodeIfPresent(String.self, forKey: .p)) ?? nil)
+            t = (try? container.decodeIfPresent(Double.self, forKey: .t)) ?? nil
+            f = CountdownCardPending.validAnswer((try? container.decodeIfPresent(String.self, forKey: .f)) ?? nil)
         }
 
         /// The key of the countdown this card shows: the pointer when there is one, else the
@@ -431,10 +448,47 @@ public enum CountdownActivityRecords {
     public static var fileURL: URL? { AppGroup.containerURL?.appending(path: "countdowns.json") }
     static var url: URL? { fileURL }
 
+    /// The records, decoded once per version of the file: the Live Activity draws its Lock Screen
+    /// card and its island from one context on every render, and the file changes only when the
+    /// app writes it (bug audit M5). A `stat` tells a new file from the cached one.
     public static func read() -> [String: CountdownActivityRecord] {
-        guard let url, let data = try? Data(contentsOf: url) else { return [:] }
-        return (try? JSONDecoder().decode([String: CountdownActivityRecord].self, from: data)) ?? [:]
+        guard let url else { return [:] }
+        return read(at: url)
     }
+
+    static func read(at url: URL) -> [String: CountdownActivityRecord] {
+        guard let version = FileVersion(url) else { return [:] }
+        if let hit = cache.withLock({ $0?.url == url && $0?.version == version ? $0?.records : nil }) { return hit }
+        guard let data = try? Data(contentsOf: url) else { return [:] }
+        let records = (try? JSONDecoder().decode([String: CountdownActivityRecord].self, from: data)) ?? [:]
+        decodes.add(1, ordering: .relaxed)
+        // Cached under the version read before the bytes: a write in between gives a newer
+        // version, so the next read decodes again.
+        cache.withLock { $0 = (url, version, records) }
+        return records
+    }
+
+    /// The file's identity and change stamp: an atomic write replaces the file (a new inode),
+    /// and an edit in place changes its size or modification time.
+    struct FileVersion: Equatable {
+        var inode: UInt64
+        var size: Int64
+        var seconds: Int
+        var nanoseconds: Int
+
+        init?(_ url: URL) {
+            var info = stat()
+            guard stat(url.path, &info) == 0 else { return nil }
+            inode = UInt64(info.st_ino)
+            size = Int64(info.st_size)
+            seconds = Int(info.st_mtimespec.tv_sec)
+            nanoseconds = Int(info.st_mtimespec.tv_nsec)
+        }
+    }
+
+    private static let cache = Mutex<(url: URL, version: FileVersion, records: [String: CountdownActivityRecord])?>(nil)
+    /// How many times the file was decoded (tests).
+    static let decodes = Atomic<Int>(0)
 
     public static func record(_ key: String) -> CountdownActivityRecord? { read()[key] }
 
@@ -485,6 +539,9 @@ public enum CountdownActivityRecords {
 /// launch, before any intent can run.
 public enum CountdownActivityActions {
     @MainActor public static var answer: (@MainActor (_ key: String, _ answer: String, _ accountTag: String?) async -> Void)?
+    /// A tap on a card drawn with an answer waiting (countdown-answer-pending): it does nothing,
+    /// but the tapped toggle drew itself on, so the app draws the card again.
+    @MainActor public static var tappedDuringWait: (@MainActor (_ key: String, _ accountTag: String?) async -> Void)?
 }
 
 /// The countdown card's look, for the widget extension (which reads `FixedChoices` only through
@@ -513,6 +570,16 @@ public enum CountdownCardStyle {
     ]
     public static var pressScale: Double { FixedChoices.messagesCountdownCardPressScale }
     public static var pressSeconds: Double { FixedChoices.messagesCountdownCardPressSeconds }
+    /// The answers that step back while another waits: the whole capsule, emoji included, at
+    /// this opacity (the chat's `Motion.answerWaitCalm`).
+    public static let calmOpacity = 0.45
+    /// A held answer (tapped, waiting): the chosen gradient's colors at this opacity under a
+    /// full-strength 1.5 pt edge of them, and its emoji this much larger. Strong enough to read
+    /// at a glance, plainly not the solid chosen fill (design review 2026-12-19).
+    public static let heldWash = 0.38
+    public static let heldEmojiScale = 1.18
+    public static var pendingSeconds: Double { FixedChoices.messagesCountdownAnswerPendingSeconds }
+    public static var failedSeconds: Double { FixedChoices.messagesCountdownAnswerFailedSeconds }
     public static var ringSide: Double { FixedChoices.messagesCountdownCardRingSide }
     public static var islandRingSide: Double { FixedChoices.messagesCountdownCardIslandRingSide }
     public static var compactRingSide: Double { FixedChoices.messagesCountdownCardCompactRingSide }

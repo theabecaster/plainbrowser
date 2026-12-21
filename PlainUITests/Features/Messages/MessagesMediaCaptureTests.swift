@@ -66,7 +66,12 @@ final class MessagesMediaCaptureTests: XCTestCase {
             grid.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.75)).tap()
             pause(1.5)
             shot("media-viewer")
-            app.swipeLeft()
+            // Across the viewer's own pages: a swipe on the whole app misses on the Duo's inner screen.
+            let pages = app.descendants(matching: .any)["viewer.pages"].firstMatch
+            app.point(in: pages, at: CGVector(dx: 0.8, dy: 0.5)).press(
+                forDuration: 0.05, thenDragTo: app.point(in: pages, at: CGVector(dx: 0.2, dy: 0.5)),
+                withVelocity: .fast, thenHoldForDuration: 0
+            )
             pause(1.2)
             shot("media-viewer-carousel")
             let close = app.buttons["viewer.close"].firstMatch

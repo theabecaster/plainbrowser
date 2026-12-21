@@ -97,8 +97,9 @@ final class IntroCaptureTests: XCTestCase {
         let about = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'About'")).firstMatch
         // Wait for the list, not a row in it: rows below the first screen (About; Import too,
         // since AutoFill came above it) are made only once scrolled to.
-        XCTAssertTrue(app.collectionViews.firstMatch.waitFor(timeout: 3), "Settings opened")
-        for _ in 0..<8 where !(about.exists && about.isHittable) { app.collectionViews.firstMatch.swipeUp() }
+        let sheet = app.otherElements["settingsSheet"]
+        XCTAssertTrue(sheet.collectionViews.firstMatch.waitFor(timeout: 3), "Settings opened")
+        for _ in 0..<8 where !(about.exists && about.isHittable) { app.scroll(sheet) }
         XCTAssertTrue(about.waitFor(timeout: 3))
         about.tap()
         let credits = app.buttons["Intro Music"]
@@ -106,8 +107,7 @@ final class IntroCaptureTests: XCTestCase {
         credits.tap()
         pause(1.0)
         shot("11-about-credits", app)
-        app.swipeUp(velocity: .slow)
-        pause(0.8)
+        app.scroll(sheet)
         shot("11b-about-credits-end", app)
     }
 

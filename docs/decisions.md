@@ -19878,3 +19878,31 @@ about y 40 (38 went either way, 40 to 50 always reached the sheet).
 - **Considered:** `preferredScreenEdgesDeferringSystemGestures` (Notification Center would need a
   second pull; not tried).
 - `PageSheetHandleTests` drags from the handle at the largest text; `FittedSheetTests` has the rule.
+
+## The page menu on a Pro Max on its side is the bottom sheet (2026-12-21, page-menu-max-land)
+
+- **The bug.** More covered the whole window on a Pro Max on its side: no page beside it, no
+  handle, no Done, nothing outside to tap. `presentPageSheet` chose the popover from regular width
+  alone. A Pro Max on its side has regular width and compact height, and UIKit draws a popover full
+  screen in compact height.
+- **The rule.** The popover needs regular width and regular height (the Duo's inner screen, an
+  iPad). Every other window gets the bottom sheet of "In compact height it takes at most 80% of the
+  room" (`fitContent`). From the size classes only, never the device.
+- **Turned while open:** a Pro Max gets the sheet both ways, so the menu keeps its form.
+- Test: `PageSheetLandscapeTests` no longer skips the Pro Max. It also covers the drag on the
+  handle and a turn each way with the menu open.
+
+## Save Package under a top bar points at a More that is on screen (2026-12-21, page-menu-max-land)
+
+- **The bug.** Save Package in the page menu ended the app on the Duo's inner screen and on every
+  iPad. `moreSource` returned the system toolbar's More whenever a top bar showed. That toolbar is
+  hidden there, and UIKit raises on a popover from an item that is not on screen. Share, beside it,
+  had its own way around this.
+- **The rule.** `moreSource` returns only what is on screen: what the page sheet hung from while it
+  shows (`isOnScreen`: in a window and not hidden), the system bar's More only while that bar
+  shows, the bar's own More, else the pill. Share, Save Package's card and the page sheet all take it from there.
+- **The tabs anchors were right already:** they use the system bar's item only under the vertical
+  bar.
+- Tests, in the Wide plan: `PagePackageTests/testUnderATopBarTheNamingCardHangsFromMore`, and
+  `TopBarPopoverTests` (the menu, Share and the card inside the window, held each way and turned
+  while open).

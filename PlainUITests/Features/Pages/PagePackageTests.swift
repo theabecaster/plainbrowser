@@ -35,6 +35,38 @@ final class PagePackageTests: XCTestCase {
         XCTAssertTrue(app.buttons["menu.packages"].exists, "Packages is a place now")
     }
 
+    /// Under a top bar (the Duo's inner screen, an iPad) the naming card is a popover from More. It
+    /// pointed at the system toolbar's More, which is not on screen there, and UIKit ended the app
+    /// (page-menu-max-land, 2026-12-21).
+    func testUnderATopBarTheNamingCardHangsFromMore() throws {
+        try skipUnlessAWideWindowIsPossible()
+        let app = launch()
+        try XCTSkipUnless(app.chromeOnTop, "needs a top bar (the Duo's inner screen, an iPad)")
+        app.go(to: server.address("/order"), heading: "Your order")
+        pause(1.5)
+        openMore(app)
+        let save = app.buttons["menu.savePackage"].firstMatch
+        XCTAssertTrue(save.waitFor(timeout: 3), "Save Package is offered")
+        save.tap()
+        let card = app.descendants(matching: .any)["package.nameCard"].firstMatch
+        XCTAssertTrue(waitUntil(timeout: 5) { app.state != .runningForeground || card.exists })
+        XCTAssertEqual(app.state, .runningForeground, "the app is still running")
+        XCTAssertTrue(card.waitForStableFrame(), "the naming card")
+        attachShowingScreen("package-card-top-bar")
+        let more = app.buttons["more"].firstMatch.frame, frame = card.frame
+        XCTAssertTrue((frame.minX...frame.maxX).contains(more.midX), "under More: \(frame), More \(more)")
+        XCTAssertGreaterThanOrEqual(frame.minY, more.midY, "below More: \(frame), More \(more)")
+        XCTAssertLessThanOrEqual(frame.minY, more.maxY + 30, "next to More: \(frame), More \(more)")
+        app.textFields["package.nameField"].typeText("Shoes")
+        app.buttons["package.nameSave"].tap()
+        XCTAssertTrue(card.waitForAbsence(timeout: 5), "the card goes")
+        pause(0.5)
+        openMore(app)
+        let saved = app.buttons["menu.savePackage"].firstMatch
+        XCTAssertTrue(saved.waitFor(timeout: 3))
+        XCTAssertTrue(saved.label.hasPrefix("Package Saved"), saved.label)
+    }
+
     func testAPrivateTabNeverOffersIt() throws {
         let app = launch()
         // The tabs menu is on a page's bar (the launch search hides it): a page first.

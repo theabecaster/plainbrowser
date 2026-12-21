@@ -36,7 +36,8 @@ final class MoreMenuCaptureTests: XCTestCase {
             if app.buttons["menu.zoomIn"].exists { app.buttons["menu.zoomIn"].tap() }
             pause(1)
             attachEveryScreen("mm02b-site-settings")
-            app.tapOutsideOverlay()
+            // At the window's edge: on a Pro Max on its side the menu stands over the top's middle.
+            if app.chromeOnTop { app.tapOutsideOverlay() } else { app.tapInWindow(CGVector(dx: 0.02, dy: 0.1)) }
             pause(0.8)
         }
         closeSheet(app)

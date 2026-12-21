@@ -201,15 +201,16 @@ extension XCTestCase {
     var isMatrixWindowRow: Bool { ProcessInfo.processInfo.environment["PLAIN_MATRIX_WINDOW"]?.isEmpty == false }
 
     /// Plain is a card in the system's app switcher, not a window: a grabber drag that starts at the
-    /// screen's bottom edge opens it. The frames then read scaled down, so a full-screen window
-    /// 1032 x 1376 looks like one 308 x 410, but nothing was resized. Told by a side under 320 pt:
-    /// the card is about 0.3 of the window (308 pt across on the largest iPad held upright, 308 pt
-    /// high on its side), and the system makes no window that small (it stopped at 375 pt across
-    /// when asked for less).
+    /// screen's bottom edge opens it. The frames then read scaled down, but nothing was resized: a
+    /// full-screen window 1032 x 1376 looks like one 308 x 410 (0.3 of it), a smaller one 1032 x 973
+    /// like one 752 x 709. Told by a side under 320 pt, which the system gives no window (it
+    /// stopped at 375 pt when asked for less), or by a frame off the screen's pixels: a window lies
+    /// on half points on every iPad (2x), a scaled card does not (752 is 751.99, its left 140.004).
     @MainActor
     private func isScaledPreview(_ app: XCUIApplication) -> Bool {
-        let shown = app.windowFrame.size
-        return min(shown.width, shown.height) < 320
+        let frame = app.windowFrame
+        let offPixels = [frame.minX, frame.minY, frame.width, frame.height].contains { abs($0 * 2 - ($0 * 2).rounded()) > 0.004 }
+        return min(frame.width, frame.height) < 320 || offPixels
     }
 
     /// Back from the app switcher to Plain's window, if it is there: a tap on the card opens it; if not,
@@ -217,7 +218,8 @@ extension XCTestCase {
     @MainActor
     private func leaveScaledPreview(_ app: XCUIApplication, file: StaticString, line: UInt) {
         let window = app.windows.firstMatch
-        guard window.exists, isScaledPreview(app) else { return }
+        // A window still settling can be off its pixels for a moment.
+        guard window.exists, !waitUntil(timeout: 1.5, { !self.isScaledPreview(app) }) else { return }
         print("WINDOWSIZE preview: \(app.windowFrame)")
         app.tapInWindow(CGVector(dx: 0.5, dy: 0.5))
         if !waitUntil(timeout: 4, { window.exists && !self.isScaledPreview(app) }) {
@@ -315,8 +317,6 @@ extension XCTestCase {
     func widenWindow(of app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         func isWide() -> Bool { app.windowFrame.width >= 700 }
         let screen = springboardSize
-        // A card in the app switcher is never this wide, so it cannot pass for a wide window; but a
-        // drag made there moves nothing.
         leaveScaledPreview(app, file: file, line: line)
         for inset in grabberInsets(app) where !isWide() {
             let window = app.windowFrame, bottom = reachableBottom(app)

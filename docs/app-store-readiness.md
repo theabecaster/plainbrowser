@@ -26,21 +26,38 @@ break).
    (decisions, "Plain Team: the AI answers every question"). Apple's rule asks for explicit
    permission before personal data goes to a third-party AI. Proposed: bring back the one-time
    card, with the policy link and No Thanks. **Owner** decides; it changes user-facing words.
-2. **2.1(a) and 2.3.1, the review path and notes.** The notes say no personal data goes to any AI
-   service and call Plain Team a test account; the guide's review bot (`plain-friends -review` as
-   `@plain.team`) can no longer sign in once production's `@plain.team` is the AI bot, and review
-   accounts get no greeting from it. **Lead** proves the reviewer's path on production;
-   **Owner** approves the new notes.
+2. **2.1(a) and 2.3.1, the review path and notes.** As audited: the notes said no personal data
+   goes to any AI service and called Plain Team a test account, and the old review bot could not
+   sign in as production's `@plain.team`. Since then (see "State at the end of 2026-12-20"): the
+   notes are rewritten and owner-approved (A2), and the path is redesigned (B1). **Lead** still
+   proves the reviewer's path on production.
 
 Medium: handles skip the word filter (1.2); the help bot says "App Store or TestFlight". Low: help
 text names Windows and Android; "Update Plain" can pick TestFlight on a review install; the
 device-details card doesn't say where details go; screenshots are from 2026-12-09; leftover
 `team_dms` row after deletion.
 
-**Fixed in lane ugc-report-block (2026-12-20), pending merge and the server deploy:**
+**State at the end of 2026-12-20 (the audit's lettered rows).** Only the rows below changed; the
+rest are as the audit left them.
+- **A2 (2.1(a), 2.3.1), review notes: Done, owner-approved 2026-12-20** (dev `89cce574c`). The
+  notes now say Plain Team is Plain's help chat, answered by Plain's AI after the person taps Allow
+  on a card ("Answer with Plain's AI?"), and automatically from the help pages after Not Now.
+  The AI block says what goes to Plain's AI. The App Review guide's "The review accounts" and
+  risk 9, and the submission doc, are rewritten to match. The notes still need pasting into App
+  Store Connect with the sign-in code (the lead).
+- **B1 (2.1(a)), the reviewer's path: designed, proof on production still open (Lead).** Plain
+  Team (`@plain.team`) is the fresh reviewer's friend and says hello at the reviewer's first
+  sign-in; `plain-server review status` prints a `greeting` line; a flow test proves a reset
+  reviewer is greeted, can write, and that a block cancels the greeting (dev `04c6397a1`). Nothing
+  of this has run on production yet: the server deploy, the reset and setup, and a real sign-in on
+  the test iPhone are the lead's "Prove the reviewer path" in `docs/app-store-submission.md`.
+- **B6 (2.3.10), the site's "Android · Coming soon" line: Done.** Removed and the site deployed on
+  2026-12-20.
+
+**Fixed in lane ugc-report-block (2026-12-20), merged to `dev` (`9c4639e12`); the server deploy is still the lead's:**
 - **A3:** a group member's row in Info's member list has Report… and Block @handle in its hold
   menu, the DM's own items and strings. Report… sends their latest message in the group.
-- **A4:** someone else's row in the who-reacted card opens Report… and Block @handle on a tap. A
+- **A4:** (client merged; the server deploy is open) someone else's row in the who-reacted card opens Report… and Block @handle on a tap. A
   reaction is reported by its own signed envelope, its emoji the content: the device keeps it 30
   days (migration `m28.reaction-evidence`). Reactions that arrived before the update have none:
   their Report… shows "No messages to report." and Block. **Lead** deploys the server: until then
@@ -123,7 +140,7 @@ All read 2026-12-06.
 | B4 | CoreBluetooth in the binary without a usage string | **Closed (nearby-mpc lane, 2026-12-06)** | People Nearby moved to Network.framework Bonjour (Multipeer Connectivity is deprecated in iOS 27). The CoreBluetooth transport is deleted. A Release build for iOS links no CoreBluetooth in the app or any extension, and `nm -m` finds no `CBCentralManager`, `CBPeripheralManager` or `CBUUID` symbol |
 | B5 | Site Comments' word filter is empty | **Fixed (word-filter lane, 2026-12-06); Owner deploys** | 1.2 asks for "a method for filtering objectionable material from being posted". `server/internal/wordlist/blocked-words.txt` (then `comments/`) now holds 249 slurs, hate terms and sexually explicit terms from LDNOOBW (en, es; CC-BY-4.0), trimmed of words with innocent uses, matched by whole words. It goes live with the next production server deploy |
 | B7 | People Nearby ships dormant (2.5.19) | **Closed (nearby-mpc lane, 2026-12-06)** | People Nearby is wired whenever Info.plist lists its Bonjour service, which Release does: it ships visible and working |
-| B6 | A reviewer can sign in | **Blocker (2026-12-20): Lead.** The fixed-code sign-in still works on `dev`, but the `@plain.team` review bot conflicts with production's Plain Team AI account; prove the path on production | A fixed-code review account `@plain.review` and its friend `@plain.team` (a bot), safe on production: `docs/app-review-guide.md`, decisions "App Review: the review accounts". Sign-up must stay open and under `max_accounts` while in review, and the away switch off |
+| B6 | A reviewer can sign in | **Blocker (2026-12-20): Lead.** Path designed and merged to `dev` (a fresh `@plain.review` is Plain Team's friend and gets its hello at its first sign-in); the proof on production is still open ("Prove the reviewer path", `docs/app-store-submission.md`) | A fixed-code review account `@plain.review` and its friend `@plain.team` (Plain's help chat, not a review bot), safe on production: `docs/app-review-guide.md`, "The review accounts". Sign-up must stay open and under `max_accounts` while in review, and the away switch off |
 
 ## Info.plist and entitlements, every target
 

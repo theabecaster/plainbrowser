@@ -19840,3 +19840,18 @@ The owner was told "That's a lot for today" after three quick questions (owner, 
 - **What can stop a person sooner:** the shared caps, 1,000 answers a day for everyone
   (`PLAIN_TEAM_AI_TOTAL_DAY`: ten people at their limit), the day's and month's dollars, and 4
   calls at once.
+
+## Plain Team: a redeploy is never a false crash (2026-12-21, team-clean-stop)
+
+Railway emailed a crash when a deploy replaced `plain-team`: the bot had ended 0, but Litestream
+ended 1 ("error closing db", "checkpoint", "context canceled").
+
+- **Cause:** Litestream 0.3.13 cancels its own context, then makes its final sync. When a checkpoint
+  falls due in that sync, it takes its read lock again on the cancelled context and fails. The WAL
+  is copied before the checkpoint and shipped after it, so nothing is lost.
+- **`deploy/start.sh` now stays the container's first process.** It passes the signal on and ends 0
+  only when a stop was asked for, the bot itself ended 0 and Litestream ended 1. A crash, a halted
+  state, a bot that fails at the stop and a Litestream panic stay non-zero.
+- **The cost:** a final sync that fails for another reason, such as the bucket being down, ends 0
+  too. Litestream still logs it, the volume keeps the state, and the next start ships it.
+- Tests: `team_start_test.go` runs the script with stand-ins for both programs.

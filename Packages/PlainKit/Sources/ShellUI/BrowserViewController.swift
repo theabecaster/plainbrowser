@@ -1547,8 +1547,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         endEditing()
     }
 
-    /// Opens the search sheet with the field focused (a new tab, the last tab closed).
-    func beginAddressEditing() {
+    /// Opens the search sheet with the field focused (a new tab, the last tab closed), on the
+    /// page's address or on `text`.
+    func beginAddressEditing(text: String? = nil) {
         #if DEBUG
         focusUI.debugBeginAddressEditingCount += 1
         #endif
@@ -1566,7 +1567,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         focusUI.intent = nil
         focusUI.selectsAllOnOpen = true
         updateFieldAccessory()
-        pill.textField.text = pageAddress?.absoluteString ?? ""
+        pill.textField.text = text ?? pageAddress?.absoluteString ?? ""
         applyEditingLayout(true, animated: true)
         if !pill.beginEditing() { applyEditingLayout(false, animated: false) }
     }

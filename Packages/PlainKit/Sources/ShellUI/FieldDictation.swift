@@ -5,13 +5,16 @@ import os
 import PerfSignposts
 import Speech
 import UIKit
+import WebEngine
 
 /// Dictation into the search field from its microphone (Arc Search's field has one). Speech is
 /// recognised on the phone only (`requiresOnDeviceRecognition`): nothing spoken leaves it. Where
 /// the phone can't do that in the user's language, there is no microphone in the field, and the
 /// keyboard's own dictation key remains.
 ///
-/// The system asks for the microphone and for speech recognition the first time, on the tap.
+/// The system asks for the microphone and for speech recognition the first time, on the tap. Its
+/// question closes the field; an Allow opens it again and listens. A tap that can't listen says why
+/// (`onNotice`), except right after a Don't Allow in the system's own question.
 @MainActor
 final class FieldDictation {
     /// The phone can recognise speech on the device. Checked once, off the main thread.
@@ -21,18 +24,45 @@ final class FieldDictation {
     var onChange: () -> Void = {}
     /// What was heard so far, replacing what was heard before.
     var onText: (String) -> Void = { _ in }
+    /// The tap could not listen: why, in one line.
+    var onNotice: (SystemAccessNotice) -> Void = { _ in }
+    /// The user just allowed it in the system's question, which closed the field: open it again.
+    var onAllowed: () -> Void = {}
+    /// What iOS allows, and its question.
+    var permissions = Permissions.system
 
     /// The one audio pipeline: its serial queue orders every start after the stop before it.
     private let audio = Audio()
     private var generation = 0
+    /// The system's question is up: the field closing under it doesn't end the run.
+    private var isAsking = false
+    private var hasHeard = false
     private var quiet: Task<Void, Never>?
     nonisolated private static let logger = Logger(subsystem: Signposts.subsystem, category: "dictation")
+
+    #if DEBUG
+    /// UI tests, captures and unit tests: no audio. It "hears" a fixed phrase, or fails with an
+    /// error code of the Speech framework's.
+    struct Script {
+        var failureCode: Int?
+
+        init(failureCode: Int? = nil) { self.failureCode = failureCode }
+
+        /// `-PlainTestDictation`, and `-PlainTestDictationFails <code>` with it.
+        init?(_ arguments: [String]) {
+            guard arguments.contains("-PlainTestDictation") else { return nil }
+            if let index = arguments.firstIndex(of: "-PlainTestDictationFails"), arguments.indices.contains(index + 1) {
+                failureCode = Int(arguments[index + 1])
+            }
+        }
+    }
+    var script = Script(ProcessInfo.processInfo.arguments)
+    #endif
 
     /// Finds out whether dictation can run here, away from the main thread and from any tap.
     func prepare() {
         #if DEBUG
-        // UI tests and captures: a microphone that "hears" a fixed phrase, with no audio.
-        if ProcessInfo.processInfo.arguments.contains("-PlainTestDictation") {
+        if script != nil {
             isAvailable = true
             return
         }
@@ -56,49 +86,94 @@ final class FieldDictation {
         generation += 1
         let run = generation
         isListening = true
+        hasHeard = false
         onChange()
+        Task { [weak self] in
+            guard let self, await self.mayListen(run), self.generation == run, self.isListening else { return }
+            self.listen(run)
+        }
+    }
+
+    /// Whether iOS lets Plain listen, asking where it never did. A switch already off is said; a
+    /// Don't Allow just given is not (docs/ui-reference.md, "Switched-off features").
+    private func mayListen(_ run: Int) async -> Bool {
+        let features: [SystemFeature] = [.speech, .microphone]
+        var access: [SystemFeature: SystemAccess] = [:]
+        for feature in features { access[feature] = await permissions.status(feature) }
+        guard generation == run, isListening else { return false }
+        if let notice = SystemAccessRules.notice(for: [.microphone, .speech], access: { access[$0] ?? .notDetermined }) {
+            fail(run, notice)
+            return false
+        }
+        let unasked = features.filter { access[$0] == .notDetermined }
+        guard !unasked.isEmpty else { return true }
+        isAsking = true
+        defer { isAsking = false }
+        for feature in unasked {
+            guard await permissions.ask(feature) else {
+                finish(run)
+                return false
+            }
+        }
+        isAsking = false
+        onAllowed()
+        return true
+    }
+
+    private func listen(_ run: Int) {
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("-PlainTestDictation") {
+        if let script {
             Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(400))
                 guard let self, self.generation == run, self.isListening else { return }
+                if let code = script.failureCode {
+                    return self.ended(run, error: NSError(domain: DictationFailure.speechDomain, code: code))
+                }
                 self.onText("plain browser")
                 self.stop()
             }
             return
         }
         #endif
-        Task { [weak self] in
-            guard await Self.askPermission() else {
-                self?.finish(run)
-                return
+        // Submitted from the main actor, in order with any stop: the queue runs them as asked.
+        audio.start(onResult: { [weak self] text, isFinal, error in
+            Task { @MainActor in
+                guard let self, self.generation == run, self.isListening else { return }
+                if let text { self.heard(text, run: run) }
+                if let error { self.ended(run, error: error) } else if isFinal { self.finish(run) }
             }
-            guard let self, self.generation == run, self.isListening else { return }
-            // Submitted from the main actor, in order with any stop: the queue runs them as asked.
-            self.audio.start(onResult: { [weak self] text, isFinal in
-                Task { @MainActor in
-                    guard let self, self.generation == run, self.isListening else { return }
-                    if let text { self.heard(text, run: run) }
-                    if isFinal { self.finish(run) }
-                }
-            }, completion: { [weak self] started in
-                Task { @MainActor in
-                    guard let self, self.generation == run, self.isListening else { return }
-                    guard started else { return self.finish(run) }
-                    // Silence from the start ends it too.
-                    self.armQuietEnd(run)
-                }
-            })
-        }
+        }, completion: { [weak self] started in
+            Task { @MainActor in
+                guard let self, self.generation == run, self.isListening else { return }
+                guard started else { return self.fail(run, DictationFailure.unavailable.notice) }
+                // Silence from the start ends it too.
+                self.armQuietEnd(run)
+            }
+        })
     }
 
-    /// Stops listening; what was heard stays in the field.
+    /// The recogniser gave up. With words in the field that is an end like any other.
+    private func ended(_ run: Int, error: NSError) {
+        Self.logger.error("dictation ended: \(error.domain, privacy: .public) \(error.code, privacy: .public)")
+        guard !hasHeard, let failure = DictationFailure(domain: error.domain, code: error.code) else { return finish(run) }
+        fail(run, failure.notice)
+    }
+
+    private func fail(_ run: Int, _ notice: SystemAccessNotice) {
+        guard run == generation, isListening else { return }
+        finish(run)
+        onNotice(notice)
+    }
+
+    /// Stops listening; what was heard stays in the field. Not while the system asks: its question
+    /// is what closed the field.
     func stop() {
-        guard isListening else { return }
+        guard isListening, !isAsking else { return }
         finish(generation)
     }
 
     private func heard(_ text: String, run: Int) {
+        if !text.isEmpty { hasHeard = true }
         onText(text)
         armQuietEnd(run)
     }
@@ -130,12 +205,42 @@ final class FieldDictation {
 
     nonisolated private struct NoInput: Error {}
 
-    nonisolated private static func askPermission() async -> Bool {
-        let speech = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+    /// What iOS says about speech recognition and the microphone. Tests give their own answers.
+    struct Permissions {
+        var status: (SystemFeature) async -> SystemAccess
+        var ask: (SystemFeature) async -> Bool
+
+        static let system = Permissions(status: { await systemStatus($0) }, ask: { await askSystem($0) })
+    }
+
+    @concurrent
+    nonisolated private static func systemStatus(_ feature: SystemFeature) async -> SystemAccess {
+        if feature == .speech {
+            return switch SFSpeechRecognizer.authorizationStatus() {
+            case .authorized: .allowed
+            case .denied: .denied
+            case .restricted: .restricted
+            case .notDetermined: .notDetermined
+            @unknown default: .notDetermined
+            }
+        }
+        return SystemAccessMonitor.map(AVCaptureDevice.authorizationStatus(for: .audio))
+    }
+
+    /// iOS's own question. An Allow counts once Plain is active again: the question made it
+    /// inactive, and the field can't take the keyboard back before.
+    private static func askSystem(_ feature: SystemFeature) async -> Bool {
+        let allowed = feature == .speech ? await askSpeech() : await AVAudioApplication.requestRecordPermission()
+        guard allowed else { return false }
+        let returns = NotificationCenter.default.notifications(named: UIApplication.didBecomeActiveNotification).makeAsyncIterator()
+        if UIApplication.shared.applicationState != .active { _ = await returns.next() }
+        return true
+    }
+
+    nonisolated private static func askSpeech() async -> Bool {
+        await withCheckedContinuation { continuation in
             SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0 == .authorized) }
         }
-        guard speech else { return false }
-        return await AVAudioApplication.requestRecordPermission()
     }
 
     /// The audio engine and the recogniser, kept off the main thread: starting the audio session
@@ -148,7 +253,7 @@ final class FieldDictation {
         private var task: SFSpeechRecognitionTask?
 
         func start(
-            onResult: @escaping @Sendable (String?, Bool) -> Void, completion: @escaping @Sendable (Bool) -> Void
+            onResult: @escaping @Sendable (String?, Bool, NSError?) -> Void, completion: @escaping @Sendable (Bool) -> Void
         ) {
             do {
                 queue.async { [self] in
@@ -184,7 +289,7 @@ final class FieldDictation {
                         self.request = request
                         task = recognizer.recognitionTask(with: request) { result, error in
                             let text = result?.bestTranscription.formattedString
-                            onResult(text, error != nil || result?.isFinal == true)
+                            onResult(text, result?.isFinal == true, error.map { $0 as NSError })
                         }
                         completion(true)
                     } catch {

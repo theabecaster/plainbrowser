@@ -56,6 +56,27 @@ import Testing
         #expect(notice?.message == "Camera is off for Plain")
     }
 
+    // MARK: Dictate
+
+    @Test func dictateNamesWhatIsOff() {
+        func message(_ values: [SystemFeature: SystemAccess]) -> String? {
+            SystemAccessRules.notice(for: [.microphone, .speech], access: states(values))?.message
+        }
+        #expect(message([.microphone: .denied, .speech: .allowed]) == "Microphone is off for Plain")
+        #expect(message([.speech: .denied]) == "Speech recognition is off for Plain")
+        #expect(message([.microphone: .denied, .speech: .denied]) == "Mic and speech recognition are off for Plain")
+        #expect(message([.microphone: .allowed, .speech: .allowed]) == nil)
+    }
+
+    /// Apple's table of recognition errors (`SFSpeechRecognitionTask.error`).
+    @Test func dictationErrorsSayWhatHappened() {
+        let off = DictationFailure(domain: "kLSRErrorDomain", code: 201)
+        #expect(off?.notice == SystemAccessNotice(message: "Dictation is off. Turn it on in Settings.", opensSettings: false))
+        let assets = DictationFailure(domain: "kLSRErrorDomain", code: 102)
+        #expect(assets?.notice == SystemAccessNotice(message: "Dictation isn't available right now.", opensSettings: false))
+        #expect(DictationFailure(domain: "kAFAssistantErrorDomain", code: 1110) == nil, "silence is no failure")
+    }
+
     // MARK: Save Image
 
     @Test func photos() {

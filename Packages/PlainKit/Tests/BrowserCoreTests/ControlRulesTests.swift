@@ -7,14 +7,17 @@ import Testing
 @Suite struct IntroRulesTests {
     @Test func unfoldRowOnlyWhereTheWindowCanBeAFoldables() {
         // A regular iPhone, portrait and landscape (a Pro Max is regular width in landscape).
-        #expect(!IntroRules.showsUnfoldRow(hasVerticalBarEdge: false, widthRegular: false, heightRegular: true))
-        #expect(!IntroRules.showsUnfoldRow(hasVerticalBarEdge: false, widthRegular: true, heightRegular: false))
-        #expect(!IntroRules.showsUnfoldRow(hasVerticalBarEdge: false, widthRegular: false, heightRegular: false))
+        #expect(!IntroRules.showsUnfoldRow(isPhone: true, hasVerticalBarEdge: false, widthRegular: false, heightRegular: true))
+        #expect(!IntroRules.showsUnfoldRow(isPhone: true, hasVerticalBarEdge: false, widthRegular: true, heightRegular: false))
+        #expect(!IntroRules.showsUnfoldRow(isPhone: true, hasVerticalBarEdge: false, widthRegular: false, heightRegular: false))
         // The Duo's outer screen (vertical bar) and its inner screen (regular both ways).
-        #expect(IntroRules.showsUnfoldRow(hasVerticalBarEdge: true, widthRegular: false, heightRegular: true))
-        #expect(IntroRules.showsUnfoldRow(hasVerticalBarEdge: false, widthRegular: true, heightRegular: true))
+        #expect(IntroRules.showsUnfoldRow(isPhone: true, hasVerticalBarEdge: true, widthRegular: false, heightRegular: true))
+        #expect(IntroRules.showsUnfoldRow(isPhone: true, hasVerticalBarEdge: false, widthRegular: true, heightRegular: true))
         // A hinge says it whatever the window's shape (a Duo folded in landscape, say).
-        #expect(IntroRules.showsUnfoldRow(hasHinge: true, hasVerticalBarEdge: false, widthRegular: false, heightRegular: false))
+        #expect(IntroRules.showsUnfoldRow(isPhone: true, hasHinge: true, hasVerticalBarEdge: false, widthRegular: false, heightRegular: false))
+        // An iPad never, full screen (regular both ways) or in a window.
+        #expect(!IntroRules.showsUnfoldRow(isPhone: false, hasVerticalBarEdge: false, widthRegular: true, heightRegular: true))
+        #expect(!IntroRules.showsUnfoldRow(isPhone: false, hasVerticalBarEdge: false, widthRegular: false, heightRegular: true))
     }
 
     @Test func twoColumnsOnlyWhereTwoPhoneColumnsFit() {

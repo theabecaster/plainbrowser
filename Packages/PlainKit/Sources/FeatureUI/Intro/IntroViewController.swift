@@ -254,7 +254,7 @@ public final class IntroViewController: UIViewController {
         // A fold or unfold changes the traits and the bounds together, so this pass sees it.
         let traits = traitCollection
         let canUnfold = IntroRules.showsUnfoldRow(
-            hasHinge: hasHinge, hasVerticalBarEdge: traits.verticalBarEdge != .unspecified,
+            isPhone: traits.userInterfaceIdiom == .phone, hasHinge: hasHinge, hasVerticalBarEdge: traits.verticalBarEdge != .unspecified,
             widthRegular: traits.horizontalSizeClass == .regular, heightRegular: traits.verticalSizeClass == .regular
         )
         if model.canUnfold != canUnfold { model.canUnfold = canUnfold }

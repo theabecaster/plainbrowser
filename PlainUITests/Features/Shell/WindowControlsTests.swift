@@ -158,36 +158,37 @@ extension XCTestCase {
     /// One of the device matrix's iPad window rows; its other rows pass an empty size.
     var isMatrixWindowRow: Bool { ProcessInfo.processInfo.environment["PLAIN_MATRIX_WINDOW"]?.isEmpty == false }
 
-    /// Makes an iPad window too narrow for the top bar: the system's keys for the left half (they
-    /// work with the keyboard over the grabber), else the grabber.
+    /// Makes an iPad window too narrow for the top bar, by the system's grabber.
     @MainActor
     func narrowWindow(of app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         func isNarrow() -> Bool { app.windowFrame.width < 560 }
-        if isNarrow() { return }
-        app.typeKey(XCUIKeyboardKey.leftArrow, modifierFlags: [.function, .control])
-        pause(2)
-        print("WINDOWSIZE left-half keys: \(app.windowFrame)")
-        for inset in [CGFloat(16), 8, 26] where !isNarrow() {
+        for inset in [CGFloat(16), 8, 26, 12] where !isNarrow() {
             app.dragWindowGrabber(to: CGSize(width: 392, height: app.windowFrame.height * 0.8), inset: inset)
-            print("WINDOWSIZE grabber: \(app.windowFrame)")
+            print("WINDOWSIZE narrowed: \(app.windowFrame)")
         }
         XCTAssertTrue(isNarrow(), "the window is still \(app.windowFrame)", file: file, line: line)
     }
 
-    /// Makes it fill the screen again: the system's full-screen keys, else a double tap on the
-    /// window's top edge.
+    /// Makes it wide again: moved by its top edge to the screen's left, its grabber low enough to
+    /// be clear of a keyboard, then the grabber out to the screen's corner.
     @MainActor
     func widenWindow(of app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         func isWide() -> Bool { app.windowFrame.width >= 700 }
-        if isWide() { return }
-        app.typeKey("f", modifierFlags: [.function])
-        pause(2)
-        print("WINDOWSIZE full-screen keys: \(app.windowFrame)")
-        if !isWide() {
-            app.coordinate(withNormalizedOffset: .zero)
-                .withOffset(CGVector(dx: app.windowFrame.midX - app.frame.minX, dy: app.windowFrame.minY - app.frame.minY + 10)).doubleTap()
-            pause(2)
-            print("WINDOWSIZE double tap: \(app.windowFrame)")
+        let screen = XCUIApplication(bundleIdentifier: "com.apple.springboard").frame.size
+        for inset in [CGFloat(16), 8, 26, 12] where !isWide() {
+            let window = app.windowFrame
+            let origin = app.coordinate(withNormalizedOffset: .zero), appOrigin = app.frame.origin
+            let top = origin.withOffset(CGVector(dx: window.midX - appOrigin.x, dy: window.minY - appOrigin.y + 8))
+            let down = max(screen.height - 30 - window.maxY, 0)
+            let moved = origin.withOffset(CGVector(dx: window.width / 2 + 4 - appOrigin.x, dy: window.minY - appOrigin.y + 8 + down))
+            if window.minX > 20 || down > 60 {
+                top.press(forDuration: 0.3, thenDragTo: moved, withVelocity: .slow, thenHoldForDuration: 0.4)
+                pause(1.5)
+                print("WINDOWSIZE moved: \(app.windowFrame)")
+            }
+            let now = app.windowFrame
+            app.dragWindowGrabber(to: CGSize(width: screen.width - now.minX, height: screen.height - now.minY), inset: inset)
+            print("WINDOWSIZE widened: \(app.windowFrame) on \(screen)")
         }
         XCTAssertTrue(isWide(), "the window is still \(app.windowFrame)", file: file, line: line)
     }

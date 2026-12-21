@@ -5,7 +5,7 @@ import XCTest
 /// Each becomes its bottom sheet, with a handle and the page above it, or closes: never a cover over
 /// the whole window with no way out. Widened again with it open, it still closes.
 ///
-/// The iPad's window is made narrow by the system's own keys or grabber, and put back after. The Duo folds
+/// The iPad's window is made narrow by the system's own grabber, and put back after. The Duo folds
 /// only with Device Hub: with `TEST_RUNNER_PLAIN_DUO_STEPS=1` the test prints `DUOSTEP <n> <C|O>`
 /// and waits while the job presses it (`scripts/duo-fold.sh`); elsewhere that test skips.
 @MainActor

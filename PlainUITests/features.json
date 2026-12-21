@@ -546,6 +546,7 @@
       "classes": [
         "PageFeatureTests",
         "PageSheetLandscapeTests",
+        "TopBarPopoverTests",
         "PageSheetHandleTests",
         "MoreMenuCaptureTests",
         "StateRulesTests/testFailedPillAndFindReplacesTheBar",

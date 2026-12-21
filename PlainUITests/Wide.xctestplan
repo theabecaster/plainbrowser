@@ -48,6 +48,7 @@
         "StripSwitchToTabTests",
         "TabReorderTests",
         "TopBarOrderTests",
+        "TopBarPopoverTests",
         "CommentMentionTapTests/test40_aWideWindowOpensThePageAsATabOfItsOwn()",
         "CommentMentionTapTests/test40_twoWindowsOpenInTheFrontWindow()",
         "PassportDialogAnchorTests",

@@ -19860,4 +19860,6 @@ about y 40 (38 went either way, 40 to 50 always reached the sheet).
   shows, the bar's own More, else the pill. Share, Save Package's card and the page sheet all take it from there.
 - **The tabs anchors were right already:** they use the system bar's item only under the vertical
   bar.
-- Test: `PagePackageTests/testUnderATopBarTheNamingCardHangsFromMore` (in the Wide plan).
+- Tests, in the Wide plan: `PagePackageTests/testUnderATopBarTheNamingCardHangsFromMore`, and
+  `TopBarPopoverTests` (the menu, Share and the card inside the window, held each way and turned
+  while open).

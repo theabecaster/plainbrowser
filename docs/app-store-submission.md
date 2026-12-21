@@ -240,19 +240,20 @@ SIGN IN (no email is sent)
 1. Tap Messages (two speech bubbles) beside the address field.
 2. Tap Continue with Email, type the User Name above, tap the arrow beside it.
 3. Type the Password above as the 6-digit code. It is this address's fixed code and never expires. No email arrives, whatever the screen says.
+4. If it asks for a name, leave it blank and tap Continue.
 Sign-in code: <paste at submission>
-The account is @plain.review. If Messages says "Your messages haven't come from your other device", tap that line, then Set Up on This iPhone, and confirm.
+The account is @plain.review. If Messages says "Looking for your messages", tap Start Fresh, and confirm.
 
 MESSAGES
 About 15 seconds after sign-in, Plain Team (@plain.team), Plain's help chat, says hello. Write to it: a card asks "Answer with Plain's AI?". Allow: Plain's AI answers. Not Now: automatic answers from our help pages. Send a photo or link, or touch and hold a message. Add Friends (person+): by username or code. Nearby needs two devices on one Wi-Fi.
 
 SITE COMMENTS
-Open plainbrowser.com/support in a regular (not private) tab. Tap the comment bubble in the address field, or More (•••), then Comments. Tap @plain.team on its comment: its card shows Message. A stranger's card shows Add (a friend request).
+Open plainbrowser.com/support in a regular (not private) tab. Tap the comment bubble in the address field, or More (•••), then Comments. Tap a name on a comment: a stranger's card shows Add (a friend request).
 
 USER CONTENT (1.2)
 - Terms (plainbrowser.com/terms), agreed at sign-in: no tolerance for objectionable content or abusive users.
 - Filter: public comments pass a word and link filter. Messages are end-to-end encrypted, so our server cannot read or filter them; instead a stranger's request carries one message until accepted, and sending is rate-limited.
-- Report: touch and hold someone else's message or comment (Plain Team's), Report. A chat: tap its name, Report…. A friend request: its •••. A report sends us the messages you pick.
+- Report: touch and hold someone else's message or comment (Plain Team's), Report. A chat: tap its name, then •••, then Report…. A friend request: its •••. A report sends us the messages you pick.
 - Block: same menus, Block @username. Their comments leave at once and they can't message you. A group has Report… and Leave Group.
 - We review every report within 24 hours, remove content that breaks the rules and end abusive accounts.
 - Contact: Settings > About > Support.
@@ -283,7 +284,7 @@ Only what iOS provides (CryptoKit, Security, URLSession). ITSAppUsesNonExemptEnc
 Every path above was checked against the code on 2026-12-07 and again on 2026-12-09 (`dev` ec890a58):
 - the Messages button in the bar (`bar.messages`), on every layout, page and start screen alike, in private tabs and signed out too; the start screen also has a Messages shortcut beside Private Tab (owner, 2026-12-07);
 - sign-in: Apple's button and "Continue with Email"; the address is sent with the arrow beside the field (VoiceOver "Send Code") or Return, and the code field sends itself at the sixth digit (`PassportSignInForm`);
-- the missing-key line reads "Your messages haven't come from your other device"; tapping it opens the Passport, whose "Set Up on This iPhone" asks once more (`MessagesWording`, `PassportView`);
+- the missing-key screen reads "Looking for your messages" with "They arrive on their own with iCloud Keychain."; its Start Fresh asks once more (`MessagesWording`);
 - Site Comments: the comment bubble in the address field on a page that has comments, and the "Comments" chip in the page sheet (More), in regular tabs only (`ControlRules+SiteComments`); on a wide screen with the tab sidebar, More is at the sidebar's foot;
 - Listen to Page: a row of the page sheet on a page Reader can read; headphones in the field while it is on, with Stop Listening (`ControlRules+Listen`, `BrowserViewController+Listen`);
 - a group's info has Report… and Leave Group, no Block (`MessagesService+UI`);

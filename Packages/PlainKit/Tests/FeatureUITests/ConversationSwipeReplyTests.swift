@@ -11,6 +11,8 @@ import UIKit
     @Test func aRowDeletedAboveKeepsTheSwipesMessage() async throws {
         let model = MessagesFixtureModel(.standard)
         let chat = MessagesFixtureModel.Conversation.runClub
+        // A short history all in the window: a deletion never pulls an older message in at the top.
+        model.replaceHistory(Array(model.messages(in: chat).suffix(10)), in: chat)
         let conversation = ConversationViewController(conversation: chat, model: model, host: SwipeHost())
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.rootViewController = conversation

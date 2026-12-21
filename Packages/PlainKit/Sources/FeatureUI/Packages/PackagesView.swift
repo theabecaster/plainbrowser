@@ -139,7 +139,7 @@ public struct PackagesView: View {
         }
         .tint(Style.accent)
         // Closing the sheet gives up a name the store refused (owner, 2026-12-20).
-        .onDisappear { model.dropUnsavedNames() }
+        .onDisappear { Task { await model.dropUnsavedNames() } }
         .task {
             Signposts.signposter.emitEvent(Signposts.packagesShow)
             await model.reload()

@@ -97,9 +97,8 @@ import Testing
         store.failsRenames = true
         await model.rename(model.packages[0], to: "Boots")
         #expect(model.unsavedNames == [saved.id])
-        model.dropUnsavedNames()  // the sheet closed
+        await model.dropUnsavedNames()  // the sheet closed
         #expect(model.unsavedNames.isEmpty)
-        await model.reload()
         #expect(model.packages.map(\.name) == ["Shoes"], "the stored name shows again")
     }
 }

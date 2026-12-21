@@ -162,11 +162,11 @@ public final class PackagesModel {
     }
 
     /// The sheet closed: a name the store refused is given up, and the stored one shows again.
-    public func dropUnsavedNames() {
+    public func dropUnsavedNames() async {
         guard !unsavedNames.isEmpty else { return }
         for id in unsavedNames { pendingNames[id] = nil }
         unsavedNames = []
-        refresh()
+        await reload()
     }
 
     public func setReceived(_ package: SavedPackage, _ received: Bool) async {

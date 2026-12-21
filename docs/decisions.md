@@ -7637,7 +7637,7 @@ entry's bullets).
   (`aps-environment`), in both entitlements files; `PlainCloudContainer` in Info.plist. Plain Dev
   uses the container's Development environment, TestFlight its Production one. The account steps
   (container, capabilities, schema deploy) are the lead's.
-- **Schema (ck-package-schema, 2026-12-21):** `Config/CloudKit/Plain.ckdb` is the CloudKit schema
+- **Schema (ck-package-schema, 2026-12-21):** `docs/cloudkit-schema.ckdb` is the CloudKit schema
   in the language `xcrun cktool export-schema` writes, derived from `SyncRecordCodec`: every record
   type and field Plain sends, no indexes (the engine fetches zone changes and never queries), the
   default grants. `SyncSchemaFileTests` fails when a `SyncKind`, record type or field is not in it

@@ -520,7 +520,7 @@ None of these can be done from the repo. Each is read-only unless it says otherw
 1. **CloudKit production schema.** An App Store build reads only the Production environment;
    if the schema was never deployed there, sync fails with no message. One of:
    - CloudKit Console > `iCloud.dev.abrahamgonzalez.plainbrowser` > Production > Schema > Record
-     Types: the eight types of `Config/CloudKit/Plain.ckdb` (Device, Favorite, FavoritesOrder,
+     Types: the eight types of `docs/cloudkit-schema.ckdb` (Device, Favorite, FavoritesOrder,
      HistoryClear, HistoryPage, Package, Profile, ReadingItem) and CloudKit's own Users, each with
      the file's fields (Package: 15 with the six system fields). If one is missing: put it in
      Development first (Schema > Import Schema with the file, or a new record type by hand), check

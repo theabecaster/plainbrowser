@@ -5,14 +5,14 @@ import Foundation
 @testable import Storage
 import Testing
 
-/// `Config/CloudKit/Plain.ckdb` is the CloudKit schema every record Plain sends must fit. A
+/// `docs/cloudkit-schema.ckdb` is the CloudKit schema every record Plain sends must fit. A
 /// TestFlight or App Store build saves to the Production environment, which refuses a record type
 /// or field it does not hold (no error shown: the record is dropped). So a new `SyncKind`, record
 /// type or field fails here until the file has it, and the lead deploys it before the build ships
 /// (docs/decisions.md, "iCloud sync", "Schema").
 @Suite struct SyncSchemaFileTests {
     static let schemaFile = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent().appending(path: "../../../../Config/CloudKit/Plain.ckdb").standardizedFileURL
+        .deletingLastPathComponent().appending(path: "../../../../docs/cloudkit-schema.ckdb").standardizedFileURL
 
     /// Record type to its fields (name to CloudKit type), system fields (`___…`) left out.
     static func schema() throws -> [String: [String: String]] {
@@ -89,7 +89,7 @@ import Testing
         // `Users` is CloudKit's own type, in every container.
         #expect(Set(schema.keys) == Set(sent.keys).union(["Users"]))
         for (type, fields) in sent {
-            #expect(schema[type] == fields, "\(type): Config/CloudKit/Plain.ckdb differs from what SyncRecordCodec writes")
+            #expect(schema[type] == fields, "\(type): docs/cloudkit-schema.ckdb differs from what SyncRecordCodec writes")
         }
     }
 }

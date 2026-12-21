@@ -1186,6 +1186,9 @@ final class SuggestionRow: UIControl {
 
         icon.tintColor = Palette.textSecondary
         icon.contentMode = .center
+        // The symbol stops growing where the column still holds it; past that it was cut at
+        // the sheet's edge and ran into the words, which keep growing.
+        icon.maximumContentSizeCategory = .extraExtraExtraLarge
         icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .body)
         title.font = .preferredFont(forTextStyle: .body)
         title.adjustsFontForContentSizeCategory = true

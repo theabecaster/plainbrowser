@@ -200,20 +200,20 @@ extension XCTestCase {
     /// One of the device matrix's iPad window rows; its other rows pass an empty size.
     var isMatrixWindowRow: Bool { ProcessInfo.processInfo.environment["PLAIN_MATRIX_WINDOW"]?.isEmpty == false }
 
-    /// The system shows the whole app as a small picture (its app switcher) instead of a window: a
-    /// grabber drag that starts at the screen's bottom edge can end there. The frames then read
-    /// scaled down, so a full-screen window 1032 x 1376 looks like one 308 x 410, but nothing was
-    /// resized. Told by a side under 320 pt: the picture is about 0.3 of the window (308 pt across
-    /// on the largest iPad held upright, 308 pt high on its side), and the system makes no window
-    /// that small (it stopped at 375 pt across when asked for less).
+    /// Plain is a card in the system's app switcher, not a window: a grabber drag that starts at the
+    /// screen's bottom edge opens it. The frames then read scaled down, so a full-screen window
+    /// 1032 x 1376 looks like one 308 x 410, but nothing was resized. Told by a side under 320 pt:
+    /// the card is about 0.3 of the window (308 pt across on the largest iPad held upright, 308 pt
+    /// high on its side), and the system makes no window that small (it stopped at 375 pt across
+    /// when asked for less).
     @MainActor
     private func isScaledPreview(_ app: XCUIApplication) -> Bool {
         let shown = app.windowFrame.size
         return min(shown.width, shown.height) < 320
     }
 
-    /// Back from the system's small picture of the app to its window, if it shows one: a tap on the
-    /// picture opens it; if not, another app comes to the front and Plain again. Fails when neither does.
+    /// Back from the app switcher to Plain's window, if it is there: a tap on the card opens it; if not,
+    /// another app comes to the front and Plain again. Fails when neither does.
     @MainActor
     private func leaveScaledPreview(_ app: XCUIApplication, file: StaticString, line: UInt) {
         let window = app.windows.firstMatch
@@ -230,46 +230,103 @@ extension XCTestCase {
         print("WINDOWSIZE after the preview: \(app.windowFrame)")
         XCTAssertTrue(
             settled && !isScaledPreview(app),
-            "the system still shows Plain as a small preview (\(app.windowFrame)), not a window: the test could not get out of it",
+            "Plain is still a card in the app switcher (\(app.windowFrame)), not a window: the test could not get out of it",
             file: file, line: line
         )
     }
 
-    /// Makes an iPad window too narrow for the top bar, by the system's grabber.
+    private var springboardSize: CGSize {
+        @MainActor get { XCUIApplication(bundleIdentifier: "com.apple.springboard").frame.size }
+    }
+
+    /// The lowest a window's corner can be and still be dragged: above the software keyboard, which
+    /// covers the corner of a window that reaches under it, or the screen's bottom.
+    @MainActor
+    private func reachableBottom(_ app: XCUIApplication) -> CGFloat {
+        let keyboard = app.keyboards.firstMatch
+        guard keyboard.exists, !keyboard.frame.isEmpty else { return springboardSize.height }
+        return min(springboardSize.height, keyboard.frame.minY - 24)
+    }
+
+    /// Where to take the grabber, from the window's corner. At the screen's bottom edge never closer
+    /// than 16 pt: a drag that starts nearer opens the app switcher.
+    @MainActor
+    private func grabberInsets(_ app: XCUIApplication) -> [CGFloat] {
+        app.windowFrame.maxY > springboardSize.height - 12 ? [16, 26, 20, 32] : [16, 8, 26, 12]
+    }
+
+    /// Moves a window that does not fill the screen by its top edge, so its corner starts at `origin`.
+    @MainActor
+    private func moveWindow(of app: XCUIApplication, to origin: CGPoint) {
+        let window = app.windowFrame
+        let zero = app.coordinate(withNormalizedOffset: .zero), appOrigin = app.frame.origin
+        let top = zero.withOffset(CGVector(dx: window.midX - appOrigin.x, dy: window.minY - appOrigin.y + 8))
+        top.press(
+            forDuration: 0.3, thenDragTo: top.withOffset(CGVector(dx: origin.x - window.minX, dy: origin.y - window.minY)),
+            withVelocity: .slow, thenHoldForDuration: 0.4
+        )
+        pause(1.5)
+        print("WINDOWSIZE moved: \(app.windowFrame)")
+    }
+
+    /// Makes a wide iPad window short and puts it at the screen's top, still wide, so its corner
+    /// stays above the software keyboard that a field opens later: `narrowWindow` and `widenWindow`
+    /// can then work with the keyboard up. Call it with the keyboard down.
+    @MainActor
+    func keepCornerAboveTheKeyboard(of app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        // The keyboard takes up to a third of an iPad held upright.
+        let screen = springboardSize, bottom = screen.height * 0.62
+        func isClear() -> Bool { app.windowFrame.maxY <= bottom + 8 }
+        leaveScaledPreview(app, file: file, line: line)
+        for inset in grabberInsets(app) where !isClear() {
+            if app.windowFrame.height > bottom - 40 {
+                app.dragWindowGrabber(to: CGSize(width: app.windowFrame.width, height: bottom - 60), inset: inset)
+                print("WINDOWSIZE shortened: \(app.windowFrame)")
+                leaveScaledPreview(app, file: file, line: line)
+            }
+            // Not to the very top, where the system would fill the screen with it.
+            if !isClear(), app.windowFrame.height <= bottom - 40 { moveWindow(of: app, to: CGPoint(x: app.windowFrame.minX, y: 40)) }
+        }
+        XCTAssertTrue(isClear(), "the window's corner is still low: \(app.windowFrame) on \(screen)", file: file, line: line)
+        XCTAssertGreaterThanOrEqual(app.windowFrame.width, 700, "the window is still wide", file: file, line: line)
+    }
+
+    /// Makes an iPad window too narrow for the top bar, by the system's grabber. With the keyboard up
+    /// the window's corner must be above it (`keepCornerAboveTheKeyboard`): it fails here if not.
     @MainActor
     func narrowWindow(of app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         func isNarrow() -> Bool { app.windowFrame.width < 560 }
         leaveScaledPreview(app, file: file, line: line)
-        for inset in [CGFloat(16), 8, 26, 12] where !isNarrow() {
-            app.dragWindowGrabber(to: CGSize(width: 392, height: app.windowFrame.height * 0.8), inset: inset)
+        for inset in grabberInsets(app) where !isNarrow() {
+            let window = app.windowFrame, bottom = reachableBottom(app)
+            guard window.maxY <= bottom + 1 else {
+                return XCTFail("the keyboard covers the window's grabber: \(window), keyboard from \(bottom + 24)", file: file, line: line)
+            }
+            app.dragWindowGrabber(to: CGSize(width: 392, height: window.height * 0.8), inset: inset)
             print("WINDOWSIZE narrowed: \(app.windowFrame)")
             leaveScaledPreview(app, file: file, line: line)
         }
         XCTAssertTrue(isNarrow(), "the window is still \(app.windowFrame)", file: file, line: line)
     }
 
-    /// Makes it wide again: moved by its top edge to the screen's left, its grabber low enough to
-    /// be clear of a keyboard, then the grabber out to the screen's corner.
+    /// Makes it wide again: moved by its top edge to the screen's left and as low as its grabber can
+    /// be reached, then the grabber out to the screen's corner, or to just above the keyboard.
     @MainActor
     func widenWindow(of app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         func isWide() -> Bool { app.windowFrame.width >= 700 }
-        let screen = XCUIApplication(bundleIdentifier: "com.apple.springboard").frame.size
-        // A preview is never this wide, so it cannot pass for a wide window; but a drag made in one
-        // moves nothing.
+        let screen = springboardSize
+        // A card in the app switcher is never this wide, so it cannot pass for a wide window; but a
+        // drag made there moves nothing.
         leaveScaledPreview(app, file: file, line: line)
-        for inset in [CGFloat(16), 8, 26, 12] where !isWide() {
-            let window = app.windowFrame
-            let origin = app.coordinate(withNormalizedOffset: .zero), appOrigin = app.frame.origin
-            let top = origin.withOffset(CGVector(dx: window.midX - appOrigin.x, dy: window.minY - appOrigin.y + 8))
-            let down = max(screen.height - 30 - window.maxY, 0)
-            let moved = origin.withOffset(CGVector(dx: window.width / 2 + 4 - appOrigin.x, dy: window.minY - appOrigin.y + 8 + down))
-            if window.minX > 20 || down > 60 {
-                top.press(forDuration: 0.3, thenDragTo: moved, withVelocity: .slow, thenHoldForDuration: 0.4)
-                pause(1.5)
-                print("WINDOWSIZE moved: \(app.windowFrame)")
+        for inset in grabberInsets(app) where !isWide() {
+            let window = app.windowFrame, bottom = reachableBottom(app)
+            // Below zero: up, off the keyboard.
+            let down = max(bottom - 30 - window.maxY, 40 - window.minY)
+            if window.minX > 20 || down > 60 || window.maxY > bottom {
+                moveWindow(of: app, to: CGPoint(x: 4, y: window.minY + down))
             }
             let now = app.windowFrame
-            app.dragWindowGrabber(to: CGSize(width: screen.width - now.minX, height: screen.height - now.minY), inset: inset)
+            app.dragWindowGrabber(to: CGSize(width: screen.width - now.minX, height: bottom - now.minY), inset: inset)
             print("WINDOWSIZE widened: \(app.windowFrame) on \(screen)")
             leaveScaledPreview(app, file: file, line: line)
         }

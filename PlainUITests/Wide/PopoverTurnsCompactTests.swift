@@ -30,7 +30,7 @@ final class PopoverTurnsCompactTests: XCTestCase {
     }
 
     func testTheMenuInAnIPadWindowMadeNarrowAndWideAgain() throws { try inAnIPadWindow("menu", openMenu) }
-    func testTheCardInAnIPadWindowMadeNarrowAndWideAgain() throws { try inAnIPadWindow("card", openCard) }
+    func testTheCardInAnIPadWindowMadeNarrowAndWideAgain() throws { try inAnIPadWindow("card", openCardClearOfTheKeyboard) }
     func testTheMenuOnTheDuoFoldedAndOpenedAgain() throws { try onTheDuo("menu", openMenu) }
     func testTheCardOnTheDuoFoldedAndOpenedAgain() throws { try onTheDuo("card", openCard) }
 
@@ -88,6 +88,13 @@ final class PopoverTurnsCompactTests: XCTestCase {
         XCTAssertTrue(card.waitFor(timeout: 5), "the naming card")
         XCTAssertTrue(card.waitForStableFrame())
         return card
+    }
+
+    /// The card's field brings the keyboard up, over a tall window's grabber: a wide window is made
+    /// short first, so the window can change size with the card open.
+    private func openCardClearOfTheKeyboard(_ app: XCUIApplication) -> XCUIElement {
+        if app.windowFrame.width >= 700 { keepCornerAboveTheKeyboard(of: app) }
+        return openCard(app)
     }
 
     /// Still running; `element` closed itself, or shows inside the window without covering it and a

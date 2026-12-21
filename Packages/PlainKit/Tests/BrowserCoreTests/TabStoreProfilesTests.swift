@@ -339,7 +339,7 @@ import Testing
         let store = makeStore()
         let work = try #require(store.addProfile(named: "Work"))
         let entry = TabEntry(url: url("old"), profileID: work, createdAt: clock.now)
-        let id = store.restoreArchived(entry)
+        let id = try #require(store.restoreArchived(entry))
         #expect(store.tabs[id]?.profileID == work)
         #expect(store.profileID(of: store.windows[0].id) == work)
     }

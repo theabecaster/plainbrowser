@@ -62,6 +62,26 @@ import Testing
         #expect(model.archived.count == 1)
     }
 
+    /// The archive changed in another window while the sheet is up: its archived results are
+    /// read again, so a row that left the archive is never offered.
+    @Test func archivedResultsFollowTheArchive() async {
+        let gone = Self.archived("Swift by Sundell", "https://swiftbysundell.com/")
+        let kept = Self.archived("Swift Forums", "https://forums.swift.org/")
+        let archive = FakeArchive([gone, kept])
+        let model = TabSearchModel(isPrivate: false, openTabs: { [] }, archive: archive, onOpen: { _ in }, onRestore: { _ in })
+        model.archiveChanged()
+        await model.archiveSettled()
+        #expect(await archive.queries.isEmpty, "nothing typed: nothing to read")
+        model.query = "swift"
+        await model.archiveSettled()
+        #expect(model.archived.map(\.id) == [gone.id, kept.id])
+
+        await archive.remove(gone.id)
+        model.archiveChanged()
+        await model.archiveSettled()
+        #expect(model.archived.map(\.id) == [kept.id])
+    }
+
     @Test func picksReachTheShellAndARestoredRowLeaves() async {
         let tab = Self.open("Swift Forums", "https://forums.swift.org/")
         let old = Self.archived("Swift by Sundell", "https://swiftbysundell.com/")
@@ -109,4 +129,9 @@ import Testing
         both.query = "new"
         #expect(both.open.count == 2)
     }
+}
+
+extension FakeArchive {
+    /// The tab left the archive (another window restored or deleted it).
+    func remove(_ id: TabID) { tabs.removeAll { $0.id == id } }
 }

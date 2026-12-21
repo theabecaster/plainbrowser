@@ -125,32 +125,43 @@ import UIKit
         #expect(looks == 1)
     }
 
-    /// The lifted menu then shows: the hold lasts until it closes.
+    /// The lifted menu then shows: the hold lasts until it closes. The menu reports itself visible
+    /// only once its lift has ended, after the press's cancel and the next main-queue turns: a
+    /// look on the next turn (no grace) would find none and rebuild the bar under it.
     @Test func aMenuThatLiftedAfterACancelKeepsTheHold() async {
         let gate = Self.gate()
-        gate.menuLiftGraceSeconds = 0.05
+        // Long enough that two main-queue turns never outlast it on a busy runner.
+        gate.menuLiftGraceSeconds = 2
         gate.menuCheckInterval = 0.01
+        var lifted = false
         var menuShows = true
-        var lookedAgain: CheckedContinuation<Void, Never>?
         var looks = 0
+        var firstLook: CheckedContinuation<Void, Never>?
         gate.menuIsVisible = {
             looks += 1
-            if looks == 2 { lookedAgain?.resume(); lookedAgain = nil }
-            return menuShows
+            firstLook?.resume()
+            firstLook = nil
+            return lifted && menuShows
+        }
+        var released = false
+        var waiter: CheckedContinuation<Void, Never>?
+        gate.onRelease = {
+            released = true
+            waiter?.resume()
+            waiter = nil
         }
         var runs = 0
         gate.touchBegan()
         gate.apply(.toolbarItems) { runs += 1 }
-        await withCheckedContinuation { done in
-            lookedAgain = done
-            gate.touchEnded(cancelled: true)
-        }
-        #expect(runs == 0 && gate.isHeld)
-        await withCheckedContinuation { done in
-            gate.onRelease = { done.resume() }
-            menuShows = false
-        }
-        #expect(runs == 1)
+        gate.touchEnded(cancelled: true)
+        await nextTurn()
+        // The lift ends within the grace: from now on the menu shows.
+        lifted = true
+        if looks == 0 { await withCheckedContinuation { firstLook = $0 } }
+        #expect(runs == 0 && gate.isHeld, "the lifted menu keeps the hold")
+        menuShows = false
+        if !released { await withCheckedContinuation { waiter = $0 } }
+        #expect(runs == 1 && !gate.isHeld)
     }
 
     /// A finger lifted (not cancelled) still lets go on the next turn: no grace for a tap.

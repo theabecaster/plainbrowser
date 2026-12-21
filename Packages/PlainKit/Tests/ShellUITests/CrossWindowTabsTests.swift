@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import BrowserCore
+@testable import FeatureUI
 import Foundation
 @testable import ShellUI
 import Storage
@@ -86,6 +87,74 @@ import UIKit
         #expect(a.store.selectedTabID(in: a.windowID) == a2.id)
         #expect(asked == [a2.id])
         #expect(askedB.isEmpty)
+    }
+
+    /// W14d: both windows' archive lists were read before either restored the tab. Window B's
+    /// restore makes no second engine tab: the tab stays window A's, and A is asked to show it.
+    @Test func aTabRestoredInOneWindowIsNotRestoredAgainInAnother() async throws {
+        let (_, engines) = try await makeWindows(2)
+        let (a, b) = (engines[0], engines[1])
+        _ = a.newTab(url: url("a1"))
+        _ = b.newTab(url: url("b1"))
+        let archived = ArchivedTab(entry: TabEntry(url: url("old"), title: "Old", createdAt: Date()), archivedAt: Date())
+        var asked: [TabID] = []
+        a.onShowRequest = { id in
+            asked.append(id)
+            return true
+        }
+        guard case .here(let tab) = a.restoreArchived(archived) else {
+            Issue.record("window A restores the tab")
+            return
+        }
+        guard case .elsewhere = b.restoreArchived(archived) else {
+            Issue.record("window B finds it back in window A")
+            return
+        }
+        #expect(b.existingTab(tab.id) == nil, "no second engine tab")
+        #expect(a.existingTab(tab.id) === tab)
+        #expect(a.store.windowID(of: tab.id) == a.windowID)
+        #expect(b.entries(private: false).map(\.id).contains(tab.id) == false)
+        #expect(asked == [tab.id])
+    }
+
+    /// A row deleted in window A and then tapped in window B's stale list brings nothing back.
+    @Test func aTabDeletedInOneWindowIsNotRestoredInAnother() async throws {
+        let (_, engines) = try await makeWindows(2)
+        let (a, b) = (engines[0], engines[1])
+        let archived = ArchivedTab(entry: TabEntry(url: url("old"), createdAt: Date()), archivedAt: Date())
+        a.deleteArchived([archived.id])
+        guard case .gone = b.restoreArchived(archived) else {
+            Issue.record("a deleted tab stays gone")
+            return
+        }
+        #expect(b.store.tabs[archived.id] == nil)
+        #expect(b.existingTab(archived.id) == nil)
+    }
+
+    /// Codex's finding on fix-tabs-windows: an Archived Tabs list open in window B follows the
+    /// archive when window A restores from it, so it never keeps a row that left it.
+    @Test func anOpenArchiveListFollowsAnotherWindowsRestore() async throws {
+        let (database, engines) = try await makeWindows(2)
+        let (a, b) = (engines[0], engines[1])
+        let entry = TabEntry(url: url("old"), title: "Old", createdAt: Date())
+        let kept = TabEntry(url: url("kept"), title: "Kept", createdAt: Date())
+        database.tabSession.enqueue(.archive([entry, kept], at: Date()))
+        let model = ArchiveModel(
+            store: ProfileArchive(database: database, profile: b.activeProfile), onRestore: { _ in }, onDelete: { _ in }
+        )
+        b.onArchiveChange = { model.archiveChanged() }
+        await model.load()
+        #expect(Set(model.rows.map(\.id)) == [entry.id, kept.id])
+
+        let rows = try await database.archivedTabs()
+        let archived = try #require(rows.first { $0.id == entry.id })
+        a.restoreArchived(archived)
+        await model.searchSettled()
+        #expect(model.rows.map(\.id) == [kept.id])
+
+        a.deleteArchived([kept.id])
+        await model.searchSettled()
+        #expect(model.isEmpty)
     }
 
     /// W14e: window A empties the archive; window B stops offering Archived Tabs.

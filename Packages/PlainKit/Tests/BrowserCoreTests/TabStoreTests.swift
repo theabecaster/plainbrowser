@@ -523,6 +523,63 @@ import Testing
         #expect(store.tabs[entry.id]?.title == "Old")
     }
 
+    /// W14d of the bug audit: two windows' archive lists read before either restored the tab.
+    /// The second restore makes nothing: the tab stays in the first window, whose selection the
+    /// second never moves, and one unarchive is written.
+    @Test func aTabRestoredTwiceComesBackOnce() throws {
+        let store = makeStore()
+        let first = store.windows[0].id
+        let a = store.open(url("a"), in: first)
+        let second = store.addWindow()
+        let b = store.open(url("b"), in: second)
+        let entry = TabEntry(url: url("old"), title: "Old", createdAt: clock.now)
+        let restored = try #require(store.restoreArchived(entry, in: first))
+        store.select(a)
+        let revision = store.archiveRevision
+
+        #expect(store.restoreArchived(entry, in: second) == restored)
+        #expect(store.windows[0].tabIDs == [a, restored])
+        #expect(store.windows[1].tabIDs == [b])
+        #expect(store.selectedTabID(in: first) == a, "another window's screen is its own to change")
+        #expect(store.selectedTabID(in: second) == b)
+        #expect(persistence.recorded.filter { $0 == .unarchive([entry.id]) }.count == 1)
+        #expect(store.archiveRevision == revision)
+
+        // Asked again from its own window, it shows there.
+        #expect(store.restoreArchived(entry, in: first) == restored)
+        #expect(store.selectedTabID(in: first) == restored)
+    }
+
+    /// A row read before its tab left the archive (deleted, or restored and closed since)
+    /// brings nothing back; archived again, the tab restores as before.
+    @Test func aTabThatLeftTheArchiveIsNotRestoredFromAStaleRow() throws {
+        let store = makeStore()
+        let deleted = TabEntry(url: url("gone"), createdAt: clock.now)
+        store.deleteArchived([deleted.id])
+        #expect(store.restoreArchived(deleted) == nil)
+        #expect(store.tabs[deleted.id] == nil)
+
+        let closed = TabEntry(url: url("closed"), createdAt: clock.now)
+        let id = try #require(store.restoreArchived(closed))
+        store.close(id)
+        #expect(store.restoreArchived(closed) == nil)
+        #expect(store.tabs[closed.id] == nil)
+        #expect(persistence.recorded.filter { $0 == .unarchive([closed.id]) }.count == 1)
+    }
+
+    @Test func aRestoredTabArchivedAgainRestoresAgain() async throws {
+        let store = makeStore()
+        let a = store.open(url("a"))
+        let entry = TabEntry(url: url("old"), createdAt: clock.now)
+        let id = try #require(store.restoreArchived(entry, inBackground: true))
+        clock.advance(13 * 3600)
+        #expect(await store.archiveIdleTabs(after: .twelveHours) == [id])
+        #expect(store.tabs[id] == nil)
+        #expect(store.selectedTabID(in: store.windows[0].id) == a)
+        #expect(store.restoreArchived(entry) == id)
+        #expect(store.tabs[id] != nil)
+    }
+
     @Test func deletingArchivedTabsGoesToPersistence() {
         let store = makeStore()
         let id = TabID()

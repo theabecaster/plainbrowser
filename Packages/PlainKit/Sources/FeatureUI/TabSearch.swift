@@ -91,6 +91,15 @@ public final class TabSearchModel {
         foldStale()
     }
 
+    /// The archive changed outside this sheet (another window restored, deleted or archived
+    /// tabs): the archived results for the current text are read again at once; the rows shown
+    /// stay until the new ones land.
+    public func archiveChanged() {
+        guard archive != nil, !isIdle else { return }
+        archiveTask?.cancel()
+        archiveTask = Task { [weak self] in await self?.readArchive() }
+    }
+
     /// Waits for the fold under way, if any (tests).
     func foldSettled() async {
         while let task = foldTask { await task.value; if foldTask == task { break } }

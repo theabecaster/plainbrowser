@@ -66,6 +66,10 @@ public final class TabStore {
     /// back, tabs were deleted): every window compares it, so one emptied in one window is never
     /// offered in another (W14e of the bug audit).
     @ObservationIgnored public private(set) var archiveRevision = 0
+    /// Archived tabs that left the archive in this run (restored or deleted) and were not archived
+    /// again since: a second restore of one (another window's list, read before it left) brings
+    /// back nothing new (W14d of the bug audit). In memory only: a relaunch reads the archive anew.
+    @ObservationIgnored private var leftArchive: Set<TabID> = []
     @ObservationIgnored public private(set) var unannouncedArchived: [ProfileID: Int] = [:]
 
     @ObservationIgnored private let persistence: (any TabPersistence)?
@@ -1235,7 +1239,10 @@ public final class TabStore {
             archived.append(entry)
         }
         guard !archived.isEmpty else { return [] }
-        for entry in archived { unannouncedArchived[entry.profileID, default: 0] += 1 }
+        for entry in archived {
+            unannouncedArchived[entry.profileID, default: 0] += 1
+            leftArchive.remove(entry.id)
+        }
         clearOpeners(of: Set(archived.map(\.id)))
         persistence?.enqueue(.archive(archived, at: date))
         archiveRevision += 1
@@ -1291,12 +1298,18 @@ public final class TabStore {
 
     /// Brings an archived tab (from `AppDatabase.archivedTabs` or its search) back as an open tab
     /// at the end of the window's list, shown unless `inBackground`.
+    ///
+    /// A tab leaves the archive once (W14d of the bug audit). Restored again (two windows' lists
+    /// read before it left), it stays where it is: shown here when it is in `window` (any window
+    /// when nil), else untouched, for its own window to show (`windowID(of:)`). One deleted, or
+    /// restored and closed since, comes back as nothing: returns nil.
     @discardableResult
-    public func restoreArchived(_ archived: TabEntry, in window: WindowID? = nil, inBackground: Bool = false) -> TabID {
+    public func restoreArchived(_ archived: TabEntry, in window: WindowID? = nil, inBackground: Bool = false) -> TabID? {
         if tabs[archived.id] != nil {
-            if !inBackground { select(archived.id) }
+            if !inBackground, window == nil || windowOfTab[archived.id] == window { select(archived.id) }
             return archived.id
         }
+        guard !leftArchive.contains(archived.id) else { return nil }
         let windowID = window.flatMap { windowIndex($0) != nil ? $0 : nil } ?? windows[0].id
         let index = windowIndex(windowID)!
         // Its own profile's tab again; one deleted meanwhile has no archive left to restore from.
@@ -1310,6 +1323,7 @@ public final class TabStore {
         windows[index].tabIDs.append(entry.id)
         if !inBackground { show(entry.id, inPane: nil, windowIndex: index) }
         persistence?.enqueue(.unarchive([entry.id]))
+        leftArchive.insert(entry.id)
         archiveRevision += 1
         saveSession()
         return entry.id
@@ -1318,6 +1332,7 @@ public final class TabStore {
     /// Deletes archived tabs for good.
     public func deleteArchived(_ ids: [TabID]) {
         guard !ids.isEmpty else { return }
+        leftArchive.formUnion(ids)
         persistence?.enqueue(.deleteArchived(ids))
         archiveRevision += 1
     }

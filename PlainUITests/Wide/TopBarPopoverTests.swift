@@ -53,7 +53,9 @@ final class TopBarPopoverTests: XCTestCase {
     }
 
     private func close(_ element: XCUIElement, _ app: XCUIApplication, _ what: String) {
-        app.tapOutsideOverlay()
+        // On the page, a quarter of the way down: under the bar and above the naming card's keyboard,
+        // which reaches past the middle of an iPad on its side.
+        app.tapInWindow(CGVector(dx: 0.05, dy: 0.25))
         XCTAssertTrue(element.waitForAbsence(timeout: 3), "a tap outside closes \(what)")
     }
 

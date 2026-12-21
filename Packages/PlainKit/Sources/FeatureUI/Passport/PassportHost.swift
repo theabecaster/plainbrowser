@@ -651,7 +651,13 @@ public final class PassportHost {
         // The request menu's items, as the engine's Passport has them (they open nothing here).
         coordinator.onReportRequest = { _ in }
         coordinator.onBlockRequest = { _ in }
-        coordinator.onReportPerson = { _ in }
+        // A person nearby's Report… opens the real sheet, over the made-up chats: a stranger is
+        // reported by the profile their row showed (report-gaps).
+        let previewSafety = MessagesSafety(engine: MessagesService.preview())
+        coordinator.onReportPerson = { [weak self] person in
+            guard let top = self?.topOfPassport() else { return }
+            top.present(previewSafety.reportSheet(for: .nearby(person)), animated: true)
+        }
         coordinator.onBlockPerson = { _ in }
         let flow = coordinator.flow
         Task {

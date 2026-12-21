@@ -34,9 +34,11 @@ import UIKit
         }
 
         let history = model.messages(in: chat).filter { $0.kind == .message && !$0.isCovered && $0.delivery != .failed }
-        #expect(history.count >= 3)
+        try #require(history.count >= 5)
         let target = history[history.count - 1]
-        let above = history[history.count - 2]
+        // A few messages up: the one just above may leave a name or time row in its place, which
+        // would keep the target in its row.
+        let above = history[history.count - 4]
         try await settle("the newest message on screen") { onScreen(target.id) && conversation.indexByMessage[above.id] != nil }
         let startRow = try #require(conversation.indexByMessage[target.id])
         #expect(conversation.beginSwipe(.reply, on: target.id))
@@ -44,8 +46,11 @@ import UIKit
 
         // While the finger is down, the row above goes: the target's row moves.
         model.deleteForMeNow(above.id, in: chat)
-        try await settle("the row above is gone") { conversation.indexByMessage[above.id] == nil && onScreen(target.id) }
-        #expect(conversation.indexByMessage[target.id] != startRow, "the swiped message is in another row now")
+        try await settle("the row above is gone and the swiped message moved") {
+            conversation.indexByMessage[above.id] == nil && conversation.indexByMessage[target.id] != startRow && onScreen(target.id)
+        }
+        let old = conversation.collectionView.cellForItem(at: IndexPath(item: startRow, section: 0)) as? ChatMessageCell
+        #expect(old?.message?.id != target.id, "its old row holds something else now")
 
         let quoted = conversation.endSwipe(committed: true)
         #expect(quoted?.id == target.id, "the swipe quotes the message it began on, not the one now in its old row")

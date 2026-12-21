@@ -64,7 +64,6 @@ final class WindowControlsTests: XCTestCase {
 final class IPadWindowSizeTests: XCTestCase {
     private var server: TestServer!
     private static let rightToLeft = ["-AppleTextDirection", "YES", "-NSForceRightToLeftWritingDirection", "YES"]
-    private var isWindowRow: Bool { ProcessInfo.processInfo.environment["PLAIN_MATRIX_WINDOW"] != nil }
 
     private func launch(_ extra: [String] = []) throws -> XCUIApplication {
         try skipUnlessIPad()
@@ -94,7 +93,7 @@ final class IPadWindowSizeTests: XCTestCase {
     }
 
     func testNarrowWideAndNarrowAgain() throws {
-        try XCTSkipIf(isWindowRow, "the row holds its window's size")
+        try XCTSkipIf(isMatrixWindowRow, "the row holds its window's size")
         let app = try launch()
         app.go(to: server.address("/long"), heading: "Long Read")
         addTeardownBlock { @MainActor in self.widenWindow(of: app) }
@@ -126,7 +125,7 @@ final class IPadWindowSizeTests: XCTestCase {
 
     /// Launched again in the narrow window it was left in, then the first run's intro there.
     func testLaunchInANarrowWindow() throws {
-        try XCTSkipIf(isWindowRow, "the row holds its window's size")
+        try XCTSkipIf(isMatrixWindowRow, "the row holds its window's size")
         var app = try launch()
         addTeardownBlock { @MainActor in self.widenWindow(of: app) }
         app.go(to: server.address("/long"), heading: "Long Read")
@@ -156,6 +155,9 @@ final class IPadWindowSizeTests: XCTestCase {
 }
 
 extension XCTestCase {
+    /// One of the device matrix's iPad window rows; its other rows pass an empty size.
+    var isMatrixWindowRow: Bool { ProcessInfo.processInfo.environment["PLAIN_MATRIX_WINDOW"]?.isEmpty == false }
+
     /// Makes an iPad window too narrow for the top bar: the system's keys for the left half (they
     /// work with the keyboard over the grabber), else the grabber.
     @MainActor

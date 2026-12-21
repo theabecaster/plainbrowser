@@ -36,7 +36,7 @@ final class PopoverTurnsCompactTests: XCTestCase {
 
     private func inAnIPadWindow(_ name: String, _ open: (XCUIApplication) -> XCUIElement) throws {
         try skipUnlessIPad()
-        try XCTSkipIf(ProcessInfo.processInfo.environment["PLAIN_MATRIX_WINDOW"] != nil, "the row holds its window's size")
+        try XCTSkipIf(isMatrixWindowRow, "the row holds its window's size")
         let app = try launchOnTheOrder()
         // The system keeps a window's size for the next launch.
         addTeardownBlock { @MainActor in self.widenWindow(of: app) }

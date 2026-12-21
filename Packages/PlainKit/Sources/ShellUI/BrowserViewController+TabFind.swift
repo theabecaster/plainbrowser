@@ -232,7 +232,13 @@ extension BrowserViewController {
             },
             onRestore: { [weak self] archived in
                 guard let self else { return }
-                let tab = session.tabs.restoreArchived(archived)
+                let restore = session.tabs.restoreArchived(archived)
+                guard case .here(let tab) = restore else {
+                    // Another window restored it first and shows it there; or it left the archive
+                    // meanwhile: its row went, nothing opens.
+                    if case .elsewhere = restore { closeSheet() } else { Haptic.nothingThere.play() }
+                    return
+                }
                 // Back in the list at once, then the same zoom as an open tab's once the sheet is gone.
                 if isShowingGallery { tabsUI.gallery?.reloadTabs(animated: false) }
                 afterSheetLeaves { [weak self] in

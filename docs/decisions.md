@@ -19650,9 +19650,28 @@ From the pre-submission bug audit (W6, W7, W14, M1, M2) and investigate-flakes (
 - **A cancelled press on a bar keeps the bar's changes held for the menu's lift.** A context menu's
   lift starts with the system cancelling the press, and the menu reports itself visible only once
   lifted; the gate waits `FixedChoices.barMenuLiftGrace` (0.5 s) before it first looks for a menu.
-  A finger lifted still lets go on the next turn. Open: W14d (one archived tab restored from a
-  stale archive list in a second window gets a second engine tab) needs the restore's callers
-  (`BrowserViewController+Tabs.swift`, `+TabFind.swift`) to accept no tab; not in this lane.
+  A finger lifted still lets go on the next turn. W14d followed in tabs-archive-followup (below).
+
+## An archived tab leaves the archive once (2026-12-20, tabs-archive-followup)
+
+W14d of the bug audit and the top finding of fix-tabs-windows' Codex review.
+
+- **The store decides, once.** `TabStore.restoreArchived` brings a tab back only the first time.
+  Asked again (two windows' lists read before either restored it), it changes nothing: the tab
+  stays in the window that has it, and only the asking window's own selection may move. A tab
+  deleted from the archive, or restored and closed since, comes back as nothing (nil); so does a
+  row a prune or a clear took (by the row's `archivedAt`) and one of a deleted profile. The store
+  remembers which tabs left the archive in this run (restored or deleted, until archived again)
+  and the latest prune cutoff and clear; a relaunch reads the archive anew.
+- **The window that holds the tab shows it.** `EngineTabs.restoreArchived` answers `.here(tab)`,
+  `.elsewhere` (the other window is asked to show it, `AppTabs.requestShow`; this one closes its
+  sheet) or `.gone` (the row went; the nothing-there haptic). A window never makes an engine tab
+  for another window's tab.
+- **Open lists follow the archive.** Any change to the archive (`archiveRevision` moved, here or in
+  another window: a restore, a delete, a pass, a prune, a profile deleted) reads an open Archived
+  Tabs list and Search Tabs' archived results again (`EngineTabs.onArchiveChange`), so neither
+  offers a row that left it. A prune tells the other windows on its own (`AppTabs.archiveDidChange`),
+  without reloading their tab lists. An older archive read that lands after a newer one is dropped.
 
 
 ## Messages, Site Comments and Packages screens: audit fixes (2026-12-20, fix-messages-ui)

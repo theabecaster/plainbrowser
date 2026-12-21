@@ -410,6 +410,12 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         session.tabs.onShowRequest = { [weak self] id in self?.showRequestedTab(id, cause: .user) ?? false }
         // Another window's tab loaded a page or got its title: this window's search follows.
         session.tabs.onPagesChangedElsewhere = { [weak self] in self?.openTabsChanged() }
+        // The archive changed (here or in another window): an open Archived Tabs or Search Tabs
+        // follows it, never offering a tab that left it.
+        session.tabs.onArchiveChange = { [weak self] in
+            self?.sheets.archiveChanged()
+            self?.tabsUI.tabSearch?.archiveChanged()
+        }
         // A site's icon arrived: the lists that show it read their tabs again (once per turn).
         session.pool.favicons.onChange = { [weak self] _ in self?.siteIconsDidChange() }
         wireProfiles()

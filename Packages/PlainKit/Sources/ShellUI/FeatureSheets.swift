@@ -31,6 +31,8 @@ public final class FeatureSheets {
     private var favoritesModel: FavoritesModel?
     /// The Reading List on screen, if any, so pages kept from another app show as they arrive.
     private weak var readingListModel: ReadingListModel?
+    /// Archived Tabs on screen, if any, so it follows the archive (`archiveChanged()`).
+    private weak var archiveModel: ArchiveModel?
     /// The saved packages of the window's profile (tracking-codes), kept while it is the window's:
     /// the chats' strips, the page sheet's row and the Packages place all read this one.
     private var packagesModel: (database: AppDatabase, model: PackagesModel)?
@@ -335,7 +337,13 @@ public final class FeatureSheets {
         let model = ArchiveModel(
             store: ProfileArchive(database: database, profile: shown ?? profile), onRestore: onRestore, onDelete: onDelete
         )
+        archiveModel = model
         return Self.sheet(ArchiveView(model: model, footer: footer, onDone: onDone), identifier: "archiveSheet")
+    }
+
+    /// The archive changed (`EngineTabs.onArchiveChange`): Archived Tabs, when up, reads it again.
+    func archiveChanged() {
+        archiveModel?.archiveChanged()
     }
 
     /// Search Tabs over the switcher: the shown list's open tabs and, for a regular list, `shown`'s

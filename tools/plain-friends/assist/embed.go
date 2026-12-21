@@ -757,11 +757,7 @@ func (s *Service) reserveEmbed(ctx context.Context, q *Question, ev *Eval, worst
 				account, now.Add(-time.Minute).Unix()).Scan(&personMinute); err != nil {
 				return err
 			}
-			minuteCap, err := s.minuteCap(ctx, tx, account, now)
-			if err != nil {
-				return err
-			}
-			if dayCalls >= s.cfg.TotalDay || personDay >= s.cfg.PerPersonDay || personMinute >= minuteCap {
+			if dayCalls >= s.cfg.TotalDay || personDay >= s.cfg.PerPersonDay || personMinute >= s.cfg.PerPersonMinute {
 				return nil
 			}
 		}

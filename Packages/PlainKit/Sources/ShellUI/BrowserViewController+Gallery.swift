@@ -833,10 +833,9 @@ extension BrowserViewController: GalleryHost {
             start.frame = webContainer.bounds
             start.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             start.buttonTitle = String(localized: "Search")
-            // The field and the favorites strip sit in this space above the keyboard or the bar.
-            start.bottomReserve = Metrics.favoriteTile + Metrics.rowHeight * 2
             start.onAction = { [weak self] in self?.beginAddressEditing() }
             webContainer.addSubview(start)
+            updateStartChrome()
         }
         // The last tab's picture stands in for its page until the restored session is in.
         let showsStart = currentTab.map { session.tabs.isEmpty($0.id) } ?? (launchUI.placeholder == nil)
@@ -859,6 +858,25 @@ extension BrowserViewController: GalleryHost {
             webContainer.bringSubviewToFront(start)
             if let state = engineUI.madePageState { webContainer.bringSubviewToFront(state) }
         }
+    }
+
+    /// The start screen keeps clear of the resting bar, which the safe area knows nothing of: the
+    /// top bar and its strip (the Duo's inner screen, an iPad), or the phone's bar. Only with the
+    /// layout, never as the bar moves.
+    func updateStartChrome() {
+        let start = tabsUI.start
+        if let top = duo.topGeometry {
+            start.chromeInsets = UIEdgeInsets(top: top.expandedInset, left: 0, bottom: view.safeAreaInsets.bottom, right: 0)
+            // The field opens from the bar: nothing of Plain's rests at the bottom. A row's height
+            // keeps the mark a little above the middle.
+            start.bottomReserve = Metrics.rowHeight
+        } else {
+            let bottom = geometry.viewHeight > 0 ? geometry.expandedInset(pageBottom: geometry.viewHeight) : 0
+            start.chromeInsets = UIEdgeInsets(top: 0, left: 0, bottom: bottom, right: 0)
+            // The field and the favorites strip sit in this space above the keyboard or the bar.
+            start.bottomReserve = Metrics.favoriteTile + Metrics.rowHeight * 2
+        }
+        startGeometryMayHaveChanged()
     }
 
     /// The default-browser card on a regular start screen, in place of its sentence and Search

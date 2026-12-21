@@ -646,7 +646,7 @@ falls back to the phone's own help, with no error line.
 | `PLAIN_TEAM_AGE_IDENTITY`, `PLAIN_TEAM_AGE_RECIPIENT` | Step 5 |
 | `PLAIN_TEAM_ENV` | Production: unset. The dev service only: `dev`, exactly. With it, a Plain Dev build (whose build number has no bundle of its own) is answered from `help-dev.json`; anything else is production |
 | `PLAIN_TEAM_AI_MODERATION` | Unset (`on`): questions and replies go through OpenAI's free moderation first, when the provider is OpenAI; `off` skips it |
-| `PLAIN_TEAM_AI_DAILY_USD`, `PLAIN_TEAM_AI_MONTHLY_USD` | Production: `PLAIN_TEAM_AI_DAILY_USD` unset (0.50) and `PLAIN_TEAM_AI_MONTHLY_USD` = `8`. The provider's own hard limit on the key is $10 a month (owner, 2026-12-16): with the bot's cap below it, the bot stops first and gracefully (the app's own help answers), and the provider never cuts in. The dev service: `PLAIN_TEAM_AI_MONTHLY_USD` = `5` |
+| `PLAIN_TEAM_AI_DAILY_USD`, `PLAIN_TEAM_AI_MONTHLY_USD` | Production: `PLAIN_TEAM_AI_DAILY_USD` = `2` and `PLAIN_TEAM_AI_MONTHLY_USD` = `30` (owner, 2026-12-21; unset means 0.50 and 10). The provider's own hard limit on the key was $10 a month (owner, 2026-12-16); the owner raises it above 30, so the bot stops first and the provider never cuts in. Past either cap people see "Can't answer right now, sorry. You can still send it to the team:". The dev service: `PLAIN_TEAM_AI_MONTHLY_USD` = `5` |
 | `PLAIN_TEAM_EVAL_ACCOUNTS` | Production: unset (production ignores it and logs that once). The dev service: the eval account's id, as `plain-team-eval enroll` prints it (comma-separated if more than one) |
 | `PLAIN_TEAM_EVAL_MONTHLY_USD`, `PLAIN_TEAM_EVAL_RUN_USD` | Production: unset. The dev service: `10` and `1.50`, the defaults (the monthly one was 5 until 2026-12-18, owner); a value can only lower them, so a `5` left set keeps the cap at 5; a value can only lower them, and `0` turns the eval off |
 | `PLAIN_TEAM_RETRIEVAL` | Production: unset or `bm25`, never anything else until the owner changes `production_retrieval` in `tools/plain-friends/eval/gates.json` in the same step. The bot's AI stays off unless `eval/last-retrieval.json` has a record for this mode at the bar (step 9). The dev service: `hybrid` (or `embed`). Unknown values mean `bm25`; `embed` and `hybrid` need the OpenAI key |
@@ -694,26 +694,33 @@ falls back to the phone's own help, with no error line.
    must exit 0. The smoke and retrieval records name the **answer hash** (the help without its
    release notes) and the **bot hash** (the code that decides or changes an answer:
    `assist/bothash.go`), so any change to the checks, fixed lines or fixtures needs them again too. Exit 1 means the bot's production AI gate keeps the AI off; the output names
-   the missing or failing record. The bot keeps running either way: until the gate passes, the
-   app answers from its own help, and reports and replies work as before. The start log and
+   the missing or failing record. The bot keeps running either way: until the gate passes,
+   people see "Can't answer right now, sorry. You can still send it to the team:", and reports and replies work as before. The start log and
    `plain-team status` (`ai_gate`) say the same. TestFlight builds never wait for this.
 
-10. **After every TestFlight cut** (part of the build routine, lead): the cut commits the build's
-   bundle, `tools/plain-friends/help/help-<build>.json`, and changes `help-dev.json` (its release
-   note). The bot reads both only from its image, so it needs a deploy:
-   - Until then, a question from the new build gets no cloud answer. The bot has no help for
-     that build and sends nothing, so the app answers from its own help: nothing wrong is said,
-     the person only goes without the cloud's answer (and without the device card, which only
-     a cloud answer can bring).
+10. **After every TestFlight cut** (part of the build routine, lead): the lead promotes
+   `server-prod` right after every cut. The cut commits the build's bundle,
+   `tools/plain-friends/help/help-<build>.json`, and changes `help-dev.json` (its release note).
+   The bot reads both only from its image, so it needs a deploy:
+   - Until then, a question from the new build is answered from the **closest earlier build's
+     help** the image has, never a newer build's (`DirSource.Help`, `assist/help.go`). The bot
+     does not know what the new build added, renamed, moved or removed: it may say it is not
+     sure, or describe something as it was. It does not say which version the person has unless its notes settle
+     it. The log says `no help for build … yet: using build …'s` for each such question.
+   - Still no answer for a build older than every help file, or whose number is no cut time
+     (`yyMMddHHmm`; an Xcode Cloud build has a counter, so it waits for the deploy): the person sees "Can't answer right now, sorry. You can still send it to the
+     team:". The phone gives no help answers of its own (owner, 2026-12-17). The same line shows
+     for everyone while the AI gate is shut, and the earlier help does not change that.
    - **A cut that only adds the note** leaves the answer hash as it was: the gate stays open.
      The new build's note is left out of every answer (the bot says nothing about it, and the
      start log names it) until it has a record: on dev, after the dev deploy of the cut commit,
      `plain-team-eval -suite notes -record-notes` (the release rows and the place test on every
      note line, a few minutes), commit `last-notes.json`, promote, deploy.
    - **A cut that also changes an article, place, control, phrase or fixed line** changes the
-     answer hash: the gate shuts exactly as before, until step 9's three records are made again.
-     Until then the AI stays off in production (the app's own help answers), and nothing else
-     waits.
+     answer hash: an image without step 9's smoke and retrieval records made again shuts the
+     gate, and then nobody gets an AI answer (the line above); without the notes record only the
+     release notes are left out. So make the records on dev first and promote them
+     with the cut. Until that deploy the running bot answers the new build from the earlier help.
 
 11. **Plain Team for every account** (owner, 2026-12-16: "once it's live all users should have
    plain team as a thread on messages"). A new account is Plain Team's friend from sign-up and is

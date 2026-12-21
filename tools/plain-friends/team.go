@@ -76,11 +76,13 @@ type TeamConfig struct {
 const (
 	teamWelcome   = "Hey, this is Plain Team. Ask anything about Plain."
 	linePerPerson = "That's a lot for today. Try again tomorrow?"
+	linePerMinute = "One sec, ask me that again in a minute."
 	lineTotal     = "The team's got a lot to read today. Try again tomorrow?"
 	lineFixed     = "That bug's fixed in Plain %s. Thanks for the report."
 	// The same in Spanish, for a report whose app was in Spanish (lead,
 	// 2026-12-16); the limits are docs/help/lines.json's es words.
 	linePerPersonES = "Eso es mucho por hoy. ¿Lo intentas mañana?"
+	linePerMinuteES = "Un momento, pregúntamelo otra vez en un minuto."
 	lineTotalES     = "El equipo tiene mucho que leer hoy. ¿Lo intentas mañana?"
 	lineFixedES     = "Ese error ya está arreglado en Plain %s. Gracias por avisar."
 	// A question the AI could not answer (owner, 2026-12-17: no automatic

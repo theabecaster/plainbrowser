@@ -19812,3 +19812,31 @@ codex-review-1.md`, `AddFriendsView.swift:291` and `:565`) found two surfaces wh
   `bad_signature` with an item) and prints a `group_meta` item as "Could not be verified".
 - **Strings:** none new. The profile row shows the handle and the name verbatim; a group line uses
   the chat's own line.
+
+## Plain Team answers a build newer than its help (2026-12-21, team-new-build-help)
+
+The owner asked Plain Team from a ten-minute-old TestFlight build and got "Can't answer right now".
+The bot had no help file for that build until its next deploy, so it sent no answer.
+
+- **The closest earlier build's help stands in** (`DirSource.Help`), never a newer one's, so nobody
+  hears of a feature their build lacks. A build older than every file, a number that is no cut
+  time and the dev server stay as they were.
+- **The notes are placed by the person's build,** not the help's. What an earlier build brought is
+  never "newer", even when its note is ordered after its build number. The version is told only
+  when the notes on both sides of the build agree.
+- **The cost:** the bot does not know what the new build changed, until the deploy after the cut.
+- **The bot hash moves:** picking the help decides an answer, so the eval records are made again.
+
+## Plain Team: 20 questions a minute, 100 a day, and a line for each limit (2026-12-21, team-new-build-help)
+
+The owner was told "That's a lot for today" after three quick questions (owner, 2026-12-21).
+
+- **Per person: 20 a minute (was 3) and 100 a day (was 10).** The separate minute cap of a
+  troubleshooting flow (6) is gone: it only ever raised the old 3.
+- **The minute limit has its own stage** (`rate_minute`) and line (`tooFast`): "One sec, ask me
+  that again in a minute." / "Un momento, pregúntamelo otra vez en un minuto." The day limit keeps
+  `rate` and its line, and wins when both are reached. The bot sends the words, so builds already
+  out show them.
+- **What can stop a person sooner:** the shared caps, 1,000 answers a day for everyone
+  (`PLAIN_TEAM_AI_TOTAL_DAY`: ten people at their limit), the day's and month's dollars, and 4
+  calls at once.

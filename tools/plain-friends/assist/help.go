@@ -11,8 +11,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Help is one build's help (§18's help bundle, help-<build>.json): its
@@ -502,8 +504,11 @@ func LoadSeedFile(path string, build int64) (*Help, error) {
 }
 
 // DirSource reads help-<build>.json from a directory, once per build. A
-// build with no file is unknown; the miss is not cached, so a file the lead
-// adds later is found without a restart. With DevFallback (the dev server
+// build with no file (cut after the bot's last deploy) gets the closest
+// earlier build's help, never a newer one's: it must not hear of a feature it
+// lacks. A build older than every file, or whose number is no cut time
+// (buildTime), is unknown. A miss is not cached, so a file the lead adds
+// later is found without a restart. With DevFallback (the dev server
 // only), a build with no file of its own gets help-dev.json, the committed dev
 // bundle that Plain Dev builds ship: their build numbers are not TestFlight's.
 // DevHelpFile is the dev bundle's name in the help directory
@@ -527,6 +532,53 @@ func (d *DirSource) Help(build int64) (*Help, bool) {
 	if build <= 0 || d.Dir == "" {
 		return nil, false
 	}
+	if h, ok := d.read(build); ok {
+		return h, true
+	}
+	if d.DevFallback || !buildTime(build) {
+		return nil, false
+	}
+	builds := d.builds()
+	for i := len(builds) - 1; i >= 0; i-- {
+		if builds[i] >= build {
+			continue
+		}
+		if h, ok := d.read(builds[i]); ok {
+			return h, true
+		}
+	}
+	return nil, false
+}
+
+// buildTime reports whether a build number is a TestFlight cut's: a real
+// yyMMddHHmm (scripts/testflight.sh).
+func buildTime(build int64) bool {
+	if !onScale(build) {
+		return false
+	}
+	_, err := time.Parse("0601021504", strconv.FormatInt(build, 10))
+	return err == nil
+}
+
+// builds are the builds with a help file in the directory, oldest first. Only
+// cut times: an Xcode Cloud build's number is a counter, so it does not say
+// whether that build is earlier.
+func (d *DirSource) builds() []int64 {
+	entries, _ := os.ReadDir(d.Dir)
+	var out []int64
+	for _, e := range entries {
+		if m := reHelpFile.FindStringSubmatch(e.Name()); m != nil {
+			if n, err := strconv.ParseInt(m[1], 10, 64); err == nil && buildTime(n) {
+				out = append(out, n)
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
+
+// read gives the build's own file, or on the dev server help-dev.json.
+func (d *DirSource) read(build int64) (*Help, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if h, ok := d.cache[build]; ok {

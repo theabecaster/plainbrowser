@@ -40,12 +40,9 @@ type Config struct {
 
 	// Caps from §4.5 and §8.5 (volume); zero means the default.
 	MaxConcurrent   int // PLAIN_TEAM_AI_CONCURRENCY, 4 (1 to MaxConcurrency)
-	PerPersonDay    int // 10
-	PerPersonMinute int // 3
-	// FlowPerPersonMinute is the person's minute cap while a troubleshooting
-	// flow is open in the thread (flow.go): 6. Never below PerPersonMinute.
-	FlowPerPersonMinute int
-	TotalDay            int // PLAIN_TEAM_AI_TOTAL_DAY, 1,000 (1 to MaxTotalDay)
+	PerPersonDay    int // 100
+	PerPersonMinute int // 20
+	TotalDay        int // PLAIN_TEAM_AI_TOTAL_DAY, 1,000 (1 to MaxTotalDay)
 
 	// The eval path (eval.go), the dev server only. EvalAccounts is
 	// PLAIN_TEAM_EVAL_ACCOUNTS (account ids, comma-separated); production
@@ -92,13 +89,9 @@ const (
 	DefaultDailyUSD        = 0.50
 	DefaultMonthlyUSD      = 10.0
 	DefaultMaxConcurrent   = 4
-	DefaultPerPersonDay    = 10
-	DefaultPerPersonMinute = 3
-	// A troubleshooting flow is short replies in quick turns ("no", "yes"),
-	// so while one is open the minute cap doubles (owner, 2026-12-18): up to
-	// MaxFlowQuestions questions and their answers fit in one minute.
-	DefaultFlowPerPersonMinute = 6
-	DefaultTotalDay            = 1000
+	DefaultPerPersonDay    = 100 // owner, 2026-12-21 (was 10)
+	DefaultPerPersonMinute = 20  // owner, 2026-12-21 (was 3, and 6 in a troubleshooting flow)
+	DefaultTotalDay        = 1000
 	// The host variables' ceilings: 16 calls at once carry the 10x launch
 	// burst (§8.5: 200 questions a minute at about 3 s each is 10 in flight);
 	// 20,000 answers a day is 10x the launch week's peak day, twice over.
@@ -200,10 +193,6 @@ func (c *Config) fill() {
 	if c.PerPersonMinute <= 0 {
 		c.PerPersonMinute = DefaultPerPersonMinute
 	}
-	if c.FlowPerPersonMinute <= 0 {
-		c.FlowPerPersonMinute = DefaultFlowPerPersonMinute
-	}
-	c.FlowPerPersonMinute = max(c.FlowPerPersonMinute, c.PerPersonMinute)
 	if c.TotalDay <= 0 {
 		c.TotalDay = DefaultTotalDay
 	}
@@ -422,10 +411,26 @@ func (s *Service) releasesFor(h, newest *Help, b int64, fixture bool, articles [
 	for _, a := range articles {
 		ids = append(ids, a.ID)
 	}
+	earlier := s.earlierHelp(h, b)
+	asker := b
+	if earlier {
+		b = notesPosition(notes, b)
+	}
 	// Each part of the question is matched on its own (lead, 2026-12-16): a
 	// question with two parts asks for both features, and the newer one must
 	// not be lost to the other's better match.
-	return SelectReleasesAskedAll(notes, b, ids, askedArticles(newest, question), s.cfg.Dev)
+	r := SelectReleasesAskedAll(notes, b, ids, askedArticles(newest, question), s.cfg.Dev)
+	if earlier && !versionKnown(notes, asker, b) {
+		r.Version = "" // the last note's version is the earlier build's, maybe not theirs
+	}
+	return r
+}
+
+// earlierHelp reports whether h is an earlier build's help, standing in for
+// build b's (DirSource.Help). Never on the dev server, whose help-dev.json has
+// no build.
+func (s *Service) earlierHelp(h *Help, b int64) bool {
+	return !s.cfg.Dev && h.Build > 0 && h.Build < b
 }
 
 // newestHelp is the help of the newest build the source knows (the one with
@@ -722,6 +727,9 @@ func (s *Service) handle(ctx context.Context, q Question, ev *Eval, tr *Trace) (
 	if !ok {
 		tr.at(StageHelp, "")
 		return Outcome{}, nil
+	}
+	if s.earlierHelp(h, q.Build) {
+		s.cfg.Logf("assist: no help for build %d yet: using build %d's", q.Build, h.Build)
 	}
 	// A release eval question names a fixture build (fixtures.go): only an
 	// eval question, only on the dev server.
@@ -1759,13 +1767,14 @@ func (s *Service) attemptWorst(req Request) int64 {
 const (
 	capConsent     = "consent"
 	capBudget      = "budget"
-	capRate        = "rate"
+	capRate        = "rate"        // the person's day
+	capRateMinute  = "rate_minute" // the person's minute
 	capTotal       = "total"
 	capEvalCeiling = "eval_ceiling"
 )
 
 // capStage is the trace stage of each cap.
-var capStage = map[string]string{capBudget: StageBudget, capRate: StageRate, capTotal: StageTotal, capEvalCeiling: StageEvalCeiling}
+var capStage = map[string]string{capBudget: StageBudget, capRate: StageRate, capRateMinute: StageRateMinute, capTotal: StageTotal, capEvalCeiling: StageEvalCeiling}
 
 // reserve checks every cap and records the worst case of every attempt (the
 // call and its one retry) in one transaction. It returns the row id, 0 when a
@@ -1785,10 +1794,6 @@ func (s *Service) reserve(ctx context.Context, q Question, ev *Eval, req Request
 		day, month := now.UTC().Format("2006-01-02"), now.UTC().Format("2006-01")
 		var daySpend, monthSpend int64
 		var dayCalls, personDay, personMinute int
-		minuteCap, err := s.minuteCap(ctx, tx, account, now)
-		if err != nil {
-			return err
-		}
 		if ev == nil {
 			// Embedding rows (embed.go) count in the budget, not as calls.
 			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(SUM(COALESCE(actual_nusd, reserved_nusd)), 0), COALESCE(SUM(CASE WHEN model != ? THEN 1 ELSE 0 END), 0),
@@ -1809,7 +1814,7 @@ func (s *Service) reserve(ctx context.Context, q Question, ev *Eval, req Request
 			case FaultBudgetSpent:
 				daySpend, monthSpend = usdToNano(s.cfg.DailyUSD), usdToNano(s.cfg.MonthlyUSD)
 			case FaultRatePerson:
-				personDay, personMinute = s.cfg.PerPersonDay, minuteCap
+				personDay, personMinute = s.cfg.PerPersonDay, s.cfg.PerPersonMinute
 			case FaultTotalDay:
 				dayCalls = s.cfg.TotalDay
 			}
@@ -1821,8 +1826,11 @@ func (s *Service) reserve(ctx context.Context, q Question, ev *Eval, req Request
 		case dayCalls >= s.cfg.TotalDay:
 			capped = capTotal
 			return nil
-		case personDay >= s.cfg.PerPersonDay, personMinute >= minuteCap:
+		case personDay >= s.cfg.PerPersonDay: // first: a minute's wait would not help
 			capped = capRate
+			return nil
+		case personMinute >= s.cfg.PerPersonMinute:
+			capped = capRateMinute
 			return nil
 		}
 		if ev != nil {
@@ -1842,20 +1850,6 @@ func (s *Service) reserve(ctx context.Context, q Question, ev *Eval, req Request
 		return 0, 0, capped, err
 	}
 	return id, perAttempt, "", nil
-}
-
-// minuteCap is the person's cap of answers a minute: FlowPerPersonMinute
-// while a troubleshooting flow is open in their thread (read in the
-// reservation's transaction), else PerPersonMinute.
-func (s *Service) minuteCap(ctx context.Context, tx Querier, account string, now time.Time) (int, error) {
-	f, err := threadFlow(ctx, tx, account, now)
-	if err != nil {
-		return 0, err
-	}
-	if f != nil {
-		return s.cfg.FlowPerPersonMinute, nil
-	}
-	return s.cfg.PerPersonMinute, nil
 }
 
 // unreserve takes back a reservation whose call was never made: its spend and

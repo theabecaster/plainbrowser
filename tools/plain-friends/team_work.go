@@ -470,7 +470,7 @@ func (t *Team) sendConsentState(db execer, key, inReplyTo, account, device, stat
 }
 
 // unansweredLine is the fixed line for a question nothing was sent for: the
-// day limits as they are, "not sure" when the checks or the moderation
+// minute and day limits as they are, "not sure" when the checks or the moderation
 // stopped the reply, and the unavailable line for the rest (the gate, the
 // provider, the budget, the deadline). A question whose chat ended (consent)
 // gets nothing.
@@ -484,6 +484,8 @@ func unansweredLine(out AssistOutcome, err error, lang string) (line, offer stri
 		return "", ""
 	case "rate":
 		return inLang(lang, linePerPerson, linePerPersonES), ""
+	case "rate_minute":
+		return inLang(lang, linePerMinute, linePerMinuteES), ""
 	case "total":
 		return inLang(lang, lineTotal, lineTotalES), ""
 	case "checks", "refused":

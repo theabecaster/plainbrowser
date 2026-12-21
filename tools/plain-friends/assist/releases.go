@@ -92,6 +92,43 @@ func (r Release) order() int64 {
 	return r.Build
 }
 
+// notesPosition is where a build with no help of its own stands among the
+// notes: its own note's build when there is one, else its number, but never
+// before the note of a build under it. A note may be ordered later than its
+// build number (Order), and what an earlier build brought is not newer. An
+// Xcode Cloud build's number is a counter: only its Order places it.
+func notesPosition(notes []Release, build int64) int64 {
+	pos := build
+	for _, r := range notes {
+		if r.Build == build {
+			return build
+		}
+		if buildTime(r.Build) && r.Build < build && r.order() > pos {
+			pos = r.order()
+		}
+	}
+	return pos
+}
+
+// versionKnown reports whether the notes say which version a build at pos
+// (notesPosition) is: its own note does, or the notes just before and just
+// after it name the same one.
+func versionKnown(notes []Release, build, pos int64) bool {
+	var before, after Release
+	for _, r := range notes {
+		switch {
+		case r.Build <= 0:
+		case r.Build == build:
+			return true
+		case r.order() <= pos && (before.Build == 0 || r.order() > before.order()):
+			before = r
+		case r.order() > pos && (after.Build == 0 || r.order() < after.order()):
+			after = r
+		}
+	}
+	return before.Build != 0 && after.Build != 0 && before.Version == after.Version
+}
+
 // SelectReleases picks the block for a person on build `build`. Shipped
 // notes newer than theirs give every line; their own and older notes give
 // only Removed lines. With dev, next.md's lines count as the newest, marked

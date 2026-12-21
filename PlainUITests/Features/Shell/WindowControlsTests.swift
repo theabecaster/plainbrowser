@@ -120,7 +120,20 @@ final class IPadWindowSizeTests: XCTestCase {
         defer { IsolatedApplication.isMatrixWindowWarmUp = false }
         let app = try launch(extra)
         app.go(to: server.address("/long"), heading: "Long Read")
+        if isMatrixWindowRow { sizeTheRowsWindow(app) }
         assertItSettles(app, "as-is-\(name)")
+    }
+
+    /// The launch's own drags can miss while the search keyboard covers the grabber: again with the
+    /// page open. Any window short of the full screen will do; the full screen proves nothing here.
+    private func sizeTheRowsWindow(_ app: XCUIApplication) {
+        let row = (ProcessInfo.processInfo.environment["PLAIN_MATRIX_WINDOW"] ?? "").split(separator: "x").compactMap { Double($0) }
+        let screen = XCUIApplication(bundleIdentifier: "com.apple.springboard").frame.size
+        for inset in [CGFloat(16), 8, 26, 12] where row.count == 2 && abs(app.windowFrame.width - row[0]) > 40 {
+            app.dragWindowGrabber(to: CGSize(width: row[0], height: row[1]), inset: inset)
+            print("WINDOWSIZE row: \(app.windowFrame) on \(screen)")
+        }
+        XCTAssertLessThan(app.windowFrame.width, screen.width - 100, "the row's window is not the full screen")
     }
 
     /// Launched again in the narrow window it was left in, then the first run's intro there.

@@ -168,7 +168,7 @@ final class FieldDictation {
                         let engine = AVAudioEngine()
                         self.engine = engine
                         let input = engine.inputNode
-                        // No usable input (a Mac-less simulator, a route that dropped): a 0 Hz or
+                        // No usable input (a simulator on a Mac with no microphone, a route that dropped): a 0 Hz or
                         // 0 channel format made the old installTap raise an Objective-C exception.
                         let tapFormat = input.outputFormat(forBus: 0)
                         let hardware = input.inputFormat(forBus: 0)

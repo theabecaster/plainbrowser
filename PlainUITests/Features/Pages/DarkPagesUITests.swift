@@ -232,6 +232,31 @@ final class DarkPagesUITests: XCTestCase {
         attachEveryScreen("dp-after-messages")
     }
 
+    /// A swipe that lands on the card is the page's: the card goes, the next swipes scroll, and the
+    /// bar is back at the page's end. At the accessibility sizes the card covers the page's middle
+    /// and kept every swipe there (2026-12-21).
+    func testASwipeOnTheCardGivesThePageBack() throws {
+        let before = XCUIDevice.shared.appearance
+        addTeardownBlock { @MainActor in XCUIDevice.shared.appearance = before }
+        XCUIDevice.shared.appearance = .dark
+        let app = try launch(["-PlainInMemoryStore", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
+        app.textFields["searchField"].typeText(server.address("/footer") + "\n")
+        XCTAssertTrue(app.webViews.staticTexts["Footer Page"].waitFor(timeout: 10))
+        XCTAssertTrue(suggestion(app).waitFor(timeout: suggestionWait), "the card shows")
+        let shownAt = Date()
+        attachMainScreen("card-1-shown")
+        let card = suggestionFrame(app)
+        let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: card.midX, dy: card.midY))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -120)))
+        XCTAssertTrue(suggestion(app).waitForNonExistence(timeout: 2), "the swipe takes the card away")
+        XCTAssertLessThan(Date().timeIntervalSince(shownAt), 7.5, "before its own 8 s are up")
+        attachMainScreen("card-2-swiped")
+        for _ in 0..<12 { app.webViews.firstMatch.swipeUp(velocity: .fast) }
+        let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: app.buttons["addressPill"])
+        XCTAssertEqual(fastWait(for: [hittable], timeout: 5), .completed, "the bar is back at the page's end")
+        attachMainScreen("card-3-page-end")
+    }
+
     func testLightColorsSuggestNothing() throws {
         let app = try launch()
         // Appearance starts on System, so on a dark simulator Plain is dark and the suggestion is

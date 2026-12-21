@@ -10,7 +10,7 @@ import UIKit
 /// keep their layout.
 @MainActor
 struct LargeTextFitTests {
-    static let accessibility: [UIContentSizeCategory] = [
+    nonisolated static let accessibility: [UIContentSizeCategory] = [
         .accessibilityMedium, .accessibilityLarge, .accessibilityExtraLarge, .accessibilityExtraExtraLarge,
         .accessibilityExtraExtraExtraLarge,
     ]
@@ -108,23 +108,24 @@ struct LargeTextFitTests {
     func thePageSheetsWordsStopShortOfTheChevron(category: UIContentSizeCategory, width: CGFloat) throws {
         let window = window(category, width: width)
         defer { window.isHidden = true }
-        try UITraitCollection(preferredContentSizeCategory: category).performAsCurrent {
-            var model = PageSheetModel()
-            model.rows = [.menu(UIMenu(
-                title: "Site Settings", subtitle: "localhost", image: UIImage(systemName: "slider.horizontal.3"),
-                identifier: .init("siteSettings"), children: [UIAction(title: "Zoom") { _ in }]
-            ))]
-            let sheet = PageSheetController { model }
-            sheet.traitOverrides.preferredContentSizeCategory = category
+        var model = PageSheetModel()
+        model.rows = [.menu(UIMenu(
+            title: "Site Settings", subtitle: "localhost", image: UIImage(systemName: "slider.horizontal.3"),
+            identifier: .init("siteSettings"), children: [UIAction(title: "Zoom") { _ in }]
+        ))]
+        let sheet = PageSheetController { model }
+        sheet.traitOverrides.preferredContentSizeCategory = category
+        // The rows take their fonts from the current traits when the sheet is built.
+        UITraitCollection(preferredContentSizeCategory: category).performAsCurrent {
             window.rootViewController = sheet
             window.layoutIfNeeded()
-            let button = try #require(all(UIButton.self, in: sheet.view).first { $0.titleLabel?.text == "Site Settings" })
-            let mark = try #require(button.subviews.compactMap { $0 as? UIImageView }.first { $0.frame.maxX > button.bounds.width - 40 })
-            let label = try #require(button.titleLabel)
-            let words = label.convert(label.bounds, to: button)
-            #expect(words.maxX + Spacing.s <= mark.frame.minX, "words to \(words.maxX), chevron from \(mark.frame.minX)")
-            #expect(label.bounds.width + 0.5 >= widestWord("Site Settings", label.font), "no word breaks")
         }
+        let button = try #require(all(UIButton.self, in: sheet.view).first { $0.titleLabel?.text == "Site Settings" })
+        let mark = try #require(button.subviews.compactMap { $0 as? UIImageView }.first { $0.frame.maxX > button.bounds.width - 40 })
+        let label = try #require(button.titleLabel)
+        let words = label.convert(label.bounds, to: button)
+        #expect(words.maxX + Spacing.s <= mark.frame.minX, "words to \(words.maxX), chevron from \(mark.frame.minX)")
+        #expect(label.bounds.width + 0.5 >= widestWord("Site Settings", label.font), "no word breaks")
     }
 }
 #endif

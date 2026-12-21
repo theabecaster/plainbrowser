@@ -9,6 +9,6 @@ kind: privacy
 since: 2612091530
 changed: {}
 ---
-The Plain Team AI writes every answer here, from Plain's help, and each one is marked as AI.
+Once you allow it, the Plain Team AI writes the answers here, from Plain's help, and each one is marked as AI.
 <!-- es -->
-La IA de Plain Team escribe cada respuesta aquí con la ayuda de Plain, y cada una lleva la etiqueta AI.
+Cuando la permites, la IA de Plain Team escribe las respuestas aquí con la ayuda de Plain, y cada una lleva la etiqueta AI.

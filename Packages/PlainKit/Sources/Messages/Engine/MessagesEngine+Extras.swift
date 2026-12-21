@@ -348,20 +348,23 @@ extension MessagesEngine {
 
     func report(
         conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
-        contextMessageIDs: [String], seenThroughSeq: Int64?
+        contextMessageIDs: [String], seenThroughSeq: Int64?, profile: ReportedProfile? = nil
     ) async throws -> Bool {
         try await withSession {
             try await performReport(
                 conversationID: conversationID, category: category, note: note, reportedAccountIDs: reportedAccountIDs,
-                chosenMessageIDs: chosenMessageIDs, contextMessageIDs: contextMessageIDs, seenThroughSeq: seenThroughSeq
+                chosenMessageIDs: chosenMessageIDs, contextMessageIDs: contextMessageIDs, seenThroughSeq: seenThroughSeq, profile: profile
             )
         }
     }
 
     private func performReport(
         conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
-        contextMessageIDs: [String], seenThroughSeq: Int64?
+        contextMessageIDs: [String], seenThroughSeq: Int64?, profile: ReportedProfile?
     ) async throws -> Bool {
+        // A person from People Nearby with no conversation is reported by their profile alone,
+        // under the nil conversation id (moderation §5.1).
+        let conversationID = conversationID.isEmpty && profile != nil ? "00000000-0000-0000-0000-000000000000" : conversationID
         guard let store, let own, let deviceKey, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
         let now = nowMs
         struct Evidence: Sendable {
@@ -410,7 +413,8 @@ extension MessagesEngine {
             }
             return (chosen, context)
         }
-        guard let gathered, !gathered.chosen.isEmpty else { throw MessagesError.notFound }
+        // A profile is evidence of its own; anything else needs a chosen message.
+        guard let gathered, !gathered.chosen.isEmpty || profile != nil else { throw MessagesError.notFound }
         // Moderation §5.1: at most 10 chosen items, 40 context, 50 in all, counted on the items
         // actually built (an edit is an item of its own).
         let chosenItems = gathered.chosen.flatMap(\.items)
@@ -441,11 +445,12 @@ extension MessagesEngine {
         do {
             manifest = try ReportManifest(
                 reportID: reportID, reporterAccount: own.account, reporterDevice: own.device, conversationID: conversation,
-                category: UInt8(clamping: category), note: note, reportedAccounts: reported, items: manifestItems, createdAt: now
+                category: UInt8(clamping: category), note: note, reportedAccounts: reported, items: manifestItems, profile: profile,
+                createdAt: now
             )
             request = Wire.ReportRequest(
                 reportID: reportID, conversationID: conversation, category: manifest.category, note: manifest.note,
-                reportedAccountIDs: manifest.reportedAccounts, items: wireItems, createdAt: now,
+                reportedAccountIDs: manifest.reportedAccounts, items: wireItems, profile: profile, createdAt: now,
                 manifestSig: try deviceKey.signing.sign(manifest.encoded())
             )
             bytes = try Wire.encode(request)
@@ -533,6 +538,29 @@ extension MessagesEngine {
             }) ?? false
             guard waiting else { continue }
             _ = try? await postReport(id, bytes, throwing: false)
+        }
+    }
+
+    /// The group lines (a new name or photo) of `conversationID` whose signed envelope this device
+    /// keeps for a report: someone else's, under 30 days. Lines from before the envelope was kept
+    /// are not among them. Ids as `MessageItem.id`.
+    func reportableNoticeIDs(in conversationID: String) async -> Set<String> {
+        await withSession(orElse: []) {
+            guard let store, let own, let conversation = ID16(uuidString: conversationID) else { return [] }
+            let now = Int64(nowMs)
+            let rows = try? await store.read { db -> [Data] in
+                guard let row = try db.conversationRowID(conversation) else { return [] }
+                return try Data.fetchAll(
+                    db,
+                    sql: """
+                        SELECT m.client_id FROM message m JOIN contact c ON c.id = m.author_id
+                        WHERE m.conversation_id = ? AND m.kind = ? AND c.account_id != ?
+                          AND EXISTS (SELECT 1 FROM message_evidence e WHERE e.message_id = m.id AND e.keep_until > ?)
+                        """,
+                    arguments: [row, StoredMessageKind.system.rawValue, own.account.uuidString, now]
+                )
+            }
+            return Set((rows ?? []).compactMap { ID16(blob: $0)?.uuidString })
         }
     }
 

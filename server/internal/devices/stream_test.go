@@ -3,6 +3,7 @@ package devices
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -545,5 +546,27 @@ func TestReportProfileShape(t *testing.T) {
 	}
 	if got := p.Lines(nil); got[1] != "Username: @ana (the account is deleted)" {
 		t.Fatalf("%q", got)
+	}
+}
+
+// The profile manifest's vector, shared with the app (MessagesCoreTests
+// reportManifestWithAProfile, same constants).
+func TestReportProfileVector(t *testing.T) {
+	id := func(s string) ids.ID {
+		v, err := ids.Parse(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	p := ReportProfile{Handle: "ana", Name: "Ana Ñ"}
+	if h := p.ProfileHash(); hex.EncodeToString(h[:]) != "b8d492a73a8a4c09cbb694e38d349ad22b9022e43daed809a61b79a5d8678624" {
+		t.Fatalf("profile hash %x", h)
+	}
+	r := Report{ReportID: id("018f2f6e-0000-7000-8000-000000000001"), Category: 4, Reported: []ids.ID{id("018f2f6e-0000-7000-8000-000000000004")},
+		Profile: &p, CreatedAt: 1796342400000}
+	sum := sha256.Sum256(r.Manifest(id("018f2f6e-0000-7000-8000-000000000002"), id("018f2f6e-0000-7000-8000-000000000003")))
+	if hex.EncodeToString(sum[:]) != "5d9112da93cbffd08696790b70b77b788ece6ae55215339d618eb7c6385edaab" {
+		t.Fatalf("manifest %x", sum)
 	}
 }

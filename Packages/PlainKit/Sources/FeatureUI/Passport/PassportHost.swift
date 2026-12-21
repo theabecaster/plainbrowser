@@ -421,7 +421,9 @@ public final class PassportHost {
             }
             coordinator.onReportPerson = { [weak self] person in
                 guard let top = self?.topOfPassport() else { return }
-                top.present(safety.reportSheet(for: .person(person)), animated: true)
+                // What their People Nearby row showed goes with it, so a stranger with no
+                // conversation can be reported too (report-gaps).
+                top.present(safety.reportSheet(for: .nearby(person)), animated: true)
             }
             coordinator.onBlockPerson = { [weak self] person in
                 guard let top = self?.topOfPassport() else { return }

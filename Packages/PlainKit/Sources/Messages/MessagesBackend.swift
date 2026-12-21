@@ -179,12 +179,15 @@ protocol MessagesBackend: Sendable {
     func blockedPeople() async throws -> [Friend]
     func report(
         conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
-        contextMessageIDs: [String], seenThroughSeq: Int64?
+        contextMessageIDs: [String], seenThroughSeq: Int64?, profile: ReportedProfile?
     ) async throws -> Bool
     /// When someone's current reaction on a message was sent, if it is still `reaction.emoji` and
     /// this device keeps its signed envelope (30 days, `ReportedReactionID`): nil when a report
     /// could not send it.
     func reportableReaction(_ reaction: ReportedReactionID.Parts, conversationID: String) async -> Date?
+    /// The group lines (a new name or photo by someone else) a report can send: their signed
+    /// envelope is kept on this device (30 days). Ids as `MessageItem.id`.
+    func reportableNoticeIDs(in conversationID: String) async -> Set<String>
     func readReceipts() async -> Bool
     func setReadReceipts(_ on: Bool) async throws
     /// `GET /v1/account/status`: the ban's rule, nil when active. Also sent as `.bannedRule`.

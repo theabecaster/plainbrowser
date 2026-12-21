@@ -282,7 +282,8 @@ struct AddFriendsView: View {
         ForEach(model.nearbyPeople) { person in
             let relation = model.relation(nearby: person)
             // A stranger's name, picture and handle show here: Report… and Block on the row's
-            // ••• (App Review 1.2). A report reads the conversation with them, if there is one.
+            // ••• (App Review 1.2). A report sends what the row shows (their username and name)
+            // and their messages in the conversation with them, if there is one.
             let friend = Friend(
                 id: person.accountID, handle: person.handle, name: person.name.isEmpty ? nil : person.name,
                 conversationID: relation.conversationID,

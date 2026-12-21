@@ -698,8 +698,9 @@ actor PreviewBackend: MessagesBackend {
 
     func report(
         conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
-        contextMessageIDs: [String], seenThroughSeq: Int64?
+        contextMessageIDs: [String], seenThroughSeq: Int64?, profile: ReportedProfile?
     ) throws -> Bool {
+        if profile != nil, chosenMessageIDs.isEmpty { return true }
         guard let c = byID[conversationID], chosenMessageIDs.allSatisfy({ id in
             if let reaction = ReportedReactionID.parse(id) { return reportableReaction(reaction, conversationID: conversationID) != nil }
             return c.messages.contains { $0.id == id }
@@ -707,6 +708,15 @@ actor PreviewBackend: MessagesBackend {
             throw MessagesError.notFound
         }
         return true
+    }
+
+    func reportableNoticeIDs(in conversationID: String) -> Set<String> {
+        Set(byID[conversationID]?.messages.filter { message in
+            switch message.content {
+            case .notice(.renamed), .notice(.photoChanged): !message.sender.isMe
+            default: false
+            }
+        }.map(\.id) ?? [])
     }
 
     func reportableReaction(_ reaction: ReportedReactionID.Parts, conversationID: String) -> Date? {

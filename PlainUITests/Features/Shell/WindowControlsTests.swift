@@ -156,6 +156,9 @@ final class IPadWindowSizeTests: XCTestCase {
         app.launch()
         let skip = app.buttons["introSkip"]
         XCTAssertTrue(skip.waitFor(timeout: 10), "the intro shows")
+        // The system may open this launch full screen: narrow it with the intro up.
+        narrowWindow(of: app)
+        XCTAssertTrue(skip.waitForStableFrame(), "the intro settles in the narrow window")
         let window = app.windowFrame
         print("WINDOWSIZE intro: \(window) skip=\(skip.frame)")
         attachShowingScreen("window-intro")

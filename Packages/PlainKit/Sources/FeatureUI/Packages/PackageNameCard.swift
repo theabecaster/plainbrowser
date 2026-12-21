@@ -74,6 +74,8 @@ public final class PackageNameCard: UIViewController, UIPopoverPresentationContr
         // UIKit ignores the width.
         sheet.prefersEdgeAttachedInCompactHeight = true
         sheet.widthFollowsPreferredContentSizeWhenEdgeAttached = true
+        // Widened with it open (the Duo unfolded), it keeps the card's own size, not a page's.
+        sheet.prefersPageSizing = false
     }
 
     /// No handle on a phone on its side: with the keyboard up the sheet reaches the window's top,

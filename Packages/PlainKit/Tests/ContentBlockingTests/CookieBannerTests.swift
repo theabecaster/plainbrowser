@@ -311,9 +311,22 @@ final class CookiePage: NSObject, WKNavigationDelegate {
         #expect(answered == true)
     }
 
+    /// Loads `html` and waits for the engine's last message about its banner: every answer until then.
+    private func answers(_ page: CookiePage, _ html: String, site: String = "shop.example") async -> [String] {
+        let (messages, sent) = AsyncStream.makeStream(of: (type: String, answer: String?).self)
+        page.banners?.onMessage = { type, body in sent.yield((type, CookieBanners.answer(type: type, body: body))) }
+        await page.load(html, site: site)
+        var answers: [String] = []
+        for await message in messages {
+            if let answer = message.answer { answers.append(answer) }
+            if message.type == "autoconsentDone" { break }
+        }
+        return answers
+    }
+
     /// The engine really checks its generic rules in Plain's batches: a script in the engine's own
     /// world notes the size of every batch it cuts from its rules.
-    @Test func theEngineChecksRulesInPlainsBatches() async throws {
+    @Test(.timeLimit(.minutes(1))) func theEngineChecksRulesInPlainsBatches() async throws {
         let page = await CookiePage(banners: CookieBanners())
         page.webView.configuration.userContentController.addUserScript(WKUserScript(
             source: """
@@ -326,37 +339,20 @@ final class CookiePage: NSObject, WKNavigationDelegate {
                 """,
             injectionTime: .atDocumentStart, forMainFrameOnly: true, in: CookieBanners.world
         ))
-        await page.load(CookiePage.oneTrust)
-        let deadline = ContinuousClock.now + .seconds(15)
-        while await page.value("document.body.dataset.consent") == "none", ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(50))
-        }
+        #expect(await answers(page, CookiePage.oneTrust) == ["rejected"])
         let batches = try await page.webView.evaluateJavaScript("__batches", in: nil, contentWorld: CookieBanners.world) as? [Int]
         #expect((batches ?? []).count > 1, "the rules were not checked in batches")
         #expect(Set(batches ?? []) == [FixedChoices.cookieBannerDetectionBatchSize])
     }
 
-    /// A rule that only hides the banner is logged as "hidden", never as a rejection.
-    @Test func aHiddenBannerIsNotCalledRejected() async throws {
-        func answers(_ html: String, site: String) async throws -> [String] {
-            let page = await CookiePage(banners: CookieBanners())
-            var answers: [String] = []
-            page.banners?.onMessage = { type, body in
-                if let answer = CookieBanners.answer(type: type, body: body) { answers.append(answer) }
-            }
-            await page.load(html, site: site)
-            let deadline = ContinuousClock.now + .seconds(15)
-            while answers.isEmpty, ContinuousClock.now < deadline {
-                try await Task.sleep(for: .milliseconds(50))
-            }
-            return answers
-        }
+    /// A rule autoconsent marks as hide-only is logged as "hidden", never as a rejection.
+    @Test(.timeLimit(.minutes(1))) func aHiddenBannerIsNotCalledRejected() async {
         let hideOnly = """
             <!doctype html><html><body><h1>Events</h1><div class="consent-banner" style="position:fixed;bottom:0;
             left:0;right:0;padding:20px;background:#fff"><p>We use cookies.</p></div></body></html>
             """
-        #expect(try await answers(hideOnly, site: "www.eventbrite.com") == ["hidden"])
-        #expect(try await answers(CookiePage.oneTrust, site: "shop.example") == ["rejected"])
+        let page = await CookiePage(banners: CookieBanners())
+        #expect(await answers(page, hideOnly, site: "www.eventbrite.com") == ["hidden"])
         #expect(CookieBanners.answer(type: "optOutResult", body: ["result": false]) == "failed")
     }
 

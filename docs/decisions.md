@@ -1603,9 +1603,10 @@ Research and sources: docs/research/cookie-banners.md.
   - **Left out:** `consentmanager-ncmp` is now a generic rule for subframes too. Plain sends generic
     rules to main frames only, so it works where it did before; subframes would need the engine or
     a probe of their own.
-- **Rejected or hidden:** about 15% of the rules only hide a banner (eventbrite.com's, for example)
-  and say no to nothing. The signpost `cookieBanners.answered` calls those "hidden", not "rejected";
-  the app shows neither to the user.
+- **Rejected or hidden:** autoconsent marks about 15% of its rules as hide-only (eventbrite.com's,
+  for example): they say no to nothing. The signpost `cookieBanners.answered` calls those "hidden",
+  not "rejected"; the app shows neither to the user. A few hide-only rules lack the mark
+  (`allabout-japan`) and still read as "rejected".
 
 ## Duo inner screen: Safari's top bar (2026-11-27)
 

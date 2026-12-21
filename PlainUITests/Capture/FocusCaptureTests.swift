@@ -357,7 +357,12 @@ final class FocusCaptureTests: XCTestCase {
         app.launch()
         let field = app.textFields["searchField"]
         XCTAssertTrue(field.waitFor(timeout: 10))
-        try XCTSkipUnless(app.windows.firstMatch.frame.width * tapScale >= 900, "needs the Duo's inner screen in landscape")
+        // Panes need both size classes regular (docs/state-rules.md, "Open in Other Pane"): a large
+        // phone on its side is as wide, but under 500 pt high.
+        let window = app.windows.firstMatch.frame.size
+        try XCTSkipUnless(
+            window.width * tapScale >= 900 && window.height * tapScale >= 600, "needs a window two panes fit in (window is \(window))"
+        )
         let pill = app.buttons["addressPill"]
         func go(_ path: String, _ heading: String) {
             if !(field.exists && field.hasKeyboardFocus) { tap(pill, app) }

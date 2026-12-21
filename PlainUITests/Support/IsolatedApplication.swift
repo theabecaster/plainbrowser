@@ -268,7 +268,12 @@ final class IsolatedApplication: XCUIApplication {
             print("MATRIXWINDOW \(windows.firstMatch.frame) for \(target)")
             guard reached() else { continue }
             guard lowered else { return }
-            // The test starts from the app's own first screen: launched again, in this window.
+            // The test starts from the app's own first screen: launched again, in this window. To the
+            // background first: the system saves the window's size there, and one killed in the
+            // foreground right after the drag came back full screen.
+            XCUIDevice.shared.press(.home)
+            print("MATRIXWINDOW in the background: \(wait(for: .runningBackground, timeout: 5))")
+            Thread.sleep(forTimeInterval: 1)
             terminate()
             super.launch()
             checkIsolated()

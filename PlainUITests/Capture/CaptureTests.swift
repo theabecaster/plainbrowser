@@ -313,9 +313,8 @@ final class CaptureTests: XCTestCase {
         app.buttons["menu.zoomIn"].tap()
         pause(1)
         attachEveryScreen("t8b-page-menu-zoomed")
-        app.tapOutsideOverlay()
-        pause(1)
-        if app.otherElements["pageSheet"].exists { app.tapOutsideOverlay() }
+        app.closeSiteSettings()
+        app.closePageSheet()
         pause(1)
 
         // A download: the toast, then the Downloads sheet. While reading, the inner screen's bar
@@ -418,7 +417,7 @@ final class CaptureTests: XCTestCase {
         app.buttons["more"].tap()
         pause(1)
         attachEveryScreen("s2b-start-more")
-        app.tapOutsideOverlay()
+        app.closePageSheet()
         pause(0.8)
 
         app.buttons["addressPill"].tap()
@@ -452,7 +451,7 @@ final class CaptureTests: XCTestCase {
         app.buttons["more"].tap()
         pause(1)
         attachEveryScreen("s4b-several-tabs-more")
-        app.tapOutsideOverlay()
+        app.closePageSheet()
         pause(0.8)
 
         app.buttons["addressPill"].tap()
@@ -476,12 +475,12 @@ final class CaptureTests: XCTestCase {
         app.buttons["addressPill"].swipeRight(velocity: .fast)
         pause(1.5)
         app.openTabsMenu()
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Close Tab'")).firstMatch.tap()
+        app.reachInMenu(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Close Tab'")).firstMatch).tap()
         pause(1)
         app.buttons["more"].tap()
         pause(1)
         attachEveryScreen("s8a-more-with-closed")
-        app.tapOutsideOverlay()
+        app.closePageSheet()
         pause(0.8)
         app.openTabsMenu()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Tab'")).firstMatch.tap()
@@ -658,12 +657,9 @@ final class CaptureTests: XCTestCase {
             pause(1)
             attachEveryScreen("p2-site-settings")
         }
-        // The first tap outside closes Site Settings' menu, the next one the page sheet under it.
-        let sheet = app.otherElements["pageSheet"]
-        app.tapOutsideOverlay()
-        pause(1)
-        if sheet.exists { app.tapOutsideOverlay() }
-        XCTAssertTrue(sheet.waitForNonExistence(timeout: 3), "the page sheet closed")
+        // The first tap outside closes Site Settings' menu; the page sheet is still under it.
+        app.closeSiteSettings()
+        app.closePageSheet()
 
         app.buttons["more"].tap()
         pause(0.8)
@@ -881,7 +877,7 @@ final class CaptureTests: XCTestCase {
             XCTAssertTrue(app.buttons["menu.settings"].waitFor(timeout: 3))
             pause(1)
             attachEveryScreen(name)
-            app.tapOutsideOverlay()
+            app.closePageSheet()
             pause(0.8)
         }
         open("/article", "The Quiet Page")
@@ -892,7 +888,7 @@ final class CaptureTests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Tab'")).firstMatch.tap()
         open("/b", "Page B")
         app.openTabsMenu()
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Close Tab'")).firstMatch.tap()
+        app.reachInMenu(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Close Tab'")).firstMatch).tap()
         pause(1)
         open("/french-article", "La page tranquille")
         menuShot("menu-3-readerable-foreign-reopen")
@@ -1314,10 +1310,10 @@ extension CaptureTests {
         XCTAssertTrue(app.webViews.staticTexts["Page C"].waitFor(timeout: 10))
         pause(0.5)
         app.openTabsMenu()
-        XCTAssertTrue(app.buttons["menu.closeAllTabs"].waitFor(timeout: 3))
+        XCTAssertTrue(app.buttons["menu.newTab"].firstMatch.waitFor(timeout: 3))
         pause(0.6)
         attachMainScreen("gestures-tabsmenu")
-        app.buttons["menu.closeAllTabs"].tap()
+        app.reachInMenu(app.buttons["menu.closeAllTabs"].firstMatch).tap()
         XCTAssertTrue(app.buttons["confirm.closeAllTabs"].firstMatch.waitFor(timeout: 3))
         pause(0.6)
         attachMainScreen("gestures-closeall")

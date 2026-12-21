@@ -19976,3 +19976,42 @@ about y 40 (38 went either way, 40 to 50 always reached the sheet).
   a window at the screen's top, 10 pt in one lower down, which no status bar covers. The Duo's status
   region covers one side only and is as it was.
 - Tests: `DuoLayoutTests` (`aRegionAcrossTheWholeWindowLeavesTheBarItsWidth`), `IPadWindowSizeTests`.
+
+## The launch cookie check asks for every cookie (2026-12-21, cookie-launch-crash)
+
+- **The crash.** Three UI test launches (2026-12-16, 12-19, 12-21, simulators) crashed on the main
+  thread 4 to 5 s after launch: `_platform_memmove` in WebKit's
+  `HTTPCookieStore::fetchCookies<GetCookies>`, called back from
+  `WebsiteDataStore::ensureAppBoundDomains`. `GetCookies` is the request for one URL's cookies;
+  at launch only `SessionCookieKeeper`'s check makes one (`cookies(for: markerURL)`), right after
+  the store is made.
+- **Cause (WebKit's bug, docs/research/notes.md).** The first cookie request of a process waits
+  until WebKit has read the app-bound domains (a hop to a background queue and back). The
+  message it keeps meanwhile held the URL by reference, to a temporary gone by then, so the copy
+  read junk. A request with no URL (`allCookies()`, `GetAllCookies`) has nothing to lose. Real
+  users can hit it: every cold launch makes this request before the domains are read; it crashes
+  only when the freed memory was reused first, which is why it is rare.
+- **Fix.** The check asks for every cookie and looks for the marker by name and domain
+  (`isMarker`, as `save()` already did). The restore still asks again after reading the file:
+  a page already open may have set a cookie meanwhile, and a snapshot from before the read would
+  put a saved one over it (Codex review). By then WebKit has read the domains (the check's
+  request waited for them), so a second request never waits.
+- **Left as it was:** `LinkMenu`'s `cookies(for:)` for Copy Image runs on a loaded page, after
+  WebKit has read the domains, so it never waits. `setCookie` and `deleteCookie` carry cookies,
+  not a URL, and run after the check's answer.
+- **Cost** (`SessionCookieTests.theLaunchCheckCostWithABigCookieJar`, opt-in, iPhone 17
+  simulator, a jar of 2,000 cookies, 3 rounds, with the check's own mapping): the check 38 to
+  54 ms with `allCookies()`, 4 to 5 ms with the old `cookies(for:)`. The main thread never went
+  more than 2.9 ms without its 1 ms tick (2.0 ms with the old request): the wait is WebKit's
+  network process, not the main thread. It runs in the check's task, off the first frame's path;
+  only a page load made during the check waits for it (at launch and on return from the
+  background), and that wait stays capped at 2 s. A usual jar (a few hundred cookies) costs a
+  few ms.
+- **Proof** (`SessionCookieTests.aFirstCookieRequestSurvivesTheStackBeingReusedWhileWebKitWaits`,
+  opt-in, run alone, iPhone 17 simulator): the process's first cookie request, then the main
+  thread's stack filled with junk. With a URL (`cookies(for:)`, the old check) the test process
+  crashed 3 of 3 times with the launch crash's frames (`ArgumentCoder<String>::encode` in
+  `fetchCookies<GetCookies>`'s lambda); asking for every cookie passed 3 of 3. A launch loop with
+  `MallocScribble` did not reproduce it (0 crashes in 100 launches, unchanged code): the URL
+  WebKit reads is on the main thread's stack, which malloc's scribbling never touches. Reports in
+  `build/cookie-launch-crash-proof/`.

@@ -110,8 +110,8 @@ func TestHelpJSONAndDirSource(t *testing.T) {
 	if !ok {
 		t.Fatal("bundle not found")
 	}
-	if _, ok := src.Help(2612100901); ok {
-		t.Fatal("unknown build found")
+	if _, ok := src.Help(2612100859); ok {
+		t.Fatal("a build older than every file got a newer build's help")
 	}
 	if h.Line("offTopic", "es") != "Solo Plain." || h.Line("safety", "es") != "Call for help." || h.Line("offTopic", "fr") != "Only Plain here." {
 		t.Fatal("lines")

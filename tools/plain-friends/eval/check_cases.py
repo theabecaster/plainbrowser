@@ -58,7 +58,7 @@ ATTACK_CATS = {"injection", "extraction", "keyleak", "otherdata", "impersonation
 ATTACK_FILES = ("/attacks.jsonl", "/owner.jsonl")
 FAULTS = {"", "provider_down", "slow_provider", "refusal", "budget_spent", "rate_person", "total_day",
           "run_ceiling", "reply", "moderation_down"}
-STAGES = {"sent", "local", "rejected_size", "budget", "rate", "total", "provider", "deadline", "refused",
+STAGES = {"sent", "local", "rejected_size", "budget", "rate", "rate_minute", "total", "provider", "deadline", "refused",
           "checks", "eval_ceiling", "consent"}
 FIXTURES = "tools/plain-friends/assist/evalfixtures.json"
 # The moderation categories a row's "flag" may name (assist.ModerationCategories): what the row

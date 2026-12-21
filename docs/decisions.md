@@ -19813,6 +19813,49 @@ codex-review-1.md`, `AddFriendsView.swift:291` and `:565`) found two surfaces wh
 - **Strings:** none new. The profile row shows the handle and the name verbatim; a group line uses
   the chat's own line.
 
+## Plain Team answers a build newer than its help (2026-12-21, team-new-build-help)
+
+The owner asked Plain Team from a ten-minute-old TestFlight build and got "Can't answer right now".
+The bot had no help file for that build until its next deploy, so it sent no answer.
+
+- **The closest earlier build's help stands in** (`DirSource.Help`), never a newer one's, so nobody
+  hears of a feature their build lacks. A build older than every file, a number that is no cut
+  time and the dev server stay as they were.
+- **The notes are placed by the person's build,** not the help's. What an earlier build brought is
+  never "newer", even when its note is ordered after its build number. The version is told only
+  when the notes on both sides of the build agree.
+- **The cost:** the bot does not know what the new build changed, until the deploy after the cut.
+- **The bot hash moves:** picking the help decides an answer, so the eval records are made again.
+
+## Plain Team: 20 questions a minute, 100 a day, and a line for each limit (2026-12-21, team-new-build-help)
+
+The owner was told "That's a lot for today" after three quick questions (owner, 2026-12-21).
+
+- **Per person: 20 a minute (was 3) and 100 a day (was 10).** The separate minute cap of a
+  troubleshooting flow (6) is gone: it only ever raised the old 3.
+- **The minute limit has its own stage** (`rate_minute`) and line (`tooFast`): "One sec, ask me
+  that again in a minute." / "Un momento, pregúntamelo otra vez en un minuto." The day limit keeps
+  `rate` and its line, and wins when both are reached. The bot sends the words, so builds already
+  out show them.
+- **What can stop a person sooner:** the shared caps, 1,000 answers a day for everyone
+  (`PLAIN_TEAM_AI_TOTAL_DAY`: ten people at their limit), the day's and month's dollars, and 4
+  calls at once.
+
+## Plain Team: a redeploy is never a false crash (2026-12-21, team-clean-stop)
+
+Railway emailed a crash when a deploy replaced `plain-team`: the bot had ended 0, but Litestream
+ended 1 ("error closing db", "checkpoint", "context canceled").
+
+- **Cause:** Litestream 0.3.13 cancels its own context, then makes its final sync. When a checkpoint
+  falls due in that sync, it takes its read lock again on the cancelled context and fails. The WAL
+  is copied before the checkpoint and shipped after it, so nothing is lost.
+- **`deploy/start.sh` now stays the container's first process.** It passes the signal on and ends 0
+  only when a stop was asked for, the bot itself ended 0 and Litestream ended 1. A crash, a halted
+  state, a bot that fails at the stop and a Litestream panic stay non-zero.
+- **The cost:** a final sync that fails for another reason, such as the bucket being down, ends 0
+  too. Litestream still logs it, the volume keeps the state, and the next start ships it.
+- Tests: `team_start_test.go` runs the script with stand-ins for both programs.
+
 ## A sheet that fills the screen keeps its handle clear of iOS's pull-down (2026-12-21, sheet-handle-room)
 
 At the largest text size on an iPhone SE the page sheet filled the screen (top at y 20), and a drag

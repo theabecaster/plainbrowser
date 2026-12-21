@@ -364,32 +364,47 @@ func TestCapsUnderConcurrency(t *testing.T) {
 	}
 }
 
+// 20 questions a minute and 100 a day (owner, 2026-12-21), each limit with
+// its own stage: the minute's ends by itself, the day's does not.
 func TestPerPersonCaps(t *testing.T) {
+	if DefaultPerPersonMinute != 20 || DefaultPerPersonDay != 100 {
+		t.Fatalf("defaults %d a minute, %d a day", DefaultPerPersonMinute, DefaultPerPersonDay)
+	}
 	ctx := context.Background()
 	c := newClock()
+	y, m, d := c.Now().UTC().Date()
+	c.t = time.Date(y, m, d+1, 12, 0, 0, 0, time.UTC) // midday: the test stays inside one day
 	f := &fakeAnswerer{}
 	s := newService(t, f, c, nil)
 	consent(t, s, "acct", 1)
-	sent := 0
-	for i := 0; i < 5; i++ {
-		if out, _ := s.Handle(ctx, question(c, "acct", "where are my favorites")); out.Send {
+	ask := func(account string) Outcome {
+		out, err := s.Handle(ctx, question(c, account, "where are my favorites"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	for sent := 0; sent < DefaultPerPersonDay; {
+		for i := 0; i < DefaultPerPersonMinute; i++ {
+			if out := ask("acct"); !out.Send {
+				t.Fatalf("question %d of the day, %d of the minute: stopped at %s", sent+1, i+1, out.Stop)
+			}
 			sent++
 		}
-	}
-	if sent != DefaultPerPersonMinute {
-		t.Fatalf("%d answers in a minute", sent)
-	}
-	for i := 0; i < 10; i++ {
-		c.Add(time.Minute)
-		if out, _ := s.Handle(ctx, question(c, "acct", "where are my favorites")); out.Send {
-			sent++
+		want := StageRateMinute
+		if sent == DefaultPerPersonDay {
+			want = StageRate // both limits reached: the day's
 		}
+		if out := ask("acct"); out.Send || out.Stop != want {
+			t.Fatalf("after %d: sent %v, stopped at %q, want %q", sent, out.Send, out.Stop, want)
+		}
+		c.Add(time.Minute + time.Second)
 	}
-	if sent != DefaultPerPersonDay {
-		t.Fatalf("%d answers in a day", sent)
+	if out := ask("acct"); out.Send || out.Stop != StageRate {
+		t.Fatalf("a new minute past the day limit: %+v", out)
 	}
 	consent(t, s, "other", 1)
-	if out, _ := s.Handle(ctx, question(c, "other", "where are my favorites")); !out.Send {
+	if !ask("other").Send {
 		t.Fatal("another person was capped")
 	}
 }

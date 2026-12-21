@@ -19918,12 +19918,13 @@ about y 40 (38 went either way, 40 to 50 always reached the sheet).
   A menu opened as a sheet stays a sheet when the window widens.
 - **Save Package's card on a phone on its side** filled the window, and only Save left it. Its
   sheet now prefers the edge in compact height and keeps the card's own width there, so the page
-  shows around it with the keyboard up. A tap outside or a swipe down closes it, nothing saved. It shows
-  no handle there: the keyboard pushes the sheet to the window's top, where a drag is iOS's own.
+  shows around it with the keyboard up. A tap outside or a swipe down closes it, nothing saved. It
+  shows no handle there: the keyboard pushes the sheet to the window's top, where a drag is iOS's own.
   Upright, the popover and the docked form are as they were.
-- **It points at the control again** when its sheet turns into the popover (`currentSource`): More
-  moves with the bar. A chat's strip that scrolled away gives way to the middle of the chat, since
-  UIKit ends the app on a popover from a view that is not on screen.
+- **A card opened in a compact window is a sheet and stays one** when the window widens, as the page
+  menu does. So a chat's card is never a popover: it is this sheet, or docked over the keyboard.
+- **A popover that comes back points at More again** once the bar has settled (`pointPopoverAgain`);
+  UIKit placed it by where More was in the middle of the fold.
 - **The other popovers** are the system's (share sheets, confirmations, tips) and keep its forms.
 - Tests: `PackageCardOnItsSideTests`; `PopoverTurnsCompactTests` drags an iPad window narrow and
   wide, and folds the Duo when the job presses Device Hub (`TEST_RUNNER_PLAIN_DUO_STEPS=1`).

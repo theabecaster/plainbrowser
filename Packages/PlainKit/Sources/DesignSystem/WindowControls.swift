@@ -25,6 +25,11 @@ public enum WindowControls {
         let plainTop = safe.top - added
         let vertical = view.edgeInsets(for: .safeArea(cornerAdaptation: .vertical))
         guard vertical.top - plainTop > 0.5 else { return 0 }
+        // Already added: which corner was settled then. Below the controls nothing reaches in from
+        // the side any more, so asking again answered 0, took the inset off, and the next pass put
+        // it back: an endless layout, the app frozen in a narrow iPad window (card-side-close,
+        // 2026-12-21).
+        if added > 0.5 { return min(vertical.top - plainTop, limit) }
         let horizontal = view.edgeInsets(for: .safeArea(cornerAdaptation: .horizontal))
         let leftReach = horizontal.left - safe.left
         let rightReach = horizontal.right - safe.right

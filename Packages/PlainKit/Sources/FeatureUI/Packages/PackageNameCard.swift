@@ -5,7 +5,7 @@ import PerfSignposts
 import UIKit
 
 /// Save Package's naming card (docs/research/tracking-codes.md §7.3, owner decision 3): a small
-/// paper card hanging on the control that asked (a strip's glyph, the page sheet's row), with the
+/// paper card under the page's More, docked over a chat's keyboard, or a sheet its own height, with the
 /// keyboard up and the suggested name selected, so typing replaces it. Return or Save saves; a tap
 /// outside or a swipe away cancels.
 public final class PackageNameCard: UIViewController, UIPopoverPresentationControllerDelegate, UITextFieldDelegate {
@@ -21,13 +21,13 @@ public final class PackageNameCard: UIViewController, UIPopoverPresentationContr
     private var dock: KeyboardDock?
     private var currentSource: (() -> (any UIPopoverPresentationControllerSourceItem)?)?
 
-    /// - Parameters:
-    ///   - source: the control it hangs on; `rect` within it (its bounds when nil).
-    ///   - dockedIn: regular width in a chat (the Duo open, iPad): the card sits across this pane,
-    ///     just above the keyboard, inside the pane's safe area, as the compact sheet does. Hung on
-    ///     the strip's glyph instead, the popover was pushed up past the pane's top by the keyboard,
-    ///     under the status bar (design lead, 2026-12-19).
-    public init(suggestion: String, source: UIView?, rect: CGRect? = nil, dockedIn pane: UIView? = nil, onSave: @escaping (String) -> Void) {
+    /// In a chat. A compact window: a sheet just the card's height, over the keyboard, and a sheet
+    /// it stays when the window widens.
+    /// - Parameter pane: regular width (the Duo open, iPad): the card sits across this pane, just
+    ///   above the keyboard, inside the pane's safe area, as the compact sheet does. Hung on the
+    ///   strip's glyph instead, a popover was pushed up past the pane's top by the keyboard, under
+    ///   the status bar (design lead, 2026-12-19).
+    public init(suggestion: String, dockedIn pane: UIView?, onSave: @escaping (String) -> Void) {
         self.suggestion = suggestion
         self.onSave = onSave
         super.init(nibName: nil, bundle: nil)
@@ -40,35 +40,49 @@ public final class PackageNameCard: UIViewController, UIPopoverPresentationContr
             transitioningDelegate = dock
             return
         }
+        modalPresentationStyle = .pageSheet
+        if let sheet = sheetPresentationController { fit(sheet) }
+    }
+
+    /// From a page, in a wide window: hung on the page menu's More, the same sheet once the window
+    /// turns compact. `currentSource` is asked again when it is wide again: More moves with the bar.
+    public init(
+        suggestion: String, currentSource: @escaping () -> (any UIPopoverPresentationControllerSourceItem)?, onSave: @escaping (String) -> Void
+    ) {
+        self.suggestion = suggestion
+        self.onSave = onSave
+        self.currentSource = currentSource
+        super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .popover
         if let popover = popoverPresentationController {
-            popover.sourceView = source
-            if let source { popover.sourceRect = rect ?? source.bounds }
+            popover.sourceItem = currentSource()
             popover.permittedArrowDirections = [.up, .down]
             popover.delegate = self
-            // Compact width: a sheet just the card's height, over the keyboard. A popover there
-            // is squeezed between the keyboard and the top once the chat rides up with it.
-            let sheet = popover.adaptiveSheetPresentationController
-            sheet.detents = [.custom(identifier: .init("package.name")) { [weak self] _ in self?.fittedHeight }]
-            sheet.prefersGrabberVisible = true
-            sheet.preferredCornerRadius = 24
-            // On a phone on its side too, where UIKit otherwise draws it over the whole window with
-            // no way out but Save (card-side-close, 2026-12-21). There it keeps the card's own
-            // width, so the page shows beside it when the keyboard leaves no room above it; upright
-            // UIKit ignores the width.
-            sheet.prefersEdgeAttachedInCompactHeight = true
-            sheet.widthFollowsPreferredContentSizeWhenEdgeAttached = true
+            fit(popover.adaptiveSheetPresentationController)
         }
     }
 
-    /// The card hung on a bar item or a view: the page menu's More. `currentSource` is asked again
-    /// when a window that turned wide makes the sheet a popover: More has moved with the bar.
-    public convenience init(
-        suggestion: String, currentSource: @escaping () -> (any UIPopoverPresentationControllerSourceItem)?, onSave: @escaping (String) -> Void
-    ) {
-        self.init(suggestion: suggestion, source: nil, rect: nil, onSave: onSave)
-        self.currentSource = currentSource
-        popoverPresentationController?.sourceItem = currentSource()
+    /// The sheet's form in a compact window: a popover there is squeezed between the keyboard and
+    /// the top once the chat rides up with it.
+    private func fit(_ sheet: UISheetPresentationController) {
+        sheet.detents = [.custom(identifier: .init("package.name")) { [weak self] _ in self?.fittedHeight }]
+        sheet.prefersGrabberVisible = true
+        sheet.preferredCornerRadius = 24
+        // On a phone on its side too, where UIKit otherwise draws it over the whole window with
+        // no way out but Save (card-side-close, 2026-12-21). There it keeps the card's own
+        // width, so the page shows beside it when the keyboard leaves no room above it; upright
+        // UIKit ignores the width.
+        sheet.prefersEdgeAttachedInCompactHeight = true
+        sheet.widthFollowsPreferredContentSizeWhenEdgeAttached = true
+    }
+
+    /// No handle on a phone on its side: with the keyboard up the sheet reaches the window's top,
+    /// where a drag is iOS's own pull-down (`FixedChoices.fittedSheetTopGap`). A tap outside and a
+    /// swipe down on the card close it there.
+    private func showHandle(in traits: UITraitCollection) {
+        let sheet = modalPresentationStyle == .popover
+            ? popoverPresentationController?.adaptiveSheetPresentationController : sheetPresentationController
+        sheet?.prefersGrabberVisible = traits.verticalSizeClass != .compact
     }
 
     @available(*, unavailable)
@@ -81,8 +95,7 @@ public final class PackageNameCard: UIViewController, UIPopoverPresentationContr
         if dock == nil {
             // Turned with the card up.
             registerForTraitChanges([UITraitVerticalSizeClass.self]) { (card: PackageNameCard, _) in
-                card.popoverPresentationController?.adaptiveSheetPresentationController.prefersGrabberVisible =
-                    card.traitCollection.verticalSizeClass != .compact
+                card.showHandle(in: card.traitCollection)
             }
         }
         titleLabel.text = PackagesWording.savePackage
@@ -143,6 +156,7 @@ public final class PackageNameCard: UIViewController, UIPopoverPresentationContr
 
     public override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        if dock == nil, let window = presentingViewController?.traitCollection { showHandle(in: window) }
         // The keyboard comes with the card, the suggestion selected: typing replaces it.
         field.becomeFirstResponder()
         DispatchQueue.main.async { [weak self] in self?.field.selectAll(nil) }
@@ -171,36 +185,13 @@ public final class PackageNameCard: UIViewController, UIPopoverPresentationContr
     }
 
     public func adaptivePresentationStyle(for controller: UIPresentationController, traitCollection: UITraitCollection) -> UIModalPresentationStyle {
-        // No handle on a phone on its side: with the keyboard up the sheet reaches the window's top,
-        // where a drag is iOS's own pull-down (`FixedChoices.fittedSheetTopGap`). A tap outside and
-        // a swipe down on the card close it there.
-        popoverPresentationController?.adaptiveSheetPresentationController.prefersGrabberVisible = traitCollection.verticalSizeClass != .compact
-        return traitCollection.horizontalSizeClass == .compact ? .pageSheet : .none
+        traitCollection.horizontalSizeClass == .compact ? .pageSheet : .none
     }
 
+    /// Again a popover in a window made wide: from something on screen now, or UIKit ends the app
+    /// (the shell points it at More once the bar has settled).
     public func prepareForPopoverPresentation(_ popover: UIPopoverPresentationController) {
-        pointAgain(popover)
-    }
-
-    /// The sheet turns into the popover in a window made wide with the card open: from something on
-    /// screen now (the shell points it at More again once the bar has settled).
-    public func presentationController(
-        _ presentationController: UIPresentationController, willPresentWithAdaptiveStyle style: UIModalPresentationStyle,
-        transitionCoordinator: (any UIViewControllerTransitionCoordinator)?
-    ) {
-        guard style == .none, let popover = presentationController as? UIPopoverPresentationController else { return }
-        pointAgain(popover)
-    }
-
-    private func pointAgain(_ popover: UIPopoverPresentationController) {
-        if let source = currentSource?() {
-            popover.sourceItem = source
-        } else if popover.sourceView?.window == nil, let host = presentingViewController?.view {
-            // A chat's strip that scrolled away meanwhile: UIKit ends the app on a popover from a
-            // view that is not on screen. The middle of what is there, as for a message with no strip.
-            popover.sourceView = host
-            popover.sourceRect = CGRect(x: host.bounds.midX, y: host.bounds.midY, width: 1, height: 1)
-        }
+        if let source = currentSource?() { popover.sourceItem = source }
     }
 }
 

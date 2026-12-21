@@ -97,11 +97,13 @@ extension BrowserViewController {
     private func savePagePackage(_ code: PackageCode, url: URL, title: String?) {
         guard let model = sheets.packages() else { return }
         let interval = Signposts.signposter.beginInterval(Signposts.packageSaveCard)
-        let card = PackageNameCard(
-            suggestion: PackagesWording.suggestion(carrier: code.carrier, from: nil), currentSource: { [weak self] in self?.moreSource }
-        ) { name in
+        let suggestion = PackagesWording.suggestion(carrier: code.carrier, from: nil)
+        let save: (String) -> Void = { name in
             Task { await model.save(code, name: name, sourceURL: url, sourceTitle: title) }
         }
+        let card = traitCollection.horizontalSizeClass == .compact
+            ? PackageNameCard(suggestion: suggestion, dockedIn: nil, onSave: save)
+            : PackageNameCard(suggestion: suggestion, currentSource: { [weak self] in self?.moreSource }, onSave: save)
         // After the page sheet has gone: one sheet at a time.
         let show = { [weak self] () -> Void in
             self?.present(card, animated: true) { Signposts.signposter.endInterval(Signposts.packageSaveCard, interval) }

@@ -642,3 +642,47 @@ showed it too. Probes point at about 22 more views with layers plus heap; the hu
 perf-pass-1217.
 
 Owner decision, 2026-12-19: the +3 to +4.2 MB on the 10-tab memory metric against perf-baseline is accepted as the cost of the UI added since then. The end-of-work A/B treats memory up to +4.2 MB over perf-baseline as at baseline; every other metric is still held at or below it.
+
+## perf-memory-1220: the 10-tab memory against perf-baseline (2026-12-20)
+
+The end-of-work A/B of 2026-12-20 (`perf-ab.sh perf-baseline origin/dev`, dev 319eb88e, test Mac 1,
+3-8 rounds) failed on memory only: 59.7 vs 68.1 MB, +7.8 MB, interval +2.3 to +13.4, about 3.6 MB
+past the +4.2 MB the owner accepted on 2026-12-19. Dev has not grown since that accepted level; the
+extra reading is the metric's noise.
+
+The metric has two levels. A run right after the simulator is reset often reads 63-71 MB. Later
+runs read 53-61 MB. The same perf-baseline build read 53.3-53.4 MB in one A/B and 59.7-61.0 MB in
+the next, on the same Mac. Medians per run, test Mac 1, memory test only:
+
+| A/B | Base runs (MB) | Candidate runs (MB) | Difference | 95% interval |
+|---|---|---|---|---|
+| perf-baseline vs 58d936799 (before any-emoji) | 65.7, 53.4, 53.3, 53.4 | 71.7, 63.0, 56.5, 56.1 | +5.4 | +0.3 to +10.4 |
+| perf-baseline vs 1d64299f4 (packages-polish) | 66.7, 59.8, 59.7, 61.0 | 71.6, 70.0, 65.4, 63.7 | +5.9 | +0.9 to +10.9 |
+| 049106c30 (step 1, the accepted level) vs dev 0614400cd | 70.5, 59.4, 55.8, 55.6, 56.0, 56.4, 56.0, 55.7 | 63.1, 63.1, 55.8, 56.4, 60.9, 56.4, 56.3, 56.4 | +0.4 | -2.7 to +3.4 |
+
+So the bisect over dev's merges since 049106c30 could not name a step. Each step's difference
+to perf-baseline was within the spread of the base alone. The direct A/B of the accepted level
+against dev, 8 rounds, reads +0.4 MB.
+
+A probe after the same flow (`DiagMemoryProbe`, diag branches only, never merged; step 1 vs dev,
+3 rounds, test Mac 1) found no new object since the accepted level:
+
+| After the 10-tab flow | Step 1 | Dev |
+|---|---|---|
+| Views / layers in the window | 441 / 480 | 441 / 480 (every class the same count) |
+| Malloc in use | 32.8-33.1 MB | 32.9 MB |
+| Graphics footprint | 0 | 0 |
+| Physical footprint per round | 70.4, 62.6, 63.6 MB | 70.8, 66.8, 64.8 MB |
+
+What moves is the memory outside malloc. Internal memory is 96-101 MB on both, which is more than the
+footprint: the allocators' freed pages, given back to the system on their own timing (the WebKit
+Malloc zone in the app process, `End-of-work perf pass, 2026-12-18`). When the sample lands before
+or after that release decides the level. No feature or object since 049106c30 holds memory,
+so there is nothing to make lazy or share. The metric stands at the 12-19 accepted level (+4.2 MB
+over perf-baseline). No code change.
+
+Launch, settled with more rounds: `perf-ab.sh perf-baseline 0614400cd --tests testLaunch --rounds 8
+--max-rounds 16`, test Mac 1, load 2.2-7.4: first frame 437.1 vs 442.0 ms, +4.6 ms (+1.1%), interval
+-27.7 to +37.0, margin ±21.9, 16 rounds, still inconclusive. The interval does not narrow with
+rounds (8 rounds this morning: -28.7 to +37.7), so it is the launch test's own spread, not a shift.
+The point difference is +1%, under the 5% margin.

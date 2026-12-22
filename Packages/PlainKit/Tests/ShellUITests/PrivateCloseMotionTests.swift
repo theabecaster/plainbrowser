@@ -73,6 +73,37 @@ struct PrivateCloseMotionTests {
         #expect(browser.showsPrivateMode)
     }
 
+    /// A private page's picture never outlives private mode or the front: a closing pane's goes with
+    /// a change of mode and as the app leaves, as the page's own cover does.
+    @Test(arguments: [true, false])
+    func aClosingPrivatePanesPictureNeverStays(leavingApp: Bool) async throws {
+        let (browser, window) = try await Self.makeHost(layout: .above)
+        defer { Self.tearDown(browser, in: window) }
+        let regular = Self.open(1, private: false, in: browser)
+        let hidden = Self.open(2, private: true, in: browser)
+        browser.openInOtherPane(hidden[0], cause: .user)
+        await Self.settle(browser)
+        browser.closeTab(try #require(browser.currentTab), offer: .toast)
+        #expect(Self.panePictures(browser) == 1, "the closed half leaves as a picture")
+        if leavingApp { browser.privateSceneWillResignActive() } else { browser.show(regular[0]) }
+        #expect(Self.panePictures(browser) == 0)
+        #expect(browser.tabsUI.closeCovers.count == 0)
+        if leavingApp { browser.privateSceneDidBecomeActive() }
+    }
+
+    /// Under the private shield a close takes no picture: the last private tab takes the shield
+    /// down with it, and the picture would show what the lock hid.
+    @Test func aCloseUnderTheShieldTakesNoPicture() async throws {
+        let (browser, window) = try await Self.makeHost(layout: .above)
+        defer { Self.tearDown(browser, in: window) }
+        let tab = try #require(Self.open(1, private: true, in: browser).first)
+        await Self.settle(browser)
+        browser.privateLockUI.shield = PrivateShield()
+        browser.closeTab(tab, offer: .undoOnly)
+        #expect(browser.tabsUI.closeCovers.count == 0)
+        #expect(browser.showsPrivateMode, "the window stays private")
+    }
+
     /// Into private and out of it: the lists swap in their crossfade, once each way, and the page
     /// area crossfades from its picture.
     @Test(arguments: [TabLayout.above, .left])
@@ -145,6 +176,10 @@ struct PrivateCloseMotionTests {
 
     private static func modeCovers(_ browser: BrowserViewController) -> Int {
         browser.view.subviews.count { $0.tag == BrowserViewController.modeCoverTag }
+    }
+
+    private static func panePictures(_ browser: BrowserViewController) -> Int {
+        browser.panes.view.subviews.count { $0.tag == BrowserViewController.panePictureTag }
     }
 
     /// Lets the tabs-changed pass (the next main-actor turn) and the layout after it run.

@@ -159,6 +159,7 @@ extension BrowserViewController {
                 guard let picture else { return }
                 picture.frame = host.bounds
                 picture.isUserInteractionEnabled = false
+                picture.tag = Self.panePictureTag
                 host.addSubview(picture)
                 // An opacity fade: Reduce Motion keeps it.
                 UIView.animate(withDuration: Motion.crossfadeDuration, animations: { picture.alpha = 0 }) { _ in
@@ -192,7 +193,9 @@ extension BrowserViewController {
     /// toward its own edge, in one short spring. Nil when no split is on screen; under Reduce
     /// Motion the picture only fades.
     func beginPaneCollapse() -> (() -> Void)? {
-        guard duo.layout?.splitShown == true, view.window != nil, !isShowingGallery, panes.shown.count == 2 else { return nil }
+        // Under the private shield nothing is seen to move, and a picture could outlive the shield.
+        guard duo.layout?.splitShown == true, view.window != nil, !isShowingGallery, panes.shown.count == 2,
+              privateLockUI.shield == nil else { return nil }
         let host = panes.view
         var frames: [TabID: CGRect] = [:]
         var pictures: [TabID: UIView] = [:]
@@ -211,6 +214,7 @@ extension BrowserViewController {
             let rest = slot.frame
             picture.frame = goneFrame
             picture.isUserInteractionEnabled = false
+            picture.tag = Self.panePictureTag
             host.addSubview(picture)
             // The picture closes toward the edge its pane was on.
             let towardLeading = goneFrame.minX < from.minX
@@ -227,6 +231,17 @@ extension BrowserViewController {
             }, completion: Motion.ensured(Motion.reflowSpring) { picture.removeFromSuperview() })
         }
     }
+
+    /// Pictures of panes still leaving go at once: the window changes mode or leaves the front, and
+    /// a private pane's picture must never lie over regular pages or reach the app switcher.
+    func dropPanePictures() {
+        for picture in panes.view.subviews where picture.tag == Self.panePictureTag {
+            picture.layer.removeAllAnimations()
+            picture.removeFromSuperview()
+        }
+    }
+
+    static let panePictureTag = 0x70616E65
 
     /// Swap Sides, from a split's entry: the panes trade pages when the split is on screen, else
     /// only the entry's halves trade places.

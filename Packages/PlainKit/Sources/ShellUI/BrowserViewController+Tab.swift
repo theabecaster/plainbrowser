@@ -429,6 +429,7 @@ extension BrowserViewController {
         if tab.isPrivate != showsPrivateMode {
             // A cover from the other mode must never stay over this one.
             tabsUI.closeCovers.removeAll()
+            dropPanePictures()
             modeCover = beginModeCrossfade()
         } else {
             modeCover = nil
@@ -619,7 +620,9 @@ extension BrowserViewController {
             if isEditingAddress { endAddressEditing() }
             // Skip the cover while a bar swipe owns the page's motion: capturing before
             // `clearPage()` cancels the swipe would install the cover at rest under the finger.
-            if animatesPage, offer != .gallery, view.window != nil,
+            // Nor under the private shield: the last private tab closing itself (`window.close()`)
+            // takes the shield down with it, and the picture would show what it hid.
+            if animatesPage, offer != .gallery, view.window != nil, privateLockUI.shield == nil,
                tabsUI.gallery == nil, tabsUI.galleryTransition == nil,
                !tabsUI.swipe.isActive {
                 let pending = tabsUI.closeCovers.begin()

@@ -500,6 +500,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Browser, the system is asked.
         defaultAskMayHaveChanged()
         refreshDefaultBrowserStatus()
+        focusUI.dictation.askAgain()
     }
 
     private func layOut() {
@@ -1622,6 +1623,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         if !editing {
             launchUI.isFreshSearch = false
             focusUI.intent = nil
+            focusUI.microphoneWaits = false
+            focusUI.dictation.askAgain()
             endDefaultAskRow()
         }
         guard changed || !animated else { return }

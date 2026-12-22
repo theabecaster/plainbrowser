@@ -20414,3 +20414,14 @@ Messages, while buttons worked, until a restart.
   line names it, so the next report says which one it was.
 - **The bar watcher was not the cause**: the freeze came with it, without it, and with it failing. It
   now fails once its last touch is over all the same, as the other watchers do.
+
+## Dictate asks again after a no (2026-12-22)
+
+- **The fault:** Plain asked iOS once per launch, after the first frame, whether speech can be
+  recognised on the phone. A no (a cold start, a language still downloading) kept the microphone out
+  of the field until the next launch.
+- **Now a no is asked again** as the field closes and as Plain comes back to the front, off the main
+  thread. A yes is final for the launch and never asked again. The field's opening waits for nothing.
+- **A yes in an open field:** while the field moves it is held, and the microphone fades in once the
+  field is at rest, so someone who taps search right after launch has it on that visit. In a field at
+  rest it fades in at once. Only while the field is empty; the field's own size does not change.

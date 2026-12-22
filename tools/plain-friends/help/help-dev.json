@@ -15466,6 +15466,11 @@
    "version": "1.0.1",
    "lines": [
     {
+     "kind": "Fixed",
+     "article": "dictate",
+     "text": "If the microphone is missing from the search field, it comes back without restarting Plain."
+    },
+    {
      "kind": "Changed",
      "article": "passport",
      "text": "The rows in your Passport line up, with one arrow at the edge."

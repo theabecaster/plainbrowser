@@ -53,6 +53,10 @@ final class SidePaneUIState {
     }
 
     var controller: SidePaneController?
+    /// Holds everything the pane draws (itself, its divider): the switcher puts the pane away by
+    /// moving and hiding this alone (`+SidePaneAway`), and the pane's own state, layout and
+    /// motion never know. Made with the controller.
+    var stage: SidePaneStage?
     /// The user opened it (More, the edge swipe, History, Find on Page, the Messages button). It
     /// shows where the layout allows (`DuoLayout.sidePaneColumn`), and comes back there after a
     /// fold. On Messages, where the pane cannot show, Messages fills the window instead.
@@ -381,6 +385,9 @@ extension BrowserViewController {
             return false
         }
         let controller = makeSidePaneIfNeeded()
+        // Asked for from outside the switcher (a message's notice, a link): the switcher leaves
+        // first, so the pane never opens out of sight or beside it.
+        if isShowingGallery { dismissGalleryFading() }
         // A close by the divider still settling turns around where the pane is, on the divider's
         // own spring: the state says open, then the spring heads back to the rest.
         if !sidePaneUI.isRequested, let divider = sidePaneUI.divider, divider.isSettlingToClose {
@@ -598,7 +605,7 @@ extension BrowserViewController {
 
     /// How far the pane travels between its column and out of sight past the trailing edge: its
     /// width, the fold its paper crosses, and a little more for its shadowless edge.
-    private func sidePaneTravel(_ column: CGRect) -> CGFloat {
+    func sidePaneTravel(_ column: CGRect) -> CGFloat {
         column.width + foldBefore(column) + Spacing.s
     }
 
@@ -614,13 +621,20 @@ extension BrowserViewController {
         addChild(controller)
         controller.view.translatesAutoresizingMaskIntoConstraints = false
         // Over the pages, the sidebar and the strip; under the chrome, the toast and the search sheet.
-        view.insertSubview(controller.view, aboveSubview: pageAreaTopView)
-        let leading = controller.view.leadingAnchor.constraint(equalTo: view.leadingAnchor)
+        let stage = SidePaneStage(frame: view.bounds)
+        stage.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.insertSubview(stage, aboveSubview: pageAreaTopView)
+        stage.addSubview(controller.view)
+        sidePaneUI.stage = stage
+        // Made while the switcher shows (an unfold): out of sight until it leaves.
+        placeSidePane(away: 1)
+        restSidePaneAway()
+        let leading = controller.view.leadingAnchor.constraint(equalTo: stage.leadingAnchor)
         let width = controller.view.widthAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
             leading, width,
-            controller.view.topAnchor.constraint(equalTo: view.topAnchor),
-            controller.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            controller.view.topAnchor.constraint(equalTo: stage.topAnchor),
+            controller.view.bottomAnchor.constraint(equalTo: stage.bottomAnchor),
         ])
         controller.didMove(toParent: self)
         controller.view.isHidden = true
@@ -838,7 +852,9 @@ extension BrowserViewController {
         sidePaneUI.slideCompletion = completion
         // Nothing is drawn in the background; a slide started there would come back already over,
         // in one frame.
+        // Nor under the switcher, which has put the pane away.
         let animated = animated && view.window?.windowScene?.activationState != .background
+            && sidePaneUI.stage?.isHidden != true
         // Still on its way out (or in) from an earlier call: it turns around from there.
         let inFlight = sidePaneUI.isAnimating && !controller.view.isHidden
         let wasDragging = sidePaneUI.dragColumn != nil

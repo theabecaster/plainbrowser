@@ -20,19 +20,14 @@ extension MessagesEngine {
     /// accepted chain, its devices and the key state that the snapshot and the lists read.
     /// `notice`: the row of a change settled without waiting (`KeyNotice`).
     ///
-    /// A failed write is logged (`WriteFailures`) and owed (`trustOwed`): the pin counts in memory
-    /// at once, and is written again until it is stored (`retryOwedWrites`). Dropping it there
-    /// would also drop a hold the store does not have yet.
+    /// A failed write is logged (`WriteFailures`); the pin stays in memory, as before. Dropping
+    /// it there would also drop a hold the store does not have yet.
     func saveTrust(_ t: ContactTrust, notice: KeyNotice? = nil) async {
         guard let s = scope else { return }
-        // What an earlier failed write of this account left to settle goes with this one.
-        // (One still under way writes its own notice; the rest may be settled twice.)
-        let owed = s.trustOwed[t.accountID]
-        let notice = notice ?? (owed?.failed == true ? owed?.notice : nil)
-        let wasChanged = s.trust[t.accountID]?.state == .changed || owed?.wasChanged == true
+        let wasChanged = s.trust[t.accountID]?.state == .changed
         // History records parked for this sender (a device not learned yet, a key change not
         // accepted yet) are tried again once its pin moves (review N7).
-        let moved = s.trust[t.accountID] != t || owed?.moved == true
+        let moved = s.trust[t.accountID] != t
         s.trust[t.accountID] = t
         if t.accountID == s.own?.account,
            let cached = s.cachedAccountKey, cached.key.publicKey != t.head.list.accountKey {
@@ -42,10 +37,6 @@ extension MessagesEngine {
         guard let store = s.store else { return }
         let now = nowMs
         let account = t.accountID
-        // Owed until the write is known to have landed, so a session that ends meanwhile hands it on.
-        s.trustWrites += 1
-        let write = s.trustWrites
-        s.trustOwed[account] = OwedTrust(pin: t, wasChanged: wasChanged, moved: moved, notice: notice, write: write)
         // A change that starts or ends here is a line in every conversation shared with the
         // account ("Ana's identity changed." / "You accepted Ana's new key.").
         let isChanged = t.state == .changed
@@ -123,21 +114,8 @@ extension MessagesEngine {
             return ([], retry)
         }
         guard s.live else { return }
-        guard let saved else {
-            // With the part of a newer write of this account; its own number, so that one landing
-            // does not end this debt.
-            let other = s.trustOwed[account]
-            s.trustWrites += 1
-            s.trustOwed[account] = OwedTrust(
-                pin: s.trust[account] ?? t, wasChanged: wasChanged || other?.wasChanged == true, moved: moved || other?.moved == true,
-                notice: notice ?? other?.notice, write: s.trustWrites, failed: true
-            )
-            retryOwedWritesLater()
-            return
-        }
-        if s.trustOwed[account]?.write == write { s.trustOwed[account] = nil }
-        for conversation in saved.noted { emit(.messagesChanged(conversationID: conversation)) }
-        if saved.retry { Task { await self.readHistory() } }
+        for conversation in saved?.noted ?? [] { emit(.messagesChanged(conversationID: conversation)) }
+        if saved?.retry == true { Task { await self.readHistory() } }
     }
 
     /// "Ana's identity changed.": one row in each conversation shared with the account, where
@@ -261,11 +239,6 @@ extension MessagesEngine {
     /// from its stored chain, taken as accepted.
     func pin(of account: ID16) async -> ContactTrust? {
         if let t = trust[account] { return t }
-        // A pin the store does not have yet comes before the store's (`saveTrust`).
-        if let owed = scope?.trustOwed[account] {
-            trust[account] = owed.pin
-            return owed.pin
-        }
         guard let store else { return nil }
         struct Loaded: Sendable {
             var record: Data?
@@ -617,11 +590,6 @@ extension MessagesEngine {
     func reconcileTrust(_ account: ID16, key: String, verified: Bool, auto: Bool) async {
         guard account != own?.account, var t = await pin(of: account) else { return }
         let pinned = Base64URL.encode(t.pinnedKey.raw)
-        // The person chose this key here and the record could not take it yet: it is older. Except
-        // a later key they accepted on another device, unless it was taken by itself there while
-        // this one is verified.
-        if let owed = scope?.trustChoicesOwed[account], owed.key == t.pinnedKey, !owed.automatic || !verified,
-           t.state != .changed || (auto && owed.verified) { return }
         if t.state == .changed {
             // Only a new key the account accepted elsewhere is accepted here; a device change on
             // the same key (a fork, protocol §5) stays this device's own question.

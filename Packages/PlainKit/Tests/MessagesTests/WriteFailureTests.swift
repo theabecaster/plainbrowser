@@ -185,68 +185,6 @@ import Testing
         }
     }
 
-    /// A pin whose write failed (here a code the person verified) counts at once and is stored
-    /// once writes work again, never an older one that failed before it.
-    @Test func aVerificationThatCannotBeStoredIsStoredLater() async throws {
-        let pair = try await Pair.friends()
-        let ben = try #require(ID16(uuidString: await pair.ben.accountID))
-        var verified = try #require(await pair.ana.engine.pin(of: ben))
-        verified.markVerified()
-        try await pair.ana.failWrites(.update, on: "contact")
-        var older = verified
-        older.holdForReview(source: .outOfBand(nowMs: 1))
-        await pair.ana.engine.saveTrust(older)
-        await pair.ana.engine.saveTrust(verified)
-        #expect(await pair.ana.engine.pin(of: ben)?.state == .verified)
-        #expect(await pair.ana.storedKeyState(of: ben) == 0)
-
-        try await pair.ana.healWrites(.update, on: "contact")
-        try await eventually("the verified pin is stored") { await pair.ana.storedKeyState(of: ben) == 1 }
-        #expect(await pair.ana.waitingKeyRows() == 0)
-        await pair.stop()
-    }
-
-    /// An Accept whose write failed is stored later with all it settles: the key change's row
-    /// says it was accepted, and a hold is never what the next launch finds.
-    @Test func anAcceptThatCannotBeStoredSettlesItsRowLater() async throws {
-        let pair = try await Pair.friends()
-        let ben = try #require(ID16(uuidString: await pair.ben.accountID))
-        var held = try #require(await pair.ana.engine.pin(of: ben))
-        held.holdForReview(source: .outOfBand(nowMs: 1))
-        await pair.ana.engine.saveTrust(held)
-        #expect(await pair.ana.storedKeyState(of: ben) == 2)
-        #expect(await pair.ana.waitingKeyRows() == 1)
-
-        try await pair.ana.failWrites(.update, on: "contact")
-        await pair.ana.engine.acceptCandidate(ben, verified: false)
-        #expect(await pair.ana.engine.pin(of: ben)?.state == .tofu)
-        #expect(await pair.ana.storedKeyState(of: ben) == 2)
-
-        try await pair.ana.healWrites(.update, on: "contact")
-        try await eventually("the accepted pin is stored") { await pair.ana.storedKeyState(of: ben) == 0 }
-        #expect(await pair.ana.waitingKeyRows() == 0)
-        await pair.stop()
-    }
-
-    /// A trust choice the account's record could not take goes there later, so the account's
-    /// other phones follow it.
-    @Test func aTrustChoiceThatCannotBeNotedReachesTheAccountLater() async throws {
-        let pair = try await Pair.friends()
-        let ben = try #require(ID16(uuidString: await pair.ben.accountID))
-        var verified = try #require(await pair.ana.engine.pin(of: ben))
-        verified.markVerified()
-        await pair.ana.engine.saveTrust(verified)
-        try await pair.ana.failWrites(.insert, on: "engine_value")
-        await pair.ana.engine.noteTrustChoice(ben)
-        #expect(await pair.ana.engine.accountTrust(ben, withOwed: false)?.verified != true)
-        // What decides about a new key of Ben's knows it meanwhile.
-        #expect(await pair.ana.engine.accountTrust(ben)?.verified == true)
-
-        try await pair.ana.healWrites(.insert, on: "engine_value")
-        try await eventually("the account has the choice") { await pair.ana.engine.accountTrust(ben, withOwed: false)?.verified == true }
-        await pair.stop()
-    }
-
     /// Receipts whose write failed go once writes work again, with no new message needed.
     @Test func receiptsThatCannotBeStoredGoLater() async throws {
         let pair = try await Pair.friends()
@@ -302,55 +240,21 @@ import Testing
         await pair.stop()
     }
 
-    /// The person verifies a friend and the disk refuses it all; then a change holds that friend
-    /// before the retry. The account still learns of the check.
-    @Test func aCheckTheDiskRefusedOutlivesALaterHold() async throws {
-        let (pair, gate) = try await heldPair()
-        let ben = try #require(ID16(uuidString: await pair.ben.accountID)), engine = pair.ana.engine
-        await gate.close()
-        try await pair.ana.failWrites(.update, on: "contact")
-        try await pair.ana.failWrites(.insert, on: "engine_value")
-        var pin = try #require(await engine.pin(of: ben))
-        pin.markVerified()
-        await engine.saveTrust(pin)
-        await engine.noteTrustChoice(ben)
-        pin.holdForReview(source: .outOfBand(nowMs: 1))
-        await engine.saveTrust(pin)
-        try await pair.ana.healWrites(.update, on: "contact")
-        try await pair.ana.healWrites(.insert, on: "engine_value")
-
-        await gate.open()
-        try await eventually("the account has the check") { await engine.accountTrust(ben, withOwed: false)?.verified == true }
-        try await eventually("the pin is stored") { await engine.pinsStored }
-        await pair.stop()
-    }
-
-    /// The session ends while a pin, its choice and a draft are still owed: the same account
-    /// signing in again writes them.
+    /// The session ends while a draft is still owed: the same account signing in again writes it.
     @Test func whatIsOwedOutlivesTheSession() async throws {
         let (pair, gate) = try await heldPair()
-        let ben = try #require(ID16(uuidString: await pair.ben.accountID)), engine = pair.ana.engine
+        let engine = pair.ana.engine
         await gate.close()
-        try await pair.ana.failWrites(.update, on: "contact")
         try await pair.ana.failWrites(.insert, on: "draft")
-        var pin = try #require(await engine.pin(of: ben))
-        pin.markVerified()
-        await engine.saveTrust(pin)
-        try await pair.ana.failWrites(.insert, on: "engine_value")
-        await engine.noteTrustChoice(ben)
         await engine.setDraft("see you at", conversationID: pair.conversation)
         await pair.server.expireSessions(of: "ana")
         await pair.server.dropStreams()
         try await eventually("Ana is signed out") { await pair.ana.probe.account.isReady == false }
-        try await pair.ana.healWrites(.update, on: "contact")
         try await pair.ana.healWrites(.insert, on: "draft")
-        try await pair.ana.healWrites(.insert, on: "engine_value")
 
         await gate.open()
         try await engine.signInForDevelopment(name: "ana")
         try await eventually("Ana is back") { await pair.ana.probe.account.isReady }
-        try await eventually("the pin is stored") { await pair.ana.storedKeyState(of: ben) == 1 }
-        try await eventually("the account has the choice") { await engine.accountTrust(ben, withOwed: false)?.verified == true }
         try await eventually("the draft is stored") { await pair.ana.storedDraft(in: pair.conversation) == "see you at" }
         await pair.stop()
     }
@@ -444,8 +348,6 @@ private actor RetryGate {
 enum FailingWrite: String { case insert = "INSERT", update = "UPDATE", delete = "DELETE" }
 
 extension MessagesEngine {
-    var pinsStored: Bool { current.trustOwed.isEmpty }
-
     /// A pass over the refused writes ended with nothing left owed.
     var retriesEnded: Bool { current.owedWritesRetry == nil && current.owedWriteTries == 0 }
 
@@ -489,16 +391,6 @@ extension TestDevice {
     func healReads(of table: String) async throws {
         let store = try #require(await engine.store)
         try await store.write { db in try db.execute(sql: "DROP VIEW temp.\(table)") }
-    }
-
-    /// The key state stored for `account` (0 tofu, 1 verified, 2 changed).
-    func storedKeyState(of account: ID16) async -> Int64? {
-        await stored { db in try db.int("SELECT key_state FROM contact WHERE account_id = ?", [account.uuidString]) }
-    }
-
-    /// Key change rows still waiting for an Accept.
-    func waitingKeyRows() async -> Int64? {
-        await stored { db in try db.int("SELECT count(*) FROM key_notice WHERE accepted_at IS NULL") }
     }
 
     /// The name this phone keeps for `account`.

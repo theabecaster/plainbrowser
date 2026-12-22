@@ -5,37 +5,11 @@ import PlainSQLite
 import Synchronization
 
 // Writes the disk refused (full, an I/O error, a lock held too long) and that may not be lost:
-// pins and trust choices, drafts, receipts and the announcement of a new name or photo. Each is
-// kept in memory by the write that failed; one retry for all of them tries again, waiting longer
-// each time (`FixedChoices.messagesOwedWriteBackoff`). A write that lands costs nothing here.
+// drafts, receipts and the announcement of a new name or photo. Each is kept in memory by the
+// write that failed; one retry for all of them tries again, waiting longer each time
+// (`FixedChoices.messagesOwedWriteBackoff`). A write that lands costs nothing here. Pins and trust
+// choices are not among them: a failed one is only logged (`saveTrust`, `noteTrustChoice`).
 extension MessagesEngine {
-    /// A pin the store does not have yet, with what its write settles beside it.
-    struct OwedTrust: Sendable {
-        var pin: ContactTrust
-        /// The store still holds a change this pin ended: its rows and held commits wait.
-        var wasChanged: Bool
-        /// The pin moved: history records parked for the sender are tried again.
-        var moved: Bool
-        var notice: KeyNotice?
-        /// Its write (`AccountSession.trustWrites`); under way until `failed`.
-        var write: Int
-        var failed = false
-    }
-
-    /// A choice as it was made: a change that comes before it is stored does not undo it.
-    struct OwedTrustChoice: Sendable, Equatable {
-        var key: Bytes32
-        var verified: Bool
-        var automatic: Bool
-        /// Its place in `AccountSession.trustWrites`.
-        var write: Int
-
-        func op(_ account: ID16) -> SettingsOp {
-            let key = Base64URL.encode(key.raw)
-            return automatic && !verified ? .trustAuto(account.uuidString, key: key) : .trust(account.uuidString, key: key, verified: verified)
-        }
-    }
-
     struct UnsavedDraft: Sendable {
         var text: String
         var mentions: [MentionRange]
@@ -71,7 +45,7 @@ extension MessagesEngine {
     }
 
     private func owesWrites(_ s: AccountSession) -> Bool {
-        s.trustOwed.values.contains(where: \.failed) || !s.trustChoicesOwed.isEmpty || !s.unsavedDrafts.isEmpty || s.stored?.profileAnnounceOwed != nil
+        !s.unsavedDrafts.isEmpty || s.stored?.profileAnnounceOwed != nil
             || !s.pendingDelivered.isEmpty || !s.pendingRead.isEmpty
     }
 
@@ -81,7 +55,6 @@ extension MessagesEngine {
         current.owedWritesRetry = nil
         await inSession(key) {
             // Each keeps what still fails, and asks for the next try itself.
-            await self.retryOwedTrust()
             await self.retryReceipts()
             await self.retryUnsavedDrafts()
             await self.resumeProfileAnnounce()
@@ -100,28 +73,6 @@ extension MessagesEngine {
         guard let s = scope, s.owedWritesRetry == nil else { return }
         // Something still waits for work under way (an announcement): looked at once more.
         if owesWrites(s) { retryOwedWritesLater() } else { s.owedWriteTries = 0 }
-    }
-
-    // MARK: Trust
-
-    private func retryOwedTrust() async {
-        guard let s = scope else { return }
-        var stored = false
-        for account in Array(s.trustOwed.keys) {
-            // The pin as it is now. One that moves while this write runs has a write of its own,
-            // which may land first: then the newest goes once more.
-            while s.live, let owed = s.trustOwed[account], owed.failed {
-                let pin = s.trust[account] ?? owed.pin
-                await saveTrust(pin)
-                guard s.live, s.trustOwed[account] == nil else { break }
-                stored = true
-                guard let now = s.trust[account], now != pin else { break }
-                s.trustWrites += 1
-                s.trustOwed[account] = OwedTrust(pin: now, wasChanged: false, moved: false, notice: nil, write: s.trustWrites, failed: true)
-            }
-        }
-        for (account, choice) in s.trustChoicesOwed where s.live { await writeTrustChoice(choice, of: account) }
-        if stored, s.live { await publishAll() }
     }
 
     // MARK: Drafts

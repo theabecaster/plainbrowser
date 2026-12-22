@@ -513,23 +513,35 @@ import Testing
         await stop(f, ben2)
     }
 
-    /// The account has this phone's write, the disk does not, and the server goes back to an older
-    /// copy: another phone's choice that came with the write is not taken away.
-    @Test func anOlderCopyAfterAFailedWriteTakesNothingAway() async throws {
+    /// Another phone's choice was read here but not stored (the disk refused it, or this phone's own
+    /// write failed after the read), and the server goes back to an older copy: the choice stays.
+    @Test(arguments: [true, false]) func anOlderCopyTakesNoSeenChoiceAway(diskIsFull: Bool) async throws {
         let f = try await friends(), engine = f.engine, ben = f.ben, server = f.pair.server
+        await engine.setActive(false)
+        try await otherPhone(f, marks: nil)
         await engine.syncSettings()
         try await otherPhone(f, marks: "later")
-        try await f.pair.ana.failWrites(.update, on: "engine_value")
-        try await f.pair.ana.failWrites(.insert, on: "engine_value")
+        if diskIsFull {
+            try await f.pair.ana.failWrites(.insert, on: "engine_value")
+            try await f.pair.ana.failWrites(.update, on: "engine_value")
+        } else {
+            #expect(await engine.noteSettings([.hideMedia(f.pair.conversation, true)]))
+            await server.refuse("PUT /v1/account/settings", times: 100, status: 503, code: "unavailable")
+        }
         await engine.syncSettings()
         await server.rollBackSettings("ana")
-        try await f.pair.ana.healWrites(.update, on: "engine_value")
-        try await f.pair.ana.healWrites(.insert, on: "engine_value")
+        #expect(try await accountsMark(f)?.key != "later", "the older copy has it too")
+        if diskIsFull {
+            try await f.pair.ana.healWrites(.insert, on: "engine_value")
+            try await f.pair.ana.healWrites(.update, on: "engine_value")
+        } else {
+            await server.refuse("PUT /v1/account/settings", times: 0, status: 503, code: "unavailable")
+        }
         await engine.syncSettings()
-        #expect(await engine.accountTrust(ben)?.key == "later")
-        #expect(await engine.accountTrust(ben)?.verified == true)
         await engine.forgetSeen()
         #expect(await engine.accountTrust(ben)?.key == "later", "it is not on the disk")
+        #expect(await engine.accountTrust(ben)?.verified == true)
+        if !diskIsFull { #expect(try await accountsMark(f)?.key == "later", "this phone wrote over it") }
         await stop(f)
     }
 

@@ -447,7 +447,7 @@ extension BrowserViewController {
         )
         alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
         // The system's own word for Redo, in its language.
-        let action = undoes ? String(localized: "Undo") : own.redoMenuTitle(forUndoActionName: "")
+        let action = undoes ? String(localized: "Undo") : TabUndoOffer.redoWord
         alert.addAction(UIAlertAction(title: action, style: .default) { [weak self] _ in
             guard let own = self?.gestureUI.closeUndo else { return }
             if undoes { own.undo() } else { own.redo() }

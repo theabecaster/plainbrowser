@@ -13,7 +13,7 @@ struct TabUndoOfferTests {
     private func split() -> UndoManager {
         let undo = UndoManager()
         undo.levelsOfUndo = 1
-        SplitUndo.register(on: undo, target: target, name: "Split Tabs", back: { _ in true }, forth: { _ in true })
+        SplitUndo.register(on: undo, target: target, name: "Split Tabs", back: { _ in }, forth: { _ in })
         return undo
     }
 
@@ -48,7 +48,7 @@ struct TabUndoOfferTests {
         let own = split()
         own.undo()
         #expect(own.redoMenuItemTitle == "Redo Split Tabs")
-        #expect(own.redoMenuTitle(forUndoActionName: "") == "Redo")
+        #expect(TabUndoOffer.redoWord == "Redo")
     }
 
     @Test func theSystemsAlertCoversTheBrowsersOwn() {

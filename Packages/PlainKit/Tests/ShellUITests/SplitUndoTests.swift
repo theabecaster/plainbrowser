@@ -23,8 +23,8 @@ struct SplitUndoTests {
         let splits = Splits()
         SplitUndo.register(
             on: undo, target: splits, name: "Split Tabs",
-            back: { $0.isSplit = false; $0.steps.append("separate"); return true },
-            forth: { $0.isSplit = true; $0.steps.append("combine"); return true }
+            back: { $0.isSplit = false; $0.steps.append("separate") },
+            forth: { $0.isSplit = true; $0.steps.append("combine") }
         )
         #expect(undo.canUndo && !undo.canRedo)
         #expect(undo.undoActionName == "Split Tabs")
@@ -48,22 +48,12 @@ struct SplitUndoTests {
         let undo = manager()
         let splits = Splits()
         for name in ["Split Tabs", "Separate Tabs"] {
-            SplitUndo.register(on: undo, target: splits, name: name, back: { $0.steps.append("back"); return true }, forth: { $0.steps.append("forth"); return true })
+            SplitUndo.register(on: undo, target: splits, name: name, back: { $0.steps.append("back") }, forth: { $0.steps.append("forth") })
         }
         #expect(undo.undoActionName == "Separate Tabs")
         undo.undo()
         #expect(splits.steps == ["back"], "only the last change")
         #expect(!undo.canUndo)
         #expect(undo.redoActionName == "Separate Tabs")
-    }
-
-    @Test func aStepThatChangedNothingRegistersNoOpposite() {
-        let undo = manager()
-        let splits = Splits()
-        SplitUndo.register(on: undo, target: splits, name: "Split Tabs", back: { _ in true }, forth: { _ in false })
-        undo.undo()
-        #expect(undo.canRedo)
-        undo.redo()
-        #expect(!undo.canUndo && !undo.canRedo, "the redo could not split: nothing to undo")
     }
 }

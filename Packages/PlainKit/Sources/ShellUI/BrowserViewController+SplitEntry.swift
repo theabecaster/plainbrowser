@@ -26,15 +26,14 @@ extension BrowserViewController {
             registerUndoSplitChange(
                 String(localized: "Separate Tabs"),
                 back: { browser in
-                    guard browser.session.tabs.pair(left, right, focused: focused, show: false) else { return false }
+                    browser.session.tabs.pair(left, right, focused: focused, show: false)
                     browser.settlePanesWithStore()
                     browser.tabsDidChange()
-                    return true
                 },
-                // Only that pair: the other half may have been given another page since.
+                // Only that pair: Open in Other Pane may have given the other half another page since.
                 forth: { browser in
-                    guard let split = browser.session.tabs.split(of: left), split.tabs.contains(right) else { return false }
-                    return browser.applySeparate(containing: left)
+                    guard let split = browser.session.tabs.split(of: left), split.tabs.contains(right) else { return }
+                    browser.applySeparate(split.id)
                 }
             )
         }
@@ -53,11 +52,9 @@ extension BrowserViewController {
     }
 
     /// An undo or a redo: the split is a new one each time the two pair, so it is found by a tab.
-    /// False when the tab is in no split any more.
-    private func applySeparate(containing tab: TabID) -> Bool {
-        guard let split = session.tabs.split(of: tab) else { return false }
+    private func applySeparate(containing tab: TabID) {
+        guard let split = session.tabs.split(of: tab) else { return }
         applySeparate(split.id)
-        return true
     }
 
     /// A tab dragged onto another's row in the sidebar (owner, 2026-12-02: "hover a tab over
@@ -93,11 +90,10 @@ extension BrowserViewController {
         registerUndoSplitChange(
             String(localized: "Split Tabs"),
             back: { browser in
-                guard browser.applySeparate(containing: id) else { return false }
+                browser.applySeparate(containing: id)
                 if let before, browser.currentTab?.id != before, browser.session.tabs.entry(before) != nil {
                     browser.show(browser.session.tabs.tab(before))
                 }
-                return true
             },
             forth: { browser in browser.applyPair(left, right, focused: focused) }
         )
@@ -139,8 +135,8 @@ extension BrowserViewController {
     /// One undo for a change of a split from the list (combine, separate), with its redo, on the
     /// browser's undo manager, as a close's: ⌘Z, ⇧⌘Z, a shake or the Edit menu (`SplitUndo`).
     private func registerUndoSplitChange(
-        _ name: String, back: @escaping @MainActor (BrowserViewController) -> Bool,
-        forth: @escaping @MainActor (BrowserViewController) -> Bool
+        _ name: String, back: @escaping @MainActor (BrowserViewController) -> Void,
+        forth: @escaping @MainActor (BrowserViewController) -> Void
     ) {
         SplitUndo.register(on: gestureUI.closeUndo, target: self, name: name, back: back, forth: forth)
         claimKeyFocusIfFree()

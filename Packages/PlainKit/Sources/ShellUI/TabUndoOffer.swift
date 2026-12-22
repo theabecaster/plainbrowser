@@ -7,6 +7,11 @@ import Foundation
 enum TabUndoOffer {
     case undo, redo
 
+    /// "Redo" in the system's words: the title of a redo with no name, less the space left for one.
+    static var redoWord: String {
+        UndoManager().redoMenuTitle(forUndoActionName: "").trimmingCharacters(in: .whitespaces)
+    }
+
     /// ⇧⌘Z redoes the browser's change: there is one, and what holds the keys has no typing of its
     /// own to undo or redo (a page's form comes first).
     static func redoes(own: UndoManager, focused: UndoManager?) -> Bool {

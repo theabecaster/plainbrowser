@@ -104,7 +104,8 @@ final class NewTabTests: XCTestCase {
     }
 
     private func addTabsFromNoTabs(_ app: XCUIApplication, leavingBy shortcutID: String, name: String) throws {
-        if app.textFields["searchField"].hasKeyboardFocus { closeSheet(app) }
+        let field = app.textFields["searchField"]
+        if field.exists && field.hasKeyboardFocus { closeSheet(app) }
         let shortcut = app.buttons[shortcutID]
         XCTAssertTrue(shortcut.waitFor(timeout: 3) && shortcut.isHittable, "no tabs, at rest")
         attachShowingScreen("\(name)-no-tabs")

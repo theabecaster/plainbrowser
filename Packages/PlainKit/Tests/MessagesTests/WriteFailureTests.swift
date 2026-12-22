@@ -314,6 +314,20 @@ import Testing
         await pair.stop()
     }
 
+    /// A held message released late into the open chat is behind the read position. Its sender
+    /// still hears it was read: only a read tried again may have been told already.
+    @Test func aLateMessageBehindTheReadPositionIsStillRead() async throws {
+        let pair = try await Pair.friends()
+        let ben = pair.ben.engine, chat = pair.conversation
+        await ben.markRead(conversationID: chat)
+        try await eventually("nothing waits") { await pair.ben.waitingReads() == 0 }
+        await pair.server.holdBundles(of: "ben", true)
+        try await ben.landLate(seq: 1, from: #require(ID16(uuidString: await pair.ana.accountID)), in: #require(ID16(uuidString: chat)))
+        #expect(await pair.ben.waitingReads() == 1)
+        await pair.server.holdBundles(of: "ben", false)
+        await pair.stop()
+    }
+
     /// A server's error code reaches a public log only when it is the server's own short
     /// constant; any other text it sent (it may echo what was asked) is left out.
     @Test func onlyShortServerCodesAreLoggedInPublic() {
@@ -322,6 +336,16 @@ import Testing
         #expect(MessagesEngine.publicCode("") == "?")
         #expect(MessagesEngine.publicCode("Hello Ana, see you at 5") == "?")
         #expect(MessagesEngine.publicCode(String(repeating: "a", count: 41)) == "?")
+    }
+}
+
+extension MessagesEngine {
+    /// What applying a message read on screen leaves for its receipts, and their flush.
+    fileprivate func landLate(seq: UInt64, from sender: ID16, in conversation: ID16) async {
+        let client = Identifiers.makeClientID(nowMs: nowMs)
+        pendingDelivered[conversation, default: [:]][sender, default: []].append(client)
+        pendingRead[conversation, default: [:]][sender, default: []].append(ReadTarget(client: client, seq: seq))
+        await flushReceipts()
     }
 }
 

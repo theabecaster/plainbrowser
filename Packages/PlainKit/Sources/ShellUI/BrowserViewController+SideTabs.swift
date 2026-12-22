@@ -234,6 +234,8 @@ extension BrowserViewController {
         duo.sidebar = sidebar
         duo.sideTabs = source
         duo.sidebarWidth = width
+        // Restored open, it never settles: it rests once this layout pass is done.
+        DispatchQueue.main.async { [weak sidebar] in sidebar?.restShadow() }
         return sidebar
     }
 
@@ -424,6 +426,7 @@ extension BrowserViewController {
             duo.sidebarInterval = nil
             duo.sidebar?.view.isHidden = duo.layout?.sidebar == .hidden
             applySidebarToggle()
+            duo.sidebar?.restShadow()
             // At rest narrower than Expanded, it is back under the chrome.
             if duo.layout?.sidebarFloats != true { raiseSidebarOverChrome(false) }
             let rested = duo.layout?.sidebar.rawValue ?? "hidden"

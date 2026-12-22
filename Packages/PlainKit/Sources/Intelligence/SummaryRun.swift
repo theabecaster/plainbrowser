@@ -390,6 +390,10 @@ public struct SummaryBudgets: Sendable {
                     return finish(.failed(SummaryKind(request.subject) == .page ? .tooLong : .failed))
                 }
                 fitted = await fit(request, condense: condense, scale: scale)
+                guard !Task.isCancelled else {
+                    signposter.endInterval(Signposts.summaryWrite, writeState, "cancelled")
+                    return
+                }
             } catch let error where retryReason(after: error) != nil {
                 // A passing failure before a point: once more after a short wait, if still early.
                 let reason = retryReason(after: error) ?? ""
@@ -402,7 +406,10 @@ public struct SummaryBudgets: Sendable {
                 }
                 // A model that is really gone (not only held for a moment) is not asked again.
                 var isGone = false
-                if error as? SummaryModelError == .unavailable { isGone = await !model.availability().isAvailable }
+                if error as? SummaryModelError == .unavailable {
+                    let answer = try? await abandoning(after: budgets.modelSilence) { [model] in await model.availability() }
+                    isGone = (answer ?? nil)?.isAvailable != true
+                }
                 guard !Task.isCancelled else {
                     signposter.endInterval(Signposts.summaryWrite, writeState, "cancelled")
                     return
@@ -544,6 +551,7 @@ public struct SummaryBudgets: Sendable {
         }
         update { $0.stage = stage }
         endSignposts(stage == .done ? .done : .failed)
+        loading?.cancel()
         task = nil
     }
 

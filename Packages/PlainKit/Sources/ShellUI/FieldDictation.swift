@@ -213,7 +213,8 @@ final class FieldDictation {
     /// Returns once the run just ended has let go of the recogniser and the microphone, at most
     /// `FixedChoices.dictationReleaseLimit` after its end. Nil when nothing holds them.
     var released: (@MainActor () async -> Void)? {
-        releasing.map { releasing in { await releasing.value } }
+        guard let releasing else { return nil }
+        return { await releasing.value }
     }
 
     /// Stops the audio (submitted now, in order with any later start) and follows its end.

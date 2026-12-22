@@ -20238,7 +20238,7 @@ drop-downs and modals stand to the left, upright and on its side.
   (the page beside a side pane or a sidebar), the pill over the bottom bar, where nothing moves.
   System sheets and alerts were already centered on the window; menus and popovers point at their
   button.
-- **Open, for the owner:** the pill itself, the search dropdown that grows from it, and the host
-  while reading, which sits where the pill's text was. Centered with today's buttons the pill would be
-  41 pt wide upright, so centering it means moving buttons.
+- **Not part of this:** the pill, the search dropdown that grows from it, and the host while reading.
+  Centered with today's buttons the pill would be 41 pt wide upright, so centering it means moving
+  buttons. That is its own change.
 - Tests: `OverlayCenteringTests`.

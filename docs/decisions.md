@@ -20220,3 +20220,21 @@ elegant, in 1.0. After the intro's page, Plain now asks at most twice more.
   opens and the system is not asked.
 - **People from before the asks.** A card they closed counts as the first ask, ended the day this
   build first runs. No ask shows until they have met the setup update intro, nor on the day it shows.
+
+## Touches whose end never comes (2026-12-22, gesture-freeze)
+
+The owner's Duo, twice, after a fold and a lock: no page scrolled or took a tap, in any tab or in
+Messages, while buttons worked, until a restart.
+
+- **What a simulator shows.** When the browser's edge swipe never hears its finger lift, it stays
+  active on the browser's view, and UIKit lets no scroll or tap under that view begin. New tabs load
+  and are as stuck. The Duo's system bar is outside that view, so its buttons work. Leaving and
+  returning does not end it. That is the owner's picture. It is not
+  proved that the phone lost a touch this way: folding open under a finger, leaving with a finger
+  down and an idle lock all cancelled their touches properly in the simulator.
+- **Off the screen, nothing holds a touch.** When the window's scene enters the background, and again
+  as it returns, every recognizer in the window still in a gesture is turned off and on, UIKit's own
+  way to cancel it (`StaleTouches`). It takes the path it takes when the system cancels it. A log
+  line names it, so the next report says which one it was.
+- **The bar watcher was not the cause**: the freeze came with it, without it, and with it failing. It
+  now fails once its last touch is over all the same, as the other watchers do.

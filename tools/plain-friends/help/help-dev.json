@@ -11224,7 +11224,7 @@
    "name": "New Tab",
    "where": "Bar, + (iPad, Duo unfolded)",
    "does": "opens a new empty tab; touch and hold it for a tab of the other kind",
-   "shows": "on iPad and the Duo, on every page and new tab; not on other iPhones (by design: New Tab is in More); not with the sidebar layout (it's in the sidebar)",
+   "shows": "on iPad and the Duo, on every page and new tab, with no tabs too; not on other iPhones (by design: New Tab is in More); not with the sidebar layout (it's in the sidebar)",
    "article": "new-tab"
   },
   {
@@ -11736,7 +11736,7 @@
    "name": "New Tab",
    "where": "More, New Tab (iPhone bar only)",
    "does": "opens a new tab",
-   "shows": "on iPhone, where the bar has no +; not on the Duo or iPad, whose bar has + (by design); not when no tab is open at all",
+   "shows": "on iPhone, where the bar has no +; not on the Duo or iPad, whose bar has + (by design)",
    "article": "new-tab"
   },
   {
@@ -15433,6 +15433,26 @@
      "kind": "New",
      "article": "about-plain",
      "text": "Plain now speaks Spanish. It follows your iPhone's language."
+    },
+    {
+     "kind": "Fixed",
+     "article": "fix-page-wont-load",
+     "text": "A swipe that gets stuck no longer keeps pages from scrolling or taking taps once you leave Plain and come back."
+    },
+    {
+     "kind": "Fixed",
+     "article": "new-tab",
+     "text": "With no tabs open you can now add tabs, regular or private: + on iPad and iPhone Duo, More then New Tab on iPhone."
+    },
+    {
+     "kind": "Fixed",
+     "article": "private-tabs",
+     "text": "The start screen's buttons no longer go missing, in private or regular tabs."
+    },
+    {
+     "kind": "Fixed",
+     "article": "new-tab",
+     "text": "On iPad and the unfolded iPhone Duo, the empty band under the address bar is gone when no tabs are open."
     }
    ]
   }

@@ -1,5 +1,6 @@
 #if os(iOS)
 import BrowserCore
+import DesignSystem
 @testable import FeatureUI
 import Foundation
 import Messages

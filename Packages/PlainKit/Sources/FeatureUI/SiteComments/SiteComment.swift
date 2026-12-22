@@ -250,10 +250,10 @@ enum SiteCommentsWording {
 
     static func replying(to handle: String) -> String { String(localized: "Replying to @\(handle)") }
     static func replies(_ count: Int) -> String {
-        count == 1 ? String(localized: "1 Reply") : String(localized: "\(count) Replies")
+        String(localized: "\(count) Replies")
     }
     static func moreReplies(_ count: Int) -> String {
-        count == 1 ? String(localized: "1 More Reply") : String(localized: "\(count) More Replies")
+        String(localized: "\(count) More Replies")
     }
     /// The rule by its name, never its number: a number means nothing to the person reading it.
     static func banned(rule: Int?) -> String {
@@ -331,17 +331,17 @@ enum SiteCommentsWording {
     }
 
     static func likes(_ count: Int) -> String {
-        count == 1 ? String(localized: "1 like") : String(localized: "\(count) likes")
+        String(localized: "\(count) likes")
     }
     static func spokenReplies(_ count: Int) -> String {
-        count == 1 ? String(localized: "1 reply") : String(localized: "\(count) replies")
+        String(localized: "\(count) replies")
     }
     static func charactersLeft(_ count: Int) -> String {
-        count == 1 ? String(localized: "1 character left") : String(localized: "\(count) characters left")
+        String(localized: "\(count) characters left")
     }
     /// Past the limit, VoiceOver hears by how much, not "0 characters left" (review §4).
     static func charactersOver(_ count: Int) -> String {
-        count == 1 ? String(localized: "1 character over the limit") : String(localized: "\(count) characters over the limit")
+        String(localized: "\(count) characters over the limit")
     }
     /// The counter, spoken: what is left, or how far over.
     static func counter(_ left: Int) -> String { left < 0 ? charactersOver(-left) : charactersLeft(left) }

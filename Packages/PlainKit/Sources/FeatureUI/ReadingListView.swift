@@ -22,14 +22,14 @@ public struct ReadingListView: View {
     public var body: some View {
         NavigationStack {
             List {
-                SheetSearchRow(prompt: "Search Reading List", text: $model.query)
+                SheetSearchRow(prompt: String(localized: "Search Reading List"), text: $model.query)
                 if !model.unread.isEmpty {
                     Section {
                         rows(model.unread)
                     }
                 }
                 if !model.read.isEmpty {
-                    Section("Read") {
+                    Section(String(localized: "readingList.section.read", defaultValue: "Read", comment: "Reading List section header: the pages already read")) {
                         rows(model.read)
                     }
                 }
@@ -48,7 +48,7 @@ public struct ReadingListView: View {
                     }
                 }
             }
-            .sheetTitle("Reading List", onDone: onDone)
+            .sheetTitle(String(localized: "Reading List"), onDone: onDone)
             .alert(model.errorMessage ?? "", isPresented: Binding(
                 get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } }
             )) {
@@ -113,7 +113,10 @@ struct ReadingListRowView: View {
         }
         .tint(.primary)
         .accessibilityIdentifier("readingListRow")
-        .accessibilityValue(row.isRead ? "Read" : "Unread")
+        // One page's state, not the Read section's heading over many (Spanish: "Leída", "Leídas").
+        .accessibilityValue(row.isRead
+            ? String(localized: "readingList.row.read", defaultValue: "Read", comment: "VoiceOver value: this page has been read")
+            : String(localized: "readingList.row.unread", defaultValue: "Unread", comment: "VoiceOver value: this page has not been read"))
     }
 }
 

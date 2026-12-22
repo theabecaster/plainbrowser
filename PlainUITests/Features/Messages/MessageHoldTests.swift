@@ -161,7 +161,7 @@ final class MessageHoldTests: XCTestCase {
             NSPredicate(format: "identifier BEGINSWITH 'chat.bubble' AND label CONTAINS %@", "Not yet, send it")
         ).firstMatch
         XCTAssertTrue(reply.waitFor(timeout: 5), "the reply stays")
-        let gone = NSPredicate { _, _ in reply.label.contains("Original message not available") }
+        let gone = NSPredicate { _, _ in reply.label.contains(L("Original message not available")) }
         XCTAssertEqual(
             XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: gone, object: nil)], timeout: 5), .completed,
             "the reply's quote reads as gone (label: \(reply.label))"
@@ -187,7 +187,7 @@ final class MessageHoldTests: XCTestCase {
         XCTAssertLessThan(undo.frame.minY, delete.frame.minY, "Undo Send first, Delete for Me last")
         delete.tap()
         XCTAssertTrue(sent.waitForAbsence(timeout: 5), "the own message leaves the chat")
-        XCTAssertFalse(app.staticTexts["You unsent a message."].exists, "Delete for Me is no unsend")
+        XCTAssertFalse(app.staticTexts[L("You unsent a message.")].exists, "Delete for Me is no unsend")
     }
 
     /// A message of every kind, held: one shot each with the menu up (the matrix's sheets).
@@ -333,7 +333,7 @@ final class MessageHoldTests: XCTestCase {
     /// The first line of the bubble's text, from the row's top: under the sender's name when
     /// the row says it (the first message of someone's run in a group).
     private func bubbleLine(of row: XCUIElement) -> CGFloat {
-        row.label.contains("Seen by") || row.frame.height > 60 ? min(40, row.frame.height / 2) : min(20, row.frame.height / 2)
+        row.label.contains(L("Seen by")) || row.frame.height > 60 ? min(40, row.frame.height / 2) : min(20, row.frame.height / 2)
     }
 
     /// A point on the message's text. `low`: under a quote (a target of its own).

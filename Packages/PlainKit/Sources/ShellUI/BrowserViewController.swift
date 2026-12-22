@@ -433,7 +433,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         session.pool.onTranslationFailed = { [weak self] tab in
             guard let self, tab === self.currentTab else { return }
             // The user waited for the translation: the warning, with its toast (haptics plan, §4.2).
-            self.showToastWhenFree { [weak self] in self?.tabsUI.toast.show("This page couldn't be translated", haptic: .failed) }
+            self.showToastWhenFree { [weak self] in self?.tabsUI.toast.show(String(localized: "This page couldn't be translated"), haptic: .failed) }
         }
         session.pool.onMemoryWarning = { [weak self] in
             self?.tabsUI.previews = [:]
@@ -452,6 +452,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             self, selector: #selector(sidePaneSceneDidEnterBackground(_:)),
             name: UIScene.didEnterBackgroundNotification, object: nil
         )
+        // Again on the way back: the Duo may fold or unfold while Plain is away.
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(sceneWillEnterForeground(_:)),
+            name: UIScene.willEnterForegroundNotification, object: nil
+        )
         // The window's undo can bring a page back, whichever way it was asked (`browserUndoDidAct`).
         let undo = gestureUI.closeUndo
         for name in [NSNotification.Name.NSUndoManagerWillUndoChange, .NSUndoManagerWillRedoChange] {
@@ -469,6 +474,18 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         for name in [UIAccessibility.voiceOverStatusDidChangeNotification, UIAccessibility.switchControlStatusDidChangeNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(assistiveTechChanged), name: name, object: nil)
         }
+    }
+
+    /// This window's scene comes back: no finger is on it yet.
+    @objc private func sceneWillEnterForeground(_ notification: Notification) {
+        guard let scene = view.window?.windowScene, (notification.object as? UIScene) === scene else { return }
+        dropStaleTouches()
+    }
+
+    /// The window's gestures and watchers let go of touches whose end never came (`StaleTouches`).
+    /// The system's own windows (the keyboard, menus) are its to look after.
+    func dropStaleTouches() {
+        if let window = view.window { StaleTouches.drop(in: window) }
     }
 
     /// Back from the background: idle tabs move to the archive.
@@ -589,9 +606,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             duo.top.pillHeight as NSLayoutConstraint,
 
             // The toast floats just above the pill, centered on it (under a top bar: low on the
-            // page, `+TopBar`).
+            // page and centered there, `TopBarLayout.overlayCenter`).
             duo.top.toastOverPill as NSLayoutConstraint,
-            tabsUI.toast.centerXAnchor.constraint(equalTo: pill.centerXAnchor),
+            tabsUI.toast.centerXAnchor.constraint(equalTo: duo.top.overlayCenter.centerXAnchor),
             tabsUI.toast.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget),
             tabsUI.toast.widthAnchor.constraint(lessThanOrEqualTo: pill.widthAnchor),
         ] + capWidth(centerX: row.centerXAnchor, width: row.widthAnchor))
@@ -722,7 +739,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         barGateObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.willResignActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.barGate.appLeftFront() }
+            MainActor.assumeIsolated {
+                self?.barGate.appLeftFront()
+                // Its watchers wait for no touch from before, ended or not (`StaleTouches`).
+                self?.barWatchers.forEach { $0.cancelTouches() }
+            }
         }
     }
 
@@ -2587,24 +2608,24 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // The address row: Back, Forward, the host, Copy Link, Reload or Stop.
         var back: UIAction?
         if rules.back.isVisible {
-            let action = UIAction(title: "Back", image: UIImage(systemName: "chevron.backward")) { [weak self] _ in self?.goBack() }
+            let action = UIAction(title: String(localized: "Back"), image: UIImage(systemName: "chevron.backward")) { [weak self] _ in self?.goBack() }
             if !rules.back.isEnabled { action.attributes = .disabled }
             action.accessibilityIdentifier = "pageSheet.back"
             back = action
         }
         var forward: UIAction?
         if rules.forward.isVisible {
-            let action = UIAction(title: "Forward", image: UIImage(systemName: "chevron.forward")) { [weak self] _ in self?.goForward() }
+            let action = UIAction(title: String(localized: "Forward"), image: UIImage(systemName: "chevron.forward")) { [weak self] _ in self?.goForward() }
             if !rules.forward.isEnabled { action.attributes = .disabled }
             action.accessibilityIdentifier = "pageSheet.forward"
             forward = action
         }
-        let copy = UIAction(title: "Copy Link", image: UIImage(systemName: "link")) { [weak self] _ in self?.copyPageAddress() }
+        let copy = UIAction(title: String(localized: "Copy Link"), image: UIImage(systemName: "link")) { [weak self] _ in self?.copyPageAddress() }
         copy.accessibilityIdentifier = "menu.copyLink"
         var reload: UIAction?
         switch rules.reload {
         case .reload:
-            let action = UIAction(title: "Reload", image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
+            let action = UIAction(title: String(localized: "Reload"), image: UIImage(systemName: "arrow.clockwise")) { [weak self] _ in
                 Signposts.signposter.emitEvent(Signposts.reload)
                 self?.reloadPage()
             }
@@ -2612,7 +2633,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             reload = action
         case .stop:
             // Not an X: in a sheet's top corner an X reads as "close the sheet" (clarity audit 8).
-            let action = UIAction(title: "Stop", image: UIImage(systemName: "stop.circle")) { [weak tab] _ in
+            let action = UIAction(title: String(localized: "Stop"), image: UIImage(systemName: "stop.circle")) { [weak tab] _ in
                 Signposts.signposter.emitEvent(Signposts.reload, "stop")
                 tab?.stopLoading()
             }
@@ -2630,7 +2651,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Tiles: the page actions people reach for most, at most four, Share always last.
         var tiles: [UIAction] = []
         if rules.findOnPage {
-            let find = UIAction(title: "Find on Page", image: UIImage(systemName: "doc.text.magnifyingglass")) { [weak self] _ in
+            let find = UIAction(title: String(localized: "Find on Page"), image: UIImage(systemName: "doc.text.magnifyingglass")) { [weak self] _ in
                 self?.findOnPage(cause: .user)
             }
             find.accessibilityIdentifier = "menu.find"
@@ -2639,7 +2660,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         tiles += readerMenuItems(rules.reader).compactMap { $0 as? UIAction }
         tiles += summarizeMenuItems(rules).compactMap { $0 as? UIAction }
         tiles += translateMenuItems(for: tab, item: rules.translate).compactMap { $0 as? UIAction }
-        let share = UIAction(title: "Share", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
+        let share = UIAction(title: String(localized: "Share"), image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
             guard let self else { return }
             self.share(from: self.moreSource)
         }
@@ -2653,7 +2674,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         if rules.favorite, let isFavorite = marks?.isFavorite {
             let title = tab.title
             let favorite = UIAction(
-                title: isFavorite ? "Remove from Favorites" : "Add to Favorites",
+                title: isFavorite ? String(localized: "Remove from Favorites") : String(localized: "Add to Favorites"),
                 image: UIImage(systemName: isFavorite ? "star.fill" : "star")
             ) { [weak self] _ in
                 self?.setFavorite(!isFavorite, url: url, title: title)
@@ -2730,17 +2751,17 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// every screen. They dim only while the database opens (the first moments after launch).
 
     private func placesForMore() -> [UIAction] {
-        let history = UIAction(title: "History", image: UIImage(systemName: "clock")) { [weak self] _ in
+        let history = UIAction(title: String(localized: "History"), image: UIImage(systemName: "clock")) { [weak self] _ in
             self?.showHistory(cause: .user)
         }
         history.accessibilityIdentifier = "menu.history"
         let readingList = readingListMenuItem()
         // "Favorites": the sheet opens them (clarity audit 7); editing is inside it.
-        let favorites = UIAction(title: "Favorites", image: UIImage(systemName: "star.square.on.square")) { [weak self] _ in
+        let favorites = UIAction(title: String(localized: "Favorites"), image: UIImage(systemName: "star.square.on.square")) { [weak self] _ in
             self?.showFavoritesEditor()
         }
         favorites.accessibilityIdentifier = "menu.editFavorites"
-        let settings = UIAction(title: "Settings", image: UIImage(systemName: "gearshape")) { [weak self] _ in
+        let settings = UIAction(title: String(localized: "Settings"), image: UIImage(systemName: "gearshape")) { [weak self] _ in
             self?.showSettings()
         }
         settings.accessibilityIdentifier = "menu.settings"
@@ -2774,7 +2795,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         guard !sections.isEmpty else { return nil }
         let menu = UIMenu(
-            title: "Site Settings", subtitle: url.host().map(Self.siteName), image: UIImage(systemName: "slider.horizontal.3"),
+            title: String(localized: "Site Settings"), subtitle: url.host().map(Self.siteName), image: UIImage(systemName: "slider.horizontal.3"),
             children: sections
         )
         menu.accessibilityIdentifier = "menu.siteSettings"

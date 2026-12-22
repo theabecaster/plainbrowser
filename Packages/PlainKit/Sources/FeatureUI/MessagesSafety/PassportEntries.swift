@@ -51,7 +51,7 @@ extension MessagesSafety {
             sitesEntry(claims: SiteClaims.shared(for: messages)),
             MessagesSafetyEntry(
                 id: "messages.readReceipts", title: String(localized: "Read Receipts"), systemImage: "checkmark.message",
-                value: { model.readReceiptsLoaded ? (model.readReceipts ? String(localized: "On") : String(localized: "Off")) : nil },
+                value: { model.readReceiptsLoaded ? (model.readReceipts ? PassportRowWords.on : PassportRowWords.off) : nil },
                 makeViewController: {
                     sheet { dismiss in ReadReceiptsView(model: model, onDone: dismiss) }
                 }
@@ -118,10 +118,10 @@ extension MessagesSafety {
 extension MessagesPrivacyModel {
     var notificationsValue: String {
         switch notifications {
-        case .on: String(localized: "On")
+        case .on: PassportRowWords.on
         case .notAsked: String(localized: "Not set up")
         case .quiet: String(localized: "Delivered Quietly")
-        case .off: String(localized: "Off")
+        case .off: PassportRowWords.off
         }
     }
 }

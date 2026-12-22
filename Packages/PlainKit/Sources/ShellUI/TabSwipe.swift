@@ -1014,6 +1014,9 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
 
 /// The card past the last tab: one symbol and one line, on the page background.
 private final class NewTabCard: UIView {
+    /// Looked up once: the card is made during a swipe.
+    private static let title = String(localized: "New Tab")
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -1021,7 +1024,7 @@ private final class NewTabCard: UIView {
         let symbol = UIImageView(image: UIImage(systemName: "plus.circle", withConfiguration: UIImage.SymbolConfiguration(textStyle: .largeTitle)))
         symbol.tintColor = Palette.accent
         let label = UILabel()
-        label.text = "New Tab"
+        label.text = Self.title
         label.font = .preferredFont(forTextStyle: .headline)
         label.adjustsFontForContentSizeCategory = true
         label.textColor = Palette.textSecondary

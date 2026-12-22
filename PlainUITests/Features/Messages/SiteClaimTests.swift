@@ -34,7 +34,7 @@ final class SiteClaimTests: XCTestCase {
         for state in states {
             let app = launch(state)
             XCTAssertTrue(any(app, shown).waitFor(timeout: 15), "\(state): \(shown)")
-            if name == "list" { XCTAssertTrue(app.staticTexts["Hidden by nytimes.com"].waitFor(timeout: 15), state) }
+            if name == "list" { XCTAssertTrue(app.staticTexts[String(format: L("Hidden by %@"), "nytimes.com")].waitFor(timeout: 15), state) }
             _ = any(app, shown).waitForStableFrame(timeout: 5)
             attachEveryScreen("\(name)-\(state)")
             app.terminate()
@@ -49,8 +49,8 @@ final class SiteClaimTests: XCTestCase {
         XCTAssertTrue(menu.waitFor(timeout: 10))
         menu.tap()
         app.buttons["This Is My Site"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["Add this record where you manage nytimes.com's domain."].waitFor(timeout: 15))
-        XCTAssertTrue(app.staticTexts["Waiting for the record."].exists)
+        XCTAssertTrue(app.staticTexts[String(format: L("Add this record where you manage %@'s domain."), "nytimes.com")].waitFor(timeout: 15))
+        XCTAssertTrue(app.staticTexts[L("Waiting for the record.")].exists)
         XCTAssertTrue(app.staticTexts["_plain"].exists)
         let copy = app.buttons["siteClaim.copy.value"].firstMatch
         XCTAssertEqual(copy.label, "Copy, Value")
@@ -61,7 +61,7 @@ final class SiteClaimTests: XCTestCase {
         let remove = app.buttons["siteClaim.stop"].firstMatch
         if !remove.isHittable { any(app, "siteClaim").swipeUp() }
         remove.tap()
-        let confirm = app.buttons.matching(NSPredicate(format: "label == %@", "Remove Site"))
+        let confirm = app.buttons.matching(NSPredicate(format: "label == %@", L("Remove Site")))
         XCTAssertTrue(waitUntil(timeout: 5) { confirm.count > 1 }, "one question first")
         _ = confirm.element(boundBy: confirm.count - 1).waitForStableFrame(timeout: 5)
         attachEveryScreen("claim-remove")
@@ -74,7 +74,7 @@ final class SiteClaimTests: XCTestCase {
     /// The record is found while the screen is open.
     func testTheRecordIsFound() {
         let app = launch("claim-found")
-        XCTAssertTrue(app.staticTexts["nytimes.com is yours to manage."].waitFor(timeout: 20), "Plain looked, with the screen open")
+        XCTAssertTrue(app.staticTexts[String(format: L("%@ is yours to manage."), "nytimes.com")].waitFor(timeout: 20), "Plain looked, with the screen open")
         // Under the record, so below the screen's end at the largest text sizes.
         let stop = app.buttons["Stop Managing"].firstMatch
         if !stop.waitFor(timeout: 5) { scrollUntilHittable(app, stop) }
@@ -87,7 +87,7 @@ final class SiteClaimTests: XCTestCase {
         let app = launch("owner")
         let hidden = app.buttons["siteComments.hidden"].firstMatch
         XCTAssertTrue(hidden.waitFor(timeout: 10))
-        XCTAssertEqual(hidden.label, "3 comments hidden by nytimes.com")
+        XCTAssertEqual(hidden.label, String(format: L("%lld comments hidden by %@"), 3, "nytimes.com"))
         _ = hidden.waitForStableFrame(timeout: 5)
         attachEveryScreen("owner-thread")
         app.buttons.matching(identifier: "siteComment.more").element(boundBy: 0).tap()
@@ -95,9 +95,9 @@ final class SiteClaimTests: XCTestCase {
         XCTAssertTrue(app.buttons["Unpin"].firstMatch.exists)
         attachEveryScreen("owner-comment-menu")
         app.buttons["Hide"].firstMatch.tap()
-        XCTAssertTrue(waitUntil(timeout: 5) { hidden.label == "4 comments hidden by nytimes.com" }, hidden.label)
+        XCTAssertTrue(waitUntil(timeout: 5) { hidden.label == String(format: L("%lld comments hidden by %@"), 4, "nytimes.com") }, hidden.label)
         hidden.tap()
-        XCTAssertTrue(app.staticTexts["Hidden by nytimes.com"].waitFor(timeout: 10))
+        XCTAssertTrue(app.staticTexts[String(format: L("Hidden by %@"), "nytimes.com")].waitFor(timeout: 10))
         let list = app.scrollViews.matching(identifier: "siteComments.list")
         // The thread under it may still be in the tree: the list is the last one.
         let first = list.element(boundBy: list.count - 1).buttons.matching(identifier: "siteComment.more").element(boundBy: 0)
@@ -108,7 +108,7 @@ final class SiteClaimTests: XCTestCase {
         app.buttons["Unhide"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Unhide"].firstMatch.waitForNonExistence(timeout: 5))
         app.buttons["Done"].firstMatch.tap()
-        XCTAssertTrue(waitUntil(timeout: 10) { hidden.exists && hidden.label == "3 comments hidden by nytimes.com" }, "back in the thread")
+        XCTAssertTrue(waitUntil(timeout: 10) { hidden.exists && hidden.label == String(format: L("%lld comments hidden by %@"), 3, "nytimes.com") }, "back in the thread")
     }
 
     /// Turn Off asks once; the owner can turn comments on again from the same place.
@@ -119,10 +119,10 @@ final class SiteClaimTests: XCTestCase {
         menu.tap()
         XCTAssertTrue(app.buttons["Your Site"].firstMatch.waitFor(timeout: 5))
         attachEveryScreen("owner-menu")
-        app.buttons["Turn Off Comments"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["Turn Off Comments for nytimes.com"].waitFor(timeout: 5))
+        app.buttons[L("Turn Off Comments")].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts[String(format: L("Turn Off Comments for %@"), "nytimes.com")].waitFor(timeout: 5))
         attachEveryScreen("owner-off-question")
-        let off = app.buttons.matching(NSPredicate(format: "label == %@", "Turn Off Comments"))
+        let off = app.buttons.matching(NSPredicate(format: "label == %@", L("Turn Off Comments")))
         off.element(boundBy: off.count - 1).tap()
         let on = app.buttons["Turn On Comments"].firstMatch
         XCTAssertTrue(on.waitFor(timeout: 10))
@@ -145,7 +145,7 @@ final class SiteClaimTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 10) { rows.count == 4 })
         attachEveryScreen("sites-list")
         rows.element(boundBy: 0).tap()
-        XCTAssertTrue(app.staticTexts["Waiting for the record."].waitFor(timeout: 10))
+        XCTAssertTrue(app.staticTexts[L("Waiting for the record.")].waitFor(timeout: 10))
         attachEveryScreen("sites-claim")
         app.buttons["BackButton"].firstMatch.tap()
         XCTAssertTrue(waitUntil(timeout: 10) { rows.count == 4 && rows.element(boundBy: 0).isHittable })

@@ -61,15 +61,10 @@ final class PrivateShield: UIView {
         disc.addSubview(mark)
 
         title.text = PrivateLockRules.lockedTitle
-        title.font = UIFont.preferredFont(forTextStyle: .title2).withWeight(.semibold)
-        title.adjustsFontForContentSizeCategory = true
         title.textColor = Palette.privateGlyph
         title.textAlignment = .center
-        title.numberOfLines = 0
         title.accessibilityTraits = .header
 
-        count.font = UIFont.preferredFont(forTextStyle: .subheadline)
-        count.adjustsFontForContentSizeCategory = true
         count.textColor = Palette.privateInactiveTitle
         count.textAlignment = .center
         count.numberOfLines = 0
@@ -86,9 +81,9 @@ final class PrivateShield: UIView {
         unlock.baseForegroundColor = Palette.privateSelectionInk
         unlock.imagePadding = 8
         unlock.contentInsets = NSDirectionalEdgeInsets(top: 15, leading: 22, bottom: 15, trailing: 22)
-        unlock.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+        unlock.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { [weak self] attributes in
             var attributes = attributes
-            attributes.font = UIFont.preferredFont(forTextStyle: .body).withWeight(.semibold)
+            attributes.font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: self?.textTraits).withWeight(.semibold)
             return attributes
         }
         unlockButton.configuration = unlock
@@ -96,12 +91,12 @@ final class PrivateShield: UIView {
         unlockButton.addAction(UIAction { [weak self] _ in self?.onUnlock?() }, for: .primaryActionTriggered)
 
         var leave = UIButton.Configuration.plain()
-        leave.title = "Leave Private"
+        leave.title = String(localized: "Leave Private")
         leave.baseForegroundColor = Palette.privateGlyph.withAlphaComponent(0.65)
         leave.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16)
-        leave.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
+        leave.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { [weak self] attributes in
             var attributes = attributes
-            attributes.font = UIFont.preferredFont(forTextStyle: .body)
+            attributes.font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: self?.textTraits)
             return attributes
         }
         leaveButton.configuration = leave
@@ -113,6 +108,10 @@ final class PrivateShield: UIView {
         controls.spacing = Spacing.xs
         controls.addArrangedSubview(unlockButton)
         controls.addArrangedSubview(leaveButton)
+        // At the largest text sizes the buttons keep their whole words; the title gives way first.
+        for button in [unlockButton, leaveButton] {
+            button.setContentCompressionResistancePriority(.defaultHigh + 1, for: .vertical)
+        }
 
         for view in [disc, words, controls] as [UIView] {
             view.translatesAutoresizingMaskIntoConstraints = false
@@ -140,7 +139,9 @@ final class PrivateShield: UIView {
         let markHeight = above.heightAnchor.constraint(equalTo: safe.heightAnchor, multiplier: FixedChoices.privateLockMarkHeight)
         markHeight.priority = .defaultHigh
         let markPlace = disc.centerYAnchor.constraint(equalTo: above.bottomAnchor)
-        markPlace.priority = .defaultHigh
+        // Below the words' and the buttons' own hold on their height, or they are cut instead of
+        // the disc moving up.
+        markPlace.priority = .defaultHigh - 1
         let discSize = disc.widthAnchor.constraint(equalToConstant: 88)
         self.discSize = discSize
         // Centred on the window, not its safe area: the Duo's outer screen has a side inset
@@ -176,9 +177,35 @@ final class PrivateShield: UIView {
             controls.bottomAnchor.constraint(equalTo: column.bottomAnchor),
         ])
         sizeDisc()
-        registerForTraitChanges([UITraitVerticalSizeClass.self]) { (self: Self, _: UITraitCollection) in
+        sizeWords()
+        registerForTraitChanges([UITraitVerticalSizeClass.self, UITraitPreferredContentSizeCategory.self]) { (self: Self, _: UITraitCollection) in
             self.sizeDisc()
+            self.sizeWords()
         }
+    }
+
+    /// The text size of the words and the buttons: the user's, up to the largest that leaves room
+    /// for both buttons where the height is short (a phone on its side).
+    private var textTraits: UITraitCollection {
+        UITraitCollection(preferredContentSizeCategory: textIsCapped ? .extraExtraExtraLarge : traitCollection.preferredContentSizeCategory)
+    }
+
+    private var textIsCapped: Bool {
+        traitCollection.verticalSizeClass == .compact && traitCollection.preferredContentSizeCategory > .extraExtraExtraLarge
+    }
+
+    private func sizeWords() {
+        title.font = UIFont.preferredFont(forTextStyle: .title2, compatibleWith: textTraits).withWeight(.semibold)
+        // Where the size is capped there is no room for a second line.
+        title.numberOfLines = textIsCapped ? 1 : 0
+        title.adjustsFontSizeToFitWidth = textIsCapped
+        title.minimumScaleFactor = textIsCapped ? 0.6 : 0
+        count.font = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: textTraits)
+        // The button sizes its symbol by the app's text size, not by its title's.
+        unlockButton.configuration?.preferredSymbolConfigurationForImage = textIsCapped
+            ? UIImage.SymbolConfiguration(font: UIFont.preferredFont(forTextStyle: .body, compatibleWith: textTraits)) : nil
+        unlockButton.setNeedsUpdateConfiguration()
+        leaveButton.setNeedsUpdateConfiguration()
     }
 
     /// A smaller disc where the height is short (a phone on its side).
@@ -214,7 +241,7 @@ final class PrivateShield: UIView {
         // The cover is one element ("Private tabs hidden"); the locked screen reads its title,
         // its count and its buttons.
         isAccessibilityElement = look == .cover
-        accessibilityLabel = look == .cover ? "Private tabs hidden" : nil
+        accessibilityLabel = look == .cover ? String(localized: "Private tabs hidden") : nil
     }
 
     /// The disc, the words and the buttons fade in on the Night, which is already opaque

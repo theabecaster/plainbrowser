@@ -20,7 +20,7 @@ public struct ArchiveView: View {
     public var body: some View {
         NavigationStack {
             List {
-                SheetSearchRow(prompt: "Search Archive", text: $model.query)
+                SheetSearchRow(prompt: String(localized: "Search Archive"), text: $model.query)
                 ForEach(model.sections) { section in
                     Section {
                         ForEach(section.rows) { row in
@@ -56,13 +56,13 @@ public struct ArchiveView: View {
                     ReadFailedView(message: Wording.archiveReadFailed, systemImage: "archivebox") { await model.load() }
                 } else if model.isLoaded, model.isEmpty {
                     if model.query.isEmpty {
-                        PaperEmptyState(message: "No archived tabs.", systemImage: "archivebox", footer: footer)
+                        PaperEmptyState(message: String(localized: "No archived tabs."), systemImage: "archivebox", footer: footer)
                     } else {
                         ContentUnavailableView.search(text: model.query)
                     }
                 }
             }
-            .sheetTitle("Archived Tabs", onDone: onDone)
+            .sheetTitle(String(localized: "Archived Tabs"), onDone: onDone)
             .alert(model.errorMessage ?? "", isPresented: Binding(
                 get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } }
             )) {

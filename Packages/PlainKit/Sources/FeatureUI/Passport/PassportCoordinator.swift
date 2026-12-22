@@ -131,9 +131,9 @@ public enum PassportNotifications {
     /// (review M30): "Not set up", and the row asks.
     public static func rowValue(_ state: State) -> String? {
         switch state {
-        case .off: "Off"
-        case .quiet: "Delivered Quietly"
-        case .notAsked: "Not set up"
+        case .off: PassportRowWords.off
+        case .quiet: String(localized: "Delivered Quietly")
+        case .notAsked: String(localized: "Not set up")
         case .on: nil
         }
     }
@@ -476,9 +476,9 @@ public final class PassportCoordinator {
         case .allowed, .notDetermined:
             showsScanner = true
         case .restricted:
-            show(PassportToast(message: "Camera is restricted"))
+            show(PassportToast(message: String(localized: "Camera is restricted")))
         case .denied, .servicesOff:
-            show(PassportToast(message: "Camera is off for Plain", opensSettings: true))
+            show(PassportToast(message: String(localized: "Camera is off for Plain"), opensSettings: true))
         }
     }
 
@@ -645,3 +645,10 @@ public struct SharePlainRow: View {
     }
 }
 #endif
+
+/// The On and Off a Passport row shows as its value. Their own keys: beside a long row name a
+/// language may need its shortest words, which would read wrong in the appearance menus.
+enum PassportRowWords {
+    static let on = String(localized: "passport.row.on", defaultValue: "On", comment: "Passport row value: the setting the row names is on. As short as the language can say it")
+    static let off = String(localized: "passport.row.off", defaultValue: "Off", comment: "Passport row value: the setting the row names is off. As short as the language can say it")
+}

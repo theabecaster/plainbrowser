@@ -168,20 +168,22 @@ public enum SummaryFailure: Sendable, Equatable, CaseIterable {
     public func message(for subject: SummarySubject) -> String {
         let isPage = if case .page = subject { true } else { false }
         return switch self {
-        case .noResults: "No results to read for this search."
-        case .resultsUnreadable: "Plain couldn't read the search results."
-        case .nothingReadable: "None of the results could be read in time."
-        case .pageUnreadable: "This page has no text to summarize."
-        case .pageTooSlow: "This page took too long to read."
-        case .tooLong: "This page is too long to summarize."
-        case .offline: "You're offline."
-        case .declined: isPage ? "This page can't be summarized." : "This search can't be summarized."
+        case .noResults: String(localized: "No results to read for this search.")
+        case .resultsUnreadable: String(localized: "Plain couldn't read the search results.")
+        case .nothingReadable: String(localized: "None of the results could be read in time.")
+        case .pageUnreadable: String(localized: "This page has no text to summarize.")
+        case .pageTooSlow: String(localized: "This page took too long to read.")
+        case .tooLong: String(localized: "This page is too long to summarize.")
+        case .offline: String(localized: "You're offline.")
+        case .declined:
+            isPage ? String(localized: "This page can't be summarized.") : String(localized: "This search can't be summarized.")
         case .unsupportedLanguage:
-            isPage ? "Summaries don't support this page's language yet." : "Summaries don't support this language yet."
-        case .unavailable: "Summaries aren't available right now."
-        case .busy: "Summaries are busy right now."
-        case .tookTooLong: "The summary took too long."
-        case .failed: "The summary couldn't be written."
+            isPage ? String(localized: "Summaries don't support this page's language yet.")
+                : String(localized: "Summaries don't support this language yet.")
+        case .unavailable: String(localized: "Summaries aren't available right now.")
+        case .busy: String(localized: "Summaries are busy right now.")
+        case .tookTooLong: String(localized: "The summary took too long.")
+        case .failed: String(localized: "The summary couldn't be written.")
         }
     }
 

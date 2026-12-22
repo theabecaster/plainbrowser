@@ -3,6 +3,8 @@
 name: Plain
 options:
   bundleIdPrefix: dev.abrahamgonzalez
+  # English is the source; the catalogs add Spanish (docs/localization.md).
+  developmentLanguage: en
   deploymentTarget:
     iOS: "27.2"
   createIntermediateGroups: true
@@ -68,6 +70,9 @@ targets:
       - path: Brand/AppIcon-Paper.icon
       # The controls' intent: App Intents opens the app only when the intent is in both targets.
       - path: PlainWidgets/OpenPlainIntent.swift
+      # Plain's words in every language (docs/localization.md): one String Catalog for the app,
+      # its extensions and the UI tests. Package code looks its strings up in the main bundle.
+      - path: Localization/Localizable.xcstrings
       # A countdown card's buttons run in the app's process (LiveActivityIntent).
       - path: PlainWidgets/CountdownAnswerIntent.swift
     dependencies:
@@ -127,6 +132,8 @@ targets:
         excludes:
           - "*.entitlements"
           - Info.plist
+      # The app's String Catalog: an extension looks strings up in its own bundle.
+      - path: Localization/Localizable.xcstrings
     dependencies:
       - package: PlainKit
         product: WidgetUI
@@ -157,6 +164,8 @@ targets:
         excludes:
           - "*.entitlements"
           - Info.plist
+      # The app's String Catalog: an extension looks strings up in its own bundle.
+      - path: Localization/Localizable.xcstrings
     dependencies:
       - package: PlainKit
         product: Messages
@@ -188,6 +197,8 @@ targets:
         excludes:
           - "*.entitlements"
           - Info.plist
+      # The app's String Catalog: an extension looks strings up in its own bundle.
+      - path: Localization/Localizable.xcstrings
     dependencies:
       - package: PlainKit
         product: Messages
@@ -249,6 +260,8 @@ targets:
         excludes:
           - "*.xctestplan"
           - Info.plist
+      # The app's String Catalog: L("…") in UITestSupport reads the Spanish the app shows.
+      - path: Localization/Localizable.xcstrings
       # The bar motion test's frame rules, shared with the PlainKit package test that replays
       # recorded frames (macOS, no simulator).
       - path: Packages/PlainKit/Tests/ShellUITests/BarMotion/BarMotionCheck.swift

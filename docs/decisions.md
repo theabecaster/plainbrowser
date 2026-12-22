@@ -20306,3 +20306,112 @@ A site's owner proves the site with a DNS record and manages its comments
   the phone, so the server's pages and cursors stay as they were.
 - **"Remove Site"** puts away a claim nobody proved; "Stop Managing" would be untrue there.
 - **No off switch.** Plain's protection is `claims revoke` and `claims deny`, which are moderation.
+
+## Localization: one String Catalog, Spanish first (2026-12-10, spanish lane)
+
+Owner, 2026-12-09: "Spanish only first, with full string-catalog plumbing; more languages
+later." The how-to and the glossary are docs/localization.md.
+
+- **One catalog, in the main bundle.** `Localization/Localizable.xcstrings` is compiled into the
+  app, each extension (widgets, share, notifications) and the UI tests; `Plain/InfoPlist.xcstrings`
+  holds the permission prompts (the display name stays the build setting's "Plain"/"Plain Dev").
+  Package code looks strings up with the default bundle, which is the main bundle of the process
+  it runs in. Not one catalog per module: SwiftUI's literal initializers (`Button`, `Label`,
+  `Toggle`, `Section`, `.navigationTitle`) take no bundle, and 839 `String(localized:)` calls and
+  SwiftUI literals already looked in the main bundle. Per-module catalogs would have meant about
+  1,500 call sites rewritten with `bundle: #bundle`, and every later `Button("x")` silently
+  English. Apple's own path for a package's strings is `#bundle` / `Bundle.module`
+  (developer.apple.com, "bundle()" and "Localizing package resources"); it fits a package other
+  apps use, which PlainKit is not.
+- **What it costs.** Package tests (`swift test`, and PlainKit on the simulator) have no catalog:
+  a lookup returns its key, the English. A plural key gives "1 tabs" there, so wording tests use
+  counts other than one or compare with the same `String(localized:)`. Plural choice is the
+  catalog's, checked by the lint and seen in the matrix.
+- **Keys are the English.** An explicit key (`area.what` with `defaultValue:`) only where one
+  English needs two Spanish words. Push loc-key: `NEW_MESSAGE`
+  (manual, older).
+- **Language `es`, Latin American wording.** Every Spanish region gets it (Spain included,
+  "Configuración" not "Ajustes"; lead, 2026-12-10). Terms follow Apple's iOS 27 es_419 strings
+  except where the owner chose otherwise (docs/localization.md).
+- **Whole sentences.** No sentence is built from pieces: one key per sentence, numbers and names
+  interpolated; plurals are catalog plural variations; a styled word is marked `*…*` inside its
+  sentence and the view splits there (the intro's display lines). Dates, times, durations, sizes
+  and lists come from the system's formatters.
+- **The guard.** `scripts/l10n.py lint` (in `check.sh --lint`, under 5 s, no build): keys from
+  Xcode's own extractor (`xcstringstool extract`) and the typed literals it cannot see; it fails on
+  shown text outside the catalog (prose in a UI position, unless `Localization/not-shown.txt`
+  says why it never shows), a key without Spanish or still "needs review", a key no code uses,
+  and format specifiers or `*…*` marks that differ. The static extractor cannot type `\(n)`, so
+  `scripts/build.sh` builds with `SWIFT_EMIT_LOC_STRINGS=YES` and `l10n.py verify` checks the
+  compiler's exact keys; a miss fails the build of every UI test run.
+- **UI tests** find controls by identifier. Text they must read goes through `L("…")`, which
+  reads the same catalog compiled into the test bundle. `scripts/matrix.sh --lang es` runs the
+  app in Spanish (`-AppleLanguages (es-419)`, with text the catalog misses in capitals via
+  `-NSShowNonLocalizedStrings`); `--lang double` is Apple's double-length pseudolanguage.
+- **Server text.** Error codes, bans, blocked words and username rules were already codes the app
+  words. The friend-request push stays as it was (English
+  `alert.body`); the extension words that row in the phone's language when it cannot open the push. The sign-in email, the web pages and the
+  legal texts stay English for now (follow-up in build/spanish-proof/HANDOFF.md; legal: the
+  owner's call, English binding meanwhile).
+
+## Spanish brought up to 1.0.1 (2026-12-22, spanish lane)
+
+- **dev was merged into the branch, not the branch redone on dev.** 44 of the branch's 188 files
+  conflicted; the catalog and its tooling merged by themselves. Every conflict took dev's side, and
+  dev's words were then wrapped again from the lint's list, so behaviour and English are dev's.
+- **The Spanish app looks like the English one** (owner, 2026-12-22): same layouts, type sizes and
+  spacing. A line that does not fit gets a shorter natural wording first. The branch's older layout
+  changes (the sheet title's scale floor, chips in rows) went back to dev's.
+- **No lookup where dev has none in scrolling, layout or animation** (owner, 2026-12-22). Words that
+  a hot view sets again and again are `static let`s (`PillWords`, `PillLead`, `TabCellWords`,
+  `TopBand`, the page sheet's `Captions`): one lookup per run, which is safe because iOS relaunches
+  the app when its language changes.
+- **The page sheet's short captions go by identifier**, not by the English title, which is Spanish
+  at run time.
+- **`count == 1 ? "1 x" : "\(n) x"` written as two localized strings is allowed** where dev has it:
+  package tests have no catalog and dev's tests check the singular. New counts use a plural key.
+- **Plain Team's consent and device cards keep both languages in code** (`TeamWording`): they speak
+  the question's language, not the phone's. The device-details line of a report stays English: it is
+  exactly what the team receives.
+- **The Spanish legal pages are left out** until the owner approves their text: one commit of its own
+  (branch `spanish-legal`). The app's Spanish links get the English pages meanwhile.
+
+## What floats over the page centers on the page, not on the pill (2026-12-22, duo-centering)
+
+Owner, iPhone Duo's inner screen (build 2612220022): the address bar is off the middle, and some
+drop-downs and modals stand to the left, upright and on its side.
+
+- **Not the device's geometry, as far as it is measured.** Upright, his screenshot and Device Hub's
+  simulator have the bar at the same place: pill 105.7 to 355.3 pt of 669 (center 230.5, the
+  window's is 334.5), Back to More and the battery ring within half a point. On its side the
+  simulator's pill is 106 to 637 of 951 (center 371.5, the window's 475.5).
+- **Cause.** The row has two buttons before the pill and four after it, then the status items, and
+  the pill fills what is left. Messages in the row (four buttons, not three) moved it further left
+  than "Duo inner screen: the bar in the status row" describes. The toast and the Page Appearance
+  card hung on the pill's center, so they stood up to 104 pt left of the page's.
+- **Chosen:** one guide (`TopBarLayout.overlayCenter`) for both: the chrome's lane under a top bar
+  (the page beside a side pane or a sidebar), the pill over the bottom bar, where nothing moves.
+  System sheets and alerts were already centered on the window; menus and popovers point at their
+  button.
+- **Not part of this:** the pill, the search dropdown that grows from it, and the host while reading.
+  Centered with today's buttons the pill would be 41 pt wide upright, so centering it means moving
+  buttons. That is its own change.
+- Tests: `OverlayCenteringTests`.
+
+## Touches whose end never comes (2026-12-22, gesture-freeze)
+
+The owner's Duo, twice, after a fold and a lock: no page scrolled or took a tap, in any tab or in
+Messages, while buttons worked, until a restart.
+
+- **What a simulator shows.** When the browser's edge swipe never hears its finger lift, it stays
+  active on the browser's view, and UIKit lets no scroll or tap under that view begin. New tabs load
+  and are as stuck. The Duo's system bar is outside that view, so its buttons work. Leaving and
+  returning does not end it. That is the owner's picture. It is not
+  proved that the phone lost a touch this way: folding open or closed under a finger, leaving with a finger
+  down and an idle lock all cancelled their touches properly in the simulator.
+- **Off the screen, nothing holds a touch.** When the window's scene enters the background, and again
+  as it returns, every recognizer in the window still in a gesture is turned off and on, UIKit's own
+  way to cancel it (`StaleTouches`). It takes the path it takes when the system cancels it. A log
+  line names it, so the next report says which one it was.
+- **The bar watcher was not the cause**: the freeze came with it, without it, and with it failing. It
+  now fails once its last touch is over all the same, as the other watchers do.

@@ -179,13 +179,15 @@ final class BarItemGate {
 
 /// Watches touches on a bar without taking part: it never recognizes, never cancels or delays a
 /// touch, and lets every other gesture run with it. Fingers and a pointer's clicks alike.
-final class BarTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
+final class BarTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate, TouchWatching {
     private let began: () -> Void
     /// The touches ended: `true` when the system cancelled them (a menu's lift starts so).
     private let ended: (Bool) -> Void
     /// Whether a touch landed on a bar (the window's other touches are not the bars').
     private let onBar: (UITouch) -> Bool
     private var down: Set<ObjectIdentifier> = []
+    /// Every touch it was given, on a bar or not: it fails once the last one is over.
+    private var received: Set<UITouch> = []
 
     init(onBar: @escaping (UITouch) -> Bool, began: @escaping () -> Void, ended: @escaping (Bool) -> Void) {
         self.onBar = onBar
@@ -203,6 +205,7 @@ final class BarTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
     func forget() { down = [] }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        received.formUnion(touches)
         let mine = touches.filter(onBar)
         guard !mine.isEmpty else { return }
         let first = down.isEmpty
@@ -214,6 +217,10 @@ final class BarTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches, cancelled: true) }
 
     private func lift(_ touches: Set<UITouch>, cancelled: Bool) {
+        // By phase too: a touch whose end was never delivered here is over all the same.
+        received = received.filter { !touches.contains($0) && $0.phase != .ended && $0.phase != .cancelled }
+        // Nothing to recognize: back to possible for the next touch.
+        defer { if received.isEmpty { state = .failed } }
         guard !down.isEmpty else { return }
         down.subtract(touches.map(ObjectIdentifier.init))
         guard down.isEmpty else { return }
@@ -223,6 +230,7 @@ final class BarTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
     /// Touches still down at a reset were taken away without an end: as a cancel.
     override func reset() {
         super.reset()
+        received = []
         if !down.isEmpty { down = []; ended(true) }
     }
 

@@ -35,13 +35,12 @@ nonisolated public enum CountdownWording {
     }
 
     /// The word on an answer button, after its emoji (owner, 2026-12-16, countdown-answers-clear:
-    /// "👍 I'm in", "⏳ Late", "👎 Can't"). The app is English for now; the Spanish words wait in
-    /// each comment for the catalog pass (docs/decisions.md, "Countdown answers you can see").
+    /// "👍 I'm in", "⏳ Late", "👎 Can't").
     public static func capsule(_ a: CountdownAnswer) -> String {
         switch a {
-        case .going: String(localized: "I'm in", comment: "Countdown answer button. es: Voy")
-        case .late: String(localized: "Late", comment: "Countdown answer button. es: Tarde")
-        case .out: String(localized: "Can't", comment: "Countdown answer button. es: No puedo")
+        case .going: String(localized: "I'm in", comment: "Countdown answer button")
+        case .late: String(localized: "Late", comment: "Countdown answer button")
+        case .out: String(localized: "Can't", comment: "Countdown answer button")
         }
     }
 
@@ -49,9 +48,9 @@ nonisolated public enum CountdownWording {
     /// chips' answers were always said (the buttons say "I'm in", which is the user's own voice).
     static func spokenShort(_ a: CountdownAnswer) -> String {
         switch a {
-        case .going: String(localized: "In", comment: "Someone's countdown answer to VoiceOver. es: Va")
-        case .late: String(localized: "Late", comment: "es: Tarde")
-        case .out: String(localized: "Can't", comment: "es: No puede")
+        case .going: String(localized: "In", comment: "Someone's countdown answer to VoiceOver")
+        case .late: String(localized: "Late")
+        case .out: String(localized: "countdown.answer.theyCant", defaultValue: "Can't", comment: "Someone else's countdown answer to VoiceOver, after their name")
         }
     }
 
@@ -64,16 +63,16 @@ nonisolated public enum CountdownWording {
     public static func intro(sender: String) -> String {
         let first = sender.split(separator: " ").first.map(String.init) ?? ""
         return first.isEmpty
-            ? String(localized: "A countdown started. Tap one to answer.", comment: "es: Empezó una cuenta atrás. Toca una para responder.")
-            : String(localized: "\(first) started a countdown. Tap one to answer.", comment: "es: <nombre> inició una cuenta atrás. Toca una para responder.")
+            ? String(localized: "A countdown started. Tap one to answer.")
+            : String(localized: "\(first) started a countdown. Tap one to answer.")
     }
 
     /// VoiceOver's name for the three buttons together: "Answer to Ana's countdown".
     public static func answersGroup(sender: String) -> String {
         let first = sender.split(separator: " ").first.map(String.init) ?? ""
         return first.isEmpty
-            ? String(localized: "Answer to the countdown", comment: "es: Respuesta a la cuenta atrás")
-            : String(localized: "Answer to \(first)'s countdown", comment: "es: Respuesta a la cuenta atrás de <nombre>")
+            ? String(localized: "Answer to the countdown")
+            : String(localized: "Answer to \(first)'s countdown")
     }
 
     /// Why Countdown is dimmed in the composer, as its menu's second line (owner, 2026-12-15):
@@ -116,7 +115,7 @@ nonisolated public enum CountdownWording {
         case .replaced: return String(localized: "Replaced")
         default:
             let ended = String(localized: "Ended \(time)")
-            return going.isEmpty ? ended : ended + " · " + going.joined(separator: ", ") + " " + String(localized: "in")
+            return going.isEmpty ? ended : ended + " · " + String(localized: "\(going.joined(separator: ", ")) in", comment: "The names of the people coming")
         }
     }
 

@@ -651,7 +651,7 @@ card stays away for the launch. A link from another app ends it at once.
 | Skip Tour ("Skip" at the accessibility text sizes) | On every page of the tour: ends it, for the first setup page (or the search field when there is none) | On the setup pages: the tour is over |
 | "Setup", and rings counting the setup pages only | On the default-browser and account pages; no rings where there is one page | On the tour, which has its own rings |
 | Not Now | On both pages while they ask: "not this one, go on" | On the default page once it is answered |
-| "Browser App › Plain" over the button | While the default page asks | Once it is answered; its room stays, so nothing moves |
+| "In Settings: Browser App › Plain" over the button | While the default page asks | Once it is answered; its room stays, so nothing moves |
 | The main button | "Set as Default Browser" while the page asks, also after a trip where nothing was chosen; Next or Let's Go once the system said yes ("Plain is your default", a check on the mark) or gave no answer (nothing is claimed) | Never dimmed |
 
 A trip to iOS Settings from the page is asked about at most twice (`FixedChoices.defaultBrowserIntroTrips`). Plain

@@ -175,7 +175,7 @@ struct MessagesHeading: View {
                 .entrance(1)
             if !isProfile, !(compact && model.messagesEngaged) {
                 // The same words as the sign-in sheet's heading (the Turn On card's own line).
-                Text(isNotifications ? PassportNotificationsWords.benefit : PassportWords.accountLine)
+                Text(isNotifications ? PassportNotificationsWords.benefit : compact ? PassportWords.accountLineInTwo : PassportWords.accountLine)
                     .font(.title3)
                     .opacity(0.75)
                     .multilineTextAlignment(.center)

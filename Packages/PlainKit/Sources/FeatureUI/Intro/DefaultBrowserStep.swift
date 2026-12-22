@@ -58,7 +58,11 @@ struct DefaultBrowserStep: View {
 /// What being the default does, in every state.
 struct DefaultBrowserLine: View {
     var body: some View {
-        Text("Links from every app open here, with blocking on.")
+        ViewThatFits(in: .horizontal) {
+            Text("Links from every app open here, with blocking on.")
+            // Where it takes two lines, it breaks at the comma.
+            Text("Links from every app open here,\nwith blocking on.")
+        }
             .font(.subheadline)
             .opacity(0.72)
             .multilineTextAlignment(.center)
@@ -174,13 +178,21 @@ private struct DefaultBrowserRoute: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 7) { row; plain }
-            VStack(spacing: 4) { row; plain }
+            HStack(spacing: 7) { place; row; plain }
+            VStack(spacing: 4) {
+                place
+                HStack(spacing: 7) { row; plain }
+            }
+            VStack(spacing: 4) { place; row; plain }
         }
         .font(.subheadline.weight(.semibold))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("In Settings, choose Browser App, then Plain.")
         .accessibilityIdentifier("introDefaultRoute")
+    }
+
+    private var place: some View {
+        Text("In Settings:").fontWeight(.regular).lineLimit(1)
     }
 
     private var row: some View {

@@ -20076,7 +20076,7 @@ default browser, then the account.
   Review 5.1.1(v)).
 - **The default page waits for the answer.** The intro used to end at the tap that opened iOS
   Settings, so nobody learned whether it worked. The page now stays, names the two taps in Settings
-  ("Browser App › Plain"), and on the return says "Plain is your default" only when the system says
+  ("In Settings: Browser App › Plain"), and on the return says "Plain is your default" only when the system says
   so (`UIApplication.isDefault`). Not chosen: the page still asks, with no comment. No answer
   (rate-limited, failed): it claims nothing and offers the way on.
 - **The system answers four times a year,** so the intro asks after at most two trips

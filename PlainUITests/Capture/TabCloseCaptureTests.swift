@@ -137,8 +137,9 @@ final class TabCloseCaptureTests: XCTestCase {
         if hasStrip {
             app.terminate()
             app = launch(baseArguments + ["-PlainTabLayout", "left", "-PlainSidebar", "expanded"])
-            // Let the pages and expanded sidebar settle.
-            pause(settling)
+            // Let the pages and expanded sidebar settle: a tap sent before they do waits for the
+            // app to idle, and the close then lands after the last shot.
+            pause(max(settling, 14))
             let sidebarCloses = app.buttons.matching(identifier: "sideTab.close")
             if sidebarCloses.firstMatch.waitFor(timeout: 3), let closeRow = lastTappable(in: sidebarCloses, of: app) {
                 shot("4-sidebar-before")

@@ -692,6 +692,8 @@ extension BrowserViewController {
     /// This window's scene left the screen: settle any side-pane slide in flight.
     @objc func sidePaneSceneDidEnterBackground(_ notification: Notification) {
         guard let scene = view.window?.windowScene, (notification.object as? UIScene) === scene else { return }
+        // A stuck gesture takes its cancelled path before the settles put everything at rest.
+        dropStaleTouches()
         // The divider's settle first: while it runs the pane's settle leaves the pane to it.
         sidePaneUI.divider?.settleNow()
         settleSidePane()

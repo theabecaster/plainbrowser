@@ -20227,3 +20227,43 @@ elegant, in 1.0. After the intro's page, Plain now asks at most twice more.
   opens and the system is not asked.
 - **People from before the asks.** A card they closed counts as the first ask, ended the day this
   build first runs. No ask shows until they have met the setup update intro, nor on the day it shows.
+
+## What floats over the page centers on the page, not on the pill (2026-12-22, duo-centering)
+
+Owner, iPhone Duo's inner screen (build 2612220022): the address bar is off the middle, and some
+drop-downs and modals stand to the left, upright and on its side.
+
+- **Not the device's geometry, as far as it is measured.** Upright, his screenshot and Device Hub's
+  simulator have the bar at the same place: pill 105.7 to 355.3 pt of 669 (center 230.5, the
+  window's is 334.5), Back to More and the battery ring within half a point. On its side the
+  simulator's pill is 106 to 637 of 951 (center 371.5, the window's 475.5).
+- **Cause.** The row has two buttons before the pill and four after it, then the status items, and
+  the pill fills what is left. Messages in the row (four buttons, not three) moved it further left
+  than "Duo inner screen: the bar in the status row" describes. The toast and the Page Appearance
+  card hung on the pill's center, so they stood up to 104 pt left of the page's.
+- **Chosen:** one guide (`TopBarLayout.overlayCenter`) for both: the chrome's lane under a top bar
+  (the page beside a side pane or a sidebar), the pill over the bottom bar, where nothing moves.
+  System sheets and alerts were already centered on the window; menus and popovers point at their
+  button.
+- **Not part of this:** the pill, the search dropdown that grows from it, and the host while reading.
+  Centered with today's buttons the pill would be 41 pt wide upright, so centering it means moving
+  buttons. That is its own change.
+- Tests: `OverlayCenteringTests`.
+
+## Touches whose end never comes (2026-12-22, gesture-freeze)
+
+The owner's Duo, twice, after a fold and a lock: no page scrolled or took a tap, in any tab or in
+Messages, while buttons worked, until a restart.
+
+- **What a simulator shows.** When the browser's edge swipe never hears its finger lift, it stays
+  active on the browser's view, and UIKit lets no scroll or tap under that view begin. New tabs load
+  and are as stuck. The Duo's system bar is outside that view, so its buttons work. Leaving and
+  returning does not end it. That is the owner's picture. It is not
+  proved that the phone lost a touch this way: folding open or closed under a finger, leaving with a finger
+  down and an idle lock all cancelled their touches properly in the simulator.
+- **Off the screen, nothing holds a touch.** When the window's scene enters the background, and again
+  as it returns, every recognizer in the window still in a gesture is turned off and on, UIKit's own
+  way to cancel it (`StaleTouches`). It takes the path it takes when the system cancels it. A log
+  line names it, so the next report says which one it was.
+- **The bar watcher was not the cause**: the freeze came with it, without it, and with it failing. It
+  now fails once its last touch is over all the same, as the other watchers do.

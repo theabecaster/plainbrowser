@@ -18,6 +18,13 @@ final class TopBarLayout {
     /// Low on the page at the safe area's bottom: the toast's place at rest and while the AutoFill
     /// bar holds the place over the keyboard (the bar says its own lines there).
     var toastLowRest: NSLayoutConstraint!
+    /// Where what floats over the page and belongs to no button centers (the toast, the Page
+    /// Appearance card): the pill over the bottom row, the chrome's lane under a top bar. There the
+    /// pill stands left of the middle, between unequal buttons and beside the status items, and
+    /// what hung on its center stood left with it (owner, iPhone Duo, 2026-12-22).
+    let overlayCenter = UILayoutGuide()
+    var overlayOnPill: NSLayoutConstraint!
+    var overlayOnLane: NSLayoutConstraint!
     /// The pull indicator's top: under the top bar when it shows.
     var pullIndicatorTop: NSLayoutConstraint!
     /// The pill in the row: on the status row or under the status bar, centered on the lane, as
@@ -155,6 +162,16 @@ extension BrowserViewController {
         // only while a toast shows over the keyboard (`lowToastOverKeyboard`).
         top.toastLowRest = tabsUI.toast.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -Spacing.s)
         top.pullIndicatorTop = pullIndicator.topAnchor.constraint(equalTo: panes.view.topAnchor, constant: Spacing.s)
+
+        view.addLayoutGuide(top.overlayCenter)
+        top.overlayOnPill = top.overlayCenter.centerXAnchor.constraint(equalTo: pill.centerXAnchor)
+        top.overlayOnLane = top.overlayCenter.centerXAnchor.constraint(equalTo: lane.centerXAnchor)
+        NSLayoutConstraint.activate([
+            top.overlayCenter.widthAnchor.constraint(equalToConstant: 0),
+            top.overlayCenter.topAnchor.constraint(equalTo: view.topAnchor),
+            top.overlayCenter.heightAnchor.constraint(equalToConstant: 0),
+            top.overlayOnPill,
+        ])
 
         // As wide as the room between the capsules allows (up to its cap), then as near the
         // lane's center as that leaves it: beside the status corner the row is lopsided, and a
@@ -369,7 +386,7 @@ extension BrowserViewController {
     #if DEBUG
     /// `-PlainStatusCorner x,y,width,height` (Debug builds): a status corner for the simulator,
     /// whose status bar spans the width.
-    static let debugStatusCorner: CGRect? = debugRect("-PlainStatusCorner")
+    static var debugStatusCorner: CGRect? = debugRect("-PlainStatusCorner")
 
     /// `-PlainStatusRegion x,y,width,height` (Debug builds): the status items' occlusion region,
     /// as Device Hub's unfolded Duo reports it (landscape `807,0,144,82`), in place of the
@@ -494,12 +511,12 @@ extension BrowserViewController {
         if top.isPillOnTop != pillOnTop {
             top.isPillOnTop = pillOnTop
             if pillOnTop {
-                NSLayoutConstraint.deactivate([top.toastOverPill])
-                NSLayoutConstraint.activate(top.pill)
+                NSLayoutConstraint.deactivate([top.toastOverPill, top.overlayOnPill])
+                NSLayoutConstraint.activate(top.pill + [top.overlayOnLane])
                 placeLowToast()
             } else {
-                NSLayoutConstraint.deactivate(top.pill + [top.toastLowRest, top.toastLow].compactMap { $0 })
-                NSLayoutConstraint.activate([top.toastOverPill])
+                NSLayoutConstraint.deactivate(top.pill + [top.overlayOnLane, top.toastLowRest, top.toastLow].compactMap { $0 })
+                NSLayoutConstraint.activate([top.toastOverPill, top.overlayOnPill])
             }
             top.pillHeight.constant = pillOnTop ? TopChromeGeometry.rowHeight : ChromeGeometry.pillHeight
         }

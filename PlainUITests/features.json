@@ -301,6 +301,7 @@
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+KeyCommands.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserCommands.swift",
         "Packages/PlainKit/Sources/ShellUI/OpenerEdgeSwipe.swift",
+        "Packages/PlainKit/Sources/ShellUI/StaleTouches.swift",
         "Packages/PlainKit/Sources/ShellUI/HapticSetup.swift",
         "Packages/PlainKit/Sources/ShellUI/PageTurnAnchor.swift",
         "Packages/PlainKit/Sources/BrowserCore/KeyShortcuts.swift",

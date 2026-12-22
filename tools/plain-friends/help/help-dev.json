@@ -15296,6 +15296,18 @@
    ]
   },
   {
+   "build": 2612211437,
+   "order": 2612211437,
+   "version": "1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "about-plain",
+     "text": "This is Plain 1.0, the first version for the App Store. It has everything from the last TestFlight build."
+    }
+   ]
+  },
+  {
    "build": 2612212250,
    "order": 2612212250,
    "version": "0.1.0",
@@ -15341,6 +15353,18 @@
      "kind": "Changed",
      "article": "default-browser",
      "text": "Plain may offer to be your default browser twice more, in the empty search field. The × closes each offer."
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "about-plain",
+     "text": "This is Plain 1.0, the first version for the App Store. It has everything from the last TestFlight build."
     }
    ]
   }

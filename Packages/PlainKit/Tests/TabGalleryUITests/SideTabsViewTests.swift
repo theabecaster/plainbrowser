@@ -257,21 +257,27 @@ final class SideTabsViewTests: XCTestCase {
     func testTheStripsWordsStayInsideTheirTabsAtTheLargestText() throws {
         let largest = UIContentSizeCategory.accessibilityExtraExtraExtraLarge
         window.traitOverrides.preferredContentSizeCategory = largest
-        let data = FakeSideTabs(count: 3, cached: true)
+        let ordinary = UITraitCollection(preferredContentSizeCategory: .extraExtraExtraLarge)
+        let title = UIFont.preferredFont(forTextStyle: .footnote, compatibleWith: ordinary)
+        XCTAssertLessThanOrEqual(title.lineHeight, TabStripViewController.tabHeight, "a title fits its tab")
+        // Enough tabs to run past the row's end, where "+N" counts the rest.
+        let data = FakeSideTabs(count: 40, cached: true)
         var shown: TabStripViewController?
         UITraitCollection(preferredContentSizeCategory: largest).performAsCurrent { shown = showStrip(data) }
         let strip = try XCTUnwrap(shown)
         let cells = strip.collectionView.visibleCells.compactMap { $0 as? TabStripCell }
-        XCTAssertEqual(cells.count, 3)
+        XCTAssertGreaterThan(cells.count, 1)
         for cell in cells {
-            let title = try XCTUnwrap(cell.contentView.subviews.compactMap { $0 as? UILabel }.first)
-            XCTAssertLessThanOrEqual(title.font.lineHeight, TabStripViewController.tabHeight, "a title fits its tab")
+            let label = try XCTUnwrap(cell.contentView.subviews.compactMap { $0 as? UILabel }.first)
+            XCTAssertEqual(label.font.pointSize, title.pointSize, "a tab's title")
         }
+        let count = try XCTUnwrap(strip.view.subviews.compactMap { $0 as? UILabel }.first { $0.text?.hasPrefix("+") == true })
+        XCTAssertEqual(count.font.pointSize, UIFont.preferredFont(forTextStyle: .caption2, compatibleWith: ordinary).pointSize, "+N")
         var split: UIFont?
         UITraitCollection(preferredContentSizeCategory: largest).performAsCurrent { split = SplitStripCell.titleFont(onScreen: true) }
-        XCTAssertLessThanOrEqual(try XCTUnwrap(split).lineHeight, TabStripViewController.tabHeight, "a split's title too")
+        XCTAssertEqual(try XCTUnwrap(split).pointSize, title.pointSize, "a split's title")
         let close = try XCTUnwrap(cells.first { $0.showsOpaquePlate }?.closeControls.first as? UIButton)
-        XCTAssertEqual(close.traitCollection.preferredContentSizeCategory, .extraExtraExtraLarge, "the × stops growing with it")
+        XCTAssertEqual(close.traitCollection.preferredContentSizeCategory, .extraExtraExtraLarge, "the ×")
     }
 
     /// Under that size the strip's text still follows the text size.

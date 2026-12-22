@@ -30,17 +30,19 @@ extension UISheetPresentationController {
             Self.fittedHeight(
                 content: height(), room: context.maximumDetentValue,
                 compactHeight: context.containerTraitCollection.verticalSizeClass == .compact,
-                belowSystemItems: self?.roomBelowSystemItems()
+                belowSystemItems: Self.roomBelowSystemItems(in: self?.containerView?.window)
             )
         }]
         prefersScrollingExpandsWhenScrolledToEdge = false
         prefersEdgeAttachedInCompactHeight = true
     }
 
-    /// The most this sheet's detent may be with its top below what the system draws over the window.
-    private func roomBelowSystemItems() -> CGFloat? {
-        guard let window = presentingViewController.view.window else { return nil }
-        return Self.roomBelowSystemItems(
+    /// The most a sheet's detent may be in `window` with its top below what the system draws there.
+    /// The sheet's controller reads it in its layout pass too and asks for the detent again when it
+    /// changes (`PageSheetController`): UIKit does not watch what a detent reads.
+    static func roomBelowSystemItems(in window: UIWindow?) -> CGFloat? {
+        guard let window else { return nil }
+        return roomBelowSystemItems(
             windowHeight: window.bounds.height, safeBottom: window.safeAreaInsets.bottom,
             regions: window.reservedRegions(kind: .occlusion).map(\.frame)
         )

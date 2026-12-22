@@ -96,7 +96,7 @@ applelocalization.com (bundles named per row).
 | Listen to Page | Escuchar página | Safari says "Escuchar lectura de la página"; shorter for the tile |
 | Appearance, Page Appearance | Aspecto, Aspecto de las páginas | Preferences |
 | Site Settings | Configuración del sitio | Plain |
-| Hide Distracting Items | Ocultar distracciones | MobileSafari |
+| Hide Distracting Items | Ocultar elementos | shorter than MobileSafari's "Ocultar distracciones", which the menu breaks with a hyphen |
 | Privacy Report, trackers | Informe de privacidad, rastreadores | SafariServices |
 | Not Secure | No seguro | MobileSafari |
 | Pop-ups | Ventanas emergentes | Safari settings |

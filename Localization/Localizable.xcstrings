@@ -6873,7 +6873,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ocultar distracciones"
+            "value" : "Ocultar elementos"
           }
         }
       }
@@ -17231,6 +17231,23 @@
         }
       }
     },
+    "intro.setDefault" : {
+      "comment" : "Intro button under the heading Make Plain your default (browser): opens Settings. One line",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Set as Default Browser"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar como predeterminado"
+          }
+        }
+      }
+    },
     "location" : {
       "comment" : "In a list of what a site asks for: Allow x.com to use your camera and location?",
       "localizations" : {
@@ -17287,6 +17304,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ahora"
+          }
+        }
+      }
+    },
+    "passport.row.off" : {
+      "comment" : "Passport row value: the setting the row names is off. As short as the language can say it",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Off"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No"
+          }
+        }
+      }
+    },
+    "passport.row.on" : {
+      "comment" : "Passport row value: the setting the row names is on. As short as the language can say it",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sí"
           }
         }
       }

@@ -142,6 +142,10 @@ struct DefaultBrowserHeadline: View {
 /// words changing, its meaning decided as the tap lands. The route to the choice in Settings and Not
 /// Now fade out when the asking is over; their room stays.
 struct DefaultBrowserButtons: View {
+    /// Its own key: the heading above already says "browser", so a language may leave it out here
+    /// to keep the button on one line.
+    private static let buttonTitle = String(localized: "intro.setDefault", defaultValue: "Set as Default Browser", comment: "Intro button under the heading Make Plain your default (browser): opens Settings. One line")
+
     @Bindable var model: IntroModel
 
     var body: some View {
@@ -156,8 +160,8 @@ struct DefaultBrowserButtons: View {
             Button { model.defaultMainTapped() } label: {
                 ZStack {
                     // Large text wraps the longer words: their height stays when Next replaces them.
-                    IntroButtonLabel(title: String(localized: "Set as Default Browser")).hidden()
-                    IntroButtonLabel(title: asks ? String(localized: "Set as Default Browser") : model.onwardTitle)
+                    IntroButtonLabel(title: Self.buttonTitle).hidden()
+                    IntroButtonLabel(title: asks ? Self.buttonTitle : model.onwardTitle)
                         .contentTransition(.opacity)
                 }
                 // The words stay whole on the smallest screen: capped as the route is, then smaller.

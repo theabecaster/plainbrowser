@@ -89,6 +89,7 @@ principle 3); with nothing to do a gesture bumps, a key does nothing.
 | Hold a pinned chat and move (Messages) | It lifts; the other pinned make room; the drop keeps its place on every phone of the account. A hold without moving opens its menu | The pinned grid, two or more pinned | VoiceOver: Move Before, Move After |
 | Pinch apart on a split's row or entry | Separate Tabs: two rows (tabs) again, the left half in the split's place | The sidebar and the strip | The menu: Separate Tabs |
 | Shake, three-finger swipe left, ⌘Z | Undo Close Tab: the last hand close | After a close, outside a field | The Reopen toast; Reopen Closed Tab |
+| ⌘Z, then ⇧⌘Z; shake | Undo, then redo Split Tabs or Separate Tabs | After a split made or parted from the list, outside a field, not in private | The split's menu: Separate Tabs |
 | ⌘T / ⌘⇧N | New Tab (of the list on screen) / New Private Tab | Always | Tabs menu |
 | ⌘W / ⌘⇧T | Close Tab / Reopen Closed Tab | Where the menu offers them | Tabs menu |
 | ⌥⌘W | Close Other Tabs (asks with more than one) | Where the tabs menu offers it | Tabs menu, a tab's menu |

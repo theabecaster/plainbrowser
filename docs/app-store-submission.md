@@ -32,8 +32,9 @@ Checked in App Store Connect on 2026-12-08: items 3 (App Privacy, published with
    (NOTIFICATIONS, below). What App Review
    sees with and without it: `docs/app-review-guide.md`, "Notifications".
 1. **Marketing version: set on the release candidate, not on `dev`** (owner, 2026-12-09).
-   **Done: 1.0 was submitted on 2026-12-22 with build 2612220022. It lives on `release/1.0.0`, and
-   `dev` is `1.0.1`** (`docs/workflow.md`, "Branches"). Before that:
+   **Done: 1.0 was submitted on 2026-12-22 with build 2612220022. It was
+   approved and released the same day (tag `v1.0`). Next: `release/1.0.1`; `dev` is `1.1.0`**
+   (`docs/workflow.md`, "Branches"). Before that:
    `dev` builds stayed `0.1.0`; when the owner names a release candidate, set
    `MARKETING_VERSION: "1.0"` in `project.yml` on the commit merged into `main`, the ASC
    version's string; the app and its three extensions read it. Every build before this is

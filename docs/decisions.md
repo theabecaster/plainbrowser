@@ -20108,6 +20108,8 @@ about y 40 (38 went either way, 40 to 50 always reached the sheet).
   on-device recogniser starts over after a pause and the earlier words are lost. Plain keeps each
   utterance and adds the next, whether the recogniser starts over or runs on. A recogniser that ends
   by itself is followed by another on the same microphone, unless two in a row last under a second.
+  Chinese, Japanese and Thai are compared by character and joined with no space: the recogniser
+  listens in the phone's own language.
   The log (category `dictation`) gives word counts after each pause, never the words.
 - **Dictation off (201) points at the keyboard's microphone.** On a test iPhone, with Plain's
   microphone and speech permissions on and iOS's Dictation switch on in Settings, Dictate still

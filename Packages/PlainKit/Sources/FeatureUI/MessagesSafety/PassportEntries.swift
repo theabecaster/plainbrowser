@@ -96,7 +96,7 @@ extension MessagesSafety {
     public static func sitesEntry(claims: SiteClaims) -> MessagesSafetyEntry {
         Task { await claims.refresh() }
         return MessagesSafetyEntry(
-            id: "messages.sites", title: SiteClaimWording.sites, systemImage: "globe",
+            id: PassportEntry.sitesID, title: SiteClaimWording.sites, systemImage: "globe",
             value: { claims.list.count == 1 ? claims.list[0].host : claims.list.count.formatted() },
             isShown: { !claims.list.isEmpty },
             makeViewController: {

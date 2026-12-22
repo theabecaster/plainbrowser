@@ -1036,7 +1036,7 @@ Code: `MentionFieldController` (shared with chats), `SiteCommentsField`, `SiteCo
 | The opened-at tint | The sheet opened from a mention tap or a shared comment: that comment's ground holds the accent, then fades | Any other open |
 | Passport: Your Name in Comments (row right after Blocked; value "None", the count, blank while it loads) | Signed in and this phone ready; also on the ban notice, above Sign Out | An older server (its 404): no row |
 | Its list: rows (site, "@ana · 2h"), Remove My Name on a swipe and in the row's menu, a tap opens the comment | Every comment readers see with this account's name now, newest first; the spinner after 0.3 s; "Couldn't load." with Try Again; "No comments show your name." when empty | Held, removed or deleted comments, a banned author's, a block either way |
-| Passport: Sites (row after Your Name in Comments; value the site, or how many) | The account claims a site, or claimed one in the last 30 days | No claims, signed out |
+| Passport: Sites (second row in Add Friends' card; value the site, or how many) | The account claims a site, or claimed one in the last 30 days | No claims, signed out |
 
 Signposts: `comments.mention.suggest` (interval), `comments.mention.pick`, `comments.mention.send`,
 `comments.mention.open`, `comments.mention.remove`, `comments.mention.unsend`, `comments.names.list`

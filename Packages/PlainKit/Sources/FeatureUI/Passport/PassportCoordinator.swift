@@ -36,6 +36,9 @@ public struct PassportEntry: Identifiable {
 }
 
 extension PassportEntry {
+    /// The account's sites: the Passport shows this row in Add Friends' card.
+    static let sitesID = "messages.sites"
+
     /// The row's place id (team-friend-design §6.2): Read Receipts and Notifications are places a
     /// card may open; Blocked keeps its own id, which no card names. The row's identity in the
     /// Passport's list too.

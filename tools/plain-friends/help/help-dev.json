@@ -15457,6 +15457,11 @@
      "kind": "Changed",
      "article": "address-suggestions",
      "text": "The Messages button no longer sits beside the search field while you type."
+    },
+    {
+     "kind": "Changed",
+     "article": "address-suggestions",
+     "text": "On iPad and the unfolded iPhone Duo, search opens in the middle of the screen."
     }
    ]
   },

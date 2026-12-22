@@ -744,3 +744,5 @@ Unevenness: how far a step is from the mean of its neighbours.
 "Even" ships. One still frame (8 ms) after a release remains, as before. The Core Animation version
 starts a frame or two sooner, but in 2 of 3 Release runs XCUITest then waited 60 s for the app to go
 idle at every later step, and the plain and even ones never did.
+| 2026-12-22 00:52 | ba3dfd42 | sim-ab | 653.8 | 355.1 | n/a | 299.7 | 297.5 | — | 468 | — | — | — | — | — | 486.8 | 53.3 | n/a | n/a | n/a | n/a | n/a | n/a | iOS 27.2 (24B91016s) | A/B base for ca1909e8 (scripts/perf-ab.sh, 8 rounds on one test Mac, load 3.05-7.25) |
+| 2026-12-22 00:52 | ca1909e8 | sim-ab | 643.5 | 362 | n/a | 299.6 | 295.4 | — | 484.5 | — | — | — | — | — | 506.2 | 56.8 | n/a | n/a | n/a | n/a | n/a | n/a | iOS 27.2 (24B91016s) | FAIL (A/B against the row above, 8 rounds on one test Mac, load 3.05-7.25; worse: newTabMs, memoryMB; inconclusive: launchMs, searchFieldMs) |

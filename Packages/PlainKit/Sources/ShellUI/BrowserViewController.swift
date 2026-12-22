@@ -358,11 +358,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         sheet.onBrowse = { [weak self] query in self?.browseForMe(query) }
         sheet.onDismiss = { [weak self] how in self?.dismissSearchSheet(how) }
         sheet.onPan = { [weak self] pan in self?.searchSheetPanned(pan) }
-        sheet.onMessages = { [weak self] in
-            guard let self else { return }
-            self.dismissSearchSheet(.messages)
-            self.messagesEntryTapped(source: "search", cause: .user)
-        }
         sheet.passesTouch = { [weak self] point in
             self?.searchSheetPassesTouchToSidePane(at: point) ?? false
         }
@@ -702,11 +697,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
                 item = UIBarButtonItem(primaryAction: action)
             }
             item.axisBehavior = .verticalPreferred
-            // Back, Forward and Tabs overflow last (docs/research/design-audit.md, Duo); Messages
-            // never, as it is the way back while Messages fills the window and the keyboard
-            // shortens the vertical bar: More goes first (design lead, 2026-12-18).
+            // Back, Forward and Tabs overflow last (docs/research/design-audit.md, Duo).
             item.visibilityPriority = kind == .more ? .standard : .high
-            if kind == .messages { item.visibilityPriority = .init(rawValue: item.visibilityPriority.rawValue + 1) }
             item.accessibilityIdentifier = kind.identifier
             item.isEnabled = false
             barItems[kind] = item
@@ -882,7 +874,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             if beside, !open {
                 pillBesideBar.isActive = true
             } else {
-                pillSpansRow.constant = open && sheetUI.showsMessages ? -SearchSheet.messagesRoom : 0
                 pillSpansRow.isActive = true
             }
         }

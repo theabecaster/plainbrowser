@@ -77,7 +77,7 @@ extension BrowserViewController {
     /// wins and the button cannot show what is not there (owner, 2026-12-09).
     func messagesEntryTapped(source: String, cause: PaneCause) {
         Signposts.signposter.emitEvent(Signposts.messagesEntry, "\(source, privacy: .public)")
-        if source == "bar" || source == "search", isMessagesOpen {
+        if source == "bar", isMessagesOpen {
             if messagesShowsInPane { closeSidePane(animated: true, cause: cause) } else { hideMessagesSurface(animated: true, cause: cause) }
             return
         }
@@ -102,8 +102,14 @@ extension BrowserViewController {
         pill.setMessages(.hidden, unread: unread)
         let selected = rules.messagesButtonSelected
         buttonBar.setMessages(selected: selected, unread: unread)
-        sheet.setMessages(selected: selected, unread: unread)
         if let item = barItems[.messages] {
+            // Messages overflows with its neighbours, except while it fills the window: there it is
+            // the way back, and the keyboard shortens the vertical bar, so More goes first (design
+            // lead, 2026-12-18). Never while someone types an address (owner, 2026-12-22).
+            var priority = item.visibilityPriority
+            priority = .high
+            if isMessagesSurfaceOpen { priority = .init(rawValue: priority.rawValue + 1) }
+            barGate.update(.priority(.messages), current: { item.visibilityPriority }, to: priority) { item.visibilityPriority = $0 }
             // The system bar's item keeps one image: selected is the system's own look
             // (`isSelected`). Changing the item's image makes the bar rebuild its button, and the
             // next tap, if it comes fast, is lost (measured 2026-12-09 on the Duo closed: with the

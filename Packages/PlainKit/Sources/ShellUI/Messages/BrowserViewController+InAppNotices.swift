@@ -157,7 +157,9 @@ extension BrowserViewController {
         if form == .neutral { return .init(title: "", body: notice.neutralBody ?? "", chat: nil) }
         let isRequest = notice.push.kind == .request
         let chat = isRequest ? nil : notice.conversation.flatMap(UUID.init(uuidString:)).flatMap { messagesModel?.summary($0) }
-        return .init(title: notice.title, body: notice.body, chat: chat, isRequest: isRequest)
+        // A claim's tap opens the site's comments, so it has their symbol.
+        let symbol = isRequest ? "person.fill.badge.plus" : notice.push.site != nil ? "text.bubble" : "message.fill"
+        return .init(title: notice.title, body: notice.body, chat: chat, symbol: symbol)
     }
 
     private static func readingTime(_ notice: InAppNotice) -> TimeInterval {
@@ -339,7 +341,7 @@ private enum InAppNoticeTestHook {
 
     /// One push of each kind, in the words the notification extension gives it
     /// (`NotificationComposer`): the chat's title among the made-up ones, and the row's body.
-    enum Kind { case message, request, neutral }
+    enum Kind { case message, request, neutral, site }
     static let pushes: [(chat: String, body: String, kind: Kind)] = [
         ("Ana Reyes", "Are you at the station yet?", .message),
         ("Ana Reyes", "I got us the table by the window for eight, but they only hold it for ten minutes, so text me when you are on the train", .message),
@@ -356,6 +358,7 @@ private enum InAppNoticeTestHook {
         ("Ana Reyes", "Platform 4, by the stairs", .message),
         ("Leo Park", "Did you see the score?", .message),
         ("Alexandria Montgomery-Okonkwo y Fernández", "On my way", .message),
+        ("Plain", "nytimes.com is yours to manage.", .site),
     ]
 
     static func arrive(_ n: Int) {
@@ -366,14 +369,14 @@ private enum InAppNoticeTestHook {
         let push = pushes[n]
         guard let chat = model.conversations.first(where: { $0.title == push.chat }) ?? model.conversations.first(where: { !$0.isGroup }) else { return }
         let id = chat.id.uuidString.lowercased()
-        let isRequest = push.kind == .request
+        let isRequest = push.kind == .request, isSite = push.kind == .site
         let arrived = InAppPush(
-            identifier: "test-\(n)", category: isRequest ? NotificationChoices.requestCategory : NotificationChoices.category, title: push.chat,
+            identifier: "test-\(n)", category: isSite ? "" : isRequest ? NotificationChoices.requestCategory : NotificationChoices.category, title: push.chat,
             body: push.body.isEmpty ? NotificationChoices.genericBody : push.body, sounds: true, thread: id,
-            userInfo: isRequest ? [:] : [NotificationChoices.conversationKey: id], deliveredAt: Date()
+            userInfo: isSite ? ["site": "nytimes.com"] : isRequest ? [:] : [NotificationChoices.conversationKey: id], deliveredAt: Date()
         )
         guard let notice = InAppNoticeRules.notice(
-            for: arrived, app: .init(account: "test", previewsOff: push.kind == .neutral, conversation: isRequest ? nil : id)
+            for: arrived, app: .init(account: "test", previewsOff: push.kind == .neutral, conversation: isRequest || isSite ? nil : id)
         ) else { return }
         browser.showInAppNotice(notice, hooks: .init(
             open: { [weak browser] notice, _ in

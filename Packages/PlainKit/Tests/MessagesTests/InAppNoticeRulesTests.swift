@@ -48,6 +48,21 @@ import Testing
         #expect(InAppNoticeRules.notice(for: push(body: ""), app: app) == nil)
     }
 
+    /// Titled "Plain" on the lock screen; the card leaves the app's name out, and keeps the site for
+    /// its tap. Over a private page it says nothing: it names a site.
+    @Test func aSiteClaimSaysItsWordsWithoutTheAppsName() throws {
+        let claim = InAppPush(
+            identifier: "a", category: "", title: "Plain", body: "nytimes.com is yours to manage.", sounds: true, thread: "",
+            userInfo: ["site": "nytimes.com"], deliveredAt: Date(timeIntervalSince1970: 100)
+        )
+        let notice = try #require(InAppNoticeRules.notice(for: claim, app: .init(account: "me")))
+        #expect(notice.title.isEmpty && notice.body == claim.body)
+        #expect(notice.push.site == "nytimes.com" && notice.key == "nytimes.com")
+        var screen = InAppNoticeRules.Screen()
+        screen.isPrivate = true
+        #expect(InAppNoticeRules.form(of: notice, on: screen) == .nothing)
+    }
+
     @Test func anUnopenedPushTakesTheAppsLineOrShowsNothing() {
         let generic = push(body: NotificationChoices.genericBody)
         #expect(generic.isUnopened)

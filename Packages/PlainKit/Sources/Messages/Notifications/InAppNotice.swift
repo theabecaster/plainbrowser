@@ -18,7 +18,7 @@ public struct InAppPush: Equatable, Sendable {
         case accountUpdate
         /// A countdown at zero: the system shows it, with its sound and its buttons.
         case reminder
-        /// Plain's own local row and the owner's report push: words, and no chat.
+        /// Plain's own local row, a site claim's and the owner's pushes: words, and no chat.
         case other
         /// A push the extension emptied (a clear, an unsend, a blocked asker).
         case empty
@@ -36,6 +36,8 @@ public struct InAppPush: Equatable, Sendable {
     public var thread: String
     public var made: NotificationRows.Made?
     public var commentMention: CommentMentionTap?
+    /// A site claim's push: the site it names.
+    public var site: String?
     public var deliveredAt: Date
 
     public init(
@@ -52,6 +54,7 @@ public struct InAppPush: Equatable, Sendable {
         originAccount = userInfo[NotificationChoices.originAccountKey] as? String
         made = NotificationRows.Made(userInfo: userInfo)
         commentMention = NotificationComposer.commentMentionTap(category: category, userInfo: userInfo)
+        site = MessagesNotifications.site(category: category, userInfo: userInfo)
         kind = if identifier.hasPrefix(CountdownNotifications.reminderPrefix) {
             .reminder
         } else if NotificationChoices.isAccountUpdate(category: category, userInfo: userInfo) {
@@ -101,7 +104,7 @@ public struct InAppNotice: Equatable, Sendable {
 
     /// Notices with the same key share one card.
     public var key: String {
-        push.kind == .request ? NotificationChoices.requestCategory : conversation?.lowercased() ?? push.thread
+        push.kind == .request ? NotificationChoices.requestCategory : conversation?.lowercased() ?? push.site ?? push.thread
     }
 }
 
@@ -164,7 +167,9 @@ public enum InAppNoticeRules {
         case .accountUpdate, .reminder, .empty:
             return nil
         case .other:
-            return InAppNotice(push: push, conversation: nil, title: push.title, body: push.body, neutralBody: nil, alwaysNeutral: app.previewsOff)
+            // Titled "Plain" on the lock screen; inside Plain the name says nothing.
+            let title = push.title == "Plain" ? "" : push.title
+            return InAppNotice(push: push, conversation: nil, title: title, body: push.body, neutralBody: nil, alwaysNeutral: app.previewsOff)
         case .request:
             return InAppNotice(
                 push: push, conversation: push.conversation, title: "", body: push.body, neutralBody: NotificationChoices.requestGenericBody,

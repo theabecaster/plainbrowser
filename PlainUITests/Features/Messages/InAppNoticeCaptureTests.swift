@@ -39,6 +39,11 @@ final class InAppNoticeCaptureTests: XCTestCase {
         pause(0.6)
         attachMainScreen("state-m-long-name")
         clear(card)
+        arrive(15)
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        pause(0.6)
+        attachMainScreen("state-v-site-claim")
+        clear(card)
 
         // The same chat again: its card, in place. Then another chat's.
         arrive(0)

@@ -14,14 +14,14 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     /// What it says. `chat` gives the picture; nil: Plain's Messages glyph and no one's name.
     public struct Content: Equatable {
         public var title: String
-        /// With no chat: who asks to be a friend, or Plain's Messages.
-        public var isRequest: Bool
+        /// With no chat's picture: what the notice is about.
+        public var symbol: String
         public var body: String
         public var chat: ChatSummary?
 
-        public init(title: String, body: String, chat: ChatSummary?, isRequest: Bool = false) {
+        public init(title: String, body: String, chat: ChatSummary?, symbol: String = "message.fill") {
             self.title = title
-            self.isRequest = isRequest
+            self.symbol = symbol
             self.body = body
             self.chat = chat
         }
@@ -158,7 +158,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
             body.text = new.body
             avatar.isHidden = new.chat == nil
             glyph.isHidden = new.chat != nil
-            glyph.image = UIImage(systemName: new.isRequest ? "person.fill.badge.plus" : "message.fill")
+            glyph.image = UIImage(systemName: new.symbol)
             if let chat = new.chat { avatar.show(chat) }
             setNeedsLayout()
         }

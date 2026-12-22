@@ -1123,14 +1123,14 @@ func LockLogShared(ctx context.Context, q db.Querier, account ids.ID) error {
 }
 
 // ClearAccountLog is Delete Account's last step: the operator's log of
-// comment decisions and appeals keeps its ids and rules, never the account
+// comment decisions, appeals and site claims keeps its ids and rules, never the account
 // once it is gone (the privacy policy keeps only the log of bans with the
 // account).
 func ClearAccountLog(ctx context.Context, tx pgx.Tx, account ids.ID) error {
 	if err := db.XactLock(ctx, tx, db.AdvisoryClassModLog, account.String()); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE ops_log SET account_id = NULL WHERE account_id = $1 AND (command LIKE 'comments %' OR command LIKE 'appeals %')`, account); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE ops_log SET account_id = NULL WHERE account_id = $1 AND (command LIKE 'comments %' OR command LIKE 'appeals %' OR command LIKE 'claims %')`, account); err != nil {
 		return err
 	}
 	// A pending appeal answer's claim (ops op_account) forgets it too.
@@ -2067,7 +2067,7 @@ func Expire(ctx context.Context, q db.Querier, now time.Time) error {
 		`DELETE FROM mod_events e WHERE NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = e.account_id)`,
 		// A Delete Account by a previous build left its comment and appeal
 		// log rows naming the account: they lose it, as ClearAccountLog does.
-		`UPDATE ops_log l SET account_id = NULL WHERE l.account_id IS NOT NULL AND (l.command LIKE 'comments %' OR l.command LIKE 'appeals %')
+		`UPDATE ops_log l SET account_id = NULL WHERE l.account_id IS NOT NULL AND (l.command LIKE 'comments %' OR l.command LIKE 'appeals %' OR l.command LIKE 'claims %')
 			AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = l.account_id)`,
 		// So does a pending appeal answer's claim (op_account).
 		`UPDATE ops_log l SET op_account = NULL WHERE l.op_account IS NOT NULL AND l.command LIKE 'appeals %'

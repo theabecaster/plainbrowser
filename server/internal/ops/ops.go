@@ -22,6 +22,7 @@ import (
 
 	"plainbrowser.com/server/internal/auth"
 	"plainbrowser.com/server/internal/bucket"
+	siteclaims "plainbrowser.com/server/internal/claims"
 	"plainbrowser.com/server/internal/clock"
 	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/devices"
@@ -57,6 +58,8 @@ type Env struct {
 	// AlertEmailSet: PLAIN_REPORT_ALERT_EMAIL is set where the command
 	// runs (reports summary).
 	AlertEmailSet bool
+	// Claims is site claims. Nil: the claims commands refuse.
+	Claims *siteclaims.Service
 	// Operator is who decides (PLAIN_OPERATOR, default "owner"): recorded
 	// on every decision and answer (design §5 "One person").
 	Operator string
@@ -138,6 +141,9 @@ plain-server comments restore <id> --account <a> [--rev <n>] [--incarnation <tok
 plain-server comments host <host> open|slow|off [--reason <text>]
 plain-server comments optout <host> add|remove [--note <text>]
 plain-server comments mode on|read-only|off
+plain-server claims list [--host <host>] [--account <@handle>] | claims show <host> | claims probe <host>
+plain-server claims revoke <host> --note <text> | claims revoke --account <@handle> --note <text>
+plain-server claims deny <host> add|remove [--exact yes] --note <text>
 plain-server appeals list|show <event_id> [--json] [--database <url>]
 plain-server appeals uphold <event_id> --account <a> --rev <n> [--answer kept|rule|context] [--note <text>] [--rule <1-11>]
 plain-server appeals reverse <event_id> --account <a> --rev <n> [--note <text>]
@@ -347,6 +353,8 @@ func (e *Env) dispatch(ctx context.Context, pos []string, flags map[string]strin
 		}
 	case "comments":
 		return e.commentsRun(ctx, pos, flags)
+	case "claims":
+		return e.claimsRun(ctx, pos, flags)
 	case "log":
 		if _, ok := flags["op"]; ok {
 			return e.logOp(ctx, flags)
@@ -718,8 +726,8 @@ func (e *Env) logRowIn(ctx context.Context, q db.Querier, command string, accoun
 	if note != "" {
 		n = &note
 	}
-	if account != nil && (strings.HasPrefix(command, "comments ") || strings.HasPrefix(command, "appeals ")) {
-		// A comment or appeal row names the account only while it exists.
+	if account != nil && (strings.HasPrefix(command, "comments ") || strings.HasPrefix(command, "appeals ") || strings.HasPrefix(command, "claims ")) {
+		// A comment, appeal or site claim row names the account only while it exists.
 		// The log lock (shared) is this transaction's last lock, as the
 		// deletion's clearing takes it last (modevents.ClearAccountLog):
 		// whichever commits first, the other sees it.
@@ -1533,6 +1541,16 @@ func (e *Env) status(ctx context.Context) error {
 	e.printf("countdowns: %d running, %d rows, %d channels (breaker 8000), %d jobs pending\n", running, live, channels, pending)
 	e.printf("  today: %d started, %d skipped, %d start pushes, %d channel pushes, %d channel calls; 7 days: %d APNs requests\n",
 		starts, skipped, startPushes, channelPushes, calls, weekPushes)
+
+	// Site claims (site-claim-design §5.4): counts only, never a host or an account. A host is
+	// overdue when its look is over a day late: the job is behind and leases are running out.
+	var holders, unfinished, overdue int
+	if err := e.Pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM site_claims WHERE state IN ('active', 'paused')),
+		(SELECT count(*) FROM site_claims WHERE state IN ('pending', 'waiting')),
+		(SELECT count(*) FROM site_claim_hosts WHERE next_check < $1)`, e.Clock.Now().Add(-24*time.Hour)).Scan(&holders, &unfinished, &overdue); err != nil {
+		return err
+	}
+	e.printf("site claims: %d held, %d unfinished, %d hosts over a day late\n", holders, unfinished, overdue)
 
 	// The ban list against the database.
 	objects, err := e.Bucket.List(ctx, "banned/")

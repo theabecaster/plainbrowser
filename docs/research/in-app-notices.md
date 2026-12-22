@@ -38,6 +38,7 @@ The push path decides, once. The card reads the notification iOS hands the app a
 | Mention or reply to you in a group, muted or not | Nothing | Card |
 | A friend's "Mentioned you" (Site Comments) | Nothing | Card; a tap opens the comment as its notification does |
 | Friend request | Nothing | Card; tap and hold both open the request |
+| A site claim's answer ("nytimes.com is yours to manage.") | Its state read again | Card without the title "Plain"; tap and hold both open the site's comments |
 | "New message" the extension could not open | Nothing | The chat's own line once the app has it; nothing if it never does |
 | Countdown at zero | System banner, with its sound and buttons | The same: one form, never both |
 | Account notice | Its own toast | The same: no card |

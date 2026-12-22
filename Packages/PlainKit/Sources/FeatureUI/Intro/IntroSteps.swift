@@ -137,7 +137,9 @@ struct StepView: View {
                 .font(.body.weight(.semibold))
                 .lineLimit(1)
                 .foregroundStyle(ground == .sky ? Color.white : IntroStyle.text)
-                .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+                // "Setup"'s cap, beside it in the row: larger, both were cut on a small screen.
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .minimumScaleFactor(0.8)
                 .padding(.horizontal, IntroLayout.controlPadding)
                 .frame(minHeight: 44)
                 .contentShape(.rect.inset(by: -IntroLayout.targetOutset))

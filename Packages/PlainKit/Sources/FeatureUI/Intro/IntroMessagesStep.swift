@@ -184,6 +184,9 @@ struct MessagesHeading: View {
                     Text(isNotifications ? PassportNotificationsWords.benefit : PassportWords.accountLineInTwo)
                 }
                     .font(.title3)
+                    // On the phone's page, the default page's cap: past it the line pushed the
+                    // second way to sign in off a small screen.
+                    .dynamicTypeSize(...(compact ? DynamicTypeSize.accessibility1 : .accessibility5))
                     .opacity(0.75)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)

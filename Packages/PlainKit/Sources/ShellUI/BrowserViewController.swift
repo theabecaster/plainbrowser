@@ -2795,7 +2795,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         guard !sections.isEmpty else { return nil }
         let menu = UIMenu(
-            title: String(localized: "Site Settings"), subtitle: url.host().map(Self.siteName), image: UIImage(systemName: "slider.horizontal.3"),
+            // No host under it: the page sheet's header names the site.
+            title: String(localized: "Site Settings"), image: UIImage(systemName: "slider.horizontal.3"),
             children: sections
         )
         menu.accessibilityIdentifier = "menu.siteSettings"

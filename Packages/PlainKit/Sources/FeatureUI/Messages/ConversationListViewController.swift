@@ -591,10 +591,11 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         configuration.itemSeparatorHandler = { [weak self] indexPath, separator in
             var separator = separator
             guard let self, let item = self.dataSource.itemIdentifier(for: indexPath) else { return separator }
-            // Lines only between conversations, starting at the text's edge.
+            // Lines only between conversations, from the text's one edge to its other.
             if case .conversation = item {
                 separator.topSeparatorVisibility = .hidden
-                separator.bottomSeparatorInsets.leading = Spacing.l + 12 + MessagesDesign.listAvatar + Spacing.m
+                separator.bottomSeparatorInsets.leading = ConversationRowCell.textInset
+                separator.bottomSeparatorInsets.trailing = Spacing.l
             } else {
                 separator.topSeparatorVisibility = .hidden
                 separator.bottomSeparatorVisibility = .hidden
@@ -1239,6 +1240,11 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
 /// A conversation's row: the unread dot, the avatar, the name and the time, two lines of the
 /// last message, and what stands out about it (muted, waiting, not sent).
 final class ConversationRowCell: UICollectionViewListCell {
+    /// Where the picture starts: the search field's edge, and room for the unread dot.
+    private static let avatarInset = Spacing.l + Spacing.s
+    /// Where the name and the message start, and the hairline under them.
+    static let textInset = avatarInset + MessagesDesign.listAvatar + Spacing.m
+
     private let dot = UIView()
     private let avatar = ChatAvatarView()
     private let title = UILabel()
@@ -1342,7 +1348,7 @@ final class ConversationRowCell: UICollectionViewListCell {
             dot.centerYAnchor.constraint(equalTo: avatar.centerYAnchor),
             dot.widthAnchor.constraint(equalToConstant: 10),
             dot.heightAnchor.constraint(equalToConstant: 10),
-            avatar.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Spacing.l + 8),
+            avatar.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Self.avatarInset),
             avatar.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             avatar.widthAnchor.constraint(equalToConstant: MessagesDesign.listAvatar),
             avatar.heightAnchor.constraint(equalToConstant: MessagesDesign.listAvatar),

@@ -1277,6 +1277,10 @@ public enum FixedChoices {
     /// was cut at the window's edge and the card scrolled. Closer rows keep every item in view at
     /// once (a menu that scrolls hides what it holds); 4 pt still parts the cards.
     public static let pageSheetTightSpacing: (top: Double, bottom: Double, minimumRows: Double) = (16, 12, 4)
+    /// How far the page sheet's host shrinks before its front is cut: "en.wikipedia.org" is a few
+    /// points wider than its room between the header's buttons on a wide screen's popover. Under
+    /// 0.8 it would be smaller than the "Not Secure" line under it reads beside it.
+    public static let pageSheetHostScale: Double = 0.8
     /// The most a content-sized sheet takes of its room on a phone on its side (compact height),
     /// as a share of the most UIKit allows there: the page stays visible above the sheet, so it
     /// reads as a sheet over the page, not a screen of its own, and a tap there closes it (lead,

@@ -215,7 +215,7 @@ final class PageSheetController: UIViewController {
         }
         guard let subtitle, button.configuration?.attributedSubtitle.map({ String($0.characters) }) != subtitle else { return }
         button.configuration?.attributedSubtitle = AttributedString(subtitle, attributes: AttributeContainer([
-            .font: UIFont.preferredFont(forTextStyle: .footnote), .foregroundColor: Palette.inkSecondary,
+            .font: Self.gridFont(.footnote), .foregroundColor: Palette.inkSecondary,
         ]))
         button.accessibilityLabel = [menu.title, subtitle].joined(separator: ", ")
     }
@@ -439,9 +439,14 @@ final class PageSheetController: UIViewController {
             host.titleAlignment = .center
         }
         host.titleLineBreakMode = .byTruncatingHead
+        // The buttons beside it have their own room around their glyphs.
+        host.contentInsets = NSDirectionalEdgeInsets(top: Spacing.xs, leading: Spacing.xs, bottom: Spacing.xs, trailing: Spacing.xs)
         let hostButton = UIButton(configuration: host, primaryAction: UIAction { [weak self] _ in
             self?.onEditAddress()
         })
+        // A long host shrinks a little before its front is cut (the popover's narrow header).
+        hostButton.titleLabel?.adjustsFontSizeToFitWidth = true
+        hostButton.titleLabel?.minimumScaleFactor = FixedChoices.pageSheetHostScale
         hostButton.accessibilityIdentifier = "pageSheet.address"
         Pointer.highlight(hostButton, .rounded(Radius.large))
         hostButton.accessibilityLabel = ([address.host] + notes).joined(separator: ", ")
@@ -588,26 +593,26 @@ final class PageSheetController: UIViewController {
         configuration.background.strokeWidth = 1 / max(1, traitCollection.displayScale)
         configuration.image = image
         configuration.imagePadding = Spacing.m
-        // The words grow with the text size; the symbol keeps the grids' size, as Settings' row
-        // icons do, so a row's glyph never outgrows the sheet's other symbols.
+        // The grids' size, words and symbol: beside tiles that keep theirs, a row that grew alone
+        // took three lines and read as another sheet. A long press shows it large, as a tile's.
         configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(font: Self.gridFont(.body))
         configuration.attributedTitle = AttributedString(title, attributes: AttributeContainer([
-            .font: UIFont.preferredFont(forTextStyle: .body), .foregroundColor: Palette.ink,
+            .font: Self.gridFont(.body), .foregroundColor: Palette.ink,
         ]))
         if let subtitle {
             configuration.attributedSubtitle = AttributedString(subtitle, attributes: AttributeContainer([
-                .font: UIFont.preferredFont(forTextStyle: .footnote), .foregroundColor: Palette.inkSecondary,
+                .font: Self.gridFont(.footnote), .foregroundColor: Palette.inkSecondary,
             ]))
         }
         configuration.titleAlignment = .leading
         configuration.contentInsets = NSDirectionalEdgeInsets(top: Spacing.m, leading: Spacing.l, bottom: Spacing.m, trailing: Spacing.l)
         let mark = chevron ? UIImageView(image: UIImage(glyph: .disclosure, size: .disclosure)) : nil
-        // At the accessibility sizes the words reach the chevron: they wrap short of it.
-        if let mark, traitCollection.preferredContentSizeCategory.isAccessibilityCategory {
-            configuration.contentInsets.trailing += mark.intrinsicContentSize.width + Spacing.m
-        }
+        // Words that reach the chevron (a long language) wrap short of it.
+        if let mark { configuration.contentInsets.trailing += mark.intrinsicContentSize.width + Spacing.m }
         let button = UIButton(configuration: configuration)
+        button.maximumContentSizeCategory = Self.gridLimit
         button.contentHorizontalAlignment = .leading
+        Self.showLarge(button, title: title, image: image)
         Pointer.highlight(button, .rounded(Radius.large))
         button.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget + Spacing.xs).isActive = true
         if let mark {
@@ -735,11 +740,12 @@ final class PageSheetController: UIViewController {
         ])
     }
 
-    /// The largest text size of the sheet's fixed grids (the address row, the tiles and the chips): three or four cells share the width, so as the text grew their captions were
+    /// The largest text size of the sheet (the address row, the tiles, the chips and the rows
+    /// between them): three or four cells share the width, so as the text grew their captions were
     /// cut ("Summar…" at Extra Large on the narrowest iPhone, "Rea…" and "Su…" at the accessibility
     /// sizes) and the address row's buttons ran into each other. They keep the default size, as a
-    /// tab bar's items do, and a long press shows a cell large (the large content viewer); the
-    /// rows under them keep growing.
+    /// tab bar's items do, and a long press shows a cell large (the large content viewer). The
+    /// full-width rows keep to it too, so the sheet has one text size.
     private static let gridLimit = UIContentSizeCategory.large
 
     /// A cell of a fixed grid in the large content viewer, at the accessibility text sizes.

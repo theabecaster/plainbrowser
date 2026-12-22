@@ -113,6 +113,7 @@ struct AddFriendsView: View {
                 }
             }
             .frame(minHeight: Metrics.tapTarget)
+            .oneLineRow()
             searchResult
         } footer: {
             if case .invalid(let problem) = model.search {
@@ -334,6 +335,7 @@ struct AddFriendsView: View {
                 }
                 .frame(minHeight: Metrics.tapTarget)
             }
+            .oneLineRow()
             .background { PassportShareAnchorView(anchor: linkAnchor) }
             .accessibilityIdentifier("addFriends.shareLink")
         }
@@ -461,6 +463,8 @@ struct PersonRowLayout<Avatar: View, Control: View>: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                // The hairline starts under the name, not under the picture.
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             }
             .accessibilityElement(children: .combine)
             control()
@@ -468,6 +472,12 @@ struct PersonRowLayout<Avatar: View, Control: View>: View {
         }
         .padding(.vertical, 2)
     }
+}
+
+private extension View {
+    /// A row of one line whose content is a 44 pt target: 52 pt, as the app's other rows. The
+    /// list's own insets around the target made it 66.
+    func oneLineRow() -> some View { listRowInsets(.vertical, Spacing.xs) }
 }
 
 /// A row's button: the filled pill for the step that starts something (Add, Accept), plain accent

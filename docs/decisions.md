@@ -20419,7 +20419,7 @@ drop-downs and modals stand to the left, upright and on its side.
   (the page beside a side pane or a sidebar), the pill over the bottom bar, where nothing moves.
   System sheets and alerts were already centered on the window; menus and popovers point at their
   button.
-- The pill itself: the next section.
+- The pill itself: "Duo inner screen: even pairs around an address in the middle".
 - Tests: `OverlayCenteringTests`.
 
 ## Touches whose end never comes (2026-12-22, gesture-freeze)

@@ -720,3 +720,27 @@ adds only help text and Plain Team's welcome line to b0b8a7e77.
 | 2026-12-21 00:10 | 96a25589f | device | 318 | 260.9 | 0 | 291.5 | 295.9 | 230.2 | 533.7 | 8 | 60 | 308.1 | 543.5 | 465.1 | 548.2 | 99.2 | 0 | 0 | 0 | 0 | 0 | 0 | iOS 27.2.1 (24B156) | FAIL |
 | 2026-12-21 20:52 | 7ae2adeb | sim-ab | — | — | n/a | — | — | 354.6 | — | — | 67 | — | 505.7 | — | — | 62.9 | n/a | n/a | n/a | n/a | n/a | n/a | iOS 27.2 (24B91016s) | A/B base for fc6c2b71 (scripts/perf-ab.sh, 8 rounds on one test Mac, load 1.62-8.27) |
 | 2026-12-21 20:52 | fc6c2b71 | sim-ab | — | — | n/a | — | — | 361 | — | — | 68 | — | 505.3 | — | — | 65.7 | n/a | n/a | n/a | n/a | n/a | n/a | iOS 27.2 (24B91016s) | inconclusive (A/B against the row above, 8 rounds on one test Mac, load 1.62-8.27; inconclusive: memoryMB) |
+
+## Motion audit: springs in even steps (2026-12-21)
+
+The swipe back to the opener and the Back tap on the test iPhone (iPhone 14 Pro, iOS 27.2.1, Release
+Plain Dev, no Low Power Mode, not warm), read each frame from the page's drawn position by a display
+link. One build held all versions; "plain" and "even" are 5 slides of each kind, Core Animation 1.
+Steps: points moved in each frame from the first after the release (the tap: from its start), medians.
+Unevenness: how far a step is from the mean of its neighbours.
+
+| Move | Spring | First steps (pt a frame) | Unevenness | At rest |
+|---|---|---|---|---|
+| Flick | plain (`Animation.spring`, from rest) | 8, 0, 4.8, 16, 15.2, 24.9 | 41% | 589 ms |
+| Flick | even (`Motion.even`, the finger's pace) | 8, 0, 15.7, 20, 22.5, 23.7 | 8% | 573 ms |
+| Flick | Core Animation, the finger's pace | 12.9, 16.7, 20.4, 22.9, 23.8, 23.9 | 9% | 495 ms |
+| Slow swipe | plain | 2, 0, 3.7, 12.4, 11.2, 19.3 | 41% | 573 ms |
+| Slow swipe | even | 2, 0, 7, 11.4, 14.3, 15.9 | 7% | 572 ms |
+| Slow swipe | Core Animation | 5.2, 9.7, 13.6, 15.6, 17.1, 17.1 | 8% | 502 ms |
+| Back tap | plain | 0, 0, 5.8, 19.3, 17.5, 30.1 | 40% | 429 ms |
+| Back tap | even | 0, 5.7, 14.6, 20.5, 24.1, 26 | 7% | 411 ms |
+| Back tap | Core Animation | 13, 19.8, 23, 25.8, 26.7, 26.6 | 7% | 394 ms |
+
+"Even" ships. One still frame (8 ms) after a release remains, as before. The Core Animation version
+starts a frame or two sooner, but in 2 of 3 Release runs XCUITest then waited 60 s for the app to go
+idle at every later step, and the plain and even ones never did.

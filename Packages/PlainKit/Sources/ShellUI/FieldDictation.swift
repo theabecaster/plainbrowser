@@ -27,7 +27,7 @@ final class FieldDictation {
     var onAvailable: () -> Void = {}
     /// Whether the phone can recognise speech on the device. Never called on the main thread.
     var isSupported: @Sendable () -> Bool = { SFSpeechRecognizer()?.supportsOnDeviceRecognition == true }
-    private var isAskingSupport = false
+    private(set) var isAskingSupport = false
     private var saidNo = false
     /// Nothing heard for `FixedChoices.dictationNudge`: the microphone says once that it listens.
     /// Haptics are let through the open microphone while this runs.

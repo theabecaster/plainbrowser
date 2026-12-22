@@ -574,7 +574,7 @@ extension BrowserViewController {
             // Closed: the next opening shows it from its first frame.
             guard let self, isEditingAddress else { return }
             focusUI.microphoneWaits = true
-            if sheetUI.morphInterval == nil, sheetUI.dragInterval == nil { showWaitingMicrophone() }
+            showWaitingMicrophone()
         }
         dictation.onText = { [weak self] text in
             guard let self, self.isEditingAddress else { return }
@@ -610,10 +610,12 @@ extension BrowserViewController {
         dictation.prepare()
     }
 
-    /// The microphone fades into the empty field at rest. The field keeps its size: its options are
-    /// the text's own business within it.
-    private func showWaitingMicrophone() {
-        guard focusUI.microphoneWaits else { return }
+    /// The microphone fades into the empty field once nothing moves it: the sheet's own motion, a
+    /// finger, a rotation or a fold. Called as each of them ends. The field keeps its size: its
+    /// options are the text's own business within it.
+    func showWaitingMicrophone() {
+        guard focusUI.microphoneWaits, sheetUI.morphInterval == nil, sheetUI.dragInterval == nil, !duo.isResizing
+        else { return }
         focusUI.microphoneWaits = false
         guard pill.textField.text?.isEmpty != false else { return }
         Motion.crossfade(pill.textField, changes: { self.updateFieldAccessory() })

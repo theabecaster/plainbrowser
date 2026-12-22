@@ -83,6 +83,36 @@ struct DictationAskAgainTests {
         #expect(Self.hasMicrophone(browser))
     }
 
+    /// A rotation or a fold moves the field with the sheet itself at rest.
+    @Test func aYesDuringAFoldShowsAfterIt() async throws {
+        let (browser, window, phone) = try Self.host()
+        defer { Self.tearDown(browser, in: window) }
+        try await Self.hearNo(browser, phone)
+        browser.applyEditingLayout(true, animated: false)
+        browser.updateFieldAccessory()
+        let resize = browser.beginWindowResize(to: browser.view.bounds.size)
+        browser.focusUI.dictation.answer(true)
+        #expect(!Self.hasMicrophone(browser))
+        browser.endWindowResize(generation: resize)
+        #expect(Self.hasMicrophone(browser))
+    }
+
+    /// A finger holds the sheet: also when a motion it took over reports its end late.
+    @Test func aYesUnderAFingerWaitsForTheRelease() async throws {
+        let (browser, window, phone) = try Self.host()
+        defer { Self.tearDown(browser, in: window) }
+        try await Self.hearNo(browser, phone)
+        browser.applyEditingLayout(true, animated: false)
+        browser.updateFieldAccessory()
+        browser.sheetUI.dragInterval = OSSignposter.disabled.beginInterval("drag")
+        browser.focusUI.dictation.answer(true)
+        browser.showWaitingMicrophone()
+        #expect(!Self.hasMicrophone(browser))
+        browser.sheetUI.dragInterval = nil
+        browser.showWaitingMicrophone()
+        #expect(Self.hasMicrophone(browser))
+    }
+
     @Test func aYesInAFieldAtRestShowsAtOnceAndTheFieldKeepsItsSize() async throws {
         let (browser, window, phone) = try Self.host()
         defer { Self.tearDown(browser, in: window) }
@@ -118,10 +148,11 @@ struct DictationAskAgainTests {
 
     /// The launch's own question, after its first frame, gets a no. Then the field is closed.
     private static func hearNo(_ browser: BrowserViewController, _ phone: Phone) async throws {
-        while phone.asked == 0 { await Task.yield() }
-        // Heard here, in case its own way to the main thread is still under way.
-        browser.focusUI.dictation.answer(false)
+        let dictation = browser.focusUI.dictation
+        while phone.asked == 0 || dictation.isAskingSupport { await Task.yield() }
         browser.applyEditingLayout(false, animated: false)
+        // The close asked again: that no is heard too, so the test's own question is the next one.
+        while dictation.isAskingSupport { await Task.yield() }
         try #require(!browser.focusUI.dictation.isAvailable)
     }
 

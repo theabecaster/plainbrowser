@@ -20422,6 +20422,7 @@ Messages, while buttons worked, until a restart.
   of the field until the next launch.
 - **Now a no is asked again** as the field closes and as Plain comes back to the front, off the main
   thread. A yes is final for the launch and never asked again. The field's opening waits for nothing.
-- **A yes in an open field:** while the field moves it is held, and the microphone fades in once the
-  field is at rest, so someone who taps search right after launch has it on that visit. In a field at
-  rest it fades in at once. Only while the field is empty; the field's own size does not change.
+- **A yes in an open field:** while the field moves (its own motion, a finger, a rotation, a fold) it
+  is held, and the microphone fades in once the field is at rest, so someone who taps search right
+  after launch has it on that visit. In a field at rest it fades in at once. Only while the field is
+  empty; the field's own size does not change.

@@ -150,7 +150,7 @@ var pageTemplate = template.Must(template.New("page").Parse(`<!doctype html>
 {{if .Refresh}}<meta http-equiv="refresh" content="0; url=/get/go">
 {{end}}<style>{{.Style}}</style>
 </head>
-<body><main id="m"{{if .Open}} data-s="{{.Scheme}}"{{if .Handle}} data-h="{{.Handle}}"{{end}}{{if .Comment}} data-c="1"{{end}}{{end}}><h1>{{.Heading}}</h1>{{if .Lead}}<p>{{.Lead}}</p>{{end}}{{.Body}}{{if .Unavailable}}<p>Plain isn't available yet.</p>{{else}}{{if .Link}}<a href="/get/go">Get Plain</a>{{end}}{{end}}{{if .Email}}<p>Questions, reports and appeals: {{.Email}}</p><p>Own a site? <a href="/site">Manage its comments in Plain.</a></p>{{end}}{{if .Open}}<p id="t">{{if .Then}}{{.Then}}{{else}}Then come back here and tap Open in Plain.{{end}}</p><a id="o" hidden>Open in Plain</a>{{end}}</main>{{if .Open}}<script>{{.Script}}</script>{{end}}</body>
+<body><main id="m"{{if .Open}} data-s="{{.Scheme}}"{{if .Handle}} data-h="{{.Handle}}"{{end}}{{if .Comment}} data-c="1"{{end}}{{end}}><h1>{{.Heading}}</h1>{{if .Lead}}<p>{{.Lead}}</p>{{end}}{{.Body}}{{if .Unavailable}}<p>Plain isn't available yet.</p>{{else}}{{if .Link}}<a href="/get/go">Get Plain</a>{{end}}{{end}}{{if .Email}}<p>Questions, reports and appeals: {{.Email}}</p><p>Own a site? <a href="/site">Manage its comments in Plain</a></p>{{end}}{{if .Open}}<p id="t">{{if .Then}}{{.Then}}{{else}}Then come back here and tap Open in Plain.{{end}}</p><a id="o" hidden>Open in Plain</a>{{end}}</main>{{if .Open}}<script>{{.Script}}</script>{{end}}</body>
 </html>
 `))
 

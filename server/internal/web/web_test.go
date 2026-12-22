@@ -581,10 +581,15 @@ func TestSitePage(t *testing.T) {
 	if got := do(s, "GET", "/site?host=example.com").Body.String(); got != body {
 		t.Error("the page follows its query")
 	}
+	// No GET_PLAIN_URL yet: no button at all, never a dead link.
+	early, _ := site(t, func(c *Config) { c.Target = "" })
+	if got := do(early, "GET", "/site").Body.String(); strings.Contains(got, "/get/go") || !strings.Contains(got, "Plain isn't available yet.") {
+		t.Errorf("without a target: %s", got)
+	}
 	if rec := do(s, "GET", "/site/x"); rec.Code != 404 {
 		t.Errorf("/site/x: %d", rec.Code)
 	}
-	if got := do(s, "GET", "/support").Body.String(); !strings.Contains(got, `Own a site? <a href="/site">Manage its comments in Plain.</a>`) {
+	if got := do(s, "GET", "/support").Body.String(); !strings.Contains(got, `Own a site? <a href="/site">Manage its comments in Plain</a>`) {
 		t.Errorf("/support has no link to /site: %s", got)
 	}
 }

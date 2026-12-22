@@ -1904,12 +1904,15 @@ public struct SiteCommentPerson: Identifiable {
             if failure == .server { _ = await claims?.refresh() }
             guard let self else { return }
             self.ownerActs -= 1
-            guard !self.isClosed, self.accountKey == asker else { return }
+            guard !self.isClosed else { return }
+            // What was read before the act ended may hold the comment as it was.
+            if self.ownerActs == 0, self.windowDirty || self.windowTask != nil || self.isLoadingMore || !self.loadingReplies.isEmpty {
+                self.refreshWindow()
+            }
+            guard self.accountKey == asker else { return }
             guard let failure else {
                 if self.ownerActs == 0, self.scope == .thread { withAnimation(SiteCommentsMotion.quick) { self.hiddenCount = count } }
                 self.onHiddenChanged?(count)
-                // A read that began before the act may still hold the comment as it was.
-                if self.windowTask != nil || self.isLoadingMore || !self.loadingReplies.isEmpty { self.refreshWindow() }
                 return after(self)
             }
             self.onHiddenChanged?(nil)
@@ -2279,12 +2282,13 @@ public struct SiteCommentPerson: Identifiable {
 
     /// Bumps the generation counter and coalesces a window re-read so a burst of events causes one
     /// read; failed reads retry with backoff until answered (window re-read, lead decision).
-    private func refreshWindow() {
+    func refreshWindow() {
         guard !isClosed, didStartLoad, phase == .thread || phase == .loading else { return }
         windowGeneration += 1
         windowDirty = true
         windowSleep?.cancel()
-        guard windowTask == nil else { return }
+        // An owner's act on its way starts the read as it ends (`act`).
+        guard windowTask == nil, ownerActs == 0 else { return }
         windowTask = Task { [weak self] in
             await self?.runWindowLoop()
             self?.windowTask = nil
@@ -2325,6 +2329,12 @@ public struct SiteCommentPerson: Identifiable {
                 let built = await SiteCommentsWindow.build(raw: raw, plan: plan, context: ctx, previous: threads)
                 guard !isClosed else { return }
                 if gen != windowGeneration { wait = restoreRetry; continue }
+                // Read before the server had a hide or a pin still on its way: it would undo it
+                // on screen. The act's answer reads again.
+                guard ownerActs == 0 else {
+                    windowDirty = true
+                    return
+                }
                 let trackedIDs = raw.commentIDs.union(ownPosts.keys).union(ownPosts.values.compactMap(\.parentID))
                 if trackedIDs.contains(where: { isPendingDelete($0) && !ctx.deleting.contains($0) }) { windowDirty = true; continue }
                 wait = restoreRetry

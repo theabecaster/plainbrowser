@@ -150,6 +150,19 @@ import Testing
         #expect(model.threads.contains { $0.id == comment.id })
     }
 
+    /// A read that began before Hide never brings the comment back, not even for a moment.
+    @Test func aReadUnderWayNeverUndoesAHide() async throws {
+        let model = await thread(.owner)
+        let comment = try #require(model.threads.last?.root)
+        model.refreshWindow()
+        model.setHidden(true, comment)
+        await settle {
+            #expect(!model.threads.contains { $0.id == comment.id })
+            return model.isIdleForTesting
+        }
+        #expect(!model.threads.contains { $0.id == comment.id } && model.hiddenCount == 4)
+    }
+
     /// A hidden reply shows under the comment it answers, which is not hidden itself.
     @Test func hiddenRepliesShowUnderTheirComment() async throws {
         let model = await thread(.claimed)

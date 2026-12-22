@@ -381,6 +381,10 @@ public final class EmptyTabView: UIView {
                     forTextStyle: .footnote,
                     compatibleWith: UITraitCollection(preferredContentSizeCategory: category > limit ? limit : category)
                 )
+                // A caption on two lines (large text) stays under its symbol.
+                let centered = NSMutableParagraphStyle()
+                centered.alignment = .center
+                attributes.paragraphStyle = centered
                 return attributes
             }
             let item = ShortcutButton(configuration: configuration)

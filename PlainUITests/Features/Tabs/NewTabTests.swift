@@ -116,6 +116,13 @@ final class NewTabTests: XCTestCase {
             closeSheet(app)
             XCTAssertTrue(shortcut.waitFor(timeout: 3) && shortcut.isHittable, "the start screen has its buttons")
             attachShowingScreen("\(name)-new-tab-\(count)")
+            // Where the row is (the top bar's screens), it shows each of them.
+            let strip = app.descendants(matching: .any).matching(identifier: "tabStrip").firstMatch
+            guard strip.exists else { continue }
+            let tabs = strip.descendants(matching: .any).matching(identifier: "stripTab")
+            XCTAssertTrue(waitUntil(timeout: 3) { tabs.count == count }, "\(count) in the row; found \(tabs.count)")
+            let widest = tabs.allElementsBoundByIndex.map(\.frame.width).max() ?? 0
+            XCTAssertLessThan(widest, strip.frame.width / CGFloat(count) + 1, "the tabs share the row")
         }
         expectTabCount(app, 2)
     }

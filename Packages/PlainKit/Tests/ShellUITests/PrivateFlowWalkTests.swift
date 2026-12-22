@@ -1,0 +1,244 @@
+#if os(iOS)
+import BrowserCore
+import DesignSystem
+import Foundation
+@testable import ShellUI
+import Storage
+@testable import TabGalleryUI
+import Testing
+import UIKit
+@testable import WebEngine
+
+/// The chrome is drawn from the state, whatever way led to it (docs/research/tabs-private-flow.md):
+/// after every step into, through and out of private, and to one tab or none, what shows is what a
+/// full refresh of the same state shows. A difference is a control that waits for a return to the
+/// front (owner, 2026-12-22: the private start screen without its buttons).
+@MainActor @Suite(.serialized, .timeLimit(.minutes(5)))
+struct PrivateFlowWalkTests {
+    enum Width: CaseIterable { case phone, wide }
+
+    /// One step a person can take.
+    enum Step: CaseIterable {
+        case newTab, newPrivateTab, newOfKind, load, leavePrivate, closeShown, closeOther
+        case openSwitcher, otherSide, switcherNewTab, switcherCloseCard, switcherCloseAll, leaveSwitcher
+        case openField, closeField, resign, activate
+    }
+
+    /// What the chrome shows, as a person would tell two screens apart.
+    struct Chrome: Equatable, CustomStringConvertible {
+        var parts: [String: String] = [:]
+        var description: String { parts.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ") }
+        func differences(from other: Chrome) -> [String] {
+            Set(parts.keys).union(other.parts.keys).sorted().compactMap { key in
+                parts[key] == other.parts[key] ? nil : "\(key): \(parts[key] ?? "-") should be \(other.parts[key] ?? "-")"
+            }
+        }
+    }
+
+    @Test(arguments: Width.allCases, [TabLayout.above, .left])
+    func everyStepLeavesTheChromeAsARefreshDraws(width: Width, layout: TabLayout) async throws {
+        guard width == .wide || layout == .above else { return }
+        var found: [String: String] = [:]
+        for seed in 1...6 {
+            let (browser, window) = try await Self.makeHost(width: width, layout: layout)
+            defer { Self.tearDown(browser, in: window) }
+            var random = SplitMix(seed: UInt64(seed))
+            var path: [String] = []
+            for _ in 0..<60 {
+                let step = Step.allCases[Int(random.next() % UInt64(Step.allCases.count))]
+                guard Self.take(step, in: browser) else { continue }
+                path.append("\(step)")
+                await Self.settle(browser)
+                let shown = Self.chrome(browser)
+                Self.refresh(browser)
+                await Self.settle(browser)
+                for difference in shown.differences(from: Self.chrome(browser)) where found[difference] == nil {
+                    found[difference] = path.suffix(5).joined(separator: " > ")
+                }
+            }
+        }
+        for (difference, path) in found.sorted(by: { $0.key < $1.key }) {
+            Issue.record("\(width) \(layout): \(difference), after \(path)")
+        }
+    }
+
+    /// A keyboard's show with no hide after it, and no keyboard: the start screen keeps Search and
+    /// its shortcuts, in both modes, and they take touches (owner, 2026-12-22).
+    @Test(arguments: Width.allCases, [false, true])
+    func aKeyboardShowWithNoHideLeavesTheStartButtons(width: Width, isPrivate: Bool) async throws {
+        let (browser, window) = try await Self.makeHost(width: width, layout: .above)
+        defer { Self.tearDown(browser, in: window) }
+        browser.openNewTab(private: isPrivate)
+        browser.dismissSearchSheet(.escape)
+        await Self.settle(browser)
+        let start = browser.tabsUI.start
+        try #require(start.showsButtons && start.isPrivate == isPrivate)
+        NotificationCenter.default.post(name: UIResponder.keyboardWillShowNotification, object: nil)
+        await Self.settle(browser)
+        #expect(start.showsButtons)
+        start.setNeedsLayout()
+        start.layoutIfNeeded()
+        #expect(start.showsButtons && start.takesTouches)
+    }
+
+    /// New Tab with no tabs: the tab is in the row at once, and the row is there; the next adds one.
+    @Test(arguments: [false, true])
+    func newTabWithNoTabsShowsTheTabInTheRow(isPrivate: Bool) async throws {
+        let (browser, window) = try await Self.makeHost(width: .wide, layout: .above)
+        defer { Self.tearDown(browser, in: window) }
+        browser.openNewTab(private: isPrivate)
+        browser.dismissSearchSheet(.escape)
+        await Self.settle(browser)
+        browser.closeTab(try #require(browser.currentTab), offer: .toast)
+        await Self.settle(browser)
+        #expect(browser.duo.layout?.showsStrip == false, "no tabs: no empty row")
+        #expect(browser.buttonBar.button(.newTab).alpha == 1)
+        browser.newTabButtonTapped()
+        await Self.settle(browser)
+        #expect(browser.duo.layout?.showsStrip == true)
+        #expect(browser.duo.strip?.items.count == 1)
+        browser.newTabButtonTapped()
+        await Self.settle(browser)
+        #expect(browser.duo.strip?.items.count == 2)
+    }
+
+    // MARK: Steps
+
+    /// Takes `step` when the state offers it; false when it does not apply.
+    private static func take(_ step: Step, in browser: BrowserViewController) -> Bool {
+        let gallery = browser.isShowingGallery ? browser.tabsUI.galleryTabs : nil
+        switch step {
+        case .newTab where gallery == nil: browser.openNewTab(private: false)
+        case .newPrivateTab where gallery == nil: browser.openNewTab(private: true)
+        case .newOfKind where gallery == nil: browser.newTabButtonTapped()
+        case .load where gallery == nil: browser.load(URL(string: "https://example.invalid/page")!)
+        case .leavePrivate where gallery == nil && browser.showsPrivateMode: browser.leavePrivate()
+        case .closeShown where gallery == nil:
+            guard let tab = browser.currentTab, browser.currentRules().menuCloseTab else { return false }
+            browser.closeTab(tab, offer: .toast)
+        case .closeOther where gallery == nil:
+            guard let tab = browser.currentTab,
+                  let other = browser.session.tabs.entries(private: tab.isPrivate).first(where: { $0.id != tab.id }) else { return false }
+            browser.closeTab(browser.session.tabs.tab(other.id), offer: .toast)
+        case .openSwitcher where gallery == nil:
+            browser.presentGallery(source: "test")
+            return browser.isShowingGallery
+        case .otherSide:
+            guard let gallery else { return false }
+            gallery.setShowingPrivateTabs(!gallery.isShowingPrivateTabs)
+            browser.tabsUI.gallery?.showList(tick: false)
+        case .switcherNewTab:
+            guard let gallery else { return false }
+            _ = browser.galleryNewTab(private: gallery.isShowingPrivateTabs, profile: gallery.shownProfile)
+        case .switcherCloseCard:
+            guard let gallery, let item = browser.session.tabs.galleryItems(
+                private: gallery.isShowingPrivateTabs, profile: gallery.shownProfile
+            ).first else { return false }
+            browser.galleryCloseTab(item.id)
+        case .switcherCloseAll:
+            guard let gallery else { return false }
+            browser.galleryCloseAll(private: gallery.isShowingPrivateTabs, profile: gallery.shownProfile)
+        case .leaveSwitcher:
+            guard gallery != nil else { return false }
+            browser.leaveGalleryWithoutChoice()
+        case .openField where gallery == nil && !browser.isEditingAddress: browser.beginAddressEditing()
+        case .closeField where browser.isEditingAddress: browser.dismissSearchSheet(.escape)
+        case .resign where !browser.privateLockUI.isInactive: browser.privateSceneWillResignActive()
+        case .activate where browser.privateLockUI.isInactive: browser.privateSceneDidBecomeActive()
+        default: return false
+        }
+        return true
+    }
+
+    /// Everything Plain draws from the state, drawn again.
+    private static func refresh(_ browser: BrowserViewController) {
+        browser.tabsDidChange()
+        browser.updateDuoLayout()
+        browser.updatePageState()
+        browser.updatePrivateShield(animated: false)
+    }
+
+    private static func chrome(_ browser: BrowserViewController) -> Chrome {
+        var chrome = Chrome()
+        for kind in PageButton.allCases {
+            let button = browser.buttonBar.button(kind)
+            chrome.parts["bar.\(kind)"] = button.alpha == 0 ? "hidden" : button.isEnabled ? "shown" : "dim"
+        }
+        chrome.parts["private"] = "\(browser.pill.isPrivateTint)"
+        chrome.parts["stripTabs"] = browser.duo.strip.map { "\($0.items.count)" } ?? "none"
+        chrome.parts["sidebarRows"] = browser.duo.sidebar.map { "\($0.items.count)" } ?? "none"
+        chrome.parts["row"] = "\(browser.duo.layout?.showsStrip == true)"
+        chrome.parts["listCount"] = "\(browser.duo.pageTabCount)"
+        chrome.parts["shield"] = browser.privateLockUI.shield.map { "\($0.look)" } ?? "none"
+        let start = browser.tabsUI.start
+        chrome.parts["start"] = start.isHidden ? "hidden" : "shown"
+        if !start.isHidden {
+            chrome.parts["start.private"] = "\(start.isPrivate)"
+            chrome.parts["start.receded"] = "\(start.isReceded)"
+            chrome.parts["start.buttons"] = start.showsButtons ? "shown" : "aside"
+            chrome.parts["start.shortcuts"] = start.shortcutIDs.joined(separator: ",")
+        }
+        return chrome
+    }
+
+    private static func settle(_ browser: BrowserViewController) async {
+        for _ in 0..<3 {
+            await Task.yield()
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+        browser.view.layoutIfNeeded()
+    }
+
+    private struct SplitMix {
+        var state: UInt64
+        init(seed: UInt64) { state = seed &* 0x9E37_79B9_7F4A_7C15 }
+        mutating func next() -> UInt64 {
+            state &+= 0x9E37_79B9_7F4A_7C15
+            var z = state
+            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+            return z ^ (z >> 31)
+        }
+    }
+
+    // MARK: Host
+
+    static func makeHost(width: Width, layout: TabLayout) async throws -> (browser: BrowserViewController, window: UIWindow) {
+        let database = try AppDatabase.inMemory()
+        let stores = AppStores(database: { database }, profileData: ProfileDataLocation(directory: nil))
+        let session = BrowserSession(database: { database }, stores: stores, tabStates: nil)
+        let data = LiveAddressBarData()
+        let browser = BrowserViewController(
+            session: session, data: data, sheets: FeatureSheets(addressBar: data), launch: .search, onLaunchReady: {}
+        )
+        let size = width == .wide ? CGSize(width: 669, height: 951) : CGSize(width: 402, height: 874)
+        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        let horizontal: UIUserInterfaceSizeClass = width == .wide ? .regular : .compact
+        window.traitOverrides.horizontalSizeClass = horizontal
+        window.traitOverrides.verticalSizeClass = .regular
+        browser.traitOverrides.horizontalSizeClass = horizontal
+        browser.traitOverrides.verticalSizeClass = .regular
+        window.rootViewController = browser
+        window.makeKeyAndVisible()
+        window.updateTraitsIfNeeded()
+        browser.updateTraitsIfNeeded()
+        _ = await session.tabs.restoreSession()
+        browser.tabsUI.isLaunchDone = true
+        browser.duo.tabLayout = layout
+        browser.updateDuoLayout()
+        browser.view.layoutIfNeeded()
+        return (browser, window)
+    }
+
+    static func tearDown(_ browser: BrowserViewController, in window: UIWindow) {
+        browser.sheetUI.driver.stop()
+        browser.tabsUI.closeCovers.removeAll()
+        browser.tabsUI.toast.hide(animated: false)
+        browser.pill.textField.resignFirstResponder()
+        window.isHidden = true
+        window.rootViewController = nil
+    }
+}
+#endif

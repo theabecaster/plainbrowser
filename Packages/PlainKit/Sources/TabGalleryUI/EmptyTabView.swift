@@ -175,7 +175,11 @@ public final class EmptyTabView: UIView {
     private var chromeBottom: NSLayoutConstraint!
     /// A resting copy's region edges: top, leading, trailing (`restingInsets`).
     private var restingEdges: [NSLayoutConstraint] = []
-    private var keyboardUp = false
+    /// The keyboard covers the screen's foot, read from where it is on each layout. Never kept from
+    /// `keyboardWillShow` and `keyboardWillHide`: on iPhone Duo a show can come with no hide after
+    /// it, which left the private start screen without its buttons until the app came back
+    /// (owner, 2026-12-22; docs/research/tabs-private-flow.md).
+    private var keyboardCovers = false
     private let glow = CAGradientLayer()
 
     /// The mark's width: large, the one thing on the screen (Arc's start screen shows its logo the
@@ -344,12 +348,6 @@ public final class EmptyTabView: UIView {
             closeCenter,
         ])
         applyChrome()
-        // The button only while the keyboard is down: with it up, the field is the action. A
-        // resting copy always shows it.
-        if !resting {
-            NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillShow), name: UIResponder.keyboardWillShowNotification, object: nil)
-            NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillHide), name: UIResponder.keyboardWillHideNotification, object: nil)
-        }
         applyButton()
     }
 
@@ -433,8 +431,15 @@ public final class EmptyTabView: UIView {
     /// The mark and its company stepped back for typed suggestions.
     public private(set) var isReceded = false
 
+    /// The main button and the shortcuts are on screen (not stepped aside for the field or the keyboard).
+    var showsButtons: Bool { shortcutRow.alpha == 1 }
+    var takesTouches: Bool { button.isUserInteractionEnabled && shortcutRow.isUserInteractionEnabled }
+    /// The shortcuts in the row, by identifier.
+    var shortcutIDs: [String] { shortcutRow.arrangedSubviews.compactMap(\.accessibilityIdentifier) }
+
     override public func layoutSubviews() {
         super.layoutSubviews()
+        followKeyboard()
         if glow.frame != bounds {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -468,16 +473,6 @@ public final class EmptyTabView: UIView {
         return [UIColor.clear.cgColor, color.cgColor]
     }
 
-    @objc private func keyboardWillShow() {
-        keyboardUp = true
-        applyButton()
-    }
-
-    @objc private func keyboardWillHide() {
-        keyboardUp = false
-        applyButton()
-    }
-
     private func applyOffer() {
         label.text = offer?.message ?? message
         // An offer's sentence and button both have to clear the bar on the smallest phone at the
@@ -490,9 +485,20 @@ public final class EmptyTabView: UIView {
         applyButton()
     }
 
+    /// The buttons only while the keyboard is down: with it up, the field is the action. A resting
+    /// copy always shows them. The guide moves the column, so its every move lays this out. A
+    /// hardware keyboard's shortcuts bar is far lower than a keyboard and covers nothing.
+    private func followKeyboard() {
+        guard !isRestingCopy else { return }
+        let covers = bounds.maxY - safeAreaInsets.bottom - keyboardLayoutGuide.layoutFrame.minY > Metrics.tapTarget * 3
+        guard covers != keyboardCovers else { return }
+        keyboardCovers = covers
+        applyButton()
+    }
+
     private func applyButton() {
         button.configuration?.title = offer?.buttonTitle ?? buttonTitle
-        let aside = keyboardUp || isSearchFieldActive
+        let aside = keyboardCovers || isSearchFieldActive
         let hidden = (offer?.buttonTitle ?? buttonTitle) == nil || aside
         // The shortcuts follow the field too: while it is open, the search sheet takes the touches.
         shortcutRow.isUserInteractionEnabled = !aside

@@ -6,6 +6,7 @@ import Foundation
 import Storage
 import Testing
 import UIKit
+import WebEngine
 
 /// The top bar beside a status corner (the Duo's inner screen): Back and Forward, then Messages and
 /// Tabs by the pill, the pill in the middle of the page, then New Tab and More
@@ -13,8 +14,8 @@ import UIKit
 @MainActor
 @Suite(.serialized)
 struct TopBarPairsTests {
-    static let landscape = CGSize(width: 951, height: 669)
-    static let portrait = CGSize(width: 669, height: 951)
+    nonisolated static let landscape = CGSize(width: 951, height: 669)
+    nonisolated static let portrait = CGSize(width: 669, height: 951)
     /// The status items' corner as the device reports it, at the right in every layout direction.
     static func corner(_ size: CGSize) -> CGRect { CGRect(x: size.width - 124, y: 26, width: 124, height: 44) }
 

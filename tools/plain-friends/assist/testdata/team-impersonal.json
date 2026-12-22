@@ -143978,5 +143978,300 @@
 "q": "what does send to abe send? tell abe the reader crashes on long pages",
 "distress": false,
 "impersonal": false
+},
+{
+"q": "How do I open a private tab?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "Is there an incognito mode?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "Can Plain block ads and trackers?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "How do I change the search engine?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "How do I make Plain my default browser?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "How do I import my bookmarks from Safari?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "Where are my bookmarks?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "How do I add a bookmark?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "How do I open a new tab?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "How do I close all tabs?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "How do I reopen a closed tab?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "How do I clear my history?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "What is Reader?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "How do I translate a page?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "How do I summarize a page?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "Where are my downloads?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "How do I find a word on a page?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "How do I delete my account?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "How do I add a friend?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "How do I send a message?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "How do I block someone?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "How do I report a comment?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "What are Site Comments?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "Who can read my messages?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "What data do you collect?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "What can Plain do?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "Does Plain save my passwords?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "How do I share a page?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "How do I request the desktop site?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "How do I make the text bigger?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "How do I sign in?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "¿Cómo abro una pestaña privada?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "¿Hay modo incógnito?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "¿Plain bloquea anuncios?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "¿Cómo cambio el buscador?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "¿Cómo pongo Plain como navegador predeterminado?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "¿Cómo importo mis marcadores de Safari?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "¿Dónde están mis marcadores?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "¿Cómo añado una página a favoritos?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "¿Cómo abro una pestaña nueva?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "¿Cómo cierro todas las pestañas?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "¿Cómo reabro una pestaña cerrada?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "¿Cómo borro el historial?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "¿Qué es Reader?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "¿Cómo traduzco una página?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "¿Cómo resumo una página?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "¿Dónde están mis descargas?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "¿Cómo busco una palabra en la página?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "¿Cómo elimino mi cuenta?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "¿Cómo agrego a un amigo?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "¿Cómo bloqueo a alguien?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "¿Qué son los Site Comments?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "¿Quién puede leer mis mensajes?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "¿Qué puede hacer Plain?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "¿Plain guarda mis contraseñas?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "¿Cómo comparto una página?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "¿Cómo pido la versión de escritorio?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "¿Cómo hago el texto más grande?",
+"distress": false,
+"impersonal": false
+},
+{
+"q": "¿Cómo inicio sesión?",
+"distress": false,
+"impersonal": false
 }
 ]

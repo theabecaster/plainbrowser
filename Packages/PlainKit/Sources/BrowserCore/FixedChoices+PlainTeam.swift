@@ -147,6 +147,31 @@ extension FixedChoices {
     public static let helpTitleWeight = 2
     public static let helpKeysWeight = 3
     public static let helpBodyWeight = 1
+    /// How close the question is to one an article already names (its titles, keys and asks), from
+    /// 0 to 1 (the same words): a search word weighs its idf, a stop word this. BM25 alone tied
+    /// "open a private tab" between private tabs and leaving them (team-first-answer, 2026-12-21).
+    public static let helpAskStopWeight = 0.4
+    /// The score is multiplied by (1 + this x closeness squared) / (1 + this / 2). Tuned on
+    /// questions the help never lists: 649 of 972 answered right at once, 497 before.
+    public static let helpAskBoost = 3.0
+    /// Up to this much is added, from `helpAskFloor` (none) to the same words (all): "What can
+    /// Plain do?" is all stop words, and still a question the help lists.
+    public static let helpAskBonus = 4.0
+    public static let helpAskFloor = 0.6
+    /// A troubleshooting flow gives way to an article as close.
+    public static let helpFixWeight = 0.8
+    /// Asked how or where, with no negation: an article on something broken gives way to one on
+    /// how it works ("How do I send a message?" is not "A message didn't send").
+    public static let helpHowWeight = 0.65
+    public static let helpHowKinds: Set<HelpArticle.Kind> = [.problem, .fix]
+    public static let helpHowPhrases = ["how do i", "how can i", "how to", "how do you", "where is", "where are", "where do i", "como", "donde"]
+    public static let helpNegations: Set<String> = ["not", "no", "cant", "wont", "dont", "doesnt", "didnt", "isnt", "nunca", "never"]
+    /// A Spanish question is searched by stems ("borro" and "borrar" are one word): the first of
+    /// these endings goes from words this long, if this much is left. Never "e": "soporte"
+    /// (support) is not "no soporto más".
+    public static let helpSpanishEndings = ["ar", "ir", "as", "os", "o", "a"]
+    public static let helpStemMinLength = 5
+    public static let helpStemKeep = 3
     /// A clear match: the top article's score at least this, and ahead of the second by
     /// `helpClearLead` of its own score. Tuned on the eval so a wrong article is stated as the
     /// answer at most 1 % (0 of 147 on 2026-12-09).

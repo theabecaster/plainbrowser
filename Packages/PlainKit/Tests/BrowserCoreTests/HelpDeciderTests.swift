@@ -46,6 +46,20 @@ import Testing
         #expect(HelpText.terms("How do I open this?") == ["open"])
     }
 
+    @Test func stemsDropSpanishEndings() {
+        #expect(HelpText.stem("abrir") == "abr" && HelpText.stem("abro") == "abro", "four letters stay whole")
+        #expect(HelpText.stem("borro") == HelpText.stem("borrar"))
+        #expect(HelpText.stem("soporto") != HelpText.stem("soporte"))
+        #expect(HelpText.stem("porque") == "porque")
+    }
+
+    /// Two cards that read the same are one card.
+    @Test func noTwoCardsReadTheSame() {
+        #expect(HelpPlace.distinctCards([.tabsPrivate, .tabsPrivate]) == [.tabsPrivate])
+        #expect(HelpPlace.distinctCards([.pageSiteSettings, .pagePermissions]) == [.pageSiteSettings])
+        #expect(HelpPlace.distinctCards([.pageAppearance, .settingsPageAppearance]) == [.pageAppearance, .settingsPageAppearance])
+    }
+
     @Test func languageIsSpanishOnMarksOrTwoWords() {
         #expect(HelpText.language(of: "¿dónde están mis descargas?") == "es")
         #expect(HelpText.language(of: "quiero cambiar el buscador") == "es")

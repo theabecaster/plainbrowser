@@ -65,12 +65,48 @@ extension MessagesServiceModel {
         Task { @MainActor [weak self, weak chat] in
             guard let self, let chat, self.teamChats[conversation]?.chat === chat else { return }
             self.noteTeamAsked(!chat.isClosed && !chat.entries.isEmpty, in: conversation)
+            // Before its log is read it holds nothing: what the list read of the log stays.
+            if let latest = chat.latest { self.noteTeamLatest(latest, in: conversation) }
         }
     }
 
     func noteTeamAsked(_ asked: Bool, in conversation: UUID) {
         guard teamAsked.contains(conversation) != asked else { return }
         if asked { teamAsked.insert(conversation) } else { teamAsked.remove(conversation) }
+    }
+
+    /// Nil forgets it, and what a read under way would bring.
+    func noteTeamLatest(_ latest: TeamLatestLine?, in conversation: UUID) {
+        if latest == nil { teamLatestReads[conversation] = nil }
+        if teamLatest[conversation] != latest { teamLatest[conversation] = latest }
+    }
+
+    func listAppears() {
+        guard !listHasShown else { return }
+        listHasShown = true
+        for summary in service.conversations where summary.kind == .dm && summary.preview != nil && summary.peer.map({ service.isPlainTeam($0.id) }) == true {
+            if let id = UUID(uuidString: summary.id) { readTeamLatest(id) }
+        }
+    }
+
+    /// Reads the newest words of a help chat not opened in this run from its log, off the main
+    /// thread, once per run; opening the chat takes over from there.
+    func readTeamLatest(_ conversation: UUID) {
+        guard teamChats[conversation] == nil, teamLatestReads[conversation] == nil, service.account.isReady,
+              let account = service.account.account?.id.lowercased(), let url = teamLogURL(account: account)
+        else { return }
+        let read = UUID()
+        teamLatestReads[conversation] = read
+        let log = service.teamLog, turn = log.account, queued = service.teamLogQueued
+        Task { [weak self] in
+            let latest = await Task.detached(priority: .userInitiated) { () -> TeamLatestLine? in
+                await queued?.value
+                return await log.peek(url, account: turn).flatMap(TeamLatestLine.init(log:))
+            }.value
+            // The chat opened, was deleted or its account left meanwhile: nothing from before.
+            guard let self, let latest, self.teamLatestReads[conversation] == read, self.teamChats[conversation] == nil else { return }
+            self.noteTeamLatest(latest, in: conversation)
+        }
     }
 
     /// Plain Team's chat started again after a delete, with no message yet: its help log, which
@@ -101,10 +137,15 @@ extension MessagesServiceModel {
 
     /// Closes the help chats holding these leases on the log (an erase ended them); nil: all.
     func closeTeamChats(leases: Set<Int>? = nil) {
+        // What the list read of a chat not held goes too: the log it came from is gone or left.
+        for conversation in Set(teamLatest.keys).union(teamLatestReads.keys) where teamChats[conversation] == nil {
+            noteTeamLatest(nil, in: conversation)
+        }
         for (conversation, held) in teamChats where leases?.contains(held.chat.logLease) ?? true {
             held.chat.close()
             teamChats[conversation] = nil
             noteTeamAsked(false, in: conversation)
+            noteTeamLatest(nil, in: conversation)
             // Ended (a delete, a sign-out): the list may start it again when it lists empty.
             teamStartedForList.remove(conversation)
         }

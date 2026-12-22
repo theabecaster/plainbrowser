@@ -92,6 +92,13 @@ final class MessagesServiceModel: MessagesUIModel {
     /// delete): the list reads this, observed, so the row comes with the first question in a list
     /// already open (owner, TestFlight 2026-12-17), not at the next redraw.
     var teamAsked: Set<UUID> = []
+    /// The newest words of each help chat's log: its questions and answers are not messages, so the
+    /// engine's row does not know them. Kept in step while the chat is held; before it is opened in
+    /// this run, read from the log once, when the list comes on screen (`listAppears`).
+    var teamLatest: [UUID: TeamLatestLine] = [:]
+    /// The chats whose log was read for the list, and the read that counts (a delete ends it).
+    @ObservationIgnored var teamLatestReads: [UUID: UUID] = [:]
+    @ObservationIgnored var listHasShown = false
     /// Help chats the list started, so a chat started again after a delete lists after a relaunch
     /// with what its log holds, unopened (one start per chat and run).
     @ObservationIgnored var teamStartedForList: Set<UUID> = []
@@ -220,7 +227,15 @@ final class MessagesServiceModel: MessagesUIModel {
                 row.hidesFromList = !Self.showsPlainTeamRow(
                     hasMessage: summary.preview != nil, trust: service.plainTeamTrust, askedHere: teamAsked.contains(id)
                 )
-                if summary.preview == nil, summary.wasCleared { startTeamChatForList(id) }
+                if summary.preview == nil, summary.wasCleared { startTeamChatForList(id) } else if listHasShown { readTeamLatest(id) }
+                // The newest of the chat, wherever it is kept. With no message left (a delete) only
+                // what the chat held now has counts, never a log read before the delete.
+                if let latest = teamLatest[id], summary.preview == nil ? teamAsked.contains(id) : latest.date > summary.lastActivity {
+                    row.preview = latest.isOwn ? String(localized: "You: \(latest.text)") : latest.text
+                    row.date = latest.date
+                    row.isWaitingToSend = false
+                    row.hasFailed = false
+                }
             }
             // With the Hide and Unhide made on this phone that the store has not taken yet, so the
             // chat's other window (its gallery) agrees with this one at once (Codex round 52).
@@ -1168,6 +1183,7 @@ final class MessagesServiceModel: MessagesUIModel {
         let held = teamChats.removeValue(forKey: conversation)
         held?.chat.close()
         noteTeamAsked(false, in: conversation)
+        noteTeamLatest(nil, in: conversation)
         teamStartedForList.remove(conversation)
         if let row = service.conversations.first(where: { $0.id == Self.string(conversation) }), row.kind == .dm,
            let peer = row.peer, service.isPlainTeam(peer.id), let account = service.account.account?.id.lowercased(),

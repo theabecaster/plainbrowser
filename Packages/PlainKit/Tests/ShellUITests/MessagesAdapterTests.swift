@@ -491,6 +491,55 @@ struct MessagesAdapterTests {
             """)
     }
 
+    /// App Review's phone, 2026-12-21: the row kept the hello and its time while the chat went on.
+    /// It says the newest words, in an open list at once, and after a relaunch with the chat
+    /// unopened, read once the list is on screen and never before.
+    @Test func plainTeamsRowSaysTheNewestWordsOfItsChatAlsoAfterARelaunch() async throws {
+        let anchor = FixedChoices.PlainTeamAnchor(accountID: "04690d1f-e400-47e4-a59d-0fbe29efcd14", accountKey: "k")
+        let chatID = "0193f5a2-7c1e-7000-8000-00000000c0df"
+        let chat = try #require(UUID(uuidString: chatID))
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-team-latest-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let hello = Date().addingTimeInterval(-600)
+        func launch() async -> (MessagesService, MessagesServiceModel) {
+            let service = MessagesService.preview()
+            service.plainTeamAnchor = anchor
+            service.teamHelpDirectory = directory
+            let model = MessagesServiceModel(service: service, defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
+            await service.debugPreviewPlainTeamChat(
+                conversationID: chatID, accountID: anchor.accountID, accountKey: anchor.accountKey, welcome: "Hey, this is Plain Team.", date: hello
+            )
+            await until { service.account.isReady && service.plainTeamTrust == true && service.conversations.contains { $0.id == chatID } }
+            return (service, model)
+        }
+        func row(_ model: MessagesServiceModel) -> ChatSummary? { model.conversations.first { $0.id == chat } }
+
+        let (service, model) = await launch()
+        model.listAppears()
+        #expect(row(model)?.preview == "Hey, this is Plain Team." && row(model)?.date == hello)
+        let team = try #require(model.team(in: chat))
+        team.ask("how do I change the search engine?")
+        await until { row(model)?.preview.contains("search engine?") == true || team.entries.count > 1 }
+        await until { team.latest.map { $0.date == row(model)?.date } == true }
+        let shown = try #require(row(model))
+        #expect(shown.date > hello && shown.preview.contains(try #require(team.latest).text))
+        let log = try #require(service.account.account.flatMap { service.teamHelpLogURL(account: $0.id) })
+        await until { (try? String(contentsOf: log, encoding: .utf8))?.contains("search engine") == true }
+
+        let (_, relaunched) = await launch()
+        _ = relaunched.conversations
+        #expect(relaunched.teamLatestReads.isEmpty, "nothing is read before the list shows")
+        relaunched.listAppears()
+        await until { (row(relaunched)?.date ?? hello) > hello }
+        #expect((row(relaunched)?.date ?? hello) > hello)
+        #expect(row(relaunched)?.preview.contains("Plain Team.") == false)
+        #expect(relaunched.teamChats[chat] == nil, "the chat is not started for it")
+
+        // Deleted elsewhere with the chat unopened: what was read of its log goes.
+        relaunched.closeTeamChats(leases: [])
+        #expect(relaunched.teamLatest.isEmpty)
+    }
+
     /// Review r20: the chat with Plain Team deleted on another phone ends the help chat held
     /// here, as a delete here does, so nothing it holds is shown or written back to its log.
     @Test func aDeleteOnAnotherPhoneEndsTheHeldHelpChat() async throws {

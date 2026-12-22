@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -169,6 +170,8 @@ func loadRows(casesDir, layer1 string) ([]Row, error) {
 		if err != nil {
 			return nil, err
 		}
+		// The phone's first questions (help-eval.py's own bar) test its search, not the AI.
+		rows = slices.DeleteFunc(rows, func(r Row) bool { return r.Cat == "first" })
 		for i := range rows {
 			r := &rows[i]
 			r.l1Cat, r.Cat = r.Cat, "layer1"

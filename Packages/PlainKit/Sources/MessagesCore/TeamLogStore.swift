@@ -223,6 +223,14 @@ public actor TeamLogStore {
             return (nil, 0)
         }
     }
+
+    /// The log's bytes for the Messages list's row: no lease, no folder made, nothing waited for.
+    /// Nil while an erase is owed or unknown, or for an account that left (`account`, as in `open`).
+    public func peek(_ url: URL, account taken: Int) async -> Data? {
+        guard taken == account, await current() == .none, taken == account else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
     /// Writes the log for a valid lease while no erase is owed; anything else is dropped. The
     /// folder is left out of device backups: the log is this phone's only (§10.1).
     ///

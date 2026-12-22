@@ -738,6 +738,8 @@ public protocol MessagesUIModel: ChatGalleryModel {
     var setupProblemIsOffline: Bool? { get }
     /// The list came on screen: the codes other devices show, and whether a scan can work.
     func refreshJoins()
+    /// The list came on screen: what its rows show that is read only for it.
+    func listAppears()
     var capabilities: ChatCapabilities { get }
     /// The last action that did not happen; the conversation says it once and clears it.
     var failure: ChatFailure? { get }
@@ -946,6 +948,7 @@ extension MessagesUIModel {
     public var pendingJoinIsPad: Bool? { nil }
     public var setupProblemIsOffline: Bool? { nil }
     public func refreshJoins() {}
+    public func listAppears() {}
     public var requested: [ChatPerson] { [] }
     public func team(in conversation: UUID) -> TeamChat? { nil }
 

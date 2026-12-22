@@ -71,9 +71,12 @@ import Testing
     /// Apple's table of recognition errors (`SFSpeechRecognitionTask.error`).
     @Test func dictationErrorsSayWhatHappened() {
         let off = DictationFailure(domain: "kLSRErrorDomain", code: 201)
-        #expect(off?.notice == SystemAccessNotice(message: "Dictation is off. Turn it on in Settings.", opensSettings: false))
+        #expect(off?.notice(keyboardIsUp: true)
+            == SystemAccessNotice(message: "Dictation is off. Tap the mic on the keyboard to turn it on.", opensSettings: false))
+        #expect(off?.notice(keyboardIsUp: false)
+            == SystemAccessNotice(message: "Dictation is off. Turn it on in Settings.", opensSettings: false))
         let assets = DictationFailure(domain: "kLSRErrorDomain", code: 102)
-        #expect(assets?.notice == SystemAccessNotice(message: "Dictation isn't available right now.", opensSettings: false))
+        #expect(assets?.notice(keyboardIsUp: true) == SystemAccessNotice(message: "Dictation isn't available right now.", opensSettings: false))
         #expect(DictationFailure(domain: "kAFAssistantErrorDomain", code: 1110) == nil, "silence is no failure")
     }
 

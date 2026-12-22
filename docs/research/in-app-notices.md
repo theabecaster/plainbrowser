@@ -1,0 +1,128 @@
+# In-app notices: research and design (1.0.1)
+
+A push that arrives while Plain is in front shows nothing today. This is what Plain should show instead, what other apps do, and why ours is as it is. Status: design, with a prototype; the look is the lead's to choose.
+
+## What others do
+
+Read from source code on 2026-12-22 where a source is named. Slack, Discord, WhatsApp and Instagram are closed: only what their help pages or their users say is listed, and "not verified" means nobody here has tried it.
+
+| App | Place and size | Time | Tap | Swipe up | Pull down | Hold | Several | Haptic and sound | Not shown when |
+|---|---|---|---|---|---|---|---|---|---|
+| **Telegram** [1] | Top, under the status bar or island, 8 pt from the sides, radius 24, 40 pt picture, 2 lines | 5 s; stops under the finger | Opens the chat | Leaves past 5 pt or 200 pt/s | Past 20 pt or 300 pt/s: grows into the **real chat** over the app | None in the code read | The new one replaces the old | One impact at the pull's threshold; sound on, vibration off by default, both settings | Its chat is on screen; app locked; muted |
+| **Signal** [2] | The system's banner | System | System | System | System's reply | System's | System | Quieter sound; at most 2 in 5 s | Its chat is on screen |
+| **Element X** [3] | The system's banner | System | System | System | System | System | System | System | The app's rule says so |
+| **Mattermost** [4] | Top, 2 lines | 5 s, not paused | Opens the channel | Leaves past 20 pt | Nothing | Nothing | Old one leaves (0.3 s), then the new one | None in the code read | Not verified |
+| **Rocket.Chat** [5] | Top, 1 line, a close button, half width on tablets | 3 s | Opens the room | Leaves | Nothing | Nothing | Library's queue | None; VoiceOver announcement | Its room is open; in a call |
+| **WhatsApp** [6] | A banner for a message in another chat; style, sound and vibration are settings | Not verified | Not verified | Not verified | Not verified | Not verified | Not verified | Settings | Not verified |
+| **Discord** [7] | Top | Not verified | Opens the channel | Leaves; users ask for a haptic there | Not verified | Users complain it closes the notice | Comes back with each message | None (asked for) | A switch turns all of it off |
+| **Slack** [8] | Its help describes preferences, not the banner in the app | Not verified | | | | | | Sound a setting | |
+| **Instagram** | One user's report of message banners while scrolling, nothing official | Not verified | | | | | | | |
+| **iOS itself** [9] | Top | Short, then leaves | Opens the app | Dismisses | Not described | "View a notification and perform quick actions" | Grouped by thread | One notification haptic and sound | The app in front says so |
+
+**Apple's guidance** [10]: in front, "present the information in a way that's discoverable but not distracting or invasive"; never a second notification for one thing; no app name or icon in it; nothing sensitive that others could see. On haptics [11]: keep them for cause and effect, and avoid overusing them.
+
+**Apple Design Award winners**: none of those looked at publishes how it shows a message in the app, so they are used for craft, not for this pattern. Flighty (2023, Interaction): "so well that it feels almost boringly obvious" [12]. (Not Boring) Habits (2022): 3D, sound and haptics are spent on a press the person makes on purpose, never on something that happens to them [13]. Things: rows handled "as if they were physical objects" [14].
+
+**What we take**
+1. Telegram's best idea: a held notice becomes the real chat, not a copy of it. Plain's is the same screen Messages shows, so every control works.
+2. The richness belongs to the hand. Arrival is quick and calm; depth and light show when it is touched.
+3. What people complain of (Discord): it covers the top buttons, it comes back with every message, a hold closes it, and it makes no haptic when thrown away. Ours sits clear of the controls where they are at the top, updates in place, and answers the hold and the throw.
+
+## What Plain shows
+
+The push path decides, once. The card reads the notification iOS hands the app after the extension has judged it (`willPresent`), with its words, so there is no second set of rules; `InAppNoticeRules` can only take away.
+
+| Push | In the app now | With the card |
+|---|---|---|
+| Message, reply, reaction, countdown set | Nothing | Card, the push's words |
+| Mention or reply to you in a group, muted or not | Nothing | Card |
+| A friend's "Mentioned you" (Site Comments) | Nothing | Card; a tap opens the comment as its notification does |
+| Friend request | Nothing | Card; tap and hold both open the request |
+| "New message" the extension could not open | Nothing | The chat's own line once the app has it; nothing if it never does |
+| Countdown at zero | System banner, with its sound and buttons | The same: one form, never both |
+| Account notice | Its own toast | The same: no card |
+| Clear, unsend, blocked asker | Nothing | Nothing; a card that is up leaves when its chat has nothing unread |
+| Public replies in Site Comments | No push exists | Nothing |
+
+| Where the person is | Card |
+|---|---|
+| Browsing, a sheet up, the tab gallery | Yes, above it |
+| In that chat; on the chat list | No: it is already there |
+| Private browsing | "New message", no name, no picture, on the private ground |
+| Screen recorded, mirrored or shared | The same neutral words |
+| Show Previews is Never | The same neutral words |
+| Private tabs locked, the update intro, first run | No: that screen is the whole task. The unread mark has it |
+| Video or page in full screen | No: it is the one place people ask not to be interrupted |
+| Typing | Yes, unless the caret is where the card would be: then it waits up to 20 s, and goes if the caret comes to it |
+| Notifications off for Plain, or Deliver Quietly | No: same answer the person gave the push |
+| Several windows | Only the active one with the keys |
+
+**Behaviour.** Under the clock, or under the top band where the controls are on top (iPad, unfolded Duo). At most 420 pt wide. 4 s, 6 s for a second line, 12 s with VoiceOver or Switch Control; the time stops under a finger or VoiceOver's focus. A chat's next message changes its card in place. Another chat's card follows after 2.5 s; two wait at most, and the unread mark has the rest. Anything delivered before the person came back to Plain is the unread mark's.
+
+| Hand | Result |
+|---|---|
+| Tap | The chat, as its notification opens it: beside the page where Messages lives there |
+| Throw up | Leaves at the speed it was given |
+| Hold, or pull down | Grows into the chat: the message in full with what came before, the reply field, reactions on a held bubble, Mute with its four times, Open |
+| Outside the held chat | Puts the keyboard away, then closes. The draft is kept |
+
+**Haptics**, in the app's tokens.
+
+| Moment | Token | Why |
+|---|---|---|
+| Arrives | `tap`, only if its push would have sounded | The push rules already make a run of messages sound once |
+| Finger down | None | The tilt answers |
+| Hold opens; pull or push passes its point | `threshold` | A new outcome under the finger |
+| Back over the point | `selection` | As every gesture in Plain |
+| Let go | None | The threshold already said it |
+| Reply sent, reaction | The chat's own | Same screen |
+| Sound | Never | Plain is silent in front today, and a card in view does not need one |
+
+**The 3D.** Transforms and opacities the render server draws: a perspective, a hinge at the top edge, a tilt of up to 7 degrees toward the finger and one soft glint from the Passport card's light. No Metal, so nothing to warm, and nothing left running. Low Power Mode, a hot phone and Reduce Motion drop the depth; Reduce Motion fades. Lane mode-motion also uses Core Animation only, so there is no paper renderer to share between the two.
+
+**Looks offered**: *Paper* (opaque card, comes down on its hinge), *Glass* (flat, the app's toast material), *Fold* (a note that unfolds; it must first draw itself to a picture on the main thread, so it costs the most as it arrives).
+
+## Never two at once with the phone
+
+- **For one event**: iOS asks Plain first whenever Plain is in front, and shows nothing when the answer is nothing. Plain then shows its card. Going to the back, iOS shows its own and never asks. The one gap is a push that is answered in front as Plain leaves: the card goes with the app, and the unread mark and badge have it.
+- **Another app's banner**: iOS does not tell an app that one is on screen, and an app cannot draw over it. It covers our card for its few seconds. We cannot avoid that, only make sure ours never needs to be on top.
+- **A call, Control Center, Notification Center**: when the scene stops being active Plain knows, and the card leaves. Whether every call banner does this is to be proved on a phone.
+- **Dynamic Island and the Duo's clock corner**: the card starts below the safe area, so it never touches either.
+- **Focus**: Plain cannot read it without a permission. iOS does not say whether a Focus is why a push is quiet, so a card can show during one. It is silent then if the push was.
+
+## Cases we could have missed
+
+| Case | Answer |
+|---|---|
+| The message is unsent, read elsewhere or its chat muted while the card is up | The card leaves within a quarter second |
+| The app takes the message before the extension can open it | The chat's own line is used, never a bare "New message" |
+| The chat is hidden or Hide Media is turned on after the push was judged | Judged again; "New message" |
+| The push is for an account signed out since | Nothing |
+| 40 messages in a group | One card, updated; one haptic |
+| Reading the card as it changes | Words cross over in place, and the time starts again |
+| Finger already coming down on a page button as the card arrives | On a phone only the page's top strip is under it. To test: whether a touch in the first moment should pass through |
+| Rotating, folding, resizing with a card up | It is placed again; to test |
+| A menu or alert is open | Card shows above; to test that it does not close the menu |
+| Text at the largest sizes | Picture goes, words stay, up to the accessibility extra-large size |
+| Right to left | Mirrored |
+| The keyboard is up in a page when the person holds the card | It goes down; the held chat brings its own when its field is tapped |
+| A post or link in the held chat | The chat closes and it opens in a tab |
+| The chat disappears while held | It closes |
+| Wrong tap | Nothing is marked read by the card; only the chat on screen reads |
+
+## Sources
+
+1. Telegram-iOS, `NotificationItemContainerNode.swift`, `NotificationContainerControllerNode.swift`, `ChatMessageNotificationItem.swift`, `ApplicationContext.swift`: https://github.com/TelegramMessenger/Telegram-iOS
+2. Signal-iOS, `NotificationPresenterImpl.swift`: https://github.com/signalapp/Signal-iOS
+3. Element X iOS, `NotificationManager.swift`: https://github.com/element-hq/element-x-ios
+4. Mattermost, `app/screens/in_app_notification`: https://github.com/mattermost/mattermost-mobile
+5. Rocket.Chat, `app/containers/InAppNotification`: https://github.com/RocketChat/Rocket.Chat.ReactNative
+6. https://faq.whatsapp.com/655426345948308/ and https://imore.com/how-control-whatsapp-notificationsalerts
+7. Discord's feedback forum (search extracts; the pages refuse automated reading): https://support.discord.com/hc/en-us/community/posts/360043282991, https://support.discord.com/hc/en-us/community/posts/360032335411
+8. https://slack.com/help/articles/201355156
+9. https://support.apple.com/guide/iphone/view-and-respond-to-notifications-iph6534c01bc/ios
+10. https://developer.apple.com/design/human-interface-guidelines/notifications
+11. https://developer.apple.com/design/human-interface-guidelines/playing-haptics
+12. https://developer.apple.com/news/?id=970ncww4
+13. https://developer.apple.com/news/?id=9ab1g4r3
+14. https://9to5mac.com/2017/05/18/things-3-mac-iphone-ipad-watch/

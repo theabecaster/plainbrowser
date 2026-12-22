@@ -4,6 +4,12 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **Messages gets special treatment while typing an address (owner, 2026-12-22; fixed on lane
+  duo-search-messages):** a Messages button popped up beside the field (closed Duo, and both ways
+  unfolded). "I want the messages button to act naturally ... the user doesn't want to send a
+  message or review messages at that point." The button is gone on every device; the bar's own
+  does what its neighbours do, its overflow priority on the closed Duo included.
+
 - **A friend whose chat was deleted shows as "Add @x" in New Message (fixed on lane friends-from-server,
   2026-12-17; ships with the server's `GET /v1/friends` deployed first):** all four parts below are
   fixed there: friends come from the server's friendships; each delete keeps its id per chat; a

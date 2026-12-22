@@ -17892,16 +17892,14 @@ Replaces the "whole rows only" rule on the search sheet:
   and closes up like a regular suggestion row leaving.
 - **Why:** with "whole rows only" hiding rows cut by the keyboard, the owner saw only about three
   suggestions while typing and could not reach the rest.
-- **Chosen (Messages in search):** `ControlRules.messagesInSearch` shows a 44 pt Messages button
-  (`search.messages`, reusing `BarButton`'s glyph, selected face, unread dot and VoiceOver face) at
-  the open field's trailing end inside the card (between the field and Cancel in `.dropdown`, using
-  trailing room only so the top-bar pill never resizes; Cancel hides first if both do not fit, then
-  Messages if it alone does not fit) on an empty tab while focused, decided once when the sheet
-  opens (including cold launch before `startSession` with no placeholder) and fading with the
-  sheet's progress. Tapping it closes the search sheet first (`dismissSearchSheet(.messages)`) and
-  opens Messages through `messagesEntryTapped(source: "search", cause: .user)`.
-- **Why:** on an empty tab with the keyboard up the bar is hidden under the keyboard, leaving
-  Messages unreachable from the start screen.
+- **No Messages beside the field (owner, 2026-12-22; reverses his 2026-12-13 choice):** the 44 pt
+  `search.messages` button the sheet showed on an empty tab is gone, with its rule and layout.
+  Someone typing an address has not asked to send or read a message, so Messages is one more bar
+  button: it dims, leaves and returns with its neighbours, on every screen. Under the keyboard it
+  is out of reach until the field closes. The one thing that still set it apart there was its
+  higher overflow priority in the system's vertical bar (the keyboard shortens that bar, so
+  Messages stayed while neighbours overflowed): it now applies only while Messages fills the
+  window.
 
 ## Composer: Send concentric with the field (owner, 2026-12-13)
 
@@ -19035,8 +19033,9 @@ on something the user can't see; none rests.
   **More's page items** bring the page forward first. More's window items act in place.
 - **The outer screen** follows the same rule: Tabs, New Tab, Back and Forward work beside Messages
   (they rested, dim, since 2026-12-07).
-- **The keyboard on the outer screen** shortens the vertical bar: Messages (the way back) stays,
-  More goes to the overflow first.
+- **The keyboard on the outer screen** shortens the vertical bar: while Messages fills the window,
+  it (the way back) stays and More goes to the overflow first. Otherwise it overflows as its
+  neighbours do (owner, 2026-12-22).
 - **The selected Messages button** should never wear the unread dot (§3), and on the outer screen
   it still does: clearing the item's badge before it turns selected did not take it away (the
   lane's after frames). Open.

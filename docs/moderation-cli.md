@@ -1026,6 +1026,32 @@ from then on. A person who blocked Plain Team cannot reach the bot: their phone 
 once they unblock it, and until then the kept chat goes after its 30 days. Blocking alone deletes
 nothing.
 
+### One message to everybody: `plain-team announce` (2026-12-22, team-announce)
+
+#### `plain-team announce --id <slug> --text <base64url> --welcomed-before <RFC 3339> (--dry-run | --expect <n>) [--operator <name>] --json`
+
+Sends one text to every account whose welcome was sent before the given time. It arrives as
+`chats reply` does: no byline, an ordinary push. Left out, counted by reason: a deleted account
+(`deleted`), one with no device signed in (`signed_out`), App Review's accounts (`review`) and one
+whose chat the bot no longer holds (`no_chat`). A block is never told to the bot, so a person who
+blocked Plain Team is counted and queued, and the server drops the message.
+
+- **Once for ever per id and account.** The same command run again, after a crash or beside the
+  sending bot, queues only who is missing (`queued`). An id keeps its first text: another text
+  under it is refused.
+- `--dry-run` writes nothing. A real run needs `--expect` equal to the dry run's `recipients`;
+  another count, or an account the server did not answer for, stops it with nothing written.
+- It goes out in the welcomes' lane, 20 a minute at most, answers first. The same command shows
+  how far it is under `delivery`.
+- Counts only, in the output and in the audit row (`announce <id> <queued>`, no account). Only for
+  a person with a kept chat is it also kept there, as an `owner` turn.
+
+```json
+{"v": 1, "now": "…", "ok": true, "id": "app-store", "dry_run": false, "recipients": 41,
+ "left_out": {"deleted": 2, "signed_out": 1, "review": 1, "no_chat": 0},
+ "queued": 41, "accepted": true, "delivery": {"pending": 41, "sent": 0, "skipped": 0, "failed": 0}}
+```
+
 ### Flagged AI answers: `plain-team flags`, `plain-team eval add-from` (2026-12-10, tfd-guard)
 
 The bot flags an AI answer that went wrong (`team_flags.go`; docs/decisions.md, "The flag log"):

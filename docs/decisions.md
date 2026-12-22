@@ -6957,6 +6957,14 @@ that are the runner's speed: a real hang still fails, only later.
   undo again, under the same name (`SplitUndo`). A redone combine shows the split again; a redone
   separate parts it with the panes' motion. The split is found by its tab, since each pairing
   makes a new split.
+- **⇧⌘Z is the browser's own key, as ⌘Z is (2026-12-22, split-redo).** It was left to the system,
+  which asks only the undo manager of whatever holds the keys. With a hardware keyboard that is the
+  page, whose own manager is empty, so ⇧⌘Z did nothing after ⌘Z; a shake offered no redo either
+  while a page held the keys. Now `KeyShortcut.redoTabChange` (not in the ⌘ overlay) and the
+  browser's shake alert ask `TabUndoOffer`; a page's form with typing to undo or redo still comes
+  first. Redo Separate Tabs parts only the pair it was made for. And a tab dropped while its row's menu is still up left the keys with no one (neither the
+  page nor the browser can take them under a menu): `claimKeyFocusIfFree` asks again once the menu
+  has gone.
 - **The Page Appearance offer waits for menus.** A menu reports its opening and end
   (`MenuPresence`: the sidebar's row menus and its own rows' menus); an offer whose moment comes
   while one is open waits for it to end, then gets its whole moment again. UIKit has no public
@@ -20221,6 +20229,28 @@ elegant, in 1.0. After the intro's page, Plain now asks at most twice more.
 - **People from before the asks.** A card they closed counts as the first ask, ended the day this
   build first runs. No ask shows until they have met the setup update intro, nor on the day it shows.
 
+## What floats over the page centers on the page, not on the pill (2026-12-22, duo-centering)
+
+Owner, iPhone Duo's inner screen (build 2612220022): the address bar is off the middle, and some
+drop-downs and modals stand to the left, upright and on its side.
+
+- **Not the device's geometry, as far as it is measured.** Upright, his screenshot and Device Hub's
+  simulator have the bar at the same place: pill 105.7 to 355.3 pt of 669 (center 230.5, the
+  window's is 334.5), Back to More and the battery ring within half a point. On its side the
+  simulator's pill is 106 to 637 of 951 (center 371.5, the window's 475.5).
+- **Cause.** The row has two buttons before the pill and four after it, then the status items, and
+  the pill fills what is left. Messages in the row (four buttons, not three) moved it further left
+  than "Duo inner screen: the bar in the status row" describes. The toast and the Page Appearance
+  card hung on the pill's center, so they stood up to 104 pt left of the page's.
+- **Chosen:** one guide (`TopBarLayout.overlayCenter`) for both: the chrome's lane under a top bar
+  (the page beside a side pane or a sidebar), the pill over the bottom bar, where nothing moves.
+  System sheets and alerts were already centered on the window; menus and popovers point at their
+  button.
+- **Not part of this:** the pill, the search dropdown that grows from it, and the host while reading.
+  Centered with today's buttons the pill would be 41 pt wide upright, so centering it means moving
+  buttons. That is its own change.
+- Tests: `OverlayCenteringTests`.
+
 ## Touches whose end never comes (2026-12-22, gesture-freeze)
 
 The owner's Duo, twice, after a fold and a lock: no page scrolled or took a tap, in any tab or in
@@ -20238,3 +20268,4 @@ Messages, while buttons worked, until a restart.
   line names it, so the next report says which one it was.
 - **The bar watcher was not the cause**: the freeze came with it, without it, and with it failing. It
   now fails once its last touch is over all the same, as the other watchers do.
+||||||| 176db7fda

@@ -766,6 +766,7 @@ import Testing
         #expect(!rules.menuReopenClosedTab)
         #expect(!rules.allows(.reopenClosedTab))
         #expect(!rules.allows(.undoCloseTab))
+        #expect(!rules.allows(.redoTabChange))
         var start = Self.firstRun
         start.hasTab = true
         start.isPrivate = true
@@ -773,6 +774,7 @@ import Testing
         #expect(!ControlRules(start).startShortcuts.contains(.reopenClosedTab))
         state.isPrivate = false
         #expect(ControlRules(state).allows(.undoCloseTab))
+        #expect(ControlRules(state).allows(.redoTabChange))
         #expect(ControlRules(state).allows(.reopenClosedTab))
     }
 

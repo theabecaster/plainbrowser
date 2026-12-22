@@ -1300,6 +1300,8 @@ extension MessagesEngine {
         let seq: UInt64
         /// Read Receipts was turned off since: it moves the read position here and tells nobody.
         var silent = false
+        /// Its write failed before: a `markRead` since may have told its sender already.
+        var retried = false
     }
 
     /// Read Receipts turned off, or on: the `read` receipts still waiting in memory (read before
@@ -1307,7 +1309,7 @@ extension MessagesEngine {
     func silencePendingReads() {
         guard let s = scope else { return }
         s.readsSilenced += 1
-        s.pendingRead = s.pendingRead.mapValues { $0.mapValues { $0.map { ReadTarget(client: $0.client, seq: $0.seq, silent: true) } } }
+        s.pendingRead = s.pendingRead.mapValues { $0.mapValues { $0.map { ReadTarget(client: $0.client, seq: $0.seq, silent: true, retried: $0.retried) } } }
     }
 
     /// One `delivered` receipt per sender for what a queue batch stored, and, for what landed in
@@ -1335,7 +1337,13 @@ extension MessagesEngine {
                 // A request tells its sender nothing until it is accepted.
                 guard (row["state"] as Int64) == StoredConversationState.active.rawValue else { continue }
                 let group = (row["kind"] as Int64) == 1
-                var readNow = receiptsOn ? (read[conversation] ?? [:]).mapValues { $0.filter { !$0.silent }.map(\.client) } : [:]
+                // A retried read of a DM whose chat was opened again since (`markRead`) went
+                // already. Only a retried one: a held message released late is behind the read
+                // position too, and nobody was told of it.
+                let told = UInt64(max(0, row["read_seq"] as Int64))
+                var readNow = receiptsOn ? (read[conversation] ?? [:]).mapValues {
+                    $0.filter { !$0.silent && (group || !$0.retried || $0.seq > told) }.map(\.client)
+                } : [:]
                 if group {
                     // A group: one `read` for the batch, to every other member, with the
                     // position it reached (group-seen). What it does not name (behind a position
@@ -1354,10 +1362,7 @@ extension MessagesEngine {
                     receipts.append((.delivered, sender, clients.filter { !alsoRead.contains($0) }))
                 }
                 if !group {
-                    // Opened again while these waited (`markRead`): that read went already.
-                    let told = UInt64(max(0, row["read_seq"] as Int64))
-                    let before = Set((read[conversation] ?? [:]).values.joined().filter { $0.seq <= told }.map(\.client))
-                    for (sender, clients) in readNow { receipts.append((.read, sender, clients.filter { !before.contains($0) })) }
+                    for (sender, clients) in readNow { receipts.append((.read, sender, clients)) }
                 }
                 for (state, sender, clients) in receipts {
                     for chunk in stride(from: 0, to: clients.count, by: 100).map({ Array(clients[$0..<min($0 + 100, clients.count)]) }) {
@@ -1381,7 +1386,9 @@ extension MessagesEngine {
                 for (sender, clients) in senders { s.pendingDelivered[conversation, default: [:]][sender, default: []].insert(contentsOf: clients, at: 0) }
             }
             for (conversation, senders) in read {
-                for (sender, targets) in senders { s.pendingRead[conversation, default: [:]][sender, default: []].insert(contentsOf: silent ? targets.map { ReadTarget(client: $0.client, seq: $0.seq, silent: true) } : targets, at: 0) }
+                for (sender, targets) in senders { s.pendingRead[conversation, default: [:]][sender, default: []].insert(contentsOf: targets.map {
+                    ReadTarget(client: $0.client, seq: $0.seq, silent: $0.silent || silent, retried: true)
+                }, at: 0) }
             }
             return retryOwedWritesLater()
         }

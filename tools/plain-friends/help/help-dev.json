@@ -15367,6 +15367,50 @@
      "text": "This is Plain 1.0, the first version for the App Store. It has everything from the last TestFlight build."
     }
    ]
+  },
+  {
+   "build": 2612221241,
+   "order": 2612221241,
+   "version": "1.0.1",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "private-tabs",
+     "text": "Closing a private tab moves the same way as closing a regular tab."
+    },
+    {
+     "kind": "Fixed",
+     "article": "packages",
+     "text": "A saved package that iCloud did not take the first time is sent to iCloud again."
+    },
+    {
+     "kind": "Fixed",
+     "article": "message-not-sent",
+     "text": "A draft that could not be saved, for example when storage is full, is saved again later."
+    },
+    {
+     "kind": "Fixed",
+     "article": "read-receipts",
+     "text": "Delivered and Read marks that could not be saved are tried again."
+    },
+    {
+     "kind": "Fixed",
+     "article": "split-tabs",
+     "text": "With a keyboard, Shift-Command-Z splits the tabs again after Command-Z undid it."
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.0.1",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "reopen-tab",
+     "text": "On an unfolded iPhone Duo and on iPad, the Tab closed message stands in the middle of the page."
+    }
+   ]
   }
  ]
 }

@@ -30,7 +30,11 @@ extension BrowserViewController {
                     browser.settlePanesWithStore()
                     browser.tabsDidChange()
                 },
-                forth: { browser in browser.applySeparate(containing: left) }
+                // Only that pair: Open in Other Pane may have given the other half another page since.
+                forth: { browser in
+                    guard let split = browser.session.tabs.split(of: left), split.tabs.contains(right) else { return }
+                    browser.applySeparate(split.id)
+                }
             )
         }
     }

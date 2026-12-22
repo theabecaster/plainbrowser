@@ -283,7 +283,7 @@ public nonisolated enum DefaultBrowserStatus {
         /// false: a trip already awaited, tapped again.
         let isNew: Bool
         /// The same trip as one still awaited: Settings not opening again takes nothing from it.
-        var isRepeat: Bool { asked != nil && !isNew }
+        public var isRepeat: Bool { asked != nil && !isNew }
     }
 
     /// What a trip to Settings came to.

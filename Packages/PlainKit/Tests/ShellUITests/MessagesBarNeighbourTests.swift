@@ -1,5 +1,6 @@
 #if os(iOS)
 import BrowserCore
+@testable import FeatureUI
 import Foundation
 @testable import ShellUI
 import Storage

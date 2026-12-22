@@ -16,13 +16,14 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     /// What it says. `chat` gives the picture; nil: Plain's Messages glyph and no one's name.
     public struct Content: Equatable {
         public var title: String
-        public var subtitle: String
+        /// With no chat: who asks to be a friend, or Plain's Messages.
+        public var isRequest: Bool
         public var body: String
         public var chat: ChatSummary?
 
-        public init(title: String, subtitle: String, body: String, chat: ChatSummary?) {
+        public init(title: String, body: String, chat: ChatSummary?, isRequest: Bool = false) {
             self.title = title
-            self.subtitle = subtitle
+            self.isRequest = isRequest
             self.body = body
             self.chat = chat
         }
@@ -39,13 +40,14 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     private let look: Look
     private let stage = UIView()
     private let shadow = UIView()
+    /// The sheet's thickness: the dark line where it meets what it lies on.
+    private let contact = UIView()
     private let plate = UIView()
     private let glass: UIVisualEffectView?
     private let light = GlintView()
-    private let avatar = ChatAvatarView(frame: CGRect(x: 0, y: 0, width: 40, height: 40))
+    private let avatar = ChatAvatarView(frame: CGRect(x: 0, y: 0, width: 32, height: 32))
     private let glyph = UIImageView()
     private let title = UILabel()
-    private let subtitle = UILabel()
     private let body = UILabel()
     private let press = UILongPressGestureRecognizer()
     private let hold = UILongPressGestureRecognizer()
@@ -62,7 +64,9 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     private let hasDepth: Bool
 
     static let radius: CGFloat = 22
-    private static let avatarSide: CGFloat = 40
+    /// The chat's header (`ChatHeaderView`, `ConversationTitleButton`): the picture, the name and
+    /// their edges are where they will be when a hold opens the chat.
+    private static let avatarSide: CGFloat = 32
     /// How far a pull or a push goes before it means something.
     private static let threshold: CGFloat = 24
 
@@ -85,11 +89,16 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         shadow.layer.shadowRadius = 16
         shadow.layer.shadowOffset = CGSize(width: 0, height: 8)
         shadow.isUserInteractionEnabled = false
+        contact.layer.shadowColor = Palette.floatingShadow.cgColor
+        contact.layer.shadowOpacity = 0.2
+        contact.layer.shadowRadius = 1
+        contact.layer.shadowOffset = CGSize(width: 0, height: 1)
+        contact.isUserInteractionEnabled = false
         // The perspective is the stage's alone, so the shadow under it is never sorted into it.
         var depth = CATransform3DIdentity
         depth.m34 = -1 / 700
         stage.layer.sublayerTransform = depth
-        for view in [shadow, stage] { addSubview(view) }
+        for view in [shadow, contact, stage] { addSubview(view) }
 
         plate.layer.cornerRadius = Self.radius
         plate.layer.cornerCurve = .continuous
@@ -98,8 +107,10 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         if let glass {
             plate.addSubview(glass)
             shadow.isHidden = true
+            contact.isHidden = true
         } else {
-            plate.backgroundColor = isPrivate ? Palette.nightLifted : Palette.paperCard
+            // The paper Messages is written on, grain and all; the private ground in private.
+            if isPrivate { plate.backgroundColor = Palette.nightLifted } else { Paper.apply(to: plate) }
             plate.layer.borderWidth = 1 / max(traitCollection.displayScale, 1)
             plate.layer.borderColor = Palette.cardEdge.resolvedColor(with: traitCollection).cgColor
             plate.addSubview(light)
@@ -107,16 +118,14 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         shade.isUserInteractionEnabled = false
         shade.backgroundColor = .clear
         avatar.layer.cornerRadius = Self.avatarSide / 2
-        glyph.image = UIImage(systemName: "message.fill")
         glyph.contentMode = .center
         glyph.preferredSymbolConfiguration = .init(pointSize: 20, weight: .semibold)
         glyph.tintColor = Palette.ink
         title.textColor = Palette.ink
-        subtitle.textColor = Palette.inkSecondary
         body.textColor = Palette.ink
         body.numberOfLines = 2
-        for label in [title, subtitle, body] { label.adjustsFontForContentSizeCategory = true }
-        for view in [avatar, glyph, title, subtitle, body, shade] as [UIView] { plate.addSubview(view) }
+        for label in [title, body] { label.adjustsFontForContentSizeCategory = true }
+        for view in [avatar, glyph, title, body, shade] as [UIView] { plate.addSubview(view) }
         setFonts()
 
         press.minimumPressDuration = 0
@@ -144,8 +153,8 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     required init?(coder: NSCoder) { fatalError() }
 
     private func setFonts() {
-        title.font = ChatMetrics.font(.subheadline, weight: .semibold, traits: traitCollection)
-        subtitle.font = ChatMetrics.font(.footnote, traits: traitCollection)
+        let name = UIFontDescriptor.preferredFontDescriptor(withTextStyle: .headline, compatibleWith: traitCollection)
+        title.font = UIFont(descriptor: name.withDesign(.serif) ?? name, size: 0)
         body.font = ChatMetrics.font(.subheadline, traits: traitCollection)
     }
 
@@ -157,11 +166,10 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         let apply = { [self] in
             title.text = new.title
             title.isHidden = new.title.isEmpty
-            subtitle.text = new.subtitle
-            subtitle.isHidden = new.subtitle.isEmpty
             body.text = new.body
             avatar.isHidden = new.chat == nil
             glyph.isHidden = new.chat != nil
+            glyph.image = UIImage(systemName: new.isRequest ? "person.fill.badge.plus" : "message.fill")
             if let chat = new.chat { avatar.show(chat) }
             setNeedsLayout()
         }
@@ -171,7 +179,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         } else {
             apply()
         }
-        accessibilityLabel = [new.title, new.subtitle, new.body].filter { !$0.isEmpty }.joined(separator: ", ")
+        accessibilityLabel = [new.title, new.body].filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     private var showsPicture: Bool { !traitCollection.preferredContentSizeCategory.isAccessibilityCategory }
@@ -183,7 +191,10 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     public override func layoutSubviews() {
         super.layoutSubviews()
         shadow.frame = bounds
-        shadow.layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: Self.radius).cgPath
+        contact.frame = bounds
+        let outline = UIBezierPath(roundedRect: bounds, cornerRadius: Self.radius).cgPath
+        shadow.layer.shadowPath = outline
+        contact.layer.shadowPath = outline
         stage.frame = bounds
         // Never the frame of a tilted view.
         plate.bounds = CGRect(origin: .zero, size: bounds.size)
@@ -197,14 +208,13 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     @discardableResult
     private func arrange(width: CGFloat, place: Bool) -> CGFloat {
         let side = showsPicture ? Self.avatarSide : 0
-        let left = Spacing.m + (side > 0 ? side + Spacing.m : Spacing.xs)
+        let left = Spacing.l + (side > 0 ? side + Spacing.s : 0)
         let room = max(0, width - left - Spacing.l)
         let limit = CGSize(width: room, height: .greatestFiniteMagnitude)
-        let hasTitle = !(title.text ?? "").isEmpty, hasSubtitle = !(subtitle.text ?? "").isEmpty
+        let hasTitle = !(title.text ?? "").isEmpty
         let titleHeight = hasTitle ? ceil(title.sizeThatFits(limit).height) : 0
-        let subtitleHeight = hasSubtitle ? ceil(subtitle.sizeThatFits(limit).height) : 0
         let bodyHeight = ceil(body.sizeThatFits(limit).height)
-        let text = titleHeight + subtitleHeight + bodyHeight + (hasTitle ? 2 : 0)
+        let text = titleHeight + bodyHeight + (hasTitle ? 2 : 0)
         let height = max(text, side) + 2 * Spacing.m
         guard place else { return height }
         let mirrored = effectiveUserInterfaceLayoutDirection == .rightToLeft
@@ -213,15 +223,13 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
             if mirrored { frame.origin.x = width - frame.maxX }
             view.frame = frame
         }
-        put(avatar, CGRect(x: Spacing.m, y: (height - side) / 2, width: side, height: side))
-        put(glyph, CGRect(x: Spacing.m, y: (height - side) / 2, width: side, height: side))
+        put(avatar, CGRect(x: Spacing.l, y: (height - side) / 2, width: side, height: side))
+        put(glyph, CGRect(x: Spacing.l, y: (height - side) / 2, width: side, height: side))
         var y = (height - text) / 2
         put(title, CGRect(x: left, y: y, width: room, height: titleHeight))
         y += titleHeight + (hasTitle ? 2 : 0)
-        put(subtitle, CGRect(x: left, y: y, width: room, height: subtitleHeight))
-        y += subtitleHeight
         put(body, CGRect(x: left, y: y, width: room, height: bodyHeight))
-        for label in [title, subtitle, body] { label.textAlignment = mirrored ? .right : .left }
+        for label in [title, body] { label.textAlignment = mirrored ? .right : .left }
         return height
     }
 
@@ -241,6 +249,8 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     /// What it shows that must be decoded, made off the main thread before the card exists, so its
     /// picture is there from the first frame.
     public static func prepare(_ chat: ChatSummary?) async {
+        // The paper's tile, if nothing has shown Paper yet.
+        _ = Paper.resolved(for: .current)
         guard let chat else { return }
         let pixels = AvatarImages.pixels(for: avatarSide)
         if !chat.isGroup, let person = chat.people.first {

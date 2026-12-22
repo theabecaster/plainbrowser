@@ -88,7 +88,13 @@ extension BrowserViewController {
         screen.showsChat = notice.conversation.map { inAppNoticeUI.hooks?.isOnScreen($0) == true } ?? false
         let list = messagesShowsInPane ? (isMessagesOpen ? sidePaneUI.controller?.messages : nil) : (isMessagesSurfaceOpen ? messagesUI.surface : nil)
         screen.showsList = list?.isListShownAlone == true
-        if let cardFrame, let caret = Self.caret(in: window) { screen.isTypingUnderCard = caret.intersects(cardFrame.insetBy(dx: 0, dy: -Spacing.s)) }
+        // An address or a search being typed has the screen to itself; any other field keeps its
+        // caret clear.
+        if pill.isEditing {
+            screen.isTypingUnderCard = true
+        } else if let cardFrame, let caret = Self.caret(in: window) {
+            screen.isTypingUnderCard = caret.intersects(cardFrame.insetBy(dx: 0, dy: -Spacing.s))
+        }
         return InAppNoticeRules.form(of: notice, on: screen)
     }
 
@@ -103,7 +109,13 @@ extension BrowserViewController {
     /// Under the clock and, where the chrome is on top, under its band: the page's own strip, so
     /// it never covers a control, the Dynamic Island or the Duo's clock corner.
     private func placeInAppNotice(_ card: InAppNoticeCard, in window: UIWindow) -> CGRect {
-        let safe = window.bounds.inset(by: window.safeAreaInsets)
+        var safe = window.bounds.inset(by: window.safeAreaInsets)
+        // Over the page, not over the seam: beside a side pane, a sidebar or the Duo's side bar it
+        // is centred on what is left for the page.
+        if !isMessagesSurfaceOpen, let pages = panes.view, pages.window != nil {
+            let area = pages.convert(pages.bounds, to: window).intersection(safe)
+            if area.width >= CGFloat(FixedChoices.inAppNoticeLeastPage) { (safe.origin.x, safe.size.width) = (area.minX, area.width) }
+        }
         var top = safe.minY + Spacing.xs
         if chromeOnTop, !isMessagesSurfaceOpen { top = max(top, view.convert(CGPoint(x: 0, y: duo.top.bandHeight.constant), to: window).y + Spacing.s) }
         let width = min(safe.width - 2 * Spacing.s, CGFloat(FixedChoices.inAppNoticeMaxWidth))
@@ -144,9 +156,10 @@ extension BrowserViewController {
     }
 
     private func inAppNoticeContent(_ notice: InAppNotice, form: InAppNoticeRules.Form) -> InAppNoticeCard.Content {
-        if form == .neutral { return .init(title: "", subtitle: "", body: notice.neutralBody ?? "", chat: nil) }
-        let chat = notice.push.kind == .request ? nil : notice.conversation.flatMap(UUID.init(uuidString:)).flatMap { messagesModel?.summary($0) }
-        return .init(title: notice.title, subtitle: notice.subtitle, body: notice.body, chat: chat)
+        if form == .neutral { return .init(title: "", body: notice.neutralBody ?? "", chat: nil) }
+        let isRequest = notice.push.kind == .request
+        let chat = isRequest ? nil : notice.conversation.flatMap(UUID.init(uuidString:)).flatMap { messagesModel?.summary($0) }
+        return .init(title: notice.title, body: notice.body, chat: chat, isRequest: isRequest)
     }
 
     private static func readingTime(_ notice: InAppNotice) -> TimeInterval {
@@ -267,10 +280,8 @@ extension BrowserViewController {
         let ui = inAppNoticeUI
         guard let notice = ui.queue.shown, let card = ui.card, let model = messagesModel, notice.push.kind != .request,
               let id = notice.conversation.flatMap(UUID.init(uuidString:)), model.summary(id) != nil,
-              var top = view.window?.rootViewController, let messages = makeMessagesController(style: .held)
+              let window = view.window, let messages = makeMessagesController(style: .held)
         else { return openInAppNotice() }
-        while let next = top.presentedViewController { top = next }
-        guard !top.isBeingDismissed, !top.isBeingPresented else { return openInAppNotice() }
         let held = InAppNoticeHeld(messages: messages, model: model, conversation: id, from: card.frame, isPrivate: showsPrivateContent)
         // A link or a post leaves the held chat for the page, as it does from Messages.
         messages.onOpenLink = { [weak self, weak held] url in held?.close { self?.openInAppNoticeLink(url) } }
@@ -281,8 +292,11 @@ extension BrowserViewController {
         held.onClosed = { [weak ui] in ui?.held = nil }
         ui.held = held
         // Its own reply field takes the keyboard when it is tapped; the page's goes down now.
-        view.window?.endEditing(true)
-        top.present(held, animated: false)
+        window.endEditing(true)
+        guard held.show(in: window) else {
+            ui.held = nil
+            return openInAppNotice()
+        }
         endInAppNotices(.opened, why: "hold")
     }
 }
@@ -300,37 +314,69 @@ private extension UIView {
 
 #if DEBUG
 extension BrowserViewController {
-    /// `-PlainInAppNotices <paper|glass|fold>` with `-PlainMessagesDesign`: a UI test posts
-    /// "dev.plain.inAppNotice.<n>" (Darwin) and the n-th chat's last message arrives as a notice.
+    /// `-PlainInAppNotices <look>` with `-PlainMessagesDesign`: a UI test posts
+    /// "dev.plain.inAppNotice.<n>" (Darwin) and the n-th push of `InAppNoticeTestHook` arrives;
+    /// 99 takes the card away, 98 shows a toast.
     func startInAppNoticeTestsIfAsked() {
         let arguments = ProcessInfo.processInfo.arguments
         guard TestIsolation.isActive, let index = arguments.firstIndex(of: "-PlainInAppNotices") else { return }
         if index + 1 < arguments.count, let look = InAppNoticeCard.Look(rawValue: arguments[index + 1]) { inAppNoticeUI.look = look }
         InAppNoticeTestHook.browser = self
-        for n in 0..<6 {
+        for n in Array(InAppNoticeTestHook.pushes.indices) + [98, 99] {
             CFNotificationCenterAddObserver(
                 CFNotificationCenterGetDarwinNotifyCenter(), nil, { _, _, name, _, _ in
-                    guard let n = name.flatMap({ ($0.rawValue as String).last?.wholeNumberValue }) else { return }
+                    guard let n = name.flatMap({ Int(($0.rawValue as String).split(separator: ".").last ?? "") }) else { return }
                     DispatchQueue.main.async { MainActor.assumeIsolated { InAppNoticeTestHook.arrive(n) } }
                 }, "dev.plain.inAppNotice.\(n)" as CFString, nil, .deliverImmediately
             )
         }
     }
+
+    fileprivate func clearInAppNoticeForTest() { endInAppNotices(.time, why: "test") }
 }
 
 @MainActor
 private enum InAppNoticeTestHook {
     static weak var browser: BrowserViewController?
 
+    /// One push of each kind, in the words the notification extension gives it
+    /// (`NotificationComposer`): the chat's title among the made-up ones, and the row's body.
+    enum Kind { case message, request, neutral }
+    static let pushes: [(chat: String, body: String, kind: Kind)] = [
+        ("Ana Reyes", "Are you at the station yet?", .message),
+        ("Ana Reyes", "I got us the table by the window for eight, but they only hold it for ten minutes, so text me when you are on the train", .message),
+        ("Ana Reyes", String(localized: "Photo"), .message),
+        ("Ana Reyes", String(localized: "Sent a link"), .message),
+        ("Run club", "Sam Okafor: Route for Sunday is up. 14k, flat, coffee at the end", .message),
+        ("Run club", "Ivy Tran: @Abe can you bring the bibs?", .message),
+        ("Run club", "Noor Haddad: Same here, see you at seven", .message),
+        ("Ana Reyes", String(localized: "Reacted \("❤️") to your message"), .message),
+        ("", NotificationChoices.requestBody(name: "Ben Ortiz", handle: "ben"), .request),
+        ("Leo Park", "Leaving the house in 10 min", .message),
+        ("Mia Chen", NotificationChoices.commentMentionBody(host: "nytimes.com", caption: "Mia is right about the bridge"), .message),
+        ("Ana Reyes", "", .neutral),
+        ("Ana Reyes", "Platform 4, by the stairs", .message),
+        ("Leo Park", "Did you see the score?", .message),
+        ("Alexandria Montgomery-Okonkwo y Fernández", "On my way", .message),
+    ]
+
     static func arrive(_ n: Int) {
-        guard let browser, let model = browser.messagesModel, model.conversations.indices.contains(n) else { return }
-        let chat = model.conversations[n]
+        guard let browser else { return }
+        if n == 99 { return browser.clearInAppNoticeForTest() }
+        if n == 98 { return browser.tabsUI.toast.show(String(localized: "Link copied")) }
+        guard let model = browser.messagesModel, pushes.indices.contains(n) else { return }
+        let push = pushes[n]
+        guard let chat = model.conversations.first(where: { $0.title == push.chat }) ?? model.conversations.first(where: { !$0.isGroup }) else { return }
         let id = chat.id.uuidString.lowercased()
-        let push = InAppPush(
-            identifier: "test-\(n)", category: NotificationChoices.category, title: chat.title, subtitle: "", body: chat.preview,
-            sounds: true, thread: id, userInfo: [NotificationChoices.conversationKey: id], deliveredAt: Date()
+        let isRequest = push.kind == .request
+        let arrived = InAppPush(
+            identifier: "test-\(n)", category: isRequest ? NotificationChoices.requestCategory : NotificationChoices.category, title: push.chat,
+            subtitle: "", body: push.body.isEmpty ? NotificationChoices.genericBody : push.body, sounds: true, thread: id,
+            userInfo: isRequest ? [:] : [NotificationChoices.conversationKey: id], deliveredAt: Date()
         )
-        guard let notice = InAppNoticeRules.notice(for: push, app: .init(account: "test", conversation: id)) else { return }
+        guard let notice = InAppNoticeRules.notice(
+            for: arrived, app: .init(account: "test", previewsOff: push.kind == .neutral, conversation: isRequest ? nil : id)
+        ) else { return }
         browser.showInAppNotice(notice, hooks: .init(
             open: { [weak browser] notice, _ in
                 guard let browser else { return }

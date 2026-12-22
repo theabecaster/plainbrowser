@@ -12,7 +12,7 @@ import UIKit
         window.addSubview(under)
         window.isHidden = false
         let card = InAppNoticeCard(isPrivate: false)
-        card.show(.init(title: "Ana", subtitle: "", body: "See you at 7", chat: nil))
+        card.show(.init(title: "Ana", body: "See you at 7", chat: nil))
         window.addSubview(card)
         card.frame = CGRect(x: 8, y: 66, width: 386, height: 72)
         card.park()

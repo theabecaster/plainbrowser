@@ -78,8 +78,10 @@ public struct InAppNotice: Equatable, Sendable {
     public var push: InAppPush
     /// The chat, once known (an unopened push's is found by its thread).
     public var conversation: String?
+    /// The person's or the group's name.
     public var title: String
-    public var subtitle: String
+    /// One message's words. The row's third line ("4 new", "Ana and 3 more · 9 new") is not here:
+    /// the card is about the message that just came, and the unread mark counts.
     public var body: String
     /// The words with nothing of anyone in them, for a private or shared screen; nil where there
     /// are none: then nothing shows there.
@@ -88,13 +90,12 @@ public struct InAppNotice: Equatable, Sendable {
     public var alwaysNeutral: Bool
 
     public init(
-        push: InAppPush, conversation: String?, title: String, subtitle: String = "", body: String, neutralBody: String?,
+        push: InAppPush, conversation: String?, title: String, body: String, neutralBody: String?,
         alwaysNeutral: Bool = false
     ) {
         self.push = push
         self.conversation = conversation
         self.title = title
-        self.subtitle = subtitle
         self.body = body
         self.neutralBody = neutralBody
         self.alwaysNeutral = alwaysNeutral
@@ -178,7 +179,7 @@ public enum InAppNoticeRules {
         // Muted since the extension read its snapshot: only a group's mention or reply.
         if let chat = app.chat, chat.isMuted, !(chat.isGroup && push.kind == .mention) { return nil }
         var notice = InAppNotice(
-            push: push, conversation: app.conversation ?? push.conversation, title: app.chat?.title ?? push.title, subtitle: push.subtitle,
+            push: push, conversation: app.conversation ?? push.conversation, title: app.chat?.title ?? push.title,
             body: push.body, neutralBody: NotificationChoices.genericBody, alwaysNeutral: app.previewsOff
         )
         if push.isUnopened {
@@ -191,8 +192,6 @@ public enum InAppNoticeRules {
             // Hidden, or Hide Media, since the extension judged it.
             notice.body = NotificationChoices.genericBody
         }
-        // iOS may write a group's name into the subtitle: said once.
-        if notice.subtitle == notice.title { notice.subtitle = "" }
         return notice
     }
 

@@ -20,13 +20,14 @@ public final class InAppNoticeHeld: UIViewController {
     private let shadow = UIView()
     /// Cuts the chat to the size the card has grown to: the chat itself is laid out once.
     private let panel = UIView()
-    /// Where the chat ends up.
-    private let room = UIView()
     private let bar = UIStackView()
     private let mute = UIButton(configuration: .glass())
     private let openButton = UIButton(configuration: .glass())
     private var isClosing = false
     private var hasArrived = false
+    /// Where the chat is, or is on its way to: a layout pass that finds it unchanged moves nothing.
+    private var target = CGRect.null
+    private var firstSize = CGSize.zero
 
     /// - Parameters:
     ///   - messages: a controller of `Style.held`, wired by the shell.
@@ -37,6 +38,7 @@ public final class InAppNoticeHeld: UIViewController {
         self.conversation = conversation
         self.from = from
         super.init(nibName: nil, bundle: nil)
+        // Only over a sheet; else it is a child of the window's root (`show(in:)`).
         modalPresentationStyle = .overFullScreen
         if isPrivate { overrideUserInterfaceStyle = .dark }
     }
@@ -56,10 +58,10 @@ public final class InAppNoticeHeld: UIViewController {
         shadow.layer.shadowRadius = 28
         shadow.layer.shadowOffset = CGSize(width: 0, height: 14)
         shadow.isUserInteractionEnabled = false
-        panel.layer.cornerRadius = 28
+        panel.layer.cornerRadius = InAppNoticeCard.radius
         panel.layer.cornerCurve = .continuous
         panel.clipsToBounds = true
-        panel.backgroundColor = Palette.background
+        Paper.apply(to: panel)
         bar.spacing = Spacing.s
         bar.addArrangedSubview(mute)
         bar.addArrangedSubview(openButton)
@@ -67,45 +69,63 @@ public final class InAppNoticeHeld: UIViewController {
         openButton.addAction(UIAction { [weak self] _ in self?.open() }, for: .primaryActionTriggered)
         openButton.accessibilityIdentifier = "inAppNotice.open"
         mute.accessibilityIdentifier = "inAppNotice.mute"
-        room.isHidden = true
-        for view in [scrim, room, bar] {
-            view.translatesAutoresizingMaskIntoConstraints = false
-            self.view.addSubview(view)
-        }
-        view.insertSubview(shadow, belowSubview: bar)
-        view.insertSubview(panel, belowSubview: bar)
+        for view in [scrim, shadow, panel, bar] { self.view.addSubview(view) }
         addChild(messages)
+        // Its own size before anything in it is made: the rows are measured for the width they
+        // are given, and a chat laid out at another size first shows it.
+        messages.view.frame = CGRect(x: 0, y: 0, width: from.width, height: Self.height)
         panel.addSubview(messages.view)
         messages.didMove(toParent: self)
         messages.open(conversation, animated: false)
 
-        let safe = view.safeAreaLayoutGuide
-        let width = room.widthAnchor.constraint(equalTo: safe.widthAnchor, constant: -2 * Spacing.s)
-        width.priority = .defaultHigh
-        let height = room.heightAnchor.constraint(equalToConstant: 520)
-        height.priority = .defaultHigh
-        NSLayoutConstraint.activate([
-            scrim.topAnchor.constraint(equalTo: view.topAnchor), scrim.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            scrim.leadingAnchor.constraint(equalTo: view.leadingAnchor), scrim.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            room.topAnchor.constraint(equalTo: view.topAnchor, constant: from.minY),
-            // Over its card, wherever that was (the Duo's inner screen, a split).
-            room.centerXAnchor.constraint(equalTo: view.leftAnchor, constant: from.midX),
-            width, height,
-            room.widthAnchor.constraint(lessThanOrEqualToConstant: CGFloat(FixedChoices.inAppNoticeMaxWidth)),
-            bar.topAnchor.constraint(equalTo: room.bottomAnchor, constant: Spacing.m),
-            bar.centerXAnchor.constraint(equalTo: room.centerXAnchor),
-            bar.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor, constant: -Spacing.s),
-        ])
         MessagesObservation.track(self) { [weak self] in self?.updateMute() }
     }
 
+    private static let height: CGFloat = 520
+    /// With the keyboard up on a short screen it goes above its card's place rather than under this.
+    private static let leastHeight: CGFloat = 300
+
+    /// Over its card, wherever that was; in the middle once the window has changed size.
+    private func place() -> CGRect {
+        let safe = view.bounds.inset(by: view.safeAreaInsets)
+        let width = min(safe.width - 2 * Spacing.s, CGFloat(FixedChoices.inAppNoticeMaxWidth))
+        let middle = view.bounds.size == firstSize ? from.midX : safe.midX
+        let x = min(max(middle - width / 2, safe.minX + Spacing.s), safe.maxX - Spacing.s - width)
+        let floor = min(safe.maxY, view.keyboardLayoutGuide.layoutFrame.minY) - Spacing.s - barSize.height - Spacing.m
+        let least = min(Self.leastHeight, floor - safe.minY - Spacing.s)
+        let y = min(from.minY, floor - least)
+        return CGRect(x: x.rounded(), y: y, width: width, height: min(Self.height, floor - y))
+    }
+
+    private var barSize: CGSize { bar.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize) }
+
     public override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        messages.view.frame = CGRect(origin: .zero, size: room.bounds.size)
+        scrim.frame = view.bounds
         guard hasArrived, !isClosing else { return }
-        panel.frame = room.frame
-        shadow.frame = room.frame
-        shadow.layer.shadowPath = UIBezierPath(roundedRect: shadow.bounds, cornerRadius: 28).cgPath
+        let next = place()
+        guard next != target else { return }
+        settle(at: next)
+    }
+
+    /// The chat at its size in `frame`, and the panel, its shadow and the bar around it.
+    private func settle(at frame: CGRect) {
+        target = frame
+        messages.view.frame = CGRect(origin: .zero, size: frame.size)
+        panel.frame = frame
+        placeShadow(frame)
+        placeBar(under: frame)
+    }
+
+    private func placeShadow(_ frame: CGRect) {
+        shadow.frame = frame
+        shadow.layer.shadowPath = UIBezierPath(roundedRect: shadow.bounds, cornerRadius: InAppNoticeCard.radius).cgPath
+    }
+
+    private func placeBar(under frame: CGRect) {
+        let size = barSize
+        bar.bounds = CGRect(origin: .zero, size: size)
+        bar.center = CGPoint(x: frame.midX, y: frame.maxY + Spacing.m + size.height / 2)
     }
 
     /// Mute as the chat list has it: its four times, or Unmute.
@@ -136,26 +156,54 @@ public final class InAppNoticeHeld: UIViewController {
 
     // MARK: Coming and going
 
+    /// Over the window's root as a child, not presented: a presented screen makes iOS lay the
+    /// status items out again on the Duo's inner screen, and the page's top band moves with them.
+    /// Over a sheet it has to be presented.
+    public func show(in window: UIWindow) -> Bool {
+        guard let root = window.rootViewController else { return false }
+        guard root.presentedViewController != nil else {
+            root.addChild(self)
+            view.frame = root.view.bounds
+            view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            root.view.addSubview(view)
+            didMove(toParent: root)
+            return true
+        }
+        var top = root
+        while let next = top.presentedViewController { top = next }
+        guard !top.isBeingDismissed, !top.isBeingPresented else { return false }
+        top.present(self, animated: false)
+        return true
+    }
+
     public override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
         guard !hasArrived else { return }
-        view.layoutIfNeeded()
+        firstSize = view.bounds.size
+        // The chat is laid out once, at its full size and in its place, before anything moves.
+        UIView.performWithoutAnimation {
+            scrim.frame = view.bounds
+            settle(at: place())
+            view.layoutIfNeeded()
+        }
         hasArrived = true
         bar.alpha = 0
-        panel.alpha = 0
         shadow.alpha = 0
-        shadow.frame = room.frame
-        shadow.layer.shadowPath = UIBezierPath(roundedRect: shadow.bounds, cornerRadius: 28).cgPath
         guard !Motion.prefersCrossfade else {
-            panel.frame = room.frame
+            panel.alpha = 0
             UIView.animate(withDuration: Motion.crossfadeDuration) { for view in [self.panel, self.shadow, self.bar, self.scrim] { view.alpha = 1 } }
             return
         }
-        panel.frame = CGRect(x: room.frame.minX, y: from.minY, width: room.frame.width, height: from.height)
-        bar.transform = CGAffineTransform(translationX: 0, y: from.maxY - room.frame.maxY)
-        UIView.animate(withDuration: 0.1) { self.panel.alpha = 1 }
+        // The same sheet of paper, opaque from the first frame and as tall as its card: the chat's
+        // picture and name are where the card had them.
+        UIView.performWithoutAnimation {
+            panel.frame = CGRect(x: target.minX, y: from.minY, width: target.width, height: from.height)
+            messages.view.alpha = 0
+            bar.transform = CGAffineTransform(translationX: 0, y: from.maxY - target.maxY)
+        }
+        UIView.animate(withDuration: 0.12, delay: 0, options: [.allowUserInteraction, .curveLinear]) { self.messages.view.alpha = 1 }
         UIView.animate(springDuration: Motion.surfaceArriveSpring.duration, bounce: Motion.zoomSpring.bounce, options: .allowUserInteraction) {
-            self.panel.frame = self.room.frame
+            self.panel.frame = self.target
             self.shadow.alpha = 1
             self.bar.transform = .identity
             self.bar.alpha = 1
@@ -166,11 +214,12 @@ public final class InAppNoticeHeld: UIViewController {
     @objc private func scrimTapped() {
         // The keyboard first, as everywhere: a stray tap never loses a reply being written (the
         // draft is kept either way).
-        if view.endEditing(false), keyboardIsUp { return }
+        if panel.holdsFirstResponder {
+            view.endEditing(true)
+            return
+        }
         close()
     }
-
-    private var keyboardIsUp: Bool { view.keyboardLayoutGuide.layoutFrame.height > view.safeAreaInsets.bottom + 40 }
 
     public override func accessibilityPerformEscape() -> Bool {
         close()
@@ -187,23 +236,43 @@ public final class InAppNoticeHeld: UIViewController {
         view.endEditing(true)
         let finish = Motion.ensured(within: 0.4) { [weak self] in
             guard let self else { return }
-            self.presentingViewController?.dismiss(animated: false) {
+            let done = {
                 self.onClosed?()
                 next?()
             }
+            guard self.parent == nil else {
+                self.willMove(toParent: nil)
+                self.view.removeFromSuperview()
+                self.removeFromParent()
+                return done()
+            }
+            self.presentingViewController?.dismiss(animated: false, completion: done)
+        }
+        // A picture of it leaves: the live chat would lay itself out again for the safe area it
+        // crosses, and its header would jump.
+        var leaving: UIView = panel
+        if !Motion.prefersCrossfade, let picture = panel.snapshotView(afterScreenUpdates: false) {
+            picture.frame = panel.frame
+            view.insertSubview(picture, aboveSubview: panel)
+            panel.isHidden = true
+            leaving = picture
         }
         UIView.animate(springDuration: Motion.surfaceLeaveSpring.duration, bounce: 0, options: .beginFromCurrentState, animations: {
-            if !Motion.prefersCrossfade {
-                let up = CGAffineTransform(translationX: 0, y: -(self.panel.center.y + self.panel.bounds.height / 2 + 40))
-                self.panel.transform = up
-                self.shadow.transform = up
+            if Motion.prefersCrossfade {
+                leaving.alpha = 0
             } else {
-                self.panel.alpha = 0
+                let up = CGAffineTransform(translationX: 0, y: -(leaving.frame.maxY + 40))
+                leaving.transform = up
+                self.shadow.transform = up
             }
             self.shadow.alpha = 0
             self.bar.alpha = 0
             self.scrim.alpha = 0
         }, completion: { _ in finish() })
     }
+}
+
+private extension UIView {
+    var holdsFirstResponder: Bool { isFirstResponder || subviews.contains { $0.holdsFirstResponder } }
 }
 #endif

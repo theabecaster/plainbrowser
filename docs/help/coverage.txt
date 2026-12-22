@@ -381,5 +381,5 @@ control Messages: the interface | Message menu: Delete for Me = edit-unsend
 control The intro's setup pages | Skip Tour = first-launch-intro
 control The intro's setup pages | "Setup", and rings counting the setup pages only = first-launch-intro
 control The intro's setup pages | Not Now = first-launch-intro
-control The intro's setup pages | "Browser App › Plain" over the button = default-browser
+control The intro's setup pages | "In Settings: Browser App › Plain" over the button = default-browser
 control The intro's setup pages | The main button = default-browser, first-launch-intro

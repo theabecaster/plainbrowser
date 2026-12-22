@@ -178,9 +178,11 @@ enum SiteCommentsMotion {
 /// Every sentence Site Comments shows (docs/research/site-comments.md, "Strings").
 enum SiteCommentsWording {
     static let title = String(localized: "Site Comments")
+    /// The sheet's own title. Its own key: at large text Spanish needs the shorter word there.
+    static let sheetTitle = String(localized: "siteComments.sheetTitle", defaultValue: "Site Comments", comment: "Title of the Site Comments sheet, over the site's name; as short as the language can say it")
     /// Whose words these are, and whose they are not: the site's name, never "this site".
     static func publicLine(host: String) -> String {
-        String(localized: "Public comments from people who use Plain. Not run by \(host).")
+        String(localized: "Public comments by Plain users, not \(host).")
     }
     static let reported = String(localized: "Report sent. Thank you.")
     static let empty = String(localized: "No comments yet.")

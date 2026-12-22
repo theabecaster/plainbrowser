@@ -131,7 +131,7 @@ final class FeatureSheetTests: XCTestCase {
         // pane's own field.
         let search: XCUIElement
         if regular {
-            search = sheet.textFields["Search History"]
+            search = sheet.textFields["Search"]
         } else {
             if !sheet.searchFields.firstMatch.exists { sheet.buttons["Search"].tap() }
             search = app.searchFields.firstMatch

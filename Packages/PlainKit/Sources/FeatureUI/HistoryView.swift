@@ -72,7 +72,7 @@ public struct HistoryView: View {
         HStack(spacing: 8) {
             HStack(spacing: CGFloat(FixedChoices.sidePaneFieldSymbolGap)) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search History", text: $model.query)
+                TextField("Search", text: $model.query)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .submitLabel(.search)
@@ -110,7 +110,7 @@ public struct HistoryView: View {
 
     private func list(searchRow: Bool) -> some View {
         List {
-            if searchRow, !isEmptyHistory { SheetSearchRow(prompt: String(localized: "Search History"), text: $model.query) }
+            if searchRow, !isEmptyHistory { SheetSearchRow(prompt: String(localized: "Search"), text: $model.query) }
             ForEach(model.days) { day in
                 Section(day.title) {
                     ForEach(day.rows) { row in

@@ -7240,6 +7240,76 @@
         }
       }
     },
+    "Its %lld open tabs, archived tabs, history, favorites, logins and site data go too. This can't be undone." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Its %#@tabs@, archived tabs, history, favorites, logins and site data go too. This can't be undone."
+          },
+          "substitutions" : {
+            "tabs" : {
+              "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg open tab"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "%arg open tabs"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "También se eliminan %#@tabs@, las archivadas, el historial, los favoritos, los inicios de sesión y los datos de sitios. No se puede deshacer."
+          },
+          "substitutions" : {
+            "tabs" : {
+              "argNum" : 1,
+              "formatSpecifier" : "lld",
+              "variations" : {
+                "plural" : {
+                  "one" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "su %arg pestaña abierta"
+                    }
+                  },
+                  "other" : {
+                    "stringUnit" : {
+                      "state" : "translated",
+                      "value" : "sus %arg pestañas abiertas"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Its archived tabs, history, favorites, logins and site data go too. This can't be undone." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "También se eliminan sus pestañas archivadas, el historial, los favoritos, los inicios de sesión y los datos de sitios. No se puede deshacer."
+          }
+        }
+      }
+    },
     "Join" : {
       "localizations" : {
         "es" : {
@@ -10982,12 +11052,12 @@
         }
       }
     },
-    "Public comments from people who use Plain. Not run by %@." : {
+    "Public comments by Plain users, not %@." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Comentarios públicos de personas que usan Plain. %@ no los administra."
+            "value" : "Comentarios públicos de usuarios de Plain, no de %@."
           }
         }
       }
@@ -11405,6 +11475,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Quitar de la Lista de lectura"
+          }
+        }
+      }
+    },
+    "Removes history, the Downloads list, cookies and website data. Files, tabs, favorites and your reading list stay." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Borra el historial, la lista de Descargas, las cookies y los datos de sitios web. Se conservan archivos, pestañas, favoritos y lista de lectura."
           }
         }
       }
@@ -12223,16 +12303,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Buscador"
-          }
-        }
-      }
-    },
-    "Search History" : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Buscar en el historial"
           }
         }
       }
@@ -14729,76 +14799,6 @@
         }
       }
     },
-    "This deletes %lld open tabs, archived tabs, history, favorites, website logins and site data in %@. This can't be undone." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "This deletes %#@tabs@, archived tabs, history, favorites, website logins and site data in %2$@. This can't be undone."
-          },
-          "substitutions" : {
-            "tabs" : {
-              "argNum" : 1,
-              "formatSpecifier" : "lld",
-              "variations" : {
-                "plural" : {
-                  "one" : {
-                    "stringUnit" : {
-                      "state" : "translated",
-                      "value" : "%arg open tab"
-                    }
-                  },
-                  "other" : {
-                    "stringUnit" : {
-                      "state" : "translated",
-                      "value" : "%arg open tabs"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Esto elimina %#@tabs@, las pestañas archivadas, el historial, los favoritos, los inicios de sesión de sitios web y los datos de sitios de %2$@. No se puede deshacer."
-          },
-          "substitutions" : {
-            "tabs" : {
-              "argNum" : 1,
-              "formatSpecifier" : "lld",
-              "variations" : {
-                "plural" : {
-                  "one" : {
-                    "stringUnit" : {
-                      "state" : "translated",
-                      "value" : "%arg pestaña abierta"
-                    }
-                  },
-                  "other" : {
-                    "stringUnit" : {
-                      "state" : "translated",
-                      "value" : "%arg pestañas abiertas"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "This deletes archived tabs, history, favorites, website logins and site data in %@. This can't be undone." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Esto elimina las pestañas archivadas, el historial, los favoritos, los inicios de sesión de sitios web y los datos de sitios de %@. No se puede deshacer."
-          }
-        }
-      }
-    },
     "This device was removed from your account. Sign in again to use Messages here." : {
       "localizations" : {
         "es" : {
@@ -16778,16 +16778,6 @@
         }
       }
     },
-    "Your history, the Downloads list, cookies and website data will be removed. Downloaded files, open tabs, favorites and your reading list stay." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Se eliminarán tu historial, la lista de Descargas, las cookies y los datos de sitios web. Se conservan los archivos descargados, las pestañas abiertas, los favoritos y tu lista de lectura."
-          }
-        }
-      }
-    },
     "Your iPad closed its code." : {
       "localizations" : {
         "es" : {
@@ -17471,6 +17461,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Leídas"
+          }
+        }
+      }
+    },
+    "siteComments.sheetTitle" : {
+      "comment" : "Title of the Site Comments sheet, over the site's name; as short as the language can say it",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Site Comments"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comentarios"
           }
         }
       }

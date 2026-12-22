@@ -108,7 +108,7 @@ final class SiteCommentsCaptureTests: XCTestCase {
         let link = app.descendants(matching: .any).matching(
             NSPredicate(format: "label CONTAINS %@", LF("Link, %@", "nytimes.com"))
         ).firstMatch
-        XCTAssertTrue(app.staticTexts[LF("Public comments from people who use Plain. Not run by %@.", "nytimes.com")].exists)
+        XCTAssertTrue(app.staticTexts[LF("Public comments by Plain users, not %@.", "nytimes.com")].exists)
         // At a large text size the second comment is below the fold.
         if !link.exists { sheet(in: app).swipeUp() }
         XCTAssertTrue(link.waitFor(timeout: 5), "a link reads as its host")

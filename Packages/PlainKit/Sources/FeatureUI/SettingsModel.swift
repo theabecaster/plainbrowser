@@ -306,7 +306,7 @@ enum Wording {
 
     static let customEngineFooter = String(localized: "Paste a search results address with \(SearchEngine.queryPlaceholder) where the search words go.", comment: "The placeholder is %s, typed as is")
     static let clearConfirmTitle = String(localized: "Clear History and Data?")
-    static let clearConfirmMessage = String(localized: "Your history, the Downloads list, cookies and website data will be removed. Downloaded files, open tabs, favorites and your reading list stay.")
+    static let clearConfirmMessage = String(localized: "Removes history, the Downloads list, cookies and website data. Files, tabs, favorites and your reading list stay.")
 
     static func message(for error: any Error) -> String {
         switch error as? SearchEngine.TemplateError {

@@ -428,7 +428,7 @@ struct SiteCommentsHeader: View {
         SheetHeaderLayout(gap: Spacing.m) {
             ZStack {}
             VStack(spacing: 0) {
-                Text(SiteCommentsWording.title)
+                Text(SiteCommentsWording.sheetTitle)
                     .font(.system(.headline, design: .serif))
                     .foregroundStyle(Style.ink)
                 // The key itself, in ASCII: the exact name the tap sent.

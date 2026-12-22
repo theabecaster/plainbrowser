@@ -20365,3 +20365,7 @@ Messages, while buttons worked, until a restart.
   after every name. The room above each comment stays: it is the name's touch target.
 - **Reading List keeps the eyeglasses**, as Read Later does: it is Safari's symbol for the list, and
   no other system symbol says it as plainly.
+- **Shorter words** (approved by the owner, 2026-12-22): the Site Comments note is "Public comments
+  by Plain users, not nytimes.com."; its sheet's title in Spanish is "Comentarios" (the sheet only:
+  `siteComments.sheetTitle`); History's field says "Search"; the Clear History and Data and Delete
+  Profile questions name the same things in fewer words, so they show whole at large text.

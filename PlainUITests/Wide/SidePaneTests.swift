@@ -155,7 +155,7 @@ final class SidePaneTests: XCTestCase {
         more(app, pick: "menu.history")
         let pane = app.otherElements["sidePane"]
         XCTAssertTrue(pane.waitFor(timeout: 3))
-        let historyField = pane.textFields["Search History"]
+        let historyField = pane.textFields["Search"]
         XCTAssertTrue(historyField.waitFor(timeout: 5), "History has its search field")
         let clear = pane.buttons["Clear…"]
         XCTAssertTrue(clear.waitFor(timeout: 3))

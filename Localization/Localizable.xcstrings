@@ -9028,6 +9028,16 @@
         }
       }
     },
+    "No longer managed." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ya no lo administras."
+          }
+        }
+      }
+    },
     "No matches" : {
       "localizations" : {
         "es" : {
@@ -10504,6 +10514,16 @@
         }
       }
     },
+    "Plain can't find the record. Put it back by %@." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plain no encuentra el registro. Vuelve a ponerlo antes del %@."
+          }
+        }
+      }
+    },
     "Plain can't find this site." : {
       "localizations" : {
         "es" : {
@@ -10530,6 +10550,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Plain no puede leer los registros de %@ por ahora."
+          }
+        }
+      }
+    },
+    "Plain can't read its records right now." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plain no puede leer sus registros por ahora."
           }
         }
       }
@@ -13707,6 +13737,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Alguien"
+          }
+        }
+      }
+    },
+    "Someone else manages this site." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otra persona administra este sitio."
           }
         }
       }
@@ -17402,6 +17442,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "¡Ya enviaron tus zapatos!"
+          }
+        }
+      }
+    },
+    "Yours to manage." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Puedes administrarlo."
           }
         }
       }

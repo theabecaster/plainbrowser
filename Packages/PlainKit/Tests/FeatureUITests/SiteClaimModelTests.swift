@@ -92,6 +92,19 @@ import Testing
         #expect(text.hasSuffix("https://plainbrowser.com/site"))
     }
 
+    /// A row of Sites says the name once: its second line never repeats it, while the claim's own
+    /// screen keeps the whole sentence.
+    @Test func aRowOfSitesSaysTheNameOnce() {
+        let until = Date(timeIntervalSince1970: 1_796_385_600)
+        let all: [SiteClaimStatus] = [
+            .waiting, .stillWaiting, .yours, .wrongValue, .alias, .unreadable, .taken(value: "x"), .missing(until: until), .missing(until: nil),
+            .expired, .ended,
+        ]
+        for status in all { #expect(!SiteClaimWording.rowLine(status, host: Self.host).contains(Self.host), "\(status)") }
+        #expect(SiteClaimWording.rowLine(.yours, host: Self.host) == "Yours to manage.")
+        #expect(SiteClaimWording.line(.yours, host: Self.host) == "nytimes.com is yours to manage.")
+    }
+
     // MARK: The thread
 
     private func thread(_ fixture: SiteCommentsFixture) async -> SiteCommentsModel {

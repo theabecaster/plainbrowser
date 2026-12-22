@@ -222,6 +222,18 @@ nonisolated enum SiteClaimWording {
         }
     }
 
+    /// The state alone, for a row of Sites, which already says the site's name.
+    static func rowLine(_ status: SiteClaimStatus, host: String) -> String {
+        switch status {
+        case .yours: String(localized: "Yours to manage.")
+        case .unreadable: String(localized: "Plain can't read its records right now.")
+        case .taken: String(localized: "Someone else manages this site.")
+        case .missing(let until?): String(localized: "Plain can't find the record. Put it back by \(day(until)).")
+        case .ended: String(localized: "No longer managed.")
+        case .waiting, .stillWaiting, .wrongValue, .alias, .missing(nil), .expired: line(status, host: host)
+        }
+    }
+
     static func line(_ refusal: SiteClaimError) -> String {
         switch refusal {
         case .offline: String(localized: "You're offline.")

@@ -29,7 +29,10 @@ struct MessagesBarNeighbourTests {
         let database = try AppDatabase.inMemory()
         let stores = AppStores(database: { database }, profileData: ProfileDataLocation(directory: nil))
         let session = BrowserSession(database: { database }, stores: stores, tabStates: nil)
-        let browser = BrowserViewController(session: session, addressBarData: LiveAddressBarData())
+        let data = LiveAddressBarData()
+        let browser = BrowserViewController(
+            session: session, data: data, sheets: FeatureSheets(addressBar: data), launch: .search, onLaunchReady: {}
+        )
         let window = UIWindow(frame: CGRect(origin: .zero, size: size))
         window.rootViewController = browser
         window.makeKeyAndVisible()

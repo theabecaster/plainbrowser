@@ -9189,7 +9189,12 @@ screens" (2026-12-03); the phone layout is untouched.
 - **One top row.** The rings sit on the window's sky at its leading edge, as on the phone; the
   music's glyph and Skip sit on the paper over the words, in ink, on the same center line, Skip's
   word on the spread's trailing edge. The window was 12 pt inside its column; it now spans the
-  column, so the window and Skip mark the spread's two outer edges.
+  column, so the window and Skip mark the spread's two outer edges. On the Duo's inner screen on
+  its side the safe area keeps 84 pt clear at the right for the clock, which only fills the top
+  corner: there only Skip's row stays clear of it, and the headline, its line and the buttons take
+  the column to the 24 pt margin and center in it, as the art does at the left (2026-12-22; they
+  stood 42 pt off before). In a right-to-left language the art is on that side and keeps clear
+  whole.
 - **Margins and size.** The spread keeps the phone's 24 pt margin from the safe edges
   (`introWideMargin`), including the top where the screen has no status bar (the Duo's inner
   screen in landscape), and stops at 760 pt tall (`introWideMaxHeight`), centered: an iPad Pro

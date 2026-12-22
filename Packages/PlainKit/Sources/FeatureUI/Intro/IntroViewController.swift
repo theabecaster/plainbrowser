@@ -233,11 +233,11 @@ public final class IntroViewController: UIViewController {
 
     /// The layout for the window now (`IntroLayout.Mode`): from the size classes, the safe area, the
     /// text size and the fold's region. Never the device, the screen or the orientation.
-    private func mode(safe: CGRect) -> IntroLayout.Mode {
+    private func mode(safe: CGRect) -> (mode: IntroLayout.Mode, rowInset: CGFloat) {
         let traits = traitCollection
         let widthRegular = traits.horizontalSizeClass == .regular
         let heightRegular = traits.verticalSizeClass == .regular
-        guard widthRegular, heightRegular else { return .phone }
+        guard widthRegular, heightRegular else { return (.phone, 0) }
         let division = view.reservedRegions(kind: .division, options: .includeInactive).first
         // A vertical crease only (book pose); a horizontal one (tabletop) needs no layout of its own.
         let fold = division.map(\.frame).flatMap { $0.height > $0.width ? Double($0.minX)...Double($0.maxX) : nil }
@@ -245,7 +245,7 @@ public final class IntroViewController: UIViewController {
             safe: Double(safe.minX)...Double(safe.maxX), widthRegular: widthRegular, heightRegular: heightRegular,
             accessibilityText: traits.preferredContentSizeCategory.isAccessibilityCategory,
             safeHeight: Double(safe.height), fold: fold, foldActive: division?.isActive ?? false
-        ) else { return .regular }
+        ) else { return (.regular, 0) }
         // The spread keeps the phone's side margin from the safe edges (more where it is centered).
         let margin = CGFloat(FixedChoices.introWideMargin)
         let leftLower = CGFloat(columns.words.lowerBound)
@@ -255,7 +255,10 @@ public final class IntroViewController: UIViewController {
         // The art leads, the words and buttons follow (art, headline, line, buttons): the art on
         // the right in a right-to-left language.
         let rightToLeft = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
-        return rightToLeft ? .wide(words: left, picture: right) : .wide(words: right, picture: left)
+        // There the art is under the clock and keeps clear of it whole.
+        guard !rightToLeft else { return (.wide(words: left, picture: right), 0) }
+        let words = IntroLayout.words(right, bounds: view.bounds, hasFold: fold != nil)
+        return (.wide(words: words.span, picture: left), words.rowInset)
     }
 
     override public func viewDidLayoutSubviews() {
@@ -264,7 +267,8 @@ public final class IntroViewController: UIViewController {
         let safe = contentFrame
         if model.safeHeight != safe.height { model.safeHeight = safe.height }
         if model.safeMinX != safe.minX { model.safeMinX = safe.minX }
-        let mode = mode(safe: safe)
+        let (mode, rowInset) = self.mode(safe: safe)
+        if model.wordsRowInset != rowInset { model.wordsRowInset = rowInset }
         let spread = IntroLayout.spread(safe: safe, bounds: view.bounds, mode: mode)
         if model.spreadTop != spread.minY - safe.minY { model.spreadTop = spread.minY - safe.minY }
         if model.spreadHeight != spread.height { model.spreadHeight = spread.height }

@@ -57,6 +57,9 @@ final class IntroModel {
     /// The safe area's leading x in the view: the steps (laid out inside the safe area) place the
     /// wide mode's columns, which are in the view's coordinates, from it.
     var safeMinX: CGFloat = 0
+    /// What the top row over the words keeps clear at its end for the clock beside a fold
+    /// (`IntroLayout.words`); 0 everywhere else.
+    var wordsRowInset: CGFloat = 0
     /// The page the steps are on (`IntroLayout.spread`): its top from the safe area's top, and its
     /// height (the safe area's on a phone). Set by the view controller with the mode.
     var spreadTop: CGFloat = 0

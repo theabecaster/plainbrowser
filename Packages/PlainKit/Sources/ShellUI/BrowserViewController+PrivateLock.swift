@@ -289,6 +289,7 @@ extension BrowserViewController {
             let root = navigationController ?? self
             if root.presentedViewController != nil { root.dismiss(animated: false) }
             tabsUI.galleryTabs?.setShowingPrivateTabs(false)
+            if isShowingGallery { tabsUI.gallery?.showList(tick: false) }
             leavePrivate()
         }
     }

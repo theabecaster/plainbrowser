@@ -277,7 +277,8 @@ extension BrowserViewController {
             // Opening a new tab directly takes over from any running slide and its queued presses.
             if !keepingSwipeQueue { tabsUI.swipe.cancel() }
             session.tabs.takeFallback(fallback.id)
-            updateButtons()
+            // The tab and its row come in with the field, in one movement.
+            tabsDidChange()
             givePageItsRoom(for: .requestedTab, cause: cause)
             beginAddressEditing()
         case .addTab(let dropsFallback):

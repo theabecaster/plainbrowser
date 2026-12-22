@@ -676,6 +676,7 @@ extension BrowserViewController: GalleryHost {
         let fallback = currentTab.flatMap { session.tabs.isFallback($0.id) ? $0 : nil }
         if let current = fallback, current.isPrivate == isPrivate, isPrivate || current.profileID == profile {
             session.tabs.takeFallback(current.id)
+            tabsDidChange()
             dismissGalleryFading()
             givePageItsRoom(for: .requestedTab, cause: .user)
             beginAddressEditing()

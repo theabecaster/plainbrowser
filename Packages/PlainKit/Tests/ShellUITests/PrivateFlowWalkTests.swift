@@ -140,7 +140,10 @@ struct PrivateFlowWalkTests {
         browser.leavePrivateFromLock()
         #expect(!browser.showsPrivateMode)
         #expect(browser.duo.leavingTabLists.isEmpty)
-        if let strip = browser.duo.strip?.view { #expect(Self.runningTransitions(in: strip.layer).isEmpty) }
+        // Leaving opens a regular tab, so the row stays, with regular tabs only.
+        let strip = try #require(browser.duo.strip)
+        #expect(!strip.items.isEmpty)
+        #expect(Self.runningTransitions(in: strip.view.layer).isEmpty)
     }
 
     /// The crossfades still running in `layer` and under it.

@@ -492,7 +492,8 @@ public final class EmptyTabView: UIView {
     /// hardware keyboard's shortcuts bar is far lower than a keyboard and covers nothing.
     private func followKeyboard() {
         guard !isRestingCopy else { return }
-        let covers = bounds.maxY - safeAreaInsets.bottom - keyboardLayoutGuide.layoutFrame.minY > Metrics.tapTarget * 3
+        // Out of a window the guide says nothing.
+        let covers = window != nil && bounds.maxY - safeAreaInsets.bottom - keyboardLayoutGuide.layoutFrame.minY > Metrics.tapTarget * 3
         guard covers != keyboardCovers else { return }
         keyboardCovers = covers
         applyButton()

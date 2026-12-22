@@ -7727,7 +7727,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Haz de Plain\ntu *predeterminado*"
+            "value" : "Haz de Plain\ntu *navegador*"
           }
         }
       }
@@ -10537,7 +10537,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Plain ya es\ntu *predeterminado*"
+            "value" : "Plain ya es\ntu *navegador*"
           }
         }
       }

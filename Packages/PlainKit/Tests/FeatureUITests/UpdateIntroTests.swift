@@ -1003,17 +1003,23 @@ private nonisolated struct Answers: UpdateIntroEligibility {
     /// An abandoned attempt's slow check ends after the next one's: its word is not kept.
     @Test func aLateCheckChangesNothing() async {
         let sessions = OSAllocatedUnfairLock(initialState: [MessagesPresence.present, .absent])
+        let (checking, started) = AsyncStream<Void>.makeStream()
+        let goOn = DispatchSemaphore(value: 0)
         let probe = MessagesUpdateProbe(
             session: {
                 let mine = sessions.withLock { $0.removeFirst() }
-                if mine == .present { Thread.sleep(forTimeInterval: 0.3) }
+                if mine == .present {
+                    started.yield()
+                    goOn.wait()
+                }
                 return mine
             },
             accountKey: { .absent }, hasSession: { false }, networkSatisfied: { true })
         let eligibility = SetupUpdateEligibility(probe: probe, offersDefault: { true })
         async let old = Task.detached { await eligibility.check() }.value
-        try? await Task.sleep(for: .milliseconds(100))
+        for await _ in checking { break }
         _ = await Task.detached { await eligibility.check() }.value
+        goOn.signal()
         _ = await old
         #expect(eligibility.dueSlides(of: .setup) == [.defaultBrowser, .messages])
     }

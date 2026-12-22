@@ -312,12 +312,22 @@ import Testing
         nonisolated(unsafe) let defaults = freshDefaults()
         let system = FakeSystem([.isDefault])
         let trip = DefaultBrowserStatus.beginIntroTrip(defaults: defaults)
+        let (reading, started) = AsyncStream<Void>.makeStream()
+        let goOn = DispatchSemaphore(value: 0)
         let slow: @Sendable () -> DefaultBrowserStatus.Reading = {
-            Thread.sleep(forTimeInterval: 0.2)
+            started.yield()
+            goOn.wait()
             return system.read()
         }
         async let browser = DefaultBrowserStatus.refreshIfDue(asking: true, defaults: defaults, read: slow)
+        for await _ in reading { break }
+        // The page asks while the browser's read is still going. Two signals: a second read would
+        // fail the count below, not hang the test.
         async let page = DefaultBrowserStatus.answer(to: trip, asking: true, defaults: defaults, read: slow)
+        Task {
+            goOn.signal()
+            goOn.signal()
+        }
         #expect(await page == .isDefault)
         _ = await browser
         #expect(system.calls == 1)

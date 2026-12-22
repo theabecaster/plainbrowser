@@ -238,11 +238,15 @@ import Testing
     @Test func anUpdateIntroWithNoPageLeftEnds() async {
         let controller = IntroViewController(update: .setup, slides: [.defaultBrowser])
         var exits = 0
-        controller.onUpdateExit = { _ in exits += 1 }
+        let (ended, end) = AsyncStream<Void>.makeStream()
+        controller.onUpdateExit = { _ in
+            exits += 1
+            end.yield()
+        }
         controller.loadViewIfNeeded()
         controller.model.dropDefaultBrowserStep()
         controller.viewDidAppear(false)
-        for _ in 0..<100 where exits == 0 { try? await Task.sleep(for: .milliseconds(20)) }
+        for await _ in ended { break }
         #expect(exits == 1)
     }
 

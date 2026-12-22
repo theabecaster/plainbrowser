@@ -13,7 +13,7 @@ struct TabUndoOfferTests {
     private func split() -> UndoManager {
         let undo = UndoManager()
         undo.levelsOfUndo = 1
-        SplitUndo.register(on: undo, target: target, name: "Split Tabs", back: { _ in }, forth: { _ in })
+        SplitUndo.register(on: undo, target: target, name: "Split Tabs", back: { _ in true }, forth: { _ in true })
         return undo
     }
 
@@ -32,7 +32,9 @@ struct TabUndoOfferTests {
     }
 
     @Test func aFormsTypingComesFirst() {
-        let own = split(), form = split()
+        let own = split(), form = split(), undoneForm = split()
+        undoneForm.undo()
+        #expect(TabUndoOffer.onShake(own: own, focused: undoneForm) == nil, "typing to redo, a change to undo")
         own.undo()
         #expect(!TabUndoOffer.redoes(own: own, focused: form), "typing to undo")
         #expect(TabUndoOffer.onShake(own: own, focused: form) == nil)

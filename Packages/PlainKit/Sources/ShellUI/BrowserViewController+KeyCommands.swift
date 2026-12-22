@@ -28,6 +28,8 @@ final class GestureUIState {
     var pageBeforeUndo: UUID??
     /// A tab switch's key hand-off waits for its turn (`passKeysOn`).
     var keyHandOffPending = false
+    /// A claim of the keys waits for an open menu to go (`claimKeyFocusIfFree`).
+    var keyClaimWaitsForMenu = false
     /// The page that held the keys when that switch took it off screen.
     weak var keyHandOffFrom: UIView?
 }
@@ -140,6 +142,8 @@ extension BrowserViewController {
             default: return false
             }
         }
+        // Rarely one to redo: the rules are not read for it.
+        if shortcut == .redoTabChange, !gestureUI.closeUndo.canRedo { return false }
         let rules = currentRules()
         switch shortcut {
         case .undoCloseTab:
@@ -296,9 +300,11 @@ extension BrowserViewController {
             }
             // A menu still up (a sidebar row's, as its tab is dropped to make a split) lets neither
             // take the keys, and once it goes nothing holds them: asked again then.
-            if !becomeFirstResponder(), MenuPresence.isOpen {
+            if !becomeFirstResponder(), MenuPresence.isOpen, !gestureUI.keyClaimWaitsForMenu {
+                gestureUI.keyClaimWaitsForMenu = true
                 Task { [weak self] in
                     await MenuPresence.untilClosed()
+                    self?.gestureUI.keyClaimWaitsForMenu = false
                     self?.claimKeyFocusIfFree()
                 }
             }
@@ -434,6 +440,8 @@ extension BrowserViewController {
         let own = gestureUI.closeUndo
         guard let offer = TabUndoOffer.onShake(own: own, focused: KeyFocusProbe.current()?.undoManager) else { return }
         let undoes = offer == .undo
+        // A split's redo acts on the pages, out of sight under the switcher, as ⇧⌘Z there.
+        guard undoes || !isShowingGallery else { return }
         let alert = UIAlertController(
             title: undoes ? own.undoMenuItemTitle : own.redoMenuItemTitle, message: nil, preferredStyle: .alert
         )

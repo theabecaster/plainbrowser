@@ -6962,7 +6962,8 @@ that are the runner's speed: a real hang still fails, only later.
   page, whose own manager is empty, so ⇧⌘Z did nothing after ⌘Z; a shake offered no redo either
   while a page held the keys. Now `KeyShortcut.redoTabChange` (not in the ⌘ overlay) and the
   browser's shake alert ask `TabUndoOffer`; a page's form with typing to undo or redo still comes
-  first. And a tab dropped while its row's menu is still up left the keys with no one (neither the
+  first. Redo Separate Tabs parts only the pair it was made for, and a step that could change
+  nothing registers no opposite. And a tab dropped while its row's menu is still up left the keys with no one (neither the
   page nor the browser can take them under a menu): `claimKeyFocusIfFree` asks again once the menu
   has gone.
 - **The Page Appearance offer waits for menus.** A menu reports its opening and end

@@ -18,8 +18,7 @@ enum TabUndoOffer {
     /// What a shake offers from the browser: nothing while the system's own alert covers it (the
     /// browser's manager is the one it asks) or a form has typing.
     static func onShake(own: UndoManager, focused: UndoManager?) -> TabUndoOffer? {
-        guard let focused, focused !== own, !focused.canUndo else { return nil }
-        if own.canUndo { return .undo }
-        return redoes(own: own, focused: focused) ? .redo : nil
+        guard let focused, focused !== own, !focused.canUndo, !focused.canRedo else { return nil }
+        return own.canUndo ? .undo : own.canRedo ? .redo : nil
     }
 }

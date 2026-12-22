@@ -36,7 +36,7 @@ struct SettingsPassportContent: Equatable {
         case .loading:
             self.init(showsAvatar: false, title: Self.messages, subtitle: nil)
         case .signedOut:
-            self.init(showsAvatar: false, title: Self.messages, subtitle: String(localized: "Message friends who use Plain."))
+            self.init(showsAvatar: false, title: Self.messages, subtitle: PassportWords.accountLine)
         case .signInAgain:
             self.init(showsAvatar: false, title: Self.messages, subtitle: String(localized: "Sign in again to use Messages."))
         case .updateRequired:

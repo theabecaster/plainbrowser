@@ -440,7 +440,7 @@ struct PassportSignInForm: View {
         default:
             // The heading over the form says what Messages is, on the sheet and the intro alike:
             // the line speaks only after a session ended.
-            if flow.offerLine == "Message friends who use Plain." { return nil }
+            if flow.offerLine == PassportWords.accountLine { return nil }
             return flow.offerLine
         }
     }

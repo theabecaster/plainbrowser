@@ -150,7 +150,7 @@ struct MessagesForm: View {
     }
 }
 
-/// "*Messages*" and who it reaches; "*Your Profile*" once the account is in, as the sheet says it.
+/// "Your Plain *account*" and what it is for; "*Your Profile*" once the account is in, as the sheet says it.
 /// On the phone's page the line steps aside while a field is open, so the heading stays in view
 /// over the fields and the keyboard (design round, 2026-12-05: it scrolled under the dawn).
 struct MessagesHeading: View {
@@ -164,13 +164,14 @@ struct MessagesHeading: View {
     var body: some View {
         VStack(spacing: 0) {
             DisplayText(
-                lead: "", emphasis: isProfile ? "Your Profile" : isNotifications ? PassportNotificationsWords.title : "Messages", trail: ""
+                lead: isProfile || isNotifications ? "" : "Your Plain ",
+                emphasis: isProfile ? "Your Profile" : isNotifications ? PassportNotificationsWords.title : "account", trail: ""
             )
                 .contentTransition(.opacity)
                 .entrance(1)
             if !isProfile, !(compact && model.messagesEngaged) {
                 // The same words as the sign-in sheet's heading (the Turn On card's own line).
-                Text(isNotifications ? PassportNotificationsWords.benefit : "Message friends who use Plain.")
+                Text(isNotifications ? PassportNotificationsWords.benefit : PassportWords.accountLine)
                     .font(.title3)
                     .opacity(0.75)
                     .multilineTextAlignment(.center)
@@ -183,15 +184,15 @@ struct MessagesHeading: View {
     }
 }
 
-/// A still picture of a short conversation: one bubble each side, no names, no frame. It shows a
-/// conversation without promising anything; decorative, so VoiceOver skips it.
+/// A still picture of a short conversation: Plain Team's hello, as it comes after a sign-up, and a
+/// question back. True for someone with no friends on Plain yet; decorative, so VoiceOver skips it.
 struct MessagesConversation: View {
     @ScaledMetric(relativeTo: .body) private var width: CGFloat = 280
 
     var body: some View {
         VStack(spacing: 6) {
-            bubble("Dinner tonight?", mine: false)
-            bubble("8 works.", mine: true)
+            bubble("Hey, this is Plain Team. Ask anything about Plain.", mine: false)
+            bubble("How do I reopen a tab?", mine: true)
         }
         .frame(maxWidth: min(width, IntroStyle.contentWidth))
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -213,6 +214,8 @@ struct MessagesConversation: View {
                         .overlay { shape.strokeBorder(IntroStyle.text.opacity(0.12), lineWidth: 1) }
                 }
             }
+            // A bubble stops short of the other side, as in a chat.
+            .padding(mine ? .leading : .trailing, 28)
             .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
     }
 }

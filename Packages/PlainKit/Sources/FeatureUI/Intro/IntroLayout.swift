@@ -139,7 +139,9 @@ enum IntroLayout {
         }
         return switch step {
         case .promise: clamp(safeHeight * 0.40, 200, 360)
-        case .defaultBrowser: clamp(safeHeight * 0.28, 170, 280)
+        // On a short screen (the iPhone SE, the Duo's outer one) a shorter window, so the example
+        // keeps its room over the route and the buttons.
+        case .defaultBrowser: safeHeight < 700 ? clamp(safeHeight * 0.2, 120, 170) : clamp(safeHeight * 0.28, 170, 280)
         // Under the window the headline, a line, the conversation and three buttons: a shorter
         // window than the default step's, so the picture keeps its room on a small phone.
         case .messages: clamp(safeHeight * 0.2, 120, 220)
@@ -157,10 +159,10 @@ enum IntroLayout {
         case .icon: 0.55
         case .blocking: 0.75
         case .browseForMe: 0.88
-        case .messages: 0.94
+        case .defaultBrowser: 0.94
         // An update intro's slide: a sun well up, as on the later steps it sits among.
         case .packages: 0.94
-        case .defaultBrowser: 1
+        case .messages: 1
         }
     }
 

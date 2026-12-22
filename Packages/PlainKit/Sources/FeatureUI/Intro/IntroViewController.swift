@@ -9,9 +9,9 @@ import UIKit
 
 /// The first-run intro: the Stem mark assembles on paper and the dawn opens behind it, then the steps (promise, what's
 /// inside, icon where it can change,
-/// blocking demo, Browse for Me where Apple Intelligence can run, and the
-/// default-browser step when its prompts are on). Finishing
-/// or skipping dissolves it into the search field. See docs/research/intro.md.
+/// blocking demo, Browse for Me where Apple Intelligence can run), then the setup pages: the
+/// default browser when its prompts are on, and the account. Skip Tour goes to the setup. The end
+/// dissolves it into the search field. See docs/research/intro.md.
 ///
 /// Shown once (`IntroGate`). The app puts it in its own window above the browser's: on finish it
 /// calls `onFinish`, the app brings up the browser (its search field takes focus, the keyboard
@@ -46,6 +46,7 @@ public final class IntroViewController: UIViewController {
     private var aiCheck: Task<Void, Never>?
     private var foregroundObserver: (any NSObjectProtocol)?
     private var defaultBrowserObserver: (any NSObjectProtocol)?
+    private var activationObserver: (any NSObjectProtocol)?
     /// The intro's music, heard and felt (docs/research/intro-sound.md, intro-haptics.md). It
     /// follows the steps; nothing here waits for it. Released without an end (the scene going
     /// away), it is cut.
@@ -58,7 +59,9 @@ public final class IntroViewController: UIViewController {
         model = IntroModel(
             defaultBrowserStep: DefaultBrowserPrompts.offersIntroStep(),
             iconStep: AppIcons.isSupported,
-            icon: AppIcons.current
+            icon: AppIcons.current,
+            resumeStep: TestIsolation.defaults.string(forKey: IntroGate.resumeStepKey).flatMap(IntroModel.Step.init),
+            rehearsesDefault: WebBrowserEntitlement.isRehearsal && !TestIsolation.isActive
         )
         super.init(nibName: nil, bundle: nil)
     }
@@ -77,6 +80,7 @@ public final class IntroViewController: UIViewController {
     isolated deinit {
         if let foregroundObserver { NotificationCenter.default.removeObserver(foregroundObserver) }
         if let defaultBrowserObserver { NotificationCenter.default.removeObserver(defaultBrowserObserver) }
+        if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
         firstAnswer?.cancel()
         aiCheck?.cancel()
     }
@@ -158,14 +162,41 @@ public final class IntroViewController: UIViewController {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.checkAI() }
         }
-        // The system's answer (asked after the splash): Plain already the default, no offer.
+        watchDefaultBrowser()
+    }
+
+    /// The default page's answers: the system's to the read after the splash or to another window
+    /// (Plain already is the default: the page leaves the intro, or says so if it is up), and the
+    /// one to a trip to Settings, when this window's scene is active again. Not when the app comes to
+    /// the foreground: an iPad can keep Plain in sight beside Settings.
+    private func watchDefaultBrowser() {
         defaultBrowserObserver = NotificationCenter.default.addObserver(
             forName: DefaultBrowserPrompts.changed, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, !DefaultBrowserPrompts.offersIntroStep() else { return }
+                guard let self, DefaultBrowserStatus.cached() == true else { return }
                 self.model.dropDefaultBrowserStep()
+                self.model.defaultProven()
             }
+        }
+        activationObserver = NotificationCenter.default.addObserver(
+            forName: UIScene.didActivateNotification, object: nil, queue: .main
+        ) { [weak self] notification in
+            let scene = (notification.object as? UIScene).map(ObjectIdentifier.init)
+            MainActor.assumeIsolated {
+                guard let self, let own = self.view.window?.windowScene, ObjectIdentifier(own) == scene else { return }
+                self.returnedFromSettings()
+            }
+        }
+    }
+
+    private func returnedFromSettings() {
+        guard model.defaultPage == .away, let trip = model.defaultTrip else { return }
+        let interval = Signposts.signposter.beginInterval(Signposts.introDefaultAnswer)
+        Task { [weak self] in
+            let answer = await DefaultBrowserPrompts.answer(to: trip)
+            self?.model.returnedFromSettings(answer, trip: trip)
+            Signposts.signposter.endInterval(Signposts.introDefaultAnswer, interval, "\(String(describing: answer), privacy: .public)")
         }
     }
 
@@ -408,7 +439,9 @@ public final class IntroViewController: UIViewController {
         guard shown, !model.mode.isWide, view.effectiveUserInterfaceLayoutDirection == .leftToRight else { return 0 }
         // Skip's inset and width (which grows with the text size), then the glyph's target. An
         // update intro's last slide has no Skip: the inset alone.
-        let skip = model.showsSkip ? max(44, UIFontMetrics(forTextStyle: .body).scaledValue(for: 33) + 2 * IntroLayout.controlPadding) : 0
+        // The words' width at the default size: "Skip Tour", or "Skip" (`StepView.skipButton`).
+        let words: CGFloat = model.isUpdate || traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? 33 : 77
+        let skip = model.showsSkip ? max(44, UIFontMetrics(forTextStyle: .body).scaledValue(for: words) + 2 * IntroLayout.controlPadding) : 0
         let glyph = max(44, UIFontMetrics(forTextStyle: .body).scaledValue(for: 22) + 2 * IntroLayout.controlPadding)
         return IntroLayout.rowInset + skip + glyph
     }
@@ -441,6 +474,12 @@ public final class IntroViewController: UIViewController {
         // downloading meanwhile); elsewhere no checks run.
         if step == .browseForMe { checkAI() } else { aiCheck?.cancel() }
         messagesSignIn(on: step)
+        guard let step, !isUpdate else { return }
+        if step.isSetup { TestIsolation.defaults.set(step.rawValue, forKey: IntroGate.resumeStepKey) }
+        // The page before the default page: its route's icon, where no icon step decoded it.
+        if let index = model.steps.firstIndex(of: step), model.steps.dropFirst(index + 1).first == .defaultBrowser {
+            Task { [model] in await model.loadRouteIcon() }
+        }
     }
 
     /// The signature moment: the dawn opens out of the mark, growing from the ring's own window into
@@ -519,8 +558,8 @@ public final class IntroViewController: UIViewController {
         case .icon: .icon
         case .blocking: .blocking
         case .browseForMe: .browseForMe
-        case .messages: .messages
-        case .defaultBrowser: .defaultBrowser
+        // The band is whole on the last page, whichever that is.
+        case .messages, .defaultBrowser: model.isLastStep ? .defaultBrowser : .messages
         // Never in onboarding (an update intro's slide, which plays its rung above).
         case .packages: .update(slide: 0, of: 1)
         }
@@ -532,7 +571,7 @@ public final class IntroViewController: UIViewController {
             return
         }
         // On the tap: a completion resolves (the ending chord lands as the dissolve runs and
-        // rings out over the search field); Skip, Not Now and Set as Default fade. The ring-out
+        // rings out over the search field); Skip and Not Now fade. The ring-out
         // is the soundtrack's own, so it outlives this window.
         music?.end(completed ? .resolve : .fade)
         IntroGate.markSeen()

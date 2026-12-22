@@ -63,6 +63,8 @@ final class FieldDictation {
     /// The clocks, shorter in tests.
     var nudgeAfter = FixedChoices.dictationNudge
     var quietEnd = FixedChoices.dictationQuietEnd
+    /// A recogniser that lasted less than this was a short one (longer in tests).
+    var shortRun = FixedChoices.dictationShortRun
     nonisolated private static let logger = Logger(subsystem: Signposts.subsystem, category: "dictation")
 
     #if DEBUG
@@ -242,7 +244,7 @@ final class FieldDictation {
         else { Self.logger.notice("dictation: recogniser \(self.part) ended with a final result") }
         transcript.recogniserEnded()
         let failure = error.flatMap { DictationFailure(domain: $0.domain, code: $0.code) }
-        shortParts = ContinuousClock.now - partStart < FixedChoices.dictationShortRun ? shortParts + 1 : 0
+        shortParts = ContinuousClock.now - partStart < shortRun ? shortParts + 1 : 0
         guard failure != .dictationOff, shortParts < 2 else {
             guard !hasHeard, let failure else { return finish(run, byItself: true) }
             return fail(run, failure)

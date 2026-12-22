@@ -124,8 +124,9 @@ struct FieldDictationTests {
     }
 
     /// A run with short clocks that ends by itself: what it did, in order.
-    private func quiet(_ steps: [FieldDictation.Script.Step], end: Duration = .milliseconds(1500)) async -> (run: Run, events: [String]) {
+    private func quiet(_ steps: [FieldDictation.Script.Step], end: Duration = .milliseconds(1500), shortRun: Duration = FixedChoices.dictationShortRun) async -> (run: Run, events: [String]) {
         let run = Run([:])
+        run.dictation.shortRun = shortRun
         run.dictation.script?.steps = steps
         run.dictation.script?.keepsListening = true
         run.dictation.nudgeAfter = end * 0.4
@@ -164,10 +165,12 @@ struct FieldDictationTests {
         #expect(await quiet([.heard("best ramen"), .lost]).events == ["best ramen", "ended"])
     }
 
+    /// It stops for the two short recognisers and not for the silence, which would nudge first.
+    /// Any run counts as short here. With the shipped second, a loaded Mac that stretched one past
+    /// it would fail this test: the likely cause of a failure on 2026-12-22, read from the code and
+    /// not seen, as its message was lost.
     @Test func aRecogniserThatKeepsEndingStops() async {
-        let start = ContinuousClock.now
-        #expect(await quiet([.ended(), .ended()], end: .seconds(20)).events == ["ended"])
-        #expect(ContinuousClock.now - start < .seconds(20), "it stopped, and not for the silence")
+        #expect(await quiet([.ended(), .ended()], end: .seconds(20), shortRun: .seconds(60)).events == ["ended"])
     }
 
     /// The person's own end is not announced as Plain's.

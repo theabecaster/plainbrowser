@@ -92,7 +92,9 @@ extension BrowserViewController {
         // system's snapshot.
         dropModeCrossfades()
         // A leaving page's close cover may show a private page: gone before the system's snapshot.
+        // A closing pane's picture too.
         tabsUI.closeCovers.removeAll()
+        dropPanePictures()
         privateLockUI.isInactive = true
         updatePrivateShield(animated: false)
     }

@@ -1222,7 +1222,7 @@ extension BrowserViewController {
         Signposts.signposter.emitEvent(Signposts.tabListPresence, "\(shows() ? "shown" : "hidden")")
         // A change of mode: the page takes its frame now; only the lists fade.
         if fadeInPlace { UIView.performWithoutAnimation { self.view.layoutIfNeeded() } }
-        Motion.animate(fadeInPlace ? Motion.quick : Motion.sidebarSettle(flicked: false), changes: {
+        Motion.animate(Motion.even(fadeInPlace ? Motion.quickSpring : Motion.sidebarSettleSpring(flicked: false)), changes: {
             // The strip rests at the bar's state (hidden with a collapsed bar).
             if let geometry = self.duo.topGeometry {
                 self.applyTopBarCollapse(self.collapseProgress, geometry: geometry)

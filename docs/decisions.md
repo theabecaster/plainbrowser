@@ -20349,3 +20349,18 @@ Messages, while buttons worked, until a restart.
 - **A row's symbol is outside the words it leads** (`GlyphRow`), so a value that wraps under its
   name (large text, Spanish on the closed Duo) starts at the name's edge. The Passport's rows use
   the same `ValueLabel` as Settings; a chevron or arrow stays at the row's edge at every size.
+
+## Second layout pass: one text size per sheet, and bars that fit (2026-12-22, tidy-layouts-2)
+
+- **The page sheet has one text size.** Its full-width rows (Listen to Page, Site Settings) keep to
+  the tiles' limit (`PageSheet.gridLimit`) and show large on a long press, as the tiles do; growing
+  alone they took three lines beside small tiles. The site's host is in the header only.
+- **The header's host shrinks to 80% before its front is cut** (`FixedChoices.pageSheetHostScale`):
+  the popover's header cut "en.wikipedia.org" by a few points.
+- **The switcher's bar gives way in a fixed order** when it is wider than its room
+  (`GalleryBottomBar.Squeeze`): the counts go, Done becomes a check mark (still "Done" to VoiceOver
+  and on a long press), the glyphs close up, then the switch's words take a smaller size.
+- **A short name's 44 pt target in Site Comments takes no room**, so the gap to the age is the same
+  after every name. The room above each comment stays: it is the name's touch target.
+- **Reading List keeps the eyeglasses**, as Read Later does: it is Safari's symbol for the list, and
+  no other system symbol says it as plainly.

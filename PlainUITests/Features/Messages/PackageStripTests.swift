@@ -187,14 +187,14 @@ final class PackageStripTests: XCTestCase {
 
     private func saveGlyph(carrier: String, in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any).matching(
-            NSPredicate(format: "identifier == 'chat.package.save' AND (label == %@ OR label BEGINSWITH 'Saved')", "Save package, \(carrier)")
+            NSPredicate(format: "identifier == 'chat.package.save' AND (label == %@ OR label BEGINSWITH %@)", LF("Save package, %@", carrier), testLanguage == "es" ? "Guardad" : "Saved")
         ).firstMatch
     }
 
     /// A strip's words (Track): the chip in a text, or the strip that is the whole message.
     private func trackElement(carrier: String, in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any).matching(
-            NSPredicate(format: "identifier == 'chat.package.strip' AND label BEGINSWITH %@", "Track Package, \(carrier),")
+            NSPredicate(format: "identifier == 'chat.package.strip' AND label BEGINSWITH %@", L("Track Package") + ", \(carrier),")
         ).firstMatch
     }
 

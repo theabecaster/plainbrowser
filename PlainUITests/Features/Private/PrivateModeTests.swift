@@ -86,7 +86,7 @@ final class PrivateModeTests: XCTestCase {
         waitForPage(app, "Page A")
         XCTAssertEqual(app.buttons["addressPill"].label, "Address")
 
-        tabsMenu(app, pick: "New Private Tab")
+        tabsMenu(app, pick: L("New Private Tab"))
         go(app, to: "/b")
         waitForPage(app, "Page B")
         XCTAssertEqual(app.buttons["addressPill"].label, "Private Address")
@@ -106,7 +106,7 @@ final class PrivateModeTests: XCTestCase {
         let app = try launch()
         go(app, to: "/a")
         waitForPage(app, "Page A")
-        tabsMenu(app, pick: "New Private Tab")
+        tabsMenu(app, pick: L("New Private Tab"))
         go(app, to: "/b")
         waitForPage(app, "Page B")
 
@@ -126,7 +126,7 @@ final class PrivateModeTests: XCTestCase {
         let app = try launch()
         go(app, to: "/a")
         waitForPage(app, "Page A")
-        tabsMenu(app, pick: "New Private Tab")
+        tabsMenu(app, pick: L("New Private Tab"))
         go(app, to: "/b")
         waitForPage(app, "Page B")
         // History is written in batches (FixedChoices.historyFlushInterval, 2 s).
@@ -163,10 +163,10 @@ final class PrivateModeTests: XCTestCase {
         let app = try launch()
         go(app, to: "/a")
         waitForPage(app, "Page A")
-        tabsMenu(app, pick: "New Private Tab")
+        tabsMenu(app, pick: L("New Private Tab"))
         go(app, to: "/b")
         waitForPage(app, "Page B")
-        tabsMenu(app, pick: "New Private Tab")
+        tabsMenu(app, pick: L("New Private Tab"))
         go(app, to: "/c")
         waitForPage(app, "Page C")
 
@@ -220,7 +220,7 @@ final class PrivateModeTests: XCTestCase {
         let app = try launch()
         go(app, to: "/a")
         waitForPage(app, "Page A")
-        tabsMenu(app, pick: "New Private Tab")
+        tabsMenu(app, pick: L("New Private Tab"))
         go(app, to: "/b")
         waitForPage(app, "Page B")
         tabsMenu(app, pick: "Close Tab")
@@ -261,7 +261,7 @@ final class PrivateModeTests: XCTestCase {
         let app = try launch()
         go(app, to: "/a")
         waitForPage(app, "Page A")
-        tabsMenu(app, pick: "New Private Tab")
+        tabsMenu(app, pick: L("New Private Tab"))
         go(app, to: "/b")
         waitForPage(app, "Page B")
         let gallery = openGallery(app)
@@ -363,7 +363,7 @@ final class PrivateModeTests: XCTestCase {
         for how in Close.allCases {
             go(app, to: "/a")
             waitForPage(app, "Page A")
-            tabsMenu(app, pick: "New Private Tab")
+            tabsMenu(app, pick: L("New Private Tab"))
             close(app, how)
             expectPrivateStart(app, "closed by \(how)")
             app.buttons["start.regularTab"].tap()
@@ -385,7 +385,7 @@ final class PrivateModeTests: XCTestCase {
         executionTimeAllowance = 240
         let app = try launch()
         var entries: [(String, () -> Void)] = [
-            ("tabs menu", { self.tabsMenu(app, pick: "New Private Tab") }),
+            ("tabs menu", { self.tabsMenu(app, pick: L("New Private Tab")) }),
             ("+ long press", {
                 app.tapNewTabOfOtherKind(toPrivate: true)
             }),
@@ -429,7 +429,7 @@ final class PrivateModeTests: XCTestCase {
         let app = try launch()
         go(app, to: "/a")
         waitForPage(app, "Page A")
-        tabsMenu(app, pick: "New Private Tab")
+        tabsMenu(app, pick: L("New Private Tab"))
         go(app, to: "/b")
         waitForPage(app, "Page B")
         app.tapNewTabOfOtherKind(toPrivate: false)
@@ -522,7 +522,7 @@ final class PrivateModeTests: XCTestCase {
         let app = try launch()
         go(app, to: "/a")
         waitForPage(app, "Page A")
-        tabsMenu(app, pick: "New Private Tab")
+        tabsMenu(app, pick: L("New Private Tab"))
         XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 3))
         leaveAppAndReturn(app, away: 2)
         XCTAssertTrue(app.waitForFirstScreen())
@@ -541,7 +541,7 @@ final class PrivateModeTests: XCTestCase {
         let app = try launch()
         go(app, to: "/a")
         waitForPage(app, "Page A")
-        tabsMenu(app, pick: "New Private Tab")
+        tabsMenu(app, pick: L("New Private Tab"))
         close(app, .grabber)
         expectPrivateStart(app, "before the switcher")
         // ⌘⇧\ stands for Escape too (the same `tabsButtonTapped`; the simulator's typed Escape
@@ -597,7 +597,7 @@ final class PrivateModeTests: XCTestCase {
         let app = try launch()
         go(app, to: "/a")
         waitForPage(app, "Page A")
-        tabsMenu(app, pick: "New Private Tab")
+        tabsMenu(app, pick: L("New Private Tab"))
         close(app, .grabber)
         expectPrivateStart(app, "before the switcher")
         var ways: [(String, () -> Void)] = [
@@ -697,7 +697,7 @@ final class PrivateModeTests: XCTestCase {
         pause(1.5)
         shot("p1-regular-page")
 
-        tabsMenu(app, pick: "New Private Tab")
+        tabsMenu(app, pick: L("New Private Tab"))
         pause(1)
         shot("p2-private-focus")
         go(app, to: "/long")
@@ -735,7 +735,7 @@ final class PrivateModeTests: XCTestCase {
         let app = try launch()
         go(app, to: "/a")
         waitForPage(app, "Page A")
-        tabsMenu(app, pick: "New Private Tab")
+        tabsMenu(app, pick: L("New Private Tab"))
         close(app, .grabber)
         expectPrivateStart(app, "before the switcher")
         pause(1)
@@ -756,7 +756,7 @@ final class PrivateModeTests: XCTestCase {
         let app = try launch()
         go(app, to: "/a")
         waitForPage(app, "Page A")
-        tabsMenu(app, pick: "New Private Tab")
+        tabsMenu(app, pick: L("New Private Tab"))
         go(app, to: "/b")
         waitForPage(app, "Page B")
         tabsMenu(app, pick: "Close Tab")
@@ -780,7 +780,7 @@ final class PrivateModeTests: XCTestCase {
         waitForPage(app, "Page A")
         pause(1)
         shotScreens("os-1-regular-page")
-        tabsMenu(app, pick: "New Private Tab")
+        tabsMenu(app, pick: L("New Private Tab"))
         pause(1)
         shotScreens("os-2-private-sheet")
         close(app, .grabber)

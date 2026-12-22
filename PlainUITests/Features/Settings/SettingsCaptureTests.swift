@@ -17,7 +17,7 @@ final class SettingsCaptureTests: XCTestCase {
 
         let passport = app.buttons["settings.passport"]
         XCTAssertTrue(passport.waitFor(timeout: 3), "the way in to Messages leads Settings")
-        XCTAssertEqual(passport.label, "Messages, Message friends and comment on any site.")
+        XCTAssertEqual(passport.label, L("Messages") + ", " + L("Message friends and comment on any site."))
         passport.tap()
         pause(1.2)
         attachEveryScreen("settings-passport-signed-out")

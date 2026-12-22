@@ -19,6 +19,7 @@ package main
 //	plain-team chats list [--who] [--operator <name>] [--json]
 //	plain-team chats show <account> [--json]
 //	plain-team chats reply <account> --text <base64url> [--operator <name>] [--json]
+//	plain-team announce --id <slug> --text <base64url> --welcomed-before <time> --dry-run | --expect <n> [--operator <name>] [--json]
 //	plain-team flags [--operator <name>] [--json]
 //	plain-team eval add-from <flag id> [--cases <dir>] [--operator <name>] [--json]
 //	plain-team new-device
@@ -54,7 +55,8 @@ type cliArgs struct {
 
 func parseCLI(args []string) (cliArgs, error) {
 	c := cliArgs{flags: map[string]string{}}
-	valued := map[string]bool{"text": true, "place": true, "fixed-in": true, "version": true, "db": true, "operator": true, "cases": true, "title": true}
+	valued := map[string]bool{"text": true, "place": true, "fixed-in": true, "version": true, "db": true, "operator": true, "cases": true, "title": true,
+		"id": true, "welcomed-before": true, "expect": true}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if !strings.HasPrefix(a, "-") || a == "-" {
@@ -73,9 +75,9 @@ func parseCLI(args []string) (cliArgs, error) {
 			val = args[i]
 		}
 		switch name {
-		case "json", "all", "clear", "who":
+		case "json", "all", "clear", "who", "dry-run":
 			val = "1"
-		case "text", "place", "fixed-in", "version", "db", "operator", "cases", "title":
+		case "text", "place", "fixed-in", "version", "db", "operator", "cases", "title", "id", "welcomed-before", "expect":
 		default:
 			return c, fmt.Errorf("unknown flag --%s", name)
 		}
@@ -131,6 +133,8 @@ func teamMain(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		err = t.cmdFeedback(out, c)
 	case "chats":
 		err = t.cmdChats(out, c)
+	case "announce":
+		err = t.cmdAnnounce(out, c)
 	case "new-device":
 		err = t.cmdNewDevice(out)
 	case "flags":
@@ -138,7 +142,7 @@ func teamMain(args []string, stdout, stderr io.Writer, getenv func(string) strin
 	case "eval":
 		err = t.cmdEval(out, c)
 	default:
-		err = fmt.Errorf("unknown command %q (run, status, check-config, public-key, feedback, chats, flags, eval, new-device)", cmd)
+		err = fmt.Errorf("unknown command %q (run, status, check-config, public-key, feedback, chats, announce, flags, eval, new-device)", cmd)
 	}
 	if err != nil {
 		// As plain-server's commands (docs/moderation-cli.md, "Rules"):

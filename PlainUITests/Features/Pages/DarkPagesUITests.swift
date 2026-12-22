@@ -176,7 +176,7 @@ final class DarkPagesUITests: XCTestCase {
 
     /// The Duo's inner screen (TestFlight lane capture, 2026-11-28: the card never showed there,
     /// as its light check let a full-width picture outvote the page): with two tabs the card shows
-    /// once, under the top bar and the tab strip, centered on the pill, in the upper half.
+    /// once, under the top bar and the tab strip, centered on the page, in the upper half.
     /// Elsewhere (an iPhone, the outer screen) it skips.
     func testInnerScreenSuggestionShowsOnceUnderTheTopBarAndStrip() throws {
         try skipUnlessAWideWindowIsPossible()
@@ -200,7 +200,7 @@ final class DarkPagesUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(card.minY, pill.maxY, "under the top bar's row: \(card) vs pill \(pill)")
         XCTAssertGreaterThanOrEqual(card.minY, strip.frame.maxY, "not over the strip: \(card) vs strip \(strip.frame)")
         XCTAssertLessThan(card.maxY, window.midY, "by the bar, high on the screen")
-        XCTAssertEqual(card.midX, pill.midX, accuracy: 24, "centered on the pill")
+        XCTAssertEqual(card.midX, window.midX, accuracy: 1, "centered on the page")
         XCTAssertTrue(window.contains(card))
         attachEveryScreen("dp-inner-suggestion")
         // Left alone it goes, and not again in this session.
@@ -330,7 +330,8 @@ final class DarkPagesUITests: XCTestCase {
         let window = app.windows.firstMatch.frame
         let card = suggestionFrame(app), pill = app.buttons["addressPill"].frame
         XCTAssertTrue(window.contains(card), "inside the window: \(card) in \(window)")
-        XCTAssertEqual(card.midX, pill.midX, accuracy: 24, "centered on the pill")
+        let middle = app.chromeOnTop ? window.midX : pill.midX
+        XCTAssertEqual(card.midX, middle, accuracy: 24, "centered on the page under a top bar, else on the pill")
         XCTAssertTrue(card.maxY <= pill.minY + 1 || card.minY >= pill.maxY - 1, "beside the pill, never over it: \(card) vs \(pill)")
         attachEveryScreen("pt-light-suggestion")
         suggestion(app).tap()

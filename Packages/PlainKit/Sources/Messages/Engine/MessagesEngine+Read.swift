@@ -1033,22 +1033,32 @@ extension MessagesEngine {
     func keepNotificationReply(_ text: String, conversationID: String?, pushThread: String) async -> Bool {
         await boot()
         return await withSession(orElse: false) {
-            guard let store else { return false }
+            guard let s = scope, let store = s.store else { return false }
             let now = nowMs
+            // A draft the store does not have yet goes in with the reply, ahead of it.
+            let unsaved = conversationID.flatMap { id in s.unsavedDrafts[id].map { (id: id, draft: $0) } }
+            if let unsaved { holdDraftRetry(unsaved.id, by: 1) }
+            defer { if let unsaved { holdDraftRetry(unsaved.id, by: -1) } }
+            enum Kept: Sendable { case no, asDraft, waiting }
             // Not stored: false, and the caller says the reply was not sent.
-            let kept = await store.attempt("messages.keepReply") { db -> Bool in
+            let kept = await store.attempt("messages.keepReply") { db -> Kept in
                 if let conversation = conversationID.flatMap(ID16.init(uuidString:)), let id = try db.conversationRowID(conversation) {
+                    if let unsaved {
+                        try Self.writeDraft(unsaved.draft.text, mentions: unsaved.draft.mentions, conversationID: unsaved.id, nowMs: now, in: db)
+                    }
                     try Self.appendDraft(text, conversationRow: id, nowMs: now, in: db)
-                    return true
+                    return .asDraft
                 }
-                guard !pushThread.isEmpty else { return false }
+                guard !pushThread.isEmpty else { return .no }
                 var waiting = try db.engineValue(Self.waitingRepliesKey).flatMap { try? JSONDecoder().decode([WaitingReply].self, from: $0) } ?? []
                 waiting.append(WaitingReply(thread: pushThread, text: text, at: now))
                 try db.setEngineValue(Self.waitingRepliesKey, try JSONEncoder().encode(waiting))
-                return true
+                return .waiting
             }
-            if kept == true { await publishAll() }
-            return kept == true
+            if kept == .asDraft, let unsaved { dropUnsavedDraft(conversationID: unsaved.id, through: unsaved.draft.write) }
+            guard let kept, kept != .no else { return false }
+            await publishAll()
+            return true
         }
     }
 
@@ -1090,24 +1100,30 @@ extension MessagesEngine {
     /// connection has read the queue). One whose conversation never comes goes after
     /// `FixedChoices.messagesWaitingReplyKeep`, as the queue row that named it does.
     func adoptWaitingReplies() async {
-        guard let store, let secret = (try? config.secrets.read(.pushSecret)) ?? nil else { return }
+        guard let s = scope, let store = s.store, let secret = (try? config.secrets.read(.pushSecret)) ?? nil else { return }
         let now = nowMs
+        // Drafts the store does not have yet go in ahead of the replies, as in `keepNotificationReply`.
+        let unsaved = s.unsavedDrafts
+        for conversation in unsaved.keys { holdDraftRetry(conversation, by: 1) }
+        defer { for conversation in unsaved.keys { holdDraftRetry(conversation, by: -1) } }
         // Lost, the replies keep waiting and are adopted at the next connection.
-        let changed = await store.attempt("messages.adoptReplies") { db -> Bool in
+        let changed = await store.attempt("messages.adoptReplies") { db -> Set<String>? in
             guard let data = try db.engineValue(Self.waitingRepliesKey),
                   let waiting = try? JSONDecoder().decode([WaitingReply].self, from: data), !waiting.isEmpty
-            else { return false }
+            else { return nil }
             let rows = try Row.fetchAll(db, sql: "SELECT id, server_id FROM conversation WHERE state != ?", arguments: [StoredConversationState.deleted.rawValue])
-            var byThread = [String: Int64]()
+            var byThread = [String: (row: Int64, server: String)]()
             for r in rows {
-                if let id = ID16(uuidString: r["server_id"]) { byThread[PushRef.ref(pushSecret: secret, conversation: id)] = r["id"] }
+                if let id = ID16(uuidString: r["server_id"]) { byThread[PushRef.ref(pushSecret: secret, conversation: id)] = (r["id"], r["server_id"]) }
             }
             var left = [WaitingReply]()
-            var adopted = false
+            var adopted = Set<String>()
             for reply in waiting {
-                if let row = byThread[reply.thread] {
-                    try Self.appendDraft(reply.text, conversationRow: row, nowMs: now, in: db)
-                    adopted = true
+                if let chat = byThread[reply.thread] {
+                    if adopted.insert(chat.server).inserted, let draft = unsaved[chat.server] {
+                        try Self.writeDraft(draft.text, mentions: draft.mentions, conversationID: chat.server, nowMs: now, in: db)
+                    }
+                    try Self.appendDraft(reply.text, conversationRow: chat.row, nowMs: now, in: db)
                 } else if Double(now - min(now, reply.at)) / 1000 < FixedChoices.messagesWaitingReplyKeep {
                     left.append(reply)
                 }
@@ -1115,7 +1131,11 @@ extension MessagesEngine {
             try db.setEngineValue(Self.waitingRepliesKey, left.isEmpty ? nil : try JSONEncoder().encode(left))
             return adopted
         }
-        if changed == true { await publishAll() }
+        guard let adopted = changed ?? nil, !adopted.isEmpty else { return }
+        for conversation in adopted {
+            if let draft = unsaved[conversation] { dropUnsavedDraft(conversationID: conversation, through: draft.write) }
+        }
+        await publishAll()
     }
 
     /// Adds `text` after the conversation's draft (a line apart), or makes it the draft.

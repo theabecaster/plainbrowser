@@ -1002,6 +1002,9 @@ extension MessagesEngine {
                         let removed = cleared.filter { $0.seq != nil }.map(\.client)
                         if !removed.isEmpty { result.removed[target, default: []] += removed }
                         result.erased = true
+                        if try db.int("SELECT state FROM conversation WHERE id = ?", [id]) == StoredConversationState.deleted.rawValue {
+                            result.deletedChat = target
+                        }
                     }
                 case .markUnread(let target, let unread):
                     try db.execute(sql: "UPDATE conversation SET marked_unread = ? WHERE server_id = ?", arguments: [unread, target.uuidString])
@@ -1027,6 +1030,7 @@ extension MessagesEngine {
         let body = prepared.body
         let heldID = prepared.heldID
         let metN = prepared.metN
+        if let chat = result.deletedChat { dropUnsavedDraft(conversationID: chat.uuidString, through: .max) }
         if emitCommitted {
             // Publish the invalidation immediately after this transaction commits, before attachment
             // cleanup, trust snapshots, or later queue rows run (Codex round 47, item 1).
@@ -1302,6 +1306,8 @@ extension MessagesEngine {
         var parked: [ParkedEffect] = []
         var wake = false
         var erased = false
+        /// The chat another device deleted, when nothing kept it here: its unsaved draft goes too.
+        var deletedChat: ID16?
         /// The DM with Plain Team was deleted on another phone: this phone's help log is owed an
         /// erase (`oweTeamHelpErase`).
         var teamHelpErase = false

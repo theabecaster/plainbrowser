@@ -3903,6 +3903,8 @@ private final class AddressField: UITextField, InlineCompletionField {
         didSet { applyCaret() }
     }
     private var completion: String?
+    /// The drawn completion's identifier in an isolated test run.
+    static let completionIdentifier = "addressCompletion"
     /// Where the completion is drawn, over the glass the field sits in (the pill); the field
     /// itself without one.
     weak var completionHost: UIView?
@@ -3918,7 +3920,11 @@ private final class AddressField: UITextField, InlineCompletionField {
     }
     private lazy var completionLabel: UILabel = {
         let label = UILabel()
-        label.isAccessibilityElement = false
+        // VoiceOver hears a new completion announced whole (`InlineCompletionController`), never
+        // this fragment. An isolated test run sees it as drawn, so a UI test waits for it instead
+        // of guessing when the keystroke's rows arrive (InlineCompletionTests).
+        label.isAccessibilityElement = TestIsolation.isActive
+        if TestIsolation.isActive { label.accessibilityIdentifier = Self.completionIdentifier }
         // Cut short with an ellipsis, never silently: an address cut off looks finished.
         label.lineBreakMode = .byTruncatingTail
         label.isUserInteractionEnabled = false

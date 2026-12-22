@@ -22,13 +22,19 @@ final class InlineCompletionTests: XCTestCase {
     }
 
     /// The field focused over the page (its address selected) with `text` typed over it, one
-    /// character at a time as a person types, and the keystroke's rows in.
-    private func type(_ text: String, in app: XCUIApplication) -> XCUIElement {
+    /// character at a time as a person types, and the completion of it, `rest`, drawn after it.
+    /// The completion comes with the last keystroke's rows, off the main thread: a key pressed
+    /// before they arrive finds none (a fixed 0.5 s was too short on a loaded test Mac,
+    /// 2026-12-10), so the test waits for the completion itself (isolated runs show it to
+    /// XCUITest, `addressCompletion`). 30 s is a guard against a hang, never a measurement.
+    private func type(_ text: String, completing rest: String, in app: XCUIApplication) -> XCUIElement {
         app.buttons["addressPill"].tap()
         let field = app.textFields["searchField"]
         XCTAssertTrue(field.waitFor(timeout: 2))
         field.typeText(text)
-        pause(0.5)
+        let completion = app.descendants(matching: .any)["addressCompletion"]
+        let drawn = waitUntil(timeout: 30) { completion.exists && completion.label == rest }
+        XCTAssertTrue(drawn, "the completion \"\(rest)\" is drawn (field \((field.value as? String) ?? "nil"), drawn \(completion.exists ? completion.label : "nothing"))")
         return field
     }
 
@@ -37,7 +43,7 @@ final class InlineCompletionTests: XCTestCase {
     func testTypingCompletesAndReturnGoesThere() throws {
         let app = try launchWithHistory()
         let typed = server.address("/a")
-        let field = type(typed, in: app)
+        let field = type(typed, completing: "rticle", in: app)
         XCTAssertEqual(field.value as? String, typed, "the completion is drawn, not typed")
         // The row nearest the field is the completed page.
         let top = app.buttons["suggestion.page.0"]
@@ -53,9 +59,9 @@ final class InlineCompletionTests: XCTestCase {
     func testBackspaceTakesTheCompletionAway() throws {
         let app = try launchWithHistory()
         let typed = server.address("/a")
-        let field = type(typed, in: app)
+        let field = type(typed, completing: "rticle", in: app)
         field.typeText(XCUIKeyboardKey.delete.rawValue)
-        pause(0.5)
+        XCTAssertTrue(app.descendants(matching: .any)["addressCompletion"].waitForAbsence(timeout: 30), "Backspace took the completion")
         XCTAssertEqual(field.value as? String, typed, "Backspace took only the completion")
         field.typeText("\n")
         app.waitForPage("Page A", timeout: 15)
@@ -64,7 +70,7 @@ final class InlineCompletionTests: XCTestCase {
     /// A hardware keyboard's Right Arrow makes the completion text, the caret at its end.
     func testRightArrowAcceptsTheCompletion() throws {
         let app = try launchWithHistory()
-        let field = type(server.address("/a"), in: app)
+        let field = type(server.address("/a"), completing: "rticle", in: app)
         field.typeKey(XCUIKeyboardKey.rightArrow.rawValue, modifierFlags: [])
         XCTAssertEqual(field.value as? String, server.address("/article"), "the completion became the text")
         // Return opens the page the completion came from. (XCUITest's typeKey Return did not
@@ -87,7 +93,7 @@ final class InlineCompletionTests: XCTestCase {
         XCTAssertTrue(app.buttons["pill.listen"].waitFor(timeout: 3), "the glyph shows while it reads")
         attachMainScreen("inline-listen-0-glyph")
         let typed = server.address("/a")
-        let field = type(typed, in: app)
+        let field = type(typed, completing: "rticle", in: app)
         attachMainScreen("inline-listen-1-completion")
         XCTAssertEqual(field.value as? String, typed, "the completion is drawn, not typed")
         field.typeText("\n")

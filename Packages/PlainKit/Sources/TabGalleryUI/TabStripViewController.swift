@@ -99,6 +99,9 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     private(set) var reloadApplies = 0 {
         didSet { showReloadCounts() }
     }
+    /// How many reloads swapped the whole list for the other mode's in a crossfade (tests: a close
+    /// that keeps the window's mode never does).
+    private(set) var modeSwaps = 0
     /// Unit tests only: called after an applied reload finishes.
     var onReloadCompletedForTests: (() -> Void)?
     #if DEBUG
@@ -814,6 +817,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         }
         if modeChanged, view.window != nil {
             // The tabs of the mode left go in one quick fade, the new ones come in with it.
+            modeSwaps += 1
             Motion.crossfadeMode(fade, changes: apply)
         } else if crossfadeStructural {
             // Reduce Motion: a 0.2 s cross-dissolve with no movement; the diff applies at once

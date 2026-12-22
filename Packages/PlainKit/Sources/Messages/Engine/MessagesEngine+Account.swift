@@ -571,6 +571,7 @@ extension MessagesEngine {
             new.token = adoption.signedIn.session_token
             if sameAccount, let oldStore = old.store {
                 new.store = SessionStore(base: oldStore.base)
+                new.carryOwedWrites(from: old)
             }
             // The same account keeps its pins' order across the new session.
             if sameAccount { new.lastGalleryPinMs = old.lastGalleryPinMs }
@@ -914,6 +915,7 @@ extension MessagesEngine {
             new.token = old.token
             if let oldStore = old.store {
                 new.store = SessionStore(base: oldStore.base)
+                new.carryOwedWrites(from: old)
             }
             new.own = old.own
             new.deviceKey = old.deviceKey

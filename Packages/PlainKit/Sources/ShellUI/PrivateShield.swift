@@ -196,11 +196,10 @@ final class PrivateShield: UIView {
 
     private func sizeWords() {
         title.font = UIFont.preferredFont(forTextStyle: .title2, compatibleWith: textTraits).withWeight(.semibold)
-        // One line where the height is short: there is no room for a second.
-        let short = traitCollection.verticalSizeClass == .compact
-        title.numberOfLines = short ? 1 : 0
-        title.adjustsFontSizeToFitWidth = short
-        title.minimumScaleFactor = short ? 0.6 : 0
+        // Where the size is capped there is no room for a second line.
+        title.numberOfLines = textIsCapped ? 1 : 0
+        title.adjustsFontSizeToFitWidth = textIsCapped
+        title.minimumScaleFactor = textIsCapped ? 0.6 : 0
         count.font = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: textTraits)
         // The button sizes its symbol by the app's text size, not by its title's.
         unlockButton.configuration?.preferredSymbolConfigurationForImage = textIsCapped

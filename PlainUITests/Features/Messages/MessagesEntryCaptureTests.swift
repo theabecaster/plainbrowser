@@ -33,7 +33,7 @@ final class MessagesEntryCaptureTests: XCTestCase {
             XCTAssertTrue(glyph.waitFor(timeout: 20), "the bar has Messages")
             pause(2)
             if scenario == "standard" {
-                XCTAssertEqual(glyph.value as? String, "2 unread", "VoiceOver hears the count")
+                XCTAssertEqual(glyph.value as? String, LF("%lld unread", 2), "VoiceOver hears the count")
             }
             shot("entry-page-\(unread)")
             // Collapsed: the host alone.

@@ -58,14 +58,14 @@ public nonisolated enum HandleProblem: Sendable, Equatable {
     /// words (docs/research/messages-signin-flow.md; "username", never "handle", on screen).
     public var line: String {
         switch self {
-        case .tooShort: "Use at least 3 characters."
-        case .tooLong: "Use at most 20 characters."
-        case .characters: "Use letters, numbers, periods or underscores."
-        case .start: "Start with a letter or number."
-        case .endDot: "Don't end with a period."
-        case .doubleDot: "Don't use two periods in a row."
-        case .digitsOnly: "Add a letter."
-        case .unavailable: "That username isn't available. Try another."
+        case .tooShort: String(localized: "Use at least 3 characters.")
+        case .tooLong: String(localized: "Use at most 20 characters.")
+        case .characters: String(localized: "Use letters, numbers, periods or underscores.")
+        case .start: String(localized: "Start with a letter or number.")
+        case .endDot: String(localized: "Don't end with a period.")
+        case .doubleDot: String(localized: "Don't use two periods in a row.")
+        case .digitsOnly: String(localized: "Add a letter.")
+        case .unavailable: String(localized: "That username isn't available. Try another.")
         }
     }
 }
@@ -278,16 +278,22 @@ public nonisolated enum PassportLink: Sendable, Equatable {
 public nonisolated enum PassportCardText {
     /// "No. 004213": at least six digits.
     public static func number(_ memberNumber: Int) -> String {
-        "No. " + String(format: "%06d", memberNumber)
+        let digits = String(format: "%06d", memberNumber)
+        return String(localized: "No. \(digits)", comment: "A member number on the Passport card: short for Number")
     }
 
     /// "Member since December 2026".
     public static func memberSince(_ date: Date, locale: Locale = .current, timeZone: TimeZone = .current) -> String {
+        String(localized: "Member since \(memberSinceDate(date, locale: locale, timeZone: timeZone))")
+    }
+
+    /// "December 2026": the month and year an account was made.
+    public static func memberSinceDate(_ date: Date, locale: Locale = .current, timeZone: TimeZone = .current) -> String {
         let formatter = DateFormatter()
         formatter.locale = locale
         formatter.timeZone = timeZone
         formatter.setLocalizedDateFormatFromTemplate("MMMMyyyy")
-        return "Member since " + formatter.string(from: date)
+        return formatter.string(from: date)
     }
 
     /// A date in a footer: "December 9", with the time when it is today (share-plain §2).

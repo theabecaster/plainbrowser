@@ -497,7 +497,7 @@ final class PageSheetController: UIViewController {
         configuration.imagePlacement = .top
         configuration.imagePadding = Spacing.s
         // While the first translated text is on its way the tile says so ("Translating…").
-        let caption = (isOn ? action.subtitle : nil) ?? Self.caption(action.title)
+        let caption = (isOn ? action.subtitle : nil) ?? Self.caption(action)
         configuration.attributedTitle = AttributedString(caption, attributes: AttributeContainer([
             .font: Self.gridFont(.footnote),
             .foregroundColor: isOn ? Palette.accentOnPaper : Palette.inkSecondary,
@@ -566,7 +566,7 @@ final class PageSheetController: UIViewController {
                 let share = UILayoutGuide()
                 card.addLayoutGuide(share)
                 for (chip, action) in zip(chips, actions) {
-                    let caption = (Self.caption(action.title) as NSString).size(withAttributes: [.font: Self.gridFont(.footnote)]).width
+                    let caption = (Self.caption(action) as NSString).size(withAttributes: [.font: Self.gridFont(.footnote)]).width
                     let width = chip.widthAnchor.constraint(equalTo: share.widthAnchor, constant: ceil(caption))
                     width.priority = .init(999)
                     width.isActive = true
@@ -636,7 +636,7 @@ final class PageSheetController: UIViewController {
         // show a mode that is on.
         let isOn = (element as? UIAction)?.state == .on
         configuration.baseForegroundColor = isOn ? Palette.accentOnPaper : Palette.ink
-        configuration.attributedTitle = AttributedString(Self.caption(element.title), attributes: AttributeContainer([
+        configuration.attributedTitle = AttributedString(Self.caption(element), attributes: AttributeContainer([
             .font: Self.gridFont(.footnote),
             .foregroundColor: isOn ? Palette.accentOnPaper : Palette.inkSecondary,
         ]))
@@ -755,20 +755,39 @@ final class PageSheetController: UIViewController {
         return .preferredFont(forTextStyle: style, compatibleWith: UITraitCollection(preferredContentSizeCategory: capped))
     }
 
-    /// The short caption a tile or chip shows; VoiceOver keeps the full name.
-    private static func caption(_ title: String) -> String {
-        let captions = [
-            "Find on Page": String(localized: "Find"), "Translate Page": String(localized: "Translate"),
-            "Show Original": String(localized: "Translated"), "Show Reader": String(localized: "Reader"),
-            "Hide Reader": String(localized: "Reader"), "Add to Favorites": String(localized: "Favorite"),
-            "Remove from Favorites": String(localized: "Favorite"),
-            "Remove from Reading List": String(localized: "Saved"), "Summarize Page": String(localized: "Summarize"),
-            "Send in Plain": String(localized: "Send"), "Site Comments": String(localized: "Comments"),
-            "Open in Other Pane": String(localized: "Other Pane"), "Swap Panes": String(localized: "Swap"),
-            "Show Side Pane": String(localized: "Side Pane"), "Hide Side Pane": String(localized: "Side Pane"),
-            "Other Windows": String(localized: "Windows"), "Show All Tabs": String(localized: "All Tabs"),
+    /// The short caption a tile or chip shows; VoiceOver keeps the full name. Picked by the
+    /// action's identifier (and whether it is on), never by its words: a translation can't change
+    /// which caption an action gets.
+    private static func caption(_ element: UIMenuElement) -> String {
+        let isOn = (element as? UIAction)?.state == .on
+        switch element.accessibilityIdentifier {
+        case "menu.translate": return isOn ? Captions.translated : Captions.translate
+        // Off, it reads its title ("Read Later"); on, "Saved".
+        case "menu.readLater": return isOn ? Captions.saved : element.title
+        case let id?: return Captions.byIdentifier[id] ?? element.title
+        case nil: return element.title
+        }
+    }
+
+    /// Made once: a change of language relaunches the app, and the sheet's layout asks for a
+    /// caption per cell.
+    private enum Captions {
+        static let translate = String(localized: "Translate")
+        static let translated = String(localized: "Translated")
+        static let saved = String(localized: "Saved")
+        static let byIdentifier: [String: String] = [
+            "menu.find": String(localized: "Find"),
+            "menu.reader": String(localized: "Reader"),
+            "menu.favorite": String(localized: "Favorite"),
+            "menu.summarize": String(localized: "Summarize"),
+            "menu.sendInPlain": String(localized: "Send"),
+            "menu.siteComments": String(localized: "Comments"),
+            "menu.otherPane": String(localized: "Other Pane"),
+            "menu.swapPanes": String(localized: "Swap"),
+            "menu.sidePane": String(localized: "Side Pane"),
+            "menu.otherWindows": String(localized: "Windows"),
+            "more.allTabs": String(localized: "All Tabs"),
         ]
-        return captions[title] ?? title
     }
 
     private static func identify(_ button: UIButton, as action: UIAction) {

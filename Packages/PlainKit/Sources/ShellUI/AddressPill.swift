@@ -6,6 +6,17 @@ import os
 import PerfSignposts
 import UIKit
 
+/// The pill's fixed words, looked up once: the pill lays itself out and updates while a page loads
+/// and scrolls. A change of language relaunches the app.
+private enum PillWords {
+    static let placeholder = String(localized: "Search or enter address")
+    static let askBrowseForMe = String(localized: "Ask Browse for Me")
+    static let newTab = String(localized: "New Tab")
+    static let address = String(localized: "Address")
+    static let addressHint = String(localized: "Search or enter an address. Long press for page actions.")
+    static let privateAddress = String(localized: "Private Address")
+}
+
 /// The URL pill: a paper-tinted glass capsule at the bottom (Brand/identity.md, URL bar).
 ///
 /// Resting, it shows the page's host and the load progress; a tap opens the search and a long
@@ -326,10 +337,10 @@ final class AddressPill: UIView {
         glass.contentView.clipsToBounds = true
 
         textField.accessibilityIdentifier = "searchField"
-        textField.placeholder = "Search or enter address"
+        textField.placeholder = PillWords.placeholder
         // Darker than the system placeholder, which washes out on paper glass.
         textField.attributedPlaceholder = NSAttributedString(
-            string: "Search or enter address", attributes: [.foregroundColor: Palette.placeholderInk]
+            string: PillWords.placeholder, attributes: [.foregroundColor: Palette.placeholderInk]
         )
         textField.font = .preferredFont(forTextStyle: .body)
         textField.adjustsFontForContentSizeCategory = true
@@ -411,9 +422,9 @@ final class AddressPill: UIView {
         addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(pressed(_:))))
 
         accessibilityIdentifier = Self.identifier
-        accessibilityLabel = "Address"
+        accessibilityLabel = PillWords.address
         accessibilityTraits = .button
-        accessibilityHint = "Search or enter an address. Long press for page actions."
+        accessibilityHint = PillWords.addressHint
         setEditing(false)
         display(url: nil)
     }
@@ -1722,8 +1733,10 @@ final class AddressPill: UIView {
             darkPagesButton.configuration?.image = UIImage(systemName: symbol)
             LargeContent.set(darkPagesButton, title: String(localized: "Page Appearance"), image: UIImage(systemName: symbol))
             applyPageAppearanceTint(appearance)
-            let scope = isOwn ? String(localized: "this site") : String(localized: "all sites")
-            darkPagesButton.accessibilityValue = "\(Self.title(appearance)), \(scope)"
+            let shown = Self.title(appearance)
+            darkPagesButton.accessibilityValue = isOwn
+                ? String(localized: "\(shown), this site", comment: "VoiceOver: the page appearance (Dark, Light or Off), chosen for this site")
+                : String(localized: "\(shown), all sites", comment: "VoiceOver: the page appearance (Dark, Light or Off), the choice for all sites")
             darkPagesButton.accessibilityHint = String(localized: "Shows Dark, Light and Off for this site.")
         }
         guard indicator != darkPagesIndicator else { return }
@@ -2196,7 +2209,7 @@ final class AddressPill: UIView {
     }
 
     private func hostTexts(url: URL?, query: String?, siteAlone: Bool) -> HostTexts {
-        let placeholder = "Search or enter address"
+        let placeholder = PillWords.placeholder
         var texts = HostTexts()
         texts.resting = Self.hostText(
             for: url, query: query, lead: lead, placeholder: placeholder, isPrivate: isPrivateTint, style: hostStyle, siteAlone: siteAlone
@@ -2269,7 +2282,7 @@ final class AddressPill: UIView {
         // On the effect view too: glass picks light or dark content from what is behind it, and
         // over a white page it drew dark text on Night. Set there, it stays dark.
         glass.overrideUserInterfaceStyle = overrideUserInterfaceStyle
-        accessibilityLabel = isPrivate ? "Private Address" : "Address"
+        accessibilityLabel = isPrivate ? PillWords.privateAddress : PillWords.address
         resolveColors()
         if case .shown(let appearance) = darkPagesIndicator { applyPageAppearanceTint(appearance) }
         // The field says it too, for VoiceOver while editing (the pill is no element then).
@@ -2364,7 +2377,7 @@ final class AddressPill: UIView {
         let query = url.flatMap(searchQuery).map(Self.oneLine)
         func text(siteAlone: Bool) -> NSAttributedString {
             Self.hostText(
-                for: url, query: query, lead: nil, placeholder: "New Tab", isPrivate: isPrivateTint, style: hostStyle, siteAlone: siteAlone
+                for: url, query: query, lead: nil, placeholder: PillWords.newTab, isPrivate: isPrivateTint, style: hostStyle, siteAlone: siteAlone
             )
         }
         label.attributedText = text(siteAlone: false)
@@ -2891,7 +2904,7 @@ final class AddressPill: UIView {
         }
         // The placeholder says what Return will do.
         let armed = if case .options(_, _, true) = next { true } else { false }
-        let placeholder = armed ? String(localized: "Ask Browse for Me") : "Search or enter address"
+        let placeholder = armed ? PillWords.askBrowseForMe : PillWords.placeholder
         if textField.placeholder != placeholder {
             textField.attributedPlaceholder = NSAttributedString(
                 string: placeholder, attributes: [.foregroundColor: Palette.placeholderInk]

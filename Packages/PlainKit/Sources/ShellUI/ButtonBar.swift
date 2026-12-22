@@ -28,12 +28,12 @@ enum PageButton: CaseIterable {
 
     var title: String {
         switch self {
-        case .back: "Back"
-        case .forward: "Forward"
-        case .messages: "Messages"
-        case .tabs: "Tabs"
-        case .newTab: "New Tab"
-        case .more: "More"
+        case .back: String(localized: "Back")
+        case .forward: String(localized: "Forward")
+        case .messages: String(localized: "Messages")
+        case .tabs: String(localized: "Tabs")
+        case .newTab: String(localized: "New Tab")
+        case .more: String(localized: "More")
         }
     }
 

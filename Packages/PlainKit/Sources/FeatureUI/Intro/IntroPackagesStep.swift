@@ -59,7 +59,7 @@ struct PackagesStep: View {
 /// "Packages, tracked", the coral stroke under the word that matters.
 struct PackagesHeading: View {
     var body: some View {
-        DisplayText(lead: String(localized: "Packages, "), emphasis: String(localized: "tracked"), trail: "")
+        DisplayText("Packages, *tracked*")
     }
 }
 

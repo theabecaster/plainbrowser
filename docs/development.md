@@ -174,6 +174,9 @@ ssh <mac1> 'rm -rf ~/plain-lanes/<lane>'                     # once, when the la
   host. Without its record (a cleaned `/tmp`, a reboot) a command's 75 ends as 76, and a lost
   answer ends the job with 1 ("it may have run"): a job never tries again without proof.
   `PLAIN_PRIORITY=1` marks the job as priority.
+- While the owner is using this Mac (keyboard or mouse in the last 10 minutes), a new `auto:` job does
+  not line up here: the test Macs take it. `local` and `fold` jobs still run, one at a time and
+  nice'd. `PLAIN_OWNER_IDLE=<seconds>` changes the limit, `0` turns it off.
 - `scripts/matrix.sh` pulls `build/matrix-out` back into `--out`: shots, sheets, logs and
   `summary.txt`, without the result bundles. A host without ImageMagick makes no sheets; the Mac
   that pulls the results makes them.

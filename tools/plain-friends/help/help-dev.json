@@ -12,6 +12,9 @@
     "en": [
      "about",
      "version",
+     "free",
+     "price",
+     "cost",
      "which version",
      "support",
      "contact",
@@ -28,6 +31,9 @@
      "share the app"
     ],
     "es": [
+     "gratis",
+     "precio",
+     "cuánto cuesta",
      "versión",
      "acerca de",
      "soporte",
@@ -47,6 +53,8 @@
    },
    "asks": {
     "en": [
+     "is plain free",
+     "does plain cost money",
      "what version of plain do i have",
      "where do i find the privacy policy",
      "is plain open source",
@@ -73,8 +81,8 @@
     "es": "Settings › About muestra tu versión de Plain, con Share Plain, Source Code, Privacy Policy, Terms of Use y Support. En Intro Music ves los créditos de la música de bienvenida."
    },
    "body": {
-    "en": "Settings › About shows your version of Plain, with Share Plain, Source Code, Privacy Policy, Terms of Use and Support.\n\nPlain is free software: its source code is public. For anything else, you can tell me here and I'll share it with the team.\n\nIntro Music, under About, lists the credits for the music in Plain's welcome.",
-    "es": "Settings › About muestra tu versión de Plain, con Share Plain, Source Code, Privacy Policy, Terms of Use y Support. En Intro Music ves los créditos de la música de bienvenida.\n\nPlain es software libre: su código es público. Para cualquier otra cosa, cuéntamelo aquí y lo comparto con el equipo.\n\nIntro Music, en About, tiene los créditos de la música de bienvenida de Plain."
+    "en": "Settings › About shows your version of Plain, with Share Plain, Source Code, Privacy Policy, Terms of Use and Support.\n\nPlain is free. It has no ads and nothing to buy.\n\nPlain is free software: its source code is public. For anything else, you can tell me here and I'll share it with the team.\n\nIntro Music, under About, lists the credits for the music in Plain's welcome.",
+    "es": "Settings › About muestra tu versión de Plain, con Share Plain, Source Code, Privacy Policy, Terms of Use y Support. En Intro Music ves los créditos de la música de bienvenida.\n\nPlain es gratis. No tiene anuncios ni nada que comprar.\n\nPlain es software libre: su código es público. Para cualquier otra cosa, cuéntamelo aquí y lo comparto con el equipo.\n\nIntro Music, en About, tiene los créditos de la música de bienvenida de Plain."
    },
    "changed": []
   },
@@ -15284,6 +15292,43 @@
      "kind": "Changed",
      "article": "cookie-banners",
      "text": "Plain answers cookie banners on more sites."
+    }
+   ]
+  },
+  {
+   "build": 2612212250,
+   "order": 2612212250,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "New",
+     "article": "first-launch-intro",
+     "text": "The intro ends with two setup pages: Set as Default Browser, and your Plain account. Not Now goes past either one."
+    },
+    {
+     "kind": "Changed",
+     "article": "dictate",
+     "text": "A pause no longer stops Dictate. It stops after 30 seconds without a new word, or when you tap the microphone again."
+    },
+    {
+     "kind": "Fixed",
+     "article": "browse-for-me",
+     "text": "Browse for Me works when you tap it right after you dictate a question."
+    },
+    {
+     "kind": "Changed",
+     "article": "plain-team",
+     "text": "Plain Team finds the right answer to more questions on the first try."
+    },
+    {
+     "kind": "Changed",
+     "article": "back-forward-history",
+     "text": "Swiping back to the page before, and closing Reader with a swipe, move more evenly."
+    },
+    {
+     "kind": "Fixed",
+     "article": "about-plain",
+     "text": "On iPhone Duo with very large text, the page menu no longer slides under the clock."
     }
    ]
   },

@@ -19,11 +19,12 @@ import Testing
             ),
             HelpArticle(
                 id: "search-engine", title: "Search engine", keys: ["en": ["search engine", "google", "duckduckgo"], "es": ["buscador"]],
-                place: "settings.searchEngine", answer: ["en": "That's Settings › Search Engine.", "es": "Es Settings › Search Engine."],
+                asks: ["en": ["change the search engine"]], place: "settings.searchEngine", answer: ["en": "That's Settings › Search Engine.", "es": "Es Settings › Search Engine."],
                 body: ["en": "Pick where your searches go."]
             ),
             HelpArticle(
-                id: "blocking", title: "Ad and tracker blocking", keys: ["en": ["ads", "blocking", "video", "site broken"]], place: "page.contentBlocking",
+                id: "blocking", title: "Ad and tracker blocking", keys: ["en": ["ads", "blocking", "video", "site broken"]],
+                asks: ["en": ["a video won't play on this site"]], place: "page.contentBlocking",
                 kind: .problem, answer: ["en": "Try turning off Content Blocking for this site."], body: ["en": "Plain blocks ads."]
             ),
         ],

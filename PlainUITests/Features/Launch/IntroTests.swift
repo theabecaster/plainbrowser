@@ -414,12 +414,119 @@ final class IntroTests: XCTestCase {
         let notNow = app.buttons["introNotNow"]
         XCTAssertTrue(notNow.waitFor(timeout: 5))
         XCTAssertTrue(app.buttons["introSetDefault"].exists)
+        XCTAssertEqual(app.descendants(matching: .any)["introDefaultRoute"].firstMatch.label, "In Settings, choose Browser App, then Plain.")
         notNow.tap()
         assertSearchFieldFocused(app)
         // No second offer in the same launch: the start screen keeps its own sentence and Search.
         app.closeSearchSheet()
         XCTAssertTrue(app.buttons["emptyTabAction"].waitFor(timeout: 3), "the start screen's Search")
         XCTAssertFalse(app.buttons["defaultBrowserCardClose"].exists, "the default-browser card right after the intro's own step")
+    }
+
+    /// Skip Tour ends the tour, for the setup; there Not Now is each page's own way on, to the end.
+    func testSkipTourThenNotNowTwice() {
+        let app = launch(["-PlainForceDefaultBrowserPrompts", "-PlainIntroMessages"])
+        let skip = app.buttons["introSkip"]
+        XCTAssertTrue(skip.waitFor(timeout: 5), "the intro did not show")
+        XCTAssertEqual(skip.label, "Skip Tour")
+        skip.tap()
+        XCTAssertTrue(app.buttons["introSetDefault"].waitFor(timeout: 5), "Skip Tour leads to the default page")
+        XCTAssertTrue(app.staticTexts["introSetup"].exists, "the page says it is setup")
+        XCTAssertFalse(skip.exists, "the tour is over")
+        app.buttons["introNotNow"].tap()
+        XCTAssertTrue(app.buttons["introMessagesApple"].waitFor(timeout: 5), "then the account page")
+        XCTAssertFalse(skip.exists)
+        app.buttons["introNotNow"].tap()
+        assertSearchFieldFocused(app)
+    }
+
+    /// Back from Settings: not chosen, the page still asks; chosen, it says so, in place, and goes
+    /// on only on a tap (`-PlainDefaultBrowserAnswer`: the script answers for the system).
+    func testBackFromSettingsAsTheDefaultBrowser() {
+        let app = launch(["-PlainForceDefaultBrowserPrompts", "-PlainDefaultBrowserAnswer", "not,default"])
+        app.buttons["introSkip"].tap()
+        let set = app.buttons["introSetDefault"]
+        XCTAssertTrue(set.waitFor(timeout: 5))
+        let headline = app.descendants(matching: .any)["introDefaultHeadline"].firstMatch
+        XCTAssertEqual(headline.label, "Make Plain your default")
+        let place = set.frame
+        let title = headline.frame
+
+        set.tap()
+        leaveAndReturn(app)
+        XCTAssertTrue(set.waitFor(timeout: 5))
+        XCTAssertEqual(headline.label, "Make Plain your default", "not chosen: the page still asks")
+        XCTAssertTrue(app.buttons["introNotNow"].exists)
+
+        set.tap()
+        leaveAndReturn(app)
+        let go = app.buttons["introLetsGo"]
+        XCTAssertTrue(go.waitFor(timeout: 5), "chosen: the page goes on")
+        // A matrix run records the change: the page stays a moment before the tap.
+        if ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1" { RunLoop.current.run(until: Date().addingTimeInterval(2)) }
+        XCTAssertEqual(headline.label, "Plain is your default")
+        XCTAssertFalse(app.buttons["introNotNow"].exists)
+        XCTAssertEqual(go.frame.midY, place.midY, accuracy: 1, "the button moved")
+        XCTAssertEqual(headline.frame.midY, title.midY, accuracy: 1, "the headline moved")
+        go.tap()
+        assertSearchFieldFocused(app)
+    }
+
+    /// The system gives no answer: the page claims nothing, and the way on is the button.
+    func testBackFromSettingsWithNoAnswer() {
+        let app = launch(["-PlainForceDefaultBrowserPrompts", "-PlainDefaultBrowserAnswer", "limited"])
+        app.buttons["introSkip"].tap()
+        XCTAssertTrue(app.buttons["introSetDefault"].waitFor(timeout: 5))
+        app.buttons["introSetDefault"].tap()
+        leaveAndReturn(app)
+        XCTAssertTrue(app.buttons["introLetsGo"].waitFor(timeout: 5))
+        XCTAssertEqual(app.descendants(matching: .any)["introDefaultHeadline"].firstMatch.label, "Make Plain your default")
+        app.buttons["introLetsGo"].tap()
+        assertSearchFieldFocused(app)
+    }
+
+    /// Plain killed on the setup: the next launch is back there, not at the start of the tour.
+    func testKilledInTheSetupComesBackToIt() {
+        let kept = ["-PlainTestStore", "-PlainRespectIntroSeen", "-PlainForceDefaultBrowserPrompts", "-PlainIntroMessages"]
+        var app = XCUIApplication.isolated()
+        app.launchArguments += kept + ["-PlainResetStore"]
+        app.launch()
+        XCTAssertTrue(app.buttons["introSkip"].waitFor(timeout: 10), "the intro did not show")
+        app.buttons["introSkip"].tap()
+        XCTAssertTrue(app.buttons["introSetDefault"].waitFor(timeout: 5))
+        app.buttons["introNotNow"].tap()
+        XCTAssertTrue(app.buttons["introMessagesApple"].waitFor(timeout: 5))
+        app.terminate()
+
+        app = XCUIApplication.isolated()
+        app.launchArguments += kept
+        app.launch()
+        XCTAssertTrue(app.buttons["introMessagesApple"].waitFor(timeout: 10), "back at the account page")
+        app.buttons["introNotNow"].tap()
+        assertSearchFieldFocused(app)
+    }
+
+    /// Settings' own way to the choice, first in its section, whenever Plain is not the default.
+    func testSettingsOffersTheDefaultBrowser() {
+        let app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainInMemoryStore", "-PlainForceDefaultBrowserPrompts"]
+        app.launch()
+        let field = app.textFields["searchField"]
+        if field.waitFor(timeout: 5), field.hasKeyboardFocus { app.closeSearchSheet() }
+        app.buttons["more"].tap()
+        let settings = app.buttons["menu.settings"]
+        XCTAssertTrue(settings.waitFor(timeout: 3))
+        settings.tap()
+        let row = app.buttons["settings.defaultBrowser"]
+        XCTAssertTrue(row.waitFor(timeout: 5))
+        XCTAssertEqual(row.label, "Set as Default Browser")
+        XCTAssertLessThan(row.frame.minY, app.staticTexts["Search Engine"].firstMatch.frame.minY)
+    }
+
+    private func leaveAndReturn(_ app: XCUIApplication) {
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
+        app.activate()
     }
 
     // MARK: Browse for Me (Apple Intelligence)

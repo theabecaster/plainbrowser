@@ -403,7 +403,7 @@ final class UpdateIntroTests: XCTestCase {
         app.launchArguments += ["-PlainInMemoryStore", "-PlainShowIntro", "-PlainIntroMessages", "-PlainIntroStart", "messages"]
         app.launch()
         XCTAssertTrue(app.buttons["introMessagesApple"].waitFor(timeout: 15), "the Messages step did not show")
-        XCTAssertTrue(app.buttons["introSkip"].exists, "onboarding keeps Skip")
+        XCTAssertFalse(app.buttons["introSkip"].exists, "the tour is over: Not Now is the way on")
         pause(1.2)
         shot("onboarding-messages-\(tag)")
         app.buttons["introNotNow"].tap()

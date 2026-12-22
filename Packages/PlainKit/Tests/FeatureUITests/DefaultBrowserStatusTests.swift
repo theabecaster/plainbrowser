@@ -217,10 +217,73 @@ import Testing
         #expect(!DefaultBrowserPrompts.showsEmptyTabCard(arguments: forced, defaults: defaults, introSeenThisLaunch: false, entitled: false))
     }
 
+    // MARK: The intro's trips to Settings
+
+    /// Two trips are asked about, for good; the third has no ask to spend. Trying again before the
+    /// answer to a trip is in is the same trip.
+    @Test func theIntroAsksAboutTwoTrips() async {
+        let defaults = freshDefaults()
+        let start = start
+        let system = FakeSystem([.notDefault, .notDefault, .notDefault])
+        for trip in 0..<2 {
+            let at = start.addingTimeInterval(Double(trip) * 100)
+            _ = DefaultBrowserStatus.beginIntroTrip(now: at, defaults: defaults)
+            let again = DefaultBrowserStatus.beginIntroTrip(now: at.addingTimeInterval(10), defaults: defaults)
+            let back = at.addingTimeInterval(20)
+            #expect(await DefaultBrowserStatus.answer(to: again, asking: true, now: { back }, defaults: defaults, read: system.read) == .notDefault)
+        }
+        #expect(system.calls == 2)
+        let third = DefaultBrowserStatus.beginIntroTrip(now: start.addingTimeInterval(300), defaults: defaults)
+        #expect(defaults.object(forKey: DefaultBrowserStatus.askOnReturnKey) == nil)
+        #expect(await DefaultBrowserStatus.answer(to: third, asking: true, defaults: defaults, read: system.read) == .unknown)
+        #expect(system.calls == 2)
+    }
+
+    /// No answer is not a no: the page claims nothing.
+    @Test func aRefusedAskIsUnknown() async {
+        for reading in [DefaultBrowserStatus.Reading.rateLimited(retry: nil), .unavailable] {
+            let defaults = freshDefaults()
+            let system = FakeSystem([reading])
+            let trip = DefaultBrowserStatus.beginIntroTrip(defaults: defaults)
+            #expect(await DefaultBrowserStatus.answer(to: trip, asking: true, defaults: defaults, read: system.read) == .unknown)
+            #expect(system.calls == 1)
+        }
+    }
+
+    /// The browser under an update intro asks on the same return: one system call, and the page
+    /// still gets its answer.
+    @Test func theAnswerIsSharedWithWhoeverAsksFirst() async {
+        nonisolated(unsafe) let defaults = freshDefaults()
+        let system = FakeSystem([.isDefault])
+        let trip = DefaultBrowserStatus.beginIntroTrip(defaults: defaults)
+        let slow: @Sendable () -> DefaultBrowserStatus.Reading = {
+            Thread.sleep(forTimeInterval: 0.2)
+            return system.read()
+        }
+        async let browser = DefaultBrowserStatus.refreshIfDue(asking: true, defaults: defaults, read: slow)
+        async let page = DefaultBrowserStatus.answer(to: trip, asking: true, defaults: defaults, read: slow)
+        #expect(await page == .isDefault)
+        _ = await browser
+        #expect(system.calls == 1)
+    }
+
+    /// A closed card doesn't stop the ask about a trip from Settings' row or the intro.
+    @Test func aTripIsAskedAboutWithTheCardClosed() {
+        let defaults = freshDefaults()
+        defaults.set(true, forKey: DefaultBrowserPrompts.cardDismissedKey)
+        #expect(DefaultBrowserPrompts.showsSettingsRow(arguments: [], defaults: defaults, entitled: true))
+        let trip = DefaultBrowserStatus.beginIntroTrip(defaults: defaults)
+        #expect(DefaultBrowserPrompts.asksSystem(arguments: [], defaults: defaults, entitled: true))
+        DefaultBrowserStatus.cancelIntroTrip(trip, defaults: defaults)
+        #expect(!DefaultBrowserPrompts.asksSystem(arguments: [], defaults: defaults, entitled: true))
+        DefaultBrowserStatus.record(.isDefault, defaults: defaults)
+        #expect(!DefaultBrowserPrompts.showsSettingsRow(arguments: [], defaults: defaults, entitled: true))
+    }
+
     #if os(iOS)
     @Test @MainActor func introDropsItsOfferWhenPlainIsTheDefault() {
         let model = IntroModel(defaultBrowserStep: true, iconStep: false, icon: .dawn)
-        #expect(model.steps.last == .defaultBrowser)
+        #expect(model.steps.contains(.defaultBrowser))
         model.dropDefaultBrowserStep()
         #expect(!model.steps.contains(.defaultBrowser))
     }

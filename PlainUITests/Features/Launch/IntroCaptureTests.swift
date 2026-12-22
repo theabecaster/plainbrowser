@@ -86,6 +86,63 @@ final class IntroCaptureTests: XCTestCase {
         shot("9-search", app)
     }
 
+    /// The tour's last look at Skip Tour, the setup pages (the default page asking and answered, the
+    /// account page) and Settings' row. `matrix.sh --record` shows the answer arriving.
+    func testCaptureSetupPages() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainInMemoryStore", "-PlainShowIntro", "-PlainForceDefaultBrowserPrompts", "-PlainIntroMessages",
+                                "-PlainDefaultBrowserAnswer", "default", "-PlainSoundtrack", "silent", "-PlainIntroHaptics", "fake"]
+        app.launch()
+        let skip = app.buttons["introSkip"]
+        XCTAssertTrue(skip.waitFor(timeout: 10))
+        pause(1.8)
+        shot("setup-0-tour", app)
+        skip.tap()
+        let set = app.buttons["introSetDefault"]
+        XCTAssertTrue(set.waitFor(timeout: 5))
+        pause(4)
+        shot("setup-1-default-asking", app)
+        set.tap()
+        XCUIDevice.shared.press(.home)
+        _ = app.wait(for: .runningBackground, timeout: 10)
+        app.activate()
+        XCTAssertTrue(app.buttons["introNext"].waitFor(timeout: 8))
+        pause(2)
+        shot("setup-2-default-done", app)
+        app.buttons["introNext"].tap()
+        XCTAssertTrue(app.buttons["introMessagesApple"].waitFor(timeout: 5))
+        pause(2)
+        shot("setup-3-account", app)
+        app.buttons["introNotNow"].tap()
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 8))
+        app.terminate()
+
+        // The largest plain text size, where "Skip Tour" is widest beside the music's glyph.
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"]
+        app.launch()
+        XCTAssertTrue(skip.waitFor(timeout: 10))
+        pause(1.8)
+        shot("setup-5-tour-xxxl", app)
+        let music = app.descendants(matching: .any)["introMusicToggle"].firstMatch
+        XCTAssertLessThanOrEqual(music.frame.maxX, skip.frame.minX + 1, "the glyph runs into Skip Tour")
+        XCTAssertLessThanOrEqual(skip.frame.maxX, app.windows.firstMatch.frame.maxX, "Skip Tour runs off the screen")
+        skip.tap()
+        XCTAssertTrue(set.waitFor(timeout: 5))
+        pause(3)
+        shot("setup-6-default-xxxl", app)
+        app.terminate()
+
+        let settings = XCUIApplication.isolated()
+        settings.launchArguments += ["-PlainInMemoryStore", "-PlainForceDefaultBrowserPrompts"]
+        settings.launch()
+        XCTAssertTrue(settings.textFields["searchField"].waitFor(timeout: 8))
+        openSettings(settings)
+        XCTAssertTrue(settings.buttons["settings.defaultBrowser"].waitFor(timeout: 5))
+        pause(1)
+        shot("setup-4-settings", settings)
+    }
+
     /// Settings > About > Intro Music: the music's credits as rows (never captured before).
     func testCaptureAboutCredits() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")

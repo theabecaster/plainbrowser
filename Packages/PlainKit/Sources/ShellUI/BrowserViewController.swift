@@ -452,6 +452,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             self, selector: #selector(sidePaneSceneDidEnterBackground(_:)),
             name: UIScene.didEnterBackgroundNotification, object: nil
         )
+        // Again on the way back: the Duo may fold or unfold while Plain is away.
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(sceneWillEnterForeground(_:)),
+            name: UIScene.willEnterForegroundNotification, object: nil
+        )
         // The window's undo can bring a page back, whichever way it was asked (`browserUndoDidAct`).
         let undo = gestureUI.closeUndo
         for name in [NSNotification.Name.NSUndoManagerWillUndoChange, .NSUndoManagerWillRedoChange] {
@@ -469,6 +474,18 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         for name in [UIAccessibility.voiceOverStatusDidChangeNotification, UIAccessibility.switchControlStatusDidChangeNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(assistiveTechChanged), name: name, object: nil)
         }
+    }
+
+    /// This window's scene comes back: no finger is on it yet.
+    @objc private func sceneWillEnterForeground(_ notification: Notification) {
+        guard let scene = view.window?.windowScene, (notification.object as? UIScene) === scene else { return }
+        dropStaleTouches()
+    }
+
+    /// The window's gestures and watchers let go of touches whose end never came (`StaleTouches`).
+    /// The system's own windows (the keyboard, menus) are its to look after.
+    func dropStaleTouches() {
+        if let window = view.window { StaleTouches.drop(in: window) }
     }
 
     /// Back from the background: idle tabs move to the archive.
@@ -722,7 +739,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         barGateObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.willResignActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.barGate.appLeftFront() }
+            MainActor.assumeIsolated {
+                self?.barGate.appLeftFront()
+                // Its watchers wait for no touch from before, ended or not (`StaleTouches`).
+                self?.barWatchers.forEach { $0.cancelTouches() }
+            }
         }
     }
 

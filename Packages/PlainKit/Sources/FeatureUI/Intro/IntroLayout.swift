@@ -26,6 +26,8 @@ enum IntroLayout {
     static let targetOutset: CGFloat = 8
     /// Between a band's sun and the top row's first trailing control.
     static let sunGap: CGFloat = 10
+    /// What a setup page's words and rings take at a band's leading edge, at their largest.
+    static let leadingWords: CGFloat = 130
     /// The mark on the promise and default steps.
     static let markSize: CGFloat = 96
     /// How far the mark rises above the sill: the ring sits in the window, its stem stands on
@@ -214,14 +216,17 @@ enum IntroLayout {
             midX = (picture.lowerBound + picture.upperBound) / 2
         }
         let band = isBand(step, typing: typing)
+        let sunMaxX = band && trailingControls > 0 ? width - trailingControls - sunGap : .infinity
+        // Large controls can leave the sun no room beside the leading words: it stays under the horizon.
+        let sunFits = sunMaxX - 2 * DawnView.smallestSun >= leadingWords
         return DawnView.Scene(
             frame: CGRect(x: midX - width / 2, y: safe.minY + windowTop, width: width,
                           height: windowHeight(step, safeHeight: safe.height, wide: mode.isWide, typing: typing)),
             cornerRadius: band ? bandCorner : windowCorner,
-            rise: rise(step),
+            rise: sunFits ? rise(step) : -1,
             horizon: band ? 0.8 : 0.72,
             // A band is one row high: its sun keeps clear of the controls in that row.
-            sunMaxX: band && trailingControls > 0 ? width - trailingControls - sunGap : .infinity
+            sunMaxX: sunMaxX
         )
     }
 }

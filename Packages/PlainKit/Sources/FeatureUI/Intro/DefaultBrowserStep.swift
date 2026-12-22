@@ -160,7 +160,8 @@ struct DefaultBrowserButtons: View {
                     IntroButtonLabel(title: asks ? "Set as Default Browser" : model.onwardTitle)
                         .contentTransition(.opacity)
                 }
-                // Smaller before cut short.
+                // The words stay whole on the smallest screen: capped as the route is, then smaller.
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .minimumScaleFactor(0.6)
             }
             .introPrimaryButton()

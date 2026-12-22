@@ -308,5 +308,15 @@ import Testing
         #expect(defaults.object(forKey: IntroGate.finishedAtKey) as? Date == now)
         #expect(defaults.string(forKey: IntroGate.resumeStepKey) == nil)
     }
+
+    @Test func theBandsSunNeverStandsOnTheTopRowsWords() {
+        let se = CGRect(x: 0, y: 20, width: 320, height: 548)
+        func scene(_ controls: CGFloat) -> DawnView.Scene {
+            IntroLayout.scene(.messages, safe: se, trailingControls: controls, typing: true)
+        }
+        #expect(scene(52).rise > 0, "the glyph alone")
+        #expect(scene(130).rise > 0, "with Not Now, at the default size")
+        #expect(scene(200).rise < 0, "large controls: it stays under the horizon")
+    }
 }
 #endif

@@ -8,9 +8,6 @@ import UIKit
 /// it tilts and its light moves, all of it transforms and opacities the render server draws: no
 /// motion sensor, no Metal, nothing running once it has left.
 public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
-    /// PROTOTYPE: the looks offered to the lead; one stays.
-    public enum Look: String, Sendable, CaseIterable { case paper, glass, fold }
-
     public enum Leaving: Sendable { case time, thrown(velocity: CGFloat), opened }
 
     /// What it says. `chat` gives the picture; nil: Plain's Messages glyph and no one's name.
@@ -37,13 +34,11 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     public var onTouch: ((Bool) -> Void)?
 
     public private(set) var content: Content?
-    private let look: Look
     private let stage = UIView()
     private let shadow = UIView()
     /// The sheet's thickness: the dark line where it meets what it lies on.
     private let contact = UIView()
     private let plate = UIView()
-    private let glass: UIVisualEffectView?
     private let light = GlintView()
     private let avatar = ChatAvatarView(frame: CGRect(x: 0, y: 0, width: 32, height: 32))
     private let glyph = UIImageView()
@@ -70,13 +65,10 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     /// How far a pull or a push goes before it means something.
     private static let threshold: CGFloat = 24
 
-    public init(look: Look = .paper, isPrivate: Bool) {
-        self.look = look
-        glass = look == .glass
-            ? Glass.makeView(shape: .rounded(Self.radius), interactive: true, tint: isPrivate ? Palette.privateGlassTint : Palette.cardGlassTint) : nil
+    public init(isPrivate: Bool) {
         let info = ProcessInfo.processInfo
         let isHot = info.thermalState == .serious || info.thermalState == .critical
-        hasDepth = !Motion.prefersCrossfade && !info.isLowPowerModeEnabled && !isHot && look != .glass
+        hasDepth = !Motion.prefersCrossfade && !info.isLowPowerModeEnabled && !isHot
         super.init(frame: .zero)
         if isPrivate { overrideUserInterfaceStyle = .dark }
         maximumContentSizeCategory = .accessibilityExtraLarge
@@ -104,17 +96,11 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         plate.layer.cornerCurve = .continuous
         plate.clipsToBounds = true
         stage.addSubview(plate)
-        if let glass {
-            plate.addSubview(glass)
-            shadow.isHidden = true
-            contact.isHidden = true
-        } else {
-            // The paper Messages is written on, grain and all; the private ground in private.
-            if isPrivate { plate.backgroundColor = Palette.nightLifted } else { Paper.apply(to: plate) }
-            plate.layer.borderWidth = 1 / max(traitCollection.displayScale, 1)
-            plate.layer.borderColor = Palette.cardEdge.resolvedColor(with: traitCollection).cgColor
-            plate.addSubview(light)
-        }
+        // The paper Messages is written on, grain and all; the private ground in private.
+        if isPrivate { plate.backgroundColor = Palette.nightLifted } else { Paper.apply(to: plate) }
+        plate.layer.borderWidth = 1 / max(traitCollection.displayScale, 1)
+        plate.layer.borderColor = Palette.cardEdge.resolvedColor(with: traitCollection).cgColor
+        plate.addSubview(light)
         shade.isUserInteractionEnabled = false
         shade.backgroundColor = .clear
         avatar.layer.cornerRadius = Self.avatarSide / 2
@@ -199,7 +185,6 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         // Never the frame of a tilted view.
         plate.bounds = CGRect(origin: .zero, size: bounds.size)
         plate.center = CGPoint(x: bounds.midX, y: bounds.midY)
-        glass?.frame = plate.bounds
         light.frame = plate.bounds
         shade.frame = plate.bounds
         arrange(width: bounds.width, place: true)
@@ -311,7 +296,6 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
             UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: .allowUserInteraction) { self.alpha = 1 }
             return
         }
-        if look == .fold, hasDepth, unfold() { return }
         transform = CGAffineTransform(translationX: 0, y: away)
         if hasDepth {
             turn(hinged(-52), x: -52, y: 0)
@@ -322,60 +306,6 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
             self.turn(CATransform3DIdentity, x: 0, y: 0)
             self.light.place(GlintView.rest)
         }
-    }
-
-    /// The note comes down folded in half and opens: two pictures of it, turned by the render
-    /// server, and the live card under them once it lies flat.
-    private func unfold() -> Bool {
-        let renderer = UIGraphicsImageRenderer(bounds: plate.bounds)
-        let picture = renderer.image { plate.layer.render(in: $0.cgContext) }
-        guard let image = picture.cgImage else { return false }
-        let half = CGSize(width: bounds.width, height: bounds.height / 2)
-        let leaf = CATransformLayer()
-        let top = CALayer(), bottom = CALayer(), back = CALayer()
-        for (layer, y) in [(top, 0.0), (bottom, 0.5)] {
-            layer.contents = image
-            layer.contentsRect = CGRect(x: 0, y: y, width: 1, height: 0.5)
-            layer.isDoubleSided = false
-        }
-        top.frame = CGRect(origin: .zero, size: half)
-        leaf.anchorPoint = CGPoint(x: 0.5, y: 0)
-        leaf.bounds = CGRect(origin: .zero, size: half)
-        leaf.position = CGPoint(x: half.width / 2, y: half.height)
-        bottom.frame = leaf.bounds
-        back.frame = leaf.bounds
-        back.backgroundColor = plate.backgroundColor?.resolvedColor(with: traitCollection).cgColor
-        back.cornerRadius = Self.radius
-        back.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
-        back.zPosition = -0.5
-        leaf.addSublayer(bottom)
-        leaf.addSublayer(back)
-        stage.layer.addSublayer(top)
-        stage.layer.addSublayer(leaf)
-        plate.isHidden = true
-        let spring = Motion.surfaceArriveSpring
-        let turn = CASpringAnimation(perceptualDuration: spring.duration + 0.1, bounce: 0.12)
-        turn.keyPath = "transform.rotation.x"
-        turn.fromValue = CGFloat.pi * 0.98
-        turn.toValue = 0
-        turn.duration = turn.settlingDuration
-        turn.beginTime = CACurrentMediaTime() + 0.1
-        turn.fillMode = .backwards
-        CATransaction.begin()
-        CATransaction.setCompletionBlock { [weak self] in
-            self?.plate.isHidden = false
-            top.removeFromSuperlayer()
-            leaf.removeFromSuperlayer()
-        }
-        leaf.add(turn, forKey: "unfold")
-        CATransaction.commit()
-        shadow.alpha = 0
-        transform = CGAffineTransform(translationX: 0, y: away)
-        Motion.animate(spring: spring) {
-            self.transform = .identity
-            self.shadow.alpha = 1
-        }
-        return true
     }
 
     /// Leaves; `done` runs once, when it is out of sight.

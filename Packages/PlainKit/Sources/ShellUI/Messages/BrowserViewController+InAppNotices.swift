@@ -25,9 +25,6 @@ final class InAppNoticeUIState {
     var hooks: InAppNoticeHooks?
     /// The last notice being made ready: they show in the order they came.
     var preparing: Task<Void, Never>?
-    #if DEBUG
-    var look = InAppNoticeCard.Look.paper
-    #endif
 }
 
 /// What the app answers for a notice.
@@ -90,9 +87,7 @@ extension BrowserViewController {
         screen.showsList = list?.isListShownAlone == true
         // An address or a search being typed has the screen to itself; any other field keeps its
         // caret clear.
-        // A toast that is already up says its word first: two things never speak in one moment. One
-        // that comes under a card is at the other end of the screen.
-        if isEditingAddress || (inAppNoticeUI.card == nil && tabsUI.toast.isShowing) {
+        if isEditingAddress {
             screen.mustWait = true
         } else if let cardFrame, let caret = Self.caret(in: window) {
             screen.mustWait = caret.intersects(cardFrame.insetBy(dx: 0, dy: -Spacing.s))
@@ -206,11 +201,7 @@ extension BrowserViewController {
     }
 
     private func makeInAppNoticeCard(isPrivate: Bool) -> InAppNoticeCard {
-        #if DEBUG
-        InAppNoticeCard(look: inAppNoticeUI.look, isPrivate: isPrivate)
-        #else
         InAppNoticeCard(isPrivate: isPrivate)
-        #endif
     }
 
     private func presentInAppNotice(_ card: InAppNoticeCard, notice: InAppNotice, form: InAppNoticeRules.Form, in window: UIWindow) {
@@ -236,15 +227,20 @@ extension BrowserViewController {
     private func arriveInAppNotice(_ card: InAppNoticeCard, notice: InAppNotice) {
         guard inAppNoticeUI.card === card else { return }
         card.arrive()
+        speakInAppNotice(card, notice: notice)
+        Signposts.signposter.emitEvent(Signposts.inAppNotice, "show")
+    }
+
+    /// What is felt and spoken as a card arrives, in one place: a toast that is speaking has its
+    /// moment first (docs/state-rules.md, "The in-app notice").
+    private func speakInAppNotice(_ card: InAppNoticeCard, notice: InAppNotice) {
         // Felt only when its push would have been heard: the first of a run, never each one.
         if notice.push.sounds { Haptic.tap.play(in: card) }
-        if let label = card.accessibilityLabel {
-            // After what VoiceOver is saying, as the system's own notices are.
-            UIAccessibility.post(notification: .announcement, argument: NSAttributedString(
-                string: label, attributes: [.accessibilitySpeechQueueAnnouncement: true]
-            ))
-        }
-        Signposts.signposter.emitEvent(Signposts.inAppNotice, "show")
+        guard let label = card.accessibilityLabel else { return }
+        // After what VoiceOver is saying, as the system's own notices are.
+        UIAccessibility.post(notification: .announcement, argument: NSAttributedString(
+            string: label, attributes: [.accessibilitySpeechQueueAnnouncement: true]
+        ))
     }
 
     /// The card goes, and the next chat's comes.
@@ -317,13 +313,12 @@ private extension UIView {
 
 #if DEBUG
 extension BrowserViewController {
-    /// `-PlainInAppNotices <look>` with `-PlainMessagesDesign`: a UI test posts
+    /// `-PlainInAppNotices` with `-PlainMessagesDesign`: a UI test posts
     /// "dev.plain.inAppNotice.<n>" (Darwin) and the n-th push of `InAppNoticeTestHook` arrives;
     /// 99 takes the card away, 98 shows a toast.
     func startInAppNoticeTestsIfAsked() {
         let arguments = ProcessInfo.processInfo.arguments
-        guard TestIsolation.isActive, let index = arguments.firstIndex(of: "-PlainInAppNotices") else { return }
-        if index + 1 < arguments.count, let look = InAppNoticeCard.Look(rawValue: arguments[index + 1]) { inAppNoticeUI.look = look }
+        guard TestIsolation.isActive, arguments.contains("-PlainInAppNotices") else { return }
         InAppNoticeTestHook.browser = self
         for n in Array(InAppNoticeTestHook.pushes.indices) + [98, 99] {
             CFNotificationCenterAddObserver(

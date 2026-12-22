@@ -13,16 +13,14 @@ final class InAppNoticeCaptureTests: XCTestCase {
         executionTimeAllowance = 900
     }
 
-    func testCapturePaperLight() throws { try film("paper", .light) }
-    func testCapturePaperDark() throws { try film("paper", .dark) }
-    func testCapturePaperPrivate() throws { try film("paper", .light, isPrivate: true) }
-    func testCaptureGlassLight() throws { try film("glass", .light) }
-    func testCaptureFoldLight() throws { try film("fold", .light) }
+    func testCapturePaperLight() throws { try film(.light) }
+    func testCapturePaperDark() throws { try film(.dark) }
+    func testCapturePaperPrivate() throws { try film(.light, isPrivate: true) }
 
     /// Every state of the card, for the state sheet. The row says the appearance, the text size
     /// and the language.
     func testCaptureStates() throws {
-        let (server, app, card) = try launch("paper")
+        let (server, app, card) = try launch()
         defer { server.stop() }
         let kinds = [
             "a-short", "b-long", "c-photo", "d-link", "e-group", "f-mention", "g-reply", "h-reaction", "i-request", "j-countdown",
@@ -94,7 +92,7 @@ final class InAppNoticeCaptureTests: XCTestCase {
 
     /// Beside a chat open in the side pane, where there is one: another chat's card is over the page.
     func testCaptureBesidePane() throws {
-        let (server, app, card) = try launch("paper", extra: ["-PlainMessagesOpen", "conversation:1"])
+        let (server, app, card) = try launch(extra: ["-PlainMessagesOpen", "conversation:1"])
         defer { server.stop() }
         arrive(13)
         XCTAssertTrue(card.waitForExistence(timeout: 5))
@@ -103,12 +101,12 @@ final class InAppNoticeCaptureTests: XCTestCase {
         report(app, card)
     }
 
-    private func launch(_ look: String, extra: [String] = []) throws -> (TestServer, XCUIApplication, XCUIElement) {
+    private func launch(extra: [String] = []) throws -> (TestServer, XCUIApplication, XCUIElement) {
         let server = try TestServer()
         try server.start()
         let app = XCUIApplication.introSeen()
         app.launchArguments += [
-            "-PlainNoLaunchSearch", "-PlainMessagesDesign", "standard", "-PlainInAppNotices", look, "-PlainHapticLog",
+            "-PlainNoLaunchSearch", "-PlainMessagesDesign", "standard", "-PlainInAppNotices", "-PlainHapticLog",
             "-PlainOpen", "http://" + server.address("/article"),
         ] + extra
         app.launch()
@@ -128,17 +126,17 @@ final class InAppNoticeCaptureTests: XCTestCase {
         pause(0.3)
     }
 
-    private func film(_ look: String, _ appearance: XCUIDevice.Appearance, isPrivate: Bool = false) throws {
+    private func film(_ appearance: XCUIDevice.Appearance, isPrivate: Bool = false) throws {
         let server = try TestServer()
         try server.start()
         defer { server.stop() }
         XCUIDevice.shared.appearance = appearance
         defer { XCUIDevice.shared.appearance = .light }
-        let name = "\(look)-\(isPrivate ? "private" : appearance == .dark ? "dark" : "light")"
+        let name = "paper-\(isPrivate ? "private" : appearance == .dark ? "dark" : "light")"
         let app = XCUIApplication.introSeen()
         let page = "http://" + server.address("/article")
         app.launchArguments += [
-            "-PlainNoLaunchSearch", "-PlainMessagesDesign", "standard", "-PlainInAppNotices", look, "-PlainHapticLog",
+            "-PlainNoLaunchSearch", "-PlainMessagesDesign", "standard", "-PlainInAppNotices", "-PlainHapticLog",
         ] + (isPrivate ? ["-PlainOpenPrivate", page] : ["-PlainOpen", page])
         app.launch()
         pause(6)

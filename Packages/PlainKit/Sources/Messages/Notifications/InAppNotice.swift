@@ -205,8 +205,7 @@ public enum InAppNoticeRules {
         public var isCaptured = false
         public var showsChat = false
         public var showsList = false
-        /// An address is being typed, the caret is where the card would be, or one of the app's own
-        /// toasts is answering what the person just did.
+        /// An address is being typed, or the caret is where the card would be.
         public var mustWait = false
         public init() {}
     }

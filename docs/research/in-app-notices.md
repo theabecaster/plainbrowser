@@ -1,6 +1,6 @@
 # In-app notices: research and design (1.0.1)
 
-A push that arrives while Plain is in front shows nothing today. This is what Plain should show instead, what other apps do, and why ours is as it is. Status: design, with a prototype; the look is the lead's to choose.
+A push that arrives while Plain is in front shows nothing today. This is what Plain should show instead, what other apps do, and why ours is as it is. Status: built; the lead chose *Paper* on 2026-12-22.
 
 ## What others do
 
@@ -83,7 +83,7 @@ The push path decides, once. The card reads the notification iOS hands the app a
 
 **What `PaperMetal`'s light would add: nothing on a flat card.** Its light is one number for each direction the paper faces (ambient 0.55, diffuse 0.45, flat exactly 1). A flat card faces one way, so the whole card has one number: about 0.63 as it swings in at 52 degrees, and within 4% of 1 under a finger. One layer over the card draws exactly that. It would add something only if the card bent, with light changing across it. The cost would be the card's pictures drawn and uploaded for every message, a Metal layer with its multisampled targets, a render thread and display link, and a hand-over to the live view at both ends. Choose Metal only if the card must curl. Lane mode-motion also uses Core Animation only, so there is no renderer to share.
 
-**Looks offered**: *Paper* (opaque card, comes down on its hinge), *Glass* (flat, the app's toast material), *Fold* (a note that unfolds; it must first draw itself to a picture on the main thread, so it costs the most as it arrives).
+**Looks tried**, of which Paper was kept: *Paper* (opaque card, comes down on its hinge), *Glass* (flat, the app's toast material), *Fold* (a note that unfolds; it must first draw itself to a picture on the main thread, so it costs the most as it arrives).
 
 ## Never two at once with the phone
 

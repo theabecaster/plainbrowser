@@ -789,8 +789,12 @@ def legal_problems():
     import hashlib
     out = []
     recorded = {}
-    # Without the hash file there is no Spanish legal page to check (it lands with the owner's approval).
+    # No Spanish page and no hash file: there is nothing to check (they land with the owner's
+    # approval). A page without the hash file is one nobody approved.
+    pages = [n for n in ("privacy.es.md", "terms.es.md") if os.path.exists(os.path.join(ROOT, LEGAL_DIR, n))]
     if not os.path.exists(os.path.join(ROOT, LEGAL_HASHES)):
+        if pages:
+            out.append(f"(c) {LEGAL_DIR}/{', '.join(pages)}: {LEGAL_HASHES} with the approved sha256 is missing")
         return out
     for row in read_list(LEGAL_HASHES):
         parts = row[0].split()

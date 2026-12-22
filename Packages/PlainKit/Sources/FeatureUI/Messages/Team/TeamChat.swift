@@ -1653,7 +1653,7 @@ nonisolated public enum TeamWording {
     /// Under each run of automatic answers made on the phone.
     public static let automatic = String(localized: "Automatic")
     /// Under each run of answers the AI wrote (owner, 2026-12-10).
-    public static let ai = "AI"
+    public static let ai = String(localized: "AI")
     public static let composerPlaceholder = String(localized: "Ask about Plain…")
     /// The report card's button and title: the team, never a person's name (owner, 2026-12-17).
     public static let sendToTeam = String(localized: "Send to the Team")

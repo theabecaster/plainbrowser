@@ -187,7 +187,7 @@ final class PackageStripTests: XCTestCase {
 
     private func saveGlyph(carrier: String, in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any).matching(
-            NSPredicate(format: "identifier == 'chat.package.save' AND (label == %@ OR label BEGINSWITH %@)", LF("Save package, %@", carrier), testLanguage == "es" ? "Guardad" : "Saved")
+            NSPredicate(format: "identifier == 'chat.package.save' AND (label == %@ OR label BEGINSWITH %@)", LF("Save package, %@", carrier), LPrefix("Saved, %@"))
         ).firstMatch
     }
 

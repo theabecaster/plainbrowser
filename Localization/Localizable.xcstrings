@@ -2785,6 +2785,16 @@
         }
       }
     },
+    "AI" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "IA"
+          }
+        }
+      }
+    },
     "About" : {
       "localizations" : {
         "es" : {

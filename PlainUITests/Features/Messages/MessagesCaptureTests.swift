@@ -101,7 +101,7 @@ final class MessagesCaptureTests: XCTestCase {
         app.buttons["messages.people.cancel"].firstMatch.tap()
         pause(0.8)
         // Back from the members to Info, then Done.
-        let back = app.buttons["BackButton"].firstMatch
+        let back = app.buttons.matching(NSPredicate(format: "identifier IN {'BackButton', 'chat.info.memberList'}")).firstMatch
         if back.waitFor(timeout: 3) { back.tap() }
         pause(0.8)
         app.buttons[L("Done")].firstMatch.tap()

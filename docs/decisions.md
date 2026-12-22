@@ -20062,3 +20062,30 @@ about y 40 (38 went either way, 40 to 50 always reached the sheet).
   (`-PlainTestDictationAsks`).
 - **"Made for iPhone Duo" needs the phone idiom.** "Both size classes regular" was written when
   Plain ran on iPhones only; every full-screen iPad matches it.
+
+## Browse for Me right after dictation (2026-12-21)
+
+- **Reported** by the owner on the Duo (TestFlight 2612211437): a dictated question followed at once
+  by Browse for Me failed; after a short wait the same question worked. The message was not noted.
+- **Ruled out, from the code and a UI test** (`testBrowseForMeWhileDictating`, both ways in): the
+  tap ends dictation, a result that comes later is dropped, the summary keeps the words in the field,
+  and nothing in the run asks whether Plain is active.
+- **What did overlap:** the run loaded the language model (`prewarm`) on the tap, while the
+  recogniser and the audio session were still being torn down, and wrote with that same session
+  seconds later. After a wait that overlap is gone. That the system's model service then fails or
+  hangs is **inferred**, not seen: a simulator can't show it, and Apple documents no error for
+  it (`prewarm` may only not load "under load"). The old log would not have named it either.
+- **The order now.** Browse for Me stops dictation first. The screen, the search and the pages start
+  at once; only the model waits, for the recogniser's own last call and the inactive audio session,
+  at most `dictationReleaseLimit` (1 s). No fixed delay, and in practice no wait at all: the pages
+  take longer.
+- **A passing failure recovers.** To the one retry (2026-12-03: busy, out of time) are added a model
+  service error the framework has no name for, the model's own cancel, and "unavailable" while the
+  system still says the model is available. The retry uses a new session. A model that is really
+  gone, a refusal and Plain's own mistakes are still said at once.
+- **A stuck model** had no limit: "Writing…" stayed up for good. Twelve seconds of silence
+  (`summaryModelSilence`) now count as out of time.
+- **The log** (category `summary`) names every failed run and the error's domain and code, with the
+  codes under it; never its text, which can quote the question. Category `dictation` says when the
+  recogniser never reported its end.
+- **An empty last result** no longer clears the words already heard.

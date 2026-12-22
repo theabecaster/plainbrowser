@@ -5,6 +5,12 @@
       "comment" : "iOS's permission prompt for Plain (Plain/Info.plist).",
       "extractionState" : "manual",
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Websites you allow can use the camera for calls and photos. In Messages, Plain uses it to take photos and videos you send, your profile photo or a group's photo, and to scan a friend's code. AutoFill uses it to read a card you scan."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -17,6 +23,12 @@
       "comment" : "iOS's permission prompt for Plain (Plain/Info.plist).",
       "extractionState" : "manual",
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Face ID unlocks your private tabs after you leave Plain, shows your hidden messages, and confirms it's you before a saved card is filled or shown."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -29,6 +41,12 @@
       "comment" : "iOS's permission prompt for Plain (Plain/Info.plist).",
       "extractionState" : "manual",
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pages on your network, such as a router or a printer, open when you go to them. People Nearby uses it to find people next to you."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -41,6 +59,12 @@
       "comment" : "iOS's permission prompt for Plain (Plain/Info.plist).",
       "extractionState" : "manual",
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Websites you allow can see your location, for maps and places nearby."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -53,6 +77,12 @@
       "comment" : "iOS's permission prompt for Plain (Plain/Info.plist).",
       "extractionState" : "manual",
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Websites you allow can use the microphone, for calls and voice. The microphone in the search field turns what you say into text on your device. In Messages, it records the sound of videos you take."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -65,6 +95,12 @@
       "comment" : "iOS's permission prompt for Plain (Plain/Info.plist).",
       "extractionState" : "manual",
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Photos and videos you save from websites and Messages go to your photo library. Plain can only add to it, never see it."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
@@ -77,6 +113,12 @@
       "comment" : "iOS's permission prompt for Plain (Plain/Info.plist).",
       "extractionState" : "manual",
       "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The microphone in the search field turns what you say into text. It happens on your device; nothing you say is sent anywhere."
+          }
+        },
         "es" : {
           "stringUnit" : {
             "state" : "translated",

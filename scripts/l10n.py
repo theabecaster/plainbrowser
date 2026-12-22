@@ -865,6 +865,9 @@ def cmd_lint(args):
     for k, e in info.items():
         if k not in plist:
             problems.append(f"(c) {INFOPLIST_CATALOG}: {k} is not in {INFOPLIST}")
+        # Without its English here the compiler writes the key itself into en.lproj, and iOS shows it.
+        elif [val for _, val, _ in units(e.get("localizations", {}).get("en", {}))] != [plist[k]]:
+            problems.append(f"(b) {INFOPLIST_CATALOG}: {k}'s English is not {INFOPLIST}'s sentence")
         check_translation(k, e, problems, set())
     # AppShortcuts.xcstrings: the Siri and Spotlight phrases.
     phrases = load(SHORTCUTS_CATALOG)["strings"]

@@ -60,10 +60,15 @@ TestFlight build from `dev`, quickly. It skips the queue of bigger work; the per
 
 ## Branches
 
-`dev` is where work happens, and every TestFlight build is cut from `dev`. `main` holds production
-builds only: `dev` is merged into `main` when there is a release candidate for the App Store, never
-for a TestFlight build (owner, 2026-12-09). After the App Store
-launch, production fixes go on `release/<version>` branches.
+`dev` is where work happens, and every TestFlight build is cut from `dev`. `main` is always what is
+in production (owner, 2026-12-22).
+
+Each App Store version gets a `release/<version>` branch, cut from `dev` at its release candidate and
+frozen: `release/1.0.0` is the 1.0 submitted on 2026-12-22 (build 2612220022; the App Store calls the
+version `1.0`, and `project.yml` there says so). A rejection or a production bug is fixed on that
+branch and built from it. When the fix ships, the release branch is merged into `main`, and always
+back into `dev`, so the next version has it too. `dev` moves to the next version as soon as a
+release branch is cut.
 
 ## Keeping it lean
 

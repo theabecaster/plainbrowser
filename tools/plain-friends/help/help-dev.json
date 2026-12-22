@@ -15459,6 +15459,18 @@
      "text": "The Messages button no longer sits beside the search field while you type."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.0.1",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "passport",
+     "text": "The rows in your Passport line up, with one arrow at the edge."
+    }
+   ]
   }
  ]
 }

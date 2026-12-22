@@ -184,7 +184,8 @@ kind fits, add one here with a reason, and a test in `MotionKindsTests` for the 
 | Crossfading two contents in one place (a photo over an initial, a new text) | `Motion.crossfadeDuration` or `suggestionFade` | 0.2 s / 0.12 s linear | Opacities add to one; nothing dims to empty |
 | Reduce Motion, any move | `Motion.animate(_:crossfading:)`, SwiftUI `Motion.orCrossfade(_:)` | 0.2 s crossfade | One fallback everywhere |
 
-`IntroMotion` keeps its own choreography (the dawn, the steps); its `crossfade` is the same 0.2 s
+`IntroMotion` keeps its own choreography (the dawn, the steps); a headline that changes in place
+(the default page, the account page) crossfades with its next words in the same room; its `crossfade` is the same 0.2 s
 crossfade and should point at `Motion.crossfadeAnimation`.
 
 ## 4. Transition patterns
@@ -346,7 +347,9 @@ Design so it passes:
 5. **The first frame is the tap's.** The work in the tap's turn fits one 120 Hz frame (8 ms);
    anything heavier starts after the first frame.
 6. **Loops only on screen.** A repeating effect stops when its view leaves the window or the
-   wait ends.
+   wait ends. At rest nothing asks for frames. What moves for minutes (a countdown's ring) runs
+   at a clock's rate, `CAFrameRateRange(8, 15, 0)`: nobody can see it move, and the screen may
+   rest (heat, battery).
 7. **Signpost every user-visible transition**: an interval from the input to rest
    (`Signposts.signposter.beginInterval` / `endInterval` in the completion), an event for an
    instant change. Name it in the screen's signpost file and its state-rules row.

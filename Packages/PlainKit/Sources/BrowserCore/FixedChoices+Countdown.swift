@@ -21,6 +21,10 @@ extension FixedChoices {
     public static let messagesCountdownMaxExtensions = 3
     /// The ring's line, as a share of its side: thin, the bubble's text leads (§4.1).
     public static let messagesCountdownRingLine = 0.14
+    /// How many frames a second the ring's fill may ask for: Apple's range for a clock or a
+    /// progress bar. It fills for minutes, a fraction of a point a second, so the picture is the
+    /// same as at the full rate and the screen may rest (heat, battery; owner, 2026-12-21).
+    public static let messagesCountdownRingRate = (minimum: 8, maximum: 15)
     /// The most characters of a countdown's message the Live Activity shows (owner, 2026-12-14:
     /// "put the message; if it's too long use the on-device model to shorten it"). 32 fits one
     /// line of the expanded Dynamic Island's title on the narrowest iPhone at the default size;

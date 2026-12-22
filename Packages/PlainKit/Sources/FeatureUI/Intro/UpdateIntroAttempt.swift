@@ -115,8 +115,9 @@ public protocol UpdateIntroHost: AnyObject {
     var updateIntroSearchUnchanged: Bool { get }
     /// Removes the `.updateIntro` keyboard hold (nothing when not held).
     func releaseUpdateIntroHold(reload: Bool)
-    /// Step 7: builds the intro's window and makes it key and visible.
-    func presentUpdateIntro(_ intro: UpdateIntro, generation: Int)
+    /// Step 7: builds the intro's window with `slides`, the ones this person needs, and makes it
+    /// key and visible.
+    func presentUpdateIntro(_ intro: UpdateIntro, slides: [UpdateIntroSlide], generation: Int)
     /// Takes the window down: an ordinary close dissolves it (focus first, when `restoreFocus`), a
     /// command or a disconnection removes it at once. Releases the hold (reloading the keyboard
     /// unless the close is abrupt), and calls
@@ -338,9 +339,12 @@ public final class UpdateIntroAttempt {
         waitTask?.cancel()
         waitTask = nil
         let build = Signposts.signposter.beginInterval(Signposts.updateIntroBuild, "\(intro.id, privacy: .public)")
+        // Chosen now, not with the check: an account made during the splash drops its page. Chosen
+        // once: what validation passes is what shows. A forced run shows them all.
+        let slides = override.forcesDue ? intro.slides : intro.eligibility.dueSlides(of: intro)
         let reason = UpdateIntroRules.validate(
             ending: ending, check: answer, override: override,
-            seen: UpdateIntroGate.isSeen(intro, defaults: defaults), stillDue: intro.eligibility.stillDue(),
+            seen: UpdateIntroGate.isSeen(intro, defaults: defaults), stillDue: !slides.isEmpty && intro.eligibility.stillDue(),
             blocker: host.updateIntroBlocker(),
             // A return to Plain is no launch: the slot is taken so no tip follows, but a tip
             // this process already showed never holds the intro back.
@@ -348,11 +352,12 @@ public final class UpdateIntroAttempt {
         )
         if let reason {
             Signposts.signposter.endInterval(Signposts.updateIntroBuild, build, "abandoned")
+            if slides.isEmpty { UpdateIntroGate.markSeen(intro, defaults: defaults) }
             abandon(reason)
             return
         }
         phase = .shown
-        host.presentUpdateIntro(intro, generation: generation)
+        host.presentUpdateIntro(intro, slides: slides, generation: generation)
         UpdateIntroGate.markSeen(intro, defaults: defaults)
         UpdateIntroGate.markShownThisLaunch()
         Signposts.signposter.endInterval(Signposts.updateIntroBuild, build, "shown")
@@ -454,7 +459,7 @@ public final class UpdateIntroAttempt {
         self.host = host
         answer = nil
         phase = .shown
-        host.presentUpdateIntro(intro, generation: generation)
+        host.presentUpdateIntro(intro, slides: intro.slides, generation: generation)
         UpdateIntroGate.markSeen(intro, defaults: defaults)
         Signposts.signposter.emitEvent(Signposts.updateIntroDecide, "\(intro.id, privacy: .public) replay")
         return true

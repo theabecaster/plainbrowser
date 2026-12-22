@@ -1770,7 +1770,9 @@ that must never set off `safety`) and `lines` (`docs/help/lines.json`: per langu
 
 **Layer 1's decision** (§4.3, the same in Swift and in the reference `scripts/help-eval.py`):
 BM25 (k1 1.2, b 0.75) over title ×2, keys ×3, body ×1; folded case and accents; a trailing "s"
-trimmed on words over 3 letters; stop words out; then the order of §4.3. Thresholds are
+trimmed on words over 3 letters; stop words out; since 2026-12-21 raised by how close the question is
+to one of the article's titles, keys or asks (decisions.md, "Plain Team's phone answers the question
+an article names"); then the order of §4.3. Thresholds are
 `FixedChoices` values tuned on the eval and mirrored in the script.
 As built (the script's constants block and `decide()` are the reference; Swift `HelpDecider`
 mirrors it, checked row for row against `help-eval.py --dump`): one index over both languages (keys

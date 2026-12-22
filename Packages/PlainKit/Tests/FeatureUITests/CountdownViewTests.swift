@@ -61,6 +61,20 @@ struct CountdownViewTests {
         #expect(abs(CountdownRingView.minuteStep(c, now: start.addingTimeInterval(150)) - 0.2) < 0.001)
     }
 
+    #if DEBUG
+    /// The ring fills for minutes: never above a clock's rate, so the screen can rest.
+    @Test func theRingFillsAtAClocksRate() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        let ring = CountdownRingView(frame: CGRect(x: 0, y: 0, width: 22, height: 22))
+        window.addSubview(ring)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        ring.show(countdown(start: Date(), seconds: 600), now: Date(), reduceMotion: false)
+        let rate = try #require(ring.fillingRate)
+        #expect(rate.maximum <= 15)
+    }
+    #endif
+
     /// Zero: "Now" until settle, then the record (§4.1).
     @Test func zeroCardState() {
         let start = Date().addingTimeInterval(-700)

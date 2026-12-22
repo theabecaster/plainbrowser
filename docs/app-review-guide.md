@@ -125,7 +125,7 @@ one line on it, so the reviewer knows what to expect.
 | Sign in with Apple tokens revoked on deletion | `auth/revocation.go` calls Apple's `/auth/revoke` | Done |
 | Sign in with Apple server notifications | Endpoint built. The URL must be set on the production App ID | **Owner** (readiness to-do 7) |
 | 4.8: a privacy-preserving login beside any third-party login | Plain has no third-party login: its own email sign-in plus Sign in with Apple | Done |
-| The app usable without an account where it can be | Browsing needs none. The intro's Messages step has Not Now | Done |
+| The app usable without an account where it can be | Browsing needs none. The intro's account page has Not Now | Done |
 
 ### Privacy (5.1.1, 5.1.2)
 

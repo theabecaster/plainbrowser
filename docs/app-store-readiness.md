@@ -249,7 +249,7 @@ not linked). **2026-12-20:** the published label has the same 12. AutoFill (2026
 
 | Rule | Status | Notes |
 |---|---|---|
-| Browsing without an account (5.1.1(v)) | **Done** | The browser needs no account; the intro's Messages step has Not Now |
+| Browsing without an account (5.1.1(v)) | **Done** | The browser needs no account; the intro's account page has Not Now |
 | Delete Account in the app (5.1.1(v)) | **Done** | Passport > Delete Account (and on the ban notice), after a fresh sign-in |
 | Sign in with Apple revoked on deletion | **Done** | `server/internal/auth/revocation.go` calls Apple's `/auth/revoke` |
 | Sign in with Apple server notices | **Done; Owner** | `POST /v1/auth/apple/notifications` handles `consent-revoked` and `account-delete`. **Owner:** set `https://api.plainbrowser.com/v1/auth/apple/notifications` as the production App ID's Sign in with Apple server-to-server notification endpoint |

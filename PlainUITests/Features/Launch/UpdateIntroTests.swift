@@ -248,6 +248,17 @@ final class UpdateIntroTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Launch Page"].waitFor(timeout: 10), "the page is not back")
         app.terminate()
 
+        // Then the setup they lack (here the account; the default page is off in test runs).
+        app = XCUIApplication.isolated()
+        app.launchArguments += arguments + ["-PlainSplash"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["introSetup"].waitFor(timeout: 15), "the setup intro did not show")
+        XCTAssertTrue(app.buttons["introMessagesApple"].waitFor(timeout: 5))
+        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "setup is not news")
+        app.buttons["introNotNow"].tap()
+        XCTAssertTrue(app.staticTexts["introSetup"].waitForNonExistence(timeout: 5), "the setup intro stayed")
+        app.terminate()
+
         // And then none: the launch after shows the page alone.
         app = XCUIApplication.isolated()
         app.launchArguments += arguments + ["-PlainSplash"]
@@ -255,7 +266,7 @@ final class UpdateIntroTests: XCTestCase {
         let report = app.descendants(matching: .any).matching(identifier: "plainLaunchSplash").firstMatch
         XCTAssertTrue(report.waitFor(timeout: 10), "the splash did not end")
         pause(2)
-        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "an update intro showed a second time")
+        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists || app.staticTexts["introSetup"].exists, "an update intro showed a second time")
     }
 
     /// Someone signed in to Messages updates (owner bug, build 2612191241): Messages' check
@@ -282,7 +293,7 @@ final class UpdateIntroTests: XCTestCase {
         let report = app.descendants(matching: .any).matching(identifier: "plainLaunchSplash").firstMatch
         XCTAssertTrue(report.waitFor(timeout: 10), "the splash did not end")
         pause(2)
-        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "an update intro showed a second time")
+        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists || app.staticTexts["introSetup"].exists, "an update intro showed a second time")
     }
 
     /// A new install (owner, 2026-12-19): onboarding, and never an update intro, in that launch
@@ -311,10 +322,43 @@ final class UpdateIntroTests: XCTestCase {
         XCTAssertTrue(report.waitFor(timeout: 10), "the splash did not end")
         pause(2)
         XCTAssertFalse(app.buttons["introSkip"].exists, "onboarding showed twice")
-        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "a new user met an update intro")
+        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists || app.staticTexts["introSetup"].exists, "a new user met an update intro")
         leaveAndReturn(app)
         pause(2)
-        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "a new user met an update intro on a return")
+        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists || app.staticTexts["introSetup"].exists, "a new user met an update intro on a return")
+    }
+
+    /// An existing tester who lacks both: the default page, then the account page, once. The keys
+    /// say the earlier intros are over (`-PlainUpdateIntroNewest`); the real check decides.
+    func testTheSetupIntroShowsBothPagesOnce() {
+        let arguments = ["-PlainTestStore", "-PlainIntroSeen", "YES", "-PlainRespectUpdateIntroSeen", "-PlainUpdateIntroNewest", "3",
+                         "-PlainForceDefaultBrowserPrompts", "-PlainDefaultBrowserAnswer", "default", "-PlainSplash"]
+        var app = XCUIApplication.isolated()
+        app.launchArguments += arguments + ["-PlainResetStore"]
+        app.launch()
+        XCTAssertTrue(app.buttons["introSetDefault"].waitFor(timeout: 15), "the default page did not show")
+        XCTAssertTrue(app.staticTexts["introSetup"].exists)
+        XCTAssertFalse(app.buttons["introSkip"].exists, "Not Now is the way on")
+        pause(1.2)
+        shot("update-setup-default-\(tag)")
+        app.buttons["introSetDefault"].tap()
+        app.leaveForSettingsAndReturn()
+        XCTAssertTrue(app.buttons["introNext"].waitFor(timeout: 5), "the answer did not come")
+        app.buttons["introNext"].tap()
+        XCTAssertTrue(app.buttons["introMessagesApple"].waitFor(timeout: 5), "the account page did not follow")
+        pause(1.2)
+        shot("update-setup-account-\(tag)")
+        app.buttons["introNotNow"].tap()
+        assertSearchFieldFocused(app)
+        app.terminate()
+
+        app = XCUIApplication.isolated()
+        app.launchArguments += arguments
+        app.launch()
+        let report = app.descendants(matching: .any).matching(identifier: "plainLaunchSplash").firstMatch
+        XCTAssertTrue(report.waitFor(timeout: 10), "the splash did not end")
+        pause(2)
+        XCTAssertFalse(app.staticTexts["introSetup"].exists, "the setup intro showed a second time")
     }
 
     /// Goes to the Home Screen and comes back: a return to a suspended Plain, not a launch.
@@ -360,16 +404,16 @@ final class UpdateIntroTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "an update intro showed twice in one process")
         app.terminate()
 
-        // A later cold launch (or a further update): nothing.
+        // A later cold launch (or a further update) with nothing left to set up: nothing.
         app = XCUIApplication.isolated()
-        app.launchArguments += arguments
+        app.launchArguments += arguments + ["-PlainUpdateIntroSignedIn"]
         app.launch()
         let report = app.descendants(matching: .any).matching(identifier: "plainLaunchSplash").firstMatch
         XCTAssertTrue(report.waitFor(timeout: 10), "the splash did not end")
         pause(2)
         leaveAndReturn(app)
         pause(2)
-        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists, "an update intro showed a second time")
+        XCTAssertFalse(app.staticTexts["updateIntroNewInPlain"].exists || app.staticTexts["introSetup"].exists, "an update intro showed a second time")
     }
 
     /// The splash keeps the touch that ends it, so that touch starts nothing: the intro still
@@ -403,7 +447,7 @@ final class UpdateIntroTests: XCTestCase {
         app.launchArguments += ["-PlainInMemoryStore", "-PlainShowIntro", "-PlainIntroMessages", "-PlainIntroStart", "messages"]
         app.launch()
         XCTAssertTrue(app.buttons["introMessagesApple"].waitFor(timeout: 15), "the Messages step did not show")
-        XCTAssertTrue(app.buttons["introSkip"].exists, "onboarding keeps Skip")
+        XCTAssertFalse(app.buttons["introSkip"].exists, "the tour is over: Not Now is the way on")
         pause(1.2)
         shot("onboarding-messages-\(tag)")
         app.buttons["introNotNow"].tap()

@@ -252,6 +252,36 @@ final class SideTabsViewTests: XCTestCase {
         XCTAssertEqual(cells.map(\.showsLeadingDivider), [false, false, false, true], "none at the start or beside the plate")
     }
 
+    /// At the largest text size a tab's title, a split's, the × and "+N" stay as large as at the
+    /// largest ordinary size: the strip's height is fixed (duo-ax-layout). The titles take the
+    /// app's own text size, which a unit test cannot set, so their fonts are asked for one;
+    /// `StripEdgeTests/testCaptureTheStripAtTheLargestText` shows them drawn.
+    func testTheStripsTextStopsAtTheLargestOrdinarySize() throws {
+        let largest = UITraitCollection(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge)
+        let ordinary = UITraitCollection(preferredContentSizeCategory: .extraExtraExtraLarge)
+        let title = UIFont.preferredFont(forTextStyle: .footnote, compatibleWith: ordinary)
+        XCTAssertLessThanOrEqual(title.lineHeight, TabStripViewController.tabHeight, "a title fits its tab")
+        XCTAssertEqual(TabStripCell.titleFont(focused: true, compatibleWith: largest).pointSize, title.pointSize, "a tab's title")
+        XCTAssertEqual(SplitStripCell.titleFont(onScreen: true, compatibleWith: largest).pointSize, title.pointSize, "a split's title")
+        // Enough tabs to run past the row's end, where "+N" counts the rest.
+        window.traitOverrides.preferredContentSizeCategory = largest.preferredContentSizeCategory
+        let strip = showStrip(FakeSideTabs(count: 40, cached: true))
+        let count = try XCTUnwrap(strip.view.subviews.compactMap { $0 as? UILabel }.first { $0.text?.hasPrefix("+") == true })
+        XCTAssertEqual(count.font.pointSize, UIFont.preferredFont(forTextStyle: .caption2, compatibleWith: ordinary).pointSize, "+N")
+        let shown = try XCTUnwrap(strip.collectionView.visibleCells.compactMap { $0 as? TabStripCell }.first { $0.showsOpaquePlate })
+        let close = try XCTUnwrap(shown.closeControls.first as? UIButton)
+        XCTAssertEqual(close.traitCollection.preferredContentSizeCategory, ordinary.preferredContentSizeCategory, "the ×")
+    }
+
+    /// Up to that size the strip's titles still follow the text size.
+    func testTheStripsTitlesGrowAtTheOrdinaryTextSizes() {
+        let sizes = [UIContentSizeCategory.small, .large, .extraExtraExtraLarge].map {
+            TabStripCell.titleFont(focused: true, compatibleWith: UITraitCollection(preferredContentSizeCategory: $0)).pointSize
+        }
+        XCTAssertLessThan(sizes[0], sizes[1])
+        XCTAssertLessThan(sizes[1], sizes[2])
+    }
+
     private func showStrip(_ data: FakeSideTabs, width: CGFloat = 927) -> TabStripViewController {
         let strip = TabStripViewController(dataSource: data)
         let host = UIViewController()

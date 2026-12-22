@@ -411,6 +411,13 @@ public enum FixedChoices {
     /// (`UIApplication.isDefault(_:)`), so at least two stay for the return from Settings after
     /// the card's button (the ask that matters most).
     public static let defaultBrowserScheduledAnswers = 2
+    /// The intro's default page asks the system after at most 2 trips to Settings. With the ask
+    /// after the splash that is three of the year's four answers, so one is left for later. A third
+    /// trip still opens Settings; its return only offers the way on.
+    public static let defaultBrowserIntroTrips = 2
+    /// And only while fewer than 3 answers came in the last year: someone who used Plain before the
+    /// page existed may have spent some, and one of the four still stays for later.
+    public static let defaultBrowserIntroAnswers = 3
     /// After a rate-limit error without a retry date, or any other failure, Plain waits a day
     /// before asking again (meanwhile the last answer, or else the card, stands): failures don't
     /// repeat on every return to the app.
@@ -1272,6 +1279,10 @@ public enum FixedChoices {
     /// On a phone with a Dynamic Island a full sheet's handle clears it anyway (top at y 62); one
     /// rule for all is simpler.
     public static let fittedSheetTopGap: Double = 28
+    /// How far above the window's bottom edge UIKit floats a bottom sheet (measured on the Duo's
+    /// outer screen, 2026-12-21: a 461 pt detent over a 34 pt safe area has its top at y 175 of
+    /// 678). A sheet that must start below the system's clock and battery ring counts it.
+    public static let floatingSheetInset: Double = 8
     /// The top bar's address pill at its widest: about Safari's address field there. Wider, an
     /// address reads as a sentence across the screen and the buttons drift from it.
     public static let topBarPillMaxWidth: Double = 560

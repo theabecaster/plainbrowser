@@ -346,7 +346,7 @@ struct PassportSignUpView: View {
                 .transition(PassportMotion.swap(reduceMotion: reduceMotion))
                 .accessibilityAddTraits(.isHeader)
             if !isProfile {
-                Text("Message friends who use Plain.")
+                Text(PassportWords.accountLine)
                     .font(.subheadline)
                     .foregroundStyle(Style.inkSecondary)
                     .transition(PassportMotion.swap(reduceMotion: reduceMotion))

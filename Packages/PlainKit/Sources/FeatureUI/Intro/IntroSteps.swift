@@ -289,6 +289,8 @@ private struct PromiseStep: View {
                 .font(.title3)
                 .opacity(0.75)
                 .multilineTextAlignment(.center)
+                // At the largest sizes on a small screen it shrinks to two lines, never cut short.
+                .minimumScaleFactor(0.5)
                 .padding(.top, 14)
                 .entrance(2)
             Spacer(minLength: 20)

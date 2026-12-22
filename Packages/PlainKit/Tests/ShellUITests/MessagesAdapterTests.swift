@@ -522,7 +522,8 @@ struct MessagesAdapterTests {
         await until { row(model)?.preview.contains("search engine?") == true || team.entries.count > 1 }
         await until { team.latest.map { $0.date == row(model)?.date } == true }
         let shown = try #require(row(model))
-        #expect(shown.date > hello && shown.preview.contains(try #require(team.latest).text))
+        let latest = try #require(team.latest)
+        #expect(shown.date > hello && shown.preview.contains(latest.text))
         let log = try #require(service.account.account.flatMap { service.teamHelpLogURL(account: $0.id) })
         await until { (try? String(contentsOf: log, encoding: .utf8))?.contains("search engine") == true }
 

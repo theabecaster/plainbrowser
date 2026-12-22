@@ -99,6 +99,200 @@ import Testing
         #expect(await !pair.ana.engine.readReceiptsOn())
     }
 
+    /// A new name that could not be marked as owed to the conversations (`profile_sent = 0`):
+    /// friends still hear it once writes work again, with nothing written to them meanwhile, and
+    /// the tries are spaced out, never a tight loop on a disk that stays full.
+    @Test func aRenameThatCannotBeMarkedReachesTheFriendLater() async throws {
+        let pair = try await Pair.friends()
+        let ana = await pair.ana.accountID
+        try await pair.ana.failWrites(.update, on: "conversation")
+        try await pair.ana.engine.setProfile(MessagesProfile(name: "Ana L."))
+        try await eventually("it waits longer each time") {
+            let waits = pair.sleeps.all
+            return FixedChoices.messagesHistoryRetryBackoff.prefix(3).allSatisfy(waits.contains)
+        }
+        #expect(await pair.ben.storedName(of: ana) != "Ana L.")
+
+        try await pair.ana.healWrites(.update, on: "conversation")
+        try await eventually("Ben has the new name") { await pair.ben.storedName(of: ana) == "Ana L." }
+        await pair.stop()
+    }
+
+    /// The same when the mark was stored and the profile itself could not be queued.
+    @Test func aRenameThatCannotBeQueuedReachesTheFriendLater() async throws {
+        let pair = try await Pair.friends()
+        let ana = await pair.ana.accountID
+        try await pair.ana.failWrites(.insert, on: "outbox")
+        try await pair.ana.engine.setProfile(MessagesProfile(name: "Ana L."))
+        try await settle()
+        #expect(await pair.ben.storedName(of: ana) != "Ana L.")
+
+        try await pair.ana.healWrites(.insert, on: "outbox")
+        try await eventually("Ben has the new name") { await pair.ben.storedName(of: ana) == "Ana L." }
+        await pair.stop()
+    }
+
+    /// A new photo whose profile cannot be queued is uploaded once, however many tries its write
+    /// takes: the server counts uploads, and each one leaves a copy there.
+    @Test func aPhotoThatCannotBeQueuedIsUploadedOnce() async throws {
+        let pair = try await Pair.friends()
+        try await pair.ana.failWrites(.insert, on: "outbox")
+        let before = await pair.server.attachments.count
+        try await pair.ana.engine.setProfile(MessagesProfile(name: "Ana L.", photoJPEG: ProfilePhotoTests.photo(red: 0.9)))
+        try await eventually("the photo goes up") { await pair.server.attachments.count > before }
+        try await settle()
+        try await pair.ana.healWrites(.insert, on: "outbox")
+        let ana = await pair.ana.accountID
+        try await eventually("Ben has the new name") { await pair.ben.storedName(of: ana) == "Ana L." }
+        try await eventually("Ben hears of the photo") { await pair.ben.namesAPhoto(of: ana) }
+        #expect(await pair.server.attachments.count == before + 1)
+        await pair.stop()
+    }
+
+    /// Plain ends while the new name is still owed: the next run tells the friends.
+    @Test func aRenameStillOwedOutlivesTheRun() async throws {
+        let server = FakeServer()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-messages-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let sleep: @Sendable (TimeInterval) async -> Void = { _ in try? await Task.sleep(for: .milliseconds(5)) }
+        let ana = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", directory: directory, sleep: sleep)
+        let ben = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", sleep: sleep)
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await ben.signUp(name: "ben", handle: "ben")
+        await ana.engine.setActive(true)
+        await ben.engine.setActive(true)
+        let anaID = await ana.accountID
+        let chat = try await ana.engine.openConversation(withAccount: await ben.accountID)
+        _ = await ana.send("one", in: chat)
+        try await eventually("one arrives") { await ben.texts(in: chat) == ["one"] }
+        try await ana.failWrites(.update, on: "conversation")
+        try await ana.engine.setProfile(MessagesProfile(name: "Ana L."))
+        try await ana.engine.closeForTest()
+        await ana.probe.stop()
+
+        let again = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", secrets: ana.secrets, directory: directory, sleep: sleep)
+        await again.engine.setActive(true)
+        try await eventually("Ben has the new name") { await ben.storedName(of: anaID) == "Ana L." }
+        for d in [again, ben] {
+            await d.engine.setActive(false)
+            await d.probe.stop()
+        }
+    }
+
+    /// A pin whose write failed (here a code the person verified) counts at once and is stored
+    /// once writes work again, with the newest pin winning over the one that failed.
+    @Test func aVerificationThatCannotBeStoredIsStoredLater() async throws {
+        let pair = try await Pair.friends()
+        let ben = try #require(ID16(uuidString: await pair.ben.accountID))
+        var verified = try #require(await pair.ana.engine.pin(of: ben))
+        verified.markVerified()
+        try await pair.ana.failWrites(.update, on: "contact")
+        await pair.ana.engine.saveTrust(verified)
+        #expect(await pair.ana.engine.pin(of: ben)?.state == .verified)
+        #expect(await pair.ana.storedKeyState(of: ben) == 0)
+
+        try await pair.ana.healWrites(.update, on: "contact")
+        try await eventually("the verified pin is stored") { await pair.ana.storedKeyState(of: ben) == 1 }
+        await pair.stop()
+    }
+
+    /// An Accept whose write failed is stored later with all it settles: the key change's row
+    /// says it was accepted, and a hold is never what the next launch finds.
+    @Test func anAcceptThatCannotBeStoredSettlesItsRowLater() async throws {
+        let pair = try await Pair.friends()
+        let ben = try #require(ID16(uuidString: await pair.ben.accountID))
+        var held = try #require(await pair.ana.engine.pin(of: ben))
+        held.holdForReview(source: .outOfBand(nowMs: 1))
+        await pair.ana.engine.saveTrust(held)
+        #expect(await pair.ana.storedKeyState(of: ben) == 2)
+        #expect(await pair.ana.waitingKeyRows() == 1)
+
+        try await pair.ana.failWrites(.update, on: "contact")
+        await pair.ana.engine.acceptCandidate(ben, verified: false)
+        #expect(await pair.ana.engine.pin(of: ben)?.state == .tofu)
+        #expect(await pair.ana.storedKeyState(of: ben) == 2)
+
+        try await pair.ana.healWrites(.update, on: "contact")
+        try await eventually("the accepted pin is stored") { await pair.ana.storedKeyState(of: ben) == 0 }
+        #expect(await pair.ana.waitingKeyRows() == 0)
+        await pair.stop()
+    }
+
+    /// A trust choice the account's record could not take goes there later, so the account's
+    /// other phones follow it.
+    @Test func aTrustChoiceThatCannotBeNotedReachesTheAccountLater() async throws {
+        let pair = try await Pair.friends()
+        let ben = try #require(ID16(uuidString: await pair.ben.accountID))
+        var verified = try #require(await pair.ana.engine.pin(of: ben))
+        verified.markVerified()
+        await pair.ana.engine.saveTrust(verified)
+        try await pair.ana.failWrites(.insert, on: "engine_value")
+        await pair.ana.engine.noteTrustChoice(ben)
+        #expect(await pair.ana.engine.accountTrust(ben)?.verified != true)
+
+        try await pair.ana.healWrites(.insert, on: "engine_value")
+        try await eventually("the account has the choice") { await pair.ana.engine.accountTrust(ben)?.verified == true }
+        await pair.stop()
+    }
+
+    /// Receipts whose write failed go once writes work again, with no new message needed.
+    @Test func receiptsThatCannotBeStoredGoLater() async throws {
+        let pair = try await Pair.friends()
+        try await pair.ben.failWrites(.insert, on: "outbox")
+        _ = await pair.ana.send("three", in: pair.conversation)
+        try await eventually("three arrives") { await pair.ben.texts(in: pair.conversation).last == "three" }
+        try await settle()
+        #expect(await pair.ana.item("three", in: pair.conversation)?.delivery ?? .sending < .delivered)
+
+        try await pair.ben.healWrites(.insert, on: "outbox")
+        try await eventually("delivered at last") { await pair.ana.item("three", in: pair.conversation)?.delivery ?? .sending >= .delivered }
+        await pair.stop()
+    }
+
+    /// A draft whose write failed is stored once writes work again.
+    @Test func aDraftThatCannotBeStoredIsStoredLater() async throws {
+        let pair = try await Pair.friends()
+        try await pair.ana.failWrites(.insert, on: "draft")
+        await pair.ana.engine.setDraft("see you at", conversationID: pair.conversation)
+        try await pair.ana.healWrites(.insert, on: "draft")
+        try await eventually("the draft is stored") { await pair.ana.storedDraft(in: pair.conversation) == "see you at" }
+        await pair.stop()
+    }
+
+    /// What happens to a chat's field while a failed draft waits for its next try decides: a
+    /// newer draft, a sent message and a deleted chat end the old one; a notification reply kept
+    /// as the draft joins it.
+    @Test func aWaitingDraftNeverReplacesWhatCameAfterIt() async throws {
+        let hold = Flag(), release = Flag()
+        let pair = try await Pair.friends(beforeSleep: { seconds in
+            guard hold.isSet, seconds == FixedChoices.messagesWriteRetryDelay else { return }
+            while !release.isSet { try? await Task.sleep(for: .milliseconds(5)) }
+        })
+        let engine = pair.ana.engine, chat = pair.conversation
+        let group = try await engine.createGroup(name: "Trip", memberAccountIDs: [await pair.ben.accountID])
+        let gone = try await engine.createGroup(name: "Old", memberAccountIDs: [await pair.ben.accountID])
+        let replied = try await engine.createGroup(name: "Replied", memberAccountIDs: [await pair.ben.accountID])
+        await engine.setDraft("stored", conversationID: replied)
+        hold.set()
+        try await pair.ana.failWrites(.insert, on: "draft")
+        await engine.setDraft("old words", conversationID: chat)
+        await engine.setDraft("sent words", conversationID: group)
+        await engine.setDraft("deleted words", conversationID: gone)
+        await engine.setDraft("typed words", conversationID: replied)
+        try await pair.ana.healWrites(.insert, on: "draft")
+
+        await engine.setDraft("new words", conversationID: chat)
+        _ = await pair.ana.send("sent words", in: group)
+        try await engine.deleteConversation(conversationID: gone)
+        #expect(await engine.keepNotificationReply("on my way", conversationID: replied, pushThread: ""))
+        release.set()
+        try await eventually("the reply joins the typed words") { await pair.ana.storedDraft(in: replied) == "typed words\non my way" }
+        #expect(await pair.ana.storedDraft(in: chat) == "new words")
+        #expect(await pair.ana.storedDraft(in: group) == nil)
+        #expect(await pair.ana.storedDraft(in: gone) == nil)
+        await pair.stop()
+    }
+
     /// A server's error code reaches a public log only when it is the server's own short
     /// constant; any other text it sent (it may echo what was asked) is left out.
     @Test func onlyShortServerCodesAreLoggedInPublic() {
@@ -146,7 +340,54 @@ extension TestDevice {
         try await store.write { db in try db.execute(sql: "DROP VIEW temp.\(table)") }
     }
 
+    /// The key state stored for `account` (0 tofu, 1 verified, 2 changed).
+    func storedKeyState(of account: ID16) async -> Int64? {
+        await stored { db in try db.int("SELECT key_state FROM contact WHERE account_id = ?", [account.uuidString]) }
+    }
+
+    /// Key change rows still waiting for an Accept.
+    func waitingKeyRows() async -> Int64? {
+        await stored { db in try db.int("SELECT count(*) FROM key_notice WHERE accepted_at IS NULL") }
+    }
+
+    /// The name this phone keeps for `account`.
+    func storedName(of account: String) async -> String? {
+        await stored { db in try String.fetchOne(db, sql: "SELECT display_name FROM contact WHERE account_id = ?", arguments: [account]) }
+    }
+
+    /// A photo of `account` is here or on its way.
+    func namesAPhoto(of account: String) async -> Bool {
+        await stored { db in
+            try db.int("SELECT 1 FROM contact WHERE account_id = ? AND (avatar_attachment_id IS NOT NULL OR photo_pending_id IS NOT NULL)", [account])
+        } != nil
+    }
+
+    func storedDraft(in conversation: String) async -> String? {
+        await stored { db in
+            try String.fetchOne(
+                db, sql: "SELECT d.body FROM draft d JOIN conversation c ON c.id = d.conversation_id WHERE c.server_id = ?", arguments: [conversation]
+            )
+        }
+    }
+
+    private func stored<T: Sendable>(_ read: @escaping @Sendable (Database) throws -> T?) async -> T? {
+        guard let store = await engine.store else { return nil }
+        return (try? await store.read(read)) ?? nil
+    }
+
     func unread(_ conversation: String) async -> Int? {
         await probe.conversations.first { $0.id == conversation }?.unreadCount
+    }
+}
+
+extension Pair {
+    /// A pair who wrote to each other: the DM is accepted on both sides, so profiles may go.
+    static func friends(beforeSleep: (@Sendable (TimeInterval) async -> Void)? = nil) async throws -> Pair {
+        let pair = try await make(beforeSleep: beforeSleep)
+        _ = await pair.ana.send("one", in: pair.conversation)
+        try await eventually("one arrives") { await pair.ben.texts(in: pair.conversation) == ["one"] }
+        _ = await pair.ben.send("two", in: pair.conversation)
+        try await eventually("two arrives") { await pair.ana.texts(in: pair.conversation) == ["one", "two"] }
+        return pair
     }
 }

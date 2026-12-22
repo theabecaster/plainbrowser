@@ -475,6 +475,7 @@ extension MessagesEngine {
             return .cancelled
         }
         let now = nowMs
+        let draftsBefore = s.draftWrites
         let limit = MessagesRules.maxTextScalars
         let message = Self.linkAsTextUnlessHTTPS(message)
         // Mentions (docs/research/group-mentions-design.md §4.2): the picked names and the typed
@@ -687,6 +688,8 @@ extension MessagesEngine {
             if keptPicture != nil, s.live { emit(.messagesChanged(conversationID: conversationID)) }
             return .stored
         case .new(_, let messageID, let reply):
+            // Its draft went with it, one the disk refused too.
+            if !keepsDraft { dropUnsavedDraft(conversationID: conversationID, through: draftsBefore) }
             let cancelRequested = admission?.finishCommit() ?? false
             admission?.unregister()
             if cancelRequested {
@@ -1300,13 +1303,14 @@ extension MessagesEngine {
     /// transaction (protocol §9 `receipt`; review N2). `read` goes only with the switch On and
     /// only in an active conversation, and stands for `delivered` too.
     func flushReceipts() async {
-        guard let store, !pendingDelivered.isEmpty || !pendingRead.isEmpty else { return }
+        guard let s = scope, let store = s.store, !pendingDelivered.isEmpty || !pendingRead.isEmpty else { return }
         let delivered = pendingDelivered, read = pendingRead
         pendingDelivered = [:]
         pendingRead = [:]
         let now = nowMs
-        // Lost, these receipts do not go; the messages themselves are stored.
-        await store.attempt("messages.flushReceipts") { db -> Void in
+        // Not stored, they go with the next batch's or the next retry, whichever is first; the
+        // messages themselves are stored.
+        let flushed: Void? = await store.attempt("messages.flushReceipts") { db -> Void in
             let receiptsOn = try Self.readReceiptsOn(db)
             for conversation in Set(delivered.keys).union(read.keys) {
                 guard let row = try Row.fetchOne(db, sql: "SELECT id, state, kind FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString])
@@ -1353,6 +1357,17 @@ extension MessagesEngine {
                     }
                 }
             }
+        }
+        guard flushed != nil else {
+            guard s.live else { return }
+            // Before what came since.
+            for (conversation, senders) in delivered {
+                for (sender, clients) in senders { s.pendingDelivered[conversation, default: [:]][sender, default: []].insert(contentsOf: clients, at: 0) }
+            }
+            for (conversation, senders) in read {
+                for (sender, targets) in senders { s.pendingRead[conversation, default: [:]][sender, default: []].insert(contentsOf: targets, at: 0) }
+            }
+            return retryOwedWritesLater()
         }
         // The batch publishes the list after this; a held message's release publishes its own.
         for conversation in read.keys { await sendReadPosition(conversation) }
@@ -1570,6 +1585,7 @@ extension MessagesEngine {
     func draft(conversationID: String) async -> String {
         await withSession(orElse: "") {
             guard let store else { return "" }
+            if let unsaved = scope?.unsavedDrafts[conversationID] { return unsaved.text }
             return (try? await store.read { db in
                 try String.fetchOne(
                     db, sql: "SELECT d.body FROM draft d JOIN conversation c ON c.id = d.conversation_id WHERE c.server_id = ?", arguments: [conversationID]
@@ -1580,28 +1596,21 @@ extension MessagesEngine {
 
     func setDraft(_ text: String, mentions: [OutgoingMention] = [], conversationID: String) async {
         await withSession(orElse: ()) {
-            guard let store else { return }
+            guard let s = scope, let store = s.store else { return }
+            // The newest draft: one still waiting for a retry is over.
+            s.draftWrites += 1
+            let write = s.draftWrites
+            s.newestDraftWrite[conversationID] = write
+            s.unsavedDrafts[conversationID] = nil
             let now = nowMs
             // The draft's names, bound to its text as a message's are (design §3.3, "Drafts").
-            let ranges = mentions.compactMap { m in
+            let ranges = MessageMentions.valid(mentions.compactMap { m in
                 ID16(uuidString: m.accountID.lowercased()).map { MentionRange(account: $0, start: m.range.location, length: m.range.length) }
+            }, in: text)
+            let stored: Void? = await store.attempt("messages.setDraft") { db -> Void in
+                try Self.writeDraft(text, mentions: ranges, conversationID: conversationID, nowMs: now, in: db)
             }
-            let stored = StoredMentions.bind(MessageMentions.valid(ranges, in: text), to: text)
-            // Lost, the draft stays as last stored.
-            await store.attempt("messages.setDraft") { db -> Void in
-                guard let id = try db.int("SELECT id FROM conversation WHERE server_id = ?", [conversationID]) else { return }
-                if text.isEmpty {
-                    try db.execute(sql: "DELETE FROM draft WHERE conversation_id = ?", arguments: [id])
-                } else {
-                    try db.execute(
-                        sql: """
-                            INSERT INTO draft (conversation_id, body, updated_at, mentions) VALUES (?, ?, ?, ?)
-                            ON CONFLICT(conversation_id) DO UPDATE SET body = excluded.body, updated_at = max(excluded.updated_at, draft.updated_at + 1), mentions = excluded.mentions
-                            """,
-                        arguments: [id, text, Int64(now), stored]
-                    )
-                }
-            }
+            if stored == nil, s.live { await keepUnsavedDraft(text, mentions: ranges, write: write, conversationID: conversationID) }
             await publishAll()
         }
     }
@@ -1704,6 +1713,7 @@ extension MessagesEngine {
             emit(.messagesCommitted(conversationIDs: [conversationID], removedMessages: Self.removedMessageUUIDs([conversation: removed])))
         }
         if deleted != nil {
+            dropUnsavedDraft(conversationID: conversationID, through: .max)
             notifyCountdownDeleteConversation()
         }
         await cancelOrphanedUploads()

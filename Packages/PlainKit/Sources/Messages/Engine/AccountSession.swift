@@ -357,6 +357,29 @@ final class AccountSession {
     // Protocol state, cached from the store.
     var trust: [ID16: ContactTrust] = [:]
     var chains: [ID16: MembershipChain] = [:]
+
+    // Writes the disk refused, tried again later (`MessagesEngine+OwedWrites`).
+    /// Pins the store does not have yet. The pin in `trust` is the one written, so a newer one
+    /// always wins; `pin(of:)` reads this before the store.
+    var trustOwed: [ID16: MessagesEngine.OwedTrust] = [:]
+    /// Trust choices the account's settings record does not have yet (`noteTrustChoice`).
+    var trustChoicesOwed: [ID16: MessagesEngine.OwedTrustChoice] = [:]
+    /// The last draft of a conversation, when its write failed.
+    var unsavedDrafts: [String: MessagesEngine.UnsavedDraft] = [:]
+    /// Counts draft writes, and names each conversation's newest: a failed one is kept only while
+    /// nothing newer came.
+    var draftWrites = 0
+    var newestDraftWrite = NewestDraftWrites()
+    /// Announcements running, and how many times one came to be owed: one that ends well clears
+    /// the debt only when none was added while it ran.
+    var profileAnnouncing = 0
+    var profileDebts = 0
+    /// Profile photos uploaded for a conversation whose write then failed, so the next try does
+    /// not upload again.
+    var profilePhotoUploaded: [ID16: (hash: Bytes32, uploaded: MessagesEngine.Uploaded)] = [:]
+    var owedWritesRetry: Task<Void, Never>?
+    var owedWriteTries = 0
+
     /// The prekeys last fetched for an account's devices, and when.
     var offered: [ID16: (at: UInt64, devices: [ID16: AudiencePlanner.Offered])] = [:]
 
@@ -648,6 +671,16 @@ final class AccountSession {
         self.key = key
     }
 
+    /// The same account goes on with the same store: what that store does not have yet goes with
+    /// it, and is written again at the next connect.
+    func carryOwedWrites(from old: AccountSession) {
+        trustOwed = old.trustOwed
+        trustChoicesOwed = old.trustChoicesOwed
+        unsavedDrafts = old.unsavedDrafts
+        draftWrites = old.draftWrites
+        newestDraftWrite = old.newestDraftWrite
+    }
+
     /// Throws `.notSignedIn` when this session has been retired.
     func checkLive() throws {
         guard live else { throw MessagesError.notSignedIn }
@@ -682,6 +715,8 @@ final class AccountSession {
         blocksRetry = nil
         blocksSync?.cancel()
         blocksSync = nil
+        owedWritesRetry?.cancel()
+        owedWritesRetry = nil
         publishPump?.cancel()
         publishPump = nil
         transferWake?.cancel()

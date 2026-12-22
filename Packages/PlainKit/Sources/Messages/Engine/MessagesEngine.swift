@@ -137,6 +137,18 @@ struct StoredSession: Codable, Sendable, Equatable {
 
     /// A block list sync that could not finish goes again (`MessagesEngine.blocksSyncOwed`).
     var blocksSyncOwed: Bool?
+    /// A new name or photo the conversations are still owed because a write failed
+    /// (`MessagesEngine.resumeProfileAnnounce`). Here, so it outlives the run.
+    var profileAnnounceOwed: ProfileAnnounceOwed?
+}
+
+/// What is left of an announcement of the account's name and photo (`announceProfile`).
+struct ProfileAnnounceOwed: Codable, Sendable, Equatable {
+    /// The photo was removed: `no_avatar` goes even where this device never sent one.
+    var removed: Bool
+    /// Every conversation is marked as owing the profile: only the ones that still do are left.
+    /// Marking them again would send it twice.
+    var marked: Bool
 }
 
 /// Why a profile waits for the server (protocol §9A "Writing").

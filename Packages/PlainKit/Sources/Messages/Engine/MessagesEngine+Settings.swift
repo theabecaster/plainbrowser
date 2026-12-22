@@ -650,12 +650,32 @@ extension MessagesEngine {
     /// change: the account's other devices follow. `automatic`: an unverified friend's new key
     /// taken by itself, which never overwrites a verified mark (`trustAuto`).
     func noteTrustChoice(_ account: ID16, automatic: Bool = false) async {
-        guard let t = await pin(of: account), t.state != .changed else { return }
+        guard let s = scope, let t = await pin(of: account) else { return }
+        // An owed choice of the person's about this very key is still theirs; one about a key
+        // that changed since is over.
+        let owed = s.trustChoicesOwed[account]
+        guard t.state != .changed else {
+            s.trustChoicesOwed[account] = nil
+            return
+        }
+        let automatic = automatic && !(owed?.key == t.pinnedKey && owed?.automatic == false)
         let key = Base64URL.encode(t.pinnedKey.raw)
         let verified = t.state == .verified
-        if let stored = await accountTrust(account), stored.key == key, stored.verified == verified, automatic || !stored.auto { return }
-        // Lost, it is logged (`WriteFailures`) and the account's record stays as it was.
-        await noteSettings([automatic && !verified ? .trustAuto(account.uuidString, key: key) : .trust(account.uuidString, key: key, verified: verified)])
+        if let stored = await accountTrust(account), stored.key == key, stored.verified == verified, automatic || !stored.auto {
+            if s.trustChoicesOwed[account] == owed { s.trustChoicesOwed[account] = nil }
+            return
+        }
+        // Not stored, it is logged (`WriteFailures`) and owed: tried again until the record has it.
+        let noted = await noteSettings([
+            automatic && !verified ? .trustAuto(account.uuidString, key: key) : .trust(account.uuidString, key: key, verified: verified),
+        ])
+        guard s.live else { return }
+        if noted {
+            if s.trustChoicesOwed[account] == owed { s.trustChoicesOwed[account] = nil }
+        } else {
+            s.trustChoicesOwed[account] = OwedTrustChoice(key: t.pinnedKey, automatic: automatic)
+            retryOwedWritesLater()
+        }
     }
 
     /// What the account's settings record says about a contact's key, with this device's changes

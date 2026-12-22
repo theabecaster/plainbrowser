@@ -328,6 +328,10 @@ public struct SiteCommentsView: View {
                 Text(SiteCommentsWording.hiddenRow(model.hiddenCount, host: model.host))
                     .monospacedDigit()
                     .contentTransition(.numericText(value: Double(model.hiddenCount)))
+                    // One line, a very long name cut in its middle; at the accessibility sizes even
+                    // a short one needs a second.
+                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                    .multilineTextAlignment(.leading)
                     .truncationMode(.middle)
                 Image(systemName: "chevron.forward").imageScale(.small)
             }

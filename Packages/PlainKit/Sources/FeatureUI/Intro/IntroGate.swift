@@ -106,7 +106,7 @@ public nonisolated enum DefaultBrowserPrompts {
         let asks = DefaultBrowserAsks.load(now: now, defaults: defaults, calendar: calendar)
         guard let ask = asks.ask(now: now, introEndedAt: introEndedAt, calendar: calendar) else { return nil }
         // `-PlainForceDefaultBrowserPrompts` asks nothing and shows the ask anyway.
-        guard asksSystem(arguments: arguments, defaults: defaults, entitled: entitled) else { return ask }
+        guard asksSystem(now: now, arguments: arguments, defaults: defaults, entitled: entitled) else { return ask }
         // Someone who used Plain before its setup pages is owed them once, as an update intro: the
         // same offer, made there first, so never both on one day.
         guard UpdateIntroGate.isSeen(.setup, defaults: defaults) else { return nil }
@@ -139,14 +139,14 @@ public nonisolated enum DefaultBrowserPrompts {
     /// `-PlainForceDefaultBrowserPrompts`: the prompts' own tests and screenshots show them
     /// whatever the simulator would answer.
     public static func asksSystem(
-        arguments: [String] = ProcessInfo.processInfo.arguments, defaults: UserDefaults = TestIsolation.defaults,
+        now: Date = .now, arguments: [String] = ProcessInfo.processInfo.arguments, defaults: UserDefaults = TestIsolation.defaults,
         entitled: Bool = WebBrowserEntitlement.isPresent
     ) -> Bool {
         #if DEBUG
         if arguments.contains("-PlainForceDefaultBrowserPrompts") { return false }
         #endif
         guard isEnabled(arguments: arguments, entitled: entitled) else { return false }
-        return !DefaultBrowserAsks.load(defaults: defaults).isOver || defaults.object(forKey: DefaultBrowserStatus.askOnReturnKey) != nil
+        return !DefaultBrowserAsks.load(now: now, defaults: defaults).isOver || defaults.object(forKey: DefaultBrowserStatus.askOnReturnKey) != nil
     }
 
     /// `ask` ended: closed, or its button opened Settings. Tells every window.
@@ -161,8 +161,8 @@ public nonisolated enum DefaultBrowserPrompts {
     }
 
     /// Plain is the default: no ask ever again, whatever is picked later.
-    static func retireAsks(defaults: UserDefaults) {
-        DefaultBrowserAsks.update(defaults: defaults) { $0.isOver = true }
+    static func retireAsks(now: Date = .now, defaults: UserDefaults) {
+        DefaultBrowserAsks.update(now: now, defaults: defaults) { $0.isOver = true }
     }
 
     /// Posted when an ask ended or all were retired, or the system's answer came in: every window
@@ -261,7 +261,7 @@ public nonisolated enum DefaultBrowserStatus {
         let known = cached(defaults: defaults) == true && DefaultBrowserAsks.load(now: now, defaults: defaults).isOver
         guard !known else { return false }
         record(.isDefault, now: now, defaults: defaults)
-        DefaultBrowserPrompts.retireAsks(defaults: defaults)
+        DefaultBrowserPrompts.retireAsks(now: now, defaults: defaults)
         NotificationCenter.default.post(name: DefaultBrowserPrompts.changed, object: nil)
         return true
     }
@@ -416,7 +416,7 @@ public nonisolated enum DefaultBrowserStatus {
             return true
         }
         if record(reading, now: now(), askedAt: askedAt, defaults: defaults) {
-            DefaultBrowserPrompts.retireAsks(defaults: defaults)
+            DefaultBrowserPrompts.retireAsks(now: now(), defaults: defaults)
         }
         await postChanged()
         return true

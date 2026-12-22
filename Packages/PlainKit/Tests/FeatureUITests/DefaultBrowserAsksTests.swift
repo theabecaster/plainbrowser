@@ -3,9 +3,11 @@ import Foundation
 import Testing
 @testable import FeatureUI
 
+/// Inside the status suite: both ask the system, one at a time per process.
+extension DefaultBrowserStatusTests {
 /// The two later default-browser asks: when each starts, its three endings (its close button, its
 /// trip to Settings, its days on screen), and what stops them for good.
-@Suite(.serialized) struct DefaultBrowserAsksTests {
+@Suite struct DefaultBrowserAsksTests {
     private let calendar: Calendar = {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "America/New_York")!
@@ -79,14 +81,14 @@ import Testing
         #expect(ask(phone, date(3, 16, 9)) == .last, "the second window's tap ended nothing more")
         DefaultBrowserPrompts.endAsk(.last, now: date(3, 16, 9), defaults: phone)
         #expect(ask(phone, date(12, 1, 9)) == nil, "two asks, then never")
-        #expect(!DefaultBrowserPrompts.asksSystem(arguments: [], defaults: phone, entitled: true), "nor is the system asked")
+        #expect(!DefaultBrowserPrompts.asksSystem(now: date(12, 1, 9), arguments: [], defaults: phone, entitled: true), "nor is the system asked")
     }
 
     @Test func endingByATripCostsOneAnswerAndNoneOfTheIntros() async {
         let phone = phone()
         let left = date(3, 2, 9), back = date(3, 2, 9, 2)
         let trip = DefaultBrowserStatus.beginAskTrip(now: left, defaults: phone)
-        #expect(DefaultBrowserStatus.beginAskTrip(now: left.addingTimeInterval(5), defaults: phone) == trip || trip.asked == left,
+        #expect(DefaultBrowserStatus.beginAskTrip(now: left.addingTimeInterval(5), defaults: phone) == trip,
                 "a second tap is the same trip")
         DefaultBrowserPrompts.endAsk(.first, now: left, defaults: phone)
         #expect(await DefaultBrowserStatus.answer(to: trip, asking: true, now: { back }, defaults: phone) { .notDefault } == .notDefault)
@@ -181,4 +183,5 @@ import Testing
         #expect(ask(ended, date(3, 18, 9)) == nil)
         #expect(ask(ended, date(3, 19, 9)) == .last)
     }
+}
 }

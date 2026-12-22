@@ -872,9 +872,9 @@ extension BrowserViewController: GalleryHost {
         let start = tabsUI.start
         if let top = duo.topGeometry {
             start.chromeInsets = UIEdgeInsets(top: top.expandedInset, left: 0, bottom: view.safeAreaInsets.bottom, right: 0)
-            // The field opens from the bar: nothing of Plain's rests at the bottom. A row's height
-            // keeps the mark a little above the middle.
-            start.bottomReserve = Metrics.rowHeight
+            // The field opens from the bar: nothing of Plain's rests at the bottom, so the column
+            // sits in the middle of the room the bar leaves (lead, 2026-12-22).
+            start.bottomReserve = 0
         } else {
             let bottom = geometry.viewHeight > 0 ? geometry.expandedInset(pageBottom: geometry.viewHeight) : 0
             start.chromeInsets = UIEdgeInsets(top: 0, left: 0, bottom: bottom, right: 0)

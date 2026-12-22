@@ -20350,6 +20350,8 @@ States, causes and Safari: docs/research/tabs-private-flow.md.
 - **No tabs, no row.** The tab row goes with the last tab and returns with the first, on the spring
   the sidebar uses, the start screen moving with it. Until now its empty 44 pt stayed. D7 A holds:
   with one tab the row shows.
+- **Under the wide top bar the start screen's column is centred** in the room between the bar and the
+  home indicator. It sat 26 pt higher, for a reserve nothing used.
 - **Taking the fallback is a change of the tabs** (`EngineTabs.takeFallback`), announced as any other.
 - **The start screen reads where the keyboard is** (its layout guide) and keeps no record of the
   keyboard's notifications: one show with no hide left Search and the shortcuts clear until the next

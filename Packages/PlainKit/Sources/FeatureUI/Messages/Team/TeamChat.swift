@@ -935,10 +935,10 @@ public final class TeamChat {
             return TeamEntry(role: .assistant, text: line(key.withAIAnswers(false), lang))
         case .answer(let i):
             let a = article(i)
-            return TeamEntry(role: .assistant, text: a?.answer(in: lang) ?? line(.notSure, lang), places: places(a), report: a == nil ? report : nil)
+            return TeamEntry(role: .assistant, text: a?.wholeAnswer(in: lang) ?? line(.notSure, lang), places: places(a), report: a == nil ? report : nil)
         case .mightBe(let i):
             let a = article(i)
-            return TeamEntry(role: .assistant, text: line(.mightBe, lang) + " " + (a?.answer(in: lang) ?? ""), places: places(a))
+            return TeamEntry(role: .assistant, text: line(.mightBe, lang) + " " + (a?.wholeAnswer(in: lang) ?? ""), places: places(a))
         case .clarify(let i, let j):
             let a = article(i), b = article(j)
             let question = (decider?.bundle.lines[lang]?["which"] ?? decider?.bundle.lines["en"]?["which"] ?? "{a}, or {b}?")
@@ -948,7 +948,7 @@ public final class TeamChat {
         case .problemArticle(let i):
             let a = article(i)
             return TeamEntry(
-                role: .assistant, text: (a?.answer(in: lang) ?? "") + " " + line(.stillWrong, lang), places: places(a), report: report
+                role: .assistant, text: (a?.wholeAnswer(in: lang) ?? "") + " " + line(.stillWrong, lang), places: places(a), report: report
             )
         case .problem:
             return TeamEntry(role: .assistant, text: line(.sorry, lang), report: report)
@@ -1485,7 +1485,7 @@ public final class TeamChat {
                 // No caption under a status line (the unavailable and blocked lines, or an offer
                 // shown as the blocked line): only answers carry one.
                 byline: entry.role != .assistant || entry.status == true || blockedOffer ? nil : entry.ai == true ? .ai : .automatic,
-                places: fromCloud && !isTrusted ? [] : entry.places.compactMap(HelpPlace.init(id:)),
+                places: fromCloud && !isTrusted ? [] : HelpPlace.distinctCards(entry.places.compactMap(HelpPlace.init(id:))),
                 // Not trusted: a report not sent yet is not offered; it stays in the log as it was
                 // written, and shows again once Plain Team can be reached safely. One sent shows.
                 report: (isTrusted && !blocked) || entry.reportState == .sent ? entry.report : nil,
@@ -1509,6 +1509,11 @@ public final class TeamChat {
         }
         return out
     }
+
+    // MARK: The list's row
+
+    /// The newest words of this chat's own entries, for its row in the Messages list.
+    public var latest: TeamLatestLine? { TeamLatestLine(entries) }
 
     // MARK: Log
 
@@ -1616,6 +1621,29 @@ nonisolated struct TeamLogFile: Codable, Sendable {
     /// The highest welcome notice shown on this device, and when (absent before it).
     var notice: Int?
     var noticeAt: Date?
+}
+
+/// What Plain Team's row in the Messages list says of the help log: its questions and answers never
+/// are messages of the chat, so the engine's row does not know them (team-first-answer, 2026-12-21).
+nonisolated public struct TeamLatestLine: Hashable, Sendable {
+    public var text: String
+    public var date: Date
+    public var isOwn: Bool
+
+    /// Nil with no words: the AI card and its folded line are not messages.
+    init?(_ entries: [TeamEntry]) {
+        guard let last = entries.last(where: { !$0.text.isEmpty }) else { return nil }
+        // The article's paragraphs on the row's one line.
+        text = last.text.split(whereSeparator: \.isNewline).joined(separator: " ")
+        date = last.date
+        isOwn = last.role == .me
+    }
+
+    /// From the log's bytes (`TeamLogStore.peek`), for a chat not opened in this run.
+    public init?(log: Data) {
+        guard let file = try? JSONDecoder().decode(TeamLogFile.self, from: log) else { return nil }
+        self.init(file.entries)
+    }
 }
 
 /// The help chat's words (docs/ui-reference.md: every string earns its place).

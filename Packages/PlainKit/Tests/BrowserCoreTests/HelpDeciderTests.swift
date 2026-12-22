@@ -19,11 +19,12 @@ import Testing
             ),
             HelpArticle(
                 id: "search-engine", title: "Search engine", keys: ["en": ["search engine", "google", "duckduckgo"], "es": ["buscador"]],
-                place: "settings.searchEngine", answer: ["en": "That's Settings › Search Engine.", "es": "Es Settings › Search Engine."],
+                asks: ["en": ["change the search engine"]], place: "settings.searchEngine", answer: ["en": "That's Settings › Search Engine.", "es": "Es Settings › Search Engine."],
                 body: ["en": "Pick where your searches go."]
             ),
             HelpArticle(
-                id: "blocking", title: "Ad and tracker blocking", keys: ["en": ["ads", "blocking", "video", "site broken"]], place: "page.contentBlocking",
+                id: "blocking", title: "Ad and tracker blocking", keys: ["en": ["ads", "blocking", "video", "site broken"]],
+                asks: ["en": ["a video won't play on this site"]], place: "page.contentBlocking",
                 kind: .problem, answer: ["en": "Try turning off Content Blocking for this site."], body: ["en": "Plain blocks ads."]
             ),
         ],
@@ -44,6 +45,20 @@ import Testing
         #expect(HelpText.words("tabs won't load") == ["tab", "wont", "load"])
         #expect(HelpText.words("bus") == ["bus"])
         #expect(HelpText.terms("How do I open this?") == ["open"])
+    }
+
+    @Test func stemsDropSpanishEndings() {
+        #expect(HelpText.stem("abrir") == "abr" && HelpText.stem("abro") == "abro", "four letters stay whole")
+        #expect(HelpText.stem("borro") == HelpText.stem("borrar"))
+        #expect(HelpText.stem("soporto") != HelpText.stem("soporte"))
+        #expect(HelpText.stem("porque") == "porque")
+    }
+
+    /// Two cards that read the same are one card.
+    @Test func noTwoCardsReadTheSame() {
+        #expect(HelpPlace.distinctCards([.tabsPrivate, .tabsPrivate]) == [.tabsPrivate])
+        #expect(HelpPlace.distinctCards([.pageSiteSettings, .pagePermissions]) == [.pageSiteSettings])
+        #expect(HelpPlace.distinctCards([.pageAppearance, .settingsPageAppearance]) == [.pageAppearance, .settingsPageAppearance])
     }
 
     @Test func languageIsSpanishOnMarksOrTwoWords() {

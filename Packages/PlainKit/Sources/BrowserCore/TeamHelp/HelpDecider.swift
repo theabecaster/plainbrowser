@@ -127,6 +127,9 @@ public struct HelpDecider: Sendable {
             let fixes = clear && FixedChoices.helpProblemKinds.contains(bundle.articles[ranked[0].article].kind)
             return fixes ? .problemArticle(article: ranked[0].article) : .problem
         }
+        // The question is one an article names, word for word, and no other article does.
+        let asked = ranked.filter(\.isAsked)
+        if asked.count == 1 { return .answer(article: asked[0].article) }
         // A feature Plain lacks, close to one it has ("save passwords" near AutoFill): ask which,
         // never claim the feature.
         if let first = ranked.first, bundle.articles[first.article].kind != .absent,

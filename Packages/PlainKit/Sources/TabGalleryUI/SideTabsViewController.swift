@@ -139,6 +139,12 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         didSet { view.layer.shadowOpacity = floats ? 0.18 : 0 }
     }
 
+    /// The sidebar came to rest: its shadow takes the shape it has now as a path, so a scroll of
+    /// the list no longer redraws it. On its way it has none and follows the moving edge.
+    public func restShadow() {
+        view.layer.shadowPath = floats ? UIBezierPath(rect: view.bounds).cgPath : nil
+    }
+
     /// Tab Layout: Right. The sidebar sits on the trailing side: its edge with the page (and the
     /// hairline) is its leading one, and it widens toward the page. Rows keep the tile first.
     public var isOnRight = false {
@@ -500,8 +506,14 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: animated)
     }
 
+    override public func viewWillTransition(to size: CGSize, with coordinator: any UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        coordinator.animate(alongsideTransition: nil) { [weak self] _ in self?.restShadow() }
+    }
+
     override public func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        if let path = view.layer.shadowPath, path.boundingBox != view.bounds { view.layer.shadowPath = nil }
         scrollFocusedIntoViewIfNeeded(animated: false)
     }
 

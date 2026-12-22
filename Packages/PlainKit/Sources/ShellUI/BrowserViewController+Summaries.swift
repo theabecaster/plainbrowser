@@ -89,6 +89,8 @@ extension BrowserViewController {
     // MARK: Starting
 
     func browseForMe(_ query: String) {
+        // Dictation ends first: `query` is what the person saw, and nothing heard later changes it.
+        focusUI.dictation.stop()
         Haptic.tap.play()
         let isPrivate = currentTab?.isPrivate ?? false
         // Read before the field closes: closing it ends the fresh search.
@@ -224,7 +226,7 @@ extension BrowserViewController {
     private func startRun(_ input: SummaryRun.Input, on screen: SummaryScreenModel) {
         let browsing: (any ResultsReading & PageReading)?
         if case .search = input { browsing = session.summaries.makeBrowsing() } else { browsing = nil }
-        let run = SummaryRun(input, model: session.summaries.model, results: browsing, pages: browsing) { [weak self, weak screen] progress in
+        let run = SummaryRun(input, model: session.summaries.model, results: browsing, pages: browsing, modelIsFree: focusUI.dictation.released) { [weak self, weak screen] progress in
             guard let screen else { return }
             let before = screen.progress.stage
             screen.apply(progress)

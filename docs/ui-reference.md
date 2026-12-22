@@ -407,7 +407,7 @@ Every text field's Return says what it does and does it, as iOS users expect:
 - System text styles with Dynamic Type. Tap targets are at least 44 pt (the tappable area, not only the frame around it).
 - Lists of pages with a time (History, Archived Tabs) put the time under the title from the
   first accessibility size, where beside it the title was cut to a word.
-- Text inside fixed-height chrome (the address pill) stops growing at the largest non-accessibility size, as Safari's field does; everything else grows The page sheet's grids of captioned cells (address row, tiles, chips, zoom) keep the default size, as a tab bar's items do, and show large on a long press. A page sheet row's words grow; its symbol keeps the grids' size, as Settings' row icons do.
+- Text inside fixed-height chrome (the address pill, the tab strip's titles, × and "+N") stops growing at the largest non-accessibility size, as Safari's field does; everything else grows. The page sheet's grids of captioned cells (address row, tiles, chips, zoom) keep the default size, as a tab bar's items do, and show large on a long press. A page sheet row's words grow; its symbol keeps the grids' size, as Settings' row icons do.
 - The chrome's glyphs keep their size at every text size (the bars, the pill's glyphs, the
   field's Copy Link, Dictate and Browse, the side pane's close and expand), so at the
   accessibility sizes a long press shows each one large with its name (the Large Content

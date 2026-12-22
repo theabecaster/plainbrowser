@@ -101,6 +101,8 @@ public struct HelpArticle: Codable, Sendable, Equatable, Identifiable {
     /// The title by language (the "which" question names two articles in the person's words).
     public var titles: [String: String]
     public var keys: [String: [String]]
+    /// Questions people ask that this article answers, by language: the search reads them.
+    public var asks: [String: [String]]
     /// A catalog id (`HelpPlace`), or nil.
     public var place: String?
     public var kind: Kind
@@ -108,12 +110,13 @@ public struct HelpArticle: Codable, Sendable, Equatable, Identifiable {
     public var answer: [String: String]
     public var body: [String: String]
 
-    public init(id: String, title: String, keys: [String: [String]], place: String?, kind: Kind = .howto, since: Int = 0,
+    public init(id: String, title: String, keys: [String: [String]], asks: [String: [String]] = [:], place: String?, kind: Kind = .howto, since: Int = 0,
                 answer: [String: String], body: [String: String]) {
         self.id = id
         self.title = title
         titles = ["en": title]
         self.keys = keys
+        self.asks = asks
         self.place = place
         self.kind = kind
         self.since = since
@@ -121,7 +124,7 @@ public struct HelpArticle: Codable, Sendable, Equatable, Identifiable {
         self.body = body
     }
 
-    private enum CodingKeys: String, CodingKey { case id, title, titles, keys, place, kind, since, answer, body }
+    private enum CodingKeys: String, CodingKey { case id, title, titles, keys, asks, place, kind, since, answer, body }
 
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -129,6 +132,7 @@ public struct HelpArticle: Codable, Sendable, Equatable, Identifiable {
         title = try c.decode(String.self, forKey: .title)
         titles = try c.decodeIfPresent([String: String].self, forKey: .titles) ?? ["en": title]
         keys = try c.decodeIfPresent([String: [String]].self, forKey: .keys) ?? [:]
+        asks = try c.decodeIfPresent([String: [String]].self, forKey: .asks) ?? [:]
         let place = try c.decodeIfPresent(String.self, forKey: .place)
         self.place = place == "none" ? nil : place
         kind = (try? c.decodeIfPresent(Kind.self, forKey: .kind)) ?? .howto
@@ -142,6 +146,14 @@ public struct HelpArticle: Codable, Sendable, Equatable, Identifiable {
 
     /// The reply shown, in `lang` when written, else English.
     public func answer(in lang: String) -> String { answer[lang] ?? answer["en"] ?? "" }
+
+    /// The reply when the phone answers alone: an answer that ends by announcing a list ("A few
+    /// things people love:") comes with it, the whole article.
+    public func wholeAnswer(in lang: String) -> String {
+        let short = answer(in: lang)
+        guard short.hasSuffix(":"), let whole = answer[lang] == nil ? body["en"] : body[lang], !whole.isEmpty else { return short }
+        return whole
+    }
 
     /// The place this article opens, when this build has it.
     public var helpPlace: HelpPlace? { place.flatMap(HelpPlace.init(id:)) }

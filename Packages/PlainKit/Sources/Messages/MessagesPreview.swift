@@ -33,6 +33,13 @@ extension MessagesService {
     public func debugPreviewPlainTeamChatStartedAgain(conversationID: String, accountID: String, accountKey: String) async {
         await (backend as? PreviewBackend)?.debugPlainTeamChatStartedAgain(conversationID: conversationID, accountID: accountID, accountKey: accountKey)
     }
+
+    /// Preview only (tests): the chat with Plain Team as it starts, its `welcome` at `date` its only message.
+    public func debugPreviewPlainTeamChat(conversationID: String, accountID: String, accountKey: String, welcome: String, date: Date) async {
+        await (backend as? PreviewBackend)?.debugPlainTeamChatStartedAgain(
+            conversationID: conversationID, accountID: accountID, accountKey: accountKey, welcome: welcome, date: date
+        )
+    }
     #endif
 }
 
@@ -504,12 +511,12 @@ actor PreviewBackend: MessagesBackend {
         }
     }
 
-    func debugPlainTeamChatStartedAgain(conversationID: String, accountID: String, accountKey: String) {
+    func debugPlainTeamChatStartedAgain(conversationID: String, accountID: String, accountKey: String, welcome: String? = nil, date: Date = Date()) {
         var summary = ConversationSummary(
             id: conversationID, kind: .dm, title: "Plain Team",
-            peer: Friend(id: accountID, handle: "plain.team", name: "Plain Team", conversationID: conversationID), lastActivity: Date()
+            peer: Friend(id: accountID, handle: "plain.team", name: "Plain Team", conversationID: conversationID), preview: welcome, lastActivity: date
         )
-        summary.wasCleared = true
+        summary.wasCleared = welcome == nil
         byID[conversationID] = Conversation(summary: summary, messages: [])
         order.append(conversationID)
         plainTeamKey = accountKey

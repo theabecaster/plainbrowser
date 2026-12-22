@@ -841,6 +841,10 @@ public enum FixedChoices {
     /// own dictation does: long enough for a breath, short enough that the field is not left
     /// listening.
     public static let dictationQuietEnd = Duration.seconds(2)
+    /// Dictation that was stopped says when its recogniser and microphone are free; a summary loads
+    /// its model then. Without word from the system Plain goes on after this long: the pages are
+    /// still being read, so nobody waits for it.
+    public static let dictationReleaseLimit = Duration.seconds(1)
     /// A web address on the pasteboard is offered ("Open Copied Link") only this long after Plain
     /// first sees it, as Chrome does: an old copy is no longer an intention.
     public static let copiedLinkFreshness: TimeInterval = 10 * 60
@@ -1260,6 +1264,10 @@ public enum FixedChoices {
     /// On a phone with a Dynamic Island a full sheet's handle clears it anyway (top at y 62); one
     /// rule for all is simpler.
     public static let fittedSheetTopGap: Double = 28
+    /// How far above the window's bottom edge UIKit floats a bottom sheet (measured on the Duo's
+    /// outer screen, 2026-12-21: a 461 pt detent over a 34 pt safe area has its top at y 175 of
+    /// 678). A sheet that must start below the system's clock and battery ring counts it.
+    public static let floatingSheetInset: Double = 8
     /// The top bar's address pill at its widest: about Safari's address field there. Wider, an
     /// address reads as a sentence across the screen and the buttons drift from it.
     public static let topBarPillMaxWidth: Double = 560
@@ -1793,6 +1801,11 @@ public enum FixedChoices {
     /// writing a point: Plain waits this long and asks once more, before saying so. A second
     /// is enough for a concurrent request to end and short enough to stay inside "Writing…".
     public static let summaryRetryBackoff = Duration.seconds(1)
+    /// A model that sends nothing for this long is stuck: the run counts it as out of time (asked
+    /// once more, then its line with Try Again) instead of leaving "Writing…" up for good. Over
+    /// twice the slowest start expected: about 5 s to read a full 8,192-token context, at Apple's
+    /// published 0.6 ms a token.
+    public static let summaryModelSilence = Duration.seconds(12)
     /// The one retry starts only within this time from the run's start: past it, the user has
     /// waited long enough and the line shows, with Try Again.
     public static let summaryRecoveryWindow = Duration.seconds(20)

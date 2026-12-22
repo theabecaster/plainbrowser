@@ -586,6 +586,8 @@ final class TestServer: @unchecked Sendable {
                 """))
         case "/a":
             return ("200 OK", html("Plain Test A", "<h1>Page A</h1><p><a href=\"/b\">Go to B</a></p>"))
+        case "/opener-long":
+            return ("200 OK", html("Plain Long Opener", "<h1>Long Opener</h1><p><a href=\"/long\" target=\"_blank\">Open the long page</a></p>"))
         case "/opener":
             // A link that opens a new tab, and an ordinary one (the link menu's preview).
             let paragraphs = (1...30).map { "<p>Line \($0) of the page that opens a new tab.</p>" }

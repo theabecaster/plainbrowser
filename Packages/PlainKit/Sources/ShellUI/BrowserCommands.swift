@@ -213,6 +213,9 @@ public final class BrowserWindow: UIWindow {
     }
 
     override public func sendEvent(_ event: UIEvent) {
+        #if DEBUG
+        if Self.losesASwipesEnd, losesEnd(of: event) { return }
+        #endif
         // Background work that holds the main thread waits for touches to stop (`MainThreadQuiet`).
         if event.type == .touches {
             MainThreadQuiet.lastTouch = CACurrentMediaTime()
@@ -231,8 +234,36 @@ public final class BrowserWindow: UIWindow {
         super.sendEvent(event)
     }
 
+    #if DEBUG
+    /// Isolated test runs only (`-PlainTestLoseSwipeEnd`): the end of the first swipe that moves
+    /// the browser's view from an edge never reaches the window, as a touch the system loses.
+    private static var losesASwipesEnd =
+        TestIsolation.isActive && ProcessInfo.processInfo.arguments.contains("-PlainTestLoseSwipeEnd")
+
+    private func losesEnd(of event: UIEvent) -> Bool {
+        guard event.type == .touches, event.allTouches?.contains(where: { $0.phase == .ended }) == true,
+              browser?.view.gestureRecognizers?.contains(where: { $0 is UIScreenEdgePanGestureRecognizer && $0.state == .changed }) == true
+        else { return false }
+        Self.losesASwipesEnd = false
+        TestIsolation.note("swipeEndLost")
+        return true
+    }
+    #endif
+
     private func noteFingers(_ event: UIEvent) {
         fingersDown = event.allTouches?.contains { $0.phase != .ended && $0.phase != .cancelled } ?? false
+        fingersMayHaveLifted()
+    }
+
+    /// The window is off the screen: no finger is on it, whatever end never came (`StaleTouches`).
+    func forgetFingers() {
+        fingersDown = false
+        fingersMayHaveLifted()
+        isTouching = false
+        launchTouchesMayHaveLifted()
+    }
+
+    private func fingersMayHaveLifted() {
         guard !fingersDown, !fingerLiftWaiters.isEmpty else { return }
         let waiters = fingerLiftWaiters
         fingerLiftWaiters = []
@@ -243,6 +274,10 @@ public final class BrowserWindow: UIWindow {
     private func noteLaunchTouches(_ event: UIEvent) {
         hasBeenTouched = true
         isTouching = event.allTouches?.contains { $0.phase != .ended && $0.phase != .cancelled } ?? false
+        launchTouchesMayHaveLifted()
+    }
+
+    private func launchTouchesMayHaveLifted() {
         guard !isTouching, !liftWaiters.isEmpty else { return }
         let waiters = liftWaiters
         liftWaiters = []

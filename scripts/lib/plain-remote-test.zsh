@@ -930,7 +930,23 @@ test_linux() {
   unset PLAIN_LINUX_HOST PLAIN_LINUX_FALLBACK
 }
 
-all=(chain first_ticket tickets signal_gate priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record undercount late_older late_older_whole checkout_order sim_cap sim_cap_old stale_build_note withdrawn build_backfill build_local client_gone wait_sync late_put hung_host stopped_waiter debris mark_age mix once killed_run linux)
+# While the owner uses this Mac an auto: job goes to a test Mac, though a slot here is free; local
+# and fold jobs still run here. An idle limit no idle time reaches stands in for the owner.
+test_owner_here() {
+  go o1 o2 o3 o4
+  job o1 auto:mac1 PLAIN_OWNER_IDLE=999999999
+  check "an auto: job ends" wait_for "finished o1 && [[ \$(rc_of o1) == 0 ]]" 60
+  check "it ran on a test Mac" grep -q "ran on mac" $T/out.o1
+  check "it left no ticket here" eval "[[ \$(tickets local) == 0 ]]"
+  job o2 auto:mac1 PLAIN_OWNER_IDLE=0
+  check "with nobody at this Mac it runs here" wait_for "finished o2 && grep -q 'ran on local' $T/out.o2" 60
+  job o3 auto:fold PLAIN_OWNER_IDLE=999999999 PLAIN_FOLD_HOSTS=
+  check "a fold job still runs here" wait_for "finished o3 && [[ \$(rc_of o3) == 0 ]] && grep -q 'ran on local' $T/out.o3" 60
+  job o4 local PLAIN_OWNER_IDLE=999999999
+  check "a local job still runs here" wait_for "finished o4 && [[ \$(rc_of o4) == 0 ]]" 60
+}
+
+all=(chain owner_here first_ticket tickets signal_gate priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record undercount late_older late_older_whole checkout_order sim_cap sim_cap_old stale_build_note withdrawn build_backfill build_local client_gone wait_sync late_put hung_host stopped_waiter debris mark_age mix once killed_run linux)
 (( $# )) && all=($@)
 for t in $all; do
   print "plain-remote test: $t"

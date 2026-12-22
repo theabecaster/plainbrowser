@@ -15399,6 +15399,30 @@
      "text": "With a keyboard, Shift-Command-Z splits the tabs again after Command-Z undid it."
     }
    ]
+  },
+  {
+   "build": 2612221306,
+   "order": 2612221307,
+   "version": "1.0.1",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "reopen-tab",
+     "text": "On an unfolded iPhone Duo and on iPad, the Tab closed message stands in the middle of the page."
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.0.1",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "fix-page-wont-load",
+     "text": "A swipe that gets stuck no longer keeps pages from scrolling or taking taps once you leave Plain and come back."
+    }
+   ]
   }
  ]
 }

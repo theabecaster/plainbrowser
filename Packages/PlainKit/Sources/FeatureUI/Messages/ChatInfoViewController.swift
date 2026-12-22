@@ -6828,17 +6828,20 @@ private final class WarmUpTouchObserver: UIGestureRecognizer, UIGestureRecognize
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-        for touch in touches {
-            trackedTouches.remove(ObjectIdentifier(touch))
-        }
-        activeTouches = trackedTouches.count
+        lift(touches)
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        lift(touches)
+    }
+
+    private func lift(_ touches: Set<UITouch>) {
         for touch in touches {
             trackedTouches.remove(ObjectIdentifier(touch))
         }
         activeTouches = trackedTouches.count
+        // Nothing to recognize: back to possible for the next touch.
+        if trackedTouches.isEmpty { state = .failed }
     }
 
     override func reset() {

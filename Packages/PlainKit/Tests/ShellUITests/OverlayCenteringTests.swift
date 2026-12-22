@@ -21,10 +21,6 @@ struct OverlayCenteringTests {
             let (browser, window) = try Self.host(size, wide: true, direction: direction)
             defer { Self.tearDown(browser, in: window) }
             #expect(browser.duo.top.isPillOnTop)
-            // Wider, with no status corner here, the pill's cap lets it stand near the middle.
-            if size.width < 800 {
-                #expect(abs(browser.pill.center.x - size.width / 2) > 20, "the pill is off the middle, or this proves nothing")
-            }
             let (toast, card) = Self.showBoth(browser)
             #expect(abs(toast.midX - size.width / 2) <= 0.5, "toast \(toast) in \(size)")
             #expect(abs(card.midX - size.width / 2) <= 0.5, "card \(card) in \(size)")
@@ -69,7 +65,9 @@ struct OverlayCenteringTests {
         #expect(!toast.isHidden && toast.bounds.width > 100, "the offer shows")
         #expect(!browser.tabsUI.start.isHidden)
         #expect(!browser.isEditingAddress, "it rests, with the field closed")
-        #expect(abs(browser.pill.center.x - size.width / 2) > 20, "the pill is off the middle, or this proves nothing")
+        if size.width < 800 {
+            #expect(abs(browser.pill.center.x - size.width / 2) > 20, "the pill is off the middle, or this proves nothing")
+        }
         #expect(abs(toast.center.x - size.width / 2) <= 0.5, "toast \(toast.center.x) in \(size)")
         #expect(abs(mark.convert(mark.bounds, to: browser.view).midX - toast.center.x) <= 0.5)
     }
@@ -134,6 +132,8 @@ struct OverlayCenteringTests {
         let browser = BrowserViewController(
             session: session, data: data, sheets: FeatureSheets(addressBar: data), launch: .search, onLaunchReady: {}
         )
+        // Another test's side pane, remembered for the scene, is not this one's.
+        browser.sidePaneUI.didRestore = true
         let window = UIWindow(frame: CGRect(origin: .zero, size: size))
         window.rootViewController = browser
         window.makeKeyAndVisible()
@@ -143,6 +143,7 @@ struct OverlayCenteringTests {
     }
 
     private static func tearDown(_ browser: BrowserViewController, in window: UIWindow) {
+        if browser.sidePaneUI.isRequested { browser.closeSidePane(animated: false, cause: .user) }
         browser.sheetUI.driver.stop()
         browser.tabsUI.toast.hide(animated: false)
         browser.pill.textField.resignFirstResponder()

@@ -212,9 +212,18 @@ final class SidebarSplitDragTests: XCTestCase {
         wait("Undo Separate: one split", until: isSplit)
         try app.typeKeyReachingPlain("z", modifierFlags: [.command, .shift])
         wait("Redo Separate: three tabs", until: isSeparate)
+    }
 
-        // Open in Other Pane from a row's menu starts a split: the same Split Tabs undo and redo.
-        // (B shows alone since `parkSplit`.)
+    /// Open in Other Pane from a row's menu starts a split: the same Split Tabs undo and redo. A
+    /// test of its own, with no drag lift under the menu: XCUITest waits 60 s for the app to idle
+    /// before each step while one is held there (docs/decisions.md, "UI test idle stalls").
+    func testUndoAndRedoOpenInOtherPane() throws {
+        let app = try launch(extra: ["-PlainUITestNoMenuDrag"])
+        loadRows(app)
+        let isSplit = { self.splits(app).count == 1 && self.rows(app).count == 1 }
+        let isSeparate = { self.splits(app).count == 0 && self.rows(app).count == 3 }
+        row(app, "Plain Test B").tap()
+        wait("page B alone") { self.heading(app, "B").exists && !self.heading(app, "C").exists }
         tile(row(app, "Plain Test C")).press(forDuration: 0.8)
         let other = app.descendants(matching: .any).matching(identifier: "sideTabs.otherPane").firstMatch
         XCTAssertTrue(other.waitFor(timeout: 4), "the row's menu offers Open in Other Pane")

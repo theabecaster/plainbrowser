@@ -1249,6 +1249,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             return false
         }
         #endif
+        // Return ends dictation whatever it does, even in a field where nothing was heard.
+        focusUI.dictation.stop()
         let signposter = Signposts.signposter
         let state = signposter.beginInterval(Signposts.addressSubmit)
         // Browse for Me armed from the field: Return browses for what would search.

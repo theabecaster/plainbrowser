@@ -584,11 +584,40 @@ extension BrowserViewController {
         }
         // The user's own tap: it is always answered.
         dictation.onNotice = { [weak self] in self?.showNotice($0, haptic: .nothingThere) }
+        dictation.keyboardIsUp = { [weak self] in self?.sheet.keyboardIsUp == true }
+        dictation.onNudge = { [weak self] in
+            Signposts.signposter.emitEvent(Signposts.fieldOption, "micNudge")
+            self?.pill.nudgeMicrophone()
+            Haptic.tap.play(in: self?.view)
+        }
+        dictation.onEnded = { [weak self] in
+            Signposts.signposter.emitEvent(Signposts.fieldOption, "micEnd")
+            Haptic.close.play(in: self?.view)
+            Self.sayDictationStopped()
+        }
+        // A change by hand (typed, pasted, cleared) wins over what is heard next.
+        pill.textField.addTarget(self, action: #selector(fieldChangedByHand), for: .editingChanged)
+        // Locked, or Plain left: Plain may play audio in the background, and must not listen there.
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(dictationSceneDidEnterBackground(_:)), name: UIScene.didEnterBackgroundNotification, object: nil
+        )
         dictation.onAllowed = { [weak self] in self?.reopenFieldForDictation() }
         #if DEBUG
         if dictation.script != nil { scriptDictationPermissions() }
         #endif
         dictation.prepare()
+    }
+
+    @objc private func fieldChangedByHand() { focusUI.dictation.stop() }
+
+    @objc private func dictationSceneDidEnterBackground(_ notification: Notification) {
+        guard let scene = view.window?.windowScene, (notification.object as? UIScene) === scene else { return }
+        focusUI.dictation.stop()
+    }
+
+    /// VoiceOver hears the end: the microphone it stood on may be gone.
+    private static func sayDictationStopped() {
+        UIAccessibility.post(notification: .announcement, argument: String(localized: "Dictation stopped"))
     }
 
     /// The user allowed it in the system's question: a field that closed under it opens again,
@@ -627,7 +656,9 @@ extension BrowserViewController {
         let option = dictation.isListening ? "micStop" : "mic"
         Signposts.signposter.emitEvent(Signposts.fieldOption, "\(option, privacy: .public)")
         Haptic.tap.play()
+        let listened = dictation.isListening
         dictation.toggle()
+        if listened { Self.sayDictationStopped() }
     }
 
     /// Browse for Me in the empty field: armed, Return browses for what is typed instead of

@@ -20089,3 +20089,30 @@ about y 40 (38 went either way, 40 to 50 always reached the sheet).
   codes under it; never its text, which can quote the question. Category `dictation` says when the
   recogniser never reported its end.
 - **An empty last result** no longer clears the words already heard.
+
+## Dictate waits for the person (2026-12-21)
+
+- **30 s without a new word ends it, before or after speech** (`dictationQuietEnd`), the limit Apple
+  documents for the keyboard's own dictation. It was 2 s, which cut people off while they thought;
+  the old comment that the keyboard does the same was wrong. A pause never searches by itself.
+- **One nudge.** Nothing heard for 8 s: the microphone swells once with one light haptic, once per
+  run; under Reduce Motion it dims and comes back. No sound: the open microphone would hear it. iOS
+  mutes haptics while recording, so they are let through for that moment only. After words, a
+  pause does nothing.
+- **The end is seen.** The filled microphone fades to its resting look before the clear button takes
+  its place; a soft haptic and VoiceOver's "Dictation stopped" follow once the microphone is free.
+- **It ends at once** on a tap on the microphone, Return, a row, Browse for Me, typing, the field
+  closing, a call, and the window's background. The last is explicit: Plain may play audio in the
+  background, so iOS would let it go on listening behind the lock screen.
+- **Words before a pause stay** (`DictationTranscript`). On iOS 17 and 18, developers report that the
+  on-device recogniser starts over after a pause and the earlier words are lost. Plain keeps each
+  utterance and adds the next, whether the recogniser starts over or runs on. A recogniser that ends
+  by itself is followed by another on the same microphone, unless two in a row last under a second.
+  The log (category `dictation`) gives word counts after each pause, never the words.
+- **Dictation off (201) points at the keyboard's microphone.** On a test iPhone, with Plain's
+  microphone and speech permissions on and iOS's Dictation switch on in Settings, Dictate still
+  failed with `kLSRErrorDomain` 201 (19:02 and 19:05). After the keyboard's own microphone was
+  tapped and Dictation turned on there, it listened to its quiet end, twice. So the note says
+  "Dictation is off. Tap the mic on the keyboard to turn it on.", above the keyboard, for 8 s. With
+  no on-screen keyboard it still names Settings. This replaces the wording in "Dictate answers every
+  tap".

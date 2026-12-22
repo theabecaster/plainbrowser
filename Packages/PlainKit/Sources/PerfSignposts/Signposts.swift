@@ -102,7 +102,8 @@ public enum Signposts {
     /// Interval: a finger dragging the search sheet down, from the drag's start to its release
     /// ("collapsed" or "kept").
     public static let searchSheetDrag: StaticString = "urlBar.sheetDrag"
-    /// Event: an option in the empty field was used ("mic", "micStop", "browseArm", "browseDisarm").
+    /// Event: an option in the empty field was used ("mic", "micStop", "browseArm", "browseDisarm"), or
+    /// the microphone acted by itself ("micNudge", "micEnd").
     public static let fieldOption: StaticString = "urlBar.fieldOption"
     /// Event: the address field's inline completion was used: "accept" (Right Arrow, End or Tab),
     /// "dismiss" (Escape or Forward Delete), "backspace" (taken away), "return" (Return opened it).

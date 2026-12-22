@@ -830,10 +830,25 @@ public enum FixedChoices {
     /// A flick down this fast (points per second) collapses the search sheet from anywhere, and a
     /// flick up this fast keeps it: the tab cards' flick, so one hand speed means "throw" everywhere.
     public static let searchSheetFlickVelocity = 500.0
-    /// Dictation in the search field stops after this long without a new word, as the keyboard's
-    /// own dictation does: long enough for a breath, short enough that the field is not left
-    /// listening.
-    public static let dictationQuietEnd = Duration.seconds(2)
+    /// Dictation in the search field stops after this long without a new word, before or after
+    /// speech: the limit Apple documents for the keyboard's own dictation. A pause to think never
+    /// ends it, and a forgotten microphone does not stay open. Was 2 s (until 2026-12-21).
+    public static let dictationQuietEnd = Duration.seconds(30)
+    /// Nothing heard at all for this long after the tap: the microphone swells once, to say that it
+    /// still listens. About when people expect something to happen (Chrome's voice search gives up
+    /// at 8 s), and over twice the slowest pause Apple measured in people who stutter (3.84 s).
+    public static let dictationNudge = Duration.seconds(8)
+    /// A result this long after the one before it can start a new utterance; a correction of the
+    /// words on screen comes sooner.
+    public static let dictationPause = Duration.seconds(1)
+    /// A recogniser that ends by itself is followed by a new one on the same microphone; two in a
+    /// row that lasted less than this mean it cannot run.
+    public static let dictationShortRun = Duration.seconds(1)
+    /// How long haptics are let through the open microphone for the nudge's one.
+    public static let dictationHapticWindow = Duration.milliseconds(400)
+    /// "Dictation is off. Tap the mic on the keyboard to turn it on." stays this long: two lines to
+    /// read and a key to find.
+    public static let dictationOffToastDuration = Duration.seconds(8)
     /// Dictation that was stopped says when its recogniser and microphone are free; a summary loads
     /// its model then. Without word from the system Plain goes on after this long: the pages are
     /// still being read, so nobody waits for it.

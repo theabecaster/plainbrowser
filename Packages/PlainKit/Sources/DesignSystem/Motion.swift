@@ -209,6 +209,9 @@ public enum Motion {
     public static let hideItemDissolveBlur: CGFloat = 6
     /// The Reduce Motion replacement for any movement.
     public static let crossfadeDuration: TimeInterval = 0.2
+    /// The listening microphone's one swell when nothing was heard (or its dimming, under Reduce
+    /// Motion): slow enough to be a breath and not an alert.
+    public static let micNudgeDuration: TimeInterval = 0.7
 
     /// Whether movement should become a crossfade. Read live: the user can change it any time.
     public static var prefersCrossfade: Bool { UIAccessibility.isReduceMotionEnabled || debugReducesMotion }

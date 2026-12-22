@@ -2850,12 +2850,20 @@ final class AddressPill: UIView {
     /// is the field's own business within the pill.
     func setAccessory(_ next: Accessory) {
         guard next != accessory else { return }
+        let stopsDictating = accessory == .dictating && textField.isFirstResponder && window != nil
         accessory = next
+        optionsView.isUserInteractionEnabled = true
+        if stopsDictating { fadeMicrophoneToRest() }
         switch next {
+        case .none where stopsDictating:
+            // The microphone is seen to stop before the clear button takes its place.
+            optionsView.isUserInteractionEnabled = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + Motion.crossfadeDuration) { [weak self] in
+                guard let self, accessory == .none, textField.rightView === optionsView else { return }
+                Motion.crossfade(textField, changes: { self.showClearButton() })
+            }
         case .none:
-            textField.rightView = nil
-            textField.rightViewMode = .never
-            textField.clearButtonMode = .whileEditing
+            showClearButton()
         case .copy:
             copyToken += 1
             setCopyGlyph(copied: false)
@@ -2885,6 +2893,38 @@ final class AddressPill: UIView {
             textField.attributedPlaceholder = NSAttributedString(
                 string: placeholder, attributes: [.foregroundColor: Palette.placeholderInk]
             )
+        }
+    }
+
+    private func showClearButton() {
+        textField.rightView = nil
+        textField.rightViewMode = .never
+        textField.clearButtonMode = .whileEditing
+    }
+
+    /// The filled microphone fades to its resting look.
+    private func fadeMicrophoneToRest() {
+        Motion.crossfade(micButton, changes: {
+            self.setGlyph(self.micButton, "mic", tint: Palette.textSecondary)
+            self.micButton.updateConfiguration()
+        })
+    }
+
+    /// The listening microphone swells once: it still listens. Reduce Motion: it dims and comes back.
+    func nudgeMicrophone() {
+        guard accessory == .dictating else { return }
+        let reduced = Motion.prefersCrossfade
+        let button = micButton
+        UIView.animateKeyframes(
+            withDuration: Motion.micNudgeDuration, delay: 0, options: [.allowUserInteraction, .calculationModeCubic]
+        ) {
+            UIView.addKeyframe(withRelativeStartTime: 0, relativeDuration: 0.4) {
+                if reduced { button.alpha = 0.35 } else { button.transform = CGAffineTransform(scaleX: 1.45, y: 1.45) }
+            }
+            UIView.addKeyframe(withRelativeStartTime: 0.4, relativeDuration: 0.6) {
+                button.alpha = 1
+                button.transform = .identity
+            }
         }
     }
 

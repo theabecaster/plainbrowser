@@ -378,3 +378,8 @@ control Use Another Device | Scan Code for New iPhone/iPad = new-phone
 control Use Another Device | Too many devices: Try Again, Start Fresh = new-phone
 control Use Another Device | The card's buttons while offline or the server is unreachabl - the line says why and setup resumes by itself
 control Messages: the interface | Message menu: Delete for Me = edit-unsend
+control The intro's setup pages | Skip Tour = first-launch-intro
+control The intro's setup pages | "Setup", and rings counting the setup pages only = first-launch-intro
+control The intro's setup pages | Not Now = first-launch-intro
+control The intro's setup pages | "Browser App › Plain" over the button = default-browser
+control The intro's setup pages | The main button = default-browser, first-launch-intro

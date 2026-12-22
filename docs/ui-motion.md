@@ -184,7 +184,8 @@ kind fits, add one here with a reason, and a test in `MotionKindsTests` for the 
 | Crossfading two contents in one place (a photo over an initial, a new text) | `Motion.crossfadeDuration` or `suggestionFade` | 0.2 s / 0.12 s linear | Opacities add to one; nothing dims to empty |
 | Reduce Motion, any move | `Motion.animate(_:crossfading:)`, SwiftUI `Motion.orCrossfade(_:)` | 0.2 s crossfade | One fallback everywhere |
 
-`IntroMotion` keeps its own choreography (the dawn, the steps); its `crossfade` is the same 0.2 s
+`IntroMotion` keeps its own choreography (the dawn, the steps); a headline that changes in place
+(the default page, the account page) crossfades with its next words in the same room; its `crossfade` is the same 0.2 s
 crossfade and should point at `Motion.crossfadeAnimation`.
 
 ## 4. Transition patterns

@@ -503,11 +503,11 @@ Apple ID, key, certificate or `scripts/local.env`, and listens on 127.0.0.1 only
   split over the box's 6 phones (iPhone 17, iOS 27.2).
 - A job builds in the first build slot that frees, this Mac's included (the box compiles nothing),
   copies the products and the lane's tracked sources there (tests read fixtures by `#filePath`),
-  runs what `scripts/linux-sim/tests.txt` allows, and runs on a Mac, in the same job, everything
-  that list keeps on the Macs (at the same time as the box) and then every red result and every
-  test the box did not reach. **A red on the box counts only after the Mac
-  rerun.** `build/test/summary.txt` has test.sh's lines, plus `LINUX-ONLY` for a test red on the
-  box and green on the Mac (listed, not a failure).
+  runs what `scripts/linux-sim/tests.txt` allows, and ends, so the next lane has the box at once. When
+  a Mac must still run something (what that list keeps on the Macs, a red, a test the box did not
+  reach), the job exits 1 and `build/test/summary.txt` says `NEEDS-MAC`, with the ids and the exact
+  command. Queue that command as a job of its own: **its result is the one that counts, for a red on
+  the box too.** Until then none of them passed.
 - A class runs on the box only after 3 runs there gave the Mac's result for every test
   (`scripts/linux-sim/compare.py`), and leaves at the first wrong green. Speed, cost and perf
   tests never run there: the box is slower (UI tests about 1.6 times a Mac's time per test) and its

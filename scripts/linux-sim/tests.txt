@@ -5,7 +5,7 @@
 #
 # <id> is a class (PlainUITests/Class, PlainTests/Class) or one test (.../Class/test). A mac line
 # wins over a linux line. Anything with no line runs on a Mac. A red result on the box counts only
-# after the same job reruns it on a Mac (docs/testing.md, "The Linux test box").
+# after a Mac has run it too, as its own job (docs/testing.md, "The Linux test box").
 #
 # Add a linux line only after 3 runs on the box gave the Mac's result for every test of the class,
 # compared with scripts/linux-sim/compare.py. Remove it at the first wrong green.

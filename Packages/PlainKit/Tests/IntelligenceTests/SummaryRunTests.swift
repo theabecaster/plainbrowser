@@ -398,7 +398,7 @@ import Testing
     }
 
     @Test func aBusyModelIsAskedOnceMoreAndWrites() async throws {
-        for failure in [SummaryModelError.busy, .timedOut] {
+        for failure in [SummaryModelError.busy, .timedOut, .interrupted, .unavailable] {
             let model = ScriptedSummaryModel(pace: .milliseconds(1), failure: failure)
             model.failsBeforeWriting = true
             model.failingWrites = 1
@@ -412,6 +412,66 @@ import Testing
             // The failure never reached the screen.
             #expect(!recorder.stages.contains { if case .failed = $0 { true } else { false } })
         }
+    }
+
+    /// Dictation is still letting go of the phone's models when Browse for Me starts: the search and
+    /// the pages go on, and the model is neither loaded nor asked before it is free.
+    @Test(.timeLimit(.minutes(1))) func onlyTheModelWaitsForDictationToEnd() async throws {
+        let model = ScriptedSummaryModel(pace: .milliseconds(1))
+        let browsing = ScriptedBrowsing(resultsDelay: .milliseconds(5), pageDelay: .milliseconds(5), slowHosts: [])
+        let (pagesRead, allRead) = AsyncStream<Void>.makeStream()
+        var askedBeforeFree: Int?
+        let recorder = Recorder()
+        let run = SummaryRun(
+            .search("trail running", engine: .duckDuckGo), model: model, results: browsing, pages: browsing, budgets: Self.budgets,
+            modelIsFree: {
+                for await _ in pagesRead {}
+                // Room for a run that would go on to the model by itself.
+                for _ in 0..<100 { await Task.yield() }
+                askedBeforeFree = model.prewarmed.count + model.requests.count
+            }
+        ) {
+            recorder.reports.append($0)
+            if $0.stage == .writing { allRead.finish() }
+        }
+        run.start()
+        #expect(recorder.reports.last?.stage == .searching(engine: "DuckDuckGo"), "the screen says at once what it does")
+        await run.finished()
+        #expect(askedBeforeFree == 0)
+        #expect(model.prewarmed == [.browse])
+        #expect(model.requests.count == 1)
+        #expect(recorder.reports.last?.stage == .done)
+    }
+
+    /// A model that never answers and never fails: asked once more, and never "Writing…" for good.
+    @Test(.timeLimit(.minutes(1))) func aStuckModelIsAskedOnceMoreThenSaysSo() async throws {
+        var budgets = Self.budgets
+        budgets.modelSilence = .milliseconds(600)
+        for (stuck, stage) in [(1, SummaryStage.done), (2, .failed(.tookTooLong))] {
+            let model = ScriptedSummaryModel(pace: .milliseconds(1))
+            model.stuckWrites = stuck
+            let recorder = Recorder()
+            let run = page(model, budgets: budgets, recorder: recorder)
+            run.start()
+            // Its own limit: without the run's, this would wait on the model for ten minutes.
+            let ended: Void? = try await abandoning(after: .seconds(10)) { await run.finished() }
+            #expect(ended != nil, "still writing")
+            run.cancel()
+            #expect(model.requests.count == 2)
+            #expect(recorder.reports.last?.stage == stage)
+        }
+    }
+
+    /// The model went away for good (Apple Intelligence was turned off): said without a second ask.
+    @Test func aModelThatIsGoneIsNotAskedAgain() async throws {
+        let model = ScriptedSummaryModel(availability: .appleIntelligenceOff, pace: .milliseconds(1), failure: .unavailable)
+        model.failsBeforeWriting = true
+        let recorder = Recorder()
+        let run = page(model, recorder: recorder)
+        run.start()
+        await run.finished()
+        #expect(model.requests.count == 1)
+        #expect(recorder.reports.last?.stage == .failed(.unavailable))
     }
 
     @Test func aModelBusyTwiceSaysSoAfterOneRetry() async throws {

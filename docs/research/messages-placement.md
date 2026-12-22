@@ -235,8 +235,8 @@ for.
 
 | Event | Rule |
 |---|---|
-| Unfold with Messages open | It moves into the side pane's Messages section. The draft, reply target, scroll position and focus are kept; the keyboard returns if the field had focus |
-| Fold with Messages in the pane | The pane hides (`state-rules.md:376`), and Messages comes up full screen with the same state. Only if Messages was the pane's section |
+| Unfold with Messages open | It moves into the side pane's Messages section. The draft, reply target, scroll position and focus are kept; the keyboard returns if the field had focus. A post open over the chat stays open, in the page area beside the pane (where one opened there shows); during the card's zoom it moves there as the zoom lands |
+| Fold with Messages in the pane | The pane hides (`state-rules.md:376`), and Messages comes up full screen with the same state. Only if Messages was the pane's section. Under a sheet or the switcher Messages cannot come up over the window, so it closes, and a post open beside the chat closes with it |
 | iPad compact ↔ regular | Same as fold and unfold |
 | Private lock | Messages is not private; the lock covers private tabs only. Posts opened in a private window are private tabs and lock with them |
 | Notification tap, several windows | Opens in the most recently active foreground window (`targetContentIdentifier`). A window already showing the conversation takes focus |
@@ -273,9 +273,9 @@ intro step and, for updaters, the same step once on its own (the update intro,
 
 | Item | Decision |
 |---|---|
-| Place | A step after Browse for Me and before the default-browser step, which stays last (`decisions.md:538`) |
-| Look | The dawn window. Headline "*Messages*". Body: "Message friends who use Plain." (2026-12-05: the same as the sign-in sheet; the lock line "Only you and your friends can read them." was removed the same night, owner: "not needed") A still picture of a short conversation (no post card, no frame) |
-| Buttons | "Continue with Apple" and "Use a Passkey" (sign in or sign up), then **Not Now**: all full width and the same height. Skip stays |
+| Place | The intro's last page, after the default-browser page (2026-12-21, decisions, "The intro ends in setup"; it was before it) |
+| Look | The dawn window. Headline "Your Plain *account*". Body: "Message friends and comment on any site." (2026-12-05: the same as the sign-in sheet; the lock line "Only you and your friends can read them." was removed the same night, owner: "not needed") A still picture of a short conversation (no post card, no frame) |
+| Buttons | "Continue with Apple" and "Use a Passkey" (sign in or sign up), then **Not Now**: all full width and the same height. No Skip on the setup pages (2026-12-21) |
 | After auth | The handle step (new accounts only), then the print. Next is available at once; a tap finishes the print at its end state |
 | Skippers | Nothing changes. The chip stays |
 | Updaters | Superseded by the owner, 2026-12-04: this step once, alone, at a calm startup, then the chip, as the first update intro (`update-intro.md`, `messages-update-intro.md`). Still no tip. "No what's-new sheet" (`decisions.md:6577`) now reads "only owner-ordered update intros" |

@@ -1,3 +1,4 @@
+import BrowserCore
 import CoreGraphics
 import Foundation
 @testable import ShellUI
@@ -36,6 +37,102 @@ struct ChromeGeometryTests {
             let bottom = restCenter + move.translationY + ChromeGeometry.pillHeight * move.scale / 2
             #expect(abs(bottom - geometry.collapsedBottom) < 0.001)
             #expect(move.scale == ChromeGeometry.compactScale)
+        }
+    }
+
+    // The phone bar on an iPhone 17 upright: a 370 pt row 16 pt in, Back's capsule and the gap
+    // (50 pt) before the pill, Tabs and More and the gap (94 pt) after it.
+    private func phoneBarPill(_ progress: CGFloat, rest: CGFloat = 226, row: CGFloat = 370, restMidX: CGFloat = 179)
+        -> (left: CGFloat, right: CGFloat, centring: CGFloat, outset: CGFloat)
+    {
+        let scale = phone.pillTransform(progress: progress).scale
+        let place = ChromeGeometry.phoneBarPill(
+            widening: ChromeGeometry.phoneBarWidening(progress: progress), scale: scale,
+            restWidth: rest, rowWidth: row, restMidX: restMidX, rowMidX: 201
+        )
+        let half = (rest / 2 + place.outset) * scale
+        let mid = restMidX + place.centring
+        return (mid - half, mid + half, place.centring, place.outset)
+    }
+
+    @Test func phoneBarPillRestsUntouchedAndEndsAcrossTheRow() {
+        let rest = phoneBarPill(0)
+        #expect(rest.centring == 0 && rest.outset == 0)
+        let pill = phoneBarPill(1)
+        // The small pill spans the row at the compact scale, about the row's centre.
+        #expect(abs((pill.right - pill.left) - 370 * ChromeGeometry.compactScale) < 0.001)
+        #expect(abs((pill.left + pill.right) / 2 - 201) < 0.001)
+        // Past the pill (hiding) it stays as it is.
+        #expect(phoneBarPill(1.5).outset == pill.outset)
+    }
+
+    @Test func phoneBarPillHoldsItsPlaceWhileTheCapsulesShow() {
+        // The capsules are in sight below `phoneBarCapsulesGone`: the drawn pill keeps the place
+        // it had between them, so it never lies over one, and never shrinks first to grow later.
+        var p: CGFloat = 0
+        while p < ChromeGeometry.phoneBarCapsulesGone {
+            let pill = phoneBarPill(p)
+            #expect(abs(pill.left - 66) < 0.001 && abs(pill.right - 292) < 0.001, "at \(p)")
+            #expect(ChromeGeometry.phoneBarCapsulesAlpha(progress: p) > 0)
+            p += 0.01
+        }
+        #expect(ChromeGeometry.phoneBarCapsulesAlpha(progress: ChromeGeometry.phoneBarCapsulesGone) == 0)
+    }
+
+    @Test func phoneBarPillWidthMovesOneWayAndNeverSteps() {
+        for (rest, row, restMidX) in [(CGFloat(226), CGFloat(370), CGFloat(179)), (520, 640, 300), (180, 343, 170)] {
+            let grows = row * ChromeGeometry.compactScale >= rest
+            var last = phoneBarPill(0, rest: rest, row: row, restMidX: restMidX)
+            for step in 1...1000 {
+                let pill = phoneBarPill(CGFloat(step) / 1000, rest: rest, row: row, restMidX: restMidX)
+                let width = pill.right - pill.left, lastWidth = last.right - last.left
+                // One way only: wider all along where the row is wider, else narrower all along.
+                #expect(grows ? width >= lastWidth - 0.0001 : width <= lastWidth + 0.0001)
+                // A thousandth of the collapse (0.06 pt of scroll) moves an edge well under a point.
+                #expect(abs(pill.left - last.left) < 0.5 && abs(pill.right - last.right) < 0.5)
+                last = pill
+            }
+        }
+    }
+
+    /// The finger's widening keeps the pill's edges at most about three times the finger's pace:
+    /// on the iPhone 17 the right edge travels 90 pt while the finger travels the last two
+    /// thirds of the 56 pt collapse (it was all in the last 40% before, up to 6.4 times the
+    /// finger: 30 pt a frame on a slow drag).
+    @Test func phoneBarPillEdgesKeepCloseToTheFinger() {
+        // The simulator's iPhone 17: the pill 190 pt wide about x 157, the row 378 pt.
+        func pill(_ p: CGFloat) -> (left: CGFloat, right: CGFloat, centring: CGFloat, outset: CGFloat) {
+            phoneBarPill(p, rest: 190, row: 378, restMidX: 157)
+        }
+        let distance = CGFloat(FixedChoices.chromeCollapseDistance)
+        #expect(abs(pill(1).right - pill(0).right - 90.75) < 0.01)
+        var last = pill(0)
+        var fastest: CGFloat = 0
+        for step in 1...2000 {
+            let p = CGFloat(step) / 2000
+            let pill = pill(p)
+            let scroll = distance / 2000
+            fastest = max(fastest, abs(pill.right - last.right) / scroll, abs(pill.left - last.left) / scroll)
+            last = pill
+        }
+        #expect(fastest < 3.2, "fastest edge \(fastest) pt per point of scroll")
+    }
+
+    @Test func trapezoidIsSmoothAndEndsAtItsEnds() {
+        #expect(ChromeGeometry.trapezoid(0, ends: 1.0 / 6.0) == 0)
+        #expect(abs(ChromeGeometry.trapezoid(1, ends: 1.0 / 6.0) - 1) < 0.000001)
+        var last: CGFloat = 0
+        var lastSlope: CGFloat = 0
+        for step in 1...1000 {
+            let t = CGFloat(step) / 1000
+            let value = ChromeGeometry.trapezoid(t, ends: 1.0 / 6.0)
+            let slope = (value - last) * 1000
+            #expect(value >= last)
+            // Its speed never jumps, and peaks at 1.2.
+            #expect(abs(slope - lastSlope) < 0.02 || step == 1)
+            #expect(slope <= 1.2 + 0.001)
+            last = value
+            lastSlope = slope
         }
     }
 

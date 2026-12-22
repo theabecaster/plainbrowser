@@ -32,6 +32,9 @@ public struct SiteCommentsFeedPage: Sendable {
     public var next: String?
     /// `read_only`: the list shows, and nobody posts, replies or likes.
     public var isReadOnly: Bool
+    /// The thread's answer said `"mentions": true` (comment mentions, design §1.1): the field
+    /// may offer mentions. Only a page of top-level comments says it.
+    public var mentionsOn = false
 }
 
 /// One host's thread for one reader: the calls, plus what the phone adds to them. Comments by
@@ -67,7 +70,9 @@ public actor SiteCommentsFeed {
             shown, id: \.id, created: \.created, likes: \.likeCount,
             isFriend: { $0.authorID.map(viewer.friends.contains) ?? false }
         )
-        return SiteCommentsFeedPage(items: await items(ranked, viewer), next: answer.next, isReadOnly: answer.mode == .readOnly)
+        return SiteCommentsFeedPage(
+            items: await items(ranked, viewer), next: answer.next, isReadOnly: answer.mode == .readOnly, mentionsOn: answer.mentionsOn
+        )
     }
 
     /// A page of a sub-thread's replies, oldest first.
@@ -86,9 +91,16 @@ public actor SiteCommentsFeed {
         return (both[0], both.count > 1 ? both[1] : nil)
     }
 
-    public func post(id: UUID, host: String, parent: UUID?, replyTo: String?, body: String) async throws(CommentsError) -> SiteCommentItem {
-        let comment = try await client.post(id: id, host: host, parent: parent, replyTo: replyTo, body: body)
+    public func post(
+        id: UUID, host: String, parent: UUID?, replyTo: String?, body: String, mentions: [CommentMentionOut] = []
+    ) async throws(CommentsError) -> SiteCommentItem {
+        let comment = try await client.post(id: id, host: host, parent: parent, replyTo: replyTo, body: body, mentions: mentions)
         return SiteCommentItem(comment: comment, isOwn: true, isLiked: false)
+    }
+
+    /// Remove My Name from a comment (design §1.4).
+    public func removeMention(_ id: UUID) async throws(CommentsError) {
+        try await client.removeMention(id)
     }
 
     public func delete(_ id: UUID) async throws(CommentsError) {

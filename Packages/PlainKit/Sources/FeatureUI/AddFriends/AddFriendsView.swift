@@ -24,6 +24,9 @@ struct AddFriendsView: View {
     private var home: PassportHomeModel { coordinator.home }
 
     var body: some View {
+        #if DEBUG
+        let _ = SheetDragTrace.body("addFriends")
+        #endif
         List {
             if let setup = home.setup {
                 setupSection(setup)
@@ -277,8 +280,20 @@ struct AddFriendsView: View {
 
     @ViewBuilder private var nearbyPeopleRows: some View {
         ForEach(model.nearbyPeople) { person in
-            let friend = Friend(id: person.accountID, handle: person.handle, name: person.name.isEmpty ? nil : person.name)
-            PersonRow(friend: friend, relation: model.relation(nearby: person), isSlow: true) { action in
+            let relation = model.relation(nearby: person)
+            // A stranger's name, picture and handle show here: Report… and Block on the row's
+            // ••• (App Review 1.2). A report sends what the row shows (their username and name)
+            // and their messages in the conversation with them, if there is one.
+            let friend = Friend(
+                id: person.accountID, handle: person.handle, name: person.name.isEmpty ? nil : person.name,
+                conversationID: relation.conversationID,
+                isBlocked: model.service.blockedAccountIDs.contains { $0.lowercased() == person.accountID.lowercased() }
+            )
+            PersonRow(
+                friend: friend, relation: relation, isSlow: true,
+                report: coordinator.onReportPerson.map { report in { report(friend) } },
+                block: coordinator.onBlockPerson.map { block in { block(friend) } }
+            ) { action in
                 guard let nearby = model.nearby else { return }
                 switch action {
                 case .add, .accept, .retry:
@@ -362,8 +377,10 @@ struct AddFriendsView: View {
         Section {
             VStack(alignment: .leading, spacing: Spacing.xs) {
                 Text(MessagesWording.setupTitle(setup)).foregroundStyle(Style.ink)
-                Text(MessagesWording.setupDetail(setup)).font(.footnote).foregroundStyle(Style.inkSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                if let detail = MessagesWording.setupDetail(setup) {
+                    Text(detail).font(.footnote).foregroundStyle(Style.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .padding(.vertical, Spacing.xs)
             .accessibilityElement(children: .combine)
@@ -391,8 +408,11 @@ struct AddFriendsView: View {
             if let conversation { return coordinator.open(conversation: conversation) }
             // A changed identity is the conversation's to accept: never through an add.
             guard let check, check.state != .identityChanged else { return }
+            let deliver = coordinator.prepareConversationDelivery()
             Task {
-                if let conversation = try? await coordinator.service.add(check, n: nil) { coordinator.open(conversation: conversation) }
+                if let conversation = try? await coordinator.service.add(check, n: nil) {
+                    coordinator.open(conversation: conversation, deliver: deliver)
+                }
             }
         case .unblock:
             Task {
@@ -502,13 +522,19 @@ struct PersonRow: View {
     var friend: Friend
     var relation: AddFriendsModel.Relation
     var isSlow = false
+    /// Report… and Block on the row's ••• (People Nearby): nil leaves each out.
+    var report: (() -> Void)?
+    var block: (() -> Void)?
     var act: (Action) -> Void
 
     var body: some View {
         PersonRowLayout(name: AddFriendsWording.name(friend.name, handle: friend.handle), subtitle: subtitle, avatar: {
             PassportAvatar(photo: nil, name: friend.shownName, size: 40, accountID: friend.id)
         }) {
-            control
+            HStack(spacing: Spacing.xs) {
+                control
+                safetyMenu
+            }
         }
         // The row's change in place (Add to Requested, Accept to Message): its button and line
         // crossfade, quick, so the row never jumps (docs/ui-motion.md, Motion.quick).
@@ -535,6 +561,30 @@ struct PersonRow: View {
         case .blocked: AddFriendsWording.blocked(friend.handle)
         case .failed(let line): line
         default: AddFriendsWording.line(friend.name, handle: friend.handle)
+        }
+    }
+
+    /// Report… and Block, as a request's ••• has them. Gone once blocked.
+    @ViewBuilder private var safetyMenu: some View {
+        if report != nil || block != nil, relation != .blocked, !friend.isBlocked {
+            Menu {
+                if let report {
+                    Button { report() } label: { Label(AddFriendsWording.report, glyph: .report) }
+                        .accessibilityIdentifier("addFriends.personReport")
+                }
+                if let block {
+                    Button(role: .destructive) { block() } label: { Label(AddFriendsWording.block(friend.handle), glyph: .block) }
+                        .accessibilityIdentifier("addFriends.personBlock")
+                }
+            } label: {
+                Image(glyph: .more)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(Style.inkSecondary)
+                    .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget)
+                    .contentShape(.rect)
+            }
+            .accessibilityLabel(AddFriendsWording.more)
+            .accessibilityIdentifier("addFriends.personMore")
         }
     }
 

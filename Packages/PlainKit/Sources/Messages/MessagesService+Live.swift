@@ -14,7 +14,9 @@ extension MessagesService {
     ///   (`PlainKeychainGroup`, `PlainAppGroup`), as for the extensions.
     /// - In a test-isolated run the Keychain is replaced by memory and the files live under
     ///   `TestIsolation`'s folder, so a UI test never touches the owner's account.
-    public static func live(bundle: Bundle = .main) -> MessagesService {
+    /// - `countdownLabelShortener`: shortens a long countdown message for its Live Activity on
+    ///   this device (the app passes Apple's on-device model); nil cuts it at a word.
+    public static func live(bundle: Bundle = .main, countdownLabelShortener: (any CountdownLabelShortening)? = nil) -> MessagesService {
         #if DEBUG
         let debug = true
         #else
@@ -31,13 +33,28 @@ extension MessagesService {
             ?? bundle.object(forInfoDictionaryKey: "PlainDevAuthSecret") as? String
         var configuration = MessagesEngineConfiguration(
             server: server, directory: directory,
-            clientHeader: "ios/\(build)/\(MessagesRules.protocolVersion)", secrets: secrets, transport: URLSessionTransport(),
+            clientHeader: "ios/\(build)/\(MessagesRules.protocolVersion)", secrets: secrets, transport: Self.liveTransport(),
             devAuthSecret: server == .dev ? secret.flatMap { $0.isEmpty ? nil : $0 } : nil
         )
         configuration.shared = shared?.files
         configuration.trustNotification = shared?.trustNotification
+        let anchor = FixedChoices.plainTeam(for: server)
+        configuration.plainTeam = anchor.flatMap { ID16(uuidString: $0.accountID) }
+        configuration.plainTeamKey = anchor.flatMap { Base64URL.decode($0.accountKey) }
+        configuration.countdownLabelShortener = countdownLabelShortener
         let engine = MessagesEngine(configuration)
-        return MessagesService(backend: engine)
+        let service = MessagesService(backend: engine)
+        service.plainTeamAnchor = anchor
+        service.teamHelpDirectory = directory.appending(path: "PlainTeam", directoryHint: .isDirectory)
+        return service
+    }
+
+    /// URLSession; in Debug under `-PlainOfflineSwitch`, behind the offline switch (`DebugNetwork`).
+    nonisolated static func liveTransport() -> any MessagesTransport {
+        #if DEBUG
+        if DebugNetwork.isSwitchOn { return DebugOfflineTransport(base: URLSessionTransport()) }
+        #endif
+        return URLSessionTransport()
     }
 
     /// The app's Keychain store for this build's server, alone: what `live` reads its secrets

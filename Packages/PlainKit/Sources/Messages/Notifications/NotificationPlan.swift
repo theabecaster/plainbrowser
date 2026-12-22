@@ -4,6 +4,11 @@ import MessagesCore
 /// The fixed values of Messages' notifications on the device (docs/research/messages-notifications.md).
 /// The server's gates and counts are its own (`server/internal/devices/push.go`).
 public enum NotificationChoices {
+    /// How long a notification's tap waits on a cold launch for the window, the account and the
+    /// conversation (seconds). Launch and the queue's first page take a second or two; past this
+    /// Messages opens on its list rather than keep the person waiting on nothing. Here, outside
+    /// the iOS-only notifications code, as Notices (built on every platform) counts with it too.
+    public static let openWait = 10
     /// The one category every message push carries (wire §13).
     public static let category = "msg"
     /// The inline reply action. One action only: a notification is for reading and answering.
@@ -21,6 +26,9 @@ public enum NotificationChoices {
     /// `userInfo` members the extension adds for the app (local only; never sent anywhere):
     /// the conversation id, so a tap or a reply needs no lookup.
     public static let conversationKey = "plain.c"
+    /// The signed-in account id the notification was made for (local only; never sent anywhere),
+    /// so an inline reply after an account switch is refused rather than sent as the new account.
+    public static let originAccountKey = "plain.o"
     /// A friend request's row (docs/decisions.md, "Friend-request notifications"): its own
     /// category, with no actions (a tap opens Add Friends), and one thread for every request.
     public static let requestCategory = "req"
@@ -33,6 +41,24 @@ public enum NotificationChoices {
     public static func requestBody(name: String?, handle: String) -> String {
         if let name = ShownName.given(name) { return "\(name) wants to add you" }
         return "@\(handle) wants to add you"
+    }
+    /// The one moderation push (docs/messages-api.md §12b): a plain alert whose `loc-key` is these
+    /// words, no category and no `p`, collapse id `plain.account`. iOS shows the key's entry in
+    /// Localizable.strings for the phone's language; the key is the English words themselves, so a
+    /// build without the entry still shows them. No rule, site or handle on the lock screen; a tap
+    /// opens Notices.
+    public static let accountUpdateKey = "An update about your account"
+    public static let accountUpdateCollapseID = "plain.account"
+    /// A push that is not a message's or a request's (no `p`, no category): the account update.
+    /// Anything else of Plain's carries `p` and a category.
+    /// Only the server's key counts, never the shown words (they are in the phone's language): a
+    /// local row of Plain's own ("Reply not sent") or the owner's report push has no category
+    /// either, and no key.
+    public static func isAccountUpdate(category: String, userInfo: [AnyHashable: Any]) -> Bool {
+        guard category.isEmpty, userInfo["p"] == nil,
+              let aps = userInfo["aps"] as? [AnyHashable: Any], let alert = aps["alert"] as? [AnyHashable: Any]
+        else { return false }
+        return alert["loc-key"] as? String == accountUpdateKey
     }
     /// `userInfo` member the extension adds to a request row (local only): the asker's account id,
     /// so the app removes the row once that request is answered.
@@ -55,6 +81,10 @@ public enum NotificationChoices {
     /// The picture's fetch and download may take this long in all, after the envelope's own
     /// fetch (at most `fetchTimeout`): the row then shows as text, well inside the 30 seconds.
     public static let pictureTimeout: TimeInterval = 8
+    /// The countdown card's record is never waited for past 25 s into the extension's run: its
+    /// 30 s end (`serviceExtensionTimeWillExpire`) would deliver the generic row instead of the
+    /// one already made, so 5 s stay free for the hand-off (countdown-card-closed).
+    public static let countdownRecordDeadlineSeconds: Int64 = 25
     /// The picture handed to iOS: long side in pixels. The expanded row is at most a phone's
     /// width; the extension decodes at most this many pixels (about 3 MB of its 24 MB).
     public static let picturePixels = 1024
@@ -62,6 +92,34 @@ public enum NotificationChoices {
     /// twice what Plain sends (2,048 px), so any photo from Plain fits and a picture made to
     /// decode huge from a few bytes never reaches the decoder.
     public static let pictureSourceMaxPixels = 4096
+
+    // Comment mentions (docs/research/comment-mentions-design.md §3).
+    /// A mention card's row: its own category, with no inline Reply (under "Mentioned you on …" a
+    /// Reply field reads as a public reply), and `msg`'s words under hidden previews.
+    public static let commentMentionCategory = "msg.cm"
+    /// `userInfo` members only an unredacted mention row carries (local only): `<host>/<comment
+    /// id>`, the card's message id, and the account the row was made for. Never the page:
+    /// Notification Center keeps `userInfo` outside Plain's encrypted store, and the tap reads the
+    /// page from the stored card.
+    public static let commentMentionKey = "plain.cm"
+    public static let messageKey = "plain.m"
+    public static let accountKey = "plain.u"
+
+    /// Every row that shows a message: `msg`, the mention row, and a countdown's row. Sweeps,
+    /// unsends and taps treat all of them the same.
+    public static func isMessageCategory(_ category: String) -> Bool {
+        category == self.category || category == commentMentionCategory || category == CountdownNotifications.category
+    }
+
+    /// The mention row's body: `Mentioned you on nytimes.com: “<first line>”`, or without a caption
+    /// `Mentioned you on nytimes.com`. Clipped as rows are.
+    public static func commentMentionBody(host: String, caption: String?) -> String {
+        let line = caption.flatMap { $0.split(separator: "\n", omittingEmptySubsequences: true).first }
+            .map { MessageText.sanitized(String($0)).trimmingCharacters(in: .whitespaces) } ?? ""
+        let head = "Mentioned you on \(host)"
+        guard !line.isEmpty else { return NotificationComposer.clipped(head) }
+        return NotificationComposer.clipped(head + ": \u{201C}" + line + "\u{201D}")
+    }
 }
 
 /// What the push says about itself outside `p`: the server's choices, which the extension may
@@ -119,6 +177,21 @@ public struct NotificationPlan: Equatable, Sendable {
     /// before its Hide never shows after (`NotificationProcessor.stillShows`).
     public var messageID: ID16?
     public var madeHidden = false
+    /// A countdown on this message, or a change to one (docs/research/chat-timer-plan.md §5.2).
+    public var countdown: CountdownPush?
+    /// A countdown's own words, as the card shows them (no sender prefix); nil for a hidden
+    /// message, Hide Media, and every other message.
+    public var countdownWords: String?
+    /// A mention card's row (design §3): `<host>/<comment id>`, and the account it was made for.
+    /// Nil for every other row, a redacted or degraded one included.
+    public var commentRoute: String?
+    public var madeFor: ID16?
+    /// The ordinary card body kept before a mention row replaces `body`, shown when hidden
+    /// previews turn the row back into an ordinary `msg` row (Codex round 45, item 3).
+    public var plainBody: String?
+
+    /// `msg.cm` for a mention row, `msg` for every other message row.
+    public var category: String { commentRoute == nil ? NotificationChoices.category : NotificationChoices.commentMentionCategory }
 
     public static let generic = NotificationPlan(
         title: NotificationChoices.genericTitle, body: NotificationChoices.genericBody, subtitle: nil, sound: false, passive: true
@@ -126,6 +199,16 @@ public struct NotificationPlan: Equatable, Sendable {
 }
 
 /// Builds the plan for a message push (notifications spec §5 to §8). Pure: no clock, no files.
+/// What a push says about countdowns (chat-timer-plan §5.2): the extension shows the answer
+/// buttons on a countdown, and removes a pending reminder it may (remove-only, §14.8 R1).
+public enum CountdownPush: Equatable, Sendable {
+    /// A countdown message: its key, length, the sender's clock at the send (only to show "10 min"
+    /// and the buttons; the app decides everything else), the sender and the row's `seq`.
+    case countdown(key: String, durationS: UInt64, senderTs: UInt64, sender: ID16, seq: UInt64)
+    /// A +5 or cancel for the countdown `targetKey`, at the row's `seq`.
+    case change(targetKey: String, sender: ID16, seq: UInt64, isCancel: Bool)
+}
+
 public enum NotificationComposer {
     public static func plan(
         info: Wire.PushPayload.Info, presentation: PushPresentation, outcome: NSEOutcome, snapshot: TrustSnapshot?, nowMs: UInt64
@@ -142,7 +225,7 @@ public enum NotificationComposer {
             if case .text(_, let mentions) = opened.body { listed = mentions }
             ranges = MessageMentions.ofMembers(
                 MessageMentions.readerRanges(
-                    supplied: MessageMentions.ranges(inBody: opened.plaintext.body), text: words, listed: listed,
+                    supplied: opened.mentionRanges, text: words, listed: listed,
                     handles: { account in account == snapshot.accountID ? snapshot.selfHandle : snapshot.contact(account)?.handle }
                 ),
                 members: Set(conversation.members.map(\.account)), sender: opened.header.senderAccount
@@ -164,7 +247,10 @@ public enum NotificationComposer {
         else { return .generic }
         // A message marked hidden (on any device of the account) says only that.
         let marked = conversation.hiddenMessages.contains(opened.header.clientID)
-        let text = marked ? HiddenLines.message : shown
+        // A countdown's words without the line old builds read (chat-timer-plan §14 G10).
+        let countdownMember = CountdownBody.countdown(inBody: opened.plaintext.body)
+        let words = countdownMember?.line != nil ? CountdownBody.display(shown, line: countdownMember?.line) : shown
+        let text = marked ? HiddenLines.message : words
         let h = opened.header
         let contact = snapshot.contact(h.senderAccount)
         // A push for this account's own message is never sent (`self` pushes nothing); fail closed.
@@ -183,6 +269,9 @@ public enum NotificationComposer {
         if info.k == .mentions, !pingStands, isGroup { lowered = true }
         if muted, !(isGroup && pingStands) { lowered = true }
         if case .reaction = opened.body { lowered = true }
+        // A countdown's change is a quiet row: it may lower, never raise (§5.1).
+        let change = CountdownBody.change(inBody: opened.plaintext.body)
+        if change != nil { lowered = true }
 
         var plan = NotificationPlan(
             title: isGroup ? (conversation.name ?? sender.name) : sender.name,
@@ -199,6 +288,42 @@ public enum NotificationComposer {
         plan.madeHidingMedia = conversation.hidesMedia || marked
         plan.messageID = opened.header.clientID
         plan.madeHidden = marked
+        // Countdowns only in an accepted chat (a request's is text, §14 P15).
+        if conversation.state == .accepted {
+            if let c = countdownMember {
+                plan.countdown = .countdown(
+                    key: CountdownBody.key(conversation: h.conversationID, sender: h.senderAccount, clientID: h.clientID), durationS: c.durationS,
+                    senderTs: h.senderTs, sender: h.senderAccount, seq: info.s
+                )
+                if !marked, !conversation.hidesMedia { plan.countdownWords = words }
+            } else if let change, let reply = h.reply, reply.clientID == change.target, reply.senderAccount == h.senderAccount {
+                plan.countdown = .change(
+                    targetKey: CountdownBody.key(conversation: h.conversationID, sender: h.senderAccount, clientID: change.target),
+                    sender: h.senderAccount, seq: info.s, isCancel: { if case .cancel = change { true } else { false } }()
+                )
+            }
+        }
+        // A mention card (design §2.1 rules a to c, §3).
+        if case .card(let card, _) = opened.body, let target = CommentMentionRules.target(of: card),
+           CommentMentionRules.isMentionCard(
+               isDM: conversation.kind == .dm, isAccepted: conversation.state == .accepted, isRequest: conversation.state == .request,
+               senderBlocked: contact.blocked
+           ) {
+            // A card for a comment over 24 hours old must not wake anyone (design §2.2 step 4),
+            // whatever its row says: redacted rows too.
+            if CommentMentionRules.isLate(comment: target.comment, nowMs: nowMs) {
+                plan.sound = false
+                plan.passive = true
+            }
+            // Its own words, category and route only when nothing redacts the row (Hide Media
+            // says "Link", a hidden message says so).
+            if !conversation.hidesMedia, !marked {
+                plan.plainBody = plan.body
+                plan.body = NotificationChoices.commentMentionBody(host: target.host, caption: card.caption)
+                plan.commentRoute = target.routeKey
+                plan.madeFor = snapshot.accountID
+            }
+        }
         if isGroup {
             plan.group = NotificationPlan.Group(
                 name: conversation.name, avatar: conversation.avatar,
@@ -234,6 +359,44 @@ public enum NotificationComposer {
         plan.sender = sender
         plan.shownSeq = previous.seq
         return plan
+    }
+
+    /// The row's category and the `userInfo` members of its route (design §3). Only an
+    /// unredacted mention row, with previews shown, carries the route; any other row is `msg`
+    /// with none of them, so it can only open the chat. Never the page.
+    public static func route(for plan: NotificationPlan, previewsShown: Bool) -> (category: String, userInfo: [String: String]) {
+        guard previewsShown, let route = plan.commentRoute, let conversation = plan.conversation, let message = plan.messageID,
+              let account = plan.madeFor
+        else { return (NotificationChoices.category, [:]) }
+        return (NotificationChoices.commentMentionCategory, [
+            NotificationChoices.commentMentionKey: route, NotificationChoices.messageKey: message.uuidString,
+            NotificationChoices.accountKey: account.uuidString, NotificationChoices.conversationKey: conversation.uuidString,
+        ])
+    }
+
+    /// The body the row shows (Codex round 45, item 3): a mention row uses its mention words only
+    /// when `route(for:previewsShown:)` keeps the mention category; under hidden previews or with
+    /// no route it uses the ordinary card body.
+    public static func shownBody(for plan: NotificationPlan, previewsShown: Bool) -> String {
+        guard route(for: plan, previewsShown: previewsShown).category == NotificationChoices.commentMentionCategory else {
+            return plan.plainBody ?? plan.body
+        }
+        return plan.body
+    }
+
+    /// The tap a mention row's `userInfo` names; nil for any other row, or one Plain did not
+    /// write (design §3 step 1).
+    public static func commentMentionTap(category: String, userInfo: [AnyHashable: Any]) -> CommentMentionTap? {
+        guard category == NotificationChoices.commentMentionCategory,
+              let route = userInfo[NotificationChoices.commentMentionKey] as? String, let target = CommentMentionTarget.parse(routeKey: route),
+              let conversation = userInfo[NotificationChoices.conversationKey] as? String, ID16(uuidString: conversation.lowercased()) != nil,
+              let message = userInfo[NotificationChoices.messageKey] as? String, ID16(uuidString: message.lowercased()) != nil,
+              let account = userInfo[NotificationChoices.accountKey] as? String, ID16(uuidString: account.lowercased()) != nil
+        else { return nil }
+        return CommentMentionTap(
+            accountID: account.lowercased(), conversationID: conversation.lowercased(), messageID: message.lowercased(), host: target.host,
+            comment: target.comment
+        )
     }
 
     static func person(_ c: TrustSnapshot.Contact) -> NotificationPlan.Person {

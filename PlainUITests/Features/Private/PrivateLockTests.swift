@@ -40,10 +40,8 @@ final class PrivateLockTests: XCTestCase {
         return app
     }
 
-    private func leaveAndReturn(_ app: XCUIApplication) {
-        XCUIApplication.leaveForAnotherApp()
-        app.waitForBackground()
-        app.activate()
+    private func leaveAndReturn(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        leaveAppAndReturn(app, file: file, line: line)
     }
 
     private func unlockButton(_ app: XCUIApplication) -> XCUIElement { app.buttons["privateLock.unlock"] }
@@ -100,7 +98,7 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue(pill.waitFor(timeout: 3))
         XCTAssertFalse(pill.label.contains("Private"), "out of private: \(pill.label)")
         // The switcher's Private side is still locked.
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         let privateSide = app.buttons["galleryPrivate"]
         XCTAssertTrue(privateSide.waitFor(timeout: 3))
         privateSide.tap()
@@ -111,7 +109,7 @@ final class PrivateLockTests: XCTestCase {
     func testLeavingPrivateInTheAppLocks() throws {
         let app = try launchPrivatePage(answer: "cancel,unlock")
         // The switcher's Tabs side over a private screen is not leaving yet: the page is under it.
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         let regular = app.buttons["galleryRegular"]
         XCTAssertTrue(regular.waitFor(timeout: 3))
         regular.tap()
@@ -136,7 +134,7 @@ final class PrivateLockTests: XCTestCase {
         pause(0.6)
         XCTAssertFalse(unlockButton(app).exists, "a regular tab shows as it is")
         app.closeSearchSheet()
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         let privateSide = app.buttons["galleryPrivate"]
         XCTAssertTrue(privateSide.waitFor(timeout: 3))
         privateSide.tap()
@@ -204,10 +202,8 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue(play.waitFor(timeout: 10), "the audio page")
         play.tap()
         XCTAssertTrue(app.webViews.staticTexts["Audio playing"].waitFor(timeout: 10), "the audio plays")
-        XCUIApplication.leaveForAnotherApp()
         // The tail is four seconds: it ends while Plain is away.
-        pause(8)
-        app.activate()
+        leaveAppAndReturn(app, away: 8)
         XCTAssertTrue(unlockButton(app).waitFor(timeout: 5), "nothing plays any more: locked on return")
     }
 
@@ -239,7 +235,7 @@ final class PrivateLockTests: XCTestCase {
         let pill = app.buttons["addressPill"]
         XCTAssertTrue(pill.waitFor(timeout: 3))
         XCTAssertFalse(pill.label.contains("Private"), "a relaunch is never private: \(pill.label)")
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         let privateSide = app.buttons["galleryPrivate"]
         XCTAssertTrue(privateSide.waitFor(timeout: 3))
         privateSide.tap()
@@ -258,7 +254,7 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10), "and its history")
 
         // The last private tab closed: the next launch has none.
-        app.buttons["tabs"].firstMatch.press(forDuration: 1.0)
+        app.openTabsMenu()
         let close = app.buttons["menu.closeTab"]
         XCTAssertTrue(close.waitFor(timeout: 3))
         close.tap()
@@ -267,7 +263,7 @@ final class PrivateLockTests: XCTestCase {
         app.terminate()
         app = try launch(["-PlainTestStore", "-PlainPrivateLock", "faceID"])
         app.closeSearchSheet()
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         XCTAssertTrue(app.buttons["galleryPrivate"].waitFor(timeout: 3))
         app.buttons["galleryPrivate"].tap()
         // Proves nothing appears: there is no state to wait for
@@ -297,7 +293,7 @@ final class PrivateLockTests: XCTestCase {
 
         app = try launch(["-PlainTestStore", "-PlainPrivateLock", "faceID", "-PlainPrivateLockAnswer", "cancel,unlock"])
         app.closeSearchSheet()
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         let privateSide = app.buttons["galleryPrivate"]
         XCTAssertTrue(privateSide.waitFor(timeout: 3))
         privateSide.tap()
@@ -340,7 +336,7 @@ final class PrivateLockTests: XCTestCase {
             "-PlainPrivateLock", "faceID", "-PlainPrivateLockAnswer", "cancel",
         ])
         XCTAssertTrue(app.webViews.staticTexts["Page C"].waitFor(timeout: 10))
-        app.buttons["tabs"].firstMatch.press(forDuration: 1.0)
+        app.openTabsMenu()
         let close = app.buttons["menu.closeTab"]
         XCTAssertTrue(close.waitFor(timeout: 3))
         close.tap()
@@ -349,7 +345,7 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertFalse(unlockButton(app).exists, "a close that stays in private never locks")
         XCTAssertFalse(app.otherElements["privateShield"].exists)
         // The switcher's ×.
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         let cardClose = app.buttons["closeTab"].firstMatch
         XCTAssertTrue(cardClose.waitFor(timeout: 3))
         cardClose.tap()
@@ -390,9 +386,7 @@ final class PrivateLockTests: XCTestCase {
                     .press(forDuration: 0.05, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.7)))
                 pause(1)
                 attachEveryScreen("lock-1-cover-control-center")
-                XCUIApplication.leaveForAnotherApp()
-                app.waitForBackground()
-                app.activate()
+                leaveAppAndReturn(app)
             } else {
                 leaveAndReturn(app)
             }
@@ -400,11 +394,13 @@ final class PrivateLockTests: XCTestCase {
             pause(0.5)
             attachEveryScreen("lock-2-locked-\(biometry)")
             if biometry == "faceID" {
-                XCUIDevice.shared.orientation = .landscapeLeft
-                pause(1)
-                attachEveryScreen("lock-2-locked-landscape")
-                XCUIDevice.shared.orientation = .portrait
-                pause(1)
+                if !isDuoDevice {
+                    XCUIDevice.shared.orientation = .landscapeLeft
+                    pause(1)
+                    attachEveryScreen("lock-2-locked-landscape")
+                    XCUIDevice.shared.orientation = .portrait
+                    pause(1)
+                }
                 tapUnlock(app)
                 pause(0.12)
                 attachEveryScreen("lock-3-unlocking-fade")

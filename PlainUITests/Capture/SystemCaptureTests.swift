@@ -20,6 +20,7 @@ final class SystemCaptureTests: XCTestCase {
         #if !targetEnvironment(simulator)
         throw XCTSkip("never on a device: it changes the owner's Home Screen")
         #endif
+        try XCTSkipIf(isDuoDevice, "Duo simulator Home press does not reach the Home Screen")
         continueAfterFailure = true
     }
 

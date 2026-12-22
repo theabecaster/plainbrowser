@@ -35,6 +35,19 @@ final class ChatPictures {
 
     func cached(_ id: UUID) -> UIImage? { cache.object(forKey: id as NSUUID) }
 
+    /// A memory warning: every picture goes but those of `visible`, which their cards hold anyway
+    /// (and a card's zoom takes its picture from here). The rest decode again when scrolled back to.
+    func empty(keeping visible: [UUID]) {
+        let kept = visible.compactMap { id in cached(id).map { (id, $0) } }
+        cache.removeAllObjects()
+        for (id, image) in kept { store(image, for: id) }
+    }
+
+    private func store(_ image: UIImage, for id: UUID) {
+        let cost = Int(image.size.width * image.scale * image.size.height * image.scale * 4)
+        cache.setObject(image, forKey: id as NSUUID, cost: cost)
+    }
+
     private let thumbs = NSCache<NSUUID, UIImage>()
 
     /// The blurred stand-in, decoded off the main thread too (a few KB, once per message).
@@ -63,10 +76,7 @@ final class ChatPictures {
         Task { [weak self] in
             let image = await Task.detached(priority: .userInitiated) { Self.decode(source) }.value
             guard let self else { return }
-            if let image {
-                let cost = Int(image.size.width * image.scale * image.size.height * image.scale * 4)
-                cache.setObject(image, forKey: id as NSUUID, cost: cost)
-            }
+            if let image { store(image, for: id) }
             let callbacks = waiting.removeValue(forKey: id) ?? []
             for callback in callbacks { callback(image) }
         }
@@ -115,7 +125,7 @@ final class MessageCardView: UIView {
     /// The play disc's diameter: a tap target, its glyph a plate's share of it.
     private static let playSide: CGFloat = 44
     private let durationLabel = UILabel()
-    private var layout = ChatCardLayout(card: PostCard(url: URL(string: "https://plainbrowser.com")!, platform: nil), width: 0, fonts: ChatFonts(category: .large))
+    private var layout = ChatCardLayout()
     private var hasPicturePlace = false
 
     override init(frame: CGRect) {

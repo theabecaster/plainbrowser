@@ -91,13 +91,6 @@ type Service struct {
 
 func (s *Service) now() time.Time { return s.Clock.Now() }
 
-// mode reads settings.claims_mode.
-func mode(ctx context.Context, q db.Querier) (string, error) {
-	var m string
-	err := q.QueryRow(ctx, `SELECT claims_mode FROM settings`).Scan(&m)
-	return m, err
-}
-
 // row is a claim as stored.
 type row struct {
 	Claim
@@ -287,13 +280,6 @@ func (s *Service) HandleStart(w http.ResponseWriter, r *http.Request) error {
 	if err := decode(w, r, &req); err != nil {
 		return err
 	}
-	m, err := mode(ctx, s.Pool)
-	if err != nil {
-		return err
-	}
-	if m == "off" {
-		return httpx.ErrNotFound
-	}
 	switch Check(req.Host, s.ValidKey) {
 	case Claimable:
 	case NotAKey:
@@ -308,21 +294,6 @@ func (s *Service) HandleStart(w http.ResponseWriter, r *http.Request) error {
 		young, err := s.enter(ctx, tx, sess, now)
 		if err != nil {
 			return err
-		}
-		if m, err = mode(ctx, tx); err != nil {
-			return err
-		}
-		if m == "off" {
-			return httpx.ErrNotFound
-		}
-		if m == "staff" {
-			var staff bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM moderators WHERE account_id = $1)`, sess.Account).Scan(&staff); err != nil {
-				return err
-			}
-			if !staff {
-				return httpx.ErrNotFound
-			}
 		}
 		existing, err := scanRow(tx.QueryRow(ctx, rowSelect+`WHERE host = $1 AND account_id = $2 AND state <> 'ended'`, req.Host, sess.Account))
 		if err == nil {
@@ -404,12 +375,6 @@ func (s *Service) HandleList(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	if m, err := mode(ctx, s.Pool); err != nil || m == "off" {
-		if err != nil {
-			return err
-		}
-		return httpx.ErrNotFound
-	}
 	rows, err := scanRows(s.Pool.Query(ctx, rowSelect+`WHERE account_id = $1 AND (state <> 'ended' OR ended_at > $2)
 		ORDER BY created_at, id`, sess.Account, s.now().Add(-listEndedFor)))
 	if err != nil {
@@ -451,12 +416,6 @@ func (s *Service) HandleLook(w http.ResponseWriter, r *http.Request) error {
 	}
 	if err := noBody(w, r); err != nil {
 		return err
-	}
-	if m, err := mode(ctx, s.Pool); err != nil || m == "off" {
-		if err != nil {
-			return err
-		}
-		return httpx.ErrNotFound
 	}
 	var c *row
 	var seq int64
@@ -543,12 +502,6 @@ func (s *Service) HandleRelease(w http.ResponseWriter, r *http.Request) error {
 	if err := noBody(w, r); err != nil {
 		return err
 	}
-	if m, err := mode(ctx, s.Pool); err != nil || m == "off" {
-		if err != nil {
-			return err
-		}
-		return httpx.ErrNotFound
-	}
 	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		now := s.now()
 		if _, err := s.enter(ctx, tx, sess, now); err != nil {
@@ -594,10 +547,6 @@ func lockHost(ctx context.Context, tx pgx.Tx, host string) error {
 // rows: each claim's row, its log, and for a holder a look at once (so a
 // waiting claim can take over) and the claimant's push.
 func (s *Service) endHeld(ctx context.Context, tx pgx.Tx, now time.Time, cs []*row, reason string, actor *ids.ID, push bool) error {
-	m, err := mode(ctx, tx)
-	if err != nil {
-		return err
-	}
 	for _, c := range cs {
 		if c.State == Ended {
 			continue
@@ -613,7 +562,7 @@ func (s *Service) endHeld(ctx context.Context, tx pgx.Tx, now time.Time, cs []*r
 			if _, err := tx.Exec(ctx, `UPDATE site_claim_hosts SET next_check = $2, held_until = NULL WHERE host = $1`, c.Host, now); err != nil {
 				return err
 			}
-			if push && m != "off" && c.Account != ids.Nil {
+			if push && c.Account != ids.Nil {
 				if err := pushTo(ctx, tx, now, c.Account, "You no longer manage "+c.Host+"."); err != nil {
 					return err
 				}
@@ -634,10 +583,12 @@ func logRow(ctx context.Context, tx db.Querier, now time.Time, claim ids.ID, hos
 }
 
 // pushTo queues one alert to the account's own devices (§3.5: pushes go
-// to the claimant only and name the host, never an account).
+// to the claimant only and name the host, never an account). seq 1 gives
+// each its own collapse id (devices' preparePush): one never replaces a
+// "New report" alert or another site's.
 func pushTo(ctx context.Context, tx pgx.Tx, now time.Time, account ids.ID, body string) error {
 	tag, err := tx.Exec(ctx, `INSERT INTO push_jobs (device_id, account_id, kind, seq, body, created_at, due_at)
-		SELECT d.device_id, d.account_id, 'o', 0, $2, $3, $3 FROM devices d
+		SELECT d.device_id, d.account_id, 'o', 1, $2, $3, $3 FROM devices d
 		WHERE d.account_id = $1 AND d.push_token IS NOT NULL AND d.in_list AND d.signed_out_at IS NULL`, account, body, now)
 	if err != nil || tag.RowsAffected() == 0 {
 		return err
@@ -655,7 +606,7 @@ func ownerPush(ctx context.Context, tx pgx.Tx, now time.Time) error {
 		return err
 	}
 	tag, err = tx.Exec(ctx, `INSERT INTO push_jobs (device_id, account_id, kind, seq, body, created_at, due_at)
-		SELECT d.device_id, d.account_id, 'o', 0, 'New site claim', $1, $1 FROM moderators m JOIN devices d ON d.account_id = m.account_id
+		SELECT d.device_id, d.account_id, 'o', 1, 'New site claim', $1, $1 FROM moderators m JOIN devices d ON d.account_id = m.account_id
 		WHERE d.push_token IS NOT NULL AND d.in_list AND d.signed_out_at IS NULL`, now)
 	if err != nil || tag.RowsAffected() == 0 {
 		return err
@@ -684,7 +635,7 @@ func (s *Service) apply(ctx context.Context, host string, seq int64, l Lookup, l
 	}
 	guarded := map[ids.ID]bool{}
 	var accounts []ids.ID
-	if o := Plan(s.now(), claimsOf(pre), verdict, true); len(o.Candidates) > 0 {
+	if o := Plan(s.now(), claimsOf(pre), verdict); len(o.Candidates) > 0 {
 		for _, i := range o.Candidates {
 			if a := o.Claims[i].Account; !guarded[a] {
 				guarded[a] = true
@@ -710,16 +661,12 @@ func (s *Service) apply(ctx context.Context, host string, seq int64, l Lookup, l
 		if err != nil {
 			return err
 		}
-		m, err := mode(ctx, tx)
-		if err != nil {
-			return err
-		}
 		rows, err := load(tx, " FOR UPDATE")
 		if err != nil {
 			return err
 		}
 		before := claimsOf(rows)
-		o := Plan(now, before, verdict, m != "off")
+		o := Plan(now, before, verdict)
 		lookAgain := o.LookNow
 		// Settle the candidates, best first, against the guards. Only an
 		// account whose guard this transaction holds may activate; one that
@@ -792,9 +739,6 @@ func (s *Service) apply(ctx context.Context, host string, seq int64, l Lookup, l
 			}
 			if err := logRow(ctx, tx, now, c.ID, host, nil, e.Action, detail); err != nil {
 				return err
-			}
-			if m == "off" {
-				continue
 			}
 			switch {
 			case e.Action == Active:
@@ -906,16 +850,10 @@ func (s *Service) Run(ctx context.Context) error {
 		return err
 	}
 	now := s.now()
-	m, err := mode(ctx, s.Pool)
-	if err != nil {
-		return err
-	}
-	// While off only holders are looked at (they renew quietly, S37).
 	rows, err := s.Pool.Query(ctx, `UPDATE site_claim_hosts h SET leased_until = $2, lease_seq = h.lease_seq + 1
 		FROM (SELECT host FROM site_claim_hosts WHERE next_check <= $1 AND (leased_until IS NULL OR leased_until <= $1)
-			AND ($4 OR held_until IS NOT NULL)
 			ORDER BY (held_until IS NULL), held_until, next_check LIMIT $3 FOR UPDATE SKIP LOCKED) d
-		WHERE h.host = d.host RETURNING h.host, h.lease_seq, h.held_until IS NOT NULL`, now, now.Add(leaseFor), hostsPerRun, m != "off")
+		WHERE h.host = d.host RETURNING h.host, h.lease_seq, h.held_until IS NOT NULL`, now, now.Add(leaseFor), hostsPerRun)
 	if err != nil {
 		return err
 	}
@@ -981,18 +919,35 @@ func (s *Service) Run(ctx context.Context) error {
 // statement: unfinished claims past their life, holders past their
 // settings' clock. The hosts' rows are locked first (lock order).
 func (s *Service) expire(ctx context.Context) error {
-	for _, q := range []struct {
-		where, reason string
-	}{
+	return s.endWhere(ctx, []endRule{
 		{`state IN ('pending', 'waiting') AND expires_at <= $1`, Expired},
 		{`state IN ('active', 'paused') AND effects_until <= $1`, Lapsed},
-	} {
+	}, true)
+}
+
+// Reconcile is the hourly reconcile_site_claims job: it ends the claims of
+// an account that is banned or gone without this service's own step having
+// run. A restore re-applies bans from the banned/ objects
+// (auth.ApplyBanObject), and a build from before site claims bans and
+// deletes without the step. Nobody is told: the account cannot sign in.
+func (s *Service) Reconcile(ctx context.Context) error {
+	return s.endWhere(ctx, []endRule{
+		{`EXISTS (SELECT 1 FROM accounts a WHERE a.id = site_claims.account_id AND a.banned_at <= $1)`, Banned},
+		{`$1::timestamptz IS NOT NULL AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = site_claims.account_id)`, AccountDeleted},
+	}, false)
+}
+
+// endRule ends the live claims where selects ($1 is the time) for reason.
+type endRule struct{ where, reason string }
+
+func (s *Service) endWhere(ctx context.Context, rules []endRule, push bool) error {
+	for _, q := range rules {
 		for {
 			n := 0
 			err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 				now := s.now()
 				var err error
-				n, err = s.endBatch(ctx, tx, now, q.where, now, q.reason, true, batch)
+				n, err = s.endBatch(ctx, tx, now, q.where, now, q.reason, push, batch)
 				return err
 			})
 			if err != nil {
@@ -1021,6 +976,19 @@ func (s *Service) Sweep(ctx context.Context) error {
 		{`DELETE FROM site_claims WHERE state = 'ended' AND ended_at < $1`, []any{held}},
 	} {
 		if _, err := s.Pool.Exec(ctx, q.sql, q.args...); err != nil {
+			return fmt.Errorf("claims sweep: %w", err)
+		}
+	}
+	// A Delete Account by a build from before site claims left the ended
+	// claims, the log and the bars naming the account: they lose it, as
+	// DeleteAccountTx does.
+	for _, q := range []string{
+		`UPDATE site_claims c SET account_id = NULL, record_value = NULL WHERE state = 'ended' AND account_id IS NOT NULL
+			AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = c.account_id)`,
+		`UPDATE site_claim_log l SET actor = NULL WHERE actor IS NOT NULL AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = l.actor)`,
+		`DELETE FROM site_claim_denied d WHERE account_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = d.account_id)`,
+	} {
+		if _, err := s.Pool.Exec(ctx, q); err != nil {
 			return fmt.Errorf("claims sweep: %w", err)
 		}
 	}
@@ -1139,9 +1107,13 @@ func noBody(w http.ResponseWriter, r *http.Request) error {
 // ErrNoHolder: claims revoke <host> found no holder; nothing was written.
 var ErrNoHolder = errors.New("no claim holds this host")
 
+// Audit writes a command's ops_log row in the command's transaction.
+type Audit func(ctx context.Context, tx pgx.Tx, account *ids.ID) error
+
 // Revoke ends the host's holder (`revoked`) and bars its account from the
-// host (§2.7). It returns the account.
-func (s *Service) Revoke(ctx context.Context, host, note string) (ids.ID, error) {
+// host (§2.7). It returns the account. log writes the command's audit row
+// last in the same transaction, so a revoke is never committed without it.
+func (s *Service) Revoke(ctx context.Context, host, note string, log Audit) (ids.ID, error) {
 	var account ids.ID
 	holderOf := func(q db.Querier) (ids.ID, error) {
 		var holder *ids.ID
@@ -1181,7 +1153,10 @@ func (s *Service) Revoke(ctx context.Context, host, note string) (ids.ID, error)
 			if _, err := s.endAll(ctx, tx, now, `host = $1 AND state IN ('active', 'paused')`, host, Revoked, true); err != nil {
 				return err
 			}
-			return bar(ctx, tx, now, host, account, note)
+			if err := bar(ctx, tx, now, host, account, note); err != nil {
+				return err
+			}
+			return log(ctx, tx, &account)
 		})
 		if err != nil || !moved {
 			return account, err
@@ -1198,7 +1173,7 @@ func bar(ctx context.Context, tx pgx.Tx, now time.Time, host string, account ids
 
 // RevokeAccount ends every live claim of the account and bars it from
 // each of those hosts. It returns how many claims ended.
-func (s *Service) RevokeAccount(ctx context.Context, account ids.ID, note string) (int, error) {
+func (s *Service) RevokeAccount(ctx context.Context, account ids.ID, note string, log Audit) (int, error) {
 	n := 0
 	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		now := s.now()
@@ -1221,7 +1196,7 @@ func (s *Service) RevokeAccount(ctx context.Context, account ids.ID, note string
 				return err
 			}
 		}
-		return nil
+		return log(ctx, tx, &account)
 	})
 	return n, err
 }
@@ -1229,14 +1204,25 @@ func (s *Service) RevokeAccount(ctx context.Context, account ids.ID, note string
 // Deny adds or removes a denied-list entry for everyone (§2.7). add ends
 // every live claim the entry covers, 500 a transaction. It returns how
 // many claims ended.
-func (s *Service) Deny(ctx context.Context, host string, add, exact bool, note string) (int, error) {
-	if !add {
-		_, err := s.Pool.Exec(ctx, `DELETE FROM site_claim_denied WHERE host = $1 AND account_id IS NULL`, host)
-		return 0, err
+func (s *Service) Deny(ctx context.Context, host string, add, exact bool, note string, log Audit) (int, error) {
+	if add && !s.ValidKey(host) {
+		return 0, errors.New("not a host key (lowercase, no www., no port)")
 	}
-	if _, err := s.Pool.Exec(ctx, `INSERT INTO site_claim_denied (host, exact, note, at) VALUES ($1, $2, $3, $4)
-		ON CONFLICT (host, coalesce(account_id, '00000000-0000-0000-0000-000000000000')) DO UPDATE SET exact = EXCLUDED.exact, note = EXCLUDED.note`,
-		host, exact, sptr(note), s.now()); err != nil {
+	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		var err error
+		if add {
+			_, err = tx.Exec(ctx, `INSERT INTO site_claim_denied (host, exact, note, at) VALUES ($1, $2, $3, $4)
+				ON CONFLICT (host, coalesce(account_id, '00000000-0000-0000-0000-000000000000')) DO UPDATE SET exact = EXCLUDED.exact, note = EXCLUDED.note`,
+				host, exact, sptr(note), s.now())
+		} else {
+			_, err = tx.Exec(ctx, `DELETE FROM site_claim_denied WHERE host = $1 AND account_id IS NULL`, host)
+		}
+		if err != nil {
+			return err
+		}
+		return log(ctx, tx, nil)
+	})
+	if err != nil || !add {
 		return 0, err
 	}
 	where := `host = $1`
@@ -1259,13 +1245,4 @@ func (s *Service) Deny(ctx context.Context, host string, add, exact bool, note s
 			return total, nil
 		}
 	}
-}
-
-// SetMode is plain-server claims mode off|staff|on.
-func (s *Service) SetMode(ctx context.Context, m string) error {
-	if m != "off" && m != "staff" && m != "on" {
-		return errors.New("claims mode is off, staff or on")
-	}
-	_, err := s.Pool.Exec(ctx, `UPDATE settings SET claims_mode = $1`, m)
-	return err
 }

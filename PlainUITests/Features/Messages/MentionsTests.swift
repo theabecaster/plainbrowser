@@ -19,7 +19,7 @@ final class MentionsTests: XCTestCase {
     func testSuggestPickSendAndOpen() throws {
         let app = launch()
         XCTAssertTrue(open("Run club", in: app), "Run club opens")
-        // The list's `@` and the user's own mention, with its wash (a shot).
+        // The list's `@` and the user's own mention (a shot).
         let field = app.textViews["chat.composer.field"]
         XCTAssertTrue(field.waitFor(timeout: 5), "the field")
         field.tap()
@@ -36,7 +36,9 @@ final class MentionsTests: XCTestCase {
         XCTAssertFalse(row("Sam Okafor", in: app).exists, "Sam does not")
         shot("mention-list-filtered")
         row("Noor Haddad", in: app).tap()
-        XCTAssertTrue(list.waitForNonExistence(timeout: 3) || !list.isHittable, "the suggestions go")
+        // Gone from the screen, not only out of reach: after the pick the list leaves the tree on
+        // the iPhone 17 and the Duo (2026-12-16), so "not hittable" (under the keyboard) never counts.
+        XCTAssertTrue(list.waitForNonExistence(timeout: 3), "the suggestions go")
         XCTAssertEqual(field.value as? String, "Noor Haddad ", "the name and a space, no @")
         shot("mention-field")
         let send = app.buttons["chat.composer.send"]
@@ -57,7 +59,11 @@ final class MentionsTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["chat.menu.reply"].firstMatch.waitFor(timeout: 5), "the hold's menu")
         pause(0.6)
         shot("mention-held")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.55)).tap()
+        // From the history's own corner, above its middle: sideways the simulator's Dynamic Island
+        // sits at the window's leading edge, at its middle, and takes a tap there.
+        let history = app.descendants(matching: .any).matching(identifier: "chat.messages").allElementsBoundByIndex
+            .first { $0.isHittable } ?? app.descendants(matching: .any)["chat.messages"].firstMatch
+        history.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.3)).tap()
         pause(1)
         // A tap on the name opens the person with no request: her person card, or the group's
         // Info (where she is listed) when no Passport is installed.
@@ -104,6 +110,35 @@ final class MentionsTests: XCTestCase {
         XCTAssertTrue(bubble("Mira said she'd pace us", in: app).exists, "Mira's words stay")
         pause(1)
         shot("mention-history")
+    }
+
+    /// The user's own mention in Ivy's bubble, on every screen the matrix has: the name is
+    /// semibold in the accent with no wash behind it (owner, 2026-12-10). The conversation is
+    /// opened at launch (`-PlainMessagesOpen conversation:<n>`), so a wide screen's side pane
+    /// needs no row tap; n is found by trying the list's first rows (it follows their dates).
+    func testCaptureMentionOfTheUser() throws {
+        for index in 0..<6 {
+            let app = XCUIApplication.introSeen()
+            app.launchArguments += ["-PlainMessagesDesign", "mentions", "-PlainMessagesOpen", "conversation:\(index)"]
+            app.launch()
+            guard bubble("Abe, can you bring the map?", in: app).waitFor(timeout: 8) else { app.terminate(); continue }
+            // A wide screen launches with the address field focused over the pane: close it.
+            if app.keyboards.firstMatch.waitFor(timeout: 3) {
+                let cancel = app.buttons["search.cancel"].firstMatch
+                if cancel.exists { cancel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+                if !app.keyboards.firstMatch.waitForNonExistence(timeout: 4) {
+                    app.closeSearchSheet()
+                    _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 4)
+                }
+            }
+            pause(1)
+            shot("mention-of-me")
+            let closed = !app.keyboards.firstMatch.exists
+            app.terminate()
+            XCTAssertTrue(closed, "the address sheet is closed, the conversation is in view")
+            return
+        }
+        XCTFail("Run club did not open in the list's first six rows")
     }
 
     /// The frame strips, at a quarter speed: the suggestions arriving and leaving; a mention of

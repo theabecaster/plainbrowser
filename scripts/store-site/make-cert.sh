@@ -1,8 +1,9 @@
 #!/bin/zsh
 # Makes a throwaway certificate authority and one server certificate for the made-up sites in
-# scripts/store-site/sites (their folder names), in <dir>: ca.pem (added to the plain-store-*
+# scripts/store-site/sites (their folder names), in <dir>: ca.pem (added to the claimed set's
 # simulator as a trusted root), cert.pem and key.pem (for server.py). Valid 30 days; never
-# installed anywhere but those simulators, which scripts/store-shots.sh deletes afterwards.
+# installed anywhere but that set simulator, where it stays in the device's data until the next
+# reset wipes it.
 set -euo pipefail
 dir=$1
 mkdir -p $dir

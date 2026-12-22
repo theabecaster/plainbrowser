@@ -103,22 +103,40 @@ struct PassportTermsLine: View {
 /// fill cannot be read.
 private struct PassportMainButton: ViewModifier {
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.passportQuiet) private var quiet
 
     func body(content: Content) -> some View {
         content
             .buttonStyle(.borderedProminent)
-            .tint(IntroStyle.action)
-            .foregroundStyle(isEnabled ? Color.white : Style.inkSecondary)
+            // Under an alert, no color: the alert's material lets a bright fill under it shine
+            // through, as a blue glow behind its words or its red button (`passportQuiet`).
+            .tint(quiet ? Style.ink.opacity(0.14) : IntroStyle.action)
+            .foregroundStyle(quiet ? Style.inkSecondary : isEnabled ? Color.white : Style.inkSecondary)
             .controlSize(.large)
             .buttonBorderShape(.capsule)
+            .animation(Motion.crossfadeAnimation, value: quiet)
     }
+}
+
+extension EnvironmentValues {
+    /// An alert is up over the Passport: its main buttons lose their color until it goes.
+    @Entry var passportQuiet = false
 }
 
 /// A problem's words on paper: system red is 3.6:1 on the paper in light, so the light value is
 /// a step deeper (6:1). The ring and the symbol keep the system red.
-private let problemInk = Color(uiColor: UIColor { traits in
-    traits.userInterfaceStyle == .dark ? .systemRed : UIColor(red: 0.72, green: 0.11, blue: 0.10, alpha: 1)
-})
+private let problemInk = Color(uiColor: PassportInk.problem())
+
+/// Dynamic colors SwiftUI may resolve on its render thread: made outside the main actor, so the
+/// provider is never the main actor's (a main-actor provider traps there, as the tilt's motion
+/// handler did in b91).
+enum PassportInk {
+    nonisolated static func problem() -> UIColor {
+        UIColor { @Sendable traits in
+            traits.userInterfaceStyle == .dark ? .systemRed : UIColor(red: 0.72, green: 0.11, blue: 0.10, alpha: 1)
+        }
+    }
+}
 
 // MARK: - Sign up
 
@@ -162,10 +180,16 @@ struct PassportSignUpView: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = SheetDragTrace.body("page")
+        #endif
         GeometryReader { proxy in
             // The page is the room over the keyboard: the reader keeps the sheet's full height
             // with the keyboard up, which left the card and the heading above the visible part.
             let height = room > 0 ? min(room, proxy.size.height) : proxy.size.height
+            #if DEBUG
+            let _ = SheetDragTrace.body("reader")
+            #endif
             let isShort = height < 560
             ScrollViewReader { scroll in
                 ScrollView {
@@ -322,7 +346,7 @@ struct PassportSignUpView: View {
                 .transition(PassportMotion.swap(reduceMotion: reduceMotion))
                 .accessibilityAddTraits(.isHeader)
             if !isProfile {
-                Text("Message friends who use Plain.")
+                Text(PassportWords.accountLine)
                     .font(.subheadline)
                     .foregroundStyle(Style.inkSecondary)
                     .transition(PassportMotion.swap(reduceMotion: reduceMotion))
@@ -366,6 +390,10 @@ struct PassportPage: Equatable {
 enum PassportMotion {
     /// How long a leaving part's ink takes to go (s).
     static let partOut: TimeInterval = 0.15
+
+    /// A layout change or a scroll the app makes: none under Reduce Motion, where it snaps
+    /// (docs/ui-motion.md §4.4: a crossfade's curve would still move the content).
+    static func layout(reduceMotion: Bool) -> Animation? { reduceMotion ? nil : Motion.reflow }
 
     static func swap(reduceMotion: Bool) -> AnyTransition {
         reduceMotion ? still : .asymmetric(
@@ -441,6 +469,7 @@ struct PassportSignUpCard: View {
             .accessibilityLabel(label)
             .accessibilityHidden(flow.formPhase == .start || flow.formPhase == .email || flow.formPhase == .code)
             .accessibilityIdentifier("passportSignUpCard")
+            .overlay(alignment: .topLeading) { if PassportFlipProbe.isEnabled { PassportFlipProbeLabel() } }
             // The print's motion lives and dies with its stage: nothing of it plays elsewhere.
             .task(id: flow.stage == .print) {
                 guard flow.stage == .print else { return }
@@ -489,6 +518,7 @@ struct PassportSignUpCard: View {
     private func runPrint() async {
         let interval = Signposts.signposter.beginAnimationInterval(Signposts.passportPrint)
         defer { Signposts.signposter.endInterval(Signposts.passportPrint, interval) }
+        PassportFlipProbe.shared.window(.print, seconds: 2.5)
         print = PrintState()
         if reduceMotion {
             land()

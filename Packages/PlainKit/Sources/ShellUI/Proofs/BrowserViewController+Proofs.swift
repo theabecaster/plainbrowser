@@ -192,10 +192,12 @@ extension BrowserViewController {
 
     func hideProofConversation() {
         guard let conversation = proofs?.conversation, proofs?.zoom == nil else { return }
-        Motion.animate(Motion.quick, changes: { conversation.view.alpha = 0 }) {
+        Motion.animate(Motion.quick, changes: { conversation.view.alpha = 0 }, completion: Motion.ensured(Motion.quickSpring) {
+            // Shown again meanwhile (its alpha set back to 1): it stays.
+            guard conversation.view.alpha == 0 else { return }
             conversation.view.isHidden = true
             conversation.view.alpha = 1
-        }
+        })
     }
 
     // MARK: Card to tab
@@ -210,8 +212,9 @@ extension BrowserViewController {
         if isEditingAddress { endAddressEditing() }
         // A tab with its address from the start: an empty one would open the search field.
         let tab = session.tabs.newTab(url: card.url)
+        // Loading before it shows: a tab that only carries its address stays blank.
+        tab.load(card.url)
         show(tab)
-        if tab.url == nil { tab.load(card.url) }
         proofs.zoomState.openers[tab.id] = ProofOpener(conversationID: ProofConversationViewController.conversationID, messageID: message.id)
         proofs.saveZoomState()
         // After `show`: the web view is attached and carries the page's insets.
@@ -266,33 +269,19 @@ extension BrowserViewController {
         }
     }
 
-    /// Keeps the card's picture over the new post tab until its page has loaded (it started
-    /// loading and stopped), as the launch picture does, so the zoom never lands on a blank page:
-    /// a new tab reads as not loading for a moment before its first navigation starts, and a post
-    /// page often takes longer than the switcher's short hold. At most
-    /// `FixedChoices.launchPictureMaxHold`, so a slow network never leaves a frozen picture.
+    /// Keeps the card's picture over the new post tab until its page can take over, never a blank
+    /// page (`PictureHold`, the launch picture's rules): a new tab reads as not loading for a
+    /// moment before its first navigation starts, and a post page often takes longer than that.
     private func holdPostPicture(_ cover: UIView, over tab: Tab) {
         cover.frame = webContainer.bounds
         webContainer.addSubview(cover)
-        let deadline = ContinuousClock.now + FixedChoices.launchPictureMaxHold
-        Task { [weak self, weak tab, weak cover] in
-            var sawLoading = false
-            while ContinuousClock.now < deadline {
-                try? await Task.sleep(for: .milliseconds(50))
-                guard let self, let tab, self.currentTab === tab, cover?.superview != nil else { break }
-                if tab.isLoading {
-                    sawLoading = true
-                    continue
-                }
-                if tab.loadError != nil { break }
-                if sawLoading, tab.tier == .live {
-                    // Loaded: one more beat for WebKit to put the first frame on screen.
-                    try? await Task.sleep(for: .milliseconds(100))
-                    break
-                }
-            }
+        let hold = PictureHold(cover: cover, tab: tab, pool: session.pool, shownAt: .now, arrivedAt: .now)
+        launchUI.postHolds.append(hold)
+        hold.run(isCurrent: { [weak self] tab in self?.currentTab === tab }) { [weak self, weak cover, weak hold] _ in
+            self?.launchUI.postHolds.removeAll { $0 === hold }
+            hold?.removeBacking(animated: true)
             guard let cover else { return }
-            Motion.animate(Motion.quick, changes: { cover.alpha = 0 }) { cover.removeFromSuperview() }
+            Motion.animate(Motion.quick, changes: { cover.alpha = 0 }, completion: Motion.ensured(Motion.quickSpring) { cover.removeFromSuperview() })
         }
     }
 

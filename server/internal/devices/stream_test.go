@@ -1,7 +1,9 @@
 package devices
 
 import (
+	"bytes"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -11,9 +13,11 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/protocol"
 )
 
 func testHub() *Hub { return NewHub(nil, slog.New(slog.NewTextHandler(io.Discard, nil))) }
@@ -403,14 +407,48 @@ func TestReportBodyRules(t *testing.T) {
 		`{"t":"file","file":` + fileWith(`"name":"`+strings.Repeat(`e\u0301`, 255)+`"`) + `}`: true,
 		`{"t":"file","file":` + fileWith(`"name":"`+strings.Repeat(`e\u0301`, 256)+`"`) + `}`: false,
 		// U+007F and U+FEFF count, as in the app.
-		`{"t":"file","file":` + fileWith(`"name":"`+strings.Repeat("n", 254)+`\u007f"`) + `}`:      true,
-		`{"t":"file","file":` + fileWith(`"name":"`+strings.Repeat("n", 255)+`\ufeff"`) + `}`:      false,
-		`{"t":"file","file":` + fileWith(`"size":"10"`) + `}`:                                      false,
-		`{"t":"file","file":` + file + `,"text":7}`:                                                false,
-		`{"t":"edit","text":"new"}`:                                                                false,
-		`{"t":"edit","target":"018f2f6e-0000-7000-8000-000000000001","mode":"text","text":"new"}`:  true,
-		`{"t":"edit","target":"018f2f6e-0000-7000-8000-000000000001","mode":"other","text":"new"}`: false,
-		`{"t":"reaction","target":"018f2f6e-0000-7000-8000-000000000001"}`:                         false,
+		`{"t":"file","file":` + fileWith(`"name":"`+strings.Repeat("n", 254)+`\u007f"`) + `}`:                                                                              true,
+		`{"t":"file","file":` + fileWith(`"name":"`+strings.Repeat("n", 255)+`\ufeff"`) + `}`:                                                                              false,
+		`{"t":"file","file":` + fileWith(`"size":"10"`) + `}`:                                                                                                              false,
+		`{"t":"file","file":` + file + `,"text":7}`:                                                                                                                        false,
+		`{"t":"edit","text":"new"}`:                                                                                                                                        false,
+		`{"t":"edit","target":"018f2f6e-0000-7000-8000-000000000001","mode":"text","text":"new"}`:                                                                          true,
+		`{"t":"edit","target":"018f2f6e-0000-7000-8000-000000000001","mode":"other","text":"new"}`:                                                                         false,
+		`{"t":"reaction","target":"018f2f6e-0000-7000-8000-000000000001"}`:                                                                                                 false,
+		`{"t":"reaction","target":"018f2f6e-0000-7000-8000-000000000001","target_author":"018f2f6e-0000-7000-8000-000000000002","emoji":"👍","remove":false}`:               true,
+		`{"t":"reaction","target":"018f2f6e-0000-7000-8000-000000000001","target_author":"018f2f6e-0000-7000-8000-000000000002","emoji":"👍","remove":false,"answer":"in"}`: true,
+		`{"t":"reaction","target":"018f2f6e-0000-7000-8000-000000000001","target_author":"018f2f6e-0000-7000-8000-000000000002","emoji":"👍","remove":false,"answer":"x"}`:  false,
+		`{"t":"reaction","target":"018f2f6e-0000-7000-8000-000000000001","target_author":"018f2f6e-0000-7000-8000-000000000002","emoji":"👍","remove":true}`:                false,
+		`{"t":"reaction","target":"018f2f6e-0000-7000-8000-000000000001","target_author":"018f2f6e-0000-7000-8000-000000000002","emoji":"👍"}`:                              false,
+		`{"t":"reaction","target":"018f2f6e-0000-7000-8000-000000000001","target_author":"018f2f6e-0000-7000-8000-000000000002","emoji":"","remove":false}`:                false,
+		`{"t":"reaction","target":"018f2f6e-0000-7000-8000-000000000001","emoji":"👍","remove":false}`:                                                                      false,
+		`{"t":"reaction","target":"018f2f6e-0000-7000-8000-000000000001","target_author":"018f2f6e-0000-7000-8000-000000000002","emoji":"👍hidden text","remove":false}`:    false,
+		`{"t":"reaction","target":"018f2f6e-0000-7000-8000-000000000001","target_author":"018f2f6e-0000-7000-8000-000000000002","emoji":"👍 ","remove":false}`:              false,
+		`{"t":"reaction","target":"018f2f6e-0000-7000-8000-000000000001","target_author":"018f2f6e-0000-7000-8000-000000000002","emoji":"a","remove":false}`:               false,
+		`{"t":"reaction","target":"018f2f6e-0000-7000-8000-000000000001","target_author":"018f2f6e-0000-7000-8000-000000000002","emoji":"1","remove":false}`:               false,
+		`{"t":"reaction","target":"018f2f6e-0000-7000-8000-000000000001","target_author":"018f2f6e-0000-7000-8000-000000000002","emoji":"1️⃣","remove":false}`:             true,
+		`{"t":"reaction","target":"018f2f6e-0000-7000-8000-000000000001","target_author":"018f2f6e-0000-7000-8000-000000000002","emoji":"#⃣","remove":false}`:              true,
+		`{"t":"reaction","target":"018f2f6e-0000-7000-8000-000000000001","target_author":"018f2f6e-0000-7000-8000-000000000002","emoji":"👩🏽‍🚀","remove":false}`:            true,
+		`{"t":"reaction","target":"018f2f6e-0000-7000-8000-000000000001","target_author":"018f2f6e-0000-7000-8000-000000000002","emoji":"🏴󠁧󠁢󠁳󠁣󠁴󠁿","remove":false}`:         true,
+		`{"t":"reaction","target":"018f2f6e-0000-7000-8000-000000000001","target_author":"018f2f6e-0000-7000-8000-000000000002","emoji":"🇺🇸","remove":false}`:              true,
+		`{"t":"reaction","target":"018f2f6e-0000-7000-8000-000000000001","target_author":"018f2f6e-0000-7000-8000-000000000002","emoji":"❤️","remove":false}`:              true,
+		// A group's new name or photo (report-gaps): a change only.
+		`{"t":"group_meta","commit":"` + strings.Repeat("A", 43) + `","name":"Rude name"}`:                                                                                                  true,
+		`{"t":"group_meta","commit":"` + strings.Repeat("A", 43) + `","name":""}`:                                                                                                           true,
+		`{"t":"group_meta","commit":"` + strings.Repeat("A", 43) + `","photo":` + ref + `,"photo_hash":"` + strings.Repeat("A", 43) + `"}`:                                                  true,
+		`{"t":"group_meta","commit":"` + strings.Repeat("A", 43) + `","no_photo":true}`:                                                                                                     true,
+		`{"t":"group_meta","commit":"` + strings.Repeat("A", 43) + `","no_photo":false}`:                                                                                                    false,
+		`{"t":"group_meta","commit":"` + strings.Repeat("A", 43) + `","name":"Rude name","of":3}`:                                                                                           false,
+		`{"t":"group_meta","commit":"` + strings.Repeat("A", 43) + `","want_photo":true}`:                                                                                                   false,
+		`{"t":"group_meta","commit":"` + strings.Repeat("A", 43) + `","photo":` + ref + `}`:                                                                                                 false,
+		`{"t":"group_meta","commit":"AAAA","name":"Rude name"}`:                                                                                                                             false,
+		`{"t":"group_meta","commit":"` + strings.Repeat("A", 43) + `","name":"` + strings.Repeat("x", 65) + `"}`:                                                                            false,
+		`{"t":"group_meta","commit":"` + strings.Repeat("A", 43) + `","photo":` + strings.Replace(ref, "image/jpeg", "video/mp4", 1) + `,"photo_hash":"` + strings.Repeat("A", 43) + `"}`:   false,
+		`{"t":"group_meta","commit":"` + strings.Repeat("A", 43) + `","photo":` + strings.Replace(ref, "image/jpeg", "image/heic", 1) + `,"photo_hash":"` + strings.Repeat("A", 43) + `"}`:  false,
+		`{"t":"group_meta","commit":"` + strings.Repeat("A", 43) + `","photo":` + strings.Replace(ref, `"size":10`, `"size":65553`, 1) + `,"photo_hash":"` + strings.Repeat("A", 43) + `"}`: false,
+		`{"t":"group_meta","commit":"` + strings.Repeat("A", 43) + `","photo":` + strings.Replace(ref, "image/jpeg", "image/png", 1) + `,"photo_hash":"` + strings.Repeat("A", 43) + `"}`:   true,
+		`{"t":"group_meta","commit":"` + strings.Repeat("A", 43) + `","no_photo":true,"photo":{"id":"x"}}`:                                                                                  false,
+		`{"t":"group_meta","commit":"` + strings.Repeat("A", 43) + `"}`:                                                                                                                     false,
 		`{"t":"later"}`: false,
 		`{"t":7}`:       false,
 	} {
@@ -421,5 +459,119 @@ func TestReportBodyRules(t *testing.T) {
 		if got := validBody(m); got != want {
 			t.Errorf("%s: %v, want %v", body, got, want)
 		}
+	}
+}
+
+// A reported reaction prints its emoji and checks as a message-class item
+// (App Review 1.2, ugc-report-block).
+func TestReportReactionLines(t *testing.T) {
+	if got := reportClass("reaction"); got != protocol.ClassMessage {
+		t.Fatalf("reaction class %d", got)
+	}
+	view := ItemView{Verified: true, Body: map[string]any{"t": "reaction", "emoji": "👍", "remove": false}}
+	if got := view.Lines(); len(got) != 1 || got[0] != "Reaction: 👍" {
+		t.Fatalf("lines %q", got)
+	}
+}
+
+// A group's new name or photo is a control item and prints what the group
+// showed; a photo is never fetched (report-gaps, 2026-12-20).
+func TestReportGroupMetaLines(t *testing.T) {
+	if got := reportClass("group_meta"); got != protocol.ClassControl {
+		t.Fatalf("group_meta class %d", got)
+	}
+	for body, want := range map[string]string{
+		`{"t":"group_meta","name":"Rude\u202ename"}`:     `Group name: Rude\u{202E}name`,
+		`{"t":"group_meta","name":""}`:                   "Group name removed",
+		`{"t":"group_meta","no_photo":true}`:             "Group photo removed",
+		`{"t":"group_meta","photo":{},"photo_hash":"x"}`: "Attachment (not shown): group photo",
+	} {
+		var m map[string]any
+		if err := httpx.DecodeJSON([]byte(body), &m); err != nil {
+			t.Fatal(err)
+		}
+		if got := (ItemView{Verified: true, Body: m}).Lines(); len(got) != 1 || got[0] != want {
+			t.Errorf("%s: %q, want %q", body, got, want)
+		}
+	}
+}
+
+// A profile report (People Nearby, report-gaps): one reported account, a
+// handle of the handle rules' shape, a name of at most 64 scalars, and no
+// message needed; its manifest is v2 and covers the profile.
+func TestReportProfileShape(t *testing.T) {
+	reporter, ana, leo := ids.NewV7(time.Now()), ids.NewV7(time.Now()), ids.NewV7(time.Now().Add(time.Millisecond))
+	base := func() Report {
+		return Report{ReportID: ids.NewV7(time.Now()), Category: 2, Reported: []ids.ID{ana}, ManifestSig: make(B64, 64),
+			Profile: &ReportProfile{Handle: "ana", Name: "Ana"}}
+	}
+	if r := base(); !r.Check(reporter) {
+		t.Fatal("a profile with no item is refused")
+	}
+	for name, edit := range map[string]func(*Report){
+		"two accounts":   func(r *Report) { r.Reported = []ids.ID{ana, leo}; sortIDs(r.Reported) },
+		"capital handle": func(r *Report) { r.Profile.Handle = "Ana" },
+		"short handle":   func(r *Report) { r.Profile.Handle = "an" },
+		"at handle":      func(r *Report) { r.Profile.Handle = "@ana" },
+		"long name":      func(r *Report) { r.Profile.Name = strings.Repeat("x", 65) },
+		"bad utf8":       func(r *Report) { r.Profile.Name = "\xff" },
+	} {
+		r := base()
+		edit(&r)
+		if r.Check(reporter) {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	// Without a profile a chosen item is still required.
+	if r := base(); func() bool { r.Profile = nil; return r.Check(reporter) }() {
+		t.Fatal("no profile and no item accepted")
+	}
+	// The manifest: v2 with the profile, v1 without; the profile is signed.
+	r := base()
+	v2 := r.Manifest(reporter, leo)
+	if !bytes.HasPrefix(v2, append([]byte{15}, "plain.report.v2"...)) {
+		t.Fatalf("manifest %x", v2[:16])
+	}
+	r.Profile.Name = "Someone else"
+	if bytes.Equal(v2, r.Manifest(reporter, leo)) {
+		t.Fatal("the name is not signed")
+	}
+	r.Profile = nil
+	if !bytes.HasPrefix(r.Manifest(reporter, leo), append([]byte{15}, "plain.report.v1"...)) {
+		t.Fatal("a report without a profile is not v1")
+	}
+	// What the owner reads.
+	p := ReportProfile{Handle: "ana", Name: "Ana\u202e"}
+	same, other := "ana", "ana2"
+	if got := p.Lines(&same); len(got) != 3 || got[1] != "Username: @ana (the account's handle)" || got[2] != `Name: Ana\u{202E} (as the reporter saw it)` {
+		t.Fatalf("%q", got)
+	}
+	if got := p.Lines(&other); got[1] != "Username: @ana (the account's handle is now @ana2)" {
+		t.Fatalf("%q", got)
+	}
+	if got := p.Lines(nil); got[1] != "Username: @ana (the account is deleted)" {
+		t.Fatalf("%q", got)
+	}
+}
+
+// The profile manifest's vector, shared with the app (MessagesCoreTests
+// reportManifestWithAProfile, same constants).
+func TestReportProfileVector(t *testing.T) {
+	id := func(s string) ids.ID {
+		v, err := ids.Parse(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	p := ReportProfile{Handle: "ana", Name: "Ana Ñ"}
+	if h := p.ProfileHash(); hex.EncodeToString(h[:]) != "b8d492a73a8a4c09cbb694e38d349ad22b9022e43daed809a61b79a5d8678624" {
+		t.Fatalf("profile hash %x", h)
+	}
+	r := Report{ReportID: id("018f2f6e-0000-7000-8000-000000000001"), Category: 4, Reported: []ids.ID{id("018f2f6e-0000-7000-8000-000000000004")},
+		Profile: &p, CreatedAt: 1796342400000}
+	sum := sha256.Sum256(r.Manifest(id("018f2f6e-0000-7000-8000-000000000002"), id("018f2f6e-0000-7000-8000-000000000003")))
+	if hex.EncodeToString(sum[:]) != "5d9112da93cbffd08696790b70b77b788ece6ae55215339d618eb7c6385edaab" {
+		t.Fatalf("manifest %x", sum)
 	}
 }

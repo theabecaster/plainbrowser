@@ -57,10 +57,19 @@ final class PageSheetController: UIViewController {
     /// The shell presents the popover without the system's fade and it grows out of its button
     /// instead (`PagePopoverMotion`). Off under Reduce Motion: the system's crossfade stays.
     var growsFromSource = false
+    /// What the popover points from now: asked again when a window that turned compact and wide
+    /// brings the popover back.
+    var currentSource: () -> (any UIPopoverPresentationControllerSourceItem)? = { nil }
+    /// The popover's window turned compact: UIKit shows it as the bottom sheet.
+    private var isAdaptedToSheet = false
     /// The popover's growth is at rest (the shell's `pageSheet.show` interval ends).
     var onRest: () -> Void = {}
     private var hasGrown = false
     private var hasAppeared = false
+    /// The bottom sheet's presentation (`fit`), and the room under the system's items it was last
+    /// laid out with (`followSystemItems`).
+    private weak var fittedSheet: UISheetPresentationController?
+    private var systemRoom: CGFloat?
     private let scroll = UIScrollView()
     private let stack = UIStackView()
     private var stackTop: NSLayoutConstraint?
@@ -272,9 +281,6 @@ final class PageSheetController: UIViewController {
         super.viewDidLoad()
         Paper.apply(to: view)
         updateSurface()
-        registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (controller: PageSheetController, _) in
-            controller.updateSurface()
-        }
         view.accessibilityIdentifier = "pageSheet"
         view.addInteraction(UILargeContentViewerInteraction())
         scroll.translatesAutoresizingMaskIntoConstraints = false
@@ -301,12 +307,11 @@ final class PageSheetController: UIViewController {
         reload()
     }
 
-    /// In the popover (a regular width, as the shell presents it) the paper is
-    /// `PaperPopoverBackground`'s, arrow and card in one piece, so the content draws none and
-    /// clips to the card's corner; as a bottom sheet the content is the paper.
+    /// In the popover the paper is `PaperPopoverBackground`'s, arrow and card in one piece, so the
+    /// content draws none and clips to the card's corner; as a bottom sheet, the popover's in a
+    /// window that turned compact too, the content is the paper.
     private func updateSurface() {
-        let popover = traitCollection.horizontalSizeClass == .regular
-            && popoverPresentationController?.popoverBackgroundViewClass is PaperPopoverBackground.Type
+        let popover = isPresentedAsPopover
         view.backgroundColor = popover ? .clear : Paper.background
         view.layer.cornerRadius = popover ? PaperPopoverBackground.cornerRadius : 0
         view.clipsToBounds = popover
@@ -330,7 +335,7 @@ final class PageSheetController: UIViewController {
     /// Presented as the popover under More (a wide screen). Read from the presentation, not the
     /// size class: a popover's content is compact even in a regular window.
     private var isPresentedAsPopover: Bool {
-        modalPresentationStyle == .popover
+        modalPresentationStyle == .popover && !isAdaptedToSheet
             && popoverPresentationController?.popoverBackgroundViewClass is PaperPopoverBackground.Type
     }
 
@@ -357,10 +362,40 @@ final class PageSheetController: UIViewController {
         view.layoutIfNeeded()
     }
 
+    /// The regular spacing again: a popover that had closed its rows up is a sheet now, or is
+    /// measured again as a popover.
+    private func loosen() {
+        checkedSize = nil
+        guard isTight else { return }
+        isTight = false
+        stack.spacing = Spacing.m
+        stackTop?.constant = insets.top
+        stackBottom?.constant = -insets.bottom
+        // The height it asks for as a popover again: not the closed-up one.
+        preferredContentSize = CGSize(width: 360, height: fittingHeight(width: 360))
+    }
+
+    fileprivate func setAdaptedToSheet(_ adapted: Bool) {
+        guard adapted != isAdaptedToSheet else { return }
+        isAdaptedToSheet = adapted
+        loosen()
+        updateSurface()
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         // A backstop for a popover that took its size after it appeared.
         if hasAppeared { fitPopover() }
+        followSystemItems()
+    }
+
+    /// The sheet's height again when the system's items over the window change while it is open (a
+    /// fold reports them late). Reading the regions here makes UIKit run this pass on a change.
+    private func followSystemItems() {
+        let room = UISheetPresentationController.roomBelowSystemItems(in: view.window)
+        guard room != systemRoom else { return }
+        systemRoom = room
+        if hasAppeared { fittedSheet?.invalidateDetents() }
     }
 
     /// Rebuilds the content from the shell's current state, without animation: it changes only
@@ -566,13 +601,17 @@ final class PageSheetController: UIViewController {
         }
         configuration.titleAlignment = .leading
         configuration.contentInsets = NSDirectionalEdgeInsets(top: Spacing.m, leading: Spacing.l, bottom: Spacing.m, trailing: Spacing.l)
+        let mark = chevron ? UIImageView(image: UIImage(glyph: .disclosure, size: .disclosure)) : nil
+        // At the accessibility sizes the words reach the chevron: they wrap short of it.
+        if let mark, traitCollection.preferredContentSizeCategory.isAccessibilityCategory {
+            configuration.contentInsets.trailing += mark.intrinsicContentSize.width + Spacing.m
+        }
         let button = UIButton(configuration: configuration)
         button.contentHorizontalAlignment = .leading
         Pointer.highlight(button, .rounded(Radius.large))
         button.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget + Spacing.xs).isActive = true
-        if chevron {
+        if let mark {
             // `chevron.forward`, which turns around in right-to-left languages.
-            let mark = UIImageView(image: UIImage(glyph: .disclosure))
             mark.tintColor = Palette.inkSecondary
             mark.preferredSymbolConfiguration = GlyphSize.disclosure.configuration
             mark.translatesAutoresizingMaskIntoConstraints = false
@@ -727,7 +766,7 @@ final class PageSheetController: UIViewController {
             "Send in Plain": String(localized: "Send"), "Site Comments": String(localized: "Comments"),
             "Open in Other Pane": String(localized: "Other Pane"), "Swap Panes": String(localized: "Swap"),
             "Show Side Pane": String(localized: "Side Pane"), "Hide Side Pane": String(localized: "Side Pane"),
-            "Other Windows": String(localized: "Windows"),
+            "Other Windows": String(localized: "Windows"), "Show All Tabs": String(localized: "All Tabs"),
         ]
         return captions[title] ?? title
     }
@@ -736,6 +775,44 @@ final class PageSheetController: UIViewController {
         button.accessibilityIdentifier = action.accessibilityIdentifier
         button.accessibilityLabel = action.accessibilityLabel
             ?? [action.title, action.subtitle].compactMap { $0 }.joined(separator: ", ")
+    }
+}
+
+// MARK: - The popover in a window that turns compact
+
+/// The Duo folded, an iPad window made narrow (card-side-close, 2026-12-21): UIKit then shows a
+/// popover over the whole window with no handle and nothing outside it to tap, unless its delegate
+/// names another form. Here it becomes the bottom sheet every narrow window has, and the popover
+/// again when the window is wide again.
+extension PageSheetController: UIPopoverPresentationControllerDelegate {
+    /// A popover fits only a window regular both ways (docs/ui-reference.md).
+    static func fitsPopover(_ traits: UITraitCollection) -> Bool {
+        traits.horizontalSizeClass == .regular && traits.verticalSizeClass == .regular
+    }
+
+    /// The bottom sheet's form: sized to its content, on the bottom edge on a phone on its side
+    /// too (`fitContent`).
+    func fit(_ sheet: UISheetPresentationController) {
+        fittedSheet = sheet
+        sheet.preferredCornerRadius = Radius.large * 2
+        sheet.fitContent { [weak self] in self.map { $0.fittingHeight(width: $0.view.bounds.width) } }
+    }
+
+    func adaptivePresentationStyle(for controller: UIPresentationController, traitCollection: UITraitCollection) -> UIModalPresentationStyle {
+        Self.fitsPopover(traitCollection) ? .none : .pageSheet
+    }
+
+    func presentationController(
+        _ presentationController: UIPresentationController, willPresentWithAdaptiveStyle style: UIModalPresentationStyle,
+        transitionCoordinator: (any UIViewControllerTransitionCoordinator)?
+    ) {
+        setAdaptedToSheet(style != .none)
+    }
+
+    /// The button it hung from may have left the screen meanwhile (the bar moved with the window),
+    /// and UIKit ends the app on a popover from anything not on screen.
+    func prepareForPopoverPresentation(_ popover: UIPopoverPresentationController) {
+        if let source = currentSource() { popover.sourceItem = source }
     }
 }
 #endif

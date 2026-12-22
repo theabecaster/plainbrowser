@@ -5,7 +5,8 @@ import SwiftUI
 import WidgetKit
 
 /// One timeline entry: the favorites to show. The app reloads the timeline when favorites change
-/// (`SystemSync`), so there is one entry and no refresh schedule.
+/// (`SystemSync`), so there is one entry and no refresh schedule, unless the file could not be
+/// read: then the widget reads it again after `SearchWidgetContent.retryAfterFailedRead`.
 public struct SearchEntry: TimelineEntry, Sendable {
     public let date: Date
     public let content: SearchWidgetContent
@@ -44,8 +45,11 @@ public struct SearchProvider: TimelineProvider {
         return SearchEntry(content: isPreview && content.favorites.isEmpty ? .sample : content)
     }
 
-    public func timeline() -> Timeline<SearchEntry> {
-        Timeline(entries: [SearchEntry(content: read())], policy: .never)
+    public func timeline(now: Date = .now) -> Timeline<SearchEntry> {
+        let content = read()
+        let policy: TimelineReloadPolicy = content.readFailed
+            ? .after(now.addingTimeInterval(SearchWidgetContent.retryAfterFailedRead)) : .never
+        return Timeline(entries: [SearchEntry(date: now, content: content)], policy: policy)
     }
 }
 

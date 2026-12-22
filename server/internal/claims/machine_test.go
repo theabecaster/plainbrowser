@@ -43,7 +43,7 @@ func activateFirst(o *Outcome, now time.Time) {
 func TestPlanActivates(t *testing.T) {
 	cs := []Claim{claim(1, Pending, m0)}
 	now := m0.Add(time.Hour)
-	o := Plan(now, cs, verdicts(map[byte]Verdict{1: There}), true)
+	o := Plan(now, cs, verdicts(map[byte]Verdict{1: There}))
 	activateFirst(o, now)
 	c := o.Claims[0]
 	if c.State != Active || !c.ConfirmedUntil.Equal(now.Add(Lease)) || !c.EffectsUntil.Equal(now.Add(Effects)) || !c.ExpiresAt.IsZero() || !c.ActiveAt.Equal(now) {
@@ -55,7 +55,7 @@ func TestPlanActivates(t *testing.T) {
 func TestPlanWaits(t *testing.T) {
 	cs := []Claim{claim(1, Active, m0), claim(2, Pending, m0.Add(time.Hour))}
 	now := m0.Add(2 * time.Hour)
-	o := Plan(now, cs, verdicts(map[byte]Verdict{1: There, 2: There}), true)
+	o := Plan(now, cs, verdicts(map[byte]Verdict{1: There, 2: There}))
 	if len(o.Candidates) != 0 || o.Claims[1].State != Waiting || !o.Claims[1].ExpiresAt.Equal(cs[1].CreatedAt.Add(WaitingLife)) {
 		t.Fatalf("%+v %v", o.Claims[1], o.Candidates)
 	}
@@ -64,12 +64,12 @@ func TestPlanWaits(t *testing.T) {
 // S7, S8: gone pauses; back resumes with renewed clocks.
 func TestPlanPauseResume(t *testing.T) {
 	cs := []Claim{claim(1, Active, m0)}
-	o := Plan(m0.Add(time.Hour), cs, verdicts(map[byte]Verdict{1: Gone}), true)
+	o := Plan(m0.Add(time.Hour), cs, verdicts(map[byte]Verdict{1: Gone}))
 	if o.Claims[0].State != Paused || o.Events[0].Action != Paused {
 		t.Fatalf("%+v", o.Claims[0])
 	}
 	now := m0.Add(30 * time.Hour)
-	o = Plan(now, o.Claims, verdicts(map[byte]Verdict{1: There}), true)
+	o = Plan(now, o.Claims, verdicts(map[byte]Verdict{1: There}))
 	if c := o.Claims[0]; c.State != Active || !c.EffectsUntil.Equal(now.Add(Effects)) || o.Events[0].Action != "resumed" {
 		t.Fatalf("%+v", c)
 	}
@@ -85,7 +85,7 @@ func TestPowersByClock(t *testing.T) {
 	if !c.SettingsApply(m0.Add(Effects-time.Second)) || c.SettingsApply(m0.Add(Effects)) {
 		t.Fatal("effects")
 	}
-	o := Plan(m0.Add(Lease+time.Hour), []Claim{c}, verdicts(nil), true)
+	o := Plan(m0.Add(Lease+time.Hour), []Claim{c}, verdicts(nil))
 	if o.Changed[0] {
 		t.Fatal("unknown changed the claim")
 	}
@@ -97,7 +97,7 @@ func TestPlanClockBeforeProof(t *testing.T) {
 	for _, at := range []time.Duration{Effects, Effects + 24*time.Hour} {
 		for _, st := range []string{Active, Paused} {
 			c := claim(1, st, m0)
-			o := Plan(m0.Add(at), []Claim{c}, verdicts(map[byte]Verdict{1: There}), true)
+			o := Plan(m0.Add(at), []Claim{c}, verdicts(map[byte]Verdict{1: There}))
 			activateFirst(o, m0.Add(at))
 			if got := o.Claims[0]; got.State != Ended || got.EndReason != Lapsed {
 				t.Fatalf("%s at %v: %+v", st, at, got)
@@ -112,27 +112,27 @@ func TestPlanReplacement(t *testing.T) {
 	h := claim(1, Paused, m0)
 	r := claim(2, Waiting, m0.Add(time.Hour))
 	now := m0.Add(2 * time.Hour)
-	o := Plan(now, []Claim{h, r}, verdicts(map[byte]Verdict{1: Gone, 2: There}), true)
+	o := Plan(now, []Claim{h, r}, verdicts(map[byte]Verdict{1: Gone, 2: There}))
 	deadline := now.Add(Notice)
 	if !o.Claims[0].ReplaceAfter.Equal(deadline) || len(o.Candidates) != 0 {
 		t.Fatalf("%+v", o.Claims[0])
 	}
 	// S14: the rival leaves and comes back; the deadline stays.
-	o = Plan(now.Add(time.Hour), o.Claims, verdicts(map[byte]Verdict{1: Gone, 2: Gone}), true)
-	o = Plan(now.Add(2*time.Hour), o.Claims, verdicts(map[byte]Verdict{1: Gone, 2: There}), true)
+	o = Plan(now.Add(time.Hour), o.Claims, verdicts(map[byte]Verdict{1: Gone, 2: Gone}))
+	o = Plan(now.Add(2*time.Hour), o.Claims, verdicts(map[byte]Verdict{1: Gone, 2: There}))
 	activateFirst(o, now.Add(2*time.Hour))
 	if !o.Claims[0].ReplaceAfter.Equal(deadline) || o.Claims[1].State != Waiting {
 		t.Fatalf("deadline moved: %+v", o.Claims)
 	}
 	// S12: at the deadline, with the rival found, the holder is replaced.
-	o = Plan(deadline, o.Claims, verdicts(map[byte]Verdict{1: Gone, 2: There}), true)
+	o = Plan(deadline, o.Claims, verdicts(map[byte]Verdict{1: Gone, 2: There}))
 	activateFirst(o, deadline)
 	if o.Claims[0].State != Ended || o.Claims[0].EndReason != Replaced || o.Claims[1].State != Active || o.Holder != 1 {
 		t.Fatalf("%+v", o.Claims)
 	}
 	// S15: the holder back before the deadline clears it.
-	o = Plan(now, []Claim{h, r}, verdicts(map[byte]Verdict{1: Gone, 2: There}), true)
-	o = Plan(now.Add(time.Hour), o.Claims, verdicts(map[byte]Verdict{1: There, 2: There}), true)
+	o = Plan(now, []Claim{h, r}, verdicts(map[byte]Verdict{1: Gone, 2: There}))
+	o = Plan(now.Add(time.Hour), o.Claims, verdicts(map[byte]Verdict{1: There, 2: There}))
 	if o.Claims[0].State != Active || !o.Claims[0].ReplaceAfter.IsZero() || o.Claims[1].State != Waiting {
 		t.Fatalf("%+v", o.Claims)
 	}
@@ -144,11 +144,11 @@ func TestPlanReplacementNeedsRival(t *testing.T) {
 	h := claim(1, Paused, m0)
 	h.ReplaceAfter = m0.Add(time.Hour)
 	r := claim(2, Waiting, m0)
-	o := Plan(m0.Add(2*time.Hour), []Claim{h, r}, verdicts(map[byte]Verdict{1: Gone}), true)
+	o := Plan(m0.Add(2*time.Hour), []Claim{h, r}, verdicts(map[byte]Verdict{1: Gone}))
 	if o.Replace || o.Claims[0].State != Paused {
 		t.Fatalf("%+v", o.Claims[0])
 	}
-	o = Plan(m0.Add(Effects), o.Claims, verdicts(map[byte]Verdict{1: Gone}), true)
+	o = Plan(m0.Add(Effects), o.Claims, verdicts(map[byte]Verdict{1: Gone}))
 	if o.Claims[0].EndReason != Lapsed || !o.LookNow {
 		t.Fatalf("%+v", o.Claims[0])
 	}
@@ -158,7 +158,7 @@ func TestPlanReplacementNeedsRival(t *testing.T) {
 func TestPlanRanking(t *testing.T) {
 	cs := []Claim{claim(1, Pending, m0), claim(2, Waiting, m0.Add(time.Hour)), claim(3, Pending, m0.Add(-time.Hour))}
 	now := m0.Add(2 * time.Hour)
-	o := Plan(now, cs, verdicts(map[byte]Verdict{1: There, 2: There, 3: There}), true)
+	o := Plan(now, cs, verdicts(map[byte]Verdict{1: There, 2: There, 3: There}))
 	if len(o.Candidates) != 3 || o.Candidates[0] != 1 || o.Candidates[1] != 2 || o.Candidates[2] != 0 {
 		t.Fatalf("%v", o.Candidates)
 	}
@@ -172,11 +172,11 @@ func TestPlanRanking(t *testing.T) {
 func TestPlanWaitingFallsBack(t *testing.T) {
 	c := claim(1, Waiting, m0)
 	now := m0.Add(29 * 24 * time.Hour)
-	o := Plan(now, []Claim{c}, verdicts(map[byte]Verdict{1: Gone}), true)
+	o := Plan(now, []Claim{c}, verdicts(map[byte]Verdict{1: Gone}))
 	if got := o.Claims[0]; got.State != Pending || !got.ExpiresAt.Equal(m0.Add(WaitingLife)) {
 		t.Fatalf("%+v", got)
 	}
-	o = Plan(m0.Add(WaitingLife), o.Claims, verdicts(map[byte]Verdict{1: There}), true)
+	o = Plan(m0.Add(WaitingLife), o.Claims, verdicts(map[byte]Verdict{1: There}))
 	if o.Claims[0].EndReason != Expired {
 		t.Fatalf("%+v", o.Claims[0])
 	}
@@ -185,24 +185,9 @@ func TestPlanWaitingFallsBack(t *testing.T) {
 // S18: a pending claim at its 7 days ends even if this check finds it.
 func TestPlanPendingExpiresFirst(t *testing.T) {
 	c := claim(1, Pending, m0)
-	o := Plan(m0.Add(PendingLife), []Claim{c}, verdicts(map[byte]Verdict{1: There}), true)
+	o := Plan(m0.Add(PendingLife), []Claim{c}, verdicts(map[byte]Verdict{1: There}))
 	if len(o.Candidates) != 0 || o.Claims[0].EndReason != Expired {
 		t.Fatalf("%+v", o.Claims[0])
-	}
-}
-
-// S37 (pure part): with activation off, a found pending claim stays
-// pending and a holder still renews.
-func TestPlanActivationOff(t *testing.T) {
-	cs := []Claim{claim(1, Active, m0), claim(2, Pending, m0)}
-	now := m0.Add(time.Hour)
-	o := Plan(now, cs, verdicts(map[byte]Verdict{1: There, 2: There}), false)
-	if o.Claims[1].State != Pending || !o.Claims[0].ConfirmedUntil.Equal(now.Add(Lease)) {
-		t.Fatalf("%+v", o.Claims)
-	}
-	o = Plan(now, []Claim{claim(2, Pending, m0)}, verdicts(map[byte]Verdict{2: There}), false)
-	if len(o.Candidates) != 0 || o.Claims[0].State != Pending {
-		t.Fatal("activated while off")
 	}
 }
 
@@ -210,13 +195,13 @@ func TestPlanActivationOff(t *testing.T) {
 func TestPlanRefuse(t *testing.T) {
 	cs := []Claim{claim(1, Pending, m0), claim(2, Pending, m0.Add(time.Minute))}
 	now := m0.Add(time.Hour)
-	o := Plan(now, cs, verdicts(map[byte]Verdict{1: There, 2: There}), true)
+	o := Plan(now, cs, verdicts(map[byte]Verdict{1: There, 2: There}))
 	o.Refuse(o.Candidates[0], "", now)
 	o.Activate(o.Candidates[1], now)
 	if o.Claims[0].State != Waiting || o.Claims[1].State != Active {
 		t.Fatalf("%+v", o.Claims)
 	}
-	o = Plan(now, cs, verdicts(map[byte]Verdict{1: There}), true)
+	o = Plan(now, cs, verdicts(map[byte]Verdict{1: There}))
 	o.Refuse(o.Candidates[0], Banned, now)
 	if o.Claims[0].EndReason != Banned {
 		t.Fatal("not banned")

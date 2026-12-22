@@ -113,6 +113,8 @@ public enum PreviewData {
             isInProgress = true
         }
 
+        public var canDeleteFile: Bool { fileURL != nil }
+
         public func deleteFile() {
             list?.downloads.removeAll { $0 === self }
         }

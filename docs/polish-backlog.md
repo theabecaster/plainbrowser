@@ -18,8 +18,259 @@ New items go under "Open" or "New".
   page the line read at the top of the outer screen ends 113 pt above the top of the inner one.
   Compare with Safari on the device; if Safari keeps the line, reuse the content-mode switch's
   anchor (`ContentModeScripts.probe`) for a resize without a reload.
+- **A control moving under a resting finger (2026-12-16, fix-pane-tap-in-slide):** a press held
+  through the end of the side pane's slide-in has its picker move under the finger and can end on
+  another section; a quick tap lands on what is drawn (`SidePaneSlideTapTests`). The tab
+  switcher's card zoom and the sidebar's arrival may have the same case (not proven).
 
 ## New
+
+### Motion (2026-12-21, motion-audit)
+
+- **One still frame after a release:** a page let go in a swipe stands still for one frame (8 ms at
+  120 Hz) before its spring moves it, on every spring UIKit steps itself (docs/perf-log.md,
+  "Motion audit"). A Core Animation spring has no such frame, but with the swipe on one XCUITest
+  waited 60 s at every later step (2 of 3 Release runs), cause not found.
+- **A photo pile's second swipe is cut off:** a swipe begun while the last photo is still flying off
+  loses the pile when that throw lands (`ChatMediaView.endStackDrag`'s completion lays the cards out
+  again under the finger).
+- **The sidebar still moves on the plain spring:** in uneven steps on a 120 Hz phone's or iPad's
+  screen, its edge trailing the finger a little (`Motion.sidebarTrack`), and a finger that takes it
+  while it settles starts from its rest, not from where it shows. `Motion.even` alone does not fix
+  the last: set without an animation, the edge is held but the running spring goes on being drawn
+  (simulator, 2026-12-21). It needs a frame-by-frame spring (`SpringDriver`).
+- **Not checked for that wait:** the tap moves on Core Animation springs (`Motion.animate(spring:)`
+  and direct `UIView.animate(springDuration:)`), which carry no finger's speed.
+  The one place that hands a finger's speed to one, the photo viewer closing on a swipe, was: five
+  closes on the iPhone 14 Pro, optimized build, no wait (2026-12-21).
+
+### Side pane (2026-12-16)
+
+- **Find's empty line is a hint (2026-12-16, lead's design read of ui-pane-reader):** the side
+  pane's Find shows "Type to find on this page." under its field before anything is typed
+  (`SidePane.swift`, `count.text`, since the pane first shipped). The owner's rule is no
+  explanatory hints: the field and its placeholder say it. Drop the line (leave the count empty
+  until there is a search) in a small UI lane, with its Localizable entry.
+
+### Message menu (2026-12-16, lead's design read of ui-reaction-rows)
+
+- ~~**Two rows of reactions sit left**~~: gone with the rows themselves (any-emoji-reactions,
+  2026-12-19): the menu's reactions are always one row, as many as fit, then the emoji button.
+
+### Held messages and countdowns (2026-12-15, fix-countdown-hold-lift)
+
+- **A held row can still change shape under its menu:** a countdown that reaches zero while its
+  message is held is measured once the message lands (`countdownMeasureWaits`), but a measure
+  for another reason during the hold (a read receipt, a reaction elsewhere) applies the rows in
+  place (`.same` shape) with the countdown's new phase, so the held row closes up under the menu.
+  Fix: hold back a phase change for the held row in every in-place apply until it lands.
+- **Emoji alone under a card or photo is outside the lift:** a caption that is only emoji has
+  `layout.text` and no bubble, the card or photo is the focus, and `liftPath()` adds a caption
+  only when it has a bubble, so the emoji goes blank under the menu (as on dev). Fix: add the
+  emoji text's frame to the outline when it is not the focus.
+- **Two measures after a long history's hold at zero:** with rows held under the menu and a
+  countdown measure waiting, `releaseRows` measures the long history again for the held rows and
+  then once more for the countdown. Fix: let the countdown's flag ride on the release's own
+  measure (and animate that one).
+- **The open menu keeps I'm In, Late and Can't after zero:** the menu is built when it opens
+  (`countdownActions`, `ConversationViewController+Countdown.swift`), so a menu opened before
+  zero still offers the answers. A tap after zero does nothing: `answerCountdown` returns at its
+  guard (`c.isRunning(at: Date())`, line 15) and nothing is sent or shown; the system only
+  closes the menu. Fix: rebuild the menu's countdown section at zero (a deferred element), or
+  dim the answers with "Now" once it is not running.
+
+### Launch after the app died in the foreground (2026-12-11, phone-bar-plain)
+
+- A launch after a crash or a memory kill in the foreground opens to search, keyboard up, over the
+  last page, not to the last tab. The launch hint is written only in `sceneWillResignActive`
+  (SceneDelegate, `rememberForLaunch`, its picture written asynchronously), so an app that dies
+  while active leaves none, and `LaunchRules.opening(hint: nil)` is `.search`. Found through UI
+  tests that terminated the app in the foreground (`terminateKeepingLastTab` fixes the tests). A
+  later lane decides whether the hint should be kept current while the app runs (for example on
+  each committed page, off the main thread).
+- **The test runner's simulator reset leaves the slide-to-type tip on (2026-12-14,
+  fix-autofill-private-keyboard):** `scripts/matrix.sh` sets `DidShowContinuousPathIntroduction` when it
+  sets up a simulator, but the reset `scripts/test.sh` uses does not, so a phone test that needs the
+  keyboard's Done bar can find the tip covering it. Set it in `scripts/lib/sim.zsh`'s reset.
+
+- **The long-chat hitch test reads the fixture, not the store (2026-12-10, chat-send-scroll,
+  Codex round 5):** `PerfTests.testLongChatScrollHitches` scrolls the made-up group with all
+  3,000 messages read (`MessagesFixtureModel`, scenario `scrollDeep`, round 9), so it never runs
+  `MessagesThread`'s reads or the ShellUI adapter's conversion (4.2 ms at 3,000 in Debug, off the
+  measured rows' path). Seed a store-backed long conversation for it.
+- **A real finger held across an arrival is not checked while it holds (2026-12-11,
+  chat-send-scroll, Codex review on 3ed2fb811):**
+  `ChatSendScrollTests.testAKeyboardDragWithAnArrivalUnderTheFingerThenASendShows` holds a drag
+  over the next message and checks only the send after it; XCUITest's press-and-hold gives no
+  look mid-gesture. The package tests check rows under the finger through the delegate calls,
+  not UIKit's own drag state. Check a row's frame during the hold, from a recording's frames.
+- **The throw tests drive the delegate, not UIKit's deceleration (2026-12-11, chat-send-scroll,
+  Codex review on c532467f0):** `ConversationPinTests` calls `scrollViewDidEndDragging(_:
+  willDecelerate: true)` and lands this screen's own move by hand, so it checks the screen's
+  state changes, not that a real throw stops when a jump takes over. A UI test that flicks and
+  then taps a quote, reading the offset after, would.
+- **The adapter cost test calls `convert` directly (2026-12-11, chat-send-scroll, Codex review
+  on 9931d0444):** `MessagesAdapterCostTests` times the conversion and checks counts; a change
+  that made `messages(in:)` convert on the main actor again, or dropped reuse, would pass. Drive
+  a `MessagesThread`'s derived hand-off through the adapter and bound the main actor's share
+  against a same-run reference.
+- **The measure-cache tests compare part of each row (2026-12-11, chat-send-scroll, Codex review
+  on c18035c3d):** `ChatMeasureCacheTests.expectSame` compares the source row and the outer
+  rectangles; nested media geometry, attributed text and footer state are not compared, and
+  hidden covers, open edit history and text-size changes are not among the cases. Compare whole
+  `ChatRowLayout` values (make it Equatable) and add those cases.
+- **The keyboard-drag UI test checks only the send after the hold (2026-12-11, chat-send-scroll,
+  Codex review on 32adceb57):** `ChatSendScrollTests` holds 1.8 s, then checks the next send; it
+  never checks that a row under the finger stayed put during the hold while messages came in.
+  Record an anchored row's frame during the hold and assert it.
+- **The send-scroll UI test measures against the field, not the composer's top (2026-12-11,
+  chat-send-scroll, Codex review on 6f6f4909e):** `ChatSendScrollTests` checks the bubble's
+  bottom against `chat.composer.field`'s top; a bubble under the composer's bar but above the
+  field passes. Give the composer an identifier XCUITest sees and compare with its top.
+
+### Tab close motion (2026-12-14, tab-close-motion)
+
+- **A split's half closing on screen has no close motion.** Closing the focused half of a split on
+  screen collapses the split through `beginPaneCollapse` (BrowserViewController+SplitEntry.swift),
+  which animates the panes' frames rather than transforms, and takes no leaving-page cover
+  (`PageCloseCovers` skips it when the split layout changes). Under Reduce Motion the collapse
+  drops its picture at once. Every other close now shrinks to `Motion.closeScale` and fades
+  (docs/ui-motion.md §3). Fix: give the collapse the cover's rise, shrink and fade over the
+  remaining page, transform and opacity only, with a crossfade under Reduce Motion. Found by Codex
+  review round 1.
+- **The "Tab closed / Reopen" toast wraps "Tab closed" onto two lines on the iPhone SE at Large
+  text.** Seen in the tab-close frame strips on `se` after a close; it predates this lane, which
+  does not touch `ShellToast` or its strings. Fix: fit the label on one line, by a tighter layout
+  or a shorter string, without truncating Reopen.
+- **Frame-strip captures under Reduce Motion never go idle at `-PlainAnimationSpeed 0.05`.** On
+  the `17-motion` matrix row, every XCUITest idle wait in `TabCloseCaptureTests` ran its full
+  ~120 s (the long press at 14 s, the Close Tab tap at 136 s, the next tap at 267 s), and the test
+  passed its 300 s allowance with no motion in the strip. Rows with normal motion go idle at once.
+  Which animation never settles under Reduce Motion is not yet known. Fix: find it (an Instruments
+  Core Animation trace on that row) and make it settle, or have captures under Reduce Motion run at
+  normal speed. Until then the Reduce Motion close (a 0.2 s `Motion.crossfade`) is covered by
+  `PageCloseCoversTests` and the strip and sidebar layout tests, not by a strip.
+- **The strip close shows a stray outlined box for about one frame.** In the iPad frame strip,
+  closing the selected tab C beside B: around the midpoint (frame 7 of 11), a second outlined box
+  with a × sits inside B's widening frame. It is not C's: everything C draws (outline, plate,
+  title, ×) lives in its `contentView`, which has already faded by then. It is most likely B's own
+  outline caught mid-relayout while B's width animates. Fix: trace what draws it (an Instruments
+  Core Animation capture of the strip close, or slowed frames with view debugging), then keep B's
+  outline in step with its frame.
+
+### Matrix tooling on test Mac 2 (2026-12-14, tab-close-motion)
+
+- **The Duo's inner rows can't be captured on test Mac 2.** `scripts/duo-fold.sh` fails to drive
+  Device Hub there with AppleScript error -1719, "Can't get menu bar 1 of process DeviceHub" (in
+  duo-fold.log). Then `scripts/matrix.sh --resizable`, the documented stand-in, shows an all-black
+  window: the capture tests find no controls ("menu.closeTab did not appear", "no hittable
+  closeTab button in gallery"), and every attachment is black. Fix: give Device Hub what it needs
+  there (an unlocked GUI session and Accessibility access for the runner, then a check), and make
+  the resizable stand-in draw the app. Until then, run duo-inner rows on this Mac's simulator slot
+  (`matrix.sh --host fold --rows duo-inner`). Since 2026-12-17 the matrix and the queue's `fold`
+  host send those rows only to this Mac and the test Macs in `PLAIN_FOLD_HOSTS` (none yet).
+- **`IPadCaptureTests.shot(_:)` captures the Duo's closed outer display when open (2026-12-14,
+  perf-batch).** `PlainUITests/Capture/IPadCaptureTests.swift` calls `attachMainScreen`, which
+  reads `XCUIScreen.main.screenshot()`. On an open iPhone Duo simulator (`duo-inner`),
+  `XCUIScreen.main` is the powered-off outer display (`2034x1398`), so `focus-20-intro` and
+  `focus-21-launch-splash` come back solid black on `duo-inner` (verified identical on `dev`
+  `cc4b76d27` and `perf-batch` `00853f1e3`). Fix: pick the largest screen from `XCUIScreen.screens`
+  (or use `attachScreens` like the other Duo-aware capture suites).
+
+### Sheets on a phone on its side (2026-12-11, fix-page-sheet-landscape)
+
+- **Passport's found card is full screen on a phone on its side** (2026-12-11, fix-page-sheet-landscape): a SwiftUI sheet sized to its content (`.presentationDetents([.height])`), and SwiftUI has no edge-attached setting for a sheet in compact height, so it fills the screen there; its Done button closes it. Kept as is (lead). UIKit sheets sized to their content go through `fitContent` (docs/decisions.md, "Content-sized sheets stay on the bottom edge").
+
+### Holds at the accessibility sizes (2026-12-11, fix-page-sheet-landscape)
+
+- **The pill's Reload, Page Appearance and Listen: the large-content viewer and a hold menu on the same glyph** (lead, 2026-12-11). The bar's buttons with a menu dropped the viewer (`BarButton.menu`; docs/decisions.md, "Large Content Viewer"): any viewer interaction on a button or above it holds its menu back to about 1.5 s at the accessibility sizes, even one that shows no item there. The pill's three still show the viewer first (`LargeContent.show` with their own interaction in `AddressPill.swift`), so their menus are likely out of reach by touch at the accessibility sizes too. Do after bar-scroll-followup merges (it rewrites `AddressPill.swift`): the same rule, a glyph with a hold menu shows no viewer, and a one-second hold in `LargeContentViewerTests` for each.
+
+### Keyboard sheets (2026-12-10, signin-sheet-stutter)
+
+- **Edit Profile's sheet does not move when dragged** from its header with the keyboard up (iPhone
+  17 simulator, 220 pt and 160 pt drags): neither the sheet nor its page moves, on origin/dev
+  (01ae568d) as on the branch, so `SheetDragTests` leaves the profile scene out. Not SwipeBack's
+  full-width pop: with a direction check added in a probe its delegate was never asked during
+  the drag. Cause not found yet; the other Passport screens drag.
+- **Site Comments' sheet** (`SiteCommentsView.swift`, `sheetHeight` from geometry under SwiftUI's
+  keyboard room) is the same per-frame loop the sign-in had while dragged with the keyboard up.
+  Not measured; trace it with `-PlainSheetTrace` and fit it like `KeyboardFittingSheet`.
+- **A dragged keyboard sheet that springs back ends editing** (the keyboard goes), on origin/dev
+  as on the branch. Check whether UIKit's sheet does this for every sheet before keeping it.
+- **The report's note can end under the keyboard's suggestion bar** at extra-extra-extra-large
+  text (iPhone 17): its second line is cut in 3 of 5 captures on origin/dev (01ae568d) and in 3
+  of 5 on the branch, whole in the rest; also seen on the SE and Duo outer matrix rows. The
+  report keeps dev's keyboard handling (`followsKeyboardLive`), so this is dev's. Cause not
+  traced; the captures differ only in timing. Fix: keep the caret's line clear of the keyboard's
+  top, suggestion bar included.
+- **Add Friends' first tap can miss its field on a loaded test Mac** (`KeyboardReturnTests.
+  testAddFriendReturn`, the `kb-add-friend` capture; origin/dev too, 2 misses in 17 runs). Most
+  misses were taps that landed as the Passport sheet's presentation ended; the tests now wait
+  for it (Debug marks the sheet `presented`), which took the misses from 4-8 in 40 to 2 in 69.
+  The rest: the touch reaches the sheet, but SwiftUI's hit test at the field's point returns the
+  navigation stack's hosting view, not the text field, about 1.5 s after the Passport's screen
+  crossed from loading to home (probe log, load 170-230). Not seen in 39 other taps of that
+  run. Next: mark the sheet ready only once that screen change's transition has completed
+  (`Transaction.addAnimationCompletion`), and check whether a person's tap that early is
+  dropped too.
+- **Done (2026-12-10): the Duo's inner screen traced no drag of the Passport's sheet** because
+  the test's touches never reached the app there. On that screen (a second display in the
+  simulator, through Device Hub) a point built from the app's own coordinate
+  (`app.coordinate(withNormalizedOffset:)`) reached no view, not even as a tap, while a point of
+  the window or of an element did (probe of the app's window touches, 2026-12-10). The sheet
+  itself moves: dragged from the window's coordinate, UIKit's sheet pan began and the drag ran
+  as an interactive dismissal that sprang back. `SheetDragTests` now starts its drag from the
+  window, and passes on the inner screen: 8 drags, the sheet's page with no new height and no
+  body while it moved.
+- **On the iPad the sheet trace missed a drag the screen shows.** `SheetDragTests` on the iPad
+  Pro 13-inch (not in any gate; 2026-12-10, signin-sheet-stutter): the first slow drag of the
+  sign-in and of the code page published no run, while the recording shows the form sheet going
+  down and springing back with the keyboard up. The other 6 drags were traced with no new height
+  and no body. A guess, not checked: the trace reads the presented view's presentation layer and
+  converts it into the window's model layer, and on an iPad's form sheet the layer that moves
+  may be another. Find what moves there before the iPad joins the test's screens.
+- **The sheet trace can call a settled sheet's keyboard move a moving one.** `SheetDragTrace`
+  (2026-12-10, signin-sheet-stutter; Codex r23 minor): when the sheet's last frame back at rest
+  and the keyboard's note come on the same tick (sparse frames on a loaded Mac), `keyboardMoved`
+  reads 2 and `SheetDragTests` fails a good drag. Not seen in any run so far. Three rules from
+  the sheet's positions alone were tried and each also passed a moving sheet (Codex r24 to r26: a
+  spring crossing rest, a last step under 0.5 pt, a finger turning back at rest), so the reviewed
+  rule stays. The fix needs the state at the note itself: the sheet's pan gesture (began or
+  changed) and a running animation on the presented view.
+
+### Launch on the test iPhone 14 Pro (2026-12-10, signin-sheet-stutter)
+
+- **The first frame comes after the 300 ms launch budget on the iPhone 14 Pro, on dev too.** The
+  first device gates on that phone (iOS 27.2.1, 24B156): origin/dev 841c7fd51 measured `launchMs`
+  328.5 and the lane's e68259da7 322 (RSD 2.0 and 2.2%), every other metric within the budgets
+  and the two runs within noise of each other. The Duo's rows on iOS 27.3 were 211 to 296. The
+  budget was set from the Duo; whether the 14 Pro, an older chip, needs its own line or the
+  launch needs a trim on it is open (perf-log rows of 2026-12-10).
+
+### UI test stalls (2026-12-10, signin-sheet-stutter)
+
+- **Coming back to Plain leaves a UIKit animation open for up to two minutes**, so XCUITest
+  waits 60 s ("App animations complete notification not received") at a step after the app
+  returns, and `LaunchTests.testReturnAfterALongTimeOpensAFreshSearchThatOpensANewTab` can run
+  past the 2-minute allowance that tier runs set (tier-1 FLAKY on the signin-sheet-stutter
+  branch). On origin/dev (602393076, run without that allowance) 12 of 15 runs waited 60 s and
+  3 waited twice (130-166 s). The idle probe (`-PlainIdleProbe`) shows one open state each
+  time, started in `sceneWillEnterForeground`: `appDidReturn` → `AddressPill.beginEditing` →
+  `textFieldDidBeginEditing` → `queryChanged` → `updateStartForTyping` →
+  `EmptyTabView.setReceded(_:animated:)` → `Motion.animate` (a SwiftUI animation through
+  `UIView.animate`), begun before the scene is active. Next: run that change without animation
+  while the scene is not yet active, then check on a device that the start page looks right
+  on return.
+### Escape and context menus (2026-12-11, hidden-rework lane)
+
+- **Escape leaves a context menu open; Command-period closes it.** Stock iOS, not Plain: a
+  Messages list row's plain context menu behaves the same as a message's menu (XCUITest keys on
+  the iPhone 17, iPad and Duo outer simulators; build/menu-keys-close-proof/runs/first.log).
+  Recheck with a real keyboard in the device pass; a fix only if stock menus close there and ours don't.
+- **A keyboard showed over a message's menu in 2 matrix captures** (17 at c3c886378,
+  duo-inner-portrait at 48f13f17f), never again: 18 menu opens on dev and on the lane head, with
+  the first responder logged (`BrowserViewController`, no text input, keyboard down;
+  build/menu-keyboard-diag-proof/runs/diag.log, diag-lane.log). Watch for it in the device pass.
 
 ### Open Copied Link (2026-12-09, copied-link-row design round)
 
@@ -354,3 +605,17 @@ Kept for the record, not to pick up: nothing here can be done with what the plat
   298 on the Duo's outer screen; not every turn). Public API has no way to hand WebKit both at
   once; setting the insets first only moves the passing width to the other side. The place is
   kept to the point anyway (`PageTurnAnchor`).
+
+- **Passport card: the swap from the live card to the drawn one at rest** (passport-flip-mesh,
+  2026-12-16, lead accepted): p99 within 2 levels, but 0.6% of the card's pixels differ by up to
+  111-117 levels, all at the stamp's rotated rings and letters and the card's 1 px outline:
+  SwiftUI's live raster and `ImageRenderer` anti-alias rotated strokes differently (same shapes).
+  It shows once per opening, 0.6 s after it, and on a fallback. Fix if wanted: the stamp and the
+  outline from one source on both, as the mark is (`PassportMark`).
+  Proof: build/passport-flip-mesh-proof/diff-rest-tilt0-iphone17.png, diff-rest-tilt045-iphone17.png.
+
+- **Report… on a group member reads the loaded window only** (report-gaps review r1, 2026-12-20,
+  open): a member whose only act is a rename or photo change more than a window (60 messages)
+  back gets "No messages to report." and Block, as a member whose only message is that far back
+  already did (ugc-report-block). Fix: the engine finds the member's latest reportable item
+  (message or group line, evidence kept) whatever the window, and the sheet lists it.

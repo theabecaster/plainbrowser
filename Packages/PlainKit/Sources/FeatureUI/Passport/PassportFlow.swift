@@ -45,6 +45,14 @@ nonisolated final class PassportReachability: Sendable {
     var isOnline: Bool { online.get() }
 }
 
+/// Words more than one screen of the account says, or a screen compares with.
+nonisolated enum PassportWords {
+    /// What the account is for: the intro's account page, the sign-in sheet and Settings' first row.
+    static let accountLine = String(localized: "Message friends and comment on any site.")
+    /// The same on the intro's page where it doesn't fit one line: two even ones.
+    static let accountLineInTwo = String(localized: "Message friends and\ncomment on any site.")
+}
+
 /// A lock around one value.
 nonisolated final class OSAllocatedUnfairLockBox<Value: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
@@ -139,6 +147,14 @@ public final class PassportFlow {
     /// in calls `onSignedIn`.
     @ObservationIgnored public var onSignedUp: (() -> Void)?
     @ObservationIgnored public var onSignedIn: (() -> Void)?
+    /// Synchronous capture hooks run when the person's sign-in or sign-up action starts, BEFORE
+    /// any async authentication, readiness wait, notification permission, or Passport dismissal.
+    /// The returned delivery closure is carried through those waits and delivered via
+    /// `onDeliverPreparedSignedIn` / `onDeliverPreparedSignedUp` (or called directly when unset).
+    @ObservationIgnored public var prepareSignedUp: (() -> (@MainActor () -> Void)?)?
+    @ObservationIgnored public var prepareSignedIn: (() -> (@MainActor () -> Void)?)?
+    @ObservationIgnored public var onDeliverPreparedSignedUp: ((@escaping @MainActor () -> Void) -> Void)?
+    @ObservationIgnored public var onDeliverPreparedSignedIn: ((@escaping @MainActor () -> Void) -> Void)?
 
     @ObservationIgnored let service: any PassportService
     @ObservationIgnored let authorizer: any PassportAuthorizing
@@ -149,8 +165,13 @@ public final class PassportFlow {
     @ObservationIgnored private let isOnline: @Sendable () -> Bool
     /// The account whose print is showing; nil when none is.
     @ObservationIgnored private var printingAccount: String?
-    /// The Turn On card's account and what its answer leads to; nil when the card is not showing.
-    @ObservationIgnored private var askingNotifications: (account: String, then: NotificationsNext)?
+    /// The Turn On card's account, what its answer leads to, and any pre-captured delivery;
+    /// nil when the card is not showing.
+    @ObservationIgnored private var askingNotifications: (account: String, then: NotificationsNext, delivery: (@MainActor () -> Void)?)?
+    /// Pre-captured sign-in / sign-up deliveries held from the person's starting action across
+    /// authentication, readiness, name/print steps, and notification permission.
+    @ObservationIgnored private var pendingSignInDelivery: (@MainActor () -> Void)?
+    @ObservationIgnored private var pendingSignUpDelivery: (@MainActor () -> Void)?
     @ObservationIgnored private let notifications: any PassportNotificationsAsking
     /// Turn On was tapped and iOS's question is up: the card's buttons wait.
     public private(set) var isAskingNotifications = false
@@ -281,6 +302,17 @@ public final class PassportFlow {
         if service.account.account == nil {
             printingAccount = nil
             askingNotifications = nil
+            if stage == .home || stage == .name {
+                // Terminal account transition after an account had arrived (sign-out / session
+                // ended): stop waiting and drop any prepared sign-in delivery.
+                awaitingSignIn = false
+            }
+            if busy == nil {
+                // Keep a prepared sign-in delivery while `awaitingSignIn` is true so an account
+                // event arriving past `sessionWait` still uses the original ticket.
+                if !awaitingSignIn { pendingSignInDelivery = nil }
+                pendingSignUpDelivery = nil
+            }
         }
         // Signed in, however late the event: the email part is done (signed out later, the
         // start shows, not an old code).
@@ -305,14 +337,17 @@ public final class PassportFlow {
             // Ready first: until then the profile may still turn out to need the name.
             guard service.account.isReady else { return }
             awaitingSignIn = false
+            let delivery = pendingSignInDelivery
+            pendingSignInDelivery = nil
             guard !isClosed else { return }
             // A sign-in makes Messages real on this device too: the Turn On card first, once.
-            offerNotifications(then: .signedIn) { [weak self] in
+            offerNotifications(then: .signedIn, delivery: delivery) { [weak self] in
                 guard let self, !self.isClosed, self.service.account.account != nil else { return }
-                self.onSignedIn?()
+                self.deliverSignedIn(delivery)
             }
         case .handle, .print, .notifications, .stopped:
             awaitingSignIn = false
+            pendingSignInDelivery = nil
         case .home, .name, .loading, .offer, .email:
             // Not here yet (an event past the wait): it finishes when it lands.
             return
@@ -383,6 +418,19 @@ public final class PassportFlow {
     /// The failure was a sign-in too old for an emailed-code account: the Passport's Start Fresh
     /// asks for the code, so the line sends the person on instead of to the same button.
     public private(set) var startFreshNeedsPassport = false
+    /// The intro's own code alert for an emailed-code account (key-recovery-design §8.1 f): the
+    /// sign-in is proved again in place, never "go to the Passport".
+    public var introAsksCode = false
+    public var introCodeText = ""
+    @ObservationIgnored private var introCodeAnswer: CheckedContinuation<String?, Never>?
+
+    /// The intro's code alert answered: the code, or nil for Cancel.
+    public func answerIntroCode(_ code: String?) {
+        introAsksCode = false
+        let answer = introCodeAnswer
+        introCodeAnswer = nil
+        answer?.resume(returning: code.map { String($0.filter(\.isASCII).filter(\.isNumber)) })
+    }
 
     /// Start Fresh, confirmed, from the intro's Messages step: a new account key. The sign-in
     /// that led here is its fresh proof; when it is not (the step sat open), the line says to
@@ -395,20 +443,35 @@ public final class PassportFlow {
         let interval = Signposts.signposter.beginInterval(Signposts.passportSetUp, "startFresh")
         do {
             do { try await service.replaceAccountKey() } catch MessagesError.reauthRequired {
-                // The step sat open past the sign-in's five minutes. Apple's sheet proves it
-                // again here; an emailed code is the Passport's to ask for.
-                guard service.signInMethod == .apple || service.signInMethod == .passkey else { throw MessagesError.reauthRequired }
-                // The choice was made for this account: one that changed under Apple's sheet
-                // is never started fresh on its behalf.
+                // The step sat open past the sign-in's five minutes: Apple's sheet, or an emailed
+                // code in the intro's own alert, proves it again here.
+                // The choice was made for this account: one that changed meanwhile is never
+                // started fresh on its behalf.
                 let chosen = service.account.account?.id
-                let nonce = try await service.appleNonce(.reauth)
-                try await service.reauthenticateWithApple(try await authorizer.apple(nonce: nonce))
+                switch service.signInMethod {
+                case .apple?, .passkey?:
+                    let nonce = try await service.appleNonce(.reauth)
+                    try await service.reauthenticateWithApple(try await authorizer.apple(nonce: nonce))
+                case .email?:
+                    try await service.emailReauthStart()
+                    // Left while the code was asked for: no alert on a screen that is gone, and
+                    // nothing waits for an answer that cannot come (review final32).
+                    guard !isClosed else { throw PassportFailure.cancelled }
+                    introCodeText = ""
+                    introAsksCode = true
+                    let code = await withCheckedContinuation { introCodeAnswer = $0 }
+                    guard let code, !code.isEmpty else { throw PassportFailure.cancelled }
+                    try await service.emailReauthFinish(code: code)
+                default: throw MessagesError.reauthRequired
+                }
                 guard let chosen, service.account.account?.id == chosen, setup == .keyMissing else { throw MessagesError.notSignedIn }
                 try await service.replaceAccountKey()
             }
+        } catch PassportFailure.cancelled {
+            // Cancel on the code: nothing failed, the choice is still there.
         } catch {
             startFreshFailed = true
-            startFreshNeedsPassport = (error as? MessagesError) == .reauthRequired
+            startFreshNeedsPassport = false
             Haptic.failed.play()
         }
         Signposts.signposter.endInterval(Signposts.passportSetUp, interval)
@@ -427,18 +490,18 @@ public final class PassportFlow {
     /// The offer's own line: the session ended, or what Messages is.
     public var offerLine: String {
         switch (service.account, service.sessionEnd) {
-        case (.signInAgain, .replaced?): "Messages was set up on another device. Sign in again to use it here."
+        case (.signInAgain, .replaced?): "Messages were reset on another device."
         case (.signInAgain, .removed?): "This device was removed from your account. Sign in again to use Messages here."
         case (.signInAgain, _): "Sign in again to use Messages."
         case (.signedOut, .accountDeleted?): "Your account was deleted from another device."
-        default: "Message friends who use Plain."
+        default: PassportWords.accountLine
         }
     }
 
     /// Only the lines that say why a session ended (shown over the email step too).
     public var endLine: String? {
         let line = offerLine
-        return line == "Message friends who use Plain." || line == "Sign in again to use Messages." ? nil : line
+        return line == PassportWords.accountLine || line == "Sign in again to use Messages." ? nil : line
     }
 
     /// "Sign in again" found no account for that sign-in, and the person wants a new one: this
@@ -447,7 +510,7 @@ public final class PassportFlow {
     public func startNewAccount() async {
         guard failure == .noAccount, busy == nil else { return }
         failure = nil
-        await service.signOut()
+        do { try await service.signOut() } catch { failure = PassportFailure(error) }
         sync()
     }
 
@@ -455,10 +518,10 @@ public final class PassportFlow {
     /// device's messages for the old one are erased.
     public var asksAccountSwitch: Bool { failure == .differentAccount }
 
-    public func confirmAccountSwitch() async {
+    public func confirmAccountSwitch(preparedDelivery: (@MainActor () -> Void)? = nil) async {
         guard failure == .differentAccount else { return }
         failure = nil
-        await signIn(.email, "switch") { try await service.confirmAccountSwitch() }
+        await signIn(.email, "switch", preparedDelivery: preparedDelivery) { try await service.confirmAccountSwitch() }
     }
 
     public func cancelAccountSwitch() async {
@@ -489,6 +552,8 @@ public final class PassportFlow {
     /// The sheet is closing: whatever plays fades.
     public func closing() {
         isClosed = true
+        // A code alert still waiting is answered with Cancel: nothing waits on a screen that left.
+        if introAsksCode || introCodeAnswer != nil { answerIntroCode(nil) }
         // A name typed on the profile is the account's (the engine keeps it until the keys
         // exist). Left empty on the name step: Not Now, not asked again.
         if stage == .handle || stage == .name, busy == nil {
@@ -502,6 +567,9 @@ public final class PassportFlow {
             }
         }
         handleCheck?.cancel()
+        awaitingSignIn = false
+        pendingSignInDelivery = nil
+        pendingSignUpDelivery = nil
         // Closed on the Turn On card: no answer is counted, and nothing more is asked here.
         // The conversation's line is the second chance.
         if stage == .notifications {
@@ -577,13 +645,57 @@ public final class PassportFlow {
         codeText = digits
         codeResent = false
         if failure == .codeWrong || failure == .codeExpired { failure = nil }
-        if digits.count == 6, busy == nil { Task { await submitCode() } }
+        if digits.count == 6, busy == nil {
+            let delivery = sentTo != nil ? prepareSignInDelivery() : nil
+            Task { await submitCode(preparedDelivery: delivery) }
+        }
     }
 
     // MARK: Sign in
 
-    private func signIn(_ kind: Busy, _ name: String, _ work: () async throws -> Void) async {
+    /// Synchronously prepares the sign-in delivery at the user's action before scheduling a `Task`,
+    /// so the side-pane ticket is captured before any turn boundary. Returns `nil` while busy.
+    func prepareSignInDelivery() -> (@MainActor () -> Void)? {
+        guard busy == nil else { return nil }
+        return prepareSignedIn?()
+    }
+
+    /// Synchronously prepares the sign-up delivery for Return on the username field before
+    /// scheduling a `Task`. Returns `nil` when Return will not submit.
+    func prepareSubmitHandleDelivery() -> (@MainActor () -> Void)? {
+        guard busy == nil else { return nil }
+        switch handleStatus {
+        case .available, .checking, .failed:
+            return pendingSignUpDelivery ?? prepareSignedUp?()
+        case .empty, .problem:
+            return nil
+        }
+    }
+
+    /// Synchronously prepares the sign-up delivery for Continue on the username step before
+    /// scheduling a `Task`. Returns `nil` when Continue cannot run.
+    func prepareSetHandleDelivery() -> (@MainActor () -> Void)? {
+        guard canSetHandle else { return nil }
+        return pendingSignUpDelivery ?? prepareSignedUp?()
+    }
+
+    /// Synchronously prepares the sign-in delivery for Continue on the name step when sign-in is
+    /// waiting and no delivery is already held.
+    func prepareSaveNameDelivery() -> (@MainActor () -> Void)? {
+        guard stage == .name, canSaveName, awaitingSignIn, pendingSignInDelivery == nil else { return nil }
+        return prepareSignedIn?()
+    }
+
+    private func signIn(
+        _ kind: Busy, _ name: String, preparedDelivery: (@MainActor () -> Void)? = nil,
+        _ work: () async throws -> Void
+    ) async {
         guard busy == nil else { return }
+        if let preparedDelivery {
+            pendingSignInDelivery = preparedDelivery
+        } else if pendingSignInDelivery == nil {
+            pendingSignInDelivery = prepareSignedIn?()
+        }
         busy = kind
         failure = nil
         let interval = Signposts.signposter.beginInterval(Signposts.passportSignIn, "\(name, privacy: .public)")
@@ -599,6 +711,7 @@ public final class PassportFlow {
         do {
             try await work()
             awaitingSignIn = wasNew
+            if !wasNew { pendingSignInDelivery = nil }
             // The engine has Apple's name now, with the session (a new account's profile):
             // nothing waits for it here any more.
             if let appleUser { AppleNameMemory.forget(user: appleUser, defaults: defaults) }
@@ -608,6 +721,7 @@ public final class PassportFlow {
             if service.account.account?.handle != nil { await accountArrived { $0.isReady || $0.account == nil } }
             Signposts.signposter.endInterval(Signposts.passportSignIn, interval, "ok")
         } catch {
+            pendingSignInDelivery = nil
             Signposts.signposter.endInterval(Signposts.passportSignIn, interval, "failed")
             fail(error)
         }
@@ -630,8 +744,8 @@ public final class PassportFlow {
         }
     }
 
-    public func continueWithApple() async {
-        await signIn(.apple, "apple") {
+    public func continueWithApple(preparedDelivery: (@MainActor () -> Void)? = nil) async {
+        await signIn(.apple, "apple", preparedDelivery: preparedDelivery) {
             let nonce = try await service.appleNonce(.signIn)
             try stillOpen()
             // Apple sends the name only on this app's first sign-in with that Apple Account: kept
@@ -767,10 +881,10 @@ public final class PassportFlow {
 
     public var canSubmitCode: Bool { busy == nil && codeText.count == 6 }
 
-    public func submitCode() async {
+    public func submitCode(preparedDelivery: (@MainActor () -> Void)? = nil) async {
         guard canSubmitCode, let email = sentTo else { return }
         let code = codeText
-        await signIn(.code, "email") {
+        await signIn(.code, "email", preparedDelivery: preparedDelivery) {
             try await service.emailSignInFinish(email: email, code: code)
         }
     }
@@ -784,17 +898,27 @@ public final class PassportFlow {
     }
 
     /// Plain Dev against the dev server: an account without Apple, for the simulator.
-    public func signInForDevelopment() async {
+    public func signInForDevelopment(preparedDelivery: (@MainActor () -> Void)? = nil) async {
         guard service.allowsDevelopmentSignIn else { return }
-        await signIn(.development, "development") {
+        await signIn(.development, "development", preparedDelivery: preparedDelivery) {
             try await service.signInForDevelopment(name: Self.developmentAccountName())
         }
+    }
+
+    /// The launch's arguments in Debug builds; none in Release, which never reads
+    /// `-PlainDevAccount` (App Store audit A13).
+    private static var launchArguments: [String] {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments
+        #else
+        []
+        #endif
     }
 
     /// The dev server's account is its name: `-PlainDevAccount <name>` picks one (a fresh name is
     /// a new account, for a sign-up walk), "tester" without it. Lowercased: the server takes only
     /// `[a-z0-9_]` (review round 2: "Tester" was refused).
-    static func developmentAccountName(arguments: [String] = ProcessInfo.processInfo.arguments) -> String {
+    static func developmentAccountName(arguments: [String] = launchArguments) -> String {
         guard let index = arguments.firstIndex(of: "-PlainDevAccount"), arguments.indices.contains(index + 1),
               !arguments[index + 1].isEmpty else { return "tester" }
         return arguments[index + 1].lowercased()
@@ -840,6 +964,7 @@ public final class PassportFlow {
         handleCheck?.cancel()
         endHandleCheckInterval()
         continuesWhenChecked = false
+        pendingSignUpDelivery = nil
         failure = nil
         let handle = handleText
         guard !handle.isEmpty else {
@@ -872,7 +997,11 @@ public final class PassportFlow {
             // Return during the check: Continue now that the answer is in, or the line says why not.
             if self.continuesWhenChecked {
                 self.continuesWhenChecked = false
-                if status == .available { await self.setHandle() }
+                if status == .available {
+                    await self.setHandle()
+                } else {
+                    self.pendingSignUpDelivery = nil
+                }
             }
         }
     }
@@ -880,14 +1009,24 @@ public final class PassportFlow {
     /// Return on the username: Continue when it can run. While the name is being checked, Continue
     /// runs as soon as it is free; after a failed check, the check runs again first. Otherwise the
     /// line under the field already says why, and the haptic says the key was heard.
-    public func submitHandle() async {
+    public func submitHandle(preparedDelivery: (@MainActor () -> Void)? = nil) async {
         switch handleStatus {
         case .available:
-            await setHandle()
+            await setHandle(preparedDelivery: preparedDelivery)
         case .checking:
+            if let preparedDelivery {
+                pendingSignUpDelivery = preparedDelivery
+            } else if pendingSignUpDelivery == nil {
+                pendingSignUpDelivery = prepareSignedUp?()
+            }
             continuesWhenChecked = true
         case .failed:
             retryHandleCheck()
+            if let preparedDelivery {
+                pendingSignUpDelivery = preparedDelivery
+            } else if pendingSignUpDelivery == nil {
+                pendingSignUpDelivery = prepareSignedUp?()
+            }
             continuesWhenChecked = true
         case .empty, .problem:
             Haptic.nothingThere.play()
@@ -899,8 +1038,13 @@ public final class PassportFlow {
 
     public var canSetHandle: Bool { busy == nil && handleStatus == .available }
 
-    public func setHandle() async {
+    public func setHandle(preparedDelivery: (@MainActor () -> Void)? = nil) async {
         guard canSetHandle else { return }
+        if let preparedDelivery {
+            pendingSignUpDelivery = preparedDelivery
+        } else if pendingSignUpDelivery == nil {
+            pendingSignUpDelivery = prepareSignedUp?()
+        }
         let handle = handleText
         busy = .handle
         failure = nil
@@ -927,6 +1071,7 @@ public final class PassportFlow {
             }
         } catch {
             printingAccount = nil
+            pendingSignUpDelivery = nil
             let failure = PassportFailure(error, isOnline: isOnline())
             if case .handle(let problem) = failure {
                 handleStatus = .problem(problem)
@@ -954,8 +1099,11 @@ public final class PassportFlow {
 
     /// Continue on the name step: the name (empty is an answer too) becomes the account's
     /// profile, and the account goes on to its conversations.
-    public func saveName() async {
+    public func saveName(preparedDelivery: (@MainActor () -> Void)? = nil) async {
         guard stage == .name, canSaveName else { return }
+        if awaitingSignIn, pendingSignInDelivery == nil {
+            pendingSignInDelivery = preparedDelivery ?? prepareSignedIn?()
+        }
         busy = .name
         failure = nil
         let interval = Signposts.signposter.beginInterval(Signposts.passportProfileSave, "name")
@@ -979,12 +1127,30 @@ public final class PassportFlow {
     public func finishPrint() {
         guard printingAccount != nil else { return }
         printingAccount = nil
+        let delivery = pendingSignUpDelivery
+        pendingSignUpDelivery = nil
         music?.resolve()
         musicStage = .home
         // Messages is real now: the Turn On card first, once, while iOS has never asked.
-        offerNotifications(then: .signedUp) { [weak self] in
+        offerNotifications(then: .signedUp, delivery: delivery) { [weak self] in
             self?.sync()
-            self?.onSignedUp?()
+            self?.deliverSignedUp(delivery)
+        }
+    }
+
+    private func deliverSignedIn(_ delivery: (@MainActor () -> Void)?) {
+        if let delivery {
+            if let deliver = onDeliverPreparedSignedIn { deliver(delivery) } else { delivery() }
+        } else {
+            onSignedIn?()
+        }
+    }
+
+    private func deliverSignedUp(_ delivery: (@MainActor () -> Void)?) {
+        if let delivery {
+            if let deliver = onDeliverPreparedSignedUp { deliver(delivery) } else { delivery() }
+        } else {
+            onSignedUp?()
         }
     }
 
@@ -1001,23 +1167,25 @@ public final class PassportFlow {
 
     /// Shows the Turn On card when the rules allow it, else runs `otherwise`. iOS's answer not
     /// read yet (the read started as the flow opened is still out): read first, then decide.
-    private func offerNotifications(then next: NotificationsNext, otherwise: @escaping () -> Void) {
+    private func offerNotifications(
+        then next: NotificationsNext, delivery: (@MainActor () -> Void)?, otherwise: @escaping @MainActor () -> Void
+    ) {
         guard notifications.hasStatus else {
             let notifications = notifications
             Task { [weak self] in
                 await notifications.refresh()
                 guard let self else { return }
-                if !self.showNotificationsCard(then: next) { otherwise() }
+                if !self.showNotificationsCard(then: next, delivery: delivery) { otherwise() }
             }
             return
         }
-        if !showNotificationsCard(then: next) { otherwise() }
+        if !showNotificationsCard(then: next, delivery: delivery) { otherwise() }
     }
 
     /// The card, when the rules allow it: true when it shows.
-    private func showNotificationsCard(then next: NotificationsNext) -> Bool {
+    private func showNotificationsCard(then next: NotificationsNext, delivery: (@MainActor () -> Void)?) -> Bool {
         guard !isClosed, notifications.offersStep, let account = service.account.account?.id else { return false }
-        askingNotifications = (account, next)
+        askingNotifications = (account, next, delivery)
         sync()
         return stage == .notifications
     }
@@ -1043,8 +1211,8 @@ public final class PassportFlow {
         askingNotifications = nil
         sync()
         switch asked.then {
-        case .signedUp: onSignedUp?()
-        case .signedIn: if !isClosed { onSignedIn?() }
+        case .signedUp: deliverSignedUp(asked.delivery)
+        case .signedIn: if !isClosed { deliverSignedIn(asked.delivery) }
         }
     }
 }

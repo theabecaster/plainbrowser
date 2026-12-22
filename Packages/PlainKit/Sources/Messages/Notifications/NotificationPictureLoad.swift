@@ -17,29 +17,46 @@ public enum NotificationPictureLoad {
     public static let folder = FileManager.default.temporaryDirectory.appending(path: "plain-pictures")
 
     public static func live(api: URL, secrets: any SecretStore, folder: URL = Self.folder) -> Load {
+        live(api: api, token: { try? secrets.read(.session) }, folder: folder)
+    }
+
+    static func live(api: URL, token: @escaping @Sendable () -> Data?, folder: URL = Self.folder) -> Load {
         let transport = URLSessionTransport()
         let client = QueueRowFetch.clientHeader()
         return { picture in
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            guard let token = try? secrets.read(.session) else { return nil }
-            return await load(picture, api: api, token: token, client: client, transport: transport, folder: folder)
+            guard let raw = token() else { return nil }
+            return await load(picture, api: api, token: raw, client: client, transport: transport, folder: folder)
         }
     }
 
     /// Removes the folder's files older than the extension's whole run (30 s, with margin), so a
     /// push still being worked on in the same process keeps its own.
     static func sweep(_ folder: URL, olderThan age: TimeInterval = 120, now: Date = Date()) {
+        sweep(folder, olderThan: age, now: now, modificationDate: { url in
+            try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date
+        })
+    }
+
+    static func sweep(
+        _ folder: URL,
+        olderThan age: TimeInterval = 120,
+        now: Date = Date(),
+        modificationDate: (URL) -> Date?
+    ) {
         let fm = FileManager.default
         for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] {
             let url = folder.appending(path: name)
-            let written = (try? fm.attributesOfItem(atPath: url.path)[.modificationDate] as? Date) ?? .distantPast
+            guard let written = modificationDate(url) else { continue }
             if now.timeIntervalSince(written) > age { try? fm.removeItem(at: url) }
         }
     }
 
+    /// `sleep` is the deadline's clock, injected by a test.
     static func load(
         _ picture: NotificationPicture, api: URL, token: Data, client: String, transport: any MessagesTransport, folder: URL,
-        timeout: TimeInterval = NotificationChoices.pictureTimeout
+        timeout: TimeInterval = NotificationChoices.pictureTimeout,
+        sleep: @escaping @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     ) async -> URL? {
         // A race that never waits for the loser: a download that ignores its cancel still lets
         // the row go out on time.
@@ -55,7 +72,7 @@ public enum NotificationPictureLoad {
                 }
             }
             Task {
-                try? await Task.sleep(for: .seconds(timeout))
+                await sleep(timeout)
                 guard once.claim() else { return }
                 work.cancel()
                 done.resume(returning: nil)

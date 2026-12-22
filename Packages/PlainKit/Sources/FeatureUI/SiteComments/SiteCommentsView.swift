@@ -16,8 +16,17 @@ public struct SiteCommentsView: View {
     /// The field took the caret, or a person card opens over the thread: the shell moves a
     /// phone's sheet to its large detent.
     private let onFieldFocus: () -> Void
-    @FocusState private var fieldFocused: Bool
+    /// Non-observed reference box so scroll visibility updates stay O(1) and never trigger
+    /// SwiftUI `body` re-evaluation while scrolling.
+    @MainActor
+    private final class ScrollAnchorTracker {
+        var visibleThreads: Set<UUID> = []
+    }
+
     @State private var sheetHeight: CGFloat = 600
+    /// Visible top-level threads and the first visible row before a window replace, so a replace
+    /// keeps the reader's place anchored (window re-read, lead decision).
+    @State private var scrollTracker = ScrollAnchorTracker()
     @Environment(\.dynamicTypeSize) private var typeSize
 
     public init(model: SiteCommentsModel, onFieldFocus: @escaping () -> Void = {}) {
@@ -35,17 +44,19 @@ public struct SiteCommentsView: View {
         // Reduce Motion: what would move changes at once inside one crossfade of the sheet.
         .background { SiteCommentsCrossfade(structure: structure) }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sheetHeight = $0 }
-        .task { await model.load() }
+        .task { await model.loadIfNeeded() }
         // The sheet is gone: nothing still on its way may touch the thread.
         .onDisappear { model.close() }
-        .onChange(of: model.focusRequests) { fieldFocused = true }
         // A failed post or action is heard once, where it is shown, without moving the focus.
         .onChange(of: model.postFailure) { _, failure in
             guard let failure else { return }
             let message = SiteCommentsWording.message(failure)
             if !message.isEmpty { AccessibilityNotification.Announcement(message).post() }
         }
-        .onChange(of: fieldFocused) { _, focused in if focused { onFieldFocus() } }
+        .onChange(of: model.isFieldFocused) { _, focused in if focused { onFieldFocus() } }
+        .alert(SiteCommentsWording.couldNotRemoveName, isPresented: $model.removeNameFailed) {
+            Button(SiteCommentsWording.ok, role: .cancel) {}
+        }
         // A person card over a phone's half-height thread hid the thread: the thread takes its
         // full height first, so the person stays over the comment they were tapped from.
         .onChange(of: model.person != nil) { _, shows in if shows { onFieldFocus() } }
@@ -59,17 +70,25 @@ public struct SiteCommentsView: View {
                 openConversation: { conversation in
                     if let message = model.onMessageFriend { message(conversation) } else { model.person = nil }
                 },
-                report: model.canReport(shown.comment) ? { model.reportFromCard(shown) } : nil,
+                prepareOpenConversation: model.prepareMessageFriend,
+                // A mentioned person's card reports nobody: Plain reports the comment's writer,
+                // from the comment's menu.
+                report: !shown.isMention && model.canReport(shown.comment) ? { model.reportFromCard(shown) } : nil,
                 block: model.canBlock(shown.comment) ? { model.blockFromCard(shown) } : nil
             ))
             .onAppear { model.personShown(shown) }
         }
+        // A container of its own: an identifier on a plain SwiftUI container is handed down to
+        // the elements inside, and it replaced the list's and the comment field's own (the list's
+        // scroll view and the field's text view both read `siteCommentsSheet` to XCUITest).
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("siteCommentsSheet")
     }
 
     /// Everything whose change moves or swaps something on screen. Under Reduce Motion a change
     /// of it is one crossfade.
     private var structure: Int {
+        guard Motion.prefersCrossfade else { return 0 }
         var hasher = Hasher()
         for thread in model.threads {
             hasher.combine(thread.id)
@@ -87,6 +106,7 @@ public struct SiteCommentsView: View {
         hasher.combine(model.postFailure != nil)
         hasher.combine(model.hasText)
         hasher.combine(model.showsCounter)
+        hasher.combine(model.showsPage)
         hasher.combine(model.toast)
         return hasher.finalize()
     }
@@ -122,7 +142,7 @@ public struct SiteCommentsView: View {
 
     private var stateChange: AnyTransition {
         .asymmetric(
-            insertion: .opacity.animation(SiteCommentsMotion.stateArrive),
+            insertion: .opacity.animation(model.replacesPreviousState ? SiteCommentsMotion.stateArrive : SiteCommentsMotion.arrive),
             removal: .opacity.animation(SiteCommentsMotion.stateLeave)
         )
     }
@@ -134,7 +154,24 @@ public struct SiteCommentsView: View {
             if model.threads.isEmpty {
                 VStack(spacing: 0) {
                     listHead
-                    PaperEmptyState(message: SiteCommentsWording.empty, systemImage: "text.bubble")
+                    switch model.emptyFoot {
+                    case nil:
+                        PaperEmptyState(message: SiteCommentsWording.empty, systemImage: "text.bubble")
+                    case .loading:
+                        // The next page is on its way: not "no comments" yet.
+                        ProgressView().controlSize(.small)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .accessibilityIdentifier("siteComments.loadingMore")
+                    case .failed:
+                        moreFailed.frame(maxHeight: .infinity).transition(.opacity)
+                    case .more:
+                        Button(SiteCommentsWording.loadMore) { model.loadMore() }
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(Style.accent)
+                            .frame(minHeight: Metrics.tapTarget)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .accessibilityIdentifier("siteComments.loadMore")
+                    }
                 }
             } else {
                 list
@@ -143,7 +180,7 @@ public struct SiteCommentsView: View {
         // Over the list's foot, above the composer.
         .overlay(alignment: .bottom) { toast }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            SiteCommentsComposer(model: model, isFocused: $fieldFocused, sheetHeight: sheetHeight)
+            SiteCommentsComposer(model: model, sheetHeight: sheetHeight)
         }
     }
 
@@ -157,12 +194,30 @@ public struct SiteCommentsView: View {
                             .id(thread.id)
                             .transition(.siteCommentsReveal)
                             .onAppear { if thread.id == model.threads.last?.id { model.loadMore() } }
+                            .onScrollVisibilityChange(threshold: 0.01) { visible in
+                                if visible { scrollTracker.visibleThreads.insert(thread.id) } else { scrollTracker.visibleThreads.remove(thread.id) }
+                            }
                     }
                     if model.moreFailed { moreFailed.transition(.opacity) }
                 }
                 .padding(.bottom, Spacing.s)
             }
             .scrollDismissesKeyboard(.interactively)
+            .accessibilityIdentifier("siteComments.list")
+            .onDisappear {
+                scrollTracker.visibleThreads.removeAll()
+            }
+            // Keep the first visible row anchored when a window re-read changes rows above it
+            // (window re-read, lead decision). Computed lazily on window replacement only.
+            .onChange(of: model.windowVersion) { _, _ in
+                if let target = SiteCommentsModel.windowScrollAnchor(
+                    previous: model.previousWindowThreadIDs,
+                    current: model.threads,
+                    visible: scrollTracker.visibleThreads
+                ) {
+                    proxy.scrollTo(target, anchor: .top)
+                }
+            }
             // Also as the list first shows: a thread opened at a shared comment has its target
             // before it has rows.
             .task(id: model.scrollTarget?.request) {
@@ -171,6 +226,12 @@ public struct SiteCommentsView: View {
                 await Task.yield()
                 let id = typeSize.isAccessibilitySize ? target.reply ?? target.id : target.id
                 withAnimation(SiteCommentsMotion.reflow) { proxy.scrollTo(id, anchor: target.atTop ? .top : .center) }
+                // A shared reply (design lead, 2026-12-10): its parent's first line above it when
+                // there is room, the parent at the top. When the parent is too long for both, the
+                // least more scrolling that shows all of the reply (none when it already shows).
+                guard let reply = target.reply, reply != id else { return }
+                await Task.yield()
+                withAnimation(SiteCommentsMotion.reflow) { proxy.scrollTo(reply, anchor: nil) }
             }
         }
     }
@@ -253,7 +314,7 @@ struct SiteCommentThreadView: View {
             SiteCommentRow(comment: thread.root, model: model, thread: thread)
             // The sub-thread comes and goes as one piece, once it has something to show (the
             // first opening's replies are on their way while the button already reads "Hide").
-            if thread.isExpanded, !thread.replies.isEmpty || thread.earlierReplies > 0 {
+            if thread.isExpanded, !thread.replies.isEmpty || thread.earlierReplies > 0 || thread.hasMoreReplies {
                 VStack(alignment: .leading, spacing: 0) {
                     if thread.earlierReplies > 0 {
                         more(SiteCommentsWording.moreReplies(thread.earlierReplies))

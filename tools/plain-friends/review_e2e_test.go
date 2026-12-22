@@ -42,10 +42,17 @@ func TestReviewE2E(t *testing.T) {
 	wg.Add(1)
 	go func() { defer wg.Done(); team.run(ctx) }()
 
+	type line struct {
+		conv, id proto.ID
+		reply    *proto.Reply
+		text     string
+	}
 	// observer makes a person that records what it opens.
 	type seen struct {
 		mu    sync.Mutex
 		got   map[string]int
+		texts []string
+		lines []line // every text, with its conversation, id and reply target
 		convs map[proto.ID]bool
 	}
 	observer := func(name string) (*Friend, *seen) {
@@ -61,6 +68,10 @@ func TestReviewE2E(t *testing.T) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			s.got[in.Body.T]++
+			if in.Body.T == "text" && in.Body.Text != nil {
+				s.texts = append(s.texts, *in.Body.Text)
+				s.lines = append(s.lines, line{in.Header.ConversationID, in.Header.ClientID, in.Header.Reply, *in.Body.Text})
+			}
 			s.convs[in.Header.ConversationID] = true
 		}
 		return p, s
@@ -123,6 +134,43 @@ func TestReviewE2E(t *testing.T) {
 	}
 	if !wait(me, ms, 30*time.Second, func() bool { return ms.got["text"] > before && ms.got["receipt"] > 0 }) {
 		t.Fatalf("no answer: %v", ms.got)
+	}
+	// The hello is one line, and a text gets the first tip.
+	ms.mu.Lock()
+	texts := append([]string(nil), ms.texts...)
+	ms.mu.Unlock()
+	if len(texts) < 2 || texts[0] != reviewWords.Hello || texts[len(texts)-1] != reviewWords.Tips[0] {
+		t.Fatalf("the words were %q", texts)
+	}
+
+	// A file sent as a reply to Plain Team's last line: a malformed one gets
+	// nothing; a valid one gets exactly one "Got your file.", in this DM, as
+	// a reply to that file.
+	ms.mu.Lock()
+	last := ms.lines[len(ms.lines)-1]
+	before = len(ms.lines)
+	ms.mu.Unlock()
+	quote := &proto.Reply{ClientID: last.id, SenderAccount: team.st.AccountID}
+	if _, _, err := me.sendMessage(ctx, dm, []byte(`{"t":"file","text":"no file here"}`), quote); err != nil {
+		t.Fatal("malformed file:", err)
+	}
+	fileRef := map[string]any{"id": proto.NewV7(time.Now()).String(), "key": proto.B64(make([]byte, 32)), "sha256": proto.B64(make([]byte, 32)),
+		"size": 4096, "expires_at": time.Now().Add(24 * time.Hour).UnixMilli(), "type": "application/pdf", "name": "Plan.pdf"}
+	fileID, _, err := me.sendMessage(ctx, dm, mustJSON(map[string]any{"t": "file", "file": fileRef}), quote)
+	if err != nil {
+		t.Fatal("file:", err)
+	}
+	if !wait(me, ms, 30*time.Second, func() bool { return len(ms.lines) > before }) {
+		t.Fatal("no answer to the file")
+	}
+	// Wait out one more reply delay: nothing else may come.
+	wait(me, ms, 8*time.Second, func() bool { return false })
+	ms.mu.Lock()
+	got := append([]line(nil), ms.lines[before:]...)
+	ms.mu.Unlock()
+	if len(got) != 1 || got[0].text != reviewWords.File || got[0].conv != dm || got[0].reply == nil || got[0].reply.ClientID != fileID ||
+		got[0].reply.SenderAccount != me.st.AccountID {
+		t.Fatalf("the answers to the files were %+v, want one %q replying to %s", got, reviewWords.File, fileID)
 	}
 
 	// A stranger writes to Plain Team and gets nothing back.

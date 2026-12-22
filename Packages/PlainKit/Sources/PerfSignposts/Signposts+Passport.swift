@@ -13,6 +13,8 @@ extension Signposts {
     public static let passportPrint: StaticString = "passport.print"
     /// Animation interval: a tap or a drag's release, until the card is at rest.
     public static let passportFlip: StaticString = "passport.flip"
+    /// The Passport card is shown live, not by its renderer (an event; the reason is logged).
+    public static let passportCardLive: StaticString = "passport.cardLive"
     /// Interval: My Code tapped, until the card's first frame.
     public static let passportMyCode: StaticString = "passport.myCode"
     /// Interval: one QR render, on a utility queue.

@@ -22,10 +22,11 @@ final class PrivateTabsKeeper {
     private var readState = ReadState.unread
     /// Something changed before the file was read: write once it is.
     private var changedBeforeRead = false
-    private var pendingSave: Task<Void, Never>?
+    /// The save `scheduleSave` holds back a moment (AppTabsLoadTests wait on it).
+    private(set) var pendingSave: Task<Void, Never>?
     /// The last write handed to the store: each write waits for the one before, so an older
     /// snapshot never lands after a newer one.
-    private var lastWrite: Task<Void, Never>?
+    private(set) var lastWrite: Task<Void, Never>?
     /// Saved state of restored tabs that have no engine tab yet: taken when one is made.
     private var restorations: [TabID: TabRestorationState] = [:]
     private var unlockObserver: (any NSObjectProtocol)?
@@ -39,11 +40,18 @@ final class PrivateTabsKeeper {
         self.database = database
     }
 
+    /// The read `load` started, for a caller that waits for it (tests).
+    private(set) var reading: Task<Void, Never>?
+
     /// Reads the saved private tabs once (later calls do nothing) and gives them to `restore`.
     func load() {
         guard readState == .unread else { return }
         readState = .reading
-        Task { [weak self, database] in
+        readGeneration += 1
+        let generation = readGeneration
+        isReadInFlight = true
+        reading = Task { [weak self, database] in
+            defer { self?.readEnded(generation) }
             guard let store = await database()?.privateTabs else { return }
             let result = await store.read()
             self?.didRead(result)
@@ -89,6 +97,11 @@ final class PrivateTabsKeeper {
         load()
     }
 
+    /// A restored tab no window has made its engine tab for yet (`takeRestoration` not called).
+    func holdsRestoration(for id: TabID) -> Bool {
+        restorations[id] != nil
+    }
+
     /// The saved state of a restored tab, once: its engine tab is being made now.
     func takeRestoration(for id: TabID) -> TabRestorationState? {
         restorations.removeValue(forKey: id)
@@ -109,9 +122,47 @@ final class PrivateTabsKeeper {
         }
     }
 
-    /// Writes now (the app is going to the background, or the delay passed).
+    /// The saves waiting for the read `load` started (`saveNow`), resumed when it ends.
+    private var readWaiters: [WaitOnce] = []
+    /// A save is waiting for the file's first read (`saveNow`; AppTabsLoadTests).
+    var isSaveWaitingForRead: Bool { !readWaiters.isEmpty }
+    /// Called each time `isSaveWaitingForRead` may have changed: AppTabsLoadTests wait on it,
+    /// never on a time.
+    var onReadWaitersChange: () -> Void = {}
+
+    /// A read is going (`load`); a newer one started by an unlock counts as the same.
+    private var isReadInFlight = false
+    private var readGeneration = 0
+
+    private func readEnded(_ generation: Int) {
+        if generation == readGeneration { isReadInFlight = false }
+        let waiting = readWaiters
+        readWaiters = []
+        for waiter in waiting { waiter.resume() }
+        onReadWaitersChange()
+    }
+
+    /// Writes now (the app is going to the background, or the delay passed). While the file's
+    /// first read is still going (the app left during launch), waits for it, then writes, so a
+    /// private tab opened meanwhile is in the file before the app is suspended. A caller whose
+    /// task is cancelled (its background time ran out) stops waiting, for the read or the write;
+    /// after a read the read schedules the write itself.
     func saveNow() async {
-        guard readState == .read else { return }
+        // A read that found the file locked starts another once protected data is available: the
+        // save waits for that one too.
+        while readState == .reading, isReadInFlight, !Task.isCancelled {
+            let waiter = WaitOnce()
+            readWaiters.append(waiter)
+            onReadWaitersChange()
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { waiter.set($0) }
+            } onCancel: {
+                waiter.resume()
+            }
+            readWaiters.removeAll { $0 === waiter }
+            onReadWaitersChange()
+        }
+        guard readState == .read, !Task.isCancelled else { return }
         pendingSave?.cancel()
         pendingSave = nil
         // Restored tabs never shown keep the history they came back with.
@@ -128,7 +179,8 @@ final class PrivateTabsKeeper {
             await store.write(windows)
         }
         lastWrite = write
-        await write.value
+        // A save whose background time runs out stops waiting; the write goes on.
+        await waitUnlessCancelled { await write.value }
     }
 }
 #endif

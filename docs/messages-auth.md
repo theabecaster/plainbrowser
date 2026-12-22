@@ -254,10 +254,12 @@ For people who do not want Apple: an email address and a 6-digit code, no passwo
 
 - **Normalising:** trimmed and lowercased; one `@`, a local part, a domain with a dot and no
   empty label, no spaces, control characters or `<>,;"\`, at most 254 bytes. Provider forms
-  (dots, `+tags`) are not rewritten. Stored only so, and only to sign in. Bans also cover the
+  (dots, `+tags`) are not rewritten. Stored only so, and only to sign in and to send the one
+  notice of a Start Fresh (wire §4D). Bans also cover the
   canonical form (review minor, 2026-12-05): the local part without its `+tag` on every domain,
   and on Gmail without its dots (`googlemail.com` as `gmail.com`). Creation checks both tags, and
-  a ban writes both (`auth.CanonicalEmail`).
+  a ban writes both (`auth.CanonicalEmail`). Two accounts whose addresses share a canonical form
+  share its tag; each ban keeps its own tombstone row of it (moderation 7.5).
 - **`POST /v1/auth/email/start`** `{"email"}`, no session: makes a new code and sends it; 204. A
   new code replaces the address's last one of the same purpose (`email_codes`, one row per
   address and purpose, `email_purpose_codes`, migration `0015_prod.sql`; the old `email_codes`
@@ -308,6 +310,13 @@ For people who do not want Apple: an email address and a 6-digit code, no passwo
   logged with `kind: review_sign_in`, the role and the purpose, never the address or the code. An
   address that already belongs to a person's account is never marked, adopted or deleted by the
   command.
+  **No code reaches Plain Team's account** (2026-12-16): while `PLAIN_TEAM_ACCOUNT` names an
+  account, an address of that account takes no code for any purpose (sign-in, a new device, the
+  re-check before Start Fresh, a device change or Delete Account). Start answers 204 as for an
+  address nobody reads (the same limits are taken, a random code is stored and never sent, no
+  email goes), and finish answers a right code as `email_code_expired`, re-checked inside its
+  transaction. Only `POST /v1/auth/team` with the bot's secret signs in to it. With
+  `PLAIN_TEAM_ACCOUNT` unset, the review flow is as above.
 - **Mail:** `PLAIN_MAIL` is `resend` (Resend's API, `PLAIN_RESEND_API_KEY`, from
   `PLAIN_MAIL_FROM`, default `Plain <signin@plainbrowser.com>`), `log` (dev only: the log holds
   the codes) or `off`. Default: `resend` when the key is set, else `log` in dev and `off` in
@@ -323,6 +332,51 @@ For people who do not want Apple: an email address and a 6-digit code, no passwo
 - **Dev:** `POST /v1/dev/email-code {"secret", "email"}` (dev route and secret, like
   `/v1/auth/dev`) answers `{"code"}`, the last code sent to the address by this process, so tests
   and the simulator can finish without a mailbox.
+
+## 4B. The agents' account, @plain.dev (2026-12-17, plain-dev-cli)
+
+The agents on the owner's Mac write to the owner, and read his replies, from one account,
+`@plain.dev`, through the `plain-dev` CLI (`tools/plain-friends/agent*.go`;
+`docs/decisions.md`, "plain-dev: agents write to the owner"). It is an ordinary Messages account
+in everything but how it is made and how it signs in:
+
+- **Made by the operator, once:** `plain-server agent setup plain.dev` makes an active account
+  with the handle `plain.dev`, which handle rules 5 and 6 reserve, so nobody else can take it. It
+  gets no email, no Apple or passkey sign-in, no keys and no friends. The command takes no other
+  handle and refuses while `plain.dev` is live (active, or held by an account that still exists)
+  or held for good (a hold with no end, as a banned account's deletion leaves); a handle held for
+  a while after the account was deleted (`plain-dev forget`) is taken back for a new account. It
+  prints only the account id.
+- **Signed in by a secret only the Mac holds:** `POST /v1/auth/agent {"account_id",
+  "device_id", "secret"}`. The CLI makes the 32-byte secret in the Mac's login Keychain and
+  prints only `base64url(SHA-256(label "plain.agent.secret\0" || secret))`, which the operator
+  sets as `PLAIN_AGENT_SECRET_HASH` beside `PLAIN_AGENT_ACCOUNT`. Unlike Plain Team, the server
+  never holds the secret. The hash is compared in constant time.
+- **Answers:** 200 `SignedIn` as the team sign-in answers (`messages-api.md` §3B): a live
+  device of the account is bound at once, its earlier session ending; a device id never seen
+  gets an unbound session, to publish the first identity or enroll. **Every refusal is the same
+  401 `agent_sign_in_refused`**: a wrong secret or account, a short secret, a device that is gone
+  or another account's, no device, a body that does not parse, a banned account, an account
+  without the handle `plain.dev` (whatever `PLAIN_AGENT_ACCOUNT` names). The one exception is 429
+  `rate_limited` past §11's two rows (every try counts, successes too, before anything is
+  compared).
+- **Revoke:** each session is bound to the hash it was made under (`auth_method` is `agent:` and
+  the hash's first 8 bytes in hex; the hash is not a secret), and works only while the server
+  holds that hash for its account, checked before anything else, its expiry included. So with
+  either variable unset the route answers 404 and every session stops working; a new secret
+  ends every older session for good; only the same hash set again brings them back. The server
+  starts with one variable alone (then not checked further), so unsetting one is the whole revoke;
+  `check-config` refuses one alone (exit 2), and prints `agent sign-in on` or `off` otherwise,
+  never a value. A malformed value with both set stops the start, as every variable does.
+- **No grant:** its sessions are made without the re-authentication grant a sign-in gives (§7),
+  and the account has no method to re-authenticate with, so it can never link a sign-in method
+  or Start Fresh. Delete Account needs no grant for an account without a method (§8): the CLI's
+  `forget` uses it.
+- **Logged:** each try with the kind `agent_sign_in` and its outcome; the account id only on a
+  sign-in. Never the secret, the device or the address.
+- **Reaching the owner:** its first message is an ordinary DM request; the owner's Accept is
+  the only friendship. Plain Team never befriends or greets it (not at its first identity, not by
+  backfill: both skip the handle `plain.dev`).
 
 ## 5. Passkeys (WebAuthn Level 3, platform authenticators)
 
@@ -714,6 +768,7 @@ The server lowercases ASCII letters first. Any byte outside ASCII fails rule 2. 
 | 5 | Domain-like: contains a `.` and the text after the last `.` is a top-level domain in the embedded IANA list | `reserved` |
 | 6 | Plain-like: after removing `.` and `_` and mapping `0→o 1→l 3→e 4→a 5→s 7→t`, starts with `plain`, or contains `plainbrowser`, or the handle ends with `.plain` or `_plain` | `reserved` |
 | 7 | In the reserved list below | `reserved` |
+| 7a | No word of the Site Comments word list, by its whole-word rule (`.` and `_` end a word; spaced letters and plurals count), checked on the handle and on the handle without its trailing digits (App Review 1.2, audit A6, 2026-12-20) | `reserved` |
 | 8 | Not held by another account (active, or released less than 30 days ago, §6.5) | `taken` |
 
 Reserved list (compared after the rule-6 mapping too): `about`, `abuse`, `account`,
@@ -729,6 +784,9 @@ Reserved list (compared after the rule-6 mapping too): `about`, `abuse`, `accoun
 - Rule 6 is narrow on purpose: `explain` and `theplain` pass. `plainly` is refused by the
   prefix test, an accepted cost. The owner can assign a reserved handle with a server command.
 - The app validates rules 1 to 4 as the user types and asks the server for the rest.
+- Rule 7a gives no reason of its own: the answer is the reserved list's, so the app says
+  "unavailable" and nothing tells which word. Handles held before 2026-12-20 are not checked
+  again.
 - The server is the authority. Uniqueness is a unique index on `handle` over accounts and held
   handles together (one `handles` table, §12).
 
@@ -793,7 +851,7 @@ Reserved list (compared after the rule-6 mapping too): `about`, `abuse`, `accoun
 
 | State | Created by | Lifetime | May call |
 |---|---|---|---|
-| Unbound | Any sign-in or sign-up | 24 hours from creation, not sliding | Account, handle, methods, sign-out, delete, the protocol's identity and device-enrollment endpoints, and reads of its own account's device list and history (wire §3) |
+| Unbound | Any sign-in or sign-up | 24 hours from creation, not sliding | Account, handle, methods, sign-out, delete, the protocol's identity and device-enrollment endpoints, reads of its own account's device list and history (wire §3), and its own joins (wire §4D: register, cancel, read the answer, `can_join`) |
 | Bound | The protocol's device enrollment | 90 days sliding (§7.3) | Everything its account state allows |
 
 - Any other endpoint answers `device_required` (403) for an unbound session, and
@@ -911,6 +969,146 @@ instead of a bare "Sign in again".
   Signing in again or erasing drops it too. Limit: a phone that was signed out by another phone
   more than 90 days before the deletion is not reached (its row is gone). Test
   `TestDeletionReachesAnEndedPhone`; Swift `deletionReachesAPhoneThatShowsSignInAgain`.
+
+### 7.8 One more Start Fresh (owner, 2026-12-10)
+
+Start Fresh is limited to 3 in 24 hours per account (§7.7, api `identity/replace`). The owner's
+rule: "Owner always gets one more." After 3, one more is allowed from a phone that was the
+account's before the first of them, and someone who has only the email inbox must not qualify.
+
+- **A run.** Start Freshes each less than 24 hours after the one before are one run. Its first
+  is where a takeover begins. A run ends only after a quiet day, so its first stays the anchor
+  however long the window rolls. (Anchoring to the oldest in the 24 hours would fail: once the
+  first ages out, the owner's own Start Fresh becomes the oldest, and the intruder's phone it
+  ended would qualify.)
+- **The proof.** A token of a session that had Messages set up (bound to a device: only the
+  account key's holder binds one) and that the run's first Start Fresh ended. The server holds
+  it already: `ended_sessions` keeps each ended token's hash with `ended_at`, the same clock
+  value as the Start Fresh's `retired_account_keys.retired_at`, and now `bound` (migration
+  0037). The phone that made the first Start Fresh keeps its session and never has one; nor
+  does any session that came later, or one that never had Messages set up.
+- **The phone.** A `session_invalid` answer with `reason` `device_replaced` adds `"proof": true`,
+  the session's `"account"` and `"ended_ms"` (when the Start Fresh ended it, Unix ms) for exactly
+  such a token. One type, `ResetProofVault`, owns every
+  ended token on the phone: the "Sign in again" check credential (§7.7), the proofs, and the
+  tokens still to ask about. Nothing else reads, writes or deletes those Keychain items
+  (`reset-proof.<account>.<place>.<id>` and `reset-ask.…`: app group only, this device only
+  after first unlock, like the session they were, never synced, never logged).
+  - **Its rule.** A token that may be a proof leaves the phone only on the server's word that it
+    is not one, as a proof older than the eight newest by the server's time, on Delete Account, or when another account signs in; never
+    on the phone's clock, which can be set wrong and then right (past the server's 90 days the
+    server answers that it is no proof). A failed lookup on the server answers 503, never a bare
+    `session_invalid`, so the phone keeps the token and asks again.
+  - **The vault first, and the only index** (review rx-adv4/rx-code5/rx-adv5). Every token
+    that may have ended goes into the vault before any other copy may go: Sign Out records it
+    before the erase (a pending sign-out is only the way to finish the sign-out, listed in a
+    file a reinstall deletes); a pending sign-out's token leaves only into the vault (the server
+    answers a sign-out 204 for a session a Start Fresh ended a moment before); a reinstall's old
+    session goes into the vault before anything else. A token whose account the phone no longer
+    knows is kept under a placeholder until the server names it. A live answer (200) for a token
+    other than this phone's current session sends `POST /v1/auth/sign-out` for it and keeps it in
+    the vault until the next start hears `session_invalid`, so checking never extends its 90-day
+    expiry. A new install whose old session cannot be handed on yet reads and writes no secret
+    until it can: a sign-in then fails with "Couldn't sign in. Try again." under the same
+    buttons, and the same tap tries again (`SignedOutPassportTests`). A proof's place in
+    the order is the server's `ended_ms`, a fact of the token: the eight kept are the eight newest
+    whatever order the phone heard them in, and a proof let go and found again lands in the same
+    place, never ahead of a newer one (reviews rx-adv17 to rx-adv22 found a token renewed each
+    time the place was the phone's own bookkeeping). The current run's proof is the newest. A
+    token not asked about yet takes the place after every one kept (whatever the clock) and has
+    no room: only this phone's own sessions make them, and each start's answers drain them. A
+    Start Fresh sends the account's proofs (at most eight), then its newest tokens not asked
+    about yet, sixteen in all, read before anything of the Start Fresh is written; when the
+    account's candidates exceed sixteen, it asks about its tokens not asked about yet first, then
+    reads the list to send. If the candidates still exceed sixteen because the server could not be
+    asked, the Start Fresh fails with `.offline`; if the Keychain cannot be read, it fails with
+    the keychain error (`"keychain"`); in both cases nothing is written or sent and it can be
+    tried again.
+    Each start asks about the proofs too, so one the server no longer takes goes on its word. An
+    answer that says "proof" without whose, or cannot be read, keeps the token. A token in the
+    session's item with no session file to go with it is kept before a sign-in writes over it. On
+    sign-in, the phone writes the new session before forgetting other accounts' proofs, so a failed
+    session write never drops them; if forgetting fails after the write, it is logged and retried
+    at each start. The check credential goes only once the new session is written, so a failed
+    session write keeps it; if releasing it fails after the write, it is logged and retried at the
+    next start. An
+    answer that left before the vault was emptied (Delete Account, another account signed in)
+    never writes into it. Until the vault has
+    recorded it, the token stays where it was (the session's item, or a pending sign-out); a
+    vault that cannot record it throws, and the caller keeps it there. A Keychain error is
+    never read as "no proof".
+  - **The paths.** The session's end records the answer's verdict: a proof, one to ask about (a
+    bare `session_invalid`, as a request racing the Start Fresh can get), or nothing. The start,
+    signing in again (also over a live token, which the server may have ended unheard) and
+    Sign Out each give the session's item to the vault first; a Keychain that fails there fails
+    the sign-in or the Sign Out ("Couldn't sign out."), which change nothing. A pending
+    sign-out's answer is recorded before its token goes. A reinstall's old session becomes a
+    pending sign-out; the check credential is never a proof's only copy. Each start asks about
+    every token to ask about with `GET /v1/account/status`.
+  - **The lifecycle planner (`AccountLifecycle`).** One pure planner in `MessagesCore` owns the
+    order of every session and account lifecycle transition (sign-in, account switch, Sign Out,
+    Delete Account, local erase, ended-session handling, the Start Fresh token read, start checks,
+    and pending sign-out retries); `MessagesEngine` reads the durable state, calls
+    `AccountLifecycle.plan`, and executes the steps through one executor, with all ended-token
+    reads going through `ResetProofVault`. A FIFO gate on `MessagesEngine` serializes local
+    lifecycle phases atomically (nested runs inside a turn proceed without deadlocking, and Sign
+    Out's session-epoch check runs inside the gate), while network calls release the gate and
+    destructive steps and network continuations carry and revalidate their expected session token,
+    session epoch, and vault generation at the point of mutation. `State` records unreadable facts
+    separately from absent items: destructive plans abort first with the keychain error when any
+    fact they depend on is unknown, while `AccountLifecycle.owed` skips only steps whose facts are
+    unknown and keeps the rest. Delete Account persists its deletion debt as a checked `.abort`
+    step before erasing local state (so a write failure leaves the session file as a recoverable
+    reference); the debt starts whole-vault and every session write first turns any pending
+    deletion account-scoped (a checked `.abort` step), so a retry after a later session deletes
+    only the deleted account's keys and vault entries and never wipes device items or another
+    account's proofs. Each step carries a failure policy: `.abort` stops the transition before any
+    destructive step runs, while `.continueAndOwe` logs and continues because whatever it left
+    undone stays visible in durable state. At each start, `AccountLifecycle.owed` plans those
+    unfinished cleanups from the state alone—forgetting other accounts' entries once another
+    account's session is written, releasing a check credential beside a valid session, listing
+    orphan pending sign-out items, queueing live vault tokens through the single pending-sign-out
+    retry path, and finishing an incomplete erase or `deleteEverything` under its persisted scope.
+    An `account_deleted` status answer for the check credential erases the current account only
+    when the check's token id matches the invalid session file's recorded token id (or the file is
+    a legacy file with no token id); a stale check for another token is dropped and answered in
+    the vault without touching the current account. An interrupted Sign Out (a present session
+    file whose `.session` token is listed or held as pending) keeps its pending sign-out until
+    local erasure completes: `owed` plans that erase before deleting `.session` or signing the
+    token out, session adoption finishes it with `.abort` before `.writeSession`, and
+    pending-retry cleanup aborts `.dropPending` if the local erase fails.
+  - Each Start Fresh sends the account's proofs as `ended` (base64url tokens, newest first),
+    read before anything changes: an unresolved candidate overflow fails with `.offline`, and a
+    Keychain that cannot read them fails with the keychain error; in both cases nothing is sent.
+  - `ResetProofModelTests` checks the rule as a property for one account and its one proof:
+    seeded random runs over hearing, the start, a restart, signing in again, Sign Out, a reinstall,
+    the network, Keychain refusals of each item, an answer launched beside Sign Out or a sign-in
+    (in the scheduler's order), and the clock both ways; the token is always held, and is a proof
+    once the faults stop. Held races, Delete Account, another account and a full room are
+    `ResetProofTests`.
+- **The server.** At the limit only, under the account lock: one more is allowed when no
+  Start Fresh in the last 24 hours was itself the one more (`retired_account_keys.extra`) and
+  one of the first 16 `ended` tokens hashes to a proof of this account's current run. Every
+  candidate is compared in constant time, all of them every time, and the proof is checked at the
+  limit whatever else decides: every refusal runs the same lookup, and every valid candidate is
+  compared (a missing or malformed list compares nothing; `TestEveryRefusalAtTheLimitTakesTheSameWork`
+  checks the lookup, not timing). A missing, wrong, spent or
+  other account's proof gets the same 429 as none, with the same `retry_after_s` (when fewer
+  than 3 are left in the window). Under the limit the list is ignored and nothing is spent.
+- **Limits, accepted by the lead (2026-12-10; 4 the same day, after review round 3) for the owner
+  to see:**
+  1. Anyone whose Messages the run's first Start Fresh ended qualifies. If the owner was away
+     more than 24 hours after a takeover, his own Start Fresh starts a new run and ends the
+     intruder's phone: the intruder qualifies, and the owner's phone, which made it, does not.
+     No worse than before, when nobody got a fourth.
+  2. A stolen phone of the owner's that holds the token qualifies.
+  3. One more in any 24 hours, not one each.
+  4. A takeover run kept going every day (each Start Fresh less than 24 hours after the last)
+     for more than 90 days outlives the proof: the server's rows last 90 days. On any day the intruder does not use all 3, the owner's Start Fresh needs no proof.
+- Tests: Go `TestEveryRefusalAtTheLimitTakesTheSameWork`, `TestTheOwnerGetsOneMoreStartFresh`,
+  `TestTheOneMoreIsOnceInAnyDay`, `TestTheIntruderWhoStartedTheRunCannotWin`, `TestTheRunsFirstStartFreshStaysTheAnchor`,
+  `TestAnotherAccountsTokenProvesNothing`, `TestAProofUnderTheLimitIsIgnored`; Swift
+  `ResetProofTests`, `ResetProofModelTests`, `AccountLifecyclePlanTests`.
 
 ## 8. Account deletion at the auth layer
 
@@ -1091,6 +1289,8 @@ with `PLAIN_TRUST_CLOUDFLARE=1`, and only when that address is in Cloudflare's p
 | `GET /account/profile` | account | 120 | 1 hour |
 | `PUT /account/profile` | account | 30 | 1 hour |
 | `POST /auth/apple/notifications` | address | 60 | 1 minute |
+| `POST /auth/agent` (§4B), every try | address | 5 | 1 hour |
+| Same | whole service | 5 | 1 hour (a flood locks the CLI out for the rest of the hour; its session lasts 90 days, so it rarely signs in) |
 
 - Limits are checked before any expensive work (signature checks, Apple calls).
 - Delete Account is checked first and counted only when an attempt gets past the re-check: it

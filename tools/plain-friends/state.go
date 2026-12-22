@@ -4,10 +4,12 @@ import (
 	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/rand"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"time"
 
 	"plainbrowser.com/plain-friends/proto"
 )
@@ -30,14 +32,20 @@ type ConvState struct {
 	Seqs     []int64       // the conversation seq of each commit in Chain (0: not yet known)
 	Members  []proto.Member
 	Accepted bool
-	Profiled bool // our profile body was sent here
-	Edited   bool // the one edit was done here
-	Unsent   bool // the one unsend was done here
-	Replies  int  // messages we sent here
-	Seen     int  // messages from others seen here
+	Profiled bool         // our profile body was sent here
+	Edited   bool         // the one edit was done here
+	Unsent   bool         // the one unsend was done here
+	Replies  int          // messages we sent here
+	Tips     int          // plain-text answers given in review mode (picks the next tip)
+	Reacted  bool         // review mode reacted back here once
+	LastIn   *proto.Reply `json:",omitempty"` // review mode: the reviewer's latest message (what a reaction back goes to)
+	Reacting bool         `json:"-"`          // review mode: the reaction back is on its way (this run only)
+	ReplyAt  time.Time    `json:"-"`          // review mode: when the last answer here is due, so answers keep their order
+	Seen     int          // messages from others seen here
 	LastSeq  int64
 	Mine     []SentMessage // our recent messages, newest last
 	Names    map[string]string
+	Smoke    *SmokeConv `json:",omitempty"` // the phone smoke's sender (smoke.go)
 }
 
 // SentMessage is one of our messages, for an edit or an unsend.
@@ -104,6 +112,13 @@ type State struct {
 	GroupMade bool     `json:",omitempty"`
 
 	path string
+	// db, when set, holds the state in SQLite (store.go, team mode) in
+	// place of the JSON file; dirty names what changed since the last save.
+	db    *sql.DB
+	dirty dirtySet
+	// sink, when set, takes the whole state as JSON in place of the file
+	// (the plain-dev CLI keeps it in the Keychain, agent_store.go).
+	sink func([]byte) error
 }
 
 func (s *State) accountKey() ed25519.PrivateKey { return ed25519.NewKeyFromSeed(s.AccountKeySeed) }
@@ -132,6 +147,12 @@ func loadState(dir, name string) (*State, error) {
 		return nil, err
 	}
 	s.path = p
+	return s, s.loaded()
+}
+
+// loaded finishes a state read from JSON: maps made, older forms moved
+// on, pins checked.
+func (s *State) loaded() error {
 	s.init()
 	if s.GroupMade && !s.Owner.IsZero() {
 		s.GroupWith[s.Owner.String()] = true
@@ -149,10 +170,10 @@ func loadState(dir, name string) (*State, error) {
 	}
 	for _, pin := range s.Pins {
 		if err := pin.Load(); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return s, nil
+	return nil
 }
 
 func (s *State) init() {
@@ -173,11 +194,17 @@ func (s *State) init() {
 	}
 }
 
-// save writes the state by durable rename.
+// save writes the state by durable rename (or, in SQLite, what changed).
 func (s *State) save() error {
+	if s.db != nil {
+		return s.saveDB()
+	}
 	b, err := json.Marshal(s)
 	if err != nil {
 		return err
+	}
+	if s.sink != nil {
+		return s.sink(b)
 	}
 	tmp := s.path + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)

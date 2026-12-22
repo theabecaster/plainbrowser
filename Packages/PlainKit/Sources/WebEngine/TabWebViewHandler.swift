@@ -77,6 +77,22 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             decisionHandler(.allow, preferences)
             return
         }
+        // A form's result waiting for the user (a restore answered Don't Send, a page whose process
+        // ended) never sends a form on its own: WebKit loads the history item when the page's
+        // process comes up (measured 2026-12-10: after a Don't Send, 40 times in 40). Only a load
+        // the user asked for goes (`WebViewPool.performUserLoad`), and its redirects with it.
+        if let slot = pool.slot(for: tab), slot.holdsForm,
+           action.request.httpMethod == "POST" || action.navigationType == .formResubmitted {
+            if slot.userFormLoads > 0 {
+                slot.endFormHold()
+            } else {
+                tab.heldFormResends &+= 1
+                decisionHandler(.cancel, preferences)
+                // Past the deadline a held load may be the user's own: it settles nothing.
+                if !slot.settleExpired { settled(slot, pool) }
+                return
+            }
+        }
 
         // A local or custom-port http:// address loads as asked: the HTTPS try can't succeed
         // there and only left a blank page until it timed out (`keepsHTTPAsRequested`).
@@ -88,6 +104,10 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         tab.navigationCount &+= 1
         pool.noteTappedNavigation(tab, action)
         let slot = pool.slot(for: tab)
+        if let slot { pool.savedStateNavigationDecided(slot, action) }
+        if action.navigationType == .backForward, let slot, !slot.isRestoring, pool.isAttached(tab) {
+            pool.historyNavigations &+= 1
+        }
         slot?.pendingNavigationIsFormSubmission =
             action.request.httpMethod == "POST" || action.navigationType == .formResubmitted
         let mode = pool.contentMode(for: url, in: tab)
@@ -142,6 +162,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             let post = pool.postViewAnswer(final: response.response.url, in: slot)
             if decision == .allow, response.canShowMIMEType, let post {
                 restorePageStyle(webView)
+                restorePageRules()
                 decisionHandler(.cancel)
                 pool.showPostView(post, in: tab)
                 return
@@ -154,11 +175,22 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         case .allow: decisionHandler(.allow)
         case .download:
             restorePageStyle(webView)
+            if response.isForMainFrame { restorePageRules() }
             decisionHandler(.download)
         case .cancel:
             restorePageStyle(webView)
+            if response.isForMainFrame { restorePageRules() }
             decisionHandler(.cancel)
         }
+    }
+
+    /// A main-frame navigation that became a download or was refused: the content rules were set
+    /// for its destination when it started, so the page still on screen gets its own back (a
+    /// file on a site with blocking off, opened from a site with it on, must not leave this page
+    /// unblocked). Its response is the newest main-frame one: no later navigation has set rules.
+    private func restorePageRules() {
+        guard let tab, let pool, let slot = pool.slot(for: tab), let page = slot.committed?.url else { return }
+        pool.reapplyContentRules(for: tab, mainFrameURL: page)
     }
 
     /// A main-frame navigation that won't commit (stopped, failed, a download): the page still on
@@ -178,7 +210,15 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     // MARK: - Navigation progress
 
+    /// The warm web view's own empty page, not the tab's (`Slot.warmUpNavigation`): its callbacks
+    /// change nothing of the tab's; `ended` for its last one.
+    private func isWarmUp(_ navigation: WKNavigation!, ended: Bool = false) -> Bool {
+        guard let tab, let slot = pool?.slot(for: tab) else { return false }
+        return slot.isWarmUp(navigation, ended: ended)
+    }
+
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        if isWarmUp(navigation) { return }
         signposter.webView(webView, didStartProvisionalNavigation: navigation)
         tab?.set(\.loadError, nil)
         // Not the tab's page until it commits: its state is not saved meanwhile (`currentState`).
@@ -186,11 +226,24 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if isWarmUp(navigation) { return }
         signposter.webView(webView, didCommit: navigation)
         if let tab, let pool, let slot = pool.slot(for: tab) {
+            // A page of the tab's is in: the warm-up page is gone, whether or not WebKit says so,
+            // and the address the URL observer held back while it was (`about:blank`) is the tab's.
+            if slot.warmUpNavigation != nil {
+                slot.warmUpNavigation = nil
+                if !tab.showsPostFrame, let url = webView.url { tab.set(\.url, url) }
+            }
             pool.navigationLeftProvisional(slot, navigation)
+            pool.savedStateNavigationCommitted(slot)
             slot.postView.pending = nil
             tab.isFormResult = slot.pendingNavigationIsFormSubmission
+            // Read once: a later document no main-frame web navigation decided (a `blob:` or
+            // `about:` one) is no form's result.
+            slot.pendingNavigationIsFormSubmission = false
+            slot.endFormHold()
+            settled(slot, pool)
             tab.set(\.isAwaitingResubmit, false)
             tab.set(\.isPDF, slot.pendingNavigationIsPDF)
             pool.appLinkNavigationEnded(navigation, in: slot, committed: true)
@@ -214,6 +267,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if isWarmUp(navigation, ended: true) { return }
         signposter.webView(webView, didFinish: navigation)
         updateSecurity(of: webView)
         endRestore()
@@ -223,9 +277,11 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
         // The site's icon, once per site (`FaviconService`): a dictionary lookup otherwise.
         if let tab, let pool { pool.favicons.pageDidFinish(webView, tab: tab) }
+        TestIsolation.note("pageLoaded")
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        if isWarmUp(navigation, ended: true) { return }
         signposter.webView(webView, didFail: navigation, withError: error)
         endRestore()
         if let tab, let pool, let slot = pool.slot(for: tab) {
@@ -238,11 +294,14 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(
         _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error
     ) {
+        if isWarmUp(navigation, ended: true) { return }
         signposter.webView(webView, didFailProvisionalNavigation: navigation, withError: error)
         endRestore()
         restorePageStyle(webView)
         let error = error as NSError
         if let tab, let pool, let slot = pool.slot(for: tab) {
+            // A form sent that never committed (failed, or a download) marks no later document.
+            slot.pendingNavigationIsFormSubmission = false
             pool.navigationLeftProvisional(slot, navigation)
             pool.appLinkNavigationEnded(navigation, in: slot, committed: false)
             pool.contentModeDidFail(slot, navigation: navigation)
@@ -267,6 +326,15 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         guard !NavigationRules.isSilentError(error) else { return }
         tab?.set(\.loadError, LoadError(error))
         tab?.loadFailures += 1
+    }
+
+    /// The held page's load was decided (held, or a page committed): the user's commands that
+    /// waited for it run, after this callback. A failure can't be told apart from a user load's.
+    private func settled(_ slot: WebViewPool.Slot, _ pool: WebViewPool) {
+        guard slot.settlesHeldPage else { return }
+        Task { @MainActor [weak pool, weak slot] in
+            if let pool, let slot { pool.heldPageSettled(slot) }
+        }
     }
 
     private func endRestore() {
@@ -350,7 +418,9 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
         guard let tab, let pool else { return nil }
-        return pool.openChild(configuration: configuration, from: tab)
+        return pool.openChild(
+            configuration: configuration, from: tab, byLinkTap: navigationAction.navigationType == .linkActivated
+        )
     }
 
     func webViewDidClose(_ webView: WKWebView) {
@@ -365,6 +435,16 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
     ) async -> UIContextMenuConfiguration? {
         guard let tab, let pool else { return nil }
         return await pool.contextMenuConfiguration(for: elementInfo.linkURL, in: tab)
+    }
+
+    func webView(_ webView: WKWebView, contextMenuWillPresentForElement elementInfo: WKContextMenuElementInfo) {
+        guard let tab, let pool else { return }
+        pool.host?.tab(tab, linkMenuShown: true)
+    }
+
+    func webView(_ webView: WKWebView, contextMenuDidEndForElement elementInfo: WKContextMenuElementInfo) {
+        guard let tab, let pool else { return }
+        pool.host?.tab(tab, linkMenuShown: false)
     }
 
     func webView(

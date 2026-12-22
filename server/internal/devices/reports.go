@@ -17,8 +17,10 @@ import (
 	"plainbrowser.com/server/internal/auth"
 	"plainbrowser.com/server/internal/comments"
 	"plainbrowser.com/server/internal/db"
+	"plainbrowser.com/server/internal/handles"
 	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/ids"
+	"plainbrowser.com/server/internal/modevents"
 	"plainbrowser.com/server/internal/ratelimit"
 )
 
@@ -46,16 +48,39 @@ type ReportItem struct {
 	Sig  B64    `json:"sig"`
 }
 
+// ReportProfile is a person as People Nearby showed them to the reporter
+// (moderation 5.1, report-gaps 2026-12-20): the username and the name on
+// their row. The server checks the username against the account's own
+// handle when the report is shown; the name is the reporter's word.
+type ReportProfile struct {
+	Handle string `json:"handle"`
+	Name   string `json:"name"`
+}
+
 // Report is the request of wire §12.
 type Report struct {
-	ReportID       ids.ID       `json:"report_id"`
-	ConversationID ids.ID       `json:"conversation_id"`
-	Category       int          `json:"category"`
-	Note           *string      `json:"note"`
-	Reported       []ids.ID     `json:"reported_account_ids"`
-	Items          []ReportItem `json:"items"`
-	CreatedAt      uint64       `json:"created_at"`
-	ManifestSig    B64          `json:"manifest_sig"`
+	ReportID       ids.ID         `json:"report_id"`
+	ConversationID ids.ID         `json:"conversation_id"`
+	Category       int            `json:"category"`
+	Note           *string        `json:"note"`
+	Reported       []ids.ID       `json:"reported_account_ids"`
+	Items          []ReportItem   `json:"items"`
+	Profile        *ReportProfile `json:"profile"`
+	CreatedAt      uint64         `json:"created_at"`
+	ManifestSig    B64            `json:"manifest_sig"`
+}
+
+// reportProfileName is the longest name a profile item carries: a
+// profile's name limit (protocol §9 `profile`).
+const reportProfileName = 64
+
+// ok: a handle of the handle rules' shape, lowercase, and a name of at most
+// 64 scalar values (empty when Nearby showed none).
+func (p *ReportProfile) ok() bool {
+	if h, shaped := handles.Shape(p.Handle); !shaped || h != p.Handle {
+		return false
+	}
+	return utf8.ValidString(p.Name) && len(p.Name) <= 4*reportProfileName && utf8.RuneCountInString(p.Name) <= reportProfileName
 }
 
 // Escaped reports whether 6.3's output rule escapes r: every C0 and C1
@@ -100,6 +125,10 @@ func (r *Report) Check(reporter ids.ID) bool {
 	if len(r.Reported) < 1 || len(r.Reported) > 5 {
 		return false
 	}
+	// A profile report names exactly the person it shows.
+	if r.Profile != nil && (len(r.Reported) != 1 || !r.Profile.ok()) {
+		return false
+	}
 	for i, a := range r.Reported {
 		if a == reporter || (i > 0 && bytes.Compare(r.Reported[i-1][:], a[:]) >= 0) {
 			return false // sorted, unique, none the reporter
@@ -119,7 +148,13 @@ func (r *Report) Check(reporter ids.ID) bool {
 			return false
 		}
 	}
-	return chosen >= 1 && chosen <= reportChosenMax && context <= reportContextMax
+	// A profile is evidence of its own: a person nearby with no message to
+	// choose is reported by what their row showed.
+	least := 1
+	if r.Profile != nil {
+		least = 0
+	}
+	return chosen >= least && chosen <= reportChosenMax && context <= reportContextMax
 }
 
 func label(name string) []byte { return append([]byte{byte(len(name))}, name...) }
@@ -142,9 +177,32 @@ func (it *ReportItem) ItemHash() [32]byte {
 	return out
 }
 
-// Manifest is the bytes the reporter's device signs (protocol §12).
+// ProfileHash is SHA-256(label("plain.reportprofile.v1") || u32
+// len(handle) || handle || u32 len(name) || name) (protocol §12).
+func (p *ReportProfile) ProfileHash() [32]byte {
+	h := sha256.New()
+	h.Write(label("plain.reportprofile.v1"))
+	var n [4]byte
+	binary.BigEndian.PutUint32(n[:], uint32(len(p.Handle)))
+	h.Write(n[:])
+	h.Write([]byte(p.Handle))
+	binary.BigEndian.PutUint32(n[:], uint32(len(p.Name)))
+	h.Write(n[:])
+	h.Write([]byte(p.Name))
+	var out [32]byte
+	h.Sum(out[:0])
+	return out
+}
+
+// Manifest is the bytes the reporter's device signs (protocol §12). A
+// report with a profile signs "plain.report.v2": the same fields, then
+// the profile's hash before created_at.
 func (r *Report) Manifest(reporter, device ids.ID) []byte {
-	out := label("plain.report.v1")
+	name := "plain.report.v1"
+	if r.Profile != nil {
+		name = "plain.report.v2"
+	}
+	out := label(name)
 	out = append(out, r.ReportID[:]...)
 	out = append(out, reporter[:]...)
 	out = append(out, device[:]...)
@@ -168,6 +226,10 @@ func (r *Report) Manifest(reporter, device ids.ID) []byte {
 		}
 		h := r.Items[i].ItemHash()
 		out = append(out, role)
+		out = append(out, h[:]...)
+	}
+	if r.Profile != nil {
+		h := r.Profile.ProfileHash()
 		out = append(out, h[:]...)
 	}
 	return binary.BigEndian.AppendUint64(out, r.CreatedAt)
@@ -239,6 +301,13 @@ func (s *Service) HandleReport(w http.ResponseWriter, r *http.Request) error {
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
+		// An id a purged report's entry, hold or keep still names is not a
+		// new report's (modevents.ReportIDNamed).
+		if named, err := modevents.ReportIDNamed(ctx, tx, modevents.ReportMessage, req.ReportID); err != nil {
+			return err
+		} else if named {
+			return errReportConflict
+		}
 		// 4. The daily limit.
 		if err := ratelimit.Count(ctx, tx, now, sess.Account, "report", reportsPerDay, 1, ratelimit.Day); err != nil {
 			return err
@@ -288,11 +357,13 @@ func (s *Service) OwnerReportPush(ctx context.Context) error {
 // most one per 10 minutes.
 func (s *Service) ownerPush(ctx context.Context, body string, limit bool) error {
 	return db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		return s.ownerPushTx(ctx, tx, body, limit)
+		return s.ownerPushTx(ctx, tx, body, limit, 1, 0)
 	})
 }
 
-func (s *Service) ownerPushTx(ctx context.Context, tx pgx.Tx, body string, limit bool) error {
+// Each device gets n jobs; seq counts up from first (0 for a new report,
+// 1 for a reminder, which gets a collapse id of its own).
+func (s *Service) ownerPushTx(ctx context.Context, tx pgx.Tx, body string, limit bool, n, first int) error {
 	now := s.now()
 	if limit {
 		tag, err := tx.Exec(ctx, `UPDATE settings SET report_push_at = $1 WHERE report_push_at IS NULL OR report_push_at <= $2 OR report_push_at > $1`,
@@ -302,8 +373,9 @@ func (s *Service) ownerPushTx(ctx context.Context, tx pgx.Tx, body string, limit
 		}
 	}
 	tag, err := tx.Exec(ctx, `INSERT INTO push_jobs (device_id, account_id, kind, seq, body, created_at, due_at)
-		SELECT d.device_id, d.account_id, 'o', 0, $1, $2, $2 FROM moderators m JOIN devices d ON d.account_id = m.account_id
-		WHERE d.push_token IS NOT NULL AND d.in_list AND d.signed_out_at IS NULL`, body, now)
+		SELECT d.device_id, d.account_id, 'o', g.i + $4::int, $1, $2, $2 FROM moderators m JOIN devices d ON d.account_id = m.account_id
+		CROSS JOIN generate_series(0, $3::int - 1) AS g(i)
+		WHERE d.push_token IS NOT NULL AND d.in_list AND d.signed_out_at IS NULL`, body, now, n, first)
 	if err != nil || tag.RowsAffected() == 0 {
 		return err
 	}
@@ -312,8 +384,9 @@ func (s *Service) ownerPushTx(ctx context.Context, tx pgx.Tx, body string, limit
 }
 
 // RemindReports is the hourly report_reminder job: one "Report waiting"
-// push for each report still open 20 hours after receipt, with reminded_at
-// set in the transaction that claims it, so it is sent at most once.
+// push for each report still open 20 hours after receipt (each its own job,
+// so several in one hour are several pushes), with reminded_at set in the
+// transaction that claims it, so it is sent at most once.
 func (s *Service) RemindReports(ctx context.Context) error {
 	return db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		now := s.now()
@@ -322,7 +395,7 @@ func (s *Service) RemindReports(ctx context.Context) error {
 		if err != nil || tag.RowsAffected() == 0 {
 			return err
 		}
-		return s.ownerPushTx(ctx, tx, "Report waiting", false)
+		return s.ownerPushTx(ctx, tx, "Report waiting", false, int(tag.RowsAffected()), 1)
 	})
 }
 
@@ -332,8 +405,9 @@ func (s *Service) RemindReports(ctx context.Context) error {
 // pending cases that no open report names, ops_log after 12 months.
 func (s *Service) ExpireReports(ctx context.Context) error {
 	now := s.now()
-	if _, err := s.Pool.Exec(ctx, `DELETE FROM reports WHERE NOT hold AND received_at < $1
-		AND (hold_released_at IS NULL OR hold_released_at < $2)`, now.Add(-90*24*time.Hour), now.Add(-7*24*time.Hour)); err != nil {
+	// A report a moderation decision rests on (report_holds) stays while
+	// that decision can be appealed (docs/research/mod-notices-design.md §9).
+	if err := modevents.PurgeReports(ctx, s.Pool, modevents.ReportTables[0], "received_at", now); err != nil {
 		return err
 	}
 	if err := comments.ExpireReports(ctx, s.Pool, now); err != nil {

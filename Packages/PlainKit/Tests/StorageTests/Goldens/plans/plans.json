@@ -216,6 +216,13 @@
   },
   {
     "plan" : [
+      "SEARCH o USING COVERING INDEX sqlite_autoindex_syncOutbox_1 (kind=?)",
+      "SEARCH c USING INDEX sqlite_autoindex_syncHistoryClear_1 (id=?)"
+    ],
+    "sql" : "SELECT c.id, c.url, c.fromDate, c.toDate FROM syncHistoryClear c\nJOIN syncOutbox o ON o.kind = ? AND o.key = c.id"
+  },
+  {
+    "plan" : [
       "SEARCH syncOutbox USING INDEX sqlite_autoindex_syncOutbox_1 (kind=? AND key=?)"
     ],
     "sql" : "SELECT changedAt FROM syncOutbox WHERE kind = ? AND key = ?"
@@ -225,6 +232,22 @@
       "SCAN historyPlace USING COVERING INDEX historyPlace_on_searchOrder"
     ],
     "sql" : "SELECT count(*) FROM historyPlace"
+  },
+  {
+    "plan" : [
+      "SCAN f",
+      "SEARCH p USING INDEX sqlite_autoindex_historyPlace_1 (url=?) LEFT-JOIN",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "sql" : "SELECT f.url, COALESCE(f.title, p.title), p.frecency, f.position\nFROM favorite f\nLEFT JOIN historyPlace p ON p.url = f.url\nWHERE ((f.url LIKE ? ESCAPE '\\' OR f.url LIKE ? ESCAPE '\\' OR f.url LIKE ? ESCAPE '\\' OR f.url LIKE ? ESCAPE '\\'))\n   OR f.url GLOB '*[^ -~]*' OR instr(f.url, '%') > 0\nORDER BY p.frecency IS NULL, p.frecency DESC, f.position"
+  },
+  {
+    "plan" : [
+      "SCAN f",
+      "SEARCH p USING INDEX sqlite_autoindex_historyPlace_1 (url=?) LEFT-JOIN",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "sql" : "SELECT f.url, COALESCE(f.title, p.title), p.frecency, f.position\nFROM favorite f\nLEFT JOIN historyPlace p ON p.url = f.url\nWHERE (f.title IS NULL OR ((f.url || ' ' || f.title) LIKE ? ESCAPE '\\') OR (f.url || ' ' || f.title) GLOB '*[^ -~]*' OR instr(f.url, '%') > 0)\n  AND (f.title IS NOT NULL OR ((f.url || ' ' || COALESCE(p.title, '')) LIKE ? ESCAPE '\\') OR (f.url || ' ' || COALESCE(p.title, '')) GLOB '*[^ -~]*' OR instr(f.url, '%') > 0)\nORDER BY p.frecency IS NULL, p.frecency DESC, f.position"
   },
   {
     "plan" : [
@@ -413,6 +436,12 @@
   },
   {
     "plan" : [
+      "SEARCH syncRecord USING INDEX sqlite_autoindex_syncRecord_2 (kind=? AND key=?)"
+    ],
+    "sql" : "SELECT recordName FROM syncRecord WHERE kind = ? AND key = ? AND recordName != ?"
+  },
+  {
+    "plan" : [
       "SCAN syncOutbox"
     ],
     "sql" : "SELECT revision, kind, key, changedAt FROM syncOutbox ORDER BY revision LIMIT ?"
@@ -493,13 +522,6 @@
       "SEARCH historyVisit USING INDEX historyVisit_on_url (url=?)",
       "USE TEMP B-TREE FOR ORDER BY"
     ],
-    "sql" : "SELECT title FROM historyVisit\nWHERE url = ? AND title IS NOT NULL AND title != ''\nORDER BY visitedAt DESC LIMIT 1"
-  },
-  {
-    "plan" : [
-      "SEARCH historyVisit USING INDEX historyVisit_on_url (url=?)",
-      "USE TEMP B-TREE FOR ORDER BY"
-    ],
     "sql" : "SELECT title FROM historyVisit\nWHERE url = ? AND visitedAt >= ? AND title IS NOT NULL AND title != ''\nORDER BY visitedAt DESC LIMIT 1"
   },
   {
@@ -510,6 +532,13 @@
       "USE TEMP B-TREE FOR ORDER BY"
     ],
     "sql" : "SELECT tracker, count(DISTINCT site) AS n FROM trackerBlock WHERE day >= ?\nGROUP BY tracker ORDER BY n DESC, tracker ASC"
+  },
+  {
+    "plan" : [
+      "SCAN syncDevice",
+      "USE TEMP B-TREE FOR ORDER BY"
+    ],
+    "sql" : "SELECT updatedAt FROM syncDevice ORDER BY updatedAt DESC LIMIT 1"
   },
   {
     "plan" : [
@@ -547,22 +576,6 @@
       "USE TEMP B-TREE FOR ORDER BY"
     ],
     "sql" : "SELECT url, title, frecency FROM historyPlace INDEXED BY historyPlace_sites\nWHERE address >= ? AND address < ?\n  AND instr(address, '/') = 0 AND instr(address, '?') = 0\nORDER BY frecency DESC\nLIMIT 1"
-  },
-  {
-    "plan" : [
-      "SCAN f",
-      "SEARCH p USING INDEX sqlite_autoindex_historyPlace_1 (url=?) LEFT-JOIN",
-      "USE TEMP B-TREE FOR ORDER BY"
-    ],
-    "sql" : "SELECT url, title, frecency, position FROM (\n    SELECT f.url AS url, COALESCE(f.title, p.title) AS title, p.frecency AS frecency,\n           f.position AS position, f.url || ' ' || COALESCE(f.title, p.title, '') AS haystack\n    FROM favorite f\n    LEFT JOIN historyPlace p ON p.url = f.url\n)\nWHERE ((url LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\'))\n   OR haystack GLOB '*[^ -~]*' OR instr(url, '%') > 0\nORDER BY frecency IS NULL, frecency DESC, position"
-  },
-  {
-    "plan" : [
-      "SCAN f",
-      "SEARCH p USING INDEX sqlite_autoindex_historyPlace_1 (url=?) LEFT-JOIN",
-      "USE TEMP B-TREE FOR ORDER BY"
-    ],
-    "sql" : "SELECT url, title, frecency, position FROM (\n    SELECT f.url AS url, COALESCE(f.title, p.title) AS title, p.frecency AS frecency,\n           f.position AS position, f.url || ' ' || COALESCE(f.title, p.title, '') AS haystack\n    FROM favorite f\n    LEFT JOIN historyPlace p ON p.url = f.url\n)\nWHERE (haystack LIKE ? ESCAPE '\\')\n   OR haystack GLOB '*[^ -~]*' OR instr(url, '%') > 0\nORDER BY frecency IS NULL, frecency DESC, position"
   },
   {
     "plan" : [
@@ -611,6 +624,6 @@
       "SEARCH historyVisit USING INDEX historyVisit_on_url (url=?)",
       "USE TEMP B-TREE FOR ORDER BY"
     ],
-    "sql" : "SELECT visitedAt, kind, count FROM historyVisit WHERE url = ? ORDER BY visitedAt"
+    "sql" : "SELECT visitedAt, kind, count, title FROM historyVisit WHERE url = ? ORDER BY visitedAt ASC, id DESC"
   }
 ]

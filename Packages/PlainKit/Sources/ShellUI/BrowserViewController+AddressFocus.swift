@@ -48,6 +48,10 @@ final class AddressFocusState {
     var shownTabMatches: [OpenTabSearch.Candidate]?
     /// The field's inline completion, made once the pill is wired (`installInlineCompletion`).
     var completion: InlineCompletionController?
+    #if DEBUG
+    /// Number of times `beginAddressEditing()` was invoked on this window (unit tests).
+    var debugBeginAddressEditingCount = 0
+    #endif
 }
 
 // MARK: - The focused field's content
@@ -66,6 +70,7 @@ extension BrowserViewController {
         if let offer = focusUI.copiedLink.offer(excluding: page) {
             items.append(.copiedLink(offer.url))
         }
+        if let ask = defaultAskItem { items.append(ask) }
         // Unread Reading List pages: saved on purpose to read next, so private tabs show them
         // too, as they show favorites.
         var taken = Set([page].compactMap { $0 }.map(AddressBarSuggestions.addressKey))
@@ -135,7 +140,13 @@ extension BrowserViewController {
         guard isEditingAddress else { return }
         let text = pill.textField.text ?? ""
         let untouched = text.isEmpty || text == pageAddress?.absoluteString
-        guard untouched || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard untouched || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            // A page that redirected behind an untouched field leaves `text != pageAddress` while
+            // favorites are still shown; apply any favorites header change without searching for
+            // the old address.
+            if sheet.showsFavorites { sheet.applyHeaderNow() }
+            return
+        }
         queryChanged()
     }
 
@@ -159,7 +170,11 @@ extension BrowserViewController {
 
     /// The pasteboard may hold a new link: check it (no paste alert) and update an open field.
     func refreshCopiedLink() {
-        focusUI.copiedLink.onChange = { [weak self] in self?.refreshFocusRowsIfShown() }
+        focusUI.copiedLink.onChange = { [weak self] in
+            self?.copiedLinkMayHaveLeftDefaultAsk()
+            self?.refreshFocusRowsIfShown()
+            self?.decideDefaultAskOnceMore()
+        }
         focusUI.copiedLink.refresh()
     }
 
@@ -185,13 +200,17 @@ extension BrowserViewController {
             // A pasted address, as a typed one: corrected if its site can't be found, and without
             // its click identifiers (`LinkTracking`).
             let clean = LinkTracking.cleanedNoting(url, for: .navigation, at: "open")
+            dismissPostViewer()
             load(clean, kind: .typed, typed: clean.absoluteString)
+            givePageItsRoom(for: .requestedTab, cause: .user)
         case .reopen(let batch):
             signposter.emitEvent(Signposts.focusAction, "closed")
             endAddressEditing()
             _ = galleryReopen(batch: batch)
         case .openTab(let id):
             switchToOpenTab(id)
+        case .defaultBrowser:
+            openDefaultAskRow()
         case .page, .search:
             return false
         }
@@ -235,6 +254,7 @@ extension BrowserViewController {
     /// is typed edits this page (same tab); Copy sits inside the field while it is untouched.
     func beginEditingPageAddress() {
         guard let url = pageAddress, !isEditingAddress else { return }
+        bringPageForwardForItsBar()
         Signposts.signposter.emitEvent(Signposts.editAddress)
         focusUI.intent = .pageAddress
         focusUI.openedAddress = url.absoluteString

@@ -8,13 +8,15 @@ Xcode 27.2+, XcodeGen (`brew install xcodegen`) and `jq`. Every script runs from
 |---|---|
 | `scripts/build.sh` | `xcodegen generate`, then a Debug simulator build of the app and UI tests (no simulator needed), for this Mac's architecture only (arm64). Log: `build/build.log`. |
 | `scripts/check.sh [--merge\|--all] [--dry-run] [--wide] [--host <name>]` | The way to test a change: picks the tests it needs and runs them on a test Mac through the job queue. Tier 1 by default, `--merge` before `dev`, `--all` nightly and before TestFlight. See `docs/testing.md`. |
-| `scripts/test.sh` | What `check.sh` runs on the test Mac: `swift test`, PlainKit's tests on an iOS simulator (`--package-ios`), and a test plan (`--plan`, `--only`) on `plain-duo`, `plain-17` or `plain-ipad` (`--devices`). Failed tests run once more; a pass then is reported FLAKY. With no options: all of `swift test`, then the Smoke plan on the Duo and iPhone 17. Simulators are clones of the Mac's templates (see "Simulators"), deleted afterwards; `KEEP_SIMS=1` keeps them; `PLAIN_SIM_PREFIX=plain-x` renames them. |
+| `scripts/test.sh` | What `check.sh` runs on the test Mac: `swift test`, PlainKit's tests on an iOS simulator (`--package-ios`), and a test plan (`--plan`, `--only`) on the Duo, iPhone 17 or iPad (`--devices duo,17,ipad`). Failed tests run once more; a pass then is reported FLAKY. With no options: all of `swift test`, then the Smoke plan on the Duo and iPhone 17. Claims a simulator set on the Mac, resets each device before use and shuts it down after (see "Simulators"). |
 | `scripts/perf-ab.sh <base> [<candidate>]` | The simulator perf A/B, run against the tag `perf-baseline`: both builds measured in turns on one simulator of a test Mac. It runs alongside a merge or a release and never holds one. Measures only what the diff can move. See "Perf A/B". |
 | `~/.claude/scripts/plain-remote.zsh <host> <lane> '<cmd>'` | The shared job queue every build and test job goes through (source: `scripts/lib/plain-remote.zsh`; install with `scripts/install-plain-remote.sh`). See "Test Macs". |
 | `scripts/perf-gate.sh` | The perf tests (Perf test plan, Release). `--device` for the phone: the device gate, once at the end of a body of work, on the spare test iPhone. The simulator mode (the default) is trend only since 2026-12-04. Appends a row to `docs/perf-log.md`. See below. |
 | `scripts/install-duo.sh [--no-launch] [build]` | Release build for the device as "Plain Dev" (`dev.abrahamgonzalez.plainbrowser.dev`), installed beside the TestFlight app, never over it, then launch. `perf-gate.sh --device` uses the same id. Best effort: an install that fails (phone locked or unreachable) prints a note and exits 0; launch is skipped on a locked phone. `--no-launch` installs only. |
-| `scripts/matrix.sh [--quick\|--full] [--rows <ids>] [--out <dir>] [--host <name>\|--local] [-only-testing:<test>]` | The device matrix (`docs/device-matrix.md`): the capture tests, and the UI tests you name, on one `plain-matrix-<row>` simulator per screen class and setting, one at a time; a contact sheet per screen in `<out>/sheets/`. Runs on the test Mac (`PLAIN_TEST_HOST`) when one is set; see "Test Macs". |
-| `scripts/ci.sh [--tests '<test> ...'] [--matrix quick\|full] [--rows <ids>] [--no-smoke] [--no-unit]` | The same checks on GitHub's free hosted runners instead of a test Mac: `swift test`, the Smoke plan sharded over several runners on the Duo and iPhone 17 simulators, and, when asked, matrix rows (one runner each; sheets made here in `build/ci-matrix`). Pushes HEAD's tree as one parentless commit to `ci/<lane>`, waits, then deletes the branch and the run. See "GitHub Actions". |
+| `scripts/matrix.sh [--quick\|--full] [--rows <ids>] [--out <dir>] [--host <name>\|--local] [-only-testing:<test>]` | The device matrix (`docs/device-matrix.md`): the capture tests, and the UI tests you name, on one simulator per screen class and setting from the Mac's set, one at a time; a contact sheet per screen in `<out>/sheets/`. Runs on the test Mac (`PLAIN_TEST_HOST`) when one is set; see "Test Macs". |
+| `scripts/ci.sh` | Not used since 2026-12-11: it pushed a `ci/**` branch to start a run on GitHub's hosted runners, and that push starts nothing now (`docs/testing.md`, "CI"). |
+| `scripts/phone-check.sh [--out <dir>] [--no-reinstall]` | The phone check on the test iPhone, through the queue's `device` host: live motion, a held message's haptics, a countdown's Live Activity and the scanner's camera, each proven by the app's hardware counts. `scripts/testflight.sh` runs it beside every archive and stops the upload on a failure. Writes `<dir>/verdict` (pass, fail or away), then puts a normal Plain Dev back. See `docs/testing.md`, "The phone check". |
+| `scripts/phone-smoke.sh [--tap-in]` | The phone smoke: Messages' notification extension and countdowns on the spare test iPhone, from a scripted sender on the dev server, through the queue's `device` host. Before a Messages feature's first TestFlight. See `docs/testing.md`, "Phone smoke". |
 | `scripts/shot.sh <name>` | Screenshots every active display of the device into `build/shots/<name>-<display>.png` (the Duo's two, or a single-display iPhone's one). |
 
 Package tests: `scripts/check.sh` picks and runs them. A bare `swift test` runs on macOS only and
@@ -30,8 +32,8 @@ the sanitizers: `PLAIN_STRESS_SCALE=20 swift test --filter FuzzStressTests`,
 Tests on the owner's device are isolated. Every UI, perf and capture launch goes through `XCUIApplication.isolated()`, which adds `-PlainInMemoryStore` (or a test adds `-PlainTestStore`), and the app honors these in Debug and Release (`TestIsolation` in BrowserCore). An isolated run uses a temporary database, tab state, thumbnails, downloads and TipKit store, a separate defaults suite, its own website data store (never the default one, so the owner's cookies and logins are never read or changed) and a private pasteboard. It never changes the Home Screen icon or adds to Photos. Browse for Me's hidden pages (results and sources) always load in a non-persistent store made for each run, in tests and in real use, so they never touch the tabs' store; UI tests run them scripted (`-PlainTestSummaries`: no network, a scripted model) and the engine tests read saved pages from a local server. Apple Intelligence's availability is fixed in isolated runs too: an ineligible phone, or the states listed by the Debug `-PlainAIAvailability off,available` (one per check, the last kept; `OnDeviceAI` in ShellUI). Only WebKit's compiled blocking lists stay shared: a cache built from the bundled lists, with no user data.
 `IsolatedApplication` refuses to launch without the argument and terminates the app if no `plainTestIsolation` marker shows. Once the database is open, migrated and attached, the marker's value gains `store:ready` (`waitForStoreReady()`): tests wait for the store with it instead of driving the UI, so it works in every layout.
 The system hooks are isolated too: an isolated run's App Group is a folder of its own
-(`AppGroup.containerURL`), and it never indexes into or clears Spotlight, reloads widgets, offers
-Handoff or updates the App Shortcuts' parameters (`SystemSync.live` gives it stand-ins, and
+(`AppGroup.containerURL`), and it never clears Spotlight, reloads widgets or offers Handoff
+(`SystemSync.live` gives it stand-ins, and
 `CoreSpotlightIndex`, `WidgetCenterReloader` and Handoff check `TestIsolation.isActive` again).
 The hosted unit tests (`PlainTests`) get `-PlainInMemoryStore` for their host app from
 `Smoke.xctestplan` and `Check.xctestplan`, and stop if the host is not isolated. `SystemCaptureTests` runs on simulators
@@ -40,11 +42,11 @@ only: it adds widgets to the Home Screen.
 
 WebKit tests (`WebEngineTests`, `ContentBlockingTests`) need an iOS simulator; on macOS only their
 pure parts run. `scripts/check.sh` runs them on an iPhone 17 simulator (`scripts/test.sh
---package-ios`); by hand, on one of your own `plain-*` simulators:
+--package-ios`). Never use a set simulator by hand; to run one package target on a simulator, run
+`scripts/test.sh --package-ios` through the queue so it claims and resets a set:
 
 ```sh
-cd Packages/PlainKit
-xcodebuild test -scheme PlainKit-Package -destination id=<udid> -only-testing:WebEngineTests
+~/.claude/scripts/plain-remote.zsh <host> <lane> 'scripts/test.sh --swift none --package-ios <Target> --no-ui'
 ```
 
 They serve pages from a local HTTP server on 127.0.0.1 and print timings as `[plain-measure]`
@@ -54,8 +56,9 @@ lines.
 
 Every build, test and perf job runs on a test Mac (test Mac 1 or test Mac 2), never on this one,
 so the owner can keep working here. Every job goes through the shared queue,
-`~/.claude/scripts/plain-remote.zsh <host> <lane> '<command>'`: two job slots per test Mac, one job
-per lane at a time, build and tests batched into one job. `scripts/check.sh` uses it for you.
+`~/.claude/scripts/plain-remote.zsh <host> <lane> '<command>'`: two job slots per test Mac (and one
+or two on this Mac, `local`, nice'd), taken in arrival order, one job per lane at a time, build and tests
+batched into one job. `scripts/check.sh` uses it for you.
 
 The repo never names a machine. The test Macs are aliases in the gitignored `scripts/local.env`:
 `PLAIN_BUILD_HOSTS="mac1=<ssh host> mac2=<ssh host>"`, in the order jobs prefer them (mac1 is the
@@ -69,8 +72,8 @@ back:
 ```sh
 scripts/matrix.sh --quick --out build/matrix        # on PLAIN_TEST_HOST when set
 scripts/matrix.sh --quick --host <name>             # this run only
-scripts/matrix.sh --quick --host auto:<name>        # this Mac's shared slot if free, else <name>
-scripts/matrix.sh --quick --host local              # wait for this Mac's shared slot
+scripts/matrix.sh --quick --host auto:<name>        # one of this Mac's shared slots if free, else <name>
+scripts/matrix.sh --quick --host local              # wait for one of this Mac's shared slots
 scripts/matrix.sh --quick --local                   # on this Mac, outside the slot (avoid)
 ```
 
@@ -78,7 +81,9 @@ Every job, from an agent or a script, goes through one queue: `scripts/lib/plain
 installed as `~/.claude/scripts/plain-remote.zsh` (the path sessions call) by
 `scripts/install-plain-remote.sh`, which checks the syntax and replaces the file atomically (jobs
 already running keep their copy). `scripts/lib/remote.zsh` (`matrix.sh --host`),
-`scripts/perf-ab.sh` and `scripts/check.sh` call the repo copy, so the slot protocol lives in one file.
+`scripts/perf-ab.sh` and `scripts/check.sh` call the installed copy too (the repo copy only where
+none is installed), so every lane runs the same queue whatever its checkout holds, and a new one
+holds for all of them once it is installed.
 
 ```sh
 ~/.claude/scripts/plain-remote.zsh mac1 <lane> 'scripts/build.sh && cd Packages/PlainKit && swift test --filter X'
@@ -86,10 +91,24 @@ rsync -az <mac1>:plain-lanes/<lane>/build/<path> build/      # bring results bac
 ssh <mac1> 'rm -rf ~/plain-lanes/<lane>'                     # once, when the lane's work is done
 ```
 
-- This Mac (`local`, or `auto:<name>` while it is free) has one job slot shared by every lane:
-  `/usr/bin/lockf /tmp/plain-local.lock`, run with `nice -n 10`, in the checkout itself. After the
-  job the matrix removes its build output (`build/sim`, `build/build.log`) and its simulators.
-  `auto:` falls back to the test Mac at once when the slot is taken.
+- This Mac (`local`, or `auto:<name>` while a slot is free) has job slots shared by every lane,
+  run with `nice -n 10` in the checkout itself: `/usr/bin/lockf` on `/tmp/plain-local.lock`
+  (slot `local` in the log) and, once `PLAIN_LOCAL_SLOTS=2` is set in the main checkout's
+  `scripts/local.env` (or the environment), `/tmp/plain-local-2.lock` (slot `local-2`; owner,
+  2026-12-10: 14 cores and 36 GB free for it). One job per checkout runs here at a time (they would
+  share its `build/`), under a checkout lock taken with the slot. The jobs of a checkout keep their
+  own order too (`<checkout lock>.line`): one that waits for its checkout goes before the
+  checkout's next job, even one queued right after the running job ended. After the job the matrix removes
+  its build output (`build/sim`, `build/build.log`) and shuts down its simulators. `auto:` falls back to the
+  test Mac at once when the slots are taken or other jobs wait for them.
+- Turn the second slot on (`PLAIN_LOCAL_SLOTS=2`) only when both hold: no job is waiting or
+  running on this Mac that started before the switch (a queue copy from before 2026-12-10 knows one
+  slot and no checkout lock, so a job of its checkout could start beside it; a newer one started
+  with one slot holds its place in line for a slot it cannot use, until it runs), and every lane that queues jobs here runs scripts
+  from this change or later: the Device Hub lock in `duo-fold.sh` and the per-slot simulator sets
+  in `scripts/lib/sim.zsh` (`test.sh`, `matrix.sh` and `perf-gate.sh`). Until
+  then two jobs here could press Device Hub at the same time or share a simulator. Unset it to go
+  back.
 - It copies the checkout's sources to `<host>:~/plain-lanes/<lane>` with rsync (no `.git`, no
   build output, no `.claude`, no `local.env`), adds the gitignored signing config from the main
   checkout, and commits a snapshot there, since the scripts call git.
@@ -101,8 +120,47 @@ ssh <mac1> 'rm -rf ~/plain-lanes/<lane>'                     # once, when the la
   itself removes lanes no job has used for 2 days (`.plain-lane` in the lane marks its last job).
 - It runs the command in a login shell (for Homebrew's PATH) in one of the host's two job slots
   (`/usr/bin/lockf` on `/tmp/plain-sim-1.lock` and `/tmp/plain-sim-2.lock`): whichever frees
-  first, polled every 20 s. While another lane's priority mark (`/tmp/plain-priority.<lane>`,
-  under 3 hours old) is on the host, it waits. Expect to queue behind other lanes.
+  first, polled every 20 s. A priority job also leaves a mark (`/tmp/plain-priority.<lane>`)
+  holding its ticket; an empty mark under 3 hours old (from a queue copy older than 2026-12-10)
+  keeps the other lanes off that host, as before. Queue copies from before 2026-12-10 honor any
+  mark for 3 hours, so a mark of this version is dated 2 minutes short of that and written again
+  every round while its job waits: it lapses at most 2 minutes after the job starts, leaves the
+  line to sync, or is killed. Expect to queue behind other lanes.
+- Waiting jobs run in arrival order on each host (2026-12-10; before, a lane that queued its next
+  job right after one ended took the slot ahead of jobs that had waited for hours). Before its
+  first try a job puts a ticket in `/tmp/plain-queue` (this Mac's own slots: `/tmp/plain-queue/local`)
+  on every host it may use and refreshes it each round; it takes a slot only when the jobs with
+  live tickets ahead of it there, oldest first, each taking a free slot they can use, leave one it
+  can use. A priority job goes ahead of the others (priority jobs in arrival order).
+  The arrival time comes from the clock of the Mac that queues the job; every lane queues from this
+  Mac, so one clock orders them all.
+  A both-slot job (`PLAIN_REMOTE_SLOTS=2`) at the front keeps later one-slot jobs off that host
+  until both slots are free, so it is never starved. A ticket not refreshed for 90 s is dead (its
+  job was killed) and the next job removes it. A job removes its tickets when it starts or ends,
+  on a signal too (a caller's time limit, SIGALRM: exit 142). The answer a job polls while it
+  waits only says when to try: the one that decides is asked again from inside the slot once the
+  job holds it, so a job whose go is old, or that an older job lined up behind meanwhile, lets the
+  slot go and waits again. The slot locks still decide who runs, so a job never runs twice. There
+  is no lock around a line, so a suspended job holds nothing but its ticket, which runs out.
+  Copies of the queue from before 2026-12-10 that
+  are still waiting have no ticket and take any free slot, as they did: they can go ahead of newer
+  jobs until each has run or hit its caller's time limit (not every caller sets one), and an old
+  both-slot waiter (perf A/B) can wait as long as one-slot jobs keep a slot busy, as before. Arrival
+  order holds fully once those have drained.
+- Simulator slots (2026-12-10): `PLAIN_SIM_SLOTS` in the main checkout's `scripts/local.env` (or
+  the environment), alias=count pairs (`"mac2=1"`; `local` is this Mac), says how many of a host's
+  slots may run a simulator job; a host it does not name runs one in every slot. Test Mac 2 (16 GB)
+  swaps with two simulators, so it gets `mac2=1`: its first slot runs any job, its second only
+  build jobs. A job is a simulator job unless it says `PLAIN_REMOTE_KIND=build` (no simulator:
+  builds, macOS package tests, lint); `scripts/check.sh` says so itself for a run of macOS package
+  tests only. On a host with fewer simulator slots than slots, a build job runs only in the
+  build-only slot (2026-12-15: a build in the simulator slot made a priority simulator job wait
+  with the build-only slot empty) and may go past an older simulator job that waits for a simulator
+  slot (it never needs that slot). Two build jobs there run one after the other. A running build job says so beside its
+  slot lock (`<lock>.build`, its pid and start time); any other running job counts as a simulator, a job of a
+  queue copy from before 2026-12-10 too, so no new simulator job starts beside it. Those copies know
+  no kinds, though: until the ones still waiting have drained, one of them may start a simulator in
+  the second slot beside a new simulator job.
 - Every job appends one line to the host's `~/plain-lanes/.queue.log` (this Mac:
   `~/Library/Logs/plain-queue.log`), tab-separated: lane, host, slot, queued, started and ended
   (epoch seconds), wait and run (seconds), exit status. The job ends with
@@ -110,66 +168,34 @@ ssh <mac1> 'rm -rf ~/plain-lanes/<lane>'                     # once, when the la
 - Options for scripts, in the environment: `PLAIN_REMOTE_SLOTS=2` takes both slots of the host at
   once or neither (never one while waiting for the other), `PLAIN_REMOTE_SYNC=0` skips the sync,
   `PLAIN_REMOTE_WAIT=<s>` gives up waiting after `<s>` seconds and `PLAIN_REMOTE_TRY=1` after one
-  round (exit 75, nothing ran; a command's own exit 75 is passed on once, never retried).
+  round (exit 75, nothing ran; a command's own exit 75 is passed on once, never retried). Inside
+  a slot a command's 75 travels as 76 with a record beside it, so a 75 from the slot lock always
+  means "taken, nothing ran"; a try that found the slot taken leaves a record saying so on the
+  host. Without its record (a cleaned `/tmp`, a reboot) a command's 75 ends as 76, and a lost
+  answer ends the job with 1 ("it may have run"): a job never tries again without proof.
   `PLAIN_PRIORITY=1` marks the job as priority.
 - `scripts/matrix.sh` pulls `build/matrix-out` back into `--out`: shots, sheets, logs and
   `summary.txt`, without the result bundles. A host without ImageMagick makes no sheets; the Mac
   that pulls the results makes them.
 - Device Hub needs the host's logged-in GUI session and Accessibility access for whatever runs
-  `osascript` there (over ssh, `sshd`). Without it ("osascript is not allowed assistive access",
+  `osascript` there (over ssh, `sshd`). Only the test Macs named in `PLAIN_FOLD_HOSTS` get the
+  Duo's inner rows (`docs/device-matrix.md`, "Running it"); add one only after a real inner row
+  was captured there. Without it ("osascript is not allowed assistive access",
   in `<row>/duo-fold.log`) the Duo's closed rows keep the simulator's default fold (closed), the
-  inner rows use the resizable window, and `summary.txt` says so. Granting it takes the host's
+  inner rows are NOT captured (the run says so and exits 1; `--resizable` for the stand-in).
+  A locked screen does the same: System Events sees no Device Hub window or menu. Granting it takes the host's
   System Settings (Privacy & Security > Accessibility), from its screen or Screen Sharing.
-- Clean up when you finish: delete your `plain-*` simulators on the host (the matrix deletes its
-  own) and remove the lane (`remote_clean <host> <lane>`, or `ssh <host> 'rm -rf
-  ~/plain-lanes/<lane>'`).
+- Clean up when you finish: remove the lane (`remote_clean <host> <lane>`, or `ssh <host> 'rm -rf
+  ~/plain-lanes/<lane>'`). Scripts shut down the set simulators they use; never delete set devices.
 
 The test Macs need Xcode with the iOS 27.2 runtimes (and the Duo's), XcodeGen and jq.
 
 ## GitHub Actions
 
-`.github/workflows/ci.yml` runs on GitHub's standard hosted runners (`xcode-27`: Xcode 27.2,
-the iOS 27.2 and iPhone Duo runtimes, 3-core M1, 7 GB). They are free for a public repository;
-never use a larger runner label (`-large`, `-xlarge`), which is billed. Why and the numbers:
-`docs/research/build-test-speed.md`.
-
-- It runs on a push to `dev` (tier 2: `swift test`, the package tests on iOS, the Check plan),
-  nightly on `dev` (tier 3; GitHub starts schedules only from `main`), and on a push to a `ci/**`
-  branch. See `docs/testing.md`, "CI". Never on pull requests, so a fork can't start it, and it
-  has no secrets: nothing there signs, uploads or reaches the device.
-- `scripts/ci.sh` is the way in. It pushes one commit with no parents (HEAD's tree, plus
-  `.github/ci-request.json` with the options) by "Plain CI" to `ci/<lane>`, so no history and no
-  author email goes up; uncommitted changes are not included. It waits for the run, prints each
-  job's result and the Smoke tests' times, lists per device the tests that did not pass (failed,
-  timed out, or never ran), brings matrix rows back into `build/ci-matrix` (sheets
-  made here), and deletes the branch and the run (`--keep` keeps them).
-- The default run: `swift test`, then the Smoke plan on the Duo and the iPhone 17, three runners
-  each (`scripts/lib/smoke-shards.zsh` splits it by test class and checks that every class is in
-  exactly one shard). The same tests as `scripts/test.sh` with no options, with the runners' own
-  time limits (300 s a test, 600 s at most, against 120 s and 300 s on a test Mac: the 3-core
-  runners are about twice as slow). `--tests` runs only the
-  tests you name; `--matrix quick|full` (with `--rows`, `--matrix-tests`) adds matrix rows.
-- A hosted pass counts (nothing is retried). A hosted failure does
-  not yet: the 3-core runners fail about 20 Smoke tests a run on timeouts and launches that pass
-  on a test Mac. Rerun the listed ones there (`-only-testing:`) before calling them failures.
-  Known (2026-12-08, lane ci-smoke): the Check plan's `DownloadsTests/testAttachmentsAndUnshowableTypesDownload`,
-  `EngineTests/testReaderOpensOnAnArticleAndBackReturnsToThePage`, `PrivateLockTests/testLocksAfterLeavingAndUnlocks`
-  and `PrivateModeTests/testEveryCloseStaysPrivate` (and now and then `GestureTests/testLeadingEdgeSwipeReturnsToTheOpener`)
-  fail on every hosted run since CI began on 2026-12-06 (`7d24ded3`), alone too, and pass on
-  the test Macs. On the runner a WebKit load sometimes never finishes: the attachment stays
-  loading, the reader's web view never finishes its load (the pill already says Reader), the
-  private page or the opener never shows. The runner's spindump shows three of Plain's Swift
-  task threads blocked for minutes in a system call that waits on Plain itself, which on 3
-  cores is the whole cooperative pool. Not reproduced on a test Mac, not even with a one-thread
-  pool (`LIBDISPATCH_COOPERATIVE_POOL_STRICT=1`). Tried with no change: a quiet template clone
-  instead of a fresh simulator, and booting the simulator before the tests. Longer waits do
-  not help: a run either finishes in seconds (the first download's toast in about 7 s) or not
-  at all.
-- Logs and artifacts are public while the run exists. Print and upload only what the repository
-  already shows. Failure results are kept 3 days at most.
-- What stays on the test Macs and this Mac: anything that needs Device Hub (the Duo's real inner
-  screen; hosted matrix rows use the resizable window), the perf gate, the device, signing and
-  TestFlight (`plain-release.zsh`).
+Not used for tests since 2026-12-11 (owner): tests run on the test Macs through the job queue.
+`.github/workflows/ci.yml` starts by hand only, and nothing should start it; `scripts/ci.sh` no
+longer starts a run. See `docs/testing.md`, "CI". `.github/workflows/uptime.yml` still asks the
+production addresses every 10 minutes from `main`.
 
 ## Device setup
 
@@ -242,8 +268,8 @@ Simulator builds sign without a team, and the group works there too. Tests:
 - `PlainUITests/SystemTests` (Smoke): the `plainbrowser:` links end to end, with the scheme of the
   app under test (`PlainLinkScheme` in `PlainUITests/Info.plist`), so a Plain Dev run never sends a
   link to the TestFlight app.
-- `SystemIntegrationTests` (PlainKit): links, the shared file, the Spotlight sync against a fake
-  index and the widget timeline run with `swift test`; on a simulator they also render the widget
+- `SystemIntegrationTests` (PlainKit): links, the shared file, the sync and its one-time
+  Spotlight clear against a fake index (nothing ever indexed) and the widget timeline run with `swift test`; on a simulator they also render the widget
   faces to PNGs:
   `TEST_RUNNER_PLAIN_WIDGET_SHOTS=$PWD/build/widgetshots xcodebuild test -scheme PlainKit-Package -destination id=<udid> -only-testing:SystemIntegrationTests`.
 - `PlainUITests/SystemCaptureTests`: the widgets on the Home Screen and Plain's actions in
@@ -286,8 +312,7 @@ does not match.
 | `memoryMB` | `testMemoryWithTenTabs`: `XCTMemoryMetric`'s absolute physical footprint of the app process with ten local pages in tabs, after the gallery shows them. WebKit's processes are not counted. |
 | `heavyHitchMsPerS` | `testHeavyPageScrollHitches`: `XCTHitchMetric` while scrolling TestServer `/big` (6,300 elements, 4,000 rules) with Appearance set to Dark, so dark pages darken it. Device only. |
 
-- **Simulator (default):** trend only since 2026-12-04; the A/B below is the simulator check. Runs on the `plain-perf-duo` simulator (iPhone Duo; `PLAIN_SIM_PREFIX`
-  renames it), shut down afterwards and deleted when the run created it. Fails on a test failure or on a regression of more than 20%
+- **Simulator (default):** trend only since 2026-12-04; the A/B below is the simulator check. Claims a simulator set, runs on its iPhone Duo (reset before the run), and shuts it down afterwards. Fails on a test failure or on a regression of more than 20%
   (`simRegressionTolerance` in `perf/budgets.json`) against the previous `sim` row for the same
   metric. Simulator numbers are not comparable to the device budgets.
 - **Device:** `scripts/perf-gate.sh --device` or `PLAIN_PERF_TARGET=device`. Fails when a metric
@@ -350,7 +375,7 @@ scripts/perf-ab.sh perf-baseline --tests testLaunch,testKeystrokeToSuggestions -
   `--metrics` pick by hand; `--force` measures a diff without app code.
 - **Two queued jobs** (`scripts/lib/plain-remote.zsh`, no sync): the builds in one job slot
   (Release, `~/plain-lanes/<lane>-ab-<stamp>`), then the rounds holding both of that Mac's slots,
-  taken together or not at all, on one `plain-<lane>-ab-<stamp>` simulator. It never holds one
+  taken together or not at all, on the Mac's simulator set's iPhone Duo (reset before use). It never holds one
   slot while it waits for the other; past `simAb.quietWaitSeconds` (40 min) without both free it
   refuses (exit 3) and can be run again. `PLAIN_PRIORITY=1` keeps other lanes' new jobs off the
   host until it starts (it drains the host), for when an A/B must run on a busy host.
@@ -370,7 +395,7 @@ scripts/perf-ab.sh perf-baseline --tests testLaunch,testKeystrokeToSuggestions -
 - Output: a table per metric (base median, candidate median, difference, interval, margin,
   verdict: better, same, worse or inconclusive), `build/perf-ab/<stamp>/` (report, samples, logs),
   and two `sim-ab` rows in `docs/perf-log.md` (`--no-log` skips them; metrics not measured show
-  `—`). It removes its simulator and its folder on the test Mac when it ends.
+  `—`). It shuts down the simulator and removes its folder on the test Mac when it ends.
 - Exit codes: 0 nothing worse (or nothing to measure), 1 a metric worse or a test the candidate
   failed and the base passed, 2 build or setup failure, 3 the host stayed busy (refused, try again
   or the other Mac) or the deadline passed, 4 a metric still inconclusive after the last round or
@@ -379,28 +404,67 @@ scripts/perf-ab.sh perf-baseline --tests testLaunch,testKeystrokeToSuggestions -
 
 ## Simulators
 
-Create your own, named `plain-*`, and never touch others: other agents share the machine. The
-scripts use `plain-duo`, `plain-17` and `plain-perf-duo`; set `PLAIN_SIM_PREFIX` (e.g. `plain-r`) to
-get your own set. Delete yours when you finish
-(`xcrun simctl delete <udid>`).
+Every Mac keeps one fixed set of simulators per test slot, managed by `scripts/lib/sim.zsh`. Never
+create, delete or boot simulators by hand, and never delete set devices.
 
-Templates: a brand-new simulator spends its first boot setting itself up, minutes of CPU on a
-loaded test Mac. `scripts/test.sh` and `scripts/matrix.sh` therefore make their simulators with
-`sim_new` (`scripts/lib/sim.zsh`): a clone of `plain-template-v3-<device type>-<runtime>`, a
-simulator made once per Mac, booted once until its setup was done, and shut down. v3 templates
-disable background daemons no job needs (Apple Intelligence, Siri, speech, Fitness, photo
-analysis: `SIM_QUIET_LABELS`) and the wallpaper (poster) extensions the iOS 27.2 runtime keeps
-relaunching; clones inherit it. An idle booted simulator went from 178 to about 8 CPU-seconds per
-minute (test Mac 2, 2026-12-06), and Settings, the Home Screen and screenshots still work. Below 25 GB free no v3 is made and an existing v1 template is
-cloned instead. Each clone is
-its own full copy; nothing boots or changes a template after it is made, so no state is shared
-between jobs. Your own scripts can do the same: `source scripts/lib/sim.zsh; udid=$(sim_new
-plain-<you>-17 com.apple.CoreSimulator.SimDeviceType.iPhone-17
-com.apple.CoreSimulator.SimRuntime.iOS-27-2)`, then `sim_boot $udid`. The templates stay on the
-Mac on purpose: never delete a `plain-template-*` simulator in your cleanup (it is remade on
-demand if you do, at the cost of one first boot). `PLAIN_SIM_TEMPLATES=0` makes every simulator
-from scratch, as before. The perf gate keeps making its own simulator from scratch, so its
-numbers stay comparable with the earlier rows of `docs/perf-log.md`.
+- **Naming.** Set 1 uses each device type's own name (`iPhone 17`, `iPhone Duo`, `iPad Pro 13-inch
+  (M5)`). Set `n > 1` appends ` (<n>)`, such as `iPhone 17 (2)`. Set 1 adopts Xcode's stock devices
+  when name, device type and runtime match; missing devices are created on first use. Jobs never
+  delete simulators: an unavailable device from a removed runtime is left alone, and a new available
+  device with the same plain name is created and pinned instead.
+- **Pin file.** `~/Library/Developer/plain-sim-set.json` holds the set count (`sets`, default 2, at most 8)
+  and each pinned UDID per set and device type, written atomically under `/tmp/plain-simset-pin.lock`
+  after validating the JSON before and after writing. A broken (corrupt or empty) pin file makes
+  claims fail closed; recover with `scripts/sim-set.sh --sets <n>`, which moves the broken file
+  aside to `plain-sim-set.json.bad-<epoch>` and writes a new one (pins are then re-found by name
+  on the next job). A pinned UDID is accepted only when its exact name, device type, runtime and
+  availability match and no other set or type pins it; the locked writer refuses a UDID already
+  pinned to another set or type.
+- **Claim lock and reconcile.** A job calls `sim_set_claim`, which holds an exclusive `zsystem flock`
+  on `/tmp/plain-simset-<n>.lock` for the life of the shell (`sim_set_claim_extra <n>` claims a
+  second set for two-device jobs such as `nearby-pair.sh`). Each claim attempt takes
+  `/tmp/plain-simset-maint.lock` shared while acquiring its set lock so `--cleanup-old` cannot race
+  a new claim. Lock creation or open errors fail the job at once; only a held lock waits. On claim,
+  any device pinned to that set (validated for exact name, device type, availability and sole
+  ownership) that was left booted by an earlier job is shut down (`_sim_set_shutdown`) before use. Operational errors reading the pin file or querying `simctl`
+  fail the claim and release the set lock. After claiming its set, `sim_set_claim` also tries each
+  other configured set once without waiting (under the same shared maintenance-lock rule),
+  reconciles any free set with a device left booted, and releases that lock at once (errors print a
+  line and do not fail the claim). On exit (including `INT`, `TERM` and `HUP`),
+  `sim_set_release_devices` shuts down every device the job used (reporting any failure on stderr
+  while preserving exit status). Every script shutdown uses `_sim_set_shutdown` (bounded and
+  checked) or `sim_set_release_devices` on exit. If a job is killed, the kernel frees the set lock when the claiming
+  shell exits; orphaned children do not hold the lock and are stopped by the next claim's shutdown.
+- **Reset by restore (erase fallback).** Before touching a device's folder, `sim_set_reset` confirms
+  it is shut down (`_sim_set_shutdown`, polling `simctl` up to 120 s with 30 s per-call timeouts;
+  the job fails if shutdown is not confirmed). All device-folder file operations run directly in the
+  claiming shell, never inside a subshell, pipeline or background job. It removes stale `data.restore.*` and `data.old.*`
+  folders, clones `plain-clean/` into `data.restore.<pid>` with `cp -cR`, moves live `data/` aside
+  to `data.old.<pid>`, moves the staged copy into `data/`, and then removes `data.old.<pid>`, so a
+  kill mid-publish is fully repaired by the next reset while keeping stable UDIDs and no extra
+  simulators. The clean copy is primed once per runtime build (`sim_set_prime`, staged through
+  `plain-clean.new.<pid>` before replacing `plain-clean/` and writing `plain-clean-ready`; any
+  invalidation removes `plain-clean-ready` before `plain-clean/`): erase, first boot until setup
+  settles, quiet the daemons, confirmed shutdown and staged clone of `data/`. Restore is an APFS
+  clone and needs no free space, so the 25 GB free-space threshold applies to priming only: reset
+  falls back to `xcrun simctl erase` when priming is needed with under 25 GB free, when priming or
+  the restore copy fails (removing any partial or bad clean copy), or when `PLAIN_SIM_RESET=erase`.
+- **Quiet daemons.** Kept from the earlier template work: before saving `plain-clean/`,
+  `sim_set_prime` disables background daemons no job needs (`SIM_QUIET_LABELS`: Apple Intelligence,
+  Siri, speech, Fitness, photo analysis) with `launchctl disable` and turns off the wallpaper
+  (poster) extensions the iOS 27.2 runtime keeps relaunching with `pluginkit -e ignore`. Every
+  restore inherits these settings, while Settings, the Home Screen, Spotlight, App Intents and
+  screenshots keep working. An idle booted simulator went from 178 to about 8 CPU-seconds per
+  minute (test Mac 2, 2026-12-06).
+- **Overrides.** `PLAIN_SIM_SET=<n>` (1..8) claims only set `n`; `PLAIN_SIM_SETS=<n>` (1..8) overrides the set
+  count; `PLAIN_SIM_RESET=restore|erase` picks the reset mode (default `restore`). `PLAIN_SIM_SET`
+  and `PLAIN_SIM_SETS` apply on the Mac that runs the job (`check.sh`, remote `matrix.sh` runs and
+  `perf-ab.sh` forward only `PLAIN_SIM_RESET`).
+- **Managing sets.** `scripts/sim-set.sh --list` shows this Mac's sets (set, name, UDID, state,
+  primed: `yes`, `stale`, or `no` via `_sim_set_clean_ok`); `--sets <n>` writes the set count (1..8) to the pin file; `--cleanup-old` holds all four queue
+  slot locks unconditionally, takes `/tmp/plain-simset-maint.lock` exclusive, and holds every set
+  lock for the whole check and deletion (refusing if any lock is held or unless every `plain-*` simulator is
+  shut down), and deletes legacy `plain-*` simulators only.
 
 Duo simulator: device type `iPhone Duo`, runtime `com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4`.
 Set the fold state from the Device Hub (Closed / Partially Open / Open); `simctl` has no command
@@ -448,7 +512,7 @@ A UI test that waits 60 s per step ("App animations complete notification not re
 XCUITest calls the app idle only when UIKit's animation states have stopped as often as they
 started (it counts `UIViewAnimationState`'s `animationDidStart:` and `animationDidStop:finished:`;
 plain Core Animation such as the caret's blink is not in that count). Run the test with
-`TEST_RUNNER_PLAIN_MATRIX_ARGS=-PlainIdleProbe` (Debug builds): once a second the app writes
+`TEST_RUNNER_PLAIN_MATRIX_ARGS=-PlainIdleProbe`, or `scripts/matrix.sh --app-arg -PlainIdleProbe`, which also brings the log back as `<out>/<row>/plain-idle-probe.log` (Debug builds): once a second the app writes
 `tmp/plain-idle-probe.log` in its data container (`xcrun simctl get_app_container <udid>
 dev.abrahamgonzalez.plainbrowser data`) with each UIKit animation state still open after 2 s (its
 animations' key paths, layers and the stacks that added them), each property animator still
@@ -461,9 +525,9 @@ runs only: no drag lift under the menu).
 
 ## TestFlight
 
-Every TestFlight build keeps the version in `project.yml` (`MARKETING_VERSION`) with a new build number: a new version puts its first build through a full Beta App Review, while later builds of a known version pass at once (owner, 2026-12-07). TestFlight builds from `dev` stay at `0.1.0` until the App Store release is out (owner, 2026-12-09, final: "bring it all back to 0.1.0 in dev and we don't go into 1.0 until prod is out"). `1.0` is set only on the release candidate merged into `main` for the App Store. Three builds were uploaded as 1.0 on 2026-12-09 and expired the same day; internal testers get every upload at once, external testers (Public Beta) only after beta review, which a known version passes immediately. Change it only when App Store Connect closes a version: once 1.0 is approved, it takes no more builds of 1.0 or lower, so the next build needs `1.0.1` (a hotfix) or `1.1`, with a matching App Store version.
+Every TestFlight build keeps the version in `project.yml` (`MARKETING_VERSION`) with a new build number: a new version puts its first build through a full Beta App Review, while later builds of a known version pass at once (owner, 2026-12-07). `dev` carries the version after the one submitted: `1.0.1` since 1.0 was submitted (owner, 2026-12-22; it was `0.1.0` before), because TestFlight hides a lower version behind a live higher one. `1.0` lives on `release/1.0.0`. Three builds were uploaded as 1.0 on 2026-12-09 and expired the same day; internal testers get every upload at once, external testers (Public Beta) only after beta review, which a known version passes immediately. Change it only when App Store Connect closes a version: once 1.0 is approved, it takes no more builds of 1.0 or lower, so the next build needs `1.0.1` (a hotfix) or `1.1`, with a matching App Store version.
 
-Ship when the tests pass: the perf A/B runs alongside and never holds a build. A bug testers hit gets a small hotfix lane: the fix, `dev`, and a TestFlight build from `dev`, quickly. TestFlight builds are cut from `dev`; `main` moves only for an App Store release candidate (owner, 2026-12-09).
+Ship when the tests pass: the perf A/B runs alongside and never holds a build. A bug testers hit gets a small hotfix lane: the fix, `dev`, and a TestFlight build from `dev`, quickly. TestFlight builds are cut from `dev`; fixes to a submitted or released version are built from its `release/<version>` branch (`docs/workflow.md`, "Branches").
 
 `scripts/testflight.sh <notes-file> [--build N] [--skip-upload] [--cloud | --auto] [--app-store] [--dry-run]` ships the current checkout:
 

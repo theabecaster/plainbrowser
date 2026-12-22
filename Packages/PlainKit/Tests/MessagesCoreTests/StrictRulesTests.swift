@@ -33,6 +33,54 @@ import Testing
         #expect(try StrictJSON.parse(v.serialized()) == v)
     }
 
+    @Test func strictJSONValidateMatchesParseAndNumberRules() throws {
+        func validate(_ s: String, allowRelevanceScore: Bool = false) throws {
+            try StrictJSON.validate(Data(s.utf8), allowRelevanceScore: allowRelevanceScore)
+        }
+        // Valid objects, arrays, escapes, Unicode, max int, many keys (> 12 triggers Set promotion).
+        try validate(#"{"a":1,"b":[true,false,null,"x","😀","\ud83d\ude00","é"]}"#)
+        try validate(#"{"é":1,"e\u0301":2}"#)
+        try validate("9007199254740991")
+        let manyKeys = "{" + (0..<20).map { #""k\#($0)":\#($0)"# }.joined(separator: ",") + "}"
+        try validate(manyKeys)
+        let dupAfterMany = "{" + (0..<15).map { #""k\#($0)":\#($0)"# }.joined(separator: ",") + #","k0":99}"#
+        #expect(throws: JSONError.duplicateMember) { try validate(dupAfterMany) }
+        // Duplicate keys including escaped forms and empty keys.
+        #expect(throws: JSONError.duplicateMember) { try validate(#"{"a":1,"a":2}"#) }
+        #expect(throws: JSONError.duplicateMember) { try validate(#"{"a":1,"\u0061":2}"#) }
+        #expect(throws: JSONError.duplicateMember) { try validate(#"{"":1,"":2}"#) }
+        // Invalid UTF-8, lone surrogates, noncharacters (escaped & literal including plane 1+).
+        #expect(throws: JSONError.invalidUTF8) { try StrictJSON.validate(Data([0x22, 0xC3, 0x28, 0x22])) }
+        #expect(throws: JSONError.invalidUTF8) { try StrictJSON.validate(Data([0xFF])) }
+        #expect(throws: JSONError.invalidUTF8) { try StrictJSON.validate(Data([0x22, 0xF0, 0x9F, 0xBF, 0xBE, 0x22])) } // U+1FFFE
+        #expect(throws: JSONError.invalidUTF8) { try validate(#""\ud800""#) }
+        #expect(throws: JSONError.invalidUTF8) { try validate(#""\udc00\ud800""#) }
+        #expect(throws: JSONError.invalidUTF8) { try validate(#""\uffff""#) }
+        #expect(throws: JSONError.invalidUTF8) { try StrictJSON.validate(Data([0x22, 0xEF, 0xB7, 0x90, 0x22])) }
+        // Syntax and depth errors.
+        for bad in ["", "{", "[1,]", "{\"a\":1,}", "01", "1.", "+1", "\"a\nb\"", "nul", "{} x", "\u{FEFF}{}", "'a'", "\"\\x\""] {
+            #expect(throws: JSONError.syntax) { try validate(bad) }
+        }
+        #expect(throws: JSONError.tooDeep) { try validate(String(repeating: "[", count: 40) + String(repeating: "]", count: 40)) }
+        // Number range rules and aps.relevance-score.
+        for badNum in ["9007199254740992", "-1", "1.5", "1e2", "-0"] {
+            #expect(throws: DecodingError.self) { try validate(badNum) }
+        }
+        #expect(throws: DecodingError.self) { try validate(#"{"aps":{"relevance-score":0.8}}"#, allowRelevanceScore: false) }
+        try validate(#"{"aps":{"relevance-score":0.8}}"#, allowRelevanceScore: true)
+        try validate(#"{"aps":{"relevance-score":0}}"#, allowRelevanceScore: true)
+        try validate(#"{"aps":{"relevance-score":1}}"#, allowRelevanceScore: true)
+        try validate(#"{"\u0061ps":{"relevance\u002dscore":0.5}}"#, allowRelevanceScore: true)
+        #expect(throws: DecodingError.self) { try validate(#"{"aps":{"relevance-score":2}}"#, allowRelevanceScore: true) }
+        #expect(throws: DecodingError.self) { try validate(#"{"aps":{"relevance-score":1.1}}"#, allowRelevanceScore: true) }
+        #expect(throws: DecodingError.self) { try validate(#"{"aps":{"relevance-score":-0.1}}"#, allowRelevanceScore: true) }
+        #expect(throws: DecodingError.self) { try validate(#"{"aps":{"relevance-score":[0.5]}}"#, allowRelevanceScore: true) }
+        #expect(throws: DecodingError.self) { try validate(#"{"other":{"relevance-score":0.5}}"#, allowRelevanceScore: true) }
+        // JSONError takes precedence over number range error (matching StrictJSON.parse + checkNumbers).
+        #expect(throws: JSONError.duplicateMember) { try validate(#"{"a":1.5,"a":2}"#, allowRelevanceScore: true) }
+        #expect(throws: JSONError.syntax) { try validate(#"{"a":1.5,}"#, allowRelevanceScore: true) }
+    }
+
     @Test func bodyMemberTables() throws {
         func parse(_ s: String) -> Body? { try? Body.parse(Data(s.utf8)) }
         let uuid = "01a23e59-d788-77ed-85e7-19a7d552df44"
@@ -65,6 +113,9 @@ import Testing
             == .reaction(target: ID16(uuidString: uuid)!, targetAuthor: ID16(uuidString: uuid)!, emoji: "👍🏽", remove: true))
         #expect(parse(#"{"t":"sync","op":"delete_conversation","conversation_id":"\#(uuid)","through_seq":9}"#)
             == .sync(.deleteConversation(conversation: ID16(uuidString: uuid)!, throughSeq: 9)))
+        // Review r28: a delete's own id, when the sender has one.
+        #expect(parse(#"{"t":"sync","op":"delete_conversation","conversation_id":"\#(uuid)","through_seq":9,"delete_id":"\#(uuid)"}"#)
+            == .sync(.deleteConversation(conversation: ID16(uuidString: uuid)!, throughSeq: 9, deleteID: ID16(uuidString: uuid)!)))
         // Attachment refs: a video needs its duration; the thumb is bounded.
         let k = Base64URL.encode(Data(count: 32))
         func media(_ type: String, _ extra: String = "") -> String {

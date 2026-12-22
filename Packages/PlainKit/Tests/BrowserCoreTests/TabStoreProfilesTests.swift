@@ -181,6 +181,28 @@ import Testing
         #expect(store.window(third)?.selectedTabID == p2 && store.profileID(of: third) == Profile.defaultID)
     }
 
+    /// W14a (bug audit): a closed window's batch counts for every profile it holds, not only its
+    /// first tab's: Reopen Closed Tab in a Work list finds it and shows Work's tab.
+    @Test func aClosedWindowsBatchReopensForEachOfItsProfiles() throws {
+        let store = makeStore()
+        let first = store.windows[0].id
+        store.open(url("keep"))
+        let work = try #require(store.addProfile(named: "Work"))
+        let workWindow = store.addWindow()
+        let mine = store.open(url("mine"), in: workWindow, profile: work)
+        #expect(store.profileID(of: workWindow) == work)
+        let second = store.addWindow()
+        let p = store.open(url("p"), in: second)
+        let w = store.open(url("w"), in: second, inBackground: true, profile: work)
+        store.closeWindow(second)
+        #expect(store.recentlyClosed.last?.tabs.first?.entry.id == p, "the batch's first tab is Personal's")
+        #expect(store.lastClosedBatch(in: work)?.tabs.contains { $0.entry.id == w } == true)
+        let back = store.reopenLastClosed(in: work, window: workWindow)
+        #expect(Set(back) == [p, w])
+        #expect(store.window(workWindow)?.selectedTabID == w, "Work's tab shows in the Work window")
+        #expect(store.tabs[mine] != nil && store.profileID(of: first) == Profile.defaultID)
+    }
+
     /// A window whose page is another profile's than the saved one (a link's tab made before the
     /// saved tabs were read) takes the page's profile: New Tab never disagrees with the page.
     @Test func aLoadedWindowTakesItsPagesProfile() throws {
@@ -317,7 +339,7 @@ import Testing
         let store = makeStore()
         let work = try #require(store.addProfile(named: "Work"))
         let entry = TabEntry(url: url("old"), profileID: work, createdAt: clock.now)
-        let id = store.restoreArchived(entry)
+        let id = try #require(store.restoreArchived(entry))
         #expect(store.tabs[id]?.profileID == work)
         #expect(store.profileID(of: store.windows[0].id) == work)
     }
@@ -336,5 +358,24 @@ import Testing
         state.isPrivateList = true
         #expect(!GalleryRules(state).profileSwitcher)
         #expect(!GalleryRules(state).newProfile)
+    }
+
+    /// Two profiles, one card, nothing closed or archived: More's only item is On Other Devices,
+    /// and More shows for it (docs/state-rules.md: "Shown when its menu has at least one item").
+    @Test func galleryMoreShowsForOnOtherDevicesAlone() {
+        var state = GalleryState()
+        state.listCount = 1
+        state.closableCount = 1
+        state.profileCount = 2
+        state.canSearch = true
+        #expect(!GalleryRules(state).more, "nothing in the menu")
+        state.hasOtherDevices = true
+        #expect(GalleryRules(state).otherDevices)
+        #expect(GalleryRules(state).more, "On Other Devices is an item")
+        state.isPrivateList = true
+        #expect(!GalleryRules(state).otherDevices, "never over private tabs")
+        #expect(GalleryRules(state).more, "Close All Private Tabs")
+        state.closableCount = 0
+        #expect(!GalleryRules(state).more)
     }
 }

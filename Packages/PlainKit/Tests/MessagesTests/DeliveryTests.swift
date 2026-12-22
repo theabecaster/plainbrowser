@@ -113,6 +113,140 @@ import Testing
         await pair.stop()
     }
 
+    /// Bug audit D3: a reaction made offline to a message days old gives up for want of an
+    /// answer, and still goes by itself when the connection is back. Its day counts from the
+    /// tap, not from the old message it names.
+    @Test func anOfflineReactionToAnOldMessageRetriesOnConnect() async throws {
+        let pair = try await Pair.make()
+        _ = await pair.ana.send("last week", in: pair.conversation)
+        try await eventually("Ben has it") { await pair.ben.texts(in: pair.conversation) == ["last week"] }
+        pair.clock.advance(7 * 24 * 60 * 60)
+        let id = try #require(await pair.ben.item("last week", in: pair.conversation)?.id)
+        await pair.server.fail("/v1/bundles", times: 100)
+        try await pair.ben.engine.react(emoji: "👍", messageID: id, conversationID: pair.conversation)
+        try await eventually("gave up", seconds: 20) {
+            pair.clock.advance(60)
+            await pair.ben.engine.wakeOutbox()
+            return await Self.count(pair.ben, "SELECT count(*) FROM outbox WHERE kind = 3 AND state = 3 AND last_error = 'no_answer'") == 1
+        }
+        await pair.server.fail("/v1/bundles", times: 0)
+        await pair.ben.engine.didConnect()
+        try await eventually("Ana sees the reaction") { await pair.ana.item("last week", in: pair.conversation)?.reactions.count == 1 }
+        await pair.stop()
+    }
+
+    /// Codex r1 on D3: a reaction that gave up for want of an answer, then replaced by a later
+    /// tap that went, is never sent again on connect: it could win over the later one.
+    @Test func aReactionALaterTapReplacedIsNotSentAgain() async throws {
+        let pair = try await Pair.make()
+        _ = await pair.ana.send("pick one", in: pair.conversation)
+        try await eventually("Ben has it") { await pair.ben.texts(in: pair.conversation) == ["pick one"] }
+        let id = try #require(await pair.ben.item("pick one", in: pair.conversation)?.id)
+        await pair.server.fail("/v1/bundles", times: 100)
+        try await pair.ben.engine.react(emoji: "👍", messageID: id, conversationID: pair.conversation)
+        try await eventually("gave up", seconds: 20) {
+            pair.clock.advance(60)
+            await pair.ben.engine.wakeOutbox()
+            return await Self.count(pair.ben, "SELECT count(*) FROM outbox WHERE kind = 3 AND state = 3 AND last_error = 'no_answer'") == 1
+        }
+        await pair.server.fail("/v1/bundles", times: 0)
+        try await pair.ben.engine.react(emoji: "❤️", messageID: id, conversationID: pair.conversation)
+        try await eventually("Ana sees the later tap") {
+            await pair.ana.item("pick one", in: pair.conversation)?.reactions.map(\.emoji) == ["❤️"]
+        }
+        // Anything Ben sends from here waits at the server, so a resent tap would still be queued.
+        await pair.server.holdBundles(of: "ben", true)
+        await pair.ben.engine.didConnect()
+        #expect(await Self.count(pair.ben, "SELECT count(*) FROM outbox WHERE kind = 3") == 0)
+        await pair.server.holdBundles(of: "ben", false)
+        #expect(await pair.ana.item("pick one", in: pair.conversation)?.reactions.map(\.emoji) == ["❤️"])
+        await pair.stop()
+    }
+
+    /// Bug audit W9: a reaction the server refuses for good has no Retry. It goes from the
+    /// message and from the outbox, never shown as sent.
+    @Test func aReactionRefusedForGoodGoesFromTheMessage() async throws {
+        let pair = try await Pair.make()
+        _ = await pair.ana.send("hi", in: pair.conversation)
+        try await eventually("Ben has it") { await pair.ben.texts(in: pair.conversation) == ["hi"] }
+        let id = try #require(await pair.ben.item("hi", in: pair.conversation)?.id)
+        await pair.server.refuse("/v1/bundles", times: 1, status: 400, code: "malformed")
+        try await pair.ben.engine.react(emoji: "👍", messageID: id, conversationID: pair.conversation)
+        try await eventually("refused and gone") { await Self.count(pair.ben, "SELECT count(*) FROM outbox WHERE kind = 3") == 0 }
+        #expect(await Self.count(pair.ben, "SELECT count(*) FROM reaction") == 0)
+        #expect(await pair.ben.item("hi", in: pair.conversation)?.reactions.isEmpty == true)
+        await pair.stop()
+    }
+
+    /// W9 follow-up: a new emoji the server refuses for good puts back the one it had, not
+    /// nothing; and a removal refused for good puts the emoji back.
+    @Test func aChangedReactionRefusedForGoodPutsTheEarlierOneBack() async throws {
+        let pair = try await Pair.make()
+        _ = await pair.ana.send("hi", in: pair.conversation)
+        try await eventually("Ben has it") { await pair.ben.texts(in: pair.conversation) == ["hi"] }
+        let id = try #require(await pair.ben.item("hi", in: pair.conversation)?.id)
+        try await pair.ben.engine.react(emoji: "👍", messageID: id, conversationID: pair.conversation)
+        try await eventually("Ana sees 👍") { await pair.ana.item("hi", in: pair.conversation)?.reactions.map(\.emoji) == ["👍"] }
+        try await eventually("Ben's 👍 confirmed") { await Self.count(pair.ben, "SELECT count(*) FROM outbox WHERE kind = 3") == 0 }
+
+        await pair.server.refuse("/v1/bundles", times: 1, status: 400, code: "malformed")
+        try await pair.ben.engine.react(emoji: "❤️", messageID: id, conversationID: pair.conversation)
+        try await eventually("refused and gone") { await Self.count(pair.ben, "SELECT count(*) FROM outbox WHERE kind = 3") == 0 }
+        #expect(await pair.ben.item("hi", in: pair.conversation)?.reactions.map(\.emoji) == ["👍"], "the confirmed 👍 is back")
+
+        await pair.server.refuse("/v1/bundles", times: 1, status: 400, code: "malformed")
+        try await pair.ben.engine.react(emoji: nil, messageID: id, conversationID: pair.conversation)
+        try await eventually("removal refused and gone") { await Self.count(pair.ben, "SELECT count(*) FROM outbox WHERE kind = 3") == 0 }
+        #expect(await pair.ben.item("hi", in: pair.conversation)?.reactions.map(\.emoji) == ["👍"], "a refused removal leaves 👍")
+        #expect(await pair.ana.item("hi", in: pair.conversation)?.reactions.map(\.emoji) == ["👍"])
+        await pair.stop()
+    }
+
+    /// W9 follow-up, Codex r1: two taps queued one after the other, both refused for good. The
+    /// first one's refusal hands its own fallback to the second, so the confirmed 👍 comes back,
+    /// not the refused ❤️.
+    @Test func twoQueuedReactionsRefusedForGoodPutTheConfirmedOneBack() async throws {
+        let pair = try await Pair.make()
+        _ = await pair.ana.send("hi", in: pair.conversation)
+        try await eventually("Ben has it") { await pair.ben.texts(in: pair.conversation) == ["hi"] }
+        let id = try #require(await pair.ben.item("hi", in: pair.conversation)?.id)
+        try await pair.ben.engine.react(emoji: "👍", messageID: id, conversationID: pair.conversation)
+        try await eventually("Ben's 👍 confirmed") { await Self.count(pair.ben, "SELECT count(*) FROM outbox WHERE kind = 3") == 0 }
+        await Self.background(pair.ben)
+        try await pair.ben.engine.react(emoji: "❤️", messageID: id, conversationID: pair.conversation)
+        try await pair.ben.engine.react(emoji: "😂", messageID: id, conversationID: pair.conversation)
+        #expect(await Self.count(pair.ben, "SELECT count(*) FROM outbox WHERE kind = 3") == 2)
+        await pair.server.refuse("/v1/bundles", times: 2, status: 400, code: "malformed")
+        _ = await pair.ben.engine.sendDueNow(within: 5)
+        try await eventually("both refused and gone") { await Self.count(pair.ben, "SELECT count(*) FROM outbox WHERE kind = 3") == 0 }
+        #expect(await pair.ben.item("hi", in: pair.conversation)?.reactions.map(\.emoji) == ["👍"])
+        await pair.stop()
+    }
+
+    /// Bug audit W9, an upgraded store: a reaction an earlier build kept as refused goes on the
+    /// next connect, and a second connect finds nothing more to do.
+    @Test func aReactionAnEarlierBuildKeptAsRefusedGoesOnConnect() async throws {
+        let pair = try await Pair.make()
+        _ = await pair.ana.send("hi", in: pair.conversation)
+        try await eventually("Ben has it") { await pair.ben.texts(in: pair.conversation) == ["hi"] }
+        let id = try #require(await pair.ben.item("hi", in: pair.conversation)?.id)
+        await Self.background(pair.ben)
+        await pair.server.fail("/v1/bundles", times: 100)
+        try await pair.ben.engine.react(emoji: "👍", messageID: id, conversationID: pair.conversation)
+        _ = try await pair.ben.engine.store?.write { db in
+            try db.execute(sql: "UPDATE outbox SET state = 3, last_error = 'not_member' WHERE kind = 3")
+        }
+        #expect(await Self.count(pair.ben, "SELECT count(*) FROM reaction") == 1)
+        for _ in 0..<2 { await pair.ben.engine.didConnect() }
+        #expect(await Self.count(pair.ben, "SELECT count(*) FROM outbox WHERE kind = 3") == 0)
+        #expect(await Self.count(pair.ben, "SELECT count(*) FROM reaction") == 0)
+        await pair.stop()
+    }
+
+    private static func count(_ d: TestDevice, _ sql: String) async -> Int64 {
+        (try? await d.engine.store?.read { db in try db.int(sql) ?? 0 }) ?? -1
+    }
+
     /// M23: a push token the server did not take is sent again on the next connect.
     @Test func pushTokenRetriesOnConnect() async throws {
         let pair = try await Pair.make()
@@ -211,7 +345,7 @@ import Testing
         try await eventually("not delivered") { await MainActor.run { thread.message(id)?.delivery == .failed } }
         // Cancel takes it away.
         service.deleteLocally(try #require(thread.message(id)))
-        #expect(thread.message(id) == nil)
+        try await eventually("cancelled") { await MainActor.run { thread.message(id) == nil } }
         await pair.stop()
     }
 

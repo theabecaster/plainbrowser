@@ -133,7 +133,7 @@ final class EmptyTabCardTests: XCTestCase {
         XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3), "back in the New Tab")
 
         // A page's open field too.
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         openPageCard(app)
         app.buttons["addressPill"].tap()
         XCTAssertTrue(field.waitFor(timeout: 2))
@@ -156,7 +156,7 @@ final class EmptyTabCardTests: XCTestCase {
         XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3))
         // The start screen comes to rest so the switcher's picture is of it at rest.
         pause(1)
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         let atRest = cardImage(app)
         let diff = difference(inset(underField), inset(atRest))
         XCTAssertLessThan(diff, 6, "the card under the open field is the resting start screen (difference \(diff))")
@@ -169,19 +169,19 @@ final class EmptyTabCardTests: XCTestCase {
         app.go(to: server.address("/a"), heading: "Page A")
         // Light whatever the system's appearance.
         chooseAppearance(app, "Light")
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         XCTAssertTrue(gallery(app).waitFor(timeout: 3))
         app.buttons["galleryNewTab"].tap()
         closeSheet(app)
         XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3))
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         let light = cardImage(app)
         XCTAssertGreaterThan(lightness(light), 0.6, "a light start screen to begin with")
         openPageCard(app)
         chooseAppearance(app, "Dark")
         // The new appearance reaches the start screen before the switcher takes its picture.
         pause(2.5)
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         XCTAssertTrue(gallery(app).waitFor(timeout: 3))
         // Page A is selected: the New Tab card rests beside it, partly off screen.
         XCTAssertTrue(newTabCard(app).waitFor(timeout: 3))
@@ -196,13 +196,13 @@ final class EmptyTabCardTests: XCTestCase {
     func testNewTabCardAfterARelaunchIsItsStartScreen() throws {
         var app = try launch(["-PlainTestStore", "-PlainResetStore"])
         app.go(to: server.address("/a"), heading: "Page A")
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         XCTAssertTrue(gallery(app).waitFor(timeout: 3))
         app.buttons["galleryNewTab"].tap()
         // Typed, so the close keeps it whatever the way in.
         app.textFields["searchField"].typeText("x")
         closeSheet(app)
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         openPageCard(app)
         XCUIApplication.leaveForAnotherApp()
         // The app saves its tabs on leaving; nothing on screen shows when that is done.
@@ -213,7 +213,7 @@ final class EmptyTabCardTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Page A"].firstMatch.waitFor(timeout: 10))
         // The relaunched tab comes to rest so the switcher's picture is of it at rest.
         pause(1.5)
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         XCTAssertTrue(gallery(app).waitFor(timeout: 3))
         // Page A is the selected card: the New Tab rests beside it, mostly off screen. A flick
         // brings it into view whole.
@@ -225,7 +225,7 @@ final class EmptyTabCardTests: XCTestCase {
         XCTAssertTrue(app.otherElements["emptyTab"].waitFor(timeout: 3))
         // The start screen comes to rest so the switcher's picture is of it at rest.
         pause(1)
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         let live = cardImage(app)
         // The selection ring moved to the New Tab: compare the inside of the card only.
         let diff = difference(inset(restored), inset(live))
@@ -252,7 +252,7 @@ final class EmptyTabCardTests: XCTestCase {
         XCTAssertFalse(app.buttons["emptyTabAction"].exists, "the card's button in place of Search")
         // The start screen comes to rest so the switcher's picture is of it at rest.
         pause(1)
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         let live = cardImage(app)
         let diff = difference(inset(drawn), inset(live))
         XCTAssertLessThan(diff, 6, "the drawn card shows the default-browser card as the screen does (difference \(diff))")
@@ -264,7 +264,7 @@ final class EmptyTabCardTests: XCTestCase {
         XCTAssertTrue(app.buttons["emptyTabAction"].waitFor(timeout: 2), "Search is back")
         // The start screen comes to rest so the switcher's picture is of it at rest.
         pause(1.5)
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         XCTAssertTrue(gallery(app).waitFor(timeout: 3))
         let closed = cardImage(app)
         newTabCard(app).tap()
@@ -272,7 +272,7 @@ final class EmptyTabCardTests: XCTestCase {
         XCTAssertFalse(offer.waitFor(timeout: 1), "the card stays closed")
         // The start screen comes to rest so the switcher's picture is of it at rest.
         pause(1)
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         let plain = cardImage(app)
         let after = difference(inset(closed), inset(plain))
         XCTAssertLessThan(after, 6, "closed, the empty tab's card is drawn without it (difference \(after))")

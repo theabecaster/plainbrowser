@@ -1,8 +1,9 @@
 # Site claims: a site's owner manages its comments
 
-Status: **for after 1.0.** Designed on branch `site-claim-design` (2026-12-09); reviewed three
-times and simplified after the third (Review history, round 3). Phase 1 (§7: steps 1, 2, 3 and
-5) is built on branch `site-claim`, behind `settings.claims_mode`, off by default. The owner
+Status: **for 1.0.1** (owner, 2026-12-22). Designed on branch `site-claim-design` (2026-12-09);
+reviewed three times and simplified after the third (Review history, round 3). Phase 1's server
+part (§7: steps 1, 2 and 3) is built on branch `site-claim` and on 2026-12-22 was brought up to
+that day's `dev`: read "Changed on 2026-12-22" first, it wins over the rest. The owner
 decided its open questions on 2026-12-09 ("Decided", below). Owner's ask, 2026-12-09: "we should have a way for users to claim a page
 domain so they can manage the comments themselves; this one will take some good design; I think
 the best way is with some sort of DNS record verification, but this needs to be properly thought
@@ -36,6 +37,27 @@ cited as "comments §n"), `docs/messages-moderation.md` and `docs/messages-api.m
 11. Plain stays the moderator (App Review 1.2). Report and Block stay on every comment, the
     owner's too. Plain can revoke any claim.
 12. Cost: three small HTTPS requests per claimed host per day. Under $2 a month at the ceiling.
+
+### Changed on 2026-12-22
+
+- **No switch.** The owner's rule of 2026-12-11, newer than this design: no feature flags and no
+  off switches. `settings.claims_mode`, `settings.claims_powers`, `claims mode` and every row that
+  branches on them (§2.6's guard "not `off`", §5.2, §5.3, §5.4, §7, S4, S37) are gone. What
+  protects a shipped app is order (the server goes first) and that no comment answer changes for
+  a build that does not know the new fields. What protects Plain is `claims revoke` and
+  `claims deny`, which are moderation.
+- **A server deploy is not undone.** An older build refuses a newer database
+  (`messages-operations.md` §9.6), so a fault is fixed forward; §7's "undone by setting the switch
+  back" does not hold.
+- **Bans and deletions that skip the claims step.** A restore re-applies bans from the `banned/`
+  objects without a ban's steps, and an older build knows no claims. The hourly
+  `reconcile_site_claims` ends the live claims of accounts banned or gone.
+- **The operator's log.** A claims command's `ops_log` row is written in the command's own
+  transaction and loses the account at Delete Account, as comment rows do.
+- **Pushes** are of the owner push's kind with `seq` 1, so each has its own collapse id and never
+  replaces a "New report" alert. That kind says nothing about the site to the app, so a tap only
+  opens Plain; §4.3's "a tap opens the site's thread" needs a new payload field, with step 5.
+- **`claims deny add`** takes a thread key only: `com` or a typo is refused.
 
 ## 1. Research
 

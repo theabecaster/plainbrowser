@@ -13,7 +13,7 @@ configFiles:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.1.0"
+    MARKETING_VERSION: "1.0.1"
     CURRENT_PROJECT_VERSION: "1"
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     # iPhone and iPad. On an iPad-size window Plain lays out as on the Duo's inner screen (top
@@ -68,6 +68,8 @@ targets:
       - path: Brand/AppIcon-Paper.icon
       # The controls' intent: App Intents opens the app only when the intent is in both targets.
       - path: PlainWidgets/OpenPlainIntent.swift
+      # A countdown card's buttons run in the app's process (LiveActivityIntent).
+      - path: PlainWidgets/CountdownAnswerIntent.swift
     dependencies:
       # The widget extension, embedded in PlugIns.
       - target: PlainWidgets
@@ -87,7 +89,7 @@ targets:
         product: Storage
       - package: PlainKit
         product: PerfSignposts
-      # App Intents, widget links and Handoff: the commands, the App Group file, the Spotlight sync.
+      # App Intents, widget links and Handoff: the commands, the App Group file, the widget sync.
       - package: PlainKit
         product: PlainShared
       - package: PlainKit
@@ -222,6 +224,11 @@ targets:
         excludes:
           - "*.entitlements"
           - Info.plist
+      # The countdown card's view and its button intent, compiled into the tests too: the widget
+      # extension cannot be loaded into a test, so CountdownCardRenderTests draws the card in the
+      # host app (the day ground, dimmed and stale, which a simulator's Lock Screen never shows).
+      - path: PlainWidgets/CountdownActivityWidget.swift
+      - path: PlainWidgets/CountdownAnswerIntent.swift
     dependencies:
       - target: Plain
     settings:
@@ -242,6 +249,9 @@ targets:
         excludes:
           - "*.xctestplan"
           - Info.plist
+      # The bar motion test's frame rules, shared with the PlainKit package test that replays
+      # recorded frames (macOS, no simulator).
+      - path: Packages/PlainKit/Tests/ShellUITests/BarMotion/BarMotionCheck.swift
     dependencies:
       - target: Plain
       # Signpost names, shared with the app so the metrics measure exactly what the app emits.

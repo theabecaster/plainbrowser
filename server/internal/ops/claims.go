@@ -6,7 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"plainbrowser.com/server/internal/claims"
+	"github.com/jackc/pgx/v5"
+
+	siteclaims "plainbrowser.com/server/internal/claims"
 	"plainbrowser.com/server/internal/ids"
 )
 
@@ -15,6 +17,12 @@ func (e *Env) claimsRun(ctx context.Context, pos []string, flags map[string]stri
 	if e.Claims == nil {
 		return errors.New("claims: not available here")
 	}
+	// The audit row, in the command's own transaction.
+	audit := func(command string) siteclaims.Audit {
+		return func(ctx context.Context, tx pgx.Tx, account *ids.ID) error {
+			return e.logRowIn(ctx, tx, command, account, nil, nil, flags["note"])
+		}
+	}
 	arg := func(i int) string {
 		if i < len(pos) {
 			return pos[i]
@@ -22,12 +30,6 @@ func (e *Env) claimsRun(ctx context.Context, pos []string, flags map[string]stri
 		return ""
 	}
 	switch arg(1) {
-	case "mode":
-		if err := e.Claims.SetMode(ctx, arg(2)); err != nil {
-			return err
-		}
-		e.printf("claims mode %s\n", arg(2))
-		return e.logRow(ctx, "claims mode "+arg(2), nil, nil, nil, "")
 	case "list":
 		return e.claimsList(ctx, flags["host"], flags["account"])
 	case "show":
@@ -44,32 +46,32 @@ func (e *Env) claimsRun(ctx context.Context, pos []string, flags map[string]stri
 			if err != nil {
 				return err
 			}
-			n, err := e.Claims.RevokeAccount(ctx, id, note)
+			n, err := e.Claims.RevokeAccount(ctx, id, note, audit("claims revoke --account"))
 			if err != nil {
 				return err
 			}
 			e.printf("%d claims revoked\n", n)
-			return e.logRow(ctx, "claims revoke --account", &id, nil, nil, note)
+			return nil
 		}
 		host := arg(2)
-		id, err := e.Claims.Revoke(ctx, host, note)
+		_, err := e.Claims.Revoke(ctx, host, note, audit("claims revoke "+host))
 		if err != nil {
 			return err
 		}
 		e.printf("revoked %s\n", host)
-		return e.logRow(ctx, "claims revoke "+host, &id, nil, nil, note)
+		return nil
 	case "deny":
 		host, op := arg(2), arg(3)
 		note := flags["note"]
 		if host == "" || (op != "add" && op != "remove") || note == "" || !noteOK(note) {
 			return errors.New("claims deny <host> add|remove [--exact yes] --note <text>")
 		}
-		n, err := e.Claims.Deny(ctx, host, op == "add", flags["exact"] == "yes", note)
+		n, err := e.Claims.Deny(ctx, host, op == "add", flags["exact"] == "yes", note, audit("claims deny "+host+" "+op))
 		if err != nil {
 			return err
 		}
 		e.printf("deny %s %s: %d claims ended\n", host, op, n)
-		return e.logRow(ctx, "claims deny "+host+" "+op, nil, nil, nil, note)
+		return nil
 	}
 	return errors.New("unknown command\n" + Usage)
 }
@@ -134,7 +136,7 @@ func (e *Env) claimsShow(ctx context.Context, host string) error {
 // claimsProbe asks the three resolvers now and prints their answers. Live
 // DNS: run by hand only. It changes nothing.
 func (e *Env) claimsProbe(ctx context.Context, host string) error {
-	if claims.Check(host, func(string) bool { return true }) != claims.Claimable {
+	if siteclaims.Check(host, func(string) bool { return true }) != siteclaims.Claimable {
 		return errors.New("claims probe <host>: not a claimable host")
 	}
 	l := e.Claims.Checker.Check(ctx, host)

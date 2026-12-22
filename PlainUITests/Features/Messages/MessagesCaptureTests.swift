@@ -89,21 +89,9 @@ final class MessagesCaptureTests: XCTestCase {
         onScreen(app.descendants(matching: .any).matching(identifier: "chat.title")).tap()
         pause(1)
         shot("group-info-medium")
-        // On a short screen the members are under the medium sheet's fold: the sheet goes up by
-        // its title (a swipe on the app can land on the page beside it).
-        let infoTitle = app.staticTexts["Info"].firstMatch
-        if !app.buttons["chat.info.add"].firstMatch.isHittable, infoTitle.waitFor(timeout: 5) {
-            infoTitle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-                .press(forDuration: 0.1, thenDragTo: app.windowPoint(CGVector(dx: 0.5, dy: 0.08)))
-            pause(1)
-        }
-        for _ in 0..<3 where !app.buttons["chat.info.add"].firstMatch.isHittable {
-            // On the sheet's own list (a swipe on the app went sideways in landscape, on the
-            // Duo's inner screen, and Add People stayed under the fold).
-            let inSheet = app.staticTexts["Members"].firstMatch
-            (inSheet.exists && inSheet.isHittable ? inSheet : app).swipeUp()
-            pause(0.6)
-        }
+        // A group's members are their own screen, from Info's Members row (chat-gallery lane).
+        let members = app.descendants(matching: .any)["chat.info.members"].firstMatch
+        if members.waitFor(timeout: 5) { members.tap() }
         XCTAssertTrue(app.buttons["chat.info.add"].firstMatch.waitFor(timeout: 8), "the admin can add people")
         pause(1)
         shot("group-info")
@@ -111,6 +99,10 @@ final class MessagesCaptureTests: XCTestCase {
         pause(1.5)
         shot("group-add-people")
         app.buttons["messages.people.cancel"].firstMatch.tap()
+        pause(0.8)
+        // Back from the members to Info, then Done.
+        let back = app.buttons["BackButton"].firstMatch
+        if back.waitFor(timeout: 3) { back.tap() }
         pause(0.8)
         app.buttons["Done"].firstMatch.tap()
         pause(0.8)
@@ -201,9 +193,8 @@ final class MessagesCaptureTests: XCTestCase {
     /// conversation, and a card's tab and its way back.
     func testCapture5ServicePreview() throws {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainMessagesFixtures", "-PlainMessagesOpen", "list"]
+        app.launchArguments += ["-PlainMessagesFixtures", "-PlainMessagesOpen", "list", "-PlainNoLaunchSearch"]
         app.launch()
-        endLaunchSearch(app)
         XCTAssertTrue(app.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 30))
         pause(2)
         shot("service-list")
@@ -223,13 +214,38 @@ final class MessagesCaptureTests: XCTestCase {
         app.terminate()
     }
 
+    /// A message's menu on the engine's preview: Report… on someone else's recent message (the
+    /// report sheet's rule; never on one it could not send).
+    func testCapture8ServiceMessageMenuReport() throws {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesFixtures", "-PlainMessagesOpen", "list", "-PlainNoLaunchSearch"]
+        app.launch()
+        let row = onScreen(app.descendants(matching: .any).matching(identifier: "messages.row")
+            .matching(NSPredicate(format: "label CONTAINS %@", "Ana")), timeout: 30)
+        XCTAssertTrue(row.waitFor(timeout: 30), "Ana's conversation shows")
+        row.tap()
+        // The menu shows whole only with the keyboard down.
+        if app.keyboards.firstMatch.waitFor(timeout: 2) {
+            onScreen(app.descendants(matching: .any).matching(identifier: "chat.conversation")).swipeDown()
+            _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 3)
+        }
+        let bubble = onScreen(app.descendants(matching: .any).matching(identifier: "chat.bubble.theirs")
+            .matching(NSPredicate(format: "label CONTAINS %@", "olive oil")))
+        XCTAssertTrue(bubble.waitFor(timeout: 10), "Ana's last message")
+        pause(1)
+        bubble.press(forDuration: 0.6)
+        XCTAssertTrue(app.buttons["menu.report"].firstMatch.waitFor(timeout: 5), "Report… on a message the sheet can send")
+        pause(0.8)
+        shot("service-message-menu-report")
+        app.terminate()
+    }
+
     /// A conversation's Info on the engine's preview: Report and Block are there, without a
     /// menu (review package 4), and Block asks first.
     func testCapture7ServiceInfoSafety() throws {
         let app = XCUIApplication.introSeen()
-        app.launchArguments += ["-PlainMessagesFixtures", "-PlainMessagesOpen", "list"]
+        app.launchArguments += ["-PlainMessagesFixtures", "-PlainMessagesOpen", "list", "-PlainNoLaunchSearch"]
         app.launch()
-        endLaunchSearch(app)
         let row = onScreen(app.descendants(matching: .any).matching(identifier: "messages.row"), timeout: 30)
         XCTAssertTrue(row.waitFor(timeout: 30), "the engine's conversations show")
         row.tap()
@@ -237,13 +253,19 @@ final class MessagesCaptureTests: XCTestCase {
         pause(1.5)
         onScreen(app.descendants(matching: .any).matching(identifier: "chat.title")).tap()
         pause(1.2)
-        // The sheet opens at its medium height: drag it up by its title to see every row.
-        let title = app.staticTexts["Info"].firstMatch
-        if title.waitFor(timeout: 5) {
-            let from = title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        // The sheet opens at its medium height: drag it up by its bar (no title at rest, the
+        // middle of Done's line) to see every row.
+        let done = app.buttons["Done"].firstMatch
+        if done.waitFor(timeout: 5) {
+            let window = app.windows.firstMatch.frame
+            let from = app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: window.midX, dy: done.frame.midY))
             from.press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)))
             pause(1)
         }
+        // Report and Block are in the bar's menu (chat-gallery lane).
+        let more = app.buttons["chat.info.more"].firstMatch
+        if more.waitFor(timeout: 5) { more.tap() }
         XCTAssertTrue(app.buttons["chat.info.menu.block"].firstMatch.waitFor(timeout: 8), "Info has Block")
         XCTAssertTrue(app.buttons["chat.info.menu.report"].firstMatch.exists, "Info has Report")
         pause(0.8)
@@ -571,20 +593,9 @@ final class MessagesCaptureTests: XCTestCase {
     private func launch(scenario: String, open: String?) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainMessagesDesign", scenario]
-        if let open { app.launchArguments += ["-PlainMessagesOpen", open] }
+        if let open { app.launchArguments += ["-PlainMessagesOpen", open, "-PlainNoLaunchSearch"] }
         app.launch()
-        if open != nil { endLaunchSearch(app) }
         return app
-    }
-
-    /// Beside the page (a wide window: the side pane) launch opens the address field's search,
-    /// and the first tap anywhere else only ends it: Cancel first, so the pane takes the taps.
-    private func endLaunchSearch(_ app: XCUIApplication) {
-        let cancel = app.buttons["search.cancel"].firstMatch
-        if cancel.waitFor(timeout: 3), cancel.isHittable {
-            cancel.tap()
-            pause(1)
-        }
     }
 
     private func shot(_ name: String) {

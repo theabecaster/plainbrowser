@@ -51,31 +51,42 @@ extension MessageCard {
 
 /// Builds a card for a pasted or shared link (§6, step 2 and 3): one fetch on an ephemeral
 /// session (no cookies, no cache), then the image. Runs off the main thread throughout.
-public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+public final class CardBuilder: Sendable {
     private let session: URLSession
+    private let fetchDelegate: FetchDelegate
     /// Instagram serves Open Graph to a phone browser logged out.
     static let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
 
     /// The most pixels a picture this builder decodes whole may have (`LinkFetchRules`).
     let wholeDecodePixels: Int
+    /// The longest a build may take: `LinkFetchRules.totalSeconds`. Only tests change it, so a
+    /// machine slowed by a full test run does not cut a build that checks what is read.
+    let budgetSeconds: Double
     /// `LinkFetchRules.shareExtensionWholeDecodePixels`, for the Share extension's own code.
     public static let shareExtensionWholeDecodePixels = LinkFetchRules.shareExtensionWholeDecodePixels
 
     /// `protocols`: tests answer the builder's requests from saved pages (`URLProtocol` classes).
     /// `wholeDecodePixels`: `LinkFetchRules.shareExtensionWholeDecodePixels` in the Share extension.
-    public init(protocols: [AnyClass]? = nil, wholeDecodePixels: Int = LinkFetchRules.maxWholeDecodePixels) {
+    public convenience init(protocols: [AnyClass]? = nil, wholeDecodePixels: Int = LinkFetchRules.maxWholeDecodePixels) {
+        self.init(protocols: protocols, wholeDecodePixels: wholeDecodePixels, budgetSeconds: LinkFetchRules.totalSeconds)
+    }
+
+    /// `budgetSeconds`: tests only (`budgetSeconds`).
+    init(protocols: [AnyClass]?, wholeDecodePixels: Int = LinkFetchRules.maxWholeDecodePixels, budgetSeconds: Double) {
         self.wholeDecodePixels = wholeDecodePixels
+        self.budgetSeconds = budgetSeconds
         let configuration = URLSessionConfiguration.ephemeral
         if let protocols { configuration.protocolClasses = protocols }
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.timeoutIntervalForRequest = LinkFetchRules.totalSeconds
-        configuration.timeoutIntervalForResource = LinkFetchRules.totalSeconds
+        configuration.timeoutIntervalForRequest = budgetSeconds
+        configuration.timeoutIntervalForResource = budgetSeconds
         configuration.httpAdditionalHeaders = ["User-Agent": Self.userAgent, "Accept-Language": "en"]
-        session = URLSession(configuration: configuration)
-        super.init()
+        let delegate = FetchDelegate()
+        fetchDelegate = delegate
+        session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
     }
 
     deinit { session.invalidateAndCancel() }
@@ -89,7 +100,7 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
     /// `proof.cardImage` for its phases, `proof.cardText` when the text is ready.
     @concurrent
     public func build(
-        _ url: URL, within seconds: Double = LinkFetchRules.totalSeconds, textReady: (@Sendable (CardBuild) -> Void)? = nil
+        _ url: URL, within seconds: Double? = nil, textReady: (@Sendable (CardBuild) -> Void)? = nil
     ) async -> CardBuild {
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.proofCardBuild, id: signposter.makeSignpostID(), "\(url.host() ?? "")")
@@ -101,7 +112,7 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
             card: PostCard(url: target, platform: link?.platform, handle: link?.handle, isVideo: link?.isVideoByAddress ?? false),
             fetchMs: 0, parseMs: 0, imageMs: 0, totalMs: 0, source: "none"
         )
-        let deadline = start + .seconds(min(seconds, LinkFetchRules.totalSeconds))
+        let deadline = start + .seconds(min(seconds ?? budgetSeconds, budgetSeconds))
         // What has been read so far: kept when the deadline cuts the build short.
         let box = BuildBox(build)
         do {
@@ -291,7 +302,7 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
             return FacebookCheck(status: 0, ms: 0, hasHTML: false, error: "bad url")
         }
         do {
-            let (data, response) = try await session.data(from: endpoint, delegate: self)
+            let (data, response) = try await session.data(from: endpoint, delegate: RedirectGuard())
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             let error = (json?["error"] as? [String: Any])?["message"] as? String
@@ -305,30 +316,17 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
     /// the end of `<head>` when `stopAtHead`. `final` is where the redirects ended.
     private func fetch(_ url: URL, limit: Int, stopAtHead: Bool) async throws -> (data: Data, final: URL?) {
         guard LinkFetchRules.isAllowed(url) else { throw BuildError.refusedHost }
-        let (bytes, response) = try await session.bytes(from: url, delegate: self)
-        // Every way out stops the transfer: what is not read is not downloaded.
-        defer { bytes.task.cancel() }
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw BuildError.httpStatus
-        }
-        if http.expectedContentLength > Int64(limit) && !stopAtHead { throw BuildError.tooLarge }
-        var data = Data()
-        data.reserveCapacity(min(limit, 256 * 1024))
-        let marker = Array("</head>".utf8)
-        var matched = 0
-        for try await byte in bytes {
-            data.append(byte)
-            if stopAtHead {
-                let lowered = byte >= 65 && byte <= 90 ? byte + 32 : byte
-                matched = lowered == marker[matched] ? matched + 1 : (lowered == marker[0] ? 1 : 0)
-                if matched == marker.count { break }
+        let handler = FetchHandler(limit: limit, stopAtHead: stopAtHead)
+        let session = self.session
+        let delegate = self.fetchDelegate
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let task = session.dataTask(with: url)
+                handler.start(task: task, delegate: delegate, continuation: continuation)
             }
-            if data.count >= limit {
-                if stopAtHead { break }
-                throw BuildError.tooLarge
-            }
+        } onCancel: {
+            handler.cancel()
         }
-        return (data, http.url)
     }
 
     /// The image decoded through ImageIO only, as a thumbnail of the card's size
@@ -373,29 +371,245 @@ public final class CardBuilder: NSObject, URLSessionTaskDelegate, @unchecked Sen
         return (out as Data, Double(image.width) / Double(image.height))
     }
 
-    // MARK: URLSessionTaskDelegate
+    // MARK: Redirects and chunked fetching
 
-    /// Each redirect is re-checked; the sixth is refused.
-    public func urlSession(
-        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-        newRequest request: URLRequest
-    ) async -> URLRequest? {
-        guard let url = request.url, LinkFetchRules.isAllowed(url), redirectCount(for: task) < LinkFetchRules.maxRedirects else {
-            return nil
+    /// Shared redirect policy for both chunked card fetches and `facebookOEmbed`: each redirect is
+    /// re-checked against `LinkFetchRules.isAllowed`, and the sixth is refused.
+    private struct RedirectCounter: Sendable {
+        private var count = 0
+
+        mutating func allow(_ request: URLRequest) -> URLRequest? {
+            guard let url = request.url, LinkFetchRules.isAllowed(url), count < LinkFetchRules.maxRedirects else {
+                return nil
+            }
+            count += 1
+            return request
         }
-        noteRedirect(for: task)
-        return request
     }
 
-    private let redirectLock = NSLock()
-    private var redirects: [Int: Int] = [:]
+    /// Per-call redirect delegate for `session.data(from:delegate:)` in `facebookOEmbed`: owns its
+    /// own `RedirectCounter` and is released when the call finishes, leaking no task IDs.
+    private final class RedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
+        private let counter = OSAllocatedUnfairLock(initialState: RedirectCounter())
 
-    private func redirectCount(for task: URLSessionTask) -> Int {
-        redirectLock.withLock { redirects[task.taskIdentifier] ?? 0 }
+        func urlSession(
+            _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest
+        ) async -> URLRequest? {
+            counter.withLock { $0.allow(request) }
+        }
     }
 
-    private func noteRedirect(for task: URLSessionTask) {
-        redirectLock.withLock { redirects[task.taskIdentifier, default: 0] += 1 }
+    /// Task-keyed chunked `URLSessionDataDelegate` for `CardBuilder.fetch`: checks redirects,
+    /// enforces exact byte limits, and stops early at `</head>` on contiguous chunks without
+    /// per-byte async suspension.
+    private final class FetchDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+        private let lock = NSLock()
+        private var handlers: [Int: FetchHandler] = [:]
+
+        func register(_ handler: FetchHandler, for task: URLSessionTask) {
+            lock.withLock { handlers[task.taskIdentifier] = handler }
+        }
+
+        private func handler(for task: URLSessionTask) -> FetchHandler? {
+            lock.withLock { handlers[task.taskIdentifier] }
+        }
+
+        private func remove(for task: URLSessionTask) -> FetchHandler? {
+            lock.withLock { handlers.removeValue(forKey: task.taskIdentifier) }
+        }
+
+        func urlSession(
+            _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            guard let handler = handler(for: task) else {
+                completionHandler(nil)
+                return
+            }
+            completionHandler(handler.redirect(request))
+        }
+
+        func urlSession(
+            _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+            completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+        ) {
+            guard let handler = handler(for: dataTask) else {
+                completionHandler(.allow)
+                return
+            }
+            completionHandler(handler.didReceive(response: response))
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            handler(for: dataTask)?.didReceive(chunk: data, task: dataTask)
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+            remove(for: task)?.didComplete(error: error)
+        }
+    }
+
+    private final class FetchHandler: @unchecked Sendable {
+        private static let headEndMarker: [UInt8] = Array("</head>".utf8)
+        private let lock = NSLock()
+        private let limit: Int
+        private let stopAtHead: Bool
+        private var task: URLSessionDataTask?
+        private var continuation: CheckedContinuation<(data: Data, final: URL?), any Error>?
+        private var cancelled = false
+        private var resumed = false
+        private var redirects = RedirectCounter()
+        private var finalURL: URL?
+        private var data = Data()
+        private var matched = 0
+        private var failure: (any Error)?
+
+        init(limit: Int, stopAtHead: Bool) {
+            self.limit = limit
+            self.stopAtHead = stopAtHead
+        }
+
+        func start(
+            task: URLSessionDataTask, delegate: FetchDelegate,
+            continuation: CheckedContinuation<(data: Data, final: URL?), any Error>
+        ) {
+            let shouldStart = lock.withLock { () -> Bool in
+                if cancelled { return false }
+                self.task = task
+                self.continuation = continuation
+                return true
+            }
+            guard shouldStart else {
+                continuation.resume(throwing: CancellationError())
+                return
+            }
+            delegate.register(self, for: task)
+            task.resume()
+            let taskToCancel = lock.withLock { () -> URLSessionDataTask? in
+                resumed = true
+                return cancelled ? self.task : nil
+            }
+            taskToCancel?.cancel()
+        }
+
+        func cancel() {
+            let taskToCancel = lock.withLock { () -> URLSessionDataTask? in
+                cancelled = true
+                return resumed ? self.task : nil
+            }
+            taskToCancel?.cancel()
+        }
+
+        func redirect(_ request: URLRequest) -> URLRequest? {
+            lock.withLock { redirects.allow(request) }
+        }
+
+        func didReceive(response: URLResponse) -> URLSession.ResponseDisposition {
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                lock.withLock { failure = BuildError.httpStatus }
+                return .cancel
+            }
+            if http.expectedContentLength > Int64(limit) && !stopAtHead {
+                lock.withLock { failure = BuildError.tooLarge }
+                return .cancel
+            }
+            lock.withLock {
+                finalURL = http.url
+                let hint = http.expectedContentLength > 0 ? Int(http.expectedContentLength) : 64 * 1024
+                data.reserveCapacity(min(limit, min(hint, 256 * 1024)))
+            }
+            return .allow
+        }
+
+        func didReceive(chunk: Data, task: URLSessionDataTask) {
+            enum Action {
+                case keepReading
+                case completeEarly(CheckedContinuation<(data: Data, final: URL?), any Error>?, Data, URL?)
+                case fail(CheckedContinuation<(data: Data, final: URL?), any Error>?, any Error)
+            }
+            let action: Action = lock.withLock {
+                guard continuation != nil, failure == nil else { return .keepReading }
+                if stopAtHead {
+                    let remaining = limit - data.count
+                    if remaining <= 0 {
+                        let c = continuation
+                        continuation = nil
+                        return .completeEarly(c, data, finalURL)
+                    }
+                    let take = min(chunk.count, remaining)
+                    var endOffset: Int?
+                    var m = matched
+                    chunk.withUnsafeBytes { raw in
+                        let bytes = raw.bindMemory(to: UInt8.self)
+                        var idx = 0
+                        while idx < take {
+                            let b = bytes[idx]
+                            let lowered = b >= 65 && b <= 90 ? b + 32 : b
+                            if lowered == Self.headEndMarker[m] {
+                                m += 1
+                                if m == Self.headEndMarker.count {
+                                    endOffset = idx + 1
+                                    break
+                                }
+                            } else {
+                                m = lowered == Self.headEndMarker[0] ? 1 : 0
+                            }
+                            idx += 1
+                        }
+                    }
+                    matched = m
+                    if let endOffset {
+                        data.append(chunk.prefix(endOffset))
+                        let c = continuation
+                        continuation = nil
+                        return .completeEarly(c, data, finalURL)
+                    }
+                    data.append(take == chunk.count ? chunk : chunk.prefix(take))
+                    if data.count >= limit {
+                        let c = continuation
+                        continuation = nil
+                        return .completeEarly(c, data, finalURL)
+                    }
+                    return .keepReading
+                } else {
+                    if data.count + chunk.count > limit {
+                        failure = BuildError.tooLarge
+                        let c = continuation
+                        continuation = nil
+                        return .fail(c, BuildError.tooLarge)
+                    }
+                    data.append(chunk)
+                    return .keepReading
+                }
+            }
+            switch action {
+            case .keepReading:
+                break
+            case .completeEarly(let c, let result, let url):
+                c?.resume(returning: (result, url))
+                task.cancel()
+            case .fail(let c, let error):
+                c?.resume(throwing: error)
+                task.cancel()
+            }
+        }
+
+        func didComplete(error: (any Error)?) {
+            let (c, result, url, err) = lock.withLock { () -> (CheckedContinuation<(data: Data, final: URL?), any Error>?, Data, URL?, (any Error)?) in
+                defer {
+                    continuation = nil
+                    self.task = nil
+                }
+                return (continuation, data, finalURL, failure ?? error)
+            }
+            guard let c else { return }
+            if let err {
+                c.resume(throwing: err)
+            } else {
+                c.resume(returning: (result, url))
+            }
+        }
     }
 
     /// A build in progress, shared by the reading task and the deadline.

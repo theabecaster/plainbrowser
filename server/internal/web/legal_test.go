@@ -73,3 +73,34 @@ func TestRenderDoc(t *testing.T) {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 }
+
+// The privacy policy's placeholders are filled from the server's Plain Team
+// configuration ({PROVIDER} the processor, {N} its days); the served page
+// never holds a bare "{", with or without a Plain Team.
+func TestPrivacyPlaceholdersAreFilled(t *testing.T) {
+	if !strings.Contains(privacyText, "{PROVIDER}") || !strings.Contains(privacyText, "{N}") {
+		t.Fatal("the policy has no placeholders to fill: update this test")
+	}
+	for _, c := range []struct {
+		processor string
+		days      int
+		want      []string
+	}{
+		{"Example Co.", 30, []string{"asks Example Co. for the answer", "deletes them within 30 days"}},
+		{"", 0, []string{"the AI provider Plain Team uses", "within a few days"}},
+	} {
+		s, _ := site(t, func(cfg *Config) { cfg.TeamProcessor, cfg.TeamRetentionDays = c.processor, c.days })
+		page := do(s, "GET", "/privacy").Body.String()
+		// The document itself (the page's style sheet has its own braces).
+		body := page[strings.Index(page, "<main>"):strings.Index(page, "</main>")]
+		if strings.Contains(body, "{") || strings.Contains(body, "}") {
+			i := strings.Index(body, "{")
+			t.Fatalf("%q: a placeholder is left: %q", c.processor, body[i:min(len(body), i+40)])
+		}
+		for _, w := range c.want {
+			if !strings.Contains(body, w) {
+				t.Errorf("%q: the page lacks %q", c.processor, w)
+			}
+		}
+	}
+}

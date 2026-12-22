@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"plainbrowser.com/server/internal/auth"
+	"plainbrowser.com/server/internal/comments"
 	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/ids"
@@ -22,7 +23,12 @@ const (
 	// The sender's later messages reach no device of the recipient, as a block's do, and the
 	// sender is not told (moderation 4.1, review M17). Writing first ends it: the recipient's
 	// own message or Accept sets accepted(recipient, sender).
-	dmRequestMax      = 3
+	dmRequestMax = 3
+	// requestControlMax: control bundles other than a retract that the sender of a DM request
+	// may send in it per generation while it is one (audit A11). The app sends one, the profile
+	// that goes with the request's message; one more covers a resend. A later one is refused
+	// request_pending, which the app holds until the accept, as it holds a second message.
+	requestControlMax = 2
 	groupRequestLimit = 5
 	newAccountAge     = 7 * 24 * time.Hour
 	// mutedAlways is muted_until for "always": the largest wire integer.
@@ -519,6 +525,22 @@ func (s *Service) HandleBlock(w http.ResponseWriter, r *http.Request) error {
 		if !exists {
 			return httpx.ErrNotFound
 		}
+		var already bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM blocks WHERE blocker = $1 AND blocked = $2)`, sess.Account, other).Scan(&already); err != nil {
+			return err
+		}
+		if already {
+			return nil // already blocked
+		}
+		// Lock 5 on both accounts' queues, then affected countdowns rows in
+		// ascending key order (§13.5 "The start's fence"), before inserting
+		// the block row.
+		if err := lockQueues(ctx, tx, sess.Account, other); err != nil {
+			return err
+		}
+		if err := lockTargetCountdownsBetweenAccounts(ctx, tx, sess.Account, other); err != nil {
+			return err
+		}
 		tag, err := tx.Exec(ctx, `INSERT INTO blocks (blocker, blocked, at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, sess.Account, other, now)
 		if err != nil {
 			return err
@@ -526,8 +548,8 @@ func (s *Service) HandleBlock(w http.ResponseWriter, r *http.Request) error {
 		if tag.RowsAffected() == 0 {
 			return nil // already blocked
 		}
-		// Lock 5 on both accounts' queues before their rows change.
-		if err := lockQueues(ctx, tx, sess.Account, other); err != nil {
+		// Site Comments mentions between the two go for good.
+		if err := comments.DropMentionsBetween(ctx, tx, sess.Account, other); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE queue_rows SET kind = 'void', body = '{}'::jsonb, conversation_id = NULL, seq = NULL, sender_account = NULL
@@ -543,6 +565,10 @@ func (s *Service) HandleBlock(w http.ResponseWriter, r *http.Request) error {
 		if err := s.dropPushBetween(ctx, tx, sess.Account, other); err != nil {
 			return err
 		}
+		// A block with Plain Team cancels its pending greeting (team.go).
+		if err := s.teamBlock(ctx, tx, sess.Account, other, now); err != nil {
+			return err
+		}
 		return s.blockRow(ctx, tx, sess, other, true, now)
 	})
 }
@@ -552,6 +578,11 @@ func (s *Service) HandleUnblock(w http.ResponseWriter, r *http.Request) error {
 	return s.blockTx(w, r, func(ctx context.Context, tx pgx.Tx, sess *auth.Session, other ids.ID, now time.Time) error {
 		tag, err := tx.Exec(ctx, `DELETE FROM blocks WHERE blocker = $1 AND blocked = $2`, sess.Account, other)
 		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		// A mention a post stored while the block was committing was hidden
+		// by reads since; it never comes back.
+		if err := comments.DropMentionsBetween(ctx, tx, sess.Account, other); err != nil {
 			return err
 		}
 		return s.blockRow(ctx, tx, sess, other, false, now)
@@ -565,6 +596,47 @@ func (s *Service) blockRow(ctx context.Context, tx pgx.Tx, sess *auth.Session, o
 		return err
 	}
 	return s.Enqueue(ctx, tx, to, Row{Kind: "block", At: now, Body: map[string]any{"account_id": other, "blocked": blocked}})
+}
+
+// HandleFriends is GET /v1/friends: the accounts this account is friends with
+// (wire §8 "Friends"). A friend is the other member of a DM in which both
+// members' state is accepted and each accepted the other (accepted(a, b) and
+// accepted(b, a)), with an active handle and a key not deleted. A chat
+// deleted on a phone changes none of that, so a friend stays one on every
+// phone of the account. Blocks are left in: the app's own list hides them.
+func (s *Service) HandleFriends(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
+	if err != nil {
+		return err
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT o.account_id, h.handle
+		FROM conversation_members me
+		JOIN conversations c ON c.id = me.conversation_id AND c.kind = 'dm'
+		JOIN conversation_members o ON o.conversation_id = c.id AND o.account_id <> me.account_id
+		JOIN handles h ON h.account_id = o.account_id AND h.active
+		WHERE me.account_id = $1 AND me.state = 'accepted' AND o.state = 'accepted'
+		AND EXISTS (SELECT 1 FROM accepted WHERE a = $1 AND b = o.account_id)
+		AND EXISTS (SELECT 1 FROM accepted WHERE a = o.account_id AND b = $1)
+		AND NOT EXISTS (SELECT 1 FROM account_identity i WHERE i.account_id = o.account_id AND i.deleted_at IS NOT NULL)
+		ORDER BY o.account_id`, sess.Account)
+	if err != nil {
+		return err
+	}
+	list, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (map[string]any, error) {
+		var account ids.ID
+		var handle string
+		err := r.Scan(&account, &handle)
+		return map[string]any{"account_id": account, "handle": handle}, err
+	})
+	if err != nil {
+		return err
+	}
+	if list == nil {
+		list = []map[string]any{}
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"friends": list})
+	return nil
 }
 
 // HandleBlocks is GET /v1/blocks.

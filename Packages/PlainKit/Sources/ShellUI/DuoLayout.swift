@@ -300,6 +300,10 @@ struct DuoLayout: Equatable {
         // (`FixedChoices.statusZoneRounding`: the region ends at the safe area's top, 81 or 82 pt).
         let statusZoneBottom = input.pageArea.minY + CGFloat(FixedChoices.statusZoneRounding)
         let occlusions = input.occlusions.filter { region in
+            // A region as wide as the pages leaves no side to keep to, so it moves no lane: an iPad
+            // window short of its screen reports the status bar so (0–756 x 0–32), over the top
+            // bar's row, and the bar had no width (card-side-close, 2026-12-21).
+            if region.minX <= area.minX + 0.5, region.maxX >= area.maxX - 0.5 { return false }
             guard let corner, region.maxY <= statusZoneBottom else { return true }
             return !region.intersects(corner)
         }

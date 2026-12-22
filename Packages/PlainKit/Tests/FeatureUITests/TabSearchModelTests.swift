@@ -62,6 +62,47 @@ import Testing
         #expect(model.archived.count == 1)
     }
 
+    /// The archive changed in another window while the sheet is up: its archived results are
+    /// read again, so a row that left the archive is never offered.
+    @Test func archivedResultsFollowTheArchive() async {
+        let gone = Self.archived("Swift by Sundell", "https://swiftbysundell.com/")
+        let kept = Self.archived("Swift Forums", "https://forums.swift.org/")
+        let archive = FakeArchive([gone, kept])
+        let model = TabSearchModel(isPrivate: false, openTabs: { [] }, archive: archive, onOpen: { _ in }, onRestore: { _ in })
+        model.archiveChanged()
+        await model.archiveSettled()
+        #expect(await archive.queries.isEmpty, "nothing typed: nothing to read")
+        model.query = "swift"
+        await model.archiveSettled()
+        #expect(model.archived.map(\.id) == [gone.id, kept.id])
+
+        await archive.remove(gone.id)
+        model.archiveChanged()
+        await model.archiveSettled()
+        #expect(model.archived.map(\.id) == [kept.id])
+    }
+
+    /// A read already under way when the archive changes (a Try Again) answers for the archive
+    /// as it was: it lands after the newer read and is dropped.
+    @Test func anOlderReadLandingLastIsDropped() async {
+        let gone = Self.archived("Swift by Sundell", "https://swiftbysundell.com/")
+        let kept = Self.archived("Swift Forums", "https://forums.swift.org/")
+        let archive = HeldOnceArchive([gone, kept])
+        let model = TabSearchModel(isPrivate: false, openTabs: { [] }, archive: archive, onOpen: { _ in }, onRestore: { _ in })
+        model.query = "swift"
+        await model.archiveSettled()
+        await archive.holdNextRead()
+        let retry = Task { await model.retry() }
+        await archive.waitForHeldRead()
+        await archive.remove(gone.id)
+        model.archiveChanged()
+        await model.archiveSettled()
+        #expect(model.archived.map(\.id) == [kept.id])
+        await archive.release()
+        await retry.value
+        #expect(model.archived.map(\.id) == [kept.id], "the older answer never lands over the newer")
+    }
+
     @Test func picksReachTheShellAndARestoredRowLeaves() async {
         let tab = Self.open("Swift Forums", "https://forums.swift.org/")
         let old = Self.archived("Swift by Sundell", "https://swiftbysundell.com/")
@@ -108,5 +149,47 @@ import Testing
         await both.foldSettled()
         both.query = "new"
         #expect(both.open.count == 2)
+    }
+}
+
+extension FakeArchive {
+    /// The tab left the archive (another window restored or deleted it).
+    func remove(_ id: TabID) { tabs.removeAll { $0.id == id } }
+}
+
+/// An archive whose next read (after `holdNextRead`) answers with the tabs as they were when it
+/// began, once `release` lets it go: an older read that ends after a newer one.
+actor HeldOnceArchive: ArchiveStoring {
+    private var tabs: [ArchivedTab]
+    private var holdsNext = false
+    private var isHolding = false
+    private var held: CheckedContinuation<Void, Never>?
+    private var arrived: CheckedContinuation<Void, Never>?
+
+    init(_ tabs: [ArchivedTab]) { self.tabs = tabs }
+
+    func holdNextRead() { holdsNext = true }
+    func remove(_ id: TabID) { tabs.removeAll { $0.id == id } }
+
+    func waitForHeldRead() async {
+        if isHolding { return }
+        await withCheckedContinuation { arrived = $0 }
+    }
+
+    func release() {
+        held?.resume()
+        held = nil
+    }
+
+    func archivedTabs(matching query: String, limit: Int) async throws -> [ArchivedTab] {
+        let snapshot = tabs
+        if holdsNext {
+            holdsNext = false
+            isHolding = true
+            arrived?.resume()
+            arrived = nil
+            await withCheckedContinuation { held = $0 }
+        }
+        return Array(snapshot.prefix(limit))
     }
 }

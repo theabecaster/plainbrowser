@@ -2,6 +2,7 @@ import BrowserCore
 import DesignSystem
 import Foundation
 import Messages
+import MessagesCore
 import Observation
 import PerfSignposts
 
@@ -25,6 +26,9 @@ public final class ReportModel {
     }
 
     public let target: ReportTarget
+    /// What a People Nearby row showed, which goes with the report whatever is chosen: a person
+    /// with no message to send can still be reported (report-gaps). Nil for any other target.
+    public let profile: ReportedProfile?
     public private(set) var phase: Phase = .loading
     /// The messages that can go, oldest first.
     public private(set) var candidates: [MessageItem] = []
@@ -49,6 +53,7 @@ public final class ReportModel {
 
     public init(target: ReportTarget, engine: any MessagesSafetyEngine, now: @escaping () -> Date = Date.init) {
         self.target = target
+        profile = target.profile
         self.engine = engine
         self.now = now
     }
@@ -56,12 +61,12 @@ public final class ReportModel {
     /// The person a report names when it names one, for Block.
     public var person: Friend? {
         let ids = selection.reportedAccountIDs
-        if case .person(let friend) = target, ids.isEmpty || ids == [friend.id] { return friend }
+        if let friend = target.person, ids.isEmpty || ids == [friend.id] { return friend }
         guard ids.count == 1 else { return nil }
         return candidates.first { $0.sender.accountID == ids[0] }?.sender.person
     }
 
-    public var canSend: Bool { (phase == .ready || phase == .failed) && category != nil && !selection.chosen.isEmpty }
+    public var canSend: Bool { (phase == .ready || phase == .failed) && category != nil && (!selection.chosen.isEmpty || profile != nil) }
 
     /// The messages the preview lists: exactly the ones that go.
     public var sent: [MessageItem] {
@@ -74,7 +79,8 @@ public final class ReportModel {
         let state = Signposts.signposter.beginInterval(Signposts.messagesReportOpen)
         defer { Signposts.signposter.endInterval(Signposts.messagesReportOpen, state) }
         guard let conversationID = target.conversationID else {
-            phase = .empty
+            // A stranger nearby: their profile is the report.
+            phase = profile == nil ? .empty : .ready
             return
         }
         phase = .loading
@@ -89,26 +95,55 @@ public final class ReportModel {
             phase = .loadFailed
             return
         }
+        // A reaction is reported by its own envelope: the sheet lists it as a line of its own,
+        // its emoji the words, at the time it was sent, among the messages around it.
+        var reaction: MessageItem?
+        if case .reaction(let conversation, let message, let author, let reactor, let emoji) = target {
+            let id = ReportedReactionID.make(messageID: message, authorID: author, reactorID: reactor.id, emoji: emoji)
+            if let parts = ReportedReactionID.parse(id), let sentAt = await engine.reportableReaction(parts, conversationID: conversation) {
+                guard !Task.isCancelled else { return }
+                reaction = MessageItem(
+                    id: id, conversationID: conversation,
+                    sender: .init(accountID: reactor.id, handle: reactor.handle, name: reactor.name, isMe: false), sentAt: sentAt, content: .text(emoji)
+                )
+            }
+        }
+        // A group's new name or photo goes by its own envelope: only a line whose envelope this
+        // device keeps is listed (report-gaps). Read before the snapshot below, so nothing lands
+        // between the snapshot and the list it makes.
+        let lines = thread.messages.contains { $0.isGroupLine } ? await engine.reportableNoticeIDs(in: conversationID) : []
+        guard !Task.isCancelled else { return }
         let date = now()
         // Only what this sheet showed is sent: an edit landing while it is open stays out.
         seenThroughSeq = thread.latestSeq
         // A hidden message never shows here, nor around a chosen one: the report's sheet and its
         // nearby messages would show what its cover hides (docs/state-rules.md, "Messages: hidden
         // messages"). Unhide it first to report it.
-        let hidden = hiddenNow
-        candidates = thread.messages.filter { $0.isReportable(now: date) && !hidden.contains($0.id.lowercased()) }
+        let hidden = engine.hiddenIDs(in: conversationID, among: thread.messages)
+        candidates = Self.reportable(thread.messages, hidden: hidden, groupLines: lines, now: date)
+        if let reaction {
+            candidates.append(reaction)
+            candidates.sort { ($0.sentAt, $0.id) < ($1.sentAt, $1.id) }
+        }
         let first: String? = switch target {
         case .message(let m): candidates.contains { $0.id == m.id } ? m.id : nil
         case .conversation: candidates.last?.id
-        case .person(let f): candidates.last { $0.sender.accountID == f.id }?.id
+        case .person(let f), .nearby(let f): candidates.last { $0.sender.accountID == f.id }?.id
+        case .reaction: reaction?.id
         }
         selection = ReportSelection(
             candidates: candidates.map {
                 ReportCandidate(id: $0.id, senderID: $0.sender.accountID, sentAt: $0.sentAt, items: 1 + $0.editCount)
             },
-            chosen: first.map { [$0] } ?? []
+            chosen: first.map { [$0] } ?? [], keepsOne: profile == nil
         )
-        phase = selection.chosen.isEmpty ? .empty : .ready
+        phase = selection.chosen.isEmpty && profile == nil ? .empty : .ready
+    }
+
+    /// The messages a report can list: someone else's, under 30 days, not hidden (ids lowercased in
+    /// `hidden`), and a group's new name or photo only when its envelope is kept (`groupLines`).
+    static func reportable(_ messages: [MessageItem], hidden: Set<String>, groupLines: Set<String>, now: Date) -> [MessageItem] {
+        messages.filter { $0.isReportable(now: now) && !hidden.contains($0.id.lowercased()) && (!$0.isGroupLine || groupLines.contains($0.id)) }
     }
 
     /// The loaded window's messages that are hidden now, read live: one hidden while the sheet is
@@ -116,10 +151,7 @@ public final class ReportModel {
     /// Ids lowercased; a Hide set on this device that is not published yet counts.
     public var hiddenNow: Set<String> {
         guard let thread, let conversationID = target.conversationID else { return [] }
-        let hidesMedia = engine.mediaHiddenAhead(in: conversationID)
-            ?? engine.conversations.first { $0.id == conversationID }?.hidesMedia ?? false
-        return Set(thread.messages.lazy.filter { $0.isHiddenHere(hidesMedia: hidesMedia) }.map { $0.id.lowercased() })
-            .union(engine.hiddenAheadIDs(in: conversationID))
+        return engine.hiddenIDs(in: conversationID, among: thread.messages)
     }
 
     /// Takes messages hidden since the sheet loaded out of the choices and the nearby messages.
@@ -131,9 +163,9 @@ public final class ReportModel {
             candidates: candidates.map {
                 ReportCandidate(id: $0.id, senderID: $0.sender.accountID, sentAt: $0.sentAt, items: 1 + $0.editCount)
             },
-            chosen: selection.chosen.filter { !hidden.contains($0.lowercased()) }
+            chosen: selection.chosen.filter { !hidden.contains($0.lowercased()) }, keepsOne: profile == nil
         )
-        if selection.chosen.isEmpty, phase == .ready || phase == .failed { phase = .empty }
+        if selection.chosen.isEmpty, profile == nil, phase == .ready || phase == .failed { phase = .empty }
     }
 
     /// Chooses or unchooses a message; a refusal answers with a bump.
@@ -155,12 +187,13 @@ public final class ReportModel {
         phase = .sending
         let state = Signposts.signposter.beginInterval(Signposts.messagesReportSend)
         defer { Signposts.signposter.endInterval(Signposts.messagesReportSend, state) }
-        let reported = selection.reportedAccountIDs
+        // A profile names exactly its person (moderation §5.1).
+        let reported = profile != nil ? target.person.map { [$0.id] } ?? [] : selection.reportedAccountIDs
         do {
             let sent = try await engine.report(
                 conversationID: target.conversationID ?? "", category: category.rawValue, note: ReportNote.normalize(note),
                 reportedAccountIDs: reported, chosenMessageIDs: selection.chosen, contextMessageIDs: selection.context,
-                seenThroughSeq: seenThroughSeq
+                seenThroughSeq: seenThroughSeq, profile: profile
             )
             // The report is safe on the device by now. A failed block is said on the done screen
             // with Block again; the report is never sent twice.

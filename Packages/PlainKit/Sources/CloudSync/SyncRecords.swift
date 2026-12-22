@@ -5,7 +5,8 @@ import Storage
 
 /// Plain's zones in the user's private database (docs/decisions.md, "iCloud sync"): `plain`
 /// holds the profile list and each device's open tabs; each profile has a zone of its own for its
-/// favorites, reading list and history, so deleting a profile is one zone delete everywhere.
+/// favorites, reading list, saved packages and history, so deleting a profile is one zone delete
+/// everywhere.
 public enum SyncZone {
     public static let plainName = "plain"
     static let profilePrefix = "profile-"
@@ -20,6 +21,13 @@ public enum SyncZone {
     public static func profileID(of zone: CKRecordZone.ID) -> ProfileID? {
         guard zone.zoneName.hasPrefix(profilePrefix) else { return nil }
         return UUID(uuidString: String(zone.zoneName.dropFirst(profilePrefix.count)))
+    }
+
+    /// The kinds of things `zone` holds: the profile list and devices for `plain`, the rest for a
+    /// profile's zone.
+    static func kinds(in zone: CKRecordZone.ID) -> Set<SyncKind> {
+        let plainKinds: Set<SyncKind> = [.profile, .device]
+        return zone == plain ? plainKinds : Set(SyncKind.allCases).subtracting(plainKinds)
     }
 
     /// Where an entity of `kind` in `profile`'s database lives.
@@ -40,6 +48,7 @@ enum SyncRecordType {
     static let readingItem = "ReadingItem"
     static let historyPage = "HistoryPage"
     static let historyClear = "HistoryClear"
+    static let package = "Package"
 }
 
 /// This device as other devices list it.
@@ -60,10 +69,10 @@ enum FetchedRecord {
 }
 
 /// Plain values to CloudKit records and back. Everything that names a page or a person (URLs,
-/// titles, profile and device names, visit lists, tabs) is in `encryptedValues`: end-to-end
-/// encrypted on the device with keys in the user's iCloud Keychain (end to end with Advanced Data
-/// Protection). Only dates, positions and kinds are plain fields (CloudKit's own metadata is plain
-/// either way).
+/// titles, profile and device names, visit lists, tabs, package codes, carriers and names) is in
+/// `encryptedValues`: end-to-end encrypted on the device with keys in the user's iCloud Keychain
+/// (end to end with Advanced Data Protection). Only dates, positions and kinds are plain fields
+/// (CloudKit's own metadata is plain either way).
 enum SyncRecordCodec {
     private static let encoder = JSONEncoder()
     private static let decoder = JSONDecoder()
@@ -77,6 +86,7 @@ enum SyncRecordCodec {
         case .historyClear: SyncRecordType.historyClear
         case .profile: SyncRecordType.profile
         case .device: SyncRecordType.device
+        case .package: SyncRecordType.package
         }
     }
 
@@ -118,6 +128,15 @@ enum SyncRecordCodec {
             secret["tabs"] = (try? encoder.encode(tabs)) ?? Data()
             secret["name"] = device?.name ?? ""
             record["kind"] = (device?.kind ?? .phone).rawValue
+        case .package(let package):
+            secret["key"] = package.key
+            secret["code"] = package.code
+            secret["carrier"] = package.carrier.rawValue
+            secret["name"] = package.name
+            secret["sourceURL"] = package.sourceURL?.absoluteString
+            secret["sourceTitle"] = package.sourceTitle
+            record["savedAt"] = package.savedAt as NSDate
+            record["receivedAt"] = package.receivedAt as NSDate?
         }
         return record
     }
@@ -147,12 +166,30 @@ enum SyncRecordCodec {
             return .payload(.historyPage(url: address, title: secret["title"] as? String, visits: visits), modifiedAt: modifiedAt)
         case SyncRecordType.historyClear:
             guard let to = record["to"] as? Date else { return nil }
-            let clear = SyncedHistoryClear(id: record.recordID.recordName, url: url("url"), from: record["from"] as? Date, to: to)
+            // A page's delete whose address can't be read is dropped, never taken for a delete of
+            // every page in its range.
+            let page: URL?
+            if let raw = secret["url"] {
+                guard let address = (raw as? String).flatMap(URL.init(string:)) else { return nil }
+                page = address
+            } else {
+                page = nil
+            }
+            let clear = SyncedHistoryClear(id: record.recordID.recordName, url: page, from: record["from"] as? Date, to: to)
             return .payload(.historyClear(clear), modifiedAt: modifiedAt)
         case SyncRecordType.profile:
             guard let id = UUID(uuidString: record.recordID.recordName), let name = secret["name"] as? String else { return nil }
             let position = (record["position"] as? NSNumber)?.intValue ?? 0
             return .payload(.profile(id: id, name: name, position: position), modifiedAt: modifiedAt)
+        case SyncRecordType.package:
+            guard let key = secret["key"] as? String, !key.isEmpty, let code = secret["code"] as? String,
+                  let carrier = secret["carrier"] as? String, let name = secret["name"] as? String
+            else { return nil }
+            let package = SyncedPackage(
+                key: key, code: code, carrier: PackageCarrier(rawValue: carrier), name: name,
+                savedAt: record["savedAt"] as? Date ?? modifiedAt, receivedAt: record["receivedAt"] as? Date,
+                sourceURL: url("sourceURL"), sourceTitle: secret["sourceTitle"] as? String)
+            return .payload(.package(package), modifiedAt: modifiedAt)
         case SyncRecordType.device:
             let tabs = (secret["tabs"] as? Data).flatMap { try? decoder.decode([DeviceTab].self, from: $0) } ?? []
             let kind = OtherDevice.Kind(rawValue: record["kind"] as? String ?? "") ?? .phone
@@ -163,7 +200,13 @@ enum SyncRecordCodec {
             case .mac: String(localized: "Mac")
             }
             let name = (secret["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? unnamed
-            return .device(OtherDevice(id: record.recordID.recordName, name: name, kind: kind, updatedAt: modifiedAt, tabs: tabs))
+            let id = record.recordID.recordName
+            // The server's clock first, so a sender whose local clock is off neither ages out
+            // early nor outlives its lifetime.
+            let updatedAt = record.modificationDate ?? record["modifiedAt"] as? Date ?? .distantPast
+            return .device(OtherDevice(
+                id: id, name: name, kind: kind, updatedAt: updatedAt, tabs: tabs,
+                isLegacy: OtherDevice.isPreFixDeviceRecordName(id)))
         default:
             return nil
         }

@@ -44,20 +44,18 @@ extension BrowserViewController {
         return false
     }
 
-    /// Browse for Me's row above the field, by the rules: its place while something is typed and
-    /// the model can run, the row itself while the text would search. Before typing, the focused
-    /// field's own rows (the page, a copied link, recents) sit right on the field with no gap; the
-    /// place opens with the first keystroke, when the list changes anyway, and then stays put
-    /// whether the text reads as a search or an address, so the suggestions never move while
-    /// typing. Cheap (no pass over the tabs): it runs per keystroke.
-    func updateBrowseForMe(query: String) {
+    /// Browse for Me, the first item in the suggestion list, by the rules: shown (with its place)
+    /// while the text would search and the model can run, gone with no leftover space otherwise.
+    /// Cheap (no pass over the tabs): it runs per keystroke.
+    @discardableResult
+    func updateBrowseForMe(query: String) -> Bool {
         var state = ChromeState()
         state.isEditing = true
         state.isAIAvailable = session.summaries.isAvailable
         state.queryIsSearch = Self.isSearch(query)
         let rules = ControlRules(state)
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        sheet.setBrowseForMe(reserved: state.isAIAvailable && !trimmed.isEmpty, query: rules.browseForMe ? trimmed : nil)
+        return sheet.setBrowseForMe(query: rules.browseForMe && !trimmed.isEmpty ? trimmed : nil)
     }
 
     /// The model's answer changed (Apple Intelligence turned on, the model ready): the entries
@@ -73,7 +71,9 @@ extension BrowserViewController {
         guard isEditingAddress else { return }
         // As `queryChanged` sees it: the page's own address, untouched, is not a query.
         let text = pill.textField.text ?? ""
-        updateBrowseForMe(query: text == pageAddress?.absoluteString ? "" : text)
+        if updateBrowseForMe(query: text == pageAddress?.absoluteString ? "" : text) {
+            sheet.applyHeaderNow()
+        }
     }
 
     /// Summarize Page, in the page menu's row with Find and Reader.
@@ -89,6 +89,8 @@ extension BrowserViewController {
     // MARK: Starting
 
     func browseForMe(_ query: String) {
+        // Dictation ends first: `query` is what the person saw, and nothing heard later changes it.
+        focusUI.dictation.stop()
         Haptic.tap.play()
         let isPrivate = currentTab?.isPrivate ?? false
         // Read before the field closes: closing it ends the fresh search.
@@ -161,13 +163,19 @@ extension BrowserViewController {
         screen.onSearchInstead = { [weak self] query in
             guard let self, let url = data.searchEngine.resultsURL(for: query) else { return }
             let page = summaryUI.freshSearchPage
+            // The tap's ticket, taken now: the sheet's close is a wait (a later ask owns the pane).
+            let cause = PaneCause.late(sidePaneUI.ticket(), door: "summary.searchInstead")
             closeSheet { [weak self] in
                 guard let self else { return }
-                guard let page, page === currentTab else { return load(url, kind: .typed) }
+                guard let page, page === currentTab else {
+                    load(url, kind: .typed)
+                    givePageItsRoom(for: .requestedTab, cause: cause)
+                    return
+                }
                 let tab = session.tabs.newTab(isPrivate: page.isPrivate, opener: page)
                 engineUI.typedVisitTabs.insert(tab.id)
                 tab.load(url)
-                show(tab)
+                showPicked(tab, cause: cause)
             }
         }
         screen.onSendReport = { [weak self] report, id, reason in
@@ -218,7 +226,7 @@ extension BrowserViewController {
     private func startRun(_ input: SummaryRun.Input, on screen: SummaryScreenModel) {
         let browsing: (any ResultsReading & PageReading)?
         if case .search = input { browsing = session.summaries.makeBrowsing() } else { browsing = nil }
-        let run = SummaryRun(input, model: session.summaries.model, results: browsing, pages: browsing) { [weak self, weak screen] progress in
+        let run = SummaryRun(input, model: session.summaries.model, results: browsing, pages: browsing, modelIsFree: focusUI.dictation.released) { [weak self, weak screen] progress in
             guard let screen else { return }
             let before = screen.progress.stage
             screen.apply(progress)
@@ -266,11 +274,12 @@ extension BrowserViewController {
         }
         Signposts.signposter.emitEvent(Signposts.summaryOpenSource, "new tab")
         summaryUI.keepsRun = true
+        let cause = PaneCause.late(sidePaneUI.ticket(), door: "summary.source")
         closeSheet { [weak self] in
             guard let self else { return }
             let tab = session.tabs.newTab(isPrivate: isPrivate)
             tab.load(url)
-            show(tab)
+            showPicked(tab, cause: cause)
             summaryUI.returnTab = tab
         }
     }

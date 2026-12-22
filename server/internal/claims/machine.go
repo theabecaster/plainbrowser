@@ -128,9 +128,8 @@ func renew(c *Claim, now time.Time) {
 }
 
 // Plan applies one check to the claims of one host (§9.2, in its order).
-// verdict gives each claim's verdict for its own value; activation says
-// whether anyone may become active (false while claims_mode is off).
-func Plan(now time.Time, claims []Claim, verdict func(*Claim) Verdict, activation bool) *Outcome {
+// verdict gives each claim's verdict for its own value.
+func Plan(now time.Time, claims []Claim, verdict func(*Claim) Verdict) *Outcome {
 	o := &Outcome{Claims: append([]Claim(nil), claims...), Changed: make([]bool, len(claims)), Holder: -1}
 	for i := range o.Claims {
 		if o.Claims[i].Holds() {
@@ -206,26 +205,23 @@ func Plan(now time.Time, claims []Claim, verdict func(*Claim) Verdict, activatio
 		if c.ReplaceAfter.IsZero() {
 			c.ReplaceAfter = now.Add(Notice)
 			o.Changed[h] = true
-		} else if !now.Before(c.ReplaceAfter) && activation {
+		} else if !now.Before(c.ReplaceAfter) {
 			o.Replace = true
 			o.Candidates = there
 		}
 	}
 	// 5. With no holder, activation.
-	if o.Holder < 0 && activation {
+	if o.Holder < 0 {
 		o.Candidates = there
 	}
-	// Those found but not offered the thread wait (pending ones; never
-	// while activation is off: they stay pending).
-	if activation {
-		offered := map[int]bool{}
-		for _, i := range o.Candidates {
-			offered[i] = true
-		}
-		for _, i := range there {
-			if !offered[i] {
-				o.Wait(i)
-			}
+	// Those found but not offered the thread wait.
+	offered := map[int]bool{}
+	for _, i := range o.Candidates {
+		offered[i] = true
+	}
+	for _, i := range there {
+		if !offered[i] {
+			o.Wait(i)
 		}
 	}
 	return o

@@ -17,6 +17,10 @@ public protocol DownloadListItem: AnyObject {
     func cancel()
     /// Downloads it again; the new download takes this row's place.
     func retry()
+    /// A finished row whose file is known to be its own (its identity was kept), so Delete File
+    /// can delete it. A row an earlier build kept has no identity: it offers no Delete File,
+    /// since its file can't be proved to be the one it saved (Show in Files still can).
+    var canDeleteFile: Bool { get }
     /// Deletes the finished file and its row.
     func deleteFile()
 }
@@ -89,10 +93,21 @@ public struct DownloadsView<Source: DownloadListSource>: View {
                     ForEach(items, id: \.id) { item in
                         DownloadRow(item: item, open: open, showInFiles: showInFiles) { pendingDelete = item }
                             .swipeActions {
-                                if item.fileURL != nil {
+                                if item.fileURL != nil, item.canDeleteFile {
                                     Button("Delete File", role: .destructive) { pendingDelete = item }
                                         .tint(Style.destructive)
                                 }
+                            }
+                            // On the row it asks about: on a wide screen a popover pointing at
+                            // it, never at the whole sheet's top.
+                            .confirmationDialog(
+                                "Delete \u{201C}\(item.filename)\u{201D}?",
+                                isPresented: Binding(get: { pendingDelete?.id == item.id }, set: { if !$0, pendingDelete?.id == item.id { pendingDelete = nil } }),
+                                titleVisibility: .visible
+                            ) {
+                                Button("Delete File", role: .destructive) { item.deleteFile() }
+                            } message: {
+                                Text("The file is removed from Files.")
                             }
                     }
                     .paperRows()
@@ -140,16 +155,6 @@ public struct DownloadsView<Source: DownloadListSource>: View {
             .quickLookPreview($preview, in: items.compactMap(\.fileURL))
         }
         .tint(Style.accent)
-        .confirmationDialog(
-            "Delete \u{201C}\(pendingDelete?.filename ?? "")\u{201D}?",
-            isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
-            titleVisibility: .visible,
-            presenting: pendingDelete
-        ) { item in
-            Button("Delete File", role: .destructive) { item.deleteFile() }
-        } message: { _ in
-            Text("The file is removed from Files.")
-        }
         .onAppear { Signposts.signposter.emitEvent(Signposts.downloadsShow) }
         // A file deleted in Files leaves the list.
         .task { await source.refreshFiles() }
@@ -224,8 +229,10 @@ struct DownloadRow<Item: DownloadListItem>: View {
                 Button("Show in Files", systemImage: "folder") { showInFiles(file) }
                 // A button, not `ShareLink`: ShareLink gives no hook for the share signpost.
                 Button("Share", systemImage: "square.and.arrow.up") { anchor.share(file) }
-                Section {
-                    Button("Delete File", systemImage: "trash", role: .destructive) { delete() }
+                if item.canDeleteFile {
+                    Section {
+                        Button("Delete File", systemImage: "trash", role: .destructive) { delete() }
+                    }
                 }
             }
             if item.isInProgress {

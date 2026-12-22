@@ -39,16 +39,16 @@ extension ControlRules {
     /// the button with it.
     public var messagesButton: ControlVisibility { state.offersMessages ? .shown : .hidden }
 
+    /// The search sheet's Messages button (owner, 2026-12-13: the keyboard covers the bar on an
+    /// empty tab, so Messages would be unreachable): sits at the open field's trailing end while
+    /// editing on an empty tab, wherever the app has Messages.
+    public var messagesInSearch: ControlVisibility {
+        state.offersMessages && state.isEditing && state.hasTab && !state.hasPage ? .shown : .hidden
+    }
+
     /// The button's face: selected while Messages is on screen (the side pane's section, or its
     /// full-screen surface beside the Duo's vertical bar). A tap then goes back to the page.
     public var messagesButtonSelected: Bool { state.isMessagesInPane || state.isMessagesSurfaceOpen }
-
-    /// Messages fills the window beside the Duo's vertical bar (the outer screen): the bar's page
-    /// buttons rest, dim in their places (they act on a page that is not on screen, and the bar
-    /// keeps its shape), and the Messages button, selected,
-    /// is the way back (owner, 2026-12-07: "the side button in the duo outer screen should change
-    /// when in messages").
-    public var barRestsForMessages: Bool { state.isMessagesSurfaceOpen && state.usesVerticalBar }
 }
 
 /// The Messages glyph in the pill (`ControlRules.pillMessages`).

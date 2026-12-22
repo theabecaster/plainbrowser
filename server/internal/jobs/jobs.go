@@ -6,8 +6,6 @@ package jobs
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/binary"
 	"fmt"
 	"log/slog"
 	"sync"
@@ -16,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"plainbrowser.com/server/internal/clock"
+	"plainbrowser.com/server/internal/db"
 )
 
 // Job is one named, idempotent task.
@@ -109,8 +108,7 @@ func (r *Runner) RunNow(ctx context.Context, name string) error {
 }
 
 func lockKey(name string) int64 {
-	h := sha256.Sum256([]byte("plain-job\x00" + name))
-	return int64(binary.BigEndian.Uint64(h[:8]))
+	return db.AdvisoryKey(db.AdvisoryPrefixJob, []byte(name))
 }
 
 func (r *Runner) runJob(ctx context.Context, j Job) error {
@@ -119,15 +117,16 @@ func (r *Runner) runJob(ctx context.Context, j Job) error {
 		return err
 	}
 	defer conn.Release()
-	var got bool
-	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, lockKey(j.Name)).Scan(&got); err != nil {
+	key := lockKey(j.Name)
+	got, err := db.TrySessionLockKey(ctx, conn, key)
+	if err != nil {
 		return err
 	}
 	if !got {
 		return nil // another process is running it
 	}
 	defer func() {
-		if _, err := conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock($1)`, lockKey(j.Name)); err != nil {
+		if err := db.SessionUnlockKey(context.WithoutCancel(ctx), conn, key); err != nil {
 			_ = conn.Conn().Close(context.WithoutCancel(ctx))
 		}
 	}()

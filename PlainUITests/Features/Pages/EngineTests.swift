@@ -102,7 +102,7 @@ final class EngineTests: XCTestCase {
         app.submit(server.address("/a"))
         app.waitForPage("Page A")
         let pill = app.buttons["addressPill"]
-        XCTAssertEqual(pill.value as? String, "http://" + server.address("/a"))
+        XCTAssertEqual(pill.addressShown, "http://" + server.address("/a"))
         XCTAssertFalse(app.buttons["back"].isEnabled, "a first page has nothing to go back to")
         app.webViews.links["Go to B"].tap()
         app.waitForPage("Page B")
@@ -119,7 +119,7 @@ final class EngineTests: XCTestCase {
         XCTAssertFalse(app.keyboards.firstMatch.exists)
         let restoredPill = app.buttons["addressPill"]
         XCTAssertTrue(restoredPill.waitFor(timeout: 2))
-        XCTAssertEqual(restoredPill.value as? String, "http://" + server.address("/b"))
+        XCTAssertEqual(restoredPill.addressShown, "http://" + server.address("/b"))
         // History came back with it.
         let back = app.buttons["back"]
         XCTAssertTrue(back.isEnabled)

@@ -74,6 +74,7 @@ extension Motion {
     public static let zoom = galleryZoom
     /// A swipe to dismiss that did not commit, back where it was: `cardReturn`, whose slight
     /// bounce the finger's momentum earns.
+    public static let zoomReturnSpring = cardReturnSpring
     public static let zoomReturn = cardReturn
 
     // MARK: Waiting: someone is typing
@@ -93,6 +94,17 @@ extension Motion {
     public static let typingDotRest: CGFloat = 0.35
     public static let typingDotStill: CGFloat = 0.6
 
+    // MARK: Waiting: an answer being taken
+
+    /// A countdown answer tapped in the chat until the bubble shows it (countdown-answer-pending,
+    /// owner 2026-12-19): the tapped button holds the press's tint and its emoji breathes between
+    /// full ink and `answerWaitRest`, one breath every `answerWaitPeriod` (the typing dots' pace:
+    /// the conversation's one waiting rhythm). Opacity only, by Core Animation. The other answers
+    /// step back to `answerWaitCalm`. Under Reduce Motion the emoji stands at `typingDotStill`.
+    public static let answerWaitPeriod: TimeInterval = typingDotPeriod
+    public static let answerWaitRest: CGFloat = typingDotRest
+    public static let answerWaitCalm: CGFloat = 0.45
+
     // MARK: Moments
 
     /// A moment the user earned (an account made, the first friend added, the Passport printed):
@@ -106,5 +118,12 @@ extension Motion {
     /// A pulse on a thing the screen jumped to (the quoted message): out on `quick`, back on
     /// `cardReturn`. Once, never on a loop.
     public static let pulseScale: CGFloat = 1.04
+
+    // MARK: Closing
+
+    /// Every close in Plain (a strip tab, a sidebar row, a gallery card, the page on screen)
+    /// shrinks to this share of its size while it fades, so a close reads as the thing going away,
+    /// one close language everywhere; not smaller, which reads as a zoom.
+    public static let closeScale: CGFloat = 0.9
 }
 #endif

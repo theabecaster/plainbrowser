@@ -36,3 +36,30 @@ public enum ThreadCPU {
         return now() - start
     }
 }
+
+/// The instructions the calling thread retired, from the kernel's own count for the thread
+/// (`thread_selfcounts`; the simulator's processes run on the Mac's kernel). For cost checks that
+/// must hold on a loaded Mac: CPU time of the same work moves 2-3x there (clock speed, efficiency
+/// cores, caches), the instruction count about 2% (docs/testing.md). Looked up at run time, not
+/// linked: nil on a host without it.
+public enum ThreadInstructions {
+    private typealias SelfCounts = @convention(c) (Int32, UnsafeMutableRawPointer, Int) -> Int32
+    nonisolated(unsafe) private static let selfCounts: SelfCounts? = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "thread_selfcounts")
+        .map { unsafeBitCast($0, to: SelfCounts.self) }
+
+    /// Millions of instructions this thread has retired so far; nil when the host does not count them.
+    public static func now() -> Double? {
+        guard let selfCounts else { return nil }
+        var counts: (instructions: UInt64, cycles: UInt64) = (0, 0)
+        let status = withUnsafeMutableBytes(of: &counts) { selfCounts(1, $0.baseAddress!, $0.count) }
+        return status == 0 ? Double(counts.instructions) / 1e6 : nil
+    }
+
+    /// Millions of instructions `body` took on this thread; nil when the host does not count them.
+    public static func measure<T>(_ body: () throws -> T) rethrows -> (value: T, instructions: Double?) {
+        let start = now()
+        let value = try body()
+        guard let start, let end = now() else { return (value, nil) }
+        return (value, end - start)
+    }
+}

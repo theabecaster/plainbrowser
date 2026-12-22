@@ -63,7 +63,7 @@ import Testing
         let model = ReadingListModel(store: try await database(["Tide Tables", "Slow Software"]))
         await model.load()
         model.query = "tide"
-        try await Task.sleep(for: .milliseconds(400))
+        await model.searchSettled()
         #expect(model.unread.map(\.title) == ["Tide Tables"])
     }
 }

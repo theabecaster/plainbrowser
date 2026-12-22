@@ -4,8 +4,8 @@ import PlainSQLite
 @testable import Storage
 import Testing
 
-/// Writes through every sync trigger (`SyncSchema.create`: insert, update and delete on favorites,
-/// the reading list, history visits, profiles and open tabs) with Storage's own APIs, with sync
+/// Writes through every sync trigger (`SyncSchema.create` and `createPackages`: insert, update and
+/// delete on favorites, the reading list, saved packages, history visits, profiles and open tabs) with Storage's own APIs, with sync
 /// tracking on. Before each write the outbox is emptied; after it, the marks that trigger makes
 /// must be there. Used on files the other library wrote (cross-open, `grdb-removal.md` step 2).
 enum TriggerWrites {
@@ -49,6 +49,16 @@ enum TriggerWrites {
         }
         try await expectMarks("sync_reading_au", [.readingItem], database) { try await database.setReadingListItemRead(id: readID, at: date) }
         try await expectMarks("sync_reading_ad", [.readingItem], database) { try await database.removeFromReadingList(url: goneURL) }
+
+        var packageID: Int64 = 0
+        try await expectMarks("sync_package_ai", [.package], database) {
+            packageID = try await database.savePackage(key: "GNU1", code: "GNU1", carrier: .ups, name: "Gnu package", at: date).id
+            try await database.savePackage(key: "GONE1", code: "GONE1", carrier: .ups, name: "Gone package", at: date)
+        }
+        try await expectMarks("sync_package_au", [.package], database) { try await database.setPackageReceived(id: packageID, at: date) }
+        try await expectMarks("sync_package_ad", [.package], database) {
+            try await database.removePackage(id: try #require(try await database.packages().first(where: { $0.key == "GONE1" })).id)
+        }
 
         let page = URL(string: "https://gnu-page.example/path")!, gonePage = URL(string: "https://gone-page.example/")!
         try await expectMarks("sync_visit_ai", [.historyPage], database) {

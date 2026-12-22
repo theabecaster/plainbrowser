@@ -99,10 +99,8 @@ final class SystemTests: XCTestCase {
         XCTAssertTrue(field.waitFor(timeout: 5))
         field.typeText(server.address("/a") + "\n")
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10))
-        // Leaving the app writes the tab list.
-        XCUIDevice.shared.press(.home)
-        // The app saves its tabs on leaving; nothing on screen shows when that is done.
-        pause(2)
+        // Leaving the app writes the tab list; nothing on screen shows when that is done.
+        leaveAppAndReturn(app, away: 2)
         app.terminate()
 
         app = XCUIApplication.introSeen()
@@ -123,9 +121,8 @@ final class SystemTests: XCTestCase {
         XCTAssertTrue(field.waitFor(timeout: 5))
         field.typeText(server.address("/a") + "\n")
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10))
-        XCUIDevice.shared.press(.home)
         // The app saves its tabs on leaving; nothing on screen shows when that is done.
-        pause(2)
+        leaveAppAndReturn(app, away: 2)
         app.terminate()
 
         app = XCUIApplication.introSeen()

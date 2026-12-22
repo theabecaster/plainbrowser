@@ -13,6 +13,11 @@ final class PerfTests: XCTestCase {
     /// Long enough for the gallery's zoom (`Motion.galleryZoom`, 0.3 s; Core Animation settles it
     /// near 1 s) to bring the gallery's bar in, with a margin for a loaded simulator.
     private static let galleryZoomWait: TimeInterval = 1.5
+    /// The motion's 0.32 s spring (a card's flight 0.3 s plus the reflow) settles well inside 1.5 s
+    /// on a loaded simulator; the signpost interval ends at rest inside the window, which is what
+    /// the metric reads (waits stay fixed, as the file's other motion tests do, because a query
+    /// during the motion costs the app's main thread).
+    private static let closeMotionWait: TimeInterval = 1.5
 
     /// Long enough for the keyboard's rise (about 0.3–0.5 s) to finish, so `keyboardDidShow` ends
     /// the focus and new tab intervals inside the measured block, with a margin for a loaded
@@ -265,17 +270,19 @@ final class PerfTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10))
         // The tabs slot's long-press menu (in every layout: the outer bottom bar, the inner top
         // bar), then its New Tab by identifier: a label match could find another "New Tab".
-        app.buttons["tabs"].press(forDuration: 1)
+        app.openTabsMenu()
         let newTab = app.buttons["menu.newTab"]
         XCTAssertTrue(newTab.waitFor(timeout: 3))
         newTab.tap()
         XCTAssertTrue(field.waitFor(timeout: 2))
         field.typeText(server.address("/long") + "\n")
         XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 10))
-        // Two tabs: the slot is Tabs, so a tap opens the gallery (docs/state-rules.md §3).
-        let tabs = app.buttons["tabs"]
-        guard tabs.waitFor(timeout: 3), tabs.label == "Tabs" else {
-            XCTFail("setup did not reach two tabs; the tabs slot reads \(tabs.label)")
+        // Two tabs: the slot is Tabs, so a tap opens the gallery (docs/state-rules.md §3); the
+        // phone bar has no Tabs button and its address carries the count.
+        let tabs = app.tabsButton
+        let twoTabs = app.hasPhoneBar() ? app.barTabCount() == "2 tabs" : tabs.waitFor(timeout: 3) && tabs.label == "Tabs"
+        guard twoTabs else {
+            XCTFail("setup did not reach two tabs; the bar reads \(app.barTabCount())")
             throw SetupFailed()
         }
         return app
@@ -296,8 +303,9 @@ final class PerfTests: XCTestCase {
         )
         let gallery = app.scrollViews["tabGallery"]
         let done = app.buttons["galleryDone"]
+        let phoneBar = app.hasPhoneBar()
         measure(metrics: [metric, firstFrame], options: options) {
-            app.buttons["tabs"].tap()
+            app.openSwitcherDirectly(phoneBar: phoneBar)
             // The cards' scroll view exists from the first frame, but the gallery's bar (Done)
             // fades in over the zoom's second half: until then Done is not on screen, and a tap
             // finds no match. Wait out the zoom without querying the app (a query costs its main
@@ -522,8 +530,9 @@ final class PerfTests: XCTestCase {
         )
         let gallery = app.scrollViews["tabGallery"]
         var target = (card: "Plain Test A", heading: "Page A")
+        let phoneBar = app.hasPhoneBar()
         measure(metrics: [metric, firstFrame], options: options) {
-            app.buttons["tabs"].tap()
+            app.openSwitcherDirectly(phoneBar: phoneBar)
             // The cards move until the zoom settles: a tap before then can land on the wrong one.
             _ = XCTWaiter.wait(for: [XCTestExpectation(description: "gallery settles")], timeout: Self.galleryZoomWait)
             XCTAssertTrue(app.buttons["galleryDone"].waitForExistence(timeout: 3), "the gallery did not open")
@@ -604,8 +613,9 @@ final class PerfTests: XCTestCase {
         }
         let done = app.buttons["galleryDone"]
         let gallery = app.scrollViews["tabGallery"]
+        let phoneBar = app.hasPhoneBar()
         measure(metrics: [XCTMemoryMetric(application: app)], options: options) {
-            app.buttons["tabs"].tap()
+            app.openSwitcherDirectly(phoneBar: phoneBar)
             _ = XCTWaiter.wait(for: [XCTestExpectation(description: "gallery settles")], timeout: Self.galleryZoomWait)
             XCTAssertTrue(done.waitForExistence(timeout: 3), "the gallery did not open")
             done.tap()
@@ -640,6 +650,266 @@ final class PerfTests: XCTestCase {
         }
     }
 
+    /// The bottom bar's collapse and return while scrolling a long local page (a TestFlight
+    /// tester, 2026-12-09: the bar stuttered as it turned into the small pill): a slow drag that
+    /// collapses it 1:1 and lets go (its snap), a flick whose coast hides it, and a flick back up
+    /// that brings it out. Hitches over those motions, and the `toolbar.collapse` intervals.
+    func testBarCollapseHitches() throws {
+        let server = try TestServer()
+        try server.start()
+        defer { server.stop() }
+        let app = launchOnPage(server, "/long", heading: "Long Read")
+        let webView = app.webViews.firstMatch
+        let start = webView.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+        let end = webView.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
+
+        let options = self.options
+        options.invocationOptions = [.manuallyStop]
+        let metrics: [any XCTMetric] = [
+            XCTHitchMetric(application: app),
+            XCTOSSignpostMetric(subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name(Signposts.toolbarCollapse)),
+        ]
+        let pill = app.descendants(matching: .any)["addressPill"].firstMatch
+        measure(metrics: metrics, options: options) {
+            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.1)
+            webView.swipeUp(velocity: .fast)
+            webView.swipeDown(velocity: .fast)
+            // The flick's coast and the bar's return (a 0.25 s spring) inside the measured
+            // window: nothing to wait for that would not load the app while it moves.
+            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "the bar comes back")], timeout: Self.barRevealWait)
+            stopMeasuring()
+            // Back to the top for the next iteration: the bar out, the page at rest.
+            for _ in 0..<4 { webView.swipeDown(velocity: .fast) }
+            _ = Self.restingFrame(of: pill)
+        }
+    }
+
+    /// The bar's return after a flick up: the page's coast and the 0.25 s snap, on a loaded Mac.
+    private static let barRevealWait: TimeInterval = 1.5
+
+    /// Local pages cycled by `ensureOpenTabs` so each measured close has distinct headings and
+    /// never empties the tab list.
+    private static let closeTestPages: [(path: String, heading: String)] = [
+        ("/b", "Page B"), ("/c", "Page C"), ("/article", "The Quiet Page"), ("/footer", "Footer Page"),
+    ]
+
+    /// Opens local pages via the tabs menu until `openTabs` reaches `target` (outside any measured
+    /// window). Returns the headings of the pages opened, in order.
+    @discardableResult
+    private func ensureOpenTabs(
+        _ target: Int, in app: XCUIApplication, server: TestServer, openTabs: inout Int, pageIndex: inout Int
+    ) -> [String] {
+        // The tabs menu's owner: Tabs, or More on the phone bar (its hold is the tabs menu there).
+        let tabs = app.hasPhoneBar() ? app.buttons["more"].firstMatch : app.tabsButton
+        let field = app.textFields["searchField"]
+        let focused = NSPredicate(format: "hasKeyboardFocus == true")
+        var opened: [String] = []
+        while openTabs < target {
+            let page = Self.closeTestPages[pageIndex % Self.closeTestPages.count]
+            pageIndex += 1
+            guard tabs.waitForExistence(timeout: 3) else {
+                XCTFail("ensureOpenTabs: the tabs button did not appear")
+                break
+            }
+            tabs.press(forDuration: 1)
+            let newTab = app.buttons["menu.newTab"]
+            guard newTab.waitForExistence(timeout: 3) else {
+                XCTFail("ensureOpenTabs: New Tab did not appear in the tabs menu")
+                break
+            }
+            newTab.tap()
+            guard field.waitForExistence(timeout: 3) else {
+                XCTFail("ensureOpenTabs: the search field did not appear for the new tab")
+                break
+            }
+            let typing = XCTNSPredicateExpectation(predicate: focused, object: field)
+            guard fastWait(for: [typing], timeout: 5) == .completed else {
+                XCTFail("ensureOpenTabs: the new tab's field is not focused")
+                break
+            }
+            field.typeText(server.address(page.path) + "\n")
+            guard app.webViews.staticTexts[page.heading].firstMatch.waitForExistence(timeout: 10) else {
+                XCTFail("ensureOpenTabs: page \"\(page.heading)\" did not show")
+                break
+            }
+            openTabs += 1
+            opened.append(page.heading)
+        }
+        return opened
+    }
+
+    /// Closing a tab from the tabs menu (the leaving page's cover, `tab.closeMotion`), and from
+    /// the tab strip on a wide window (`tab.closeMotion`), with hitches over those motions. Each
+    /// iteration opens tabs and presents the tabs menu outside the measured window, then verifies
+    /// the closed page left after stopping measurement.
+    func testTabCloseHitches() throws {
+        // 5 top-up-and-close iterations run ~150 s on a simulator, over test.sh's 120 s default allowance.
+        executionTimeAllowance = 300
+        let server = try TestServer()
+        try server.start()
+        defer { server.stop() }
+        let app = try launchWithTwoTabs(server)
+        let metrics: [any XCTMetric] = [
+            XCTHitchMetric(application: app),
+            XCTOSSignpostMetric(
+                subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name(Signposts.tabCloseMotion)
+            ),
+        ]
+        let options = self.options
+        options.invocationOptions = [.manuallyStart, .manuallyStop]
+        // The tabs menu's owner: Tabs, or More on the phone bar (its hold is the tabs menu there).
+        let tabs = app.hasPhoneBar() ? app.buttons["more"].firstMatch : app.tabsButton
+        let strip = app.otherElements["tabStrip"]
+        // The strip exists only on wide windows (iPad, the Duo's inner screen); launchWithTwoTabs
+        // leaves two page tabs open, so the strip is already present when the window is wide.
+        let hasStrip = strip.exists
+        var openHeadings = ["Page A", "Long Read"]
+        var pageIndex = 0
+        measure(metrics: metrics, options: options) {
+            var openCount = openHeadings.count
+            openHeadings += ensureOpenTabs(3, in: app, server: server, openTabs: &openCount, pageIndex: &pageIndex)
+            guard openHeadings.count >= 3 else {
+                XCTFail("testTabCloseHitches: setup did not reach 3 tabs (have \(openHeadings.count))")
+                startMeasuring()
+                stopMeasuring()
+                return
+            }
+            guard tabs.waitForExistence(timeout: 3) else {
+                XCTFail("testTabCloseHitches: the tabs button did not stay on screen")
+                startMeasuring()
+                stopMeasuring()
+                return
+            }
+            tabs.press(forDuration: 1)
+            let closeMenuItem = app.buttons["menu.closeTab"]
+            guard closeMenuItem.waitForExistence(timeout: 3) else {
+                XCTFail("testTabCloseHitches: Close Tab did not appear in the tabs menu")
+                startMeasuring()
+                stopMeasuring()
+                return
+            }
+            let menuClosedHeading = openHeadings[openHeadings.count - 1]
+            let stripClosedHeading = openHeadings[openHeadings.count - 2]
+            var tappedStripClose = false
+
+            startMeasuring()
+            closeMenuItem.tap()
+            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "page close settles")], timeout: Self.closeMotionWait)
+            if hasStrip {
+                let stripClose = strip.descendants(matching: .any).matching(identifier: "stripTab").buttons["Close Tab"].firstMatch
+                if stripClose.waitForExistence(timeout: 3) {
+                    stripClose.tap()
+                    tappedStripClose = true
+                    _ = XCTWaiter.wait(for: [XCTestExpectation(description: "strip close settles")], timeout: Self.closeMotionWait)
+                }
+            }
+            stopMeasuring()
+
+            if app.webViews.staticTexts[menuClosedHeading].firstMatch.waitForNonExistence(timeout: 3) {
+                openHeadings.removeLast()
+            } else {
+                XCTFail("testTabCloseHitches: menu.closeTab did not close page \"\(menuClosedHeading)\"")
+            }
+            if hasStrip {
+                if !tappedStripClose {
+                    XCTFail("testTabCloseHitches: Close Tab did not appear on the strip tab")
+                } else if app.webViews.staticTexts[stripClosedHeading].firstMatch.waitForNonExistence(timeout: 3) {
+                    if openHeadings.last == stripClosedHeading { openHeadings.removeLast() }
+                } else {
+                    XCTFail("testTabCloseHitches: strip Close Tab did not close page \"\(stripClosedHeading)\"")
+                }
+            }
+        }
+    }
+
+    /// Closing a tab from a gallery card's close button (`gallery.cardClose`: card flight and
+    /// reflow), with hitches over that motion. Each iteration opens tabs and presents the gallery
+    /// outside the measured window, then verifies the card count dropped after stopping measurement.
+    func testGalleryCardCloseHitches() throws {
+        // 5 top-up-and-close iterations run ~150 s on a simulator, over test.sh's 120 s default allowance.
+        executionTimeAllowance = 300
+        let server = try TestServer()
+        try server.start()
+        defer { server.stop() }
+        let app = try launchWithTwoTabs(server)
+        let metrics: [any XCTMetric] = [
+            XCTHitchMetric(application: app),
+            XCTOSSignpostMetric(
+                subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name(Signposts.galleryCardClose)
+            ),
+        ]
+        let options = self.options
+        options.invocationOptions = [.manuallyStart, .manuallyStop]
+        // The bar's way to the switcher with no sheet on the way (`openSwitcherDirectly`); More
+        // stands on the phone bar where Tabs would.
+        let phoneBar = app.hasPhoneBar()
+        let tabs = phoneBar ? app.buttons["more"].firstMatch : app.tabsButton
+        let gallery = app.scrollViews["tabGallery"]
+        let done = app.buttons["galleryDone"]
+        let cards = gallery.descendants(matching: .any).matching(identifier: "tabCard")
+        let closeButtons = app.buttons.matching(identifier: "closeTab")
+        var openTabs = 2
+        var pageIndex = 0
+        measure(metrics: metrics, options: options) {
+            ensureOpenTabs(3, in: app, server: server, openTabs: &openTabs, pageIndex: &pageIndex)
+            guard openTabs >= 3 else {
+                XCTFail("testGalleryCardCloseHitches: setup did not reach 3 tabs (have \(openTabs))")
+                startMeasuring()
+                stopMeasuring()
+                return
+            }
+            guard tabs.waitForExistence(timeout: 3) else {
+                XCTFail("testGalleryCardCloseHitches: the tabs button did not stay on screen")
+                startMeasuring()
+                stopMeasuring()
+                return
+            }
+            app.openSwitcherDirectly(phoneBar: phoneBar)
+            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "gallery settles")], timeout: Self.galleryZoomWait)
+            guard done.waitForExistence(timeout: 3) else {
+                XCTFail("testGalleryCardCloseHitches: the gallery did not open")
+                startMeasuring()
+                stopMeasuring()
+                return
+            }
+            var closeCard: XCUIElement?
+            _ = waitUntil(timeout: 3) {
+                closeCard = closeButtons.allElementsBoundByIndex.first(where: { $0.isHittable })
+                return closeCard != nil
+            }
+            guard let closeCard else {
+                XCTFail("testGalleryCardCloseHitches: no hittable closeTab button appeared in the gallery")
+                startMeasuring()
+                stopMeasuring()
+                if done.exists {
+                    done.tap()
+                    _ = gallery.waitForNonExistence(timeout: 3)
+                }
+                return
+            }
+            let cardCountBefore = cards.count
+
+            startMeasuring()
+            closeCard.tap()
+            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "card close settles")], timeout: Self.closeMotionWait)
+            stopMeasuring()
+
+            if waitUntil(timeout: 3, { cards.count < cardCountBefore }) {
+                openTabs -= 1
+            } else {
+                XCTFail(
+                    "testGalleryCardCloseHitches: closeTab tap did not decrease the card count (still \(cards.count) of \(cardCountBefore))"
+                )
+                openTabs = cards.count
+            }
+            XCTAssertTrue(done.waitForExistence(timeout: 3), "testGalleryCardCloseHitches: the gallery's Done button did not appear")
+            if done.exists {
+                done.tap()
+                XCTAssertTrue(gallery.waitForNonExistence(timeout: 3), "testGalleryCardCloseHitches: the gallery did not close")
+            }
+        }
+    }
+
     /// The element's frame once it stops moving (a zoom or scroll can outlast a fixed wait on a
     /// loaded machine), checked every 0.15 s for up to 3 s.
     private static func restingFrame(of element: XCUIElement) -> CGRect {
@@ -668,7 +938,7 @@ final class PerfTests: XCTestCase {
             _ = XCTWaiter().wait(for: [hittable], timeout: 3)
         }
         if app.barHasNewTab { return plus.tap() }
-        app.buttons["tabs"].firstMatch.press(forDuration: 1)
+        app.openTabsMenu()
         let item = app.buttons["menu.newTab"]
         guard item.waitForExistence(timeout: 3) else {
             return XCTFail("the tabs menu did not open (the bar's +: exists \(plus.exists), hittable \(plus.exists && plus.isHittable))")
@@ -781,6 +1051,50 @@ final class PerfTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.3)
     }
 
+    /// The signed-out sign-in sheet dragged down and back with the email keyboard up (owner,
+    /// 2026-12-09: it "stutters a bunch as I drag the dialog up and down with the keyboard out").
+    /// The hitch ratio of the drags and their springs back; device only (XCTHitchMetric reports
+    /// nothing on a simulator). On a simulator `SheetDragTests` guards the cause instead: no
+    /// relayout and no body of the page while the sheet moves.
+    func testSignInSheetDragHitches() throws {
+        let app = XCUIApplication.introSeen()
+        app.launch()
+        let field = app.textFields["searchField"]
+        if field.waitFor(timeout: 8), field.hasKeyboardFocus { app.closeSearchSheet() }
+        let messages = app.buttons["bar.messages"].firstMatch
+        guard messages.waitFor(timeout: 10) else { throw SetupFailed() }
+        messages.tap()
+        let email = app.descendants(matching: .any)["passportContinueWithEmail"].firstMatch
+        guard email.waitFor(timeout: 10) else { throw SetupFailed() }
+        email.tap()
+        let keyboard = app.keyboards.firstMatch
+        guard keyboard.waitFor(timeout: 10), keyboard.waitForStableFrame(timeout: 5) else { throw SetupFailed() }
+        let done = app.buttons["Done"].firstMatch
+        let window = app.windows.firstMatch.frame
+        let start = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: window.midX, dy: done.exists ? done.frame.midY : window.minY + 80))
+        let emailField = app.textFields["passportEmailField"].firstMatch
+        let options = self.options
+        options.invocationOptions = [.manuallyStart, .manuallyStop]
+        measure(metrics: [XCTHitchMetric(application: app)], options: options) {
+            // A drag that springs back can end the editing: each run starts with the keyboard
+            // up, raised outside the measured span.
+            if !keyboard.exists {
+                emailField.tap()
+                XCTAssertTrue(keyboard.waitFor(timeout: 10) && keyboard.waitForStableFrame(timeout: 5), "the keyboard is up")
+            }
+            startMeasuring()
+            // Slow, held still before the finger lifts: the sheet springs back, it never closes.
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 220)),
+                        withVelocity: XCUIGestureVelocity(300), thenHoldForDuration: 0.1)
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -120)),
+                        withVelocity: XCUIGestureVelocity(300), thenHoldForDuration: 0.1)
+            // The second spring back, inside the measured span; the app is not queried meanwhile.
+            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "sheet settles")], timeout: 1)
+            stopMeasuring()
+        }
+    }
+
     /// Scrolling a long real page. Needs the network: it loads a Wikipedia article.
     func testPageScrollHitches() {
         let app = XCUIApplication.introSeen()
@@ -804,6 +1118,37 @@ final class PerfTests: XCTestCase {
             webView.swipeUp(velocity: .fast)
             stopMeasuring()
             webView.swipeDown(velocity: .fast)
+        }
+    }
+
+    /// A long group conversation (chat-send-scroll lane; owner, 2026-12-10: "bad message scrolling
+    /// shows bad quality right off the bat"), in its worst case: 3,000 messages of text short and
+    /// long, photos, cards, quotes, reactions and mentions on the made-up data, all of them read
+    /// (as after reading to the top, the `scrollDeep` scenario), while someone writes every 1.5 s:
+    /// each message slides the whole window, so each is read, measured and shown at 3,000 rows
+    /// under the scroll (Codex review, round 9). Flicks up and down through the middle of the
+    /// history, never back at the newest message (there the earlier pages would go). Hitches over
+    /// those motions, and the rows shown (`messages.apply`).
+    func testLongChatScrollHitches() {
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "scrollDeep", "-PlainMessagesOpen", "conversation:0"]
+        app.launch()
+        let history = app.descendants(matching: .any).matching(identifier: "chat.messages").firstMatch
+        XCTAssertTrue(history.waitFor(timeout: 30), "the long group opens")
+        // Off the newest message first: the pages stay while the person reads up.
+        history.swipeDown(velocity: .fast)
+
+        let options = self.options
+        options.invocationOptions = [.manuallyStop]
+        let metrics: [any XCTMetric] = [
+            XCTHitchMetric(application: app), XCTOSSignpostMetric.scrollingAndDecelerationMetric,
+            XCTOSSignpostMetric(subsystem: Signposts.subsystem, category: Signposts.category, name: Signposts.name(Signposts.messagesApply)),
+        ]
+        measure(metrics: metrics, options: options) {
+            // Three flicks up the history and one back: about 3 s, two messages coming in.
+            for _ in 0..<3 { history.swipeDown(velocity: .fast) }
+            history.swipeUp(velocity: .fast)
+            stopMeasuring()
         }
     }
 }

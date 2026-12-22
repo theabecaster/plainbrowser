@@ -148,6 +148,10 @@ public struct CardData: Equatable, Sendable {
     public let video: Bool?
     public let durationMs: UInt64?
     public let pages: UInt64?
+    /// `mention` (comment mentions, docs/research/comment-mentions-design.md §2.1): present, the
+    /// card says "you were mentioned in this comment". Nil when absent or not an object: a wrong
+    /// type here never makes the body `malformed`, the card is then an ordinary one.
+    public let mention: CardMention?
 
     /// "A `card` with only `url` (and `text`) is a card still being built."
     public var isOnlyURL: Bool {
@@ -168,6 +172,7 @@ public struct CardData: Equatable, Sendable {
         video = try o.optional("video", o.bool)
         durationMs = try o.optional("duration_ms", o.int)
         pages = try o.optional("pages", o.int)
+        mention = o.value.member(CardMention.member).flatMap(CardMention.init(json:))
     }
 }
 
@@ -260,7 +265,10 @@ public enum Body: Equatable, Sendable {
     }
 
     public enum SyncOp: Equatable, Sendable {
-        case deleteConversation(conversation: ID16, throughSeq: UInt64)
+        /// `deleteID`: the delete's own id (review r28), the same in the settings record's
+        /// `cleared_by`, so a device that sees one delete twice (record and sync, in either order)
+        /// erases the Plain Team help log once. Absent from older senders.
+        case deleteConversation(conversation: ID16, throughSeq: UInt64, deleteID: ID16? = nil)
         case markUnread(conversation: ID16, unread: Bool)
         case prefs(readReceipts: Bool)
     }
@@ -309,7 +317,15 @@ public enum Body: Equatable, Sendable {
 
     public static func parse(_ bytes: Data) throws(BodyError) -> Body {
         do {
-            let json = try StrictJSON.parse(bytes)
+            return try parse(try StrictJSON.parse(bytes))
+        } catch {
+            throw .malformed
+        }
+    }
+
+    /// Parses a body from an already-parsed `StrictJSON` value without re-parsing the raw bytes.
+    public static func parse(_ json: JSONValue) throws(BodyError) -> Body {
+        do {
             // "A fraction or exponent is `malformed`": in any member, known or ignored.
             guard !json.hasOtherNumber else { throw BodyError.malformed }
             return try parse(try JSONObjectReader(json))
@@ -342,7 +358,8 @@ public enum Body: Equatable, Sendable {
         case .reaction:
             let raw = MessageText.sanitized(try o.string("emoji"))
             // "One grapheme, ≤ 32 bytes"; a recipient that sees more than one shows the first.
-            guard raw.utf8.count <= 32, let first = raw.first else { throw BodyError.malformed }
+            // That grapheme must be an emoji (any-emoji-reactions): letters or words are malformed.
+            guard raw.utf8.count <= 32, let first = raw.first, ReactionEmoji.isEmoji(first) else { throw BodyError.malformed }
             return .reaction(
                 target: try o.id("target"), targetAuthor: try o.id("target_author"), emoji: String(first),
                 remove: try o.bool("remove")
@@ -412,7 +429,10 @@ public enum Body: Equatable, Sendable {
         case .sync:
             switch try o.string("op") {
             case "delete_conversation":
-                return .sync(.deleteConversation(conversation: try o.id("conversation_id"), throughSeq: try o.int("through_seq")))
+                return .sync(.deleteConversation(
+                    conversation: try o.id("conversation_id"), throughSeq: try o.int("through_seq"),
+                    deleteID: o.has("delete_id") ? try o.id("delete_id") : nil
+                ))
             case "mark_unread":
                 return .sync(.markUnread(conversation: try o.id("conversation_id"), unread: try o.bool("unread")))
             case "prefs":

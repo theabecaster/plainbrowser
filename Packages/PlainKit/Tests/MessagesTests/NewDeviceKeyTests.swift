@@ -65,7 +65,8 @@ import Testing
         #expect(await server.count("/v1/account/identity/replace") == 0)
         #expect(await server.exact("POST /v1/devices") == 1)
         #expect(await first.probe.account.isReady)
-        #expect(await phone.engine.session?.keyAsked == nil)
+        let keyAsked = await phone.engine.session?.keyAsked
+        #expect(keyAsked == nil)
         await stop(first, phone)
     }
 
@@ -108,7 +109,8 @@ import Testing
 
         try await again.engine.replaceAccountKey()
         try await eventually("ready") { await again.probe.account.isReady }
-        #expect(await again.engine.session?.keyAsked == nil)
+        let keyAsked = await again.engine.session?.keyAsked
+        #expect(keyAsked == nil)
         await stop(first, again)
     }
 
@@ -125,7 +127,11 @@ import Testing
 
         await server.fail("/v1/account/identity/replace", times: 1)
         await #expect(throws: (any Error).self) { try await phone.engine.replaceAccountKey() }
-        #expect(await phone.probe.setupStep == .keyMissing)
+        // The engine puts the choice back before the try throws. The probe hears it in its own
+        // task, so on a loaded Mac it can still show the try's .publishing for a moment (mac2,
+        // 2026-12-17): it is waited for, and must end on the choice.
+        #expect(await phone.engine.setupStep == .keyMissing)
+        try await eventually("the choice is back") { await Array(phone.probe.setupSteps.suffix(2)) == [.publishing, .keyMissing] }
         #expect(try other.accountKey(id) == nil)
         #expect(try cloud.accountKey(id)?.publicKey == original)
 

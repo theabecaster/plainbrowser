@@ -21,7 +21,15 @@ struct GroupPhotoControl: View {
     /// A current member of a group that still takes changes.
     let canEdit: Bool
 
-    static let side: CGFloat = 84
+    /// Info's picture: one step under the Passport's 84, so the gallery's first row shows at
+    /// Info's first height (lead, chat-gallery captures-1).
+    static let side: CGFloat = 72
+    /// Beside the name, in a short container (Info's compact header).
+    static let compactSide: CGFloat = 52
+    /// A short container: the picture is smaller and its menu is the picture alone (its
+    /// "Change Photo" line would take the height the gallery needs).
+    var compact = false
+    private var side: CGFloat { compact ? Self.compactSide : Self.side }
 
     @State private var picked: PhotosPickerItem?
     @State private var choosesPhoto = false
@@ -52,17 +60,12 @@ struct GroupPhotoControl: View {
     var body: some View {
         if canEdit {
             VStack(spacing: Spacing.s) {
-                Menu { menu } label: { picture }
+                // One control: the picture with a camera badge, in place of a second line of words
+                // ("Change Photo") between the picture and the name (chat-details-design §4).
+                Menu { menu } label: { picture.overlay(alignment: .bottomTrailing) { badge } }
                     .accessibilityLabel(hasPhoto ? MessagesWording.changeGroupPhoto : MessagesWording.addGroupPhoto)
-                    .accessibilityIdentifier("chat.info.photo")
+                    .accessibilityIdentifier("chat.info.photoMenu")
                     .disabled(busy)
-                Menu { menu } label: {
-                    Text(hasPhoto ? MessagesWording.changeGroupPhoto : MessagesWording.addGroupPhoto)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(Style.accent)
-                }
-                .accessibilityIdentifier("chat.info.photoMenu")
-                .disabled(busy)
                 if let line = failed.map(MessagesWording.groupPhotoFailed) ?? (pending ? MessagesWording.groupPhotoPending : cameraNote) {
                     Text(line)
                         .font(.footnote)
@@ -112,14 +115,14 @@ struct GroupPhotoControl: View {
             .onDisappear { work?.cancel() }
         } else {
             ChatAvatar(summary: summary)
-                .frame(width: Self.side, height: Self.side)
+                .frame(width: side, height: side)
                 .accessibilityHidden(true)
         }
     }
 
     private var picture: some View {
         ChatAvatar(summary: summary)
-            .frame(width: Self.side, height: Self.side)
+            .frame(width: side, height: side)
             .overlay {
                 if busy {
                     // The picked photo (or, for a removal, the one that goes), dimmed while the
@@ -136,6 +139,20 @@ struct GroupPhotoControl: View {
             }
             .animation(.linear(duration: Motion.crossfadeDuration), value: busy)
             .contentShape(Circle())
+    }
+
+    /// The camera on the picture's corner, in the accent with a card ring (as the members' faces): the picture changes.
+    private var badge: some View {
+        let size = (side * 0.36).rounded()
+        return Image(systemName: "camera.fill")
+            .font(.system(size: size * 0.46, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(Style.accent, in: Circle())
+            .overlay(Circle().stroke(Style.card, lineWidth: 2))
+            .opacity(busy ? 0 : 1)
+            .animation(.linear(duration: Motion.crossfadeDuration), value: busy)
+            .accessibilityHidden(true)
     }
 
     @ViewBuilder private var menu: some View {

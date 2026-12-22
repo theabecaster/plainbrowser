@@ -58,16 +58,9 @@ var personas = map[string]Persona{
 		Group: []string{"in! 🙌"},
 		Emoji: []string{"😂", "👍", "🙌"},
 	},
-	// Plain Team, review mode's one friend (review.go): short, polite, true.
-	"team": {
-		Display: "Plain Team",
-		Greet:   []string{"Hi! Thanks for trying Plain.", "Hello! Good to meet you here.", "Hi there 👋"},
-		Ask:     []string{"Good question! Only your phone and ours can read this chat, not Plain's server.", "Happy to help. Try sending a link: it arrives as a card.", "Yes! And you can react to any message: touch and hold it."},
-		Link:    []string{"Thanks for the link!", "Got it, thanks for sharing."},
-		Plain:   []string{"Got it, thanks!", "Message received 👍", "Thanks! Touch and hold a message to react or reply.", "Nice. Everything here is end-to-end encrypted."},
-		Group:   []string{"Hi everyone!"},
-		Emoji:   []string{"👍", "❤️"},
-	},
+	// Plain Team, review mode's one friend: only its profile name is used here;
+	// its words are in reviewreplies.go.
+	"team": {Display: "Plain Team"},
 	"kai": {
 		Greet: []string{"hello hello", "hey 🙂", "oh hey"},
 		Ask:   []string{"good question", "yes", "maybe later?", "let's see"},

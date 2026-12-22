@@ -42,7 +42,9 @@ func Migrations() ([]Migration, error) {
 
 // LoadMigrations reads NNNN_name.sql files from fsys. Versions must be
 // unique and contiguous from 1, so a merge that adds two migrations with
-// one number fails at start, not in production data.
+// one number fails at start, not in production data. Names are unique too:
+// code finds a migration by its name (schema_migrations.name), so a
+// renumbering is a file rename.
 func LoadMigrations(fsys fs.FS) ([]Migration, error) {
 	entries, err := fs.ReadDir(fsys, ".")
 	if err != nil {
@@ -66,6 +68,13 @@ func LoadMigrations(fsys fs.FS) ([]Migration, error) {
 		out = append(out, Migration{Version: v, Name: m[2], SQL: string(b), Sum: hex.EncodeToString(sum[:])})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Version < out[j].Version })
+	names := map[string]bool{}
+	for _, m := range out {
+		if names[m.Name] {
+			return nil, fmt.Errorf("migrations: two migrations named %q", m.Name)
+		}
+		names[m.Name] = true
+	}
 	for i, m := range out {
 		if m.Version != i+1 {
 			return nil, fmt.Errorf("migrations: version %d where %d was expected", m.Version, i+1)
@@ -73,10 +82,6 @@ func LoadMigrations(fsys fs.FS) ([]Migration, error) {
 	}
 	return out, nil
 }
-
-// migrateLock is the advisory lock that serializes migration runs, so two
-// processes of a deploy overlap never apply a step twice.
-const migrateLock int64 = 0x706c61696e6d6967 // "plainmig"
 
 // ErrSchemaAhead means the database holds a migration this binary does not
 // know: an older binary must not run against a newer schema.
@@ -91,11 +96,11 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, migrations []Migration) er
 		return err
 	}
 	defer conn.Release()
-	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, migrateLock); err != nil {
+	if err := SessionLockKey(ctx, conn, AdvisoryKeyMigrate); err != nil {
 		return err
 	}
 	defer func() {
-		_, _ = conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock($1)`, migrateLock)
+		_ = SessionUnlockKey(context.WithoutCancel(ctx), conn, AdvisoryKeyMigrate)
 	}()
 	if _, err := conn.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version    integer PRIMARY KEY,
@@ -139,14 +144,16 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, migrations []Migration) er
 			continue
 		}
 		// A migration that caps its lock wait (SET LOCAL lock_timeout) and hits it is tried
-		// again, so a busy live table delays the deploy instead of failing it half-way.
+		// again, so a busy live table delays the deploy instead of failing it half-way. A
+		// deadlock with the previous build (0032 locks report rows its retention deletes) is
+		// tried again too: the migration's transaction rolled back whole.
 		for try := 1; ; try++ {
 			err := apply(ctx, conn, m)
 			if err == nil {
 				break
 			}
 			var pgErr *pgconn.PgError
-			if !errors.As(err, &pgErr) || pgErr.Code != "55P03" || try == lockRetries {
+			if !errors.As(err, &pgErr) || (pgErr.Code != "55P03" && pgErr.Code != "40P01") || try == lockRetries {
 				return err
 			}
 			select {

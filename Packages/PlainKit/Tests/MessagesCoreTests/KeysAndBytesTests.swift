@@ -318,6 +318,41 @@ import Testing
         #expect(Crypto.verify(signature: f["manifest_sig"].b64, over: manifest.encoded(), key: reporter.publicKey))
     }
 
+    /// report-gaps: a profile report's manifest (`plain.report.v2`) is the same bytes on the
+    /// server (Go `TestReportProfileVector`, same constants).
+    @Test func reportManifestWithAProfile() throws {
+        func uuid(_ s: String) throws -> ID16 { try #require(ID16(uuidString: s)) }
+        let profile = ReportManifest.Profile(handle: "ana", name: "Ana Ñ")
+        #expect(profile.hash.raw.map { String(format: "%02x", $0) }.joined() == "b8d492a73a8a4c09cbb694e38d349ad22b9022e43daed809a61b79a5d8678624")
+        let manifest = try ReportManifest(
+            reportID: try uuid("018f2f6e-0000-7000-8000-000000000001"), reporterAccount: try uuid("018f2f6e-0000-7000-8000-000000000002"),
+            reporterDevice: try uuid("018f2f6e-0000-7000-8000-000000000003"), conversationID: try uuid("00000000-0000-0000-0000-000000000000"),
+            category: 4, note: "", reportedAccounts: [try uuid("018f2f6e-0000-7000-8000-000000000004")], items: [], profile: profile,
+            createdAt: 1_796_342_400_000
+        )
+        #expect(Crypto.sha256(manifest.encoded()).raw.map { String(format: "%02x", $0) }.joined()
+            == "5d9112da93cbffd08696790b70b77b788ece6ae55215339d618eb7c6385edaab")
+        // The handle rules' shape, as the server's: no leading "_" or ".", no "..".
+        for bad in ["_ana", ".ana", "an..a", "ana.", "Ana", "an"] {
+            #expect(throws: CanonicalError.badValue) {
+                _ = try ReportManifest(
+                    reportID: try uuid("018f2f6e-0000-7000-8000-000000000001"), reporterAccount: try uuid("018f2f6e-0000-7000-8000-000000000002"),
+                    reporterDevice: try uuid("018f2f6e-0000-7000-8000-000000000003"), conversationID: try uuid("00000000-0000-0000-0000-000000000000"),
+                    category: 4, note: "", reportedAccounts: [try uuid("018f2f6e-0000-7000-8000-000000000004")], items: [],
+                    profile: .init(handle: bad, name: ""), createdAt: 1
+                )
+            }
+        }
+        // A profile names one person; without one a report needs an item.
+        #expect(throws: CanonicalError.badCount) {
+            _ = try ReportManifest(
+                reportID: try uuid("018f2f6e-0000-7000-8000-000000000001"), reporterAccount: try uuid("018f2f6e-0000-7000-8000-000000000002"),
+                reporterDevice: try uuid("018f2f6e-0000-7000-8000-000000000003"), conversationID: try uuid("00000000-0000-0000-0000-000000000000"),
+                category: 4, note: "", reportedAccounts: [try uuid("018f2f6e-0000-7000-8000-000000000004")], items: [], createdAt: 1
+            )
+        }
+    }
+
     // MARK: storage classes
 
     @Test func storageClassesFollowTheSpecTable() {
@@ -360,7 +395,8 @@ import Testing
         try store.write(.session, Crypto.random32())
         try store.write(.pushSecret, Crypto.random32())
         try store.write(.snapshotKey, Crypto.random32())
-        #expect(try store.accountKey(account) == accountKey)
+        #expect(try store.accountKey(account, signing: accountKey.publicKey) == accountKey)
+        #expect(try store.accountKeys(account) == [accountKey])
         #expect(try store.deviceKey() == deviceKey)
         #expect(try store.prekey(prekey.prekeyID) == prekey)
         #expect(try store.prekeyIDs() == [prekey.prekeyID])
@@ -369,17 +405,90 @@ import Testing
         // An extension sees the shared items and never the account key (rule 2).
         let ext = store.view(as: .appExtension)
         #expect(try ext.deviceKey() == deviceKey)
-        #expect(throws: SecretStoreError.appOnly) { _ = try ext.accountKey(account) }
+        #expect(throws: SecretStoreError.appOnly) { _ = try ext.accountKeys(account) }
+        #expect(throws: SecretStoreError.appOnly) { _ = try ext.accountKey(account, signing: accountKey.publicKey) }
         #expect(throws: SecretStoreError.appOnly) { try ext.delete(.accountKey(account)) }
 
         // Sign Out deletes every ThisDeviceOnly item and keeps the account key (rule 4).
         try store.deleteDeviceItems()
         #expect(try store.deviceKey() == nil && store.prekeyIDs().isEmpty && store.read(.session) == nil)
         #expect(try store.read(.pushSecret) == nil && store.read(.snapshotKey) == nil)
-        #expect(try store.accountKey(account) == accountKey)
+        #expect(try store.accountKeys(account) == [accountKey])
         // Delete Account deletes it too.
         try store.deleteEverything(account: account)
-        #expect(try store.accountKey(account) == nil)
+        #expect(try store.accountKeys(account).isEmpty)
+    }
+
+    /// Each account key has its own synced item, which nothing writes over: a second key stands
+    /// beside the first, the older builds' single item moves only off a key named as retired,
+    /// and a retired key leaves.
+    @Test func everyAccountKeyHasItsOwnSyncedItem() throws {
+        let store = InMemorySecretStore()
+        let account = id(2)
+        let (first, second, third) = (AccountKey(), AccountKey(), AccountKey())
+        try store.store(first, account: account)
+        let item = SecretItem.syncedAccountKey(account, first.publicKey)
+        #expect(item.account == "account-key.\(account.hex).\(first.publicKey.hex)")
+        #expect(item.group == .appOnly && item.accessibility == .whenUnlocked && item.synchronizable)
+        #expect(try store.read(.accountKey(account)) == first.signing.seed)
+
+        // A key whose replaced key is not named: beside the first, the single item unmoved.
+        try store.store(second, account: account)
+        #expect(Set(try store.accountKeys(account).map(\.publicKey)) == [first.publicKey, second.publicKey])
+        #expect(try store.read(.accountKey(account)) == first.signing.seed)
+        #expect(try store.accountKey(account, signing: second.publicKey) == second)
+
+        // Retiring the first: the single item moves, and the retired key leaves.
+        try store.store(third, account: account, retiring: first.publicKey)
+        try store.forgetRetiredAccountKey(first.publicKey, account: account)
+        #expect(try store.read(.accountKey(account)) == third.signing.seed)
+        #expect(try store.accountKey(account, signing: first.publicKey) == nil)
+        #expect(Set(try store.accountKeys(account).map(\.publicKey)) == [second.publicKey, third.publicKey])
+
+        // An item whose name disagrees with its key is not that key.
+        try store.write(.syncedAccountKey(account, first.publicKey), second.signing.seed)
+        #expect(try store.accountKey(account, signing: first.publicKey) == nil)
+        #expect(!(try store.accountKeys(account).contains { $0.publicKey == first.publicKey }))
+
+        try store.deleteEverything(account: account)
+        #expect(try store.accountKeys(account).isEmpty && store.syncedAccountKeyIDs(account).isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(2)))
+    func storeDoesNotOverwriteUnreadableLegacyAccountKey() throws {
+        let store = InMemorySecretStore()
+        let account = id(3)
+        let newer = AccountKey()
+        let older = AccountKey()
+        try store.store(newer, account: account)
+        #expect(try store.read(.accountKey(account)) == newer.signing.seed)
+
+        final class FailOnce: @unchecked Sendable {
+            private let lock = NSLock()
+            private var remaining = 1
+            func take() -> Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                guard remaining > 0 else { return false }
+                remaining -= 1
+                return true
+            }
+        }
+        let failOnce = FailOnce()
+        store.refusesRead = { item in
+            if case .accountKey(let id) = item, id == account {
+                return failOnce.take()
+            }
+            return false
+        }
+
+        // Reading legacy `.accountKey(account)` fails once: must write the synced key
+        // without overwriting the existing legacy `.accountKey(account)`.
+        try store.store(older, account: account)
+        store.refusesRead = nil
+
+        #expect(try store.accountKey(account, signing: older.publicKey) == older)
+        #expect(try store.read(.accountKey(account)) == newer.signing.seed)
     }
 }
 

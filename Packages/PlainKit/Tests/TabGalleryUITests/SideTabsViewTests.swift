@@ -252,6 +252,36 @@ final class SideTabsViewTests: XCTestCase {
         XCTAssertEqual(cells.map(\.showsLeadingDivider), [false, false, false, true], "none at the start or beside the plate")
     }
 
+    /// At the largest text size a tab's title, a split's, the × and "+N" stay as large as at the
+    /// largest ordinary size: the strip's height is fixed (duo-ax-layout). The titles take the
+    /// app's own text size, which a unit test cannot set, so their fonts are asked for one;
+    /// `StripEdgeTests/testCaptureTheStripAtTheLargestText` shows them drawn.
+    func testTheStripsTextStopsAtTheLargestOrdinarySize() throws {
+        let largest = UITraitCollection(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge)
+        let ordinary = UITraitCollection(preferredContentSizeCategory: .extraExtraExtraLarge)
+        let title = UIFont.preferredFont(forTextStyle: .footnote, compatibleWith: ordinary)
+        XCTAssertLessThanOrEqual(title.lineHeight, TabStripViewController.tabHeight, "a title fits its tab")
+        XCTAssertEqual(TabStripCell.titleFont(focused: true, compatibleWith: largest).pointSize, title.pointSize, "a tab's title")
+        XCTAssertEqual(SplitStripCell.titleFont(onScreen: true, compatibleWith: largest).pointSize, title.pointSize, "a split's title")
+        // Enough tabs to run past the row's end, where "+N" counts the rest.
+        window.traitOverrides.preferredContentSizeCategory = largest.preferredContentSizeCategory
+        let strip = showStrip(FakeSideTabs(count: 40, cached: true))
+        let count = try XCTUnwrap(strip.view.subviews.compactMap { $0 as? UILabel }.first { $0.text?.hasPrefix("+") == true })
+        XCTAssertEqual(count.font.pointSize, UIFont.preferredFont(forTextStyle: .caption2, compatibleWith: ordinary).pointSize, "+N")
+        let shown = try XCTUnwrap(strip.collectionView.visibleCells.compactMap { $0 as? TabStripCell }.first { $0.showsOpaquePlate })
+        let close = try XCTUnwrap(shown.closeControls.first as? UIButton)
+        XCTAssertEqual(close.traitCollection.preferredContentSizeCategory, ordinary.preferredContentSizeCategory, "the ×")
+    }
+
+    /// Up to that size the strip's titles still follow the text size.
+    func testTheStripsTitlesGrowAtTheOrdinaryTextSizes() {
+        let sizes = [UIContentSizeCategory.small, .large, .extraExtraExtraLarge].map {
+            TabStripCell.titleFont(focused: true, compatibleWith: UITraitCollection(preferredContentSizeCategory: $0)).pointSize
+        }
+        XCTAssertLessThan(sizes[0], sizes[1])
+        XCTAssertLessThan(sizes[1], sizes[2])
+    }
+
     private func showStrip(_ data: FakeSideTabs, width: CGFloat = 927) -> TabStripViewController {
         let strip = TabStripViewController(dataSource: data)
         let host = UIViewController()
@@ -532,11 +562,14 @@ extension SideTabsViewTests {
         let items = titles.map { TabGalleryItem(id: UUID(), title: $0.0, url: URL(string: $0.1)) }
         let shortTitles = ShortTitles(writer: nil, conditions: { false })
         let keys = items.map { ShortTitleKey(url: $0.url, title: $0.title) }
-        for item in items { shortTitles.prepare(title: item.title, url: item.url, isPrivate: false) }
-        let deadline = ContinuousClock.now + .seconds(5)
-        while keys.contains(where: { shortTitles.cached($0) == nil }), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(20))
+        // The rules run at utility priority: on a loaded Mac they take seconds, not milliseconds.
+        // Each result posts didChange; wait for the one that leaves every key ready, not for a
+        // guessed time (a 5 s poll failed under load, 2026-12-11).
+        let ready = expectation(forNotification: ShortTitles.didChange, object: shortTitles) { _ in
+            !keys.contains { shortTitles.cached($0) == nil }
         }
+        for item in items { shortTitles.prepare(title: item.title, url: item.url, isPrivate: false) }
+        await fulfillment(of: [ready], timeout: 30)
         XCTAssertFalse(keys.contains { shortTitles.cached($0) == nil }, "the rules' short titles are ready")
 
         func label(in view: UIView) -> UILabel? {
@@ -592,11 +625,86 @@ extension SideTabsViewTests {
             XCTAssertEqual(landing.maxX, icons.maxX, accuracy: 0.5, "the drop lands on the right icon at \(width) pt")
         }
     }
+
+    /// A closed row in the sidebar shrinks to `Motion.closeScale` and fades behind its neighbours
+    /// at its position while the rows below rise into its place; non-deleted rows keep their
+    /// attributes unchanged, and Reduce Motion fades without scaling.
+    func testSideTabsFlowLayoutShrinksAClosedRowInPlace() throws {
+        let data = FakeSideTabs(count: 3, cached: true)
+        let sidebar = showSidebar(data, width: SidebarState.expanded.width)
+        let layout = try XCTUnwrap(sidebar.collectionView.collectionViewLayout as? SideTabsFlowLayout)
+
+        let deletedPath = IndexPath(item: 1, section: 0)
+        let keptPath = IndexPath(item: 0, section: 0)
+        let deletedFrameBefore = try XCTUnwrap(layout.layoutAttributesForItem(at: deletedPath)?.frame)
+        let keptFrameBefore = try XCTUnwrap(layout.layoutAttributesForItem(at: keptPath)?.frame)
+        let deletedCenterBefore = CGPoint(x: deletedFrameBefore.midX, y: deletedFrameBefore.midY)
+        let keptCenterBefore = CGPoint(x: keptFrameBefore.midX, y: keptFrameBefore.midY)
+
+        // Direct check of the layout's disappearing rule for deleted, Reduce Motion and kept rows.
+        let deletedBase = UICollectionViewLayoutAttributes(forCellWith: deletedPath)
+        deletedBase.frame = deletedFrameBefore
+        let deletedEnd = try XCTUnwrap(layout.disappearingAttributes(base: deletedBase, isDeleted: true, reducedMotion: false))
+        XCTAssertEqual(deletedEnd.center, deletedCenterBefore)
+        XCTAssertEqual(deletedEnd.size, deletedFrameBefore.size)
+        XCTAssertEqual(deletedEnd.transform.a, Motion.closeScale, accuracy: 0.0001)
+        XCTAssertEqual(deletedEnd.transform.d, Motion.closeScale, accuracy: 0.0001)
+        XCTAssertEqual(deletedEnd.alpha, 0)
+        XCTAssertEqual(deletedEnd.zIndex, -1)
+
+        let reducedEnd = try XCTUnwrap(layout.disappearingAttributes(base: deletedBase, isDeleted: true, reducedMotion: true))
+        XCTAssertEqual(reducedEnd.center, deletedCenterBefore)
+        XCTAssertEqual(reducedEnd.size, deletedFrameBefore.size)
+        XCTAssertEqual(reducedEnd.transform, .identity)
+        XCTAssertEqual(reducedEnd.alpha, 0)
+        XCTAssertEqual(reducedEnd.zIndex, -1)
+
+        let keptBase = UICollectionViewLayoutAttributes(forCellWith: keptPath)
+        keptBase.frame = keptFrameBefore
+        let keptEnd = try XCTUnwrap(layout.disappearingAttributes(base: keptBase, isDeleted: false, reducedMotion: false))
+        XCTAssertEqual(keptEnd.center, keptCenterBefore)
+        XCTAssertEqual(keptEnd.size, keptFrameBefore.size)
+        XCTAssertEqual(keptEnd.transform, .identity)
+        XCTAssertEqual(keptEnd.alpha, 1)
+        XCTAssertEqual(keptEnd.zIndex, 0)
+
+        // End-to-end delete update through UICollectionView: `prepare(forCollectionViewUpdates:)`
+        // marks the deleted index path, `finalLayoutAttributesForDisappearingItem(at:)` returns
+        // the shrunk, faded attributes behind its neighbours, and `finalizeCollectionViewUpdates()`
+        // clears the deleted set.
+        var observed: [IndexPath: UICollectionViewLayoutAttributes] = [:]
+        layout.onDisappearingAttributesForTests = { indexPath, attributes in
+            if let attributes { observed[indexPath] = attributes }
+        }
+        defer { layout.onDisappearingAttributesForTests = nil }
+
+        data.closeTab(data.regularTabs[1].id)
+        sidebar.reloadTabs()
+        sidebar.collectionView.layoutIfNeeded()
+
+        XCTAssertTrue(layout.deleted.isEmpty, "finalizeCollectionViewUpdates clears deleted index paths")
+        if !Motion.prefersCrossfade {
+            let liveDeleted = try XCTUnwrap(observed[deletedPath])
+            XCTAssertEqual(liveDeleted.center, deletedCenterBefore)
+            XCTAssertEqual(liveDeleted.size, deletedFrameBefore.size)
+            XCTAssertEqual(liveDeleted.transform.a, Motion.closeScale, accuracy: 0.0001)
+            XCTAssertEqual(liveDeleted.transform.d, Motion.closeScale, accuracy: 0.0001)
+            XCTAssertEqual(liveDeleted.alpha, 0)
+            XCTAssertEqual(liveDeleted.zIndex, -1)
+        }
+        for path in [keptPath, IndexPath(item: 2, section: 0)] {
+            if let liveKept = observed[path] {
+                XCTAssertEqual(liveKept.size, keptFrameBefore.size)
+                XCTAssertEqual(liveKept.transform, .identity)
+                XCTAssertEqual(liveKept.zIndex, 0)
+            }
+        }
+    }
 }
 
 /// Tabs for the sidebar and the strip, with an icon each.
 @MainActor
-private final class FakeSideTabs: SideTabsDataSource {
+final class FakeSideTabs: SideTabsDataSource {
     var regularTabs: [TabGalleryItem]
     var privateTabs: [TabGalleryItem] = []
     var showsPrivate = false

@@ -23,17 +23,25 @@ public struct SettingsView: View {
     private let autoFill: AutoFillSettingsModel?
     /// The account behind Messages, for the first row; nil (no Messages here) leaves it out.
     private let passport: SettingsPassport?
+    /// Plain can be the default browser and is not known to be it (`DefaultBrowserPrompts`).
+    @State private var offersDefaultBrowser = DefaultBrowserPrompts.showsSettingsRow()
+    /// This window is the active one (`readsSceneFront`).
+    @State private var isFront = false
+    /// A Plain Team card's mark: the row it names scrolls into view and pulses once.
+    private let mark: PlaceMarkRequest?
 
     /// - Parameter showsAppIcon: whether the icon can change here; the system's answer unless a
     ///   caller (a preview, a test) says otherwise.
     ///   - privacyReport: the window's profile's last 30 days, for the Privacy Report row.
     ///   - passport: the account and the way to the Passport, for the first row.
+    ///   - mark: a Plain Team card's mark, by the place's id (`HelpPlace.id`).
     public init(
         model: SettingsModel, importModel: ImportModel? = nil, showsAppIcon: Bool = AppIcons.isSupported,
         privacyReport: (any PrivacyReportStoring)? = nil, autoFill: AutoFillSettingsModel? = nil,
-        passport: SettingsPassport? = nil, onDone: (() -> Void)? = nil
+        passport: SettingsPassport? = nil, mark: PlaceMarkRequest? = nil, onDone: (() -> Void)? = nil
     ) {
         self.model = model
+        self.mark = mark
         self.autoFill = autoFill
         self.importModel = importModel
         self.showsAppIcon = showsAppIcon
@@ -50,7 +58,7 @@ public struct SettingsView: View {
             List {
                 Group {
                     if let passport {
-                        Section { SettingsPassportRow(passport: passport) }
+                        Section { SettingsPassportRow(passport: passport) }.paperRows()
                     }
                     browsingSection
                     lookSection
@@ -62,11 +70,14 @@ public struct SettingsView: View {
                             ValueLabel("About", value: model.about.version, glyph: "info.circle")
                         }
                         .accessibilityIdentifier("settings.about")
+                        .placeMarkRow("settings.about")
                     }
                     clearSection
                 }
-                .paperRows()
+                // Every other row draws its own paper (`placeMarkRow`): a row's ground set
+                // around the rows would cover the one under the mark's tint.
             }
+            .placeMarkScrolling(mark)
             .paperSheet()
             .sheetTitle("Settings", onDone: onDone)
             .alert(model.errorMessage ?? "", isPresented: Binding(
@@ -79,16 +90,35 @@ public struct SettingsView: View {
         .task { await model.load() }
         .task { await privacyReport?.load() }
         .task { await autoFill?.load() }
+        // Back from the system's Settings, which an iPad can show beside Plain (the browser asks only
+        // on a return to the foreground). Only this window's return: another one's says nothing of
+        // a choice still being made. As the default browser, the row leaves.
+        .readsSceneFront($isFront)
+        .onChange(of: isFront) { _, front in
+            if front, offersDefaultBrowser { Task { await DefaultBrowserPrompts.refreshStatusIfDue() } }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: DefaultBrowserPrompts.changed)) { _ in
+            withAnimation(Motion.orCrossfade(Motion.content)) { offersDefaultBrowser = DefaultBrowserPrompts.showsSettingsRow() }
+        }
         // Clear History and Data empties the report too.
         .onChange(of: model.isClearing) { _, clearing in
             if !clearing { Task { await privacyReport?.load() } }
         }
     }
 
-    /// How you browse: where a search goes and what happens to tabs. Tab Layout last, so the line
-    /// that says why it is dimmed sits right under it.
+    /// How you browse: where a search goes and what happens to tabs. Tab Layout last, only where
+    /// a tab list fits.
     private var browsingSection: some View {
         Section {
+            // A door to the system's Settings, where the choice is made; Plain stores nothing.
+            if offersDefaultBrowser {
+                Button { DefaultBrowserPrompts.openSettings() } label: {
+                    SettingsLabel(DefaultBrowserPrompts.cardButtonTitle, glyph: Glyph.open.rawValue)
+                }
+                .accessibilityIdentifier("settings.defaultBrowser")
+                .placeMarkRow("settings.defaultBrowser")
+            }
+
             NavigationLink {
                 SearchEngineView(model: model)
             } label: {
@@ -96,6 +126,7 @@ public struct SettingsView: View {
             }
             .disabled(!model.isLoaded)
             .accessibilityIdentifier("settings.searchEngine")
+            .placeMarkRow("settings.searchEngine")
 
             Picker(selection: Binding(
                 get: { model.settings.archiveAfter }, set: { model.setArchiveAfter($0) }
@@ -107,20 +138,23 @@ public struct SettingsView: View {
             .pickerStyle(.menu)
             .disabled(!model.isLoaded)
             .accessibilityIdentifier("settings.archiveTabs")
+            .placeMarkRow("settings.archiveTabs")
 
-            Picker(selection: Binding(
-                get: { model.settings.tabLayout }, set: { model.setTabLayout($0) }
-            )) {
-                ForEach(TabLayout.allCases, id: \.self) { Text($0.title).tag($0) }
-            } label: {
-                SettingsLabel("Tab Layout", glyph: "sidebar.left")
+            // Only where a tab list fits: on a screen too narrow for one the row is left out,
+            // never dimmed with a line saying why (docs/state-rules.md).
+            if model.isTabLayoutAvailable {
+                Picker(selection: Binding(
+                    get: { model.settings.tabLayout }, set: { model.setTabLayout($0) }
+                )) {
+                    ForEach(TabLayout.allCases, id: \.self) { Text($0.title).tag($0) }
+                } label: {
+                    SettingsLabel("Tab Layout", glyph: "sidebar.left")
+                }
+                .pickerStyle(.menu)
+                .disabled(!model.isLoaded)
+                .accessibilityIdentifier("settings.tabLayout")
+                .placeMarkRow("settings.tabLayout")
             }
-            .pickerStyle(.menu)
-            .disabled(!model.isLoaded || !model.isTabLayoutAvailable)
-            .accessibilityIdentifier("settings.tabLayout")
-        } footer: {
-            // The one line: why the row is dimmed on this screen (blocked, not a hint).
-            if !model.isTabLayoutAvailable { SettingsFooter(Wording.tabLayoutUnavailableFooter) }
         }
     }
 
@@ -138,6 +172,7 @@ public struct SettingsView: View {
             .pickerStyle(.menu)
             .disabled(!model.isLoaded)
             .accessibilityIdentifier("settings.appearance")
+            .placeMarkRow("settings.appearance")
 
             Picker(selection: Binding(
                 get: { model.settings.pageAppearance ?? .off }, set: { model.setPageAppearance($0) }
@@ -150,6 +185,7 @@ public struct SettingsView: View {
             .pickerStyle(.menu)
             .disabled(!model.isLoaded)
             .accessibilityIdentifier("settings.pageAppearance")
+            .placeMarkRow("settings.pageAppearance")
 
             if showsAppIcon {
                 NavigationLink {
@@ -158,6 +194,7 @@ public struct SettingsView: View {
                     ValueLabel("App Icon", value: appIcon.title, glyph: "apps.iphone")
                 }
                 .accessibilityIdentifier("settingsAppIcon")
+                .placeMarkRow("settings.appIcon")
             }
         }
     }
@@ -174,6 +211,7 @@ public struct SettingsView: View {
                     ValueLabel(AutoFillRules.settingsTitle, value: autoFill.summary, glyph: "rectangle.and.pencil.and.ellipsis")
                 }
                 .accessibilityIdentifier("settings.autoFill")
+                .placeMarkRow("settings.autofill")
             }
 
             if let privacyReport {
@@ -186,6 +224,7 @@ public struct SettingsView: View {
                     )
                 }
                 .accessibilityIdentifier("settings.privacyReport")
+                .placeMarkRow("settings.privacyReport")
             }
 
             NavigationLink {
@@ -195,6 +234,7 @@ public struct SettingsView: View {
             }
             .disabled(importModel == nil)
             .accessibilityIdentifier("settings.import")
+            .placeMarkRow("settings.import")
         }
     }
 
@@ -213,6 +253,7 @@ public struct SettingsView: View {
             }
             .disabled(model.isClearing)
             .accessibilityIdentifier("settings.clear")
+            .placeMarkRow("settings.clearHistory")
             .confirmationDialog(Wording.clearConfirmTitle, isPresented: $confirmingClear, titleVisibility: .visible) {
                 Button("Clear History and Data", role: .destructive) {
                     Task { await model.clearHistoryAndData() }

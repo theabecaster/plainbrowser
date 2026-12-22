@@ -339,7 +339,8 @@ public enum NSEOpening {
         // 7. At most 7 days old.
         guard h.senderTs >= nowMs - min(nowMs, MessagesRules.nseMaxAgeMs) else { return failure }
         // 8. The kind and the matrix.
-        guard let body = try? Body.parse(p.body), body.kind != .resend, p.body.count <= MessagesRules.maxBodyBytes,
+        guard let bodyJSON = try? StrictJSON.parse(p.body), let body = try? Body.parse(bodyJSON), body.kind != .resend,
+              p.body.count <= MessagesRules.maxBodyBytes,
               p.bucket != MessagesRules.resendBucket,
               EnvelopeMatrix.allows(kind: body.kind, envelopeClass: h.envelopeClass, notify: h.notify)
         else { return failure }
@@ -357,11 +358,12 @@ public enum NSEOpening {
             // The server chose the push's row: a Messages row (`m`) is its `normal`, also when the
             // header says `ping` (the ping cap), so `ping` can stand only on a Mentions row (`p`).
             let ceiling: Notify = kind == .mentions || h.notify != .ping ? h.notify : .normal
+            let mentionRanges = MessageMentions.ranges(inBody: bodyJSON)
             let notify = EnvelopeMatrix.effectiveNotify(
                 ceiling, header: h, body: body, ownAccount: snapshot.accountID, ownHandle: snapshot.selfHandle, ownName: snapshot.selfName,
-                mentionRanges: MessageMentions.ranges(inBody: p.body), isGroup: conversation.kind == .group
+                mentionRanges: mentionRanges, isGroup: conversation.kind == .group
             )
-            return .show(OpenedEnvelope(plaintext: p, body: body, notify: notify))
+            return .show(OpenedEnvelope(plaintext: p, body: body, notify: notify, mentionRanges: mentionRanges))
         default:
             return failure
         }

@@ -139,12 +139,33 @@ extension BrowserViewController {
 /// own browser, so it acts in the window it was sent to.
 public final class BrowserWindow: UIWindow {
     private var browser: BrowserViewController? { BrowserCommands.browser(in: self) }
+    private var noticeCheckScheduled = false
+
+    /// Every modal presentation in this window (sheets, alerts, popovers, system pickers, the
+    /// Passport) removes its transition view from the window when dismissal finishes, interactive
+    /// swipes included. O(1) when no notice toast retry is owed.
+    override public func willRemoveSubview(_ subview: UIView) {
+        super.willRemoveSubview(subview)
+        guard let browser, browser.isNoticeRetryOwed, !noticeCheckScheduled else { return }
+        noticeCheckScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.noticeCheckScheduled = false
+            self.browser?.noticePageMayBeFree()
+        }
+    }
 
     #if DEBUG
     /// Isolated Debug test runs only (set by the app's test marker): called for each key event that
     /// reaches a browser window, so a UI test can tell a key the simulator never delivered from a
     /// key Plain got and ignored (docs/decisions.md, "⌘-key UI tests on the Duo simulator").
     public static var keyEventReached: (@MainActor () -> Void)?
+    /// Isolated Debug test runs only (set by the app's test marker): called when a tab switch
+    /// (a swipe, or Next Tab / Previous Tab and the presses queued behind it) starts or ends.
+    public static var tabSwitchChanged: (@MainActor (Bool) -> Void)?
+    /// Isolated Debug test runs only: called when a Next Tab / Previous Tab press waits its turn
+    /// behind a running switch.
+    public static var tabSwitchQueued: (@MainActor () -> Void)?
     #endif
 
     // MARK: The launch's touches and keys (docs/research/update-intro.md §3.1)
@@ -161,6 +182,29 @@ public final class BrowserWindow: UIWindow {
     /// A finger is on this window now.
     public private(set) var isTouching = false
     private var liftWaiters: [() -> Void] = []
+    /// Counts the person's keys in this window (`PersonActivityWatcher.watch`).
+    weak var activityWatcher: PersonActivityWatcher?
+
+    /// A finger is on this window now, at any time (`isTouching` is the launch's own, kept only
+    /// while `watchesLaunchInput`).
+    public private(set) var fingersDown = false
+    private var fingerLiftWaiters: [() -> Void] = []
+
+    /// An update intro tried again on a return to Plain watches from now: what came before (the
+    /// launch's touches and keys) no longer counts.
+    public func restartLaunchInputWatch() {
+        hasBeenTouched = false
+        hasBeenPressed = false
+        isTouching = fingersDown
+        watchesLaunchInput = true
+    }
+
+    /// Calls `body` once no finger is on this window: now, or after the event the last one lifts
+    /// in. Kept whatever the launch does (`QuietMoment`).
+    public func whenFingersLift(_ body: @escaping () -> Void) {
+        guard fingersDown else { return body() }
+        fingerLiftWaiters.append(body)
+    }
 
     /// Calls `body` once no finger is on this window: now, or when the last one lifts.
     public func whenTouchesLift(_ body: @escaping () -> Void) {
@@ -172,14 +216,28 @@ public final class BrowserWindow: UIWindow {
         // Background work that holds the main thread waits for touches to stop (`MainThreadQuiet`).
         if event.type == .touches {
             MainThreadQuiet.lastTouch = CACurrentMediaTime()
+            noteFingers(event)
             if watchesLaunchInput { noteLaunchTouches(event) }
         }
-        if watchesLaunchInput, event is UIPressesEvent { hasBeenPressed = true }
+        if let presses = event as? UIPressesEvent {
+            if watchesLaunchInput { hasBeenPressed = true }
+            // A key the person pressed, whatever has the keys, for a mention's tap waiting meanwhile.
+            activityWatcher?.notePresses(presses)
+        }
         #if DEBUG
         // A hardware key comes as a `UIPressesEvent` whose `type` is not always `.presses`.
         if event is UIPressesEvent, let reached = Self.keyEventReached { reached() }
         #endif
         super.sendEvent(event)
+    }
+
+    private func noteFingers(_ event: UIEvent) {
+        fingersDown = event.allTouches?.contains { $0.phase != .ended && $0.phase != .cancelled } ?? false
+        guard !fingersDown, !fingerLiftWaiters.isEmpty else { return }
+        let waiters = fingerLiftWaiters
+        fingerLiftWaiters = []
+        // After this event is delivered: the lift's own tap acts first.
+        DispatchQueue.main.async { waiters.forEach { $0() } }
     }
 
     private func noteLaunchTouches(_ event: UIEvent) {

@@ -28,7 +28,7 @@ extension BrowserViewController {
     /// the plain safe area. Under the top bar the row keeps clear of them itself (`StatusCorner`);
     /// in the phone's layout (a compact window) nothing would, and the page's first line, a fixed
     /// header and the status edge would sit under them. There the safe area's top grows to the
-    /// corner-adaptive one's (`WindowControls.topInset`, a leading corner only), so the page starts
+    /// corner-adaptive one's (`WindowControls.topInset`, the controls' corner only), so the page starts
     /// under them as it starts under a phone's status bar. 0 on phones, a full-screen iPad and the
     /// Duo's outer screen, whose status items keep to a trailing corner.
     func updateWindowControlsInset() {
@@ -36,7 +36,7 @@ extension BrowserViewController {
         var extra: CGFloat = 0
         // Not on the Duo's outer screen (its vertical side bar): its page stays at row 0.
         if !chromeOnTop, !usesVerticalBar {
-            extra = WindowControls.topInset(in: view, added: current, limit: CGFloat(FixedChoices.windowControlsInsetLimit))
+            extra = WindowControls.topInset(in: view, limit: CGFloat(FixedChoices.windowControlsInsetLimit))
         }
         guard abs(extra - current) > 0.5 else { return }
         additionalSafeAreaInsets.top = extra
@@ -44,15 +44,44 @@ extension BrowserViewController {
 
     /// Links dropped on the strip or the sidebar (from another app, or a tab of another window):
     /// each opens in a tab of its own here, the last one on screen, private as the window was when
-    /// the drop landed.
-    func openDroppedLinks(_ urls: [URL], private isPrivate: Bool) {
+    /// the drop landed. Because item providers load asynchronously, only the side-pane effect is
+    /// gated through `LateWork`; every delivered URL opens (F2).
+    func openDroppedLinks(_ urls: [URL], private isPrivate: Bool, cause: PaneCause) {
+        guard !urls.isEmpty else { return }
         // The drop lands: one firm tick (haptics plan: a drop, `.threshold` for now).
         Haptic.threshold.play()
-        for url in urls { openInThisWindow(url, isPrivate: isPrivate) }
+        let openAll = {
+            for url in urls {
+                self.openContentInThisWindow(url, isPrivate: isPrivate)
+            }
+        }
+        switch cause {
+        case .user:
+            givePageItsRoom(for: .outside, cause: .user)
+            openAll()
+        case .late(let ticket, let door):
+            sidePaneUI.finish(LateWork(ticket: ticket), door: door, content: openAll, pane: {
+                self.givePageItsRoom(for: .outside, cause: .late(ticket, door: door))
+            })
+        }
     }
 
     /// The page a new window was made for, in a tab of its own here (a private one when asked).
-    public func openInThisWindow(_ url: URL, isPrivate: Bool) {
+    public func openInThisWindow(_ url: URL, isPrivate: Bool, cause: PaneCause) {
+        switch cause {
+        case .user:
+            givePageItsRoom(for: .outside, cause: .user)
+            openContentInThisWindow(url, isPrivate: isPrivate)
+        case .late(let ticket, let door):
+            sidePaneUI.finish(LateWork(ticket: ticket), door: door, content: {
+                self.openContentInThisWindow(url, isPrivate: isPrivate)
+            }, pane: {
+                self.givePageItsRoom(for: .outside, cause: .late(ticket, door: door))
+            })
+        }
+    }
+
+    private func openContentInThisWindow(_ url: URL, isPrivate: Bool) {
         if isShowingGallery { dismissGalleryFading() }
         endAddressEditing()
         // The window's fallback of that mode takes it when it is on screen (principle 1).

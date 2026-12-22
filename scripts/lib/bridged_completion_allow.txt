@@ -1,0 +1,2 @@
+# Bridged animations whose completion the lint lets through (scripts/lib/bridged_completion_lint.py):
+# `<path> <animation>  # reason`. Only for a file another lane owns; remove the line once it lands.

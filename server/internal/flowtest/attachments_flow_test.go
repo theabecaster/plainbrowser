@@ -4,9 +4,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"plainbrowser.com/server/internal/bucket"
 	"plainbrowser.com/server/internal/ids"
 	"plainbrowser.com/server/internal/protocol"
 )
@@ -520,5 +524,253 @@ func TestAttachmentFinalizeAndCleanup(t *testing.T) {
 	e.run("attachments")
 	if objects, _ := e.bucket.List(ctx, "final/"); len(objects) != 0 {
 		t.Fatalf("a deleted account's files stayed: %v", objects)
+	}
+}
+
+type hookBucket struct {
+	bucket.Store
+	onDelete func(ctx context.Context, key string) error
+}
+
+func (h *hookBucket) Delete(ctx context.Context, key string) error {
+	if h.onDelete != nil {
+		return h.onDelete(ctx, key)
+	}
+	return h.Store.Delete(ctx, key)
+}
+
+// Regression: attachment cleanup workers recover panics instead of crashing the
+// process, leave affected rows eligible for retry, persist already-completed
+// deletions when ctx is cancelled, and sweep final candidates in bounded chunks.
+func TestAttachmentWorkersPanicAndCancellation(t *testing.T) {
+	e := newDeviceEnv(t)
+	e.gateOff()
+	ana, _, atok := e.signUp("ana")
+	ad := ana.first(atok)
+	ben, _, btok := e.signUp("ben")
+	ben.first(btok)
+	e.friends(ana, ben)
+	c := e.dmChat(ana, ad, ben)
+	ctx := context.Background()
+
+	make1 := func(fill byte) (id, staging, url string, hs map[string]string, bl blob) {
+		t.Helper()
+		bl = newBlob(c.id, "image", 64, fill)
+		r, url, hs := e.reserve(atok, bl)
+		e.want(r, 200, "")
+		id = r.Body["attachment_id"].(string)
+		return id, e.text(`SELECT staging_key FROM attachments WHERE id = $1`, id), url, hs, bl
+	}
+
+	origBucket := e.app.Devs.Bucket
+	defer func() { e.app.Devs.Bucket = origBucket }()
+
+	// 1. Worker panic in RunAttachments step 3 (staging leftovers of final rows):
+	// recovered, propagated to runner, and panicked row stays retryable.
+	id1, st1, url1, hs1, bl1 := make1(1)
+	if err := e.bucket.Upload(url1, hs1, bl1.body); err != nil {
+		t.Fatal(err)
+	}
+	e.want(e.call("POST", "/v1/attachments/"+id1+"/finalize", atok, nil), 200, "")
+	if err := e.bucket.Put(ctx, st1, bl1.body); err != nil {
+		t.Fatal(err)
+	}
+	e.exec(`UPDATE attachments SET staging_gone_at = NULL WHERE id = $1`, id1)
+
+	e.app.Devs.Bucket = &hookBucket{
+		Store: origBucket,
+		onDelete: func(ctx context.Context, key string) error {
+			if key == st1 {
+				panic("boom-staging")
+			}
+			return origBucket.Delete(ctx, key)
+		},
+	}
+	if err := e.app.Jobs.RunNow(ctx, "attachments"); err == nil || !strings.Contains(err.Error(), "panic") {
+		t.Fatalf("step 3 panic: err = %v, want panic error", err)
+	}
+	if n := e.count(`SELECT count(*) FROM attachments WHERE id = $1 AND staging_gone_at IS NULL`, id1); n != 1 {
+		t.Fatalf("panicked staging row was marked gone")
+	}
+	e.app.Devs.Bucket = origBucket
+	e.run("attachments")
+	if n := e.count(`SELECT count(*) FROM attachments WHERE id = $1 AND staging_gone_at IS NOT NULL`, id1); n != 1 || e.bucket.Has(st1) {
+		t.Fatalf("retry after step 3 panic did not clean up staging")
+	}
+
+	// 2. Worker panic in RunAttachments step 4 (failed rows objects):
+	// recovered, propagated to runner, and panicked row stays retryable.
+	id2, st2, url2, hs2, bl2 := make1(2)
+	if err := e.bucket.Upload(url2, hs2, bl2.body); err != nil {
+		t.Fatal(err)
+	}
+	e.exec(`UPDATE attachments SET state = 'failed', failed_at = $2, objects_gone_at = NULL WHERE id = $1`, id2, e.clock.Now())
+
+	e.app.Devs.Bucket = &hookBucket{
+		Store: origBucket,
+		onDelete: func(ctx context.Context, key string) error {
+			if key == st2 {
+				panic("boom-failed")
+			}
+			return origBucket.Delete(ctx, key)
+		},
+	}
+	if err := e.app.Jobs.RunNow(ctx, "attachments"); err == nil || !strings.Contains(err.Error(), "panic") {
+		t.Fatalf("step 4 panic: err = %v, want panic error", err)
+	}
+	if n := e.count(`SELECT count(*) FROM attachments WHERE id = $1 AND objects_gone_at IS NULL`, id2); n != 1 {
+		t.Fatalf("panicked failed row was marked gone")
+	}
+	e.app.Devs.Bucket = origBucket
+	e.run("attachments")
+	if n := e.count(`SELECT count(*) FROM attachments WHERE id = $1 AND objects_gone_at IS NOT NULL`, id2); n != 1 || e.bucket.Has(st2) {
+		t.Fatalf("retry after step 4 panic did not clean up failed objects")
+	}
+
+	// 3. Worker panic in Sweep (deleteKeys): recovered and propagated.
+	orphan := "staging/panic-orphan"
+	if err := e.bucket.Put(ctx, orphan, []byte("old")); err != nil {
+		t.Fatal(err)
+	}
+	e.clock.Advance(25 * time.Hour)
+	e.app.Devs.Bucket = &hookBucket{
+		Store: origBucket,
+		onDelete: func(ctx context.Context, key string) error {
+			if key == orphan {
+				panic("boom-sweep")
+			}
+			return origBucket.Delete(ctx, key)
+		},
+	}
+	if err := e.app.Jobs.RunNow(ctx, "sweep"); err == nil || !strings.Contains(err.Error(), "panic") {
+		t.Fatalf("sweep panic: err = %v, want panic error", err)
+	}
+	if !e.bucket.Has(orphan) {
+		t.Fatalf("panicked sweep object disappeared")
+	}
+	e.app.Devs.Bucket = origBucket
+	e.run("sweep")
+	if e.bucket.Has(orphan) {
+		t.Fatalf("retry after sweep panic did not delete orphan")
+	}
+
+	// 4. Cancellation partial-success bookkeeping in RunAttachments (step 3 & step 4):
+	// items deleted before ctx cancellation still have their DB bookkeeping persisted.
+	e.bindAlive(atok)
+	s1, s1Key, s1URL, s1HS, s1BL := make1(3)
+	if err := e.bucket.Upload(s1URL, s1HS, s1BL.body); err != nil {
+		t.Fatal(err)
+	}
+	e.want(e.call("POST", "/v1/attachments/"+s1+"/finalize", atok, nil), 200, "")
+	s2, s2Key, s2URL, s2HS, s2BL := make1(4)
+	if err := e.bucket.Upload(s2URL, s2HS, s2BL.body); err != nil {
+		t.Fatal(err)
+	}
+	e.want(e.call("POST", "/v1/attachments/"+s2+"/finalize", atok, nil), 200, "")
+	_ = e.bucket.Put(ctx, s1Key, s1BL.body)
+	_ = e.bucket.Put(ctx, s2Key, s2BL.body)
+	e.exec(`UPDATE attachments SET staging_gone_at = NULL WHERE id IN ($1, $2)`, s1, s2)
+
+	cctx, cancel := context.WithCancel(ctx)
+	s1Done := make(chan struct{})
+	var s1Once sync.Once
+	e.app.Devs.Bucket = &hookBucket{
+		Store: origBucket,
+		onDelete: func(dctx context.Context, key string) error {
+			if key == s1Key {
+				err := origBucket.Delete(dctx, key)
+				s1Once.Do(func() {
+					close(s1Done)
+					cancel()
+				})
+				return err
+			}
+			if key == s2Key {
+				<-s1Done
+				<-dctx.Done()
+				return dctx.Err()
+			}
+			return origBucket.Delete(dctx, key)
+		},
+	}
+	if err := e.app.Devs.RunAttachments(cctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("step 3 cancel: err = %v, want context.Canceled", err)
+	}
+	if n := e.count(`SELECT count(*) FROM attachments WHERE id = $1 AND staging_gone_at IS NOT NULL`, s1); n != 1 {
+		t.Fatalf("completed staging delete bookkeeping was lost on cancel")
+	}
+	if n := e.count(`SELECT count(*) FROM attachments WHERE id = $1 AND staging_gone_at IS NULL`, s2); n != 1 || !e.bucket.Has(s2Key) {
+		t.Fatalf("cancelled staging row should remain pending for retry")
+	}
+	e.app.Devs.Bucket = origBucket
+	e.run("attachments")
+
+	// Step 4 cancellation bookkeeping (failed rows objects).
+	f1, f1Key, f1URL, f1HS, f1BL := make1(5)
+	if err := e.bucket.Upload(f1URL, f1HS, f1BL.body); err != nil {
+		t.Fatal(err)
+	}
+	_ = e.bucket.Put(ctx, "final/"+f1, f1BL.body)
+	f2, f2Key, f2URL, f2HS, f2BL := make1(6)
+	if err := e.bucket.Upload(f2URL, f2HS, f2BL.body); err != nil {
+		t.Fatal(err)
+	}
+	_ = e.bucket.Put(ctx, "final/"+f2, f2BL.body)
+	e.exec(`UPDATE attachments SET state = 'failed', failed_at = $3, objects_gone_at = NULL WHERE id IN ($1, $2)`, f1, f2, e.clock.Now())
+
+	cctx2, cancel2 := context.WithCancel(ctx)
+	f1Done := make(chan struct{})
+	var f1Once sync.Once
+	e.app.Devs.Bucket = &hookBucket{
+		Store: origBucket,
+		onDelete: func(dctx context.Context, key string) error {
+			switch key {
+			case f1Key:
+				return origBucket.Delete(dctx, key)
+			case "final/" + f1:
+				err := origBucket.Delete(dctx, key)
+				f1Once.Do(func() {
+					close(f1Done)
+					cancel2()
+				})
+				return err
+			case f2Key, "final/" + f2:
+				<-f1Done
+				<-dctx.Done()
+				return dctx.Err()
+			default:
+				return origBucket.Delete(dctx, key)
+			}
+		},
+	}
+	if err := e.app.Devs.RunAttachments(cctx2); !errors.Is(err, context.Canceled) {
+		t.Fatalf("step 4 cancel: err = %v, want context.Canceled", err)
+	}
+	if n := e.count(`SELECT count(*) FROM attachments WHERE id = $1 AND objects_gone_at IS NOT NULL`, f1); n != 1 {
+		t.Fatalf("completed failed-object delete bookkeeping was lost on cancel")
+	}
+	if n := e.count(`SELECT count(*) FROM attachments WHERE id = $1 AND objects_gone_at IS NULL`, f2); n != 1 {
+		t.Fatalf("cancelled failed row should remain pending for retry")
+	}
+	e.app.Devs.Bucket = origBucket
+	e.run("attachments")
+
+	// 5. Sweep final candidates across multiple 500-item chunks, sparing live rows.
+	for i := 0; i < 520; i++ {
+		if err := e.bucket.Put(ctx, "final/"+ids.NewV4().String(), []byte("x")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.clock.Advance(32 * 24 * time.Hour)
+	// Keep s1 live while s2/id1 expire so only s1 survives across chunks.
+	e.exec(`UPDATE attachments SET expires_at = $2 WHERE id = $1`, s1, e.clock.Now().Add(time.Hour))
+	e.exec(`UPDATE attachments SET expires_at = $3 WHERE id IN ($1, $2)`, id1, s2, e.clock.Now().Add(-time.Hour))
+	e.run("sweep")
+	remaining, err := e.bucket.List(ctx, "final/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(remaining) != 1 || remaining[0].Key != "final/"+s1 {
+		t.Fatalf("after chunked sweep: got %d objects (%v), want only final/%s", len(remaining), remaining, s1)
 	}
 }

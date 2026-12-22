@@ -23,18 +23,18 @@ screenshots, 2026-10-05), `yxkh08us` (new age rating questions, due 2027-01-12),
 
 Checked in App Store Connect on 2026-12-08: items 3 (App Privacy, published with 9 data types), 4 (Digital Services Act, declared non-trader, active) and 5 (Free Apps Agreement active until 2027-04-07; the Paid Apps Agreement is not needed) are done. If a later change adds a data type (for example a report on an AI summary), publish App Privacy again. China mainland shows two rows with missing information (Security Assessment, AI Generated or Synthetic Content); they affect only that storefront.
 
-0. **The notification filtering entitlement: not a blocker any more, first update.** It was the
+0. **The notification filtering entitlement: refused by Apple (2026-12-16), not a blocker.** It was the
    owner's own gate for 1.0 until 2026-12-09 (owner: "I think we can release now and quickly
    release hotfixes after as we keep working on it; mainly I want to make it easy for people to
    install this app"). 1.0 goes to App Review without
-   `com.apple.developer.usernotifications.filtering` (request **N86APMPNY9**, still pending; the
-   owner watches his email and the developer portal). What ships: a notification already on
+   `com.apple.developer.usernotifications.filtering` (request **N86APMPNY9**, refused). What ships: a notification already on
    screen stays there when its message is unsent or edited, and the review notes say so
-   (NOTIFICATIONS, below). When Apple grants it, apply it with the checklist in
-   `docs/research/messages-notifications.md` §13 and ship it as the first update. What App Review
+   (NOTIFICATIONS, below). What App Review
    sees with and without it: `docs/app-review-guide.md`, "Notifications".
 1. **Marketing version: set on the release candidate, not on `dev`** (owner, 2026-12-09).
-   `dev` builds stay `0.1.0`; when the owner names a release candidate, set
+   **Done: 1.0 was submitted on 2026-12-22 with build 2612220022. It lives on `release/1.0.0`, and
+   `dev` is `1.0.1`** (`docs/workflow.md`, "Branches"). Before that:
+   `dev` builds stayed `0.1.0`; when the owner names a release candidate, set
    `MARKETING_VERSION: "1.0"` in `project.yml` on the commit merged into `main`, the ASC
    version's string; the app and its three extensions read it. Every build before this is
    `0.1.0`: none of them is the 1.0 build. The build on version 1.0 today is `2612070846`
@@ -70,12 +70,13 @@ Checked in App Store Connect on 2026-12-08: items 3 (App Privacy, published with
      Location, Sensitive Info, Browsing History, Search History, Purchases, Audio Data, Gameplay,
      Customer Support, Advertising Data, Other Usage Data, Crash Data, Performance Data, Other Data.
    - Press **Publish**. The table matches `Plain/PrivacyInfo.xcprivacy` and `docs/app-store-readiness.md`.
-   - **Reporting a summary (found 2026-12-09): two more types, before Submit.** The Report row
+   - **Reporting a summary (found 2026-12-09): two more types. Done: published 2026-12-20, 12 types
+     in all, with Customer Support.** The Report row
      on a summary (on `dev` since 2026-12-08) sends Plain's server the summary's text, a reason
      and the page's address, or for Browse for Me the search and the addresses it was written
      from: no account, no device id, kept 90 days (`docs/privacy.md`, "Reporting a summary").
-     The label published on 2026-12-08 has neither type. **Owner: tick Browsing History and
-     Search History, each App Functionality, not linked to the user, no tracking, and Publish.**
+     Browsing History and Search History are each App Functionality, not linked to the user, no
+     tracking.
      The product page then shows both under "Data Not Linked to You"; the manifest already says
      so. Not relied on: Apple's "optional disclosure" rule for feedback forms asks that the form
      show the person's name or account, and this report is anonymous on purpose (Codex round 1
@@ -92,7 +93,7 @@ Checked in App Store Connect on 2026-12-08: items 3 (App Privacy, published with
    Agreements shows no pending agreement (an updated agreement blocks submission until accepted).
    No paid agreement, tax or banking is needed.
 6. **Demo account for App Review** (built on `review-ready`; the lead runs the steps in
-   `docs/app-review-guide.md`, "Steps for the lead"). Review Information then takes the address
+   `docs/app-review-guide.md`, "The lead's order"). Review Information then takes the address
    and the code (below).
 7. **Accessibility Nutrition Labels** (optional, voluntary today). Two drafts exist (iPhone, iPad);
    check and publish them, or delete them. See below.
@@ -181,7 +182,7 @@ READER
 The article, without the clutter, on a clean page.
 
 TABS
-Tabs as cards, or as a strip or sidebar on wide screens. Swipe the address bar to move between them. Tabs you leave for a week move to a searchable archive.
+Tabs as cards, or as a strip or sidebar on wide screens. Swipe the address bar to move between them. Tabs you leave for a day move to a searchable archive.
 
 PRIVATE TABS
 Private visits stay out of your history, and their site data is cleared when you close your last private tab. On a device with a passcode, private tabs lock when you leave Plain (unless one is playing sound or video), and Face ID, Touch ID or your passcode opens them again.
@@ -203,7 +204,7 @@ No analytics, no ads, no tracking. Browsing needs no account and doesn't use a s
 ```
 
 Where each claim comes from: blocking, per-site switch and memory (`docs/ui-reference.md`, Site
-Settings); Reader (decisions, "Reader"); tabs, archive after a week (decisions, "Archive after a
+Settings); Reader (decisions, "Reader"); tabs, archive after a day (decisions, "Archive after a day by default, again"; "Archive after a
 week by default"); private tabs and the lock (`docs/state-rules.md`, "Private lock"; privacy policy);
 Messages' encryption scope, People Nearby, the code scanner, Site Comments never learning pages
 (`docs/privacy.md`); Duo and iPad (decisions, "M3 Duo layouts", "iPad: the Duo's inner screen",
@@ -232,28 +233,30 @@ Set in App Store Connect when the build is chosen. The review accounts and why t
 | User name | The reviewer's address: `scripts/review-account.sh address` (Keychain `plain-review-account`). It is never written in the repo |
 | Password | The reviewer's fixed 6-digit code: `scripts/review-account.sh code` copies it to the clipboard |
 | Attachment | `~/plainbrowser/build/review-video/plain-review-demo-v3.mp4` on the owner's Mac, 103 seconds, recorded 2026-12-08 (guide, Gap 3): the bar's Messages button, the sign-in with the address and code blurred, Plain Team's hello and reply, a YouTube post in Post View sent to Plain Team with Send in Plain as a link card, Site Comments on plainbrowser.com, and Settings > AutoFill. Gitignored, so it stays outside the repo; the lead attaches it |
-| Notes | Below (3901 bytes of 4,000 with the placeholder; the pasted code is shorter) |
+| Notes | Below (3998 bytes of 4,000 with the placeholder; the pasted code is shorter) |
 
 ```
 Plain is a web browser for iPhone and iPad (iOS and iPadOS 27.2 or later). Free, no purchases, no ads. Browsing needs no account. Messages (end-to-end encrypted chat) and posting Site Comments need a free account: please use the demo account.
+No account is needed to browse. On the last page of the introduction, tap Not Now.
 
 SIGN IN (no email is sent)
 1. Tap Messages (two speech bubbles) beside the address field.
 2. Tap Continue with Email, type the User Name above, tap the arrow beside it.
 3. Type the Password above as the 6-digit code. It is this address's fixed code and never expires. No email arrives, whatever the screen says.
+4. If it asks for a name, leave it blank and tap Continue.
 Sign-in code: <paste at submission>
-The account is @plain.review. If Messages says "Your messages haven't come from your other device", tap that line, then Set Up on This iPhone, and confirm.
+The account is @plain.review. If Messages says "Looking for your messages", tap Start Fresh, and confirm.
 
 MESSAGES
-About 15 seconds after sign-in, Plain Team (@plain.team), an automatic test account, says hello. Reply, send a photo or link, or touch and hold a message. Add Friends (person+ button): by username or code. Nearby needs two devices with different accounts on one Wi-Fi.
+About 15 seconds after sign-in, Plain Team (@plain.team), Plain's help chat, says hello. Write to it: a card asks "Answer with Plain's AI?". Allow: Plain's AI answers. Not Now: automatic answers from our help pages. Send a photo or link, or touch and hold a message. Add Friends (person+): by username or code. Nearby needs two devices on one Wi-Fi.
 
 SITE COMMENTS
-Open plainbrowser.com/support in a regular (not private) tab. Tap the comment bubble in the address field, or More (•••), then Comments. A site's owner can ask us to turn its comments off. Tap @plain.team on its comment: its card opens, and Message opens your chat. A stranger's card shows Add (a friend request).
+Open plainbrowser.com/support in a regular (not private) tab. Tap the comment bubble in the address field, or More (•••), then Comments. Tap a name on a comment: a stranger's card shows Add (a friend request).
 
 USER CONTENT (1.2)
 - Terms (plainbrowser.com/terms), agreed at sign-in: no tolerance for objectionable content or abusive users.
 - Filter: public comments pass a word and link filter. Messages are end-to-end encrypted, so our server cannot read or filter them; instead a stranger's request carries one message until accepted, and sending is rate-limited.
-- Report: touch and hold someone else's message or comment (Plain Team's), Report. A chat: tap its name, Report…. A friend request: its •••. A report sends us the messages you pick. Or tap a comment's username, then ••• on its card.
+- Report: touch and hold someone else's message or comment (Plain Team's), Report. A chat: tap its name, then •••, then Report…. A friend request: its •••. A report sends us the messages you pick.
 - Block: same menus, Block @username. Their comments leave at once and they can't message you. A group has Report… and Leave Group.
 - We review every report within 24 hours, remove content that breaks the rules and end abusive accounts.
 - Contact: Settings > About > Support.
@@ -262,16 +265,17 @@ DELETE ACCOUNT
 Messages, your picture (top right), Delete Account (last row). It may ask for the same code. If you delete the demo account, write to us and we restore it within hours.
 
 DEFAULT BROWSER
-Settings > Apps > Default Apps > Browser App > Plain. Links from other apps then open in Plain, straight to their page. Links an installed app claims still open in that app.
+Settings > Apps > Default Apps > Browser App > Plain. Links from other apps then open in Plain. Links an installed app claims still open in that app.
+Links to plainbrowser.com/@name and plainbrowser.com/c open a profile or Site Comments inside Plain, not a web page.
 
 BACKGROUND AUDIO
 Open en.wikipedia.org/wiki/Web_browser, tap More (•••), then Listen to Page. Lock the screen: the system voice keeps reading, with Now Playing controls on the lock screen. To stop: the headphones in the address field, Stop Listening. A page's own audio also plays on, as in Safari; a video pauses when you leave Plain unless it is in Picture in Picture or on AirPlay.
 
 NOTIFICATIONS
-Optional. Known limit in 1.0: a delivered notification stays on screen when its message is later unsent or edited; the chat shows the current state. An update fixes it (it needs the notification filtering entitlement, which we have requested).
+Optional. Known limit in 1.0: a delivered notification stays on screen when its message is later unsent or edited; the chat shows the current state.
 
 AI
-Summarize Page and Browse for Me are written on the device by Apple Intelligence (Foundation Models), and show only where it is on. No page text or personal data goes to any AI service. Browse for Me sends the search to DuckDuckGo or Bing, as any search does.
+Summarize Page and Browse for Me run on the device with Apple Intelligence, only where it is on; page text stays on the device. Browse for Me sends the search to DuckDuckGo or Bing, as any search does. Only messages you write to Plain Team go to Plain's AI, and only after you tap Allow. The Privacy Policy names the company.
 
 PERMISSIONS
 Asked only on use: camera, microphone or location when a website asks; the camera for a friend's code, a card or a chat photo; the microphone to dictate a search; Face ID for private tabs, hidden messages and saved cards; Local Network for Nearby.
@@ -283,7 +287,7 @@ Only what iOS provides (CryptoKit, Security, URLSession). ITSAppUsesNonExemptEnc
 Every path above was checked against the code on 2026-12-07 and again on 2026-12-09 (`dev` ec890a58):
 - the Messages button in the bar (`bar.messages`), on every layout, page and start screen alike, in private tabs and signed out too; the start screen also has a Messages shortcut beside Private Tab (owner, 2026-12-07);
 - sign-in: Apple's button and "Continue with Email"; the address is sent with the arrow beside the field (VoiceOver "Send Code") or Return, and the code field sends itself at the sixth digit (`PassportSignInForm`);
-- the missing-key line reads "Your messages haven't come from your other device"; tapping it opens the Passport, whose "Set Up on This iPhone" asks once more (`MessagesWording`, `PassportView`);
+- the missing-key screen reads "Looking for your messages" with "They arrive on their own with iCloud Keychain."; its Start Fresh asks once more (`MessagesWording`);
 - Site Comments: the comment bubble in the address field on a page that has comments, and the "Comments" chip in the page sheet (More), in regular tabs only (`ControlRules+SiteComments`); on a wide screen with the tab sidebar, More is at the sidebar's foot;
 - Listen to Page: a row of the page sheet on a page Reader can read; headphones in the field while it is on, with Stop Listening (`ControlRules+Listen`, `BrowserViewController+Listen`);
 - a group's info has Report… and Leave Group, no Block (`MessagesService+UI`);
@@ -343,7 +347,8 @@ nothing to explain, and the notes say only that links open their page. Decision 
 ## Screenshots
 
 `scripts/store-shots.sh` makes them from real captures: `PlainUITests/Features/Store/StoreShotsTests`
-launches Plain on `plain-store-*` simulators (status bar 9:41, light) and `scripts/store-frame.swift`
+launches Plain on the claimed set's devices, reset before use and shut down after (status bar 9:41,
+light; status bar cleared and the Duo folded back Closed before shutdown) and `scripts/store-frame.swift`
 frames each one on Paper with a New York headline from `scripts/store-shots.json`, one word on the
 Coral underline (the intro's and plainbrowser.com's headline style). The pages are three made-up
 sites in `scripts/store-site/sites` (a long read, a recipe, a front page; our own text and
@@ -361,11 +366,10 @@ brands or real people appear.
 | iPad 13" | Yes (the app runs on iPad; 12.9" and 11" scale from it) | 2064x2752 portrait | iPad Pro 13-inch (M5) | `APP_IPAD_PRO_3GEN_129` |
 | iPhone Duo | Optional now, required from April 2027; adds the "made for iPhone Duo" badge | inner 2853x2007 landscape | iPhone Duo, opened in Device Hub | Asset Library, `APP_SCREENSHOT` / `IPHONE_DUO_PROFILE` |
 
-Uploaded 2026-12-09 (third pass: every image captured again from `dev` ec890a58 with
-`scripts/store-shots.sh`, each read before upload, all `COMPLETE` on read-back), replacing the
-second pass of 2026-12-07, whose images showed the bar before Messages moved beside the tabs
-button, a chat with "Read" where a group now shows faces, and the old Reader pill. iPhone 8,
-iPad 7, Duo 8, in this order:
+Uploaded 2026-12-21 (fourth pass, `scripts/store-shots.sh`, each image read before upload): iPhone
+and iPad from build 2612202334's code, Duo from `dev` f5464e933, whose private start page keeps the
+mark clear of the tab strip. They replace the third pass of 2026-12-09. iPhone 8, iPad 7,
+Duo 8, in this order:
 
 | # | Headline | iPhone 6.9" | iPad 13" | Duo inner |
 |---|---|---|---|---|
@@ -379,8 +383,7 @@ iPad 7, Duo 8, in this order:
 | 8 | Two pages, side by *side*. | (wide only) | long read + recipe split | same |
 | 9 | Every tab, one *tap* away. | Tab switcher, recipe in front | (phone only) | (phone only) |
 
-Known, from the app itself (not the frames): on the Duo's inner screen the private start page's
-mark sits close under the tab strip, and the Duo's Add Friends image ends inside the request's
+Known, from the app itself (not the frames): the Duo's Add Friends image ends inside the request's
 card, above the Nearby list its headline names (the iPhone image shows it). The Add Friends
 scene's card is a made-up `longwalk.example` page (it named a real trail site until 2026-12-09).
 A capture can catch a page mid-load (one did on 2026-12-09: a blank first image): read every
@@ -508,8 +511,8 @@ one Codex design round:
    appear: "Uses encryption: Yes, only encryption within Apple's operating system; exempt", no documents.
 3. **App Review Information** (lead, by API or in the web UI): the notes below with the code
    pasted, the Password, and the demo video as the attachment (`docs/app-review-guide.md`,
-   "Steps for the lead", step 6). Then the review accounts: `scripts/review-account.sh reset`
-   and `plain-server review setup`, last, so the reviewer starts with no keys.
+   "The lead's order", step 4). Then the review accounts: the reset and setup of "Prove the
+   reviewer path", step 8, last, so the reviewer starts with no keys and gets the hello.
 4. **Owner:** App Store Connect > Plain > iOS App 1.0. Check the build is the new one, then
    **Add for Review** and **Submit to App Review**. Release is manual: after approval, press
    **Release This Version**. Nobody but the owner presses these.
@@ -521,28 +524,59 @@ None of these can be done from the repo. Each is read-only unless it says otherw
 1. **CloudKit production schema.** An App Store build reads only the Production environment;
    if the schema was never deployed there, sync fails with no message. One of:
    - CloudKit Console > `iCloud.dev.abrahamgonzalez.plainbrowser` > Production > Schema > Record
-     Types: the seven types of `CloudSync/SyncRecords.swift`, with their fields. If they are
-     missing: Development > Deploy Schema Changes (a write; additive).
+     Types: the eight types of `docs/cloudkit-schema.ckdb` (Device, Favorite, FavoritesOrder,
+     HistoryClear, HistoryPage, Package, Profile, ReadingItem) and CloudKit's own Users, each with
+     the file's fields (Package: 15 with the six system fields). If one is missing: put it in
+     Development first (Schema > Import Schema with the file, or a new record type by hand), check
+     it there, then Development > Deploy Schema Changes (a write; additive). A type missing in
+     Production drops that kind's records with no message (docs/decisions.md, "iCloud sync").
    - `xcrun cktool export-schema --team-id R2PVQ496X7 --container-id
      iCloud.dev.abrahamgonzalez.plainbrowser --environment production`, the same with
      `development`, and `diff` (needs a CloudKit management token: `xcrun cktool save-token`).
    - Two TestFlight installs on one Apple Account: a new favorite on one appears on the other
      within a minute (TestFlight uses Production).
-2. **Production for review** (state read on 2026-12-09: `docs/app-review-guide.md`, "Steps for
-   the lead"). From a directory linked to `plainbrowser-prod` / `plain-server`:
-   - `railway ssh -- ./plain-server review status`: both accounts, `friends true`.
+2. **Production for review** (state read on 2026-12-09: `docs/app-review-guide.md`, "The lead's
+   order"). From a directory linked to `plainbrowser-prod` / `plain-server`:
+   - `railway ssh -- ./plain-server review status`: both accounts, `friends true`, a `greeting` line
+     and no `plain team` problem line (the full path is "Prove the reviewer path", below).
    - `railway ssh -- ./plain-server status`: `readyz: ok`, every job recent.
    - `railway ssh -- ./plain-server moderators add @<owner's handle>` (a write; item 8), then a
      test report from another account must push the owner's phone.
-   - The bot: `ssh <mac2> 'sh -s -- --review status' < tools/plain-friends/launchagent.sh` says
-     running; `--review logs` shows "ready as @plain.team".
-   - Last, after the build is attached: `scripts/review-account.sh reset`, then
-     `railway ssh -- ./plain-server review setup` (writes; the reviewer then starts with no key).
+   - Plain Team: `railway ssh --service plain-server -- ./plain-server team status` shows
+     `@plain.team`, assist `on`, a device signed in, no watchdog problem. The old `-review` bot on
+     test Mac 2 is not used and must not run against production.
+   - Last, after the build is attached: the reset and setup of "Prove the reviewer path", step 8.
    - The word filter: as `@plain.review` before that reset, post a word from
      `server/internal/wordlist/blocked-words.txt` on plainbrowser.com's comments: refused.
-3. **A fresh install of the 1.0 Release build**, on an iPhone and an iPad simulator (through the
+3. **Prove the reviewer path (before Submit).** Run against production, in order, with the
+   release candidate build. Use the spare test iPhone, never the owner's Duo. Never print the
+   sign-in code. Design and facts: `docs/app-review-guide.md`, "The review accounts". Deploy the
+   current `plain-server` first (step 2's `greeting` line is new); no migration.
+   1. `railway ssh --service plain-server -- ./plain-server team status`. Check: the account is
+      `@plain.team`, assist `on`, a device signed in, no watchdog problem.
+   2. `railway ssh --service plain-server -- ./plain-server review status`. Check: `friends  true`,
+      a `greeting` line, and NO `plain team  PLAIN_TEAM_ACCOUNT ...` line (if one shows, stop:
+      nobody greets, or the reviewer's friend is not the bot). If it says `greeting none, and never
+      will be`, the reviewer's keys are older than Plain Team: only step 3 fixes that, because the
+      server greets only a first identity.
+   3. Reset: `scripts/review-account.sh reset`, then `railway ssh --service plain-server --
+      ./plain-server review setup`. Check `review status`: reviewer `no keys yet`, `friends  true`,
+      `greeting none yet`.
+   4. On the test iPhone: Messages, Continue with Email, the review address, the fixed code. Check:
+      within about 15 seconds Plain Team says hello; `review status` shows `greeting done` and
+      `keys published`.
+   5. Write to Plain Team. Check: the card "Answer with Plain's AI?" shows. Not Now gives an
+      automatic answer. Ask again, Allow, and an AI answer comes.
+   6. Open plainbrowser.com/support, Comments. Check: a comment by `@plain.team` is there and its
+      card shows Message, not Add. If there is none (the old bot's comments may have gone with
+      its account), post one from Plain Team, or take that sentence out of the notes.
+   7. Report one Plain Team message and check it reaches the moderation queue. Do not block Plain
+      Team on this account: a block ends the greeting for good.
+   8. Last, right before Submit: step 3 again (reset and setup), and do not sign in after it.
+      Check `review status`: `no keys yet`, `friends  true`, `greeting none yet`.
+4. **A fresh install of the 1.0 Release build**, on an iPhone and an iPad simulator (through the
    job queue) or the test iPhone, each from a deleted app:
-   - Airplane mode: launch, the intro, Skip, type an address (the error page, no crash); turn the
+   - Airplane mode: launch, the intro, Skip, Not Now, Not Now, type an address (the error page, no crash); turn the
      network on, reload.
    - No Apple Account on the device: browse, add a favorite, open Messages (sign-in shows).
    - Deny camera, microphone, location, notifications and Local Network when asked, then use each
@@ -557,13 +591,10 @@ None of these can be done from the repo. Each is read-only unless it says otherw
    - On the archive: `codesign -d --entitlements :- Plain.app` shows `aps-environment`
      `production` and `com.apple.developer.web-browser`; `plutil -p Plain.app/Info.plist` shows
      none of the usage strings a browser must not have.
-4. **Public pages a reviewer can reach.**
-   - plainbrowser.com's home page says "Android · Coming soon": `~/plainbrowser-site`,
-     `src/index.html` lines 39 to 42 (the `<div class="soon">` block). Guideline 2.3.10 covers the
-     app and its metadata, not a linked site, so this is low; the notes now send the reviewer to
-     `plainbrowser.com/support`, which has no such line. Removing the block until approval costs
-     one site deploy (the lead's; not done here). The home page is still the listing's Marketing
-     URL.
+5. **Public pages a reviewer can reach.**
+   - plainbrowser.com's home page said "Android · Coming soon". The line was removed and the site
+     deployed on 2026-12-20 (readiness B6). Guideline 2.3.10 covers the app and its metadata, not a
+     linked site, so it was low risk. The notes send the reviewer to `plainbrowser.com/support`.
    - The home page's "Get it on iPhone" button follows production's `GET_PLAIN_URL` (the
      TestFlight public link today). On release day set it to
      `https://apps.apple.com/app/id6839659861` (`docs/messages-prod-deploy.md`).
@@ -587,7 +618,7 @@ App Store Connect > Plain > iOS App 1.0. The API set the text fields on 2026-12-
 | App Review Information | Notes | The block in "App Review information"; set by API with the placeholder. Replace `<paste at submission>` with the same code |
 | App Review Information | Attachment | `~/plainbrowser/build/review-video/plain-review-demo-v3.mp4` (none attached today). It does not show Listen to Page on the lock screen; a v4 with that clip would answer a 2.5.4 question before it is asked |
 | Version Release | Release | Manually release this version (set) |
-| App Privacy | Data types | Add Browsing History and Search History, not linked, App Functionality; Publish (owner, item 3) |
+| App Privacy | Data types | Done 2026-12-20: 12 types, with Browsing History and Search History, not linked (item 3) |
 
 ## Audit of 2026-12-09
 
@@ -601,7 +632,7 @@ contact and 3D files, clean links, inline completion). Proof: `build/store-1-0-p
 |---|---|---|
 | Review notes in App Store Connect | Sent the reviewer to a start-screen Messages button, had no background-audio block, promised background video | Rewritten: the bar's button, the arrow after the address, Listen to Page with a named article, video pauses outside Picture in Picture, AI, 1.2 answers, the notification limit |
 | Post View for a link from outside Plain | The platform's embed in the page's place | The post's own page (owner, 2026-12-09); Post View stays for links met inside Plain |
-| "Update Plain" (`FixedChoices.passportUpdateURLs`) | Opened TestFlight in every build | The App Store for an App Store install, TestFlight only for a TestFlight install (by the receipt's name) |
+| "Update Plain" (`FixedChoices.passportUpdateURLs`) | Opened TestFlight in every build | The App Store page for every install: App Review's install can't be told from TestFlight's (A10, 2026-12-20) |
 | Version | `0.1.0` | `1.0` |
 | Description | "never the pages you visit"; no Listen to Page; private lock with no exception; "on your phone" | "never the page you are on"; Listen to Page; "(unless one is playing sound or video)"; "on your device" |
 | Privacy manifest | 8 types | 11: Browsing History and Search History (summary reports) and Other Diagnostic Data, not linked |
@@ -642,7 +673,7 @@ except the summary report.
 - **Not exercised on an iPad at run time:** the share sheets, Close All, a chat's Mute, Report,
   and signing in with the review account. The phone's UI tests for them do not find their
   controls in the iPad's layout (they fail on their own assumptions, not on a crash), and the
-  review account must not be touched from here. They are in "Lead-only checks", 3.
+  review account must not be touched from here. They are in "Lead-only checks", 4.
 - Worth a look by the design lead: the first intro screen in landscape on the 13-inch iPad
   (`build/store-1-0-proof/matrix-ipad/sheets/focus-20-intro.png`).
 - Verdict: nothing found that breaks on iPad. Shipping iPhone-only is not needed on this
@@ -674,3 +705,16 @@ Every field above was read back through the API after it was set:
   no app previews, In-App Events or custom product pages.
 - Build on the version, as read later the same day: `2612070846`. This work never changes it;
   nothing was submitted, released or changed in TestFlight.
+
+## Plain Team (2026-12-09, lane team-friend-design)
+
+What changes in App Store Connect when the Plain Team build ships (design: `docs/research/team-friend-design.md` §10.6 to §10.8, §19, §20; owner decisions at its top). The sections above describe what is set for the current submission; apply these replacements only with the build that has Plain Team.
+
+- **Legal gates first (design §10.7):** for the provider the eval chose, a signed DPA, its real retention (with any abuse-log exception), its EU transfer basis, and the GDPR Article 8 basis for 13 to 15 year olds in the EU, written into the policy. Then `{PROVIDER}` and `{N}` are filled in both policy copies (`docs/privacy.md`, `server/internal/web/privacy.md`) and in the review notes below, and the server is deployed with them; the consent card's provider name and days (`TeamProviders` in `FeatureUI/Messages/Team/TeamChat.swift`) say the same; the provider account is the paid tier whose terms the policy states (§4.6).
+- **App Privacy** (item 3): add **User Content > Customer Support** ("Data generated by the user during a customer support request"): Linked to the user, App Functionality, not tracking (Send to Abe, and messages written to Plain Team from an older build); take Customer Support out of "Leave unticked". Change the table's rows to:
+  - Emails or Text Messages: "Messages a user picks for a report (with the context shown, kept 90 days), and messages written to Plain Team from an older version of Plain; other chats are end-to-end encrypted".
+  - Other User Content: "Site Comments (public), likes, a report's note, and the questions a user agrees to send to Plain Team for answers with AI (shared with {PROVIDER})".
+  - Customer Support: "Send to Abe reports, read by Plain's owner so he can reply".
+  `Plain/PrivacyInfo.xcprivacy` already has these. Publish App Privacy again.
+- **Description, MESSAGES paragraph, second sentence:** "What you send is end-to-end encrypted: only the devices in the conversation can read it, and Plain's server can't, except when you report a message or write to Plain Team (Plain's built-in help)."
+- **Review notes:** done. The block under "App Review notes" above has the final words for MESSAGES, SITE COMMENTS and AI (owner-approved 2026-12-20): Plain Team is Plain's help chat, answered by Plain's AI after the person taps Allow on a card, and automatically from the help pages after Not Now. The older drafts that stood here (a PLAIN TEAM paragraph, "No page text goes to any AI service") are gone.

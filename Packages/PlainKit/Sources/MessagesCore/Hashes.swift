@@ -138,16 +138,43 @@ public struct ReportManifest: Equatable, Sendable {
         }
     }
 
+    /// A person as People Nearby showed them (moderation §5.1, report-gaps 2026-12-20): their
+    /// username and the name on their row. A report with one names exactly that person and may
+    /// carry no message; its manifest is `plain.report.v2`.
+    public struct Profile: Equatable, Sendable, Codable {
+        /// Lowercase, without `@`.
+        public let handle: String
+        /// Empty when the row showed none.
+        public let name: String
+
+        public init(handle: String, name: String) {
+            self.handle = handle
+            self.name = name
+        }
+
+        /// `SHA-256(label("plain.reportprofile.v1") || u32 len(handle) || handle || u32 len(name) || name)`.
+        public var hash: Bytes32 {
+            var w = ByteWriter(capacity: 64 + handle.utf8.count + name.utf8.count)
+            w.label("plain.reportprofile.v1")
+            w.u32(UInt32(handle.utf8.count))
+            w.bytes(Data(handle.utf8))
+            w.u32(UInt32(name.utf8.count))
+            w.bytes(Data(name.utf8))
+            return Crypto.sha256(w.data)
+        }
+    }
+
     public let reportID: ID16
     public let reporterAccount: ID16
     public let reporterDevice: ID16
     public let conversationID: ID16
     public let category: UInt8
     public let noteHash: Bytes32
-    /// Sorted, unique, 1 to 5.
+    /// Sorted, unique, 1 to 5 (exactly 1 with a profile).
     public let reportedAccounts: [ID16]
-    /// In the order sent, 1 to 50.
+    /// In the order sent, 1 to 50 (0 to 50 with a profile).
     public let items: [Item]
+    public let profile: Profile?
     public let createdAt: UInt64
 
     /// The note as sent and hashed: normalized (moderation §5.1).
@@ -174,13 +201,26 @@ public struct ReportManifest: Equatable, Sendable {
 
     /// Throws for anything the server would refuse: a report id that is not a UUIDv7, a category
     /// outside 1 to 5 (moderation §3), a note over 280 scalars or 1,120 bytes after
-    /// normalization, 0 or more than 5 reported accounts, 0 or more than 50 items.
+    /// normalization, 0 or more than 5 reported accounts, 0 or more than 50 items. With a profile:
+    /// exactly one reported account, 0 to 50 items, a handle of 3 to 20 lowercase ASCII
+    /// characters and a name of at most 64 scalars.
     public init(
         reportID: ID16, reporterAccount: ID16, reporterDevice: ID16, conversationID: ID16, category: UInt8,
-        note: String, reportedAccounts: [ID16], items: [Item], createdAt: UInt64
+        note: String, reportedAccounts: [ID16], items: [Item], profile: Profile? = nil, createdAt: UInt64
     ) throws {
         let reported = reportedAccounts.sorted()
-        guard (1...5).contains(reported.count), (1...50).contains(items.count) else { throw CanonicalError.badCount }
+        if let profile {
+            guard reported.count == 1, items.count <= 50 else { throw CanonicalError.badCount }
+            // The handle rules' shape, as the server checks it (`handles.Shape`).
+            let handle = profile.handle
+            guard (3...20).contains(handle.utf8.count),
+                  handle.utf8.allSatisfy({ (0x61...0x7A).contains($0) || (0x30...0x39).contains($0) || $0 == 0x2E || $0 == 0x5F }),
+                  !handle.hasPrefix("."), !handle.hasPrefix("_"), !handle.hasSuffix("."), !handle.contains(".."),
+                  profile.name.unicodeScalars.count <= 64
+            else { throw CanonicalError.badValue }
+        } else {
+            guard (1...5).contains(reported.count), (1...50).contains(items.count) else { throw CanonicalError.badCount }
+        }
         for (a, b) in zip(reported, reported.dropFirst()) where a == b { throw CanonicalError.unsorted }
         let note = Self.normalizedNote(note)
         guard Identifiers.clientIDTimestamp(reportID) != nil, (1...5).contains(category) else { throw CanonicalError.badValue }
@@ -194,12 +234,15 @@ public struct ReportManifest: Equatable, Sendable {
         noteHash = Crypto.sha256(Data(note.utf8))
         self.reportedAccounts = reported
         self.items = items
+        self.profile = profile
         self.createdAt = createdAt
     }
 
+    /// The signed bytes: `plain.report.v1`, or `plain.report.v2` with the profile's hash after the
+    /// items (protocol §12).
     public func encoded() -> Data {
-        var w = ByteWriter(capacity: 160 + reportedAccounts.count * 16 + items.count * 33)
-        w.label("plain.report.v1")
+        var w = ByteWriter(capacity: 192 + reportedAccounts.count * 16 + items.count * 33)
+        w.label(profile == nil ? "plain.report.v1" : "plain.report.v2")
         w.id(reportID)
         w.id(reporterAccount)
         w.id(reporterDevice)
@@ -213,6 +256,7 @@ public struct ReportManifest: Equatable, Sendable {
             w.u8(i.role.rawValue)
             w.b32(i.itemHash)
         }
+        if let profile { w.b32(profile.hash) }
         w.u64(createdAt)
         return w.data
     }

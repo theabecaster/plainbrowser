@@ -98,6 +98,13 @@ final class PassportCaptureTests: XCTestCase {
             app.launchArguments += ["-PlainPassport", scene == "setup-confirm" ? "setup-missing" : scene]
             app.launch()
             pause(4)
+            // The other account's question comes once the made-up sign-in has run, later on a
+            // slower screen (duo-inner-ax5 caught the code step): the shot waits for it.
+            if scene == "switch" {
+                let asked = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'This is a different account'")).firstMatch
+                XCTAssertTrue(asked.waitFor(timeout: 20), "the switch scene never asked")
+                pause(1)
+            }
             if scene == "setup-confirm" {
                 let button = app.buttons["passportStartFresh"]
                 if button.waitFor(timeout: 5) { button.tap() }
@@ -118,8 +125,7 @@ final class PassportCaptureTests: XCTestCase {
         _ = app.descendants(matching: .any)["passportCard"].firstMatch.waitFor(timeout: 10)
         pause(2)
         // To the list's end: the last thing on the screen shows whole.
-        for _ in 0..<4 { app.swipeUp() }
-        pause(1.5)
+        XCTAssertTrue(app.scroll(app.descendants(matching: .any)["passport"].firstMatch, until: delete), "Delete Account is on screen")
         shot("passport-end")
         if delete.isHittable {
             delete.tap()
@@ -133,8 +139,7 @@ final class PassportCaptureTests: XCTestCase {
         email.launch()
         _ = email.descendants(matching: .any)["passportCard"].firstMatch.waitFor(timeout: 10)
         let button = email.buttons["passportDelete"]
-        for _ in 0..<4 { email.swipeUp() }
-        pause(1)
+        XCTAssertTrue(email.scroll(email.descendants(matching: .any)["passport"].firstMatch, until: button), "Delete Account is on screen")
         guard button.isHittable else { return }
         button.tap()
         pause(1)

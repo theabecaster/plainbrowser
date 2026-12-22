@@ -24,7 +24,11 @@
     "v16.siteHiddenItems",
     "v16.trackerBlock",
     "v16.historyImport",
-    "v16.sync"
+    "v16.sync",
+    "v17.packages",
+    "v17.packagesSync",
+    "v18.syncExcludedRelease",
+    "v19.downloadFileNumber"
   ],
   "objects" : [
     [
@@ -95,6 +99,12 @@
     ],
     [
       "index",
+      "package_on_receivedAt_savedAt",
+      "package",
+      "CREATE INDEX \"package_on_receivedAt_savedAt\" ON \"package\"(\"receivedAt\", \"savedAt\")"
+    ],
+    [
+      "index",
       "readingListItem_on_readAt_addedAt",
       "readingListItem",
       "CREATE INDEX \"readingListItem_on_readAt_addedAt\" ON \"readingListItem\"(\"readAt\", \"addedAt\")"
@@ -145,6 +155,12 @@
       "index",
       "sqlite_autoindex_inputHistory_1",
       "inputHistory",
+      null
+    ],
+    [
+      "index",
+      "sqlite_autoindex_package_1",
+      "package",
       null
     ],
     [
@@ -307,7 +323,7 @@
       "table",
       "downloadEntry",
       "downloadEntry",
-      "CREATE TABLE \"downloadEntry\" (\"id\" TEXT PRIMARY KEY NOT NULL, \"fileName\" TEXT NOT NULL, \"sourceURL\" TEXT, \"bytes\" INTEGER NOT NULL, \"finishedAt\" DATETIME NOT NULL)"
+      "CREATE TABLE \"downloadEntry\" (\"id\" TEXT PRIMARY KEY NOT NULL, \"fileName\" TEXT NOT NULL, \"sourceURL\" TEXT, \"bytes\" INTEGER NOT NULL, \"finishedAt\" DATETIME NOT NULL, \"fileNumber\" INTEGER)"
     ],
     [
       "table",
@@ -404,6 +420,12 @@
       "inputHistory",
       "inputHistory",
       "CREATE TABLE \"inputHistory\" (\"input\" TEXT NOT NULL, \"url\" TEXT NOT NULL, \"useCount\" DOUBLE NOT NULL, \"lastUsedAt\" DATETIME NOT NULL, PRIMARY KEY (\"input\", \"url\"))"
+    ],
+    [
+      "table",
+      "package",
+      "package",
+      "CREATE TABLE \"package\" (\"id\" INTEGER PRIMARY KEY AUTOINCREMENT, \"key\" TEXT NOT NULL UNIQUE, \"code\" TEXT NOT NULL, \"carrier\" TEXT NOT NULL, \"name\" TEXT NOT NULL, \"savedAt\" DATETIME NOT NULL, \"receivedAt\" DATETIME, \"sourceURL\" TEXT, \"sourceTitle\" TEXT)"
     ],
     [
       "table",
@@ -647,6 +669,24 @@
     ],
     [
       "trigger",
+      "sync_excluded_favorite_ad",
+      "favorite",
+      "CREATE TRIGGER sync_excluded_favorite_ad AFTER DELETE ON \"favorite\" BEGIN DELETE FROM syncExcluded WHERE kind = 'favorite' AND key = old.url; END"
+    ],
+    [
+      "trigger",
+      "sync_excluded_package_ad",
+      "package",
+      "CREATE TRIGGER sync_excluded_package_ad AFTER DELETE ON \"package\" BEGIN DELETE FROM syncExcluded WHERE kind = 'package' AND key = old.key; END"
+    ],
+    [
+      "trigger",
+      "sync_excluded_reading_ad",
+      "readingListItem",
+      "CREATE TRIGGER sync_excluded_reading_ad AFTER DELETE ON \"readingListItem\" BEGIN DELETE FROM syncExcluded WHERE kind = 'readingItem' AND key = old.url; END"
+    ],
+    [
+      "trigger",
       "sync_favorite_ad",
       "favorite",
       "CREATE TRIGGER sync_favorite_ad AFTER DELETE ON favorite WHEN plain_sync_tracking() BEGIN INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('favorite', old.url, strftime('%Y-%m-%d %H:%M:%f', 'now'));INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('favoritesOrder', '', strftime('%Y-%m-%d %H:%M:%f', 'now')); END"
@@ -668,6 +708,24 @@
       "sync_favorite_title",
       "favorite",
       "CREATE TRIGGER sync_favorite_title AFTER UPDATE OF title ON favorite WHEN plain_sync_tracking() BEGIN INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('favorite', new.url, strftime('%Y-%m-%d %H:%M:%f', 'now')); END"
+    ],
+    [
+      "trigger",
+      "sync_package_ad",
+      "package",
+      "CREATE TRIGGER sync_package_ad AFTER DELETE ON \"package\" WHEN plain_sync_tracking() BEGIN INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('package', old.key, strftime('%Y-%m-%d %H:%M:%f', 'now')); END"
+    ],
+    [
+      "trigger",
+      "sync_package_ai",
+      "package",
+      "CREATE TRIGGER sync_package_ai AFTER INSERT ON \"package\" WHEN plain_sync_tracking() BEGIN INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('package', new.key, strftime('%Y-%m-%d %H:%M:%f', 'now')); END"
+    ],
+    [
+      "trigger",
+      "sync_package_au",
+      "package",
+      "CREATE TRIGGER sync_package_au AFTER UPDATE OF code, carrier, name, savedAt, receivedAt, sourceURL, sourceTitle ON \"package\" WHEN plain_sync_tracking() BEGIN INSERT OR REPLACE INTO syncOutbox (kind, key, changedAt) VALUES ('package', new.key, strftime('%Y-%m-%d %H:%M:%f', 'now')); END"
     ],
     [
       "trigger",

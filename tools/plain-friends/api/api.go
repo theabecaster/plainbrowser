@@ -391,12 +391,22 @@ type Bundle struct {
 	RetractSeq        *int64         `json:"retract_seq"`
 	Hash              proto.B64      `json:"hash"`
 	Envelopes         []WireEnvelope `json:"envelopes"`
+	// Countdown and CountdownChange are the bundle's countdown members
+	// (messages-api §5 "Countdowns (tier B)"): beside the envelopes and
+	// outside the hash. Only the phone smoke's sender sets them (smoke.go).
+	Countdown       map[string]any `json:"countdown,omitempty"`
+	CountdownChange map[string]any `json:"countdown_change,omitempty"`
 }
 
 // SendResult is the 200 answer of POST /v1/bundles.
 type SendResult struct {
 	Seq       int64 `json:"seq"`
 	Duplicate bool  `json:"duplicate"`
+	// AcceptedAt is the server's accept time (ms).
+	AcceptedAt int64 `json:"accepted_at"`
+	// Countdown is "accepted" or "skipped" when the bundle carried a
+	// countdown member, else "".
+	Countdown string `json:"countdown"`
 }
 
 func (c *Client) SendBundle(ctx context.Context, b *Bundle) (*SendResult, error) {
@@ -554,6 +564,22 @@ func (c *Client) PostComment(ctx context.Context, host, parent, body string) (st
 	return out.ID, err
 }
 
+// ConversationMember is one member of GET /v1/conversations/{id}.
+type ConversationMember struct {
+	AccountID proto.ID `json:"account_id"`
+	State     string   `json:"state"`
+}
+
+// Conversation is GET /v1/conversations/{id}: each member's state (a DM's
+// other member is "request" until they accept).
+func (c *Client) Conversation(ctx context.Context, id proto.ID) ([]ConversationMember, error) {
+	var out struct {
+		Members []ConversationMember `json:"members"`
+	}
+	err := c.do(ctx, "GET", "/v1/conversations/"+id.String(), nil, &out, false)
+	return out.Members, err
+}
+
 // ConversationStates is GET /v1/conversations: each conversation's state
 // for the caller (accepted, request or deleted).
 func (c *Client) ConversationStates(ctx context.Context) (map[proto.ID]string, error) {
@@ -571,4 +597,28 @@ func (c *Client) ConversationStates(ctx context.Context) (map[proto.ID]string, e
 		m[cv.ID] = cv.State
 	}
 	return m, nil
+}
+
+// DeleteAccount is POST /v1/account/delete (auth §8): for an account with
+// no sign-in method, as the agents' account is, no re-authentication.
+func (c *Client) DeleteAccount(ctx context.Context) error {
+	return c.do(ctx, "POST", "/v1/account/delete", map[string]any{}, nil, false)
+}
+
+// AgentSignIn is POST /v1/auth/agent: the plain-dev CLI's sign-in with
+// its 256-bit secret (the server keeps only its hash). A device id the
+// server never saw gets an unbound session, to enroll it.
+func (c *Client) AgentSignIn(ctx context.Context, account, device proto.ID, secret string) (*SignedIn, error) {
+	var out SignedIn
+	err := c.do(ctx, "POST", "/v1/auth/agent", map[string]any{"account_id": account, "device_id": device, "secret": secret}, &out, false)
+	return &out, err
+}
+
+// TeamSignIn is POST /v1/auth/team: Plain Team's own sign-in with its
+// 256-bit secret, bound to its existing device. It answers as the review
+// sign-in does.
+func (c *Client) TeamSignIn(ctx context.Context, account, device proto.ID, secret string) (*SignedIn, error) {
+	var out SignedIn
+	err := c.do(ctx, "POST", "/v1/auth/team", map[string]any{"account_id": account, "device_id": device, "secret": secret}, &out, false)
+	return &out, err
 }

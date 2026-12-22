@@ -16,6 +16,16 @@ import WidgetKit
         #expect(timeline.policy == .never)
     }
 
+    /// Bug audit W13: after a failed read the widget reads again in a quarter hour, instead of
+    /// staying empty until the app next changes the favorites.
+    @Test func aFailedReadIsRetried() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        let failed = SearchProvider { SearchWidgetContent(favorites: [], readFailed: true) }
+        #expect(failed.timeline(now: now).policy == .after(now.addingTimeInterval(SearchWidgetContent.retryAfterFailedRead)))
+        let empty = SearchProvider { SearchWidgetContent(favorites: []) }
+        #expect(empty.timeline(now: now).policy == .never)
+    }
+
     @Test func theGalleryShowsTheSampleUntilThereAreFavorites() {
         let empty = SearchProvider { SearchWidgetContent(favorites: []) }
         #expect(empty.snapshot(isPreview: true).content == .sample)

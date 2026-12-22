@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"golang.org/x/net/dns/dnsmessage"
 
 	"plainbrowser.com/server/internal/app"
@@ -150,7 +149,6 @@ func newEnv(t *testing.T) *env {
 		defer cancel()
 		_ = e.app.Close(ctx)
 	})
-	e.mode("on")
 	return e
 }
 
@@ -257,8 +255,6 @@ func (e *env) text(sql string, args ...any) string {
 	return *s
 }
 
-func (e *env) mode(m string) { e.exec(`UPDATE settings SET claims_mode = $1`, m) }
-
 func (e *env) ops(args ...string) (string, error) {
 	var out bytes.Buffer
 	env := &ops.Env{Pool: e.app.Pool, Bucket: e.bkt, Clock: e.clock, Auth: e.app.Auth, Out: &out, Claims: e.app.Claims}
@@ -347,25 +343,6 @@ func TestStartRefusals(t *testing.T) {
 	e.want(e.call("POST", "/v1/sites/claims", u, map[string]any{"host": "bad.com"}), 403, "not_claimable")
 	e.want(e.call("POST", "/v1/sites/claims", u, map[string]any{"host": "shop.bad.com"}), 403, "not_claimable")
 	e.want(e.call("POST", "/v1/sites/claims", nil, map[string]any{"host": host}), 401, "session_invalid")
-}
-
-// S4: the switch.
-func TestSwitch(t *testing.T) {
-	e := newEnv(t)
-	u := e.old("ana")
-	c := e.start(u, host)
-	e.mode("off")
-	e.want(e.call("POST", "/v1/sites/claims", u, map[string]any{"host": "other.com"}), 404, "not_found")
-	e.want(e.call("GET", "/v1/sites/claims", u, nil), 404, "not_found")
-	e.want(e.call("POST", "/v1/sites/claims/"+c.id+"/check", u, nil), 404, "not_found")
-	e.want(e.call("DELETE", "/v1/sites/claims/"+c.id, u, nil), 404, "not_found")
-	e.mode("staff")
-	e.want(e.call("POST", "/v1/sites/claims", u, map[string]any{"host": "other.com"}), 404, "not_found")
-	staff := e.old("staff")
-	e.exec(`INSERT INTO moderators (account_id, since) VALUES ($1, $2)`, staff.id, t0)
-	e.start(staff, "other.com")
-	// Claims made before keep going under staff.
-	e.want(e.call("GET", "/v1/sites/claims", u, nil), 200, "")
 }
 
 // S5, S6, S7, S8, S36 (claim answers): the life of a holder and a rival.
@@ -523,10 +500,16 @@ func TestRevoke(t *testing.T) {
 	e.want(e.call("POST", "/v1/sites/claims", ben, map[string]any{"host": "ben.com"}), 403, "not_claimable")
 }
 
-// S26: deny.
+// S26: deny. A name that is no host key (com, a typo) is refused: it would
+// cover every site under it.
 func TestDeny(t *testing.T) {
 	e := newEnv(t)
 	ana := e.old("ana")
+	for _, h := range []string{"org", "Example.org", "www.example.org"} {
+		if _, err := e.ops("claims", "deny", h, "add", "--note", "x"); err == nil {
+			t.Fatalf("denied %s", h)
+		}
+	}
 	a := e.prove(ana, "example.org")
 	b := e.prove(ana, "blog.example.org")
 	if _, err := e.ops("claims", "deny", "example.org", "add", "--exact", "yes", "--note", "x"); err != nil {
@@ -554,7 +537,7 @@ func TestBan(t *testing.T) {
 	e := newEnv(t)
 	ana, ben, cy := e.old("ana"), e.old("ben"), e.old("cy")
 	a := e.prove(ana, host)
-	if _, err := e.ops("ban", "@ana", "--rule", "3", "--reason", "test"); err != nil {
+	if _, err := e.ops("ban", "@ana", "--rule", "3", "--reason", "account"); err != nil {
 		t.Fatal(err)
 	}
 	if e.reason(a) != "banned" {
@@ -583,9 +566,14 @@ func TestDeleteAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.start(ana, "two.com")
-	err := pgx.BeginFunc(context.Background(), e.app.Pool, func(tx pgx.Tx) error { return e.app.Claims.DeleteAccountTx(context.Background(), tx, ana.id) })
-	if err != nil {
-		t.Fatal(err)
+	if r := e.call("POST", "/v1/account/delete", ana, map[string]any{}); r.Status/100 != 2 {
+		t.Fatalf("delete: %d %s", r.Status, r.Raw)
+	}
+	if n := e.count(`SELECT count(*) FROM ops_log WHERE command LIKE 'claims %' AND account_id IS NOT NULL`); n != 0 {
+		t.Fatal("the operator's log still ties the site to the account")
+	}
+	if n := e.count(`SELECT count(*) FROM ops_log WHERE command = 'claims revoke three.com'`); n != 1 {
+		t.Fatal("the revoke is not in the operator's log")
 	}
 	if n := e.count(`SELECT count(*) FROM site_claims WHERE account_id IS NOT NULL OR (record_value IS NOT NULL AND state = 'ended')`); n != 0 {
 		t.Fatalf("%d rows name the account", n)
@@ -713,39 +701,140 @@ func TestList(t *testing.T) {
 	}
 }
 
-// S36: Site Comments' read answers the same with claims on and off.
+// S36: no Site Comments answer changes by one byte when a host is claimed,
+// paused or released, whoever asks: a stranger, the holder, an old build.
 func TestReadUnchanged(t *testing.T) {
 	e := newEnv(t)
-	ana := e.old("ana")
+	ana, ben := e.old("ana"), e.old("ben")
+	post := func(u *user, body string, parent any) string {
+		id := ids.NewV7(e.clock.Now()).String()
+		b := map[string]any{"id": id, "host": host, "body": body}
+		if parent != nil {
+			b["parent_id"] = parent
+		}
+		e.want(e.call("POST", "/v1/comments", u, b), 201, "")
+		return id
+	}
+	root := post(ana, "From the owner", nil)
+	reply := post(ben, "A reply", root)
 	read := func() string {
-		return e.call("POST", "/v1/comments/read", nil, map[string]any{"host": host}).Raw
+		all := ""
+		for _, u := range []*user{nil, ana, ben} {
+			for _, q := range []struct {
+				path string
+				body map[string]any
+			}{
+				{"/v1/comments/read", map[string]any{"host": host}},
+				{"/v1/comments/replies", map[string]any{"host": host, "parent_id": root}},
+				{"/v1/comments/get", map[string]any{"host": host, "ids": []string{root, reply}}},
+				{"/v1/comments/one", map[string]any{"id": reply}},
+			} {
+				r := e.call("POST", q.path, u, q.body)
+				if r.Status != 200 {
+					t.Fatalf("%s: %d %s", q.path, r.Status, r.Raw)
+				}
+				all += q.path + r.Raw + "\n"
+			}
+		}
+		return all
 	}
 	before := read()
-	e.prove(ana, host)
-	if after := read(); after != before {
-		t.Fatalf("read changed: %s vs %s", before, after)
+	c := e.prove(ana, host)
+	if got := read(); got != before {
+		t.Fatalf("claimed: %s vs %s", before, got)
+	}
+	e.zone.remove(name(host), c.value)
+	e.later(time.Hour)
+	if got := read(); e.state(c) != "paused" || got != before {
+		t.Fatalf("paused (%s): %s vs %s", e.state(c), before, got)
+	}
+	e.want(e.call("DELETE", "/v1/sites/claims/"+c.id, ana, nil), 204, "")
+	if got := read(); got != before {
+		t.Fatalf("released: %s vs %s", before, got)
 	}
 }
 
-// S37: with the switch off, holders renew quietly and nobody activates.
-func TestSwitchOffJob(t *testing.T) {
+// device gives the account a signed-in device with a push token.
+func (e *env) device(u *user) ids.ID {
+	id := ids.NewV4()
+	e.exec(`INSERT INTO devices (device_id, account_id, device_key, added_in, push_token, push_environment, push_secret)
+		VALUES ($1, $2, $3, 1, $4, 'production', $5)`, id, u.id, make([]byte, 32), id.String(), make([]byte, 32))
+	return id
+}
+
+// pushes are the bodies queued for a device, oldest first.
+func (e *env) pushes(d ids.ID) string {
+	return e.text(`SELECT coalesce(string_agg(body, '|' ORDER BY id), '') FROM push_jobs WHERE device_id = $1 AND kind = 'o' AND seq = 1`, d)
+}
+
+// §3.5, §5.4: a claim's pushes go to the claimant's own devices and name
+// the site only; Plain's owner gets "New site claim", which names nothing.
+// A rival is told nothing. Each has a collapse id of its own (seq 1).
+func TestPushes(t *testing.T) {
+	e := newEnv(t)
+	ana, ben, staff := e.old("ana"), e.old("ben"), e.old("staff")
+	e.exec(`INSERT INTO moderators (account_id, since) VALUES ($1, $2)`, staff.id, t0)
+	da, db, ds := e.device(ana), e.device(ben), e.device(staff)
+	a := e.prove(ana, host)
+	b := e.prove(ben, host)
+	e.zone.remove(name(host), a.value)
+	e.later(time.Hour)
+	if e.state(b) != "waiting" || e.pushes(db) != "" {
+		t.Fatalf("the rival was told: %q", e.pushes(db))
+	}
+	if _, err := e.ops("claims", "revoke", host, "--note", "x"); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.pushes(da); got != "example.com is yours to manage.|Plain can't find example.com's record.|You no longer manage example.com." {
+		t.Fatalf("claimant: %q", got)
+	}
+	if got := e.pushes(ds); got != "New site claim" {
+		t.Fatalf("owner: %q", got)
+	}
+	if n := e.count(`SELECT count(*) FROM push_jobs WHERE kind = 'o' AND seq = 0`); n != 0 {
+		t.Fatalf("%d claim pushes share the report alert's collapse id", n)
+	}
+}
+
+// A ban or a deletion that ran without this service's step (a restore's
+// ApplyBanObject, a build from before site claims) still ends the claims at
+// the next hourly reconcile, and the daily sweep takes a gone account's name away.
+func TestBannedOrGoneElsewhere(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.old("ana"), e.old("ben")
-	a := e.prove(ana, host)
-	p := e.start(ben, "ben.com")
-	e.zone.add(name("ben.com"), p.value)
-	e.mode("off")
-	e.later(day)
-	if e.state(p) != "pending" {
-		t.Fatalf("activated while off: %s", e.state(p))
+	a, b := e.prove(ana, host), e.prove(ben, "ben.com")
+	e.exec(`UPDATE accounts SET banned_at = $1, ban_rule = 3 WHERE id = $2`, e.clock.Now(), ana.id)
+	e.exec(`DELETE FROM sessions WHERE account_id = $1`, ben.id)
+	e.exec(`DELETE FROM accounts WHERE id = $1`, ben.id)
+	if err := e.app.Jobs.RunNow(context.Background(), "reconcile_site_claims"); err != nil {
+		t.Fatal(err)
 	}
-	if n := e.count(`SELECT count(*) FROM site_claims WHERE id = $1 AND confirmed_until > $2`, a.id, e.clock.Now().Add(71*time.Hour)); n != 1 {
-		t.Fatal("holder not renewed while off")
+	if e.reason(a) != "banned" || e.reason(b) != "account_deleted" {
+		t.Fatalf("%s %s / %s %s", e.state(a), e.reason(a), e.state(b), e.reason(b))
 	}
-	e.mode("on")
-	e.later(2 * time.Hour)
-	if e.state(p) != "active" {
-		t.Fatalf("not activated after on: %s", e.state(p))
+	if err := e.app.Jobs.RunNow(context.Background(), "sweep_site_claims"); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.count(`SELECT (SELECT count(*) FROM site_claims WHERE account_id = $1) + (SELECT count(*) FROM site_claim_log WHERE actor = $1)`, ben.id); n != 0 {
+		t.Fatalf("%d rows still name a gone account", n)
+	}
+	if n := e.count(`SELECT count(*) FROM site_claims WHERE account_id = $1`, ana.id); n != 1 {
+		t.Fatal("a banned account's claim lost its account")
+	}
+}
+
+// S27: the guard inside the activation itself refuses a banned account.
+func TestActivationRefusesBanned(t *testing.T) {
+	e := newEnv(t)
+	ana := e.old("ana")
+	c := e.start(ana, host)
+	e.zone.add(name(host), c.value)
+	e.exec(`UPDATE accounts SET banned_at = $1 WHERE id = $2`, t0, ana.id)
+	if err := claims.ApplyForTest(e.app.Claims, context.Background(), host, 0); err != nil {
+		t.Fatal(err)
+	}
+	if e.reason(c) != "banned" {
+		t.Fatalf("%s", e.state(c))
 	}
 }
 
@@ -755,8 +844,10 @@ func TestStrangersCostNothing(t *testing.T) {
 	ana := e.old("ana")
 	a := e.prove(ana, host)
 	for i := 0; i < 600; i++ {
+		who := ids.NewV4()
+		e.exec(`INSERT INTO accounts (id, created_at, state, handle, webauthn_user_id) VALUES ($1, $2, 'active', $3, $4)`, who, t0, fmt.Sprintf("s%d", i), who[:])
 		e.exec(`INSERT INTO site_claims (id, host, account_id, record_value, state, created_at, expires_at)
-			VALUES ($1, $2, $3, $4, 'pending', $5, $6)`, ids.NewV4(), host, ids.NewV4(), claims.NewValue(), e.clock.Now(), e.clock.Now().Add(7*day))
+			VALUES ($1, $2, $3, $4, 'pending', $5, $6)`, ids.NewV4(), host, who, claims.NewValue(), e.clock.Now(), e.clock.Now().Add(7*day))
 	}
 	e.later(time.Hour)
 	if e.state(a) != "active" || e.count(`SELECT count(*) FROM site_claims WHERE state = 'pending'`) != 600 {

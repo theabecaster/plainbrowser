@@ -113,6 +113,7 @@ final class SidePanePicker: UIControl {
             Motion.crossfade(self, changes: changes) { signposter.endInterval(Signposts.sidePanePicker, interval) }
             return
         }
+        // cosmetic completion: ends a signpost interval only; nothing the user sees or waits on depends on it.
         UIView.animate(Motion.selection, changes: changes, completion: {
             signposter.endInterval(Signposts.sidePanePicker, interval)
         })
@@ -142,8 +143,17 @@ final class SidePanePicker: UIControl {
         applyDots()
     }
 
+    /// Dims `section`'s segment while it cannot work here (`SidePanePickerSegment.isEnabled`).
+    func setUsable(_ usable: Bool, for section: SidePaneSection) {
+        segments.first { $0.section == section }?.isEnabled = usable
+    }
+
+    #if DEBUG
+    func isUsableForTest(_ section: SidePaneSection) -> Bool? { segments.first { $0.section == section }?.isEnabled }
+    #endif
+
     private func tapped(_ index: Int) {
-        guard index != selectedIndex else { return }
+        guard index != selectedIndex, segments.indices.contains(index), segments[index].isEnabled else { return }
         select(index, animated: true)
         sendActions(for: .valueChanged)
         onSelect(index)
@@ -219,6 +229,7 @@ final class SidePanePicker: UIControl {
         UIView.animate(withDuration: Motion.selectionLabelOut, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
             self.applyLabels(layout, arriving: false)
         }
+        // cosmetic completion: ends a signpost interval and a Debug meter's report only.
         UIView.animate(Motion.selection, changes: {
             self.apply(layout, labels: false)
         }, completion: {
@@ -355,8 +366,22 @@ final class SidePanePickerSegment: UIButton {
     }
 
     override var accessibilityTraits: UIAccessibilityTraits {
-        get { isSelected ? [.button, .selected] : .button }
+        get {
+            var traits: UIAccessibilityTraits = isSelected ? [.button, .selected] : .button
+            if !isEnabled { traits.insert(.notEnabled) }
+            return traits
+        }
         set {}
+    }
+
+    /// Dimmed where it cannot work for the page (Reader on a page with no article): its state
+    /// says so, never an empty screen behind it.
+    override var isEnabled: Bool {
+        didSet {
+            guard isEnabled != oldValue else { return }
+            glyph.tintColor = isEnabled ? .label : .tertiaryLabel
+            label.textColor = isEnabled ? .label : .tertiaryLabel
+        }
     }
 
     var glyphWidth: CGFloat { glyph.image?.size.width ?? 0 }

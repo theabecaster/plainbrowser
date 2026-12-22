@@ -126,7 +126,7 @@ import Testing
     /// The sync triggers call `plain_sync_tracking()`: a connection that does not register it (a
     /// build from before sync, `grdb-removal.md`, "Found along the way") fails every write to a
     /// trigger table, and the write leaves nothing behind.
-    @Test(arguments: ["favorite", "readingListItem", "historyVisit", "profile", "tab"])
+    @Test(arguments: ["favorite", "readingListItem", "historyVisit", "profile", "tab", "package"])
     func aTriggerWriteWithoutTheFunctionFails(_ table: String) throws {
         let queue = try InMemoryDatabase()
         try AppDatabase.migrator.migrate(queue)
@@ -136,6 +136,7 @@ import Testing
             "historyVisit": "INSERT INTO historyVisit (url, visitedAt) VALUES ('https://a.example/', '2024-03-01 00:00:00.000')",
             "profile": "INSERT INTO profile (id, name, position) VALUES ('00000000-0000-4000-8000-000000000002', 'Work', 1)",
             "tab": "INSERT INTO tab (id, position, lastActiveAt) VALUES ('00000000-0000-4000-8000-000000000003', 0, '2024-03-01 00:00:00.000')",
+            "package": "INSERT INTO package (key, code, carrier, name, savedAt) VALUES ('1Z999', '1Z999', 'ups', 'UPS', '2024-03-01 00:00:00.000')",
         ][table]!
         let failure = #expect(throws: DatabaseError.self) { try queue.bootstrapWrite { db in try db.execute(sql: insert) } }
         #expect(failure?.message == "no such function: plain_sync_tracking")
@@ -169,6 +170,190 @@ import Testing
         let payload = SyncPayload.favorite(url: page, title: "A")
         #expect(payload.fingerprint == SyncPayload.favorite(url: page, title: "A").fingerprint)
         #expect(payload.fingerprint != SyncPayload.favorite(url: page, title: "B").fingerprint)
+    }
+
+    @Test func batchedApplyPlacesFavoritesInOrderAndBatchedDeletionsRenumberDensely() async throws {
+        let database = try AppDatabase.inMemory()
+        try await database.startSyncTracking()
+        let now = Date()
+        let urls = (0..<20).map { URL(string: "https://fav\($0).example/")! }
+        let desiredOrder = Array(urls.reversed())
+        var batch: [SyncIncomingRecord] = [
+            SyncIncomingRecord(recordName: "order", payload: .favoritesOrder(desiredOrder), modifiedAt: now, systemFields: nil),
+        ]
+        for (index, url) in urls.enumerated() {
+            batch.append(SyncIncomingRecord(
+                recordName: "rec-\(index)", payload: .favorite(url: url, title: "Fav \(index)"),
+                modifiedAt: now, systemFields: nil))
+        }
+        try await database.applySyncRecords(batch, now: now)
+        let afterInsert = try await database.favorites()
+        #expect(afterInsert.map(\.url) == desiredOrder)
+        #expect(afterInsert.map(\.position) == Array(0..<20))
+        #expect(try await database.syncOutbox().isEmpty)
+
+        // Delete every even-indexed record in one batched call.
+        let toDelete = (0..<20).filter { $0.isMultiple(of: 2) }.map { "rec-\($0)" }
+        try await database.applySyncDeletions(recordNames: toDelete)
+        let remaining = try await database.favorites()
+        let expectedRemaining = desiredOrder.enumerated().compactMap { _, url in
+            urls.firstIndex(of: url).flatMap { $0.isMultiple(of: 2) ? nil : url }
+        }
+        #expect(remaining.map(\.url) == expectedRemaining)
+        #expect(remaining.map(\.position) == Array(0..<10))
+    }
+
+    @Test func twoFavoritesOrdersInOneBatchMatchSequentialConflictResolution() async throws {
+        let a = URL(string: "https://a.example/")!
+        let b = URL(string: "https://b.example/")!
+        let c = URL(string: "https://c.example/")!
+        // Sort three permutations by fingerprint so initial < loser < winner.
+        // Without materializing the first order before evaluating `localWins` for the second,
+        // the second equal-timestamp record would compare against the stale initial order and
+        // wrongly overwrite the higher-fingerprint winner.
+        let permutations = [[a, b, c], [a, c, b], [b, a, c], [b, c, a], [c, a, b], [c, b, a]]
+            .sorted { SyncPayload.favoritesOrder($0).fingerprint < SyncPayload.favoritesOrder($1).fingerprint }
+        let initial = permutations[0]
+        let loser = permutations[1]
+        let winner = permutations[5]
+        let stamp = Date(timeIntervalSince1970: 1_800_000_000)
+
+        func makeDatabase() async throws -> AppDatabase {
+            let db = try AppDatabase.inMemory()
+            for (index, url) in initial.enumerated() {
+                try await db.addFavorite(url: url, title: "F\(index)")
+            }
+            try await db.startSyncTracking()
+            for change in try await db.syncOutbox() {
+                try await db.markSyncSent(change.entity, revision: change.revision)
+            }
+            return db
+        }
+
+        let records = [
+            SyncIncomingRecord(recordName: "order-1", payload: .favoritesOrder(winner), modifiedAt: stamp, systemFields: nil),
+            SyncIncomingRecord(recordName: "order-2", payload: .favoritesOrder(loser), modifiedAt: stamp, systemFields: nil),
+        ]
+
+        let batched = try await makeDatabase()
+        try await batched.applySyncRecords(records, now: stamp)
+
+        let sequential = try await makeDatabase()
+        for record in records {
+            try await sequential.applySyncRecord(
+                recordName: record.recordName, payload: record.payload, modifiedAt: record.modifiedAt,
+                systemFields: record.systemFields, now: stamp)
+        }
+
+        #expect(try await sequential.favorites().map(\.url) == winner)
+        #expect(try await batched.favorites().map(\.url) == winner)
+        #expect(try await batched.favorites().map(\.url) == (try await sequential.favorites().map(\.url)))
+    }
+
+    // MARK: Pre-submission bug audit (build/bug-audit-proof/findings.md)
+
+    /// M3: another device's delete of a page takes the address bar picks made until it, never a
+    /// newer one made here.
+    @Test func aSyncedPageDeleteKeepsANewerPick() async throws {
+        let database = try AppDatabase.inMemory()
+        try await database.startSyncTracking(account: "a")
+        let deletedAt = Date()
+        // Visited again after the delete (a page with no visits left goes with all its picks).
+        try await database.apply([
+            .visit(HistoryVisit(url: page, title: "A", visitedAt: deletedAt.addingTimeInterval(-120))),
+            .pick(input: "old", url: page, at: deletedAt.addingTimeInterval(-60)),
+            .visit(HistoryVisit(url: page, title: "A", visitedAt: deletedAt.addingTimeInterval(30))),
+            .pick(input: "new", url: page, at: deletedAt.addingTimeInterval(60)),
+        ])
+        let clear = SyncedHistoryClear(id: "clear-page", url: page, from: nil, to: deletedAt)
+        try await database.applySyncRecord(
+            recordName: "clear-page", payload: .historyClear(clear), modifiedAt: deletedAt, systemFields: nil,
+            now: deletedAt.addingTimeInterval(120))
+        #expect(try await database.recentVisits(limit: 10).count == 1) // the later visit
+        let picks = try await database.writer.read { try String.fetchAll($0, sql: "SELECT input FROM inputHistory") }
+        #expect(picks == ["new"])
+    }
+
+    /// W16 (a): another device's Clear History stops a history import under way here, as a clear
+    /// made here does.
+    @Test func aClearFromAnotherDeviceStopsAnImport() async throws {
+        let database = try AppDatabase.inMemory()
+        try await database.startSyncTracking(account: "a")
+        let generation = await database.historyRecorder.generation
+        let now = Date()
+        let clear = SyncedHistoryClear(id: "clear-all", url: nil, from: nil, to: now)
+        try await database.applySyncHistoryRecords(
+            [SyncIncomingRecord(recordName: "clear-all", payload: .historyClear(clear), modifiedAt: now, systemFields: nil)],
+            now: now)
+        let pages = [ImportedPage(url: page, title: "Old", date: now.addingTimeInterval(-86_400))]
+        let result = try await database.importHistory(pages, generation: generation)
+        #expect(result.stop == .historyCleared)
+        #expect(try await database.recentVisits(limit: 10).isEmpty)
+    }
+
+    /// W16 (c): a favorite, reading list page or package kept from before a switch of account,
+    /// deleted and added again, is new: it syncs to the current account.
+    @Test func somethingDeletedAndAddedAgainAfterAnAccountSwitchSyncs() async throws {
+        let database = try AppDatabase.inMemory()
+        try await database.addFavorite(url: page, title: "A")
+        try await database.saveForLater(SavedPage(url: page, title: "A"))
+        try await database.startSyncTracking(account: "second", markingExisting: false)
+        let favorite = SyncEntity(.favorite, page.absoluteString)
+        let reading = SyncEntity(.readingItem, page.absoluteString)
+        for entity in [favorite, reading] {
+            #expect(Self.isExcluded(try await database.syncSnapshot(for: entity, recordName: nil).value))
+        }
+        try await database.removeFavorite(url: page)
+        try await database.addFavorite(url: page, title: "A again")
+        try await database.removeFromReadingList(url: page)
+        try await database.saveForLater(SavedPage(url: page, title: "A again"))
+        for entity in [favorite, reading] {
+            guard case .value = try await database.syncSnapshot(for: entity, recordName: nil).value else {
+                Issue.record("added again, it must sync")
+                continue
+            }
+        }
+    }
+
+    private static func isExcluded(_ value: SyncSnapshot.Value) -> Bool {
+        if case .excluded = value { true } else { false }
+    }
+
+    /// D5: a history delete not sent when sync stops is held for its account, and only for it;
+    /// a purge holds nothing.
+    @Test func unsentHistoryDeletesAreHeldForTheirAccount() async throws {
+        let database = try AppDatabase.inMemory()
+        try await database.startSyncTracking(account: "first")
+        try await database.apply([.visit(HistoryVisit(url: page, title: "A", visitedAt: Date().addingTimeInterval(-60)))])
+        try await database.clearHistory(since: nil)
+        let clears: @Sendable (Database) throws -> Int = { try Int.fetchOne($0, sql: "SELECT count(*) FROM syncHistoryClear") ?? 0 }
+        try await database.stopSyncTracking()
+        #expect(try await database.writer.read(clears) == 0)
+        #expect(try await database.syncState(SyncSchema.heldHistoryClearsKey) != nil)
+        // Another account: not replayed, still held.
+        try await database.startSyncTracking(account: "second", markingExisting: false, resetting: true)
+        #expect(try await database.writer.read(clears) == 0)
+        #expect(try await database.syncOutbox().allSatisfy { $0.entity.kind != .historyClear })
+        // The first account again: back in the outbox and in the deletes fetched visits meet.
+        try await database.startSyncTracking(account: "first", resetting: true)
+        #expect(try await database.writer.read(clears) == 1)
+        #expect(try await database.syncOutbox().contains { $0.entity.kind == .historyClear })
+        #expect(try await database.syncState(SyncSchema.heldHistoryClearsKey) == nil)
+        // A purge's stop holds nothing: the clear waiting in the outbox goes with the account's data.
+        try await database.stopSyncTrackingAfterPurge()
+        #expect(try await database.syncState(SyncSchema.heldHistoryClearsKey) == nil)
+        // A purge while sync is not running drops what an earlier stop held.
+        try await database.startSyncTracking(account: "first")
+        try await database.clearHistory(since: nil)
+        try await database.stopSyncTracking()
+        #expect(try await database.syncState(SyncSchema.heldHistoryClearsKey) != nil)
+        try await database.recordDevicePurge()
+        #expect(try await database.syncState(SyncSchema.heldHistoryClearsKey) == nil)
+        // So does a profile database's stop for a purge.
+        try await database.startSyncTracking(account: "first")
+        try await database.clearHistory(since: nil)
+        try await database.stopSyncTracking(holdingClears: false)
+        #expect(try await database.syncState(SyncSchema.heldHistoryClearsKey) == nil)
     }
 }
 
@@ -244,4 +429,5 @@ import Testing
         counts.cancel()
         #expect(await counts.ended())
     }
+
 }

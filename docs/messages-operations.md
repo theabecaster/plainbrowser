@@ -66,6 +66,7 @@ loses nothing (7.7).
 | `comment_reports`, with a copy of the reported text | Postgres | 90 days, as reports (moderation 9) |
 | `comment_hosts`, `comment_optouts` (the owner's switches) | Postgres | Until changed |
 | `site_claims`, `site_claim_log`, `site_claim_hosts` (`research/site-claim-design.md` §5.1) | Postgres | `sweep_site_claims`: a claim that never held a site 30 days after it ended, any other 400 days after, log rows after 400 days. Delete Account ends the claims and clears the account and the record |
+| `site_claim_hides`, and `owner_mode`, `pinned` in `site_claims` (what a site's owner set) | Postgres | They count only while the claim holds the site; `sweep_site_claims` deletes the hides of an ended one. A deleted comment takes its row with it |
 | `site_claim_denied` (hosts nobody, or one account, may claim) | Postgres | Until changed; an account's own rows go with it |
 
 Never stored anywhere, report evidence apart (moderation 9): message text, card text,

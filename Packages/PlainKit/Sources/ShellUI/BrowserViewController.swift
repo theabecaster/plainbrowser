@@ -1358,6 +1358,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // empty field, until the user types.
         let isCurrentAddress = !query.isEmpty && query == pageAddress?.absoluteString
         sheet.setFavoritesAllowed(query.isEmpty || isCurrentAddress)
+        // Typed, pasted or said, a space too: the default-browser ask gives way for this opening.
+        if !query.isEmpty { endDefaultAskRow() }
         // Copy sits in the field while it still shows the page's own address; an empty field
         // offers its options; a typed one, the clear button.
         updateFieldAccessory()
@@ -1372,8 +1374,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             sheet.show(items: items)
             return
         }
-        // Typed, pasted or said: the ask gives way for the rest of this opening.
-        endDefaultAskRow()
         updateStartForTyping(query: query)
         let signposter = Signposts.signposter
         let interval = signposter.beginInterval(Signposts.suggestionsShown)

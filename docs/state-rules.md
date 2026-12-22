@@ -551,7 +551,7 @@ intro, in a private tab, over a page, or where the start screen names a profile.
 
 | | First ask | Last ask |
 |---|---|---|
-| Starts | The calendar day after the intro ended, or after the setup update intro showed its default page | 14 calendar days after the first ended |
+| Starts | The calendar day after the intro ended, or after the setup update intro showed its default page | 14 calendar days after the first ended, and never on a day an intro showed that page |
 | Row in the empty field over an empty regular tab (`focus.defaultBrowser`), under Open Copied Link | Yes | Only when Open Copied Link is on offer as the field opens |
 | Start screen's card | While the field is closed | Never |
 | Ends | Its close button; its trip, once iOS Settings opened; or 3 different days in sight, with the third day | The same, and then never again |
@@ -559,7 +559,7 @@ intro, in a private tab, over a page, or where the start screen names a profile.
 | In the open field | Rule |
 |---|---|
 | The row arrives | Only with the sheet's first frame (at launch: while the splash still covers it). A later answer, link or day waits for the next opening: nothing arrives under a finger |
-| Something typed, pasted or dictated | The row is gone, and stays gone in that opening |
+| Something typed (a space too), pasted or dictated; another window made a second profile; the last ask's copied link gone | The row is gone, and stays gone in that opening |
 | Its close button | Ends the ask in every window. The field and the keyboard stay; the rows under it move up |
 | A tap | Opens iOS Settings; the row waits. Settings did not open: nothing changed. Back as the default: "Plain is your default", with a check, until the field is used or closed. Back without it, or no answer: the row leaves, with no words |
 | Plain was ever the default | No ask again: the system said so, or another app's web link opened in Plain |

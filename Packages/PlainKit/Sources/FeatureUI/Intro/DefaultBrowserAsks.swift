@@ -1,5 +1,6 @@
 import BrowserCore
 import Foundation
+import os
 
 /// The two times Plain offers to be the default browser after the intro (docs/decisions.md, "Two
 /// later asks for the default browser").
@@ -36,10 +37,10 @@ nonisolated struct DefaultBrowserAsks: Equatable, Sendable {
     /// The ask that may show now, or none. An intro with no date ended before Plain kept it: long ago.
     func ask(now: Date, introEndedAt: Date?, calendar: Calendar = .current) -> DefaultBrowserAsk? {
         guard !isOver else { return nil }
+        // Neither on the day an intro asked: a setup update intro can come after the first ask ended.
+        guard now >= Self.day(FixedChoices.defaultBrowserFirstAskDays, after: introEndedAt, calendar) else { return nil }
         switch ended {
-        case 0:
-            let starts = Self.day(FixedChoices.defaultBrowserFirstAskDays, after: introEndedAt, calendar)
-            return now >= starts ? .first : nil
+        case 0: return .first
         case 1:
             let starts = Self.day(FixedChoices.defaultBrowserLastAskDays, after: endedAt, calendar)
             return now >= starts ? .last : nil
@@ -84,13 +85,20 @@ nonisolated struct DefaultBrowserAsks: Equatable, Sendable {
 
     // MARK: Kept
 
+    /// One load or change at a time: the system's answer retires the asks off the main thread, and
+    /// a day counted meanwhile must not write them back.
+    private static let lock = OSAllocatedUnfairLock()
+
     /// What is kept, settled for `now`; written back only when that changed something.
     ///
     /// The first load on a phone from before the asks reads the old flag: closed by hand (Plain not
     /// known to be the default) counts as the first ask, ended today.
     static func load(now: Date = .now, defaults: UserDefaults, calendar: Calendar = .current) -> DefaultBrowserAsks {
+        lock.withLockUnchecked { unlockedLoad(now: now, defaults: defaults, calendar: calendar) }
+    }
+
+    private static func unlockedLoad(now: Date, defaults: UserDefaults, calendar: Calendar) -> DefaultBrowserAsks {
         var asks = DefaultBrowserAsks()
-        // In this order: a migration under way elsewhere writes the count before it clears the flag.
         asks.isOver = defaults.bool(forKey: overKey)
         if defaults.object(forKey: endedKey) == nil {
             if asks.isOver, DefaultBrowserStatus.cached(defaults: defaults) != true {
@@ -114,10 +122,12 @@ nonisolated struct DefaultBrowserAsks: Equatable, Sendable {
     static func update(
         now: Date = .now, defaults: UserDefaults, calendar: Calendar = .current, _ change: (inout DefaultBrowserAsks) -> Void
     ) {
-        let kept = load(now: now, defaults: defaults, calendar: calendar)
-        var asks = kept
-        change(&asks)
-        if asks != kept { asks.save(to: defaults) }
+        lock.withLockUnchecked {
+            let kept = unlockedLoad(now: now, defaults: defaults, calendar: calendar)
+            var asks = kept
+            change(&asks)
+            if asks != kept { asks.save(to: defaults) }
+        }
     }
 
     private func save(to defaults: UserDefaults) {

@@ -171,6 +171,7 @@ extension BrowserViewController {
     /// The pasteboard may hold a new link: check it (no paste alert) and update an open field.
     func refreshCopiedLink() {
         focusUI.copiedLink.onChange = { [weak self] in
+            self?.copiedLinkMayHaveLeftDefaultAsk()
             self?.refreshFocusRowsIfShown()
             self?.decideDefaultAskOnceMore()
         }

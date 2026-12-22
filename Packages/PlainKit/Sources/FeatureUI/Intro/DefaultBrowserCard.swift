@@ -42,7 +42,8 @@ extension DefaultBrowserPrompts {
     ) {
         openDefaultApps { opened in
             guard !opened else { return endAsk(ask) }
-            if let asked = trip.asked { DefaultBrowserStatus.cancelAskOnReturn(asked) }
+            // A second tap's failure takes nothing from the trip the first one made.
+            if !trip.isRepeat, let asked = trip.asked { DefaultBrowserStatus.cancelAskOnReturn(asked) }
             notOpened()
         }
     }

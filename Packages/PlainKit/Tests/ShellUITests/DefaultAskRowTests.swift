@@ -10,8 +10,9 @@ import UIKit
 /// the row keeps its height when it says Plain is the default, so nothing under it moves.
 @MainActor
 struct DefaultAskRowTests {
-    private func row(_ item: SheetItem, width: CGFloat) -> (UIWindow, SuggestionRow) {
+    private func row(_ item: SheetItem, width: CGFloat, text: UIContentSizeCategory = .large) -> (UIWindow, SuggestionRow) {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width + 40, height: 600))
+        window.traitOverrides.preferredContentSizeCategory = text
         window.isHidden = false
         let row = SuggestionRow()
         row.translatesAutoresizingMaskIntoConstraints = false
@@ -47,10 +48,10 @@ struct DefaultAskRowTests {
         #expect(closed)
     }
 
-    @Test(arguments: [CGFloat(343), 358, 402, 700])
-    func theDoneRowKeepsTheHeight(width: CGFloat) {
-        let (first, asking) = row(.defaultBrowser(done: false), width: width)
-        let (second, done) = row(.defaultBrowser(done: true), width: width)
+    @Test(arguments: [CGFloat(300), 343, 358, 402, 440, 700], [UIContentSizeCategory.small, .large, .extraExtraExtraLarge, .accessibilityExtraExtraExtraLarge])
+    func theDoneRowKeepsTheHeight(width: CGFloat, text: UIContentSizeCategory) {
+        let (first, asking) = row(.defaultBrowser(done: false), width: width, text: text)
+        let (second, done) = row(.defaultBrowser(done: true), width: width, text: text)
         defer { first.isHidden = true; second.isHidden = true }
         #expect(abs(asking.bounds.height - done.bounds.height) < 0.5, "\(asking.bounds.height) then \(done.bounds.height)")
         #expect(close(in: done) == nil)

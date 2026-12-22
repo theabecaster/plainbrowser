@@ -1187,6 +1187,8 @@ final class SuggestionRow: UIControl {
     private let icon = UIImageView()
     private let title = UILabel()
     private let detail = UILabel()
+    /// The ask's other state's words, unseen (`reserveAskHeight`).
+    private var unseenWords: UIStackView?
     /// The trailing slot: the system Paste button on the copied link's row (it hands Plain the
     /// link with no paste alert), a close button on the default-browser ask, empty elsewhere. The slot takes the button's own size through
     /// Auto Layout, read again whenever the button's size changes: `UIPasteControl` reports no
@@ -1379,11 +1381,8 @@ final class SuggestionRow: UIControl {
             isEnabled = false
             accessibilityIdentifier = "focus.hint"
         case .defaultBrowser(let done):
-            // Two lines in both states, so nothing under it moves on the way back from Settings.
-            setLines(
-                done ? DefaultBrowserPrompts.doneTitle : DefaultBrowserPrompts.cardButtonTitle,
-                done ? String(localized: "Links from every app open here, with blocking on.") : DefaultBrowserPrompts.cardMessage
-            )
+            let lines = Self.askLines(done: done)
+            setLines(lines.title, lines.detail)
             setSymbol((done ? Glyph.checked : Glyph.open).rawValue)
             tint = Palette.accentOnPaper
             pick = done ? nil : .defaultBrowser
@@ -1391,6 +1390,7 @@ final class SuggestionRow: UIControl {
             accessibilityIdentifier = done ? "focus.defaultBrowser.done" : "focus.defaultBrowser"
             kind = done ? .room : .close
         }
+        reserveAskHeight(for: item)
         // The ask's sentence is read whole; an address keeps its ends.
         detail.numberOfLines = item.isDefaultAsk ? 0 : 1
         detail.lineBreakMode = item.isDefaultAsk ? .byWordWrapping : .byTruncatingMiddle
@@ -1422,6 +1422,51 @@ final class SuggestionRow: UIControl {
         let address = Self.displayAddress(url)
         let name = pageTitle.flatMap { $0.isEmpty ? nil : $0 }
         setLines(name ?? address, name == nil ? nil : address)
+    }
+
+    private static func askLines(done: Bool) -> (title: String, detail: String) {
+        done ? (DefaultBrowserPrompts.doneTitle, String(localized: "Links from every app open here, with blocking on."))
+            : (DefaultBrowserPrompts.cardButtonTitle, DefaultBrowserPrompts.cardMessage)
+    }
+
+    /// The ask's row is as tall as the taller of its two states at every width and text size, so
+    /// nothing under it moves on the way back from Settings: the other state's words lie unseen
+    /// under the ones shown.
+    private func reserveAskHeight(for item: SheetItem) {
+        guard case .defaultBrowser(let done) = item else {
+            unseenWords?.removeFromSuperview()
+            unseenWords = nil
+            return
+        }
+        let lines = Self.askLines(done: !done)
+        if let labels = unseenWords?.arrangedSubviews as? [UILabel] {
+            setText(labels[0], lines.title)
+            setText(labels[1], lines.detail)
+            return
+        }
+        guard let shown = title.superview else { return }
+        let words = UIStackView(arrangedSubviews: [(lines.title, UIFont.TextStyle.body), (lines.detail, .footnote)].map { text, style in
+            let label = UILabel()
+            label.text = text
+            label.font = .preferredFont(forTextStyle: style)
+            label.adjustsFontForContentSizeCategory = true
+            label.numberOfLines = 0
+            label.isAccessibilityElement = false
+            return label
+        })
+        words.axis = .vertical
+        words.spacing = Spacing.xxs
+        words.alpha = 0
+        words.isUserInteractionEnabled = false
+        words.translatesAutoresizingMaskIntoConstraints = false
+        insertSubview(words, at: 0)
+        NSLayoutConstraint.activate([
+            words.leadingAnchor.constraint(equalTo: shown.leadingAnchor),
+            words.trailingAnchor.constraint(equalTo: shown.trailingAnchor),
+            words.centerYAnchor.constraint(equalTo: centerYAnchor),
+            words.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: SearchSheet.rowTextInset),
+        ])
+        unseenWords = words
     }
 
     private func setLines(_ text: String, _ second: String?) {

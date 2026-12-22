@@ -88,13 +88,21 @@ extension DefaultBrowserStatusTests {
         let phone = phone()
         let left = date(3, 2, 9), back = date(3, 2, 9, 2)
         let trip = DefaultBrowserStatus.beginAskTrip(now: left, defaults: phone)
-        #expect(DefaultBrowserStatus.beginAskTrip(now: left.addingTimeInterval(5), defaults: phone) == trip,
+        #expect(DefaultBrowserStatus.beginAskTrip(now: left.addingTimeInterval(5), defaults: phone).isRepeat,
                 "a second tap is the same trip")
         DefaultBrowserPrompts.endAsk(.first, now: left, defaults: phone)
         #expect(await DefaultBrowserStatus.answer(to: trip, asking: true, now: { back }, defaults: phone) { .notDefault } == .notDefault)
         #expect(phone.integer(forKey: DefaultBrowserStatus.introTripsKey) == 0)
         #expect(ask(phone, date(3, 2, 10)) == nil)
         #expect(ask(phone, date(3, 16, 9)) == .last)
+    }
+
+    @Test func endingByATripPastTheYearsFourAnswersAsksTheSystemNothing() {
+        let phone = phone()
+        for month in 4...6 { DefaultBrowserStatus.noteSystemAnswer(now: date(month, 1, 9), defaults: phone) }
+        #expect(DefaultBrowserStatus.answers(since: date(1, 1, 0), defaults: phone).count == 4)
+        #expect(DefaultBrowserStatus.beginAskTrip(now: date(6, 2, 9), defaults: phone).asked == nil)
+        #expect(phone.object(forKey: DefaultBrowserStatus.askOnReturnKey) == nil)
     }
 
     @Test func aTripThatNeverOpenedSettingsEndsNothing() throws {
@@ -147,6 +155,10 @@ extension DefaultBrowserStatusTests {
         #expect(ask(phone, date(3, 9, 9)) == nil)
         #expect(ask(phone, date(3, 22, 23)) == nil)
         #expect(ask(phone, date(3, 23, 0)) == .last)
+        // The setup update intro came only then: not on its day.
+        IntroGate.noteDefaultPageShown(now: date(3, 23, 9), defaults: phone)
+        #expect(ask(phone, date(3, 23, 20)) == nil)
+        #expect(ask(phone, date(3, 24, 0)) == .last)
     }
 
     @Test func aCardRetiredByTheDefaultStaysRetired() {

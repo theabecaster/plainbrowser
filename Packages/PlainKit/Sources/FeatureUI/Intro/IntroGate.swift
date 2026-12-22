@@ -105,8 +105,10 @@ public nonisolated enum DefaultBrowserPrompts {
         let introEndedAt = IntroGate.finishedAt(now: now, defaults: defaults)
         let asks = DefaultBrowserAsks.load(now: now, defaults: defaults, calendar: calendar)
         guard let ask = asks.ask(now: now, introEndedAt: introEndedAt, calendar: calendar) else { return nil }
-        // `-PlainForceDefaultBrowserPrompts` asks nothing and shows the ask anyway.
-        guard asksSystem(now: now, arguments: arguments, defaults: defaults, entitled: entitled) else { return ask }
+        #if DEBUG
+        // The prompts' own tests: shown whatever the system would answer.
+        if arguments.contains("-PlainForceDefaultBrowserPrompts") { return ask }
+        #endif
         // Someone who used Plain before its setup pages is owed them once, as an update intro: the
         // same offer, made there first, so never both on one day.
         guard UpdateIntroGate.isSeen(.setup, defaults: defaults) else { return nil }
@@ -277,11 +279,11 @@ public nonisolated enum DefaultBrowserStatus {
         /// When it began, which names it (`askOnReturnKey` holds it until its answer is in); nil:
         /// past the limit, the system isn't asked.
         let asked: Date?
-        /// It counts against `FixedChoices.defaultBrowserIntroTrips`; false: a trip already awaited,
-        /// tapped again.
-        let counted: Bool
+        /// This tap started it (the intro's count against `FixedChoices.defaultBrowserIntroTrips`);
+        /// false: a trip already awaited, tapped again.
+        let isNew: Bool
         /// The same trip as one still awaited: Settings not opening again takes nothing from it.
-        var isRepeat: Bool { asked != nil && !counted }
+        var isRepeat: Bool { asked != nil && !isNew }
     }
 
     /// What a trip to Settings came to.
@@ -293,7 +295,7 @@ public nonisolated enum DefaultBrowserStatus {
 
     /// The trip still unanswered: Plain was killed while the person was in Settings.
     static func pendingTrip(defaults: UserDefaults = TestIsolation.defaults) -> Trip? {
-        (defaults.object(forKey: askOnReturnKey) as? Date).map { Trip(asked: $0, counted: false) }
+        (defaults.object(forKey: askOnReturnKey) as? Date).map { Trip(asked: $0, isNew: false) }
     }
 
     /// The intro is about to open Settings. A second tap before the first trip is asked about is
@@ -303,24 +305,27 @@ public nonisolated enum DefaultBrowserStatus {
         let trips = defaults.integer(forKey: introTripsKey)
         guard trips < FixedChoices.defaultBrowserIntroTrips,
               answers(since: now.addingTimeInterval(-budgetSpan), defaults: defaults).count < FixedChoices.defaultBrowserIntroAnswers
-        else { return Trip(asked: nil, counted: false) }
+        else { return Trip(asked: nil, isNew: false) }
         defaults.set(trips + 1, forKey: introTripsKey)
         markAskOnReturn(now: now, defaults: defaults)
-        return Trip(asked: now, counted: true)
+        return Trip(asked: now, isNew: true)
     }
 
     /// A later ask is about to open Settings. A second tap before the first trip is asked about is
-    /// the same trip again. No count against the intro's limit: an ask makes one trip and ends.
+    /// the same trip again. No count against the intro's limit: an ask makes one trip and ends. With
+    /// the year's answers used up Settings opens all the same, and the system is not asked.
     static func beginAskTrip(now: Date = .now, defaults: UserDefaults = TestIsolation.defaults) -> Trip {
         if let awaited = pendingTrip(defaults: defaults), !inFlight.withLock({ $0.busy }) { return awaited }
+        guard answers(since: now.addingTimeInterval(-budgetSpan), defaults: defaults).count
+                < FixedChoices.defaultBrowserYearlyAnswers else { return Trip(asked: nil, isNew: false) }
         markAskOnReturn(now: now, defaults: defaults)
-        return Trip(asked: now, counted: false)
+        return Trip(asked: now, isNew: true)
     }
 
     /// Settings did not open: the trip never was (unless a later one took its place, or it was
     /// already awaited).
     public static func cancelIntroTrip(_ trip: Trip, defaults: UserDefaults = TestIsolation.defaults) {
-        guard let asked = trip.asked, trip.counted, cancelAskOnReturn(asked, defaults: defaults) else { return }
+        guard let asked = trip.asked, trip.isNew, cancelAskOnReturn(asked, defaults: defaults) else { return }
         defaults.set(max(0, defaults.integer(forKey: introTripsKey) - 1), forKey: introTripsKey)
     }
 

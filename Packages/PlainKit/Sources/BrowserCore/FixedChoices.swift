@@ -422,6 +422,9 @@ public enum FixedChoices {
     /// before asking again (meanwhile the last answer, or else the card, stands): failures don't
     /// repeat on every return to the app.
     public static let defaultBrowserRetryFallback: TimeInterval = 24 * 60 * 60
+    /// The system answers an app at most this many times a year (`UIApplication.isDefault(_:)`): a
+    /// later ask's trip past them opens Settings and asks nothing.
+    public static let defaultBrowserYearlyAnswers = 4
     /// The first later ask waits for the calendar day after the intro ended: never twice on the
     /// day someone met Plain, and soon enough that they still remember why it matters.
     public static let defaultBrowserFirstAskDays = 1

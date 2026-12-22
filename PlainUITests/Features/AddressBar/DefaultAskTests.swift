@@ -36,7 +36,9 @@ final class DefaultAskTests: XCTestCase {
     /// The launch's own field has the row when the splash goes: decided while it still covers it.
     func testTheLaunchFieldHasTheRowUnderTheSplash() throws {
         let app = try launch(["-PlainSplash"])
-        XCTAssertTrue(ask(app).waitFor(timeout: 10), "the ask in the launch's field")
+        // The keyboard rises as the splash goes: the row is there already, not on its way.
+        XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 10))
+        XCTAssertTrue(ask(app).exists, "the ask in the launch's field")
         assertFieldIsOpen(app, "the launch search has the keyboard")
     }
 
@@ -95,8 +97,8 @@ final class DefaultAskTests: XCTestCase {
         reopenField(app)
         XCTAssertTrue(ask(app).waitFor(timeout: 3))
         let field = app.textFields["searchField"]
-        field.typeText("a")
-        XCTAssertTrue(ask(app).waitForNonExistence(timeout: 2))
+        field.typeText(" ")
+        XCTAssertTrue(ask(app).waitForNonExistence(timeout: 2), "even a space")
         field.typeText(XCUIKeyboardKey.delete.rawValue)
         XCTAssertFalse(ask(app).waitFor(timeout: 1), "not back in the same opening")
         reopenField(app)

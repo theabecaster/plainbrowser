@@ -98,7 +98,26 @@ extension BrowserViewController {
     var defaultAskItem: SheetItem? {
         guard isDefaultAskPlace else { return nil }
         if defaultAsk.isDone { return .defaultBrowser(done: true) }
-        return defaultAsk.opening == nil ? nil : .defaultBrowser(done: false)
+        return defaultAsk.opening == nil || hasLostItsLink ? nil : .defaultBrowser(done: false)
+    }
+
+    /// The last ask is made beside a link to open: the link gone (another copy, or too old), so is
+    /// the ask. Not while its trip is out, whose answer it waits for.
+    private var hasLostItsLink: Bool {
+        defaultAsk.opening == .last && defaultAsk.trip == nil && focusUI.copiedLink.offer(excluding: nil) == nil
+    }
+
+    /// The copied link changed, before the open field's rows are built again.
+    func copiedLinkMayHaveLeftDefaultAsk() {
+        if hasLostItsLink { endDefaultAskRow() }
+    }
+
+    /// Another window made a second profile: this start screen now names its own, and the open
+    /// field's ask goes as the card does.
+    func profilesMayHaveEndedDefaultAskRow() {
+        guard isEditingAddress, defaultAsk.opening != nil || defaultAsk.isDone, let tab = currentTab,
+              session.tabs.isEmpty(tab.id), !tab.isPrivate, !isDefaultAskPlace else { return }
+        dropDefaultAskRow()
     }
 
     /// The field closed, or something was typed: no row for the rest of this opening.
@@ -110,7 +129,7 @@ extension BrowserViewController {
 
     /// The row leaves an empty field that stays open, and the rows under it close the gap.
     func dropDefaultAskRow() {
-        guard defaultAskItem != nil else { return }
+        guard defaultAsk.opening != nil || defaultAsk.isDone else { return }
         endDefaultAskRow()
         sheet.closesGap()
         refreshFocusRowsIfShown()
@@ -122,7 +141,7 @@ extension BrowserViewController {
         guard isEditingAddress, let ask = defaultAsk.opening else { return }
         focusUI.dictation.stop()
         let trip = DefaultBrowserPrompts.beginTrip()
-        defaultAsk.trip = trip
+        if !trip.isRepeat || defaultAsk.trip == nil { defaultAsk.trip = trip }
         DefaultBrowserPrompts.openSettings(for: ask, trip: trip) { [weak self] in
             guard let self, defaultAsk.trip == trip else { return }
             defaultAsk.trip = nil
@@ -146,6 +165,9 @@ extension BrowserViewController {
             let answer = await DefaultBrowserPrompts.answer(to: trip)
             guard let self, isEditingAddress, defaultAsk.trip == trip else { return }
             guard answer == .isDefault else { return dropDefaultAskRow() }
+            // The ask itself is over: news of that (iOS can say late that Settings opened) leaves
+            // the row saying so.
+            defaultAsk.opening = nil
             defaultAsk.trip = nil
             defaultAsk.isDone = true
             refreshFocusRowsIfShown()

@@ -20209,6 +20209,7 @@ elegant, in 1.0. After the intro's page, Plain now asks at most twice more.
   while the splash still covers it, because the saved tabs and the system's answer land there. Later
   news waits for the next opening. It keeps its height when it says "Plain is your default".
 - **A trip ends an ask only once Settings opened,** and costs one of the system's four answers a year,
-  read by the trip code the intro uses (`DefaultBrowserStatus.Trip`).
+  read by the trip code the intro uses (`DefaultBrowserStatus.Trip`). With the four used up, Settings
+  opens and the system is not asked.
 - **People from before the asks.** A card they closed counts as the first ask, ended the day this
   build first runs. No ask shows until they have met the setup update intro, nor on the day it shows.

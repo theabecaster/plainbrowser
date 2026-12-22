@@ -90,10 +90,12 @@ extension BrowserViewController {
         screen.showsList = list?.isListShownAlone == true
         // An address or a search being typed has the screen to itself; any other field keeps its
         // caret clear.
-        if isEditingAddress {
-            screen.isTypingUnderCard = true
+        // A toast that is already up says its word first: two things never speak in one moment. One
+        // that comes under a card is at the other end of the screen.
+        if isEditingAddress || (inAppNoticeUI.card == nil && tabsUI.toast.isShowing) {
+            screen.mustWait = true
         } else if let cardFrame, let caret = Self.caret(in: window) {
-            screen.isTypingUnderCard = caret.intersects(cardFrame.insetBy(dx: 0, dy: -Spacing.s))
+            screen.mustWait = caret.intersects(cardFrame.insetBy(dx: 0, dy: -Spacing.s))
         }
         return InAppNoticeRules.form(of: notice, on: screen)
     }

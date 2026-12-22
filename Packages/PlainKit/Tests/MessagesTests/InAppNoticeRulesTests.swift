@@ -62,7 +62,7 @@ import Testing
         var notice = try #require(InAppNoticeRules.notice(for: push(conversation: chat), app: .init(account: "me", conversation: chat, chat: known())))
         var screen = InAppNoticeRules.Screen()
         #expect(InAppNoticeRules.form(of: notice, on: screen) == .full)
-        screen.isTypingUnderCard = true
+        screen.mustWait = true
         #expect(InAppNoticeRules.form(of: notice, on: screen) == .wait)
         screen = .init()
         screen.isPrivate = true

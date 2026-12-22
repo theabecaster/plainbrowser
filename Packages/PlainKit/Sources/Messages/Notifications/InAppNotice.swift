@@ -205,8 +205,9 @@ public enum InAppNoticeRules {
         public var isCaptured = false
         public var showsChat = false
         public var showsList = false
-        /// The caret is where the card would be.
-        public var isTypingUnderCard = false
+        /// An address is being typed, the caret is where the card would be, or one of the app's own
+        /// toasts is answering what the person just did.
+        public var mustWait = false
         public init() {}
     }
 
@@ -219,7 +220,7 @@ public enum InAppNoticeRules {
         if screen.showsList, notice.push.kind != .other { return .nothing }
         let neutral = notice.alwaysNeutral || screen.isPrivate || screen.isCaptured
         if neutral, notice.neutralBody == nil { return .nothing }
-        if screen.isTypingUnderCard { return .wait }
+        if screen.mustWait { return .wait }
         return neutral ? .neutral : .full
     }
 }

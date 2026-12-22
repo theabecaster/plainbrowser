@@ -66,6 +66,7 @@ nonisolated enum DownloadStatusText {
 }
 
 #if os(iOS)
+import DesignSystem
 import PerfSignposts
 import QuickLook
 import SwiftUI

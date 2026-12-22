@@ -98,7 +98,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         plate.clipsToBounds = true
         stage.addSubview(plate)
         // The paper Messages is written on, grain and all; the private ground in private.
-        if isPrivate { plate.backgroundColor = Palette.nightLifted } else { Paper.apply(to: plate) }
+        if isPrivate { plate.backgroundColor = Palette.privateBarGround } else { Paper.apply(to: plate) }
         plate.layer.borderWidth = 1 / max(traitCollection.displayScale, 1)
         plate.layer.borderColor = Palette.cardEdge.resolvedColor(with: traitCollection).cgColor
         plate.addSubview(light)

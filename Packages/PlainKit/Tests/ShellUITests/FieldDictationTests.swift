@@ -115,9 +115,70 @@ struct FieldDictationTests {
         let off = Run([:], failureCode: 201)
         await off.tap()
         #expect(off.notices == ["Dictation is off. Turn it on in Settings."])
+        off.dictation.keyboardIsUp = { true }
+        await off.tap()
+        #expect(off.notices.last == "Dictation is off. Tap the mic on the keyboard to turn it on.")
         let other = Run([:], failureCode: 300)
         await other.tap()
         #expect(other.notices == ["Dictation isn't available right now."])
+    }
+
+    /// A run with short clocks that ends by itself: what it did, in order.
+    private func quiet(_ steps: [FieldDictation.Script.Step], end: Duration = .milliseconds(1500)) async -> (run: Run, events: [String]) {
+        let run = Run([:])
+        run.dictation.script?.steps = steps
+        run.dictation.script?.keepsListening = true
+        run.dictation.nudgeAfter = end * 0.4
+        run.dictation.quietEnd = end
+        var events: [String] = []
+        run.dictation.onText = { events.append($0) }
+        run.dictation.onNudge = { events.append("nudge") }
+        await withCheckedContinuation { continuation in
+            run.dictation.onEnded = {
+                events.append("ended")
+                continuation.resume()
+            }
+            run.dictation.start()
+        }
+        #expect(!run.dictation.isListening)
+        #expect(run.notices.isEmpty)
+        return (run, events)
+    }
+
+    @Test func silenceIsNudgedOnceAndThenEndsInSight() async {
+        #expect(await quiet([]).events == ["nudge", "ended"])
+    }
+
+    @Test func aPauseAfterWordsIsNotNudged() async {
+        #expect(await quiet([.heard("trail shoes")]).events == ["trail shoes", "ended"])
+    }
+
+    /// The recogniser ends by itself in a pause: the next one goes on, and the words stay.
+    @Test func wordsBeforeAPauseSurviveTheRecogniserEnding() async {
+        let silence = NSError(domain: "kAFAssistantErrorDomain", code: 1110)
+        let events = await quiet([.heard("best ramen"), .ended(), .heard("near the station"), .ended(silence), .heard("open late")]).events
+        #expect(events == ["best ramen", "best ramen near the station", "best ramen near the station open late", "ended"])
+    }
+
+    @Test func theWordsStayWhenTheMicrophoneGoes() async {
+        #expect(await quiet([.heard("best ramen"), .lost]).events == ["best ramen", "ended"])
+    }
+
+    @Test func aRecogniserThatKeepsEndingStops() async {
+        let start = ContinuousClock.now
+        #expect(await quiet([.ended(), .ended()], end: .seconds(20)).events == ["ended"])
+        #expect(ContinuousClock.now - start < .seconds(20), "it stopped, and not for the silence")
+    }
+
+    /// The person's own end is not announced as Plain's.
+    @Test func aStopByHandIsNotAnEndByItself() async throws {
+        let run = Run([:])
+        var ended = false
+        run.dictation.onEnded = { ended = true }
+        await run.tap()
+        await run.dictation.released?()
+        await Task.yield()
+        #expect(!ended)
     }
 }
 #endif

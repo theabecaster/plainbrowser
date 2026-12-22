@@ -218,6 +218,12 @@ final class SearchSheetTests: XCTestCase {
             XCTAssertTrue(row.waitFor(timeout: 3), name)
             XCTAssertEqual(row.value as? String, "plain browser", name)
             XCTAssertEqual(mic.label, "Stop Dictation", "\(name): still listening")
+            // The row, with a run that is 20 s old: a pause after words ends nothing.
+            if !armed {
+                let ended = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in mic.label != "Stop Dictation" }, object: nil)
+                XCTAssertEqual(fastWait(for: [ended], timeout: 20), .timedOut, "a pause ended dictation")
+                XCTAssertEqual(field.value as? String, "plain browser")
+            }
             dictateShot("browse-\(name)-listening")
             if armed { field.typeText("\n") } else { row.tap() }
             XCTAssertTrue(app.staticTexts["field-notes.example"].waitFor(timeout: 5), "\(name): the sites being read are named")
@@ -229,6 +235,38 @@ final class SearchSheetTests: XCTestCase {
         }
     }
 
+    /// Nothing said: the microphone moves once at 8 s, and dictation ends in sight at 30 s, at the
+    /// real times (the recording of a matrix run shows both). Typing ends a run at once.
+    func testSilentDictationIsNudgedAndEnds() throws {
+        executionTimeAllowance = 300
+        let app = try launch(["-PlainTestDictation", "-PlainTestDictationSilent"])
+        let field = focus(app)
+        field.typeText(XCUIKeyboardKey.delete.rawValue)
+        let mic = app.buttons["field.mic"]
+        XCTAssertTrue(mic.waitFor(timeout: 2))
+        mic.tap()
+        let start = Date()
+        print("DICTATE-SILENT tapped \(start.timeIntervalSince1970)")
+        let listening = NSPredicate { _, _ in mic.label == "Stop Dictation" }
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: listening, object: nil)], timeout: 3), .completed)
+        let resting = NSPredicate { _, _ in mic.label == "Dictate" }
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: resting, object: nil)], timeout: 45), .completed, "it never ended")
+        XCTAssertGreaterThan(Date().timeIntervalSince(start), 28, "it ended before 30 s")
+        XCTAssertTrue(field.hasKeyboardFocus, "the field stays open")
+        dictateShot("silent-ended")
+        mic.tap()
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: listening, object: nil)], timeout: 3), .completed)
+        field.typeText("a")
+        XCTAssertTrue(mic.waitForNonExistence(timeout: 3), "typing ends it")
+        XCTAssertEqual(field.value as? String, "a")
+        field.typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertTrue(mic.waitFor(timeout: 3))
+        mic.tap()
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: listening, object: nil)], timeout: 3), .completed)
+        field.typeText("\n")
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: resting, object: nil)], timeout: 3), .completed, "Return ends it")
+    }
+
     /// Dictate with a switch off, or with a recogniser that gives up at once: one line says why,
     /// at every tap, and the field stays open.
     func testMicrophoneSaysWhyItCannotListen() throws {
@@ -238,7 +276,7 @@ final class SearchSheetTests: XCTestCase {
             ("mic-off", ["-PlainSystemAccess", "microphone=denied"], "Microphone is off for Plain", true),
             ("speech-off", ["-PlainSystemAccess", "speech=denied"], "Speech recognition is off for Plain", true),
             ("both-off", ["-PlainSystemAccess", "microphone=denied,speech=denied"], "Mic and speech recognition are off for Plain", true),
-            ("dictation-off", ["-PlainTestDictationFails", "201"], "Dictation is off. Turn it on in Settings.", false),
+            ("dictation-off", ["-PlainTestDictationFails", "201"], "Dictation is off. Tap the mic on the keyboard to turn it on.", false),
             ("unavailable", ["-PlainTestDictationFails", "300"], "Dictation isn't available right now.", false),
         ]
         for (name, arguments, line, button) in cases {

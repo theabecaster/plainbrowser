@@ -145,6 +145,10 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
     let pan: UIPanGestureRecognizer
     /// Follows the keyboard's top, so the sheet lays out again when the keyboard moves.
     private let keyboardProbe = UIView()
+    /// The on-screen keyboard is up. Not a hardware keyboard's shortcuts bar, which is far lower.
+    var keyboardIsUp: Bool {
+        bounds.maxY - safeAreaInsets.bottom - keyboardLayoutGuide.layoutFrame.minY > Metrics.tapTarget * 3
+    }
     private(set) var placement: SheetPlacement?
     private(set) var progress: CGFloat = 0
     let rowsScroll = SearchRowsScrollView()

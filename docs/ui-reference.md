@@ -453,7 +453,7 @@ Every text field's Return says what it does and does it, as iOS users expect:
   8. Nothing from key commands, the pointer or hover (`Haptic.withoutFeedback`).
   9. Reduce Motion keeps the haptics that report something: they play with the crossfade. Haptics scored to a motion (the splash's fold and dive taps) go with the motion (decisions.md, "Haptics under Reduce Motion").
   10. Nothing from the background: an outcome plays with its toast when the toast appears. Two haptics inside 60 ms are one event, and the first wins (`FixedChoices.hapticMinimumGap`).
-  11. iOS mutes haptics while the microphone or camera records, and Plain keeps it that way.
+  11. iOS mutes haptics while the microphone or camera records, and Plain keeps it that way. One exception: Dictate's nudge, let through for that one tap (`FixedChoices.dictationHapticWindow`).
   12. A new haptic adds a row to the inventory in docs/research/haptics.md, and its check to docs/research/haptics-checklist.md (the lead's reference for the final device pass, not a list for the owner).
   13. The intro's haptic music (docs/research/intro-haptics.md) is not a UI haptic and never stands in for one: it is the soundtrack felt, always softer than the lightest UI haptic, quiet for 180 ms after any of them (`Haptic.observe`), and the one place with a control of Plain's: the music glyph (`MusicToggle`: `speaker.wave.2` or `speaker.slash`, VoiceOver "Music", On or Off) turns the music and the haptic music off and on together. It sits immediately before Skip on the intro and the update intros and in Passport's header. On at every launch, never saved, hidden where it cannot change what is heard or felt.
 

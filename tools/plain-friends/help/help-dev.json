@@ -15423,6 +15423,18 @@
      "text": "A swipe that gets stuck no longer keeps pages from scrolling or taking taps once you leave Plain and come back."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.0.1",
+   "lines": [
+    {
+     "kind": "New",
+     "article": "about-plain",
+     "text": "Plain now speaks Spanish. It follows your iPhone's language."
+    }
+   ]
   }
  ]
 }

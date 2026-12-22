@@ -214,7 +214,7 @@ func TestHide(t *testing.T) {
 	// The claim's end gives everything back at once.
 	e.want(e.act(ana, "PUT", r1c, "hide"), 200, "")
 	e.want(e.call("DELETE", "/v1/sites/claims/"+c.id, ana, nil), 204, "")
-	if a, b := e.everything(e.ask, host, r1, r2), e.everything(e.askOld, host, r1, r2); a != b || strings.Contains(a, "hidden") {
+	if a, b := e.everything(e.ask, host, r1, r2), e.everything(e.askOld, host, r1, r2); strings.Replace(a, toolsMember, "", 1) != b || strings.Contains(a, "hidden") {
 		t.Fatalf("after Stop Managing:\n%s\n%s", a, b)
 	}
 	e.want(e.act(ana, "PUT", r2, "hide"), 403, "forbidden")

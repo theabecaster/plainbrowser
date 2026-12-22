@@ -11259,6 +11259,16 @@
         }
       }
     },
+    "Redo" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rehacer"
+          }
+        }
+      }
+    },
     "Reload" : {
       "localizations" : {
         "es" : {

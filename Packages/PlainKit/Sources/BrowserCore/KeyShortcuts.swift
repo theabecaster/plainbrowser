@@ -24,6 +24,9 @@ public enum KeyShortcut: Sendable, Hashable {
     /// ⌘Z after a close: the system's undo, which a web view holding the keys would otherwise
     /// answer with its own (empty) undo.
     case undoCloseTab
+    /// ⇧⌘Z after an undone Split Tabs or Separate Tabs: the system's redo, for the same reason.
+    /// Not listed: the system's Edit menu names it.
+    case redoTabChange
     case openLocation, reload, stop
     /// Reload Without Cache: Safari's ⌥⌘R (Chrome's ⇧⌘R is Reader here, as in Safari).
     case reloadFromOrigin
@@ -42,7 +45,7 @@ public enum KeyShortcut: Sendable, Hashable {
 
     /// Every shortcut, in the order the ⌘ overlay lists them: tabs, the page, then the window.
     public static let all: [KeyShortcut] = [
-        .newTab, .newPrivateTab, .closeTab, .closeOtherTabs, .reopenClosedTab, .undoCloseTab,
+        .newTab, .newPrivateTab, .closeTab, .closeOtherTabs, .reopenClosedTab, .undoCloseTab, .redoTabChange,
         .nextTab, .previousTab, .showAllTabs,
         .openLocation, .reload, .reloadFromOrigin, .stop, .back, .forward,
         .find, .findNext, .findPrevious,
@@ -60,6 +63,7 @@ public enum KeyShortcut: Sendable, Hashable {
         case .closeOtherTabs: [("w", [.command, .option])]
         case .reopenClosedTab: [("t", [.command, .shift])]
         case .undoCloseTab: [("z", .command)]
+        case .redoTabChange: [("z", [.command, .shift])]
         case .openLocation: [("l", .command)]
         case .reload: [("r", .command)]
         case .reloadFromOrigin: [("r", [.command, .option])]
@@ -96,6 +100,7 @@ public enum KeyShortcut: Sendable, Hashable {
         case .closeOtherTabs: String(localized: "Close Other Tabs")
         case .reopenClosedTab: String(localized: "Reopen Closed Tab")
         case .undoCloseTab: String(localized: "Undo Close Tab")
+        case .redoTabChange: String(localized: "Redo")
         case .openLocation: String(localized: "Open Location")
         case .reload: String(localized: "Reload Page")
         case .reloadFromOrigin: String(localized: "Reload Without Cache")
@@ -139,6 +144,7 @@ public enum KeyShortcut: Sendable, Hashable {
         case .closeOtherTabs: "closeOtherTabs"
         case .reopenClosedTab: "reopenClosedTab"
         case .undoCloseTab: "undoCloseTab"
+        case .redoTabChange: "redoTabChange"
         case .openLocation: "openLocation"
         case .reload: "reload"
         case .stop: "stop"
@@ -168,8 +174,8 @@ public enum KeyShortcut: Sendable, Hashable {
     }
 
     /// Shown in the ⌘ overlay. The other keys of a shortcut (⌘⇧], ⌘=) and Escape work without a
-    /// line of their own, so the overlay stays one line per action.
-    public var isListed: Bool { self != .dismiss }
+    /// line of their own, so the overlay stays one line per action; so does ⇧⌘Z.
+    public var isListed: Bool { self != .dismiss && self != .redoTabChange }
 }
 
 extension ControlRules {
@@ -186,8 +192,8 @@ extension ControlRules {
         case .closeTab: return menuCloseTab
         case .closeOtherTabs: return menuCloseOtherTabs
         case .reopenClosedTab: return menuReopenClosedTab
-        // The field undoes its own typing; the shell adds whether a close is there to undo.
-        case .undoCloseTab: return !state.isEditing && !state.isPrivate
+        // The field undoes its own typing; the shell adds whether there is something to undo or redo.
+        case .undoCloseTab, .redoTabChange: return !state.isEditing && !state.isPrivate
         case .openLocation: return true
         case .reload: return !state.isEditing && reload == .reload
         case .reloadFromOrigin: return reloadFromOrigin

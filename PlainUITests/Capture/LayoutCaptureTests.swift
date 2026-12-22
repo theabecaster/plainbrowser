@@ -26,6 +26,9 @@ final class LayoutCaptureTests: XCTestCase {
         pause(1)
         attachEveryScreen("passport-middle")
         for _ in 0..<3 { passport.swipeUp() }
+        // Its value is iOS's answer: blank until that comes, and it can take seconds on a busy Mac.
+        let notifications = app.buttons["passportEntry.messages.notifications"].firstMatch
+        XCTAssertTrue(waitUntil(timeout: 20) { notifications.exists && notifications.label.contains(",") }, "Notifications says how it stands")
         pause(1)
         attachEveryScreen("passport-end")
         passport.buttons[L("Done")].firstMatch.tap()
@@ -41,6 +44,11 @@ final class LayoutCaptureTests: XCTestCase {
         XCTAssertTrue(sheet.waitFor(timeout: 5))
         pause(1)
         attachEveryScreen("settings-top")
+        // A value of one long word, wrapped at large text.
+        let report = app.buttons["settings.privacyReport"]
+        for _ in 0..<6 where !(report.exists && report.isHittable) { sheet.swipeUp(velocity: .slow) }
+        pause(1)
+        attachEveryScreen("settings-privacy-report")
         for (row, name) in [("settings.autoFill", "settings-autofill"), ("settings.about", "settings-about")] {
             let element = app.buttons[row]
             for _ in 0..<6 where !(element.exists && element.isHittable) { sheet.swipeUp() }
@@ -69,7 +77,10 @@ final class LayoutCaptureTests: XCTestCase {
         XCTAssertTrue(field.waitFor(timeout: 10))
         field.typeText(server.address("/files") + "\n")
         XCTAssertTrue(app.webViews.links["Download notes"].waitFor(timeout: 15))
+        XCTAssertTrue(waitUntil(timeout: 5) { app.webViews.links["Download notes"].isHittable })
         app.webViews.links["Download notes"].tap()
+        // Downloads is in the page sheet only once the file is.
+        _ = app.descendants(matching: .any)["toast"].firstMatch.waitFor(timeout: 15)
         pause(1.5)
         if !(field.exists && field.hasKeyboardFocus) { app.buttons["addressPill"].tap() }
         XCTAssertTrue(field.waitFor(timeout: 5))

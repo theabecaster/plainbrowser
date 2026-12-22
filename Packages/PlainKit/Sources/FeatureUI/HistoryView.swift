@@ -13,6 +13,8 @@ public struct HistoryView: View {
     private let onDone: (() -> Void)?
     private let isInPane: Bool
     @State private var pendingClear: HistoryClearRange?
+    /// The list is a side pane's width: a row's time goes under its title.
+    @State private var isNarrow = false
 
     public init(model: HistoryModel, onOpen: @escaping (URL) -> Void, onDone: (() -> Void)? = nil, isInPane: Bool = false) {
         self.model = model
@@ -137,6 +139,8 @@ public struct HistoryView: View {
             }
         }
         .paperList()
+        .environment(\.listIsNarrow, isNarrow)
+        .onGeometryChange(for: Bool.self) { $0.size.width < CGFloat(FixedChoices.timedRowOneLineWidth) } action: { isNarrow = $0 }
         .overlay {
             if model.loadFailed {
                 ReadFailedView(message: Wording.historyReadFailed, systemImage: "clock") { await model.load() }

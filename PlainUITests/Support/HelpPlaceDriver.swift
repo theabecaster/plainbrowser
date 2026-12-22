@@ -254,6 +254,10 @@ struct HelpPlaceDriver {
         test.attachEveryScreen(id)
     }
 
+    /// How long the target is held unmarked, and the longest its slowed pulse takes, in seconds.
+    static let markHold = 4.0
+    static let markPulse = 6.0
+
     /// The mark is drawn, not only played, and leaves nothing behind. The target is held in view
     /// unmarked first (`-PlainHelpPlaceHold`): that is the baseline. Slowed to a tenth (a 5 s
     /// pulse), the pulse is sampled until it rests: its tint shows (the mean color moves off the baseline), and
@@ -267,7 +271,7 @@ struct HelpPlaceDriver {
         // A tenth, not a quarter: on a loaded test Mac a sample (the probe, then a screenshot)
         // took 0.4 to 0.7 s and one query 3.2 s, so the quarter's 2 s pulse got 2, 4 or no
         // samples and its tint went unseen (build/flaky.log, 2026-12-10).
-        let (app, probe) = open(id, timeout: 60, speed: 0.1, hold: 4)
+        let (app, probe) = open(id, timeout: 60, speed: 0.1, hold: Self.markHold)
         defer { app.terminate() }
         guard let probe else {
             // The app's steps, as `expectMarked` reports them.
@@ -288,11 +292,17 @@ struct HelpPlaceDriver {
         var look = ""
         // How densely the pulse was seen: its samples and the longest gap between two.
         var samples = 0, lastSample: Date?, widestGap = 0.0
+        // Screenshots alone through the hold and the whole pulse, no query between them: a query
+        // waits for the app's animations to end, so one asked as the pulse began came back after
+        // it, and the only sample was of the last of the fade.
+        let played = Date().addingTimeInterval(Self.markHold + Self.markPulse)
         let deadline = Date().addingTimeInterval(40)
         while Date() < deadline {
-            let state = Self.probedState(probe)
-            if state.hasPrefix("rested:") || state.hasPrefix("unrested:") { look = state; break }
-            guard state != "ready" else { continue }
+            if Date() >= played {
+                let state = Self.probedState(probe)
+                if state.hasPrefix("rested:") || state.hasPrefix("unrested:") { look = state; break }
+                guard state != "ready" else { continue }
+            }
             let now = Self.look(of: region, in: window, frame: windowFrame)
             samples += 1
             if let lastSample { widestGap = max(widestGap, Date().timeIntervalSince(lastSample)) }

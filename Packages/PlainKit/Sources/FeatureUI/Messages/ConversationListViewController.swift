@@ -27,6 +27,9 @@ final class ChatHeaderView: UIView {
     /// compression resistance (750), so a name is never truncated to stay centred.
     static let centring = UILayoutPriority.defaultHigh - 1
 
+    /// `SheetHeader.titleScaleFloor`, for the title beside UIKit's controls.
+    private static let titleScaleFloor: CGFloat = SheetHeader<EmptyView, EmptyView>.titleScaleFloor
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         Paper.apply(to: self)
@@ -35,6 +38,10 @@ final class ChatHeaderView: UIView {
         titleLabel.maximumContentSizeCategory = .accessibilityMedium
         titleLabel.textColor = Palette.ink
         titleLabel.textAlignment = .center
+        // Out of room once off center, it shrinks a little before it is cut, as a sheet's title does.
+        titleLabel.adjustsFontSizeToFitWidth = true
+        titleLabel.minimumScaleFactor = Self.titleScaleFloor
+        titleLabel.baselineAdjustment = .alignCenters
         titleLabel.accessibilityTraits = .header
         hairline.backgroundColor = Palette.paperHairline
         hairline.alpha = 0

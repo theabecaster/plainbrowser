@@ -88,7 +88,11 @@ public struct SettingsView: View {
         .task { await model.load() }
         .task { await privacyReport?.load() }
         .task { await autoFill?.load() }
-        // Back from the system's Settings as the default browser: its row leaves.
+        // Back from the system's Settings, which an iPad can show beside Plain (the browser asks only
+        // on a return to the foreground). As the default browser, the row leaves.
+        .onReceive(NotificationCenter.default.publisher(for: UIScene.didActivateNotification)) { _ in
+            if offersDefaultBrowser { Task { await DefaultBrowserPrompts.refreshStatusIfDue() } }
+        }
         .onReceive(NotificationCenter.default.publisher(for: DefaultBrowserPrompts.changed)) { _ in
             withAnimation(Motion.orCrossfade(Motion.content)) { offersDefaultBrowser = DefaultBrowserPrompts.showsSettingsRow() }
         }

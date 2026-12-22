@@ -142,8 +142,12 @@ struct DefaultBrowserButtons: View {
                 .opacity(asks ? 1 : 0)
                 .accessibilityHidden(!asks)
             Button { model.defaultMainTapped() } label: {
-                IntroButtonLabel(title: asks ? "Set as Default Browser" : model.onwardTitle)
-                    .contentTransition(.opacity)
+                ZStack {
+                    // Large text wraps the longer words: their height stays when Next replaces them.
+                    IntroButtonLabel(title: "Set as Default Browser").hidden()
+                    IntroButtonLabel(title: asks ? "Set as Default Browser" : model.onwardTitle)
+                        .contentTransition(.opacity)
+                }
             }
             .introPrimaryButton()
             .accessibilityIdentifier(asks ? "introSetDefault" : model.onwardIdentifier)

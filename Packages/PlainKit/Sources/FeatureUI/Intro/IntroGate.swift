@@ -262,10 +262,15 @@ public nonisolated enum DefaultBrowserStatus {
         case unknown
     }
 
-    /// The intro is about to open Settings. A second tap before the first trip's answer is the
-    /// same trip again: it costs no other answer.
+    /// The trip still unanswered: Plain was killed while the person was in Settings.
+    static func pendingTrip(defaults: UserDefaults = TestIsolation.defaults) -> Trip? {
+        (defaults.object(forKey: askOnReturnKey) as? Date).map { Trip(asked: $0, counted: false) }
+    }
+
+    /// The intro is about to open Settings. A second tap before the first trip is asked about is
+    /// the same trip again: it costs no other answer. One while the system is being asked does.
     public static func beginIntroTrip(now: Date = .now, defaults: UserDefaults = TestIsolation.defaults) -> Trip {
-        let waiting = defaults.object(forKey: askOnReturnKey) != nil
+        let waiting = defaults.object(forKey: askOnReturnKey) != nil && !inFlight.withLock { $0.busy }
         let trips = defaults.integer(forKey: introTripsKey)
         if !waiting {
             guard trips < FixedChoices.defaultBrowserIntroTrips else { return Trip(asked: nil, counted: false) }
@@ -275,17 +280,18 @@ public nonisolated enum DefaultBrowserStatus {
         return Trip(asked: now, counted: !waiting)
     }
 
-    /// Settings did not open: the trip never was.
+    /// Settings did not open: the trip never was (unless a later one took its place).
     public static func cancelIntroTrip(_ trip: Trip, defaults: UserDefaults = TestIsolation.defaults) {
-        guard let asked = trip.asked else { return }
-        cancelAskOnReturn(asked, defaults: defaults)
+        guard let asked = trip.asked, cancelAskOnReturn(asked, defaults: defaults) else { return }
         if trip.counted { defaults.set(max(0, defaults.integer(forKey: introTripsKey) - 1), forKey: introTripsKey) }
     }
 
-    /// Forgets the ask made at `asked`, unless a later one took its place.
-    static func cancelAskOnReturn(_ asked: Date, defaults: UserDefaults = TestIsolation.defaults) {
-        guard defaults.object(forKey: askOnReturnKey) as? Date == asked else { return }
+    /// Forgets the ask made at `asked`, unless a later one took its place. Returns whether it did.
+    @discardableResult
+    static func cancelAskOnReturn(_ asked: Date, defaults: UserDefaults = TestIsolation.defaults) -> Bool {
+        guard defaults.object(forKey: askOnReturnKey) as? Date == asked else { return false }
         defaults.removeObject(forKey: askOnReturnKey)
+        return true
     }
 
     /// The answer to `trip`, asked once whoever comes first: the browser under an update intro

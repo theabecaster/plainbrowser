@@ -178,7 +178,7 @@ public final class IntroViewController: UIViewController {
             MainActor.assumeIsolated {
                 guard let self, DefaultBrowserStatus.cached() == true else { return }
                 self.model.dropDefaultBrowserStep()
-                self.model.defaultProven()
+                self.model.defaultFoundProven()
             }
         }
         activationObserver = NotificationCenter.default.addObserver(
@@ -478,6 +478,8 @@ public final class IntroViewController: UIViewController {
         messagesSignIn(on: step)
         guard let step, !isUpdate else { return }
         if step.isSetup { TestIsolation.defaults.set(step.rawValue, forKey: IntroGate.resumeStepKey) }
+        // Back after Plain was killed during the trip to Settings: this launch is the return.
+        if step == .defaultBrowser { returnedFromSettings() }
         // The page before the default page: its route's icon, where no icon step decoded it.
         if let index = model.steps.firstIndex(of: step), model.steps.dropFirst(index + 1).first == .defaultBrowser {
             Task { [model] in await model.loadRouteIcon() }

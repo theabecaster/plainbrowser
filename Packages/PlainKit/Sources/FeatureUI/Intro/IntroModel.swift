@@ -264,6 +264,11 @@ final class IntroModel {
         if let start = Self.debugStart(in: steps) { return go(to: start) }
         guard let resumeStep else { return go(to: steps.first) }
         if let next = Self.resumed(at: resumeStep, in: steps) {
+            // Killed while the person was in Settings: the page still waits for that answer.
+            if next == .defaultBrowser, let trip = DefaultBrowserStatus.pendingTrip(defaults: defaults) {
+                defaultTrip = trip
+                defaultPage = .away
+            }
             go(to: next)
         } else {
             finish(completed: false)
@@ -348,8 +353,14 @@ final class IntroModel {
         }
     }
 
+    /// A read this page did not ask for says Plain is the default. Not during a trip: only the
+    /// answer to that one counts, since the person may be choosing another browser.
+    func defaultFoundProven() {
+        if defaultPage == .asking { defaultProven() }
+    }
+
     /// Plain is the default: the page says so. The one way into `done`.
-    func defaultProven() {
+    private func defaultProven() {
         guard step == .defaultBrowser, defaultPage == .asking || defaultPage == .away else { return }
         defaultTrip = nil
         defaultPage = .done

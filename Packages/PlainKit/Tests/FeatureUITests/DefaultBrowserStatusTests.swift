@@ -239,6 +239,24 @@ import Testing
         #expect(system.calls == 2)
     }
 
+    /// Trying again while the system answers the first trip is a second one: the limit holds.
+    @Test func aRetryDuringTheAskCounts() async {
+        nonisolated(unsafe) let defaults = freshDefaults()
+        let start = start
+        let first = DefaultBrowserStatus.beginIntroTrip(now: start, defaults: defaults)
+        let read: @Sendable () -> DefaultBrowserStatus.Reading = {
+            _ = DefaultBrowserStatus.beginIntroTrip(now: start.addingTimeInterval(60), defaults: defaults)
+            return .notDefault
+        }
+        _ = await DefaultBrowserStatus.answer(
+            to: first, asking: true, now: { start.addingTimeInterval(30) }, defaults: defaults, read: read)
+        #expect(defaults.integer(forKey: DefaultBrowserStatus.introTripsKey) == 2)
+        // The first trip's late failure takes nothing from the second.
+        DefaultBrowserStatus.cancelIntroTrip(first, defaults: defaults)
+        #expect(defaults.integer(forKey: DefaultBrowserStatus.introTripsKey) == 2)
+        #expect(defaults.object(forKey: DefaultBrowserStatus.askOnReturnKey) != nil)
+    }
+
     /// No answer is not a no: the page claims nothing.
     @Test func aRefusedAskIsUnknown() async {
         for reading in [DefaultBrowserStatus.Reading.rateLimited(retry: nil), .unavailable] {

@@ -141,6 +141,29 @@ import Testing
         #expect(model.defaultPage != .done)
     }
 
+    /// During a trip only its own answer counts: an older read's yes proves nothing about it.
+    @Test func anotherReadNeverAnswersATrip() throws {
+        let model = intro()
+        _ = onDefaultPage(model)
+        model.defaultMainTapped()
+        model.defaultFoundProven()
+        #expect(model.defaultPage == .away)
+        model.returnedFromSettings(.notDefault, trip: try #require(model.defaultTrip))
+        #expect(model.defaultPage == .asking)
+    }
+
+    /// Killed in Settings: the page comes back waiting for that trip's answer.
+    @Test func aTripOutlivesTheApp() throws {
+        let defaults = freshDefaults()
+        let trip = DefaultBrowserStatus.beginIntroTrip(defaults: defaults)
+        let model = intro(resume: .defaultBrowser, defaults: defaults)
+        model.start()
+        #expect(model.defaultPage == .away)
+        #expect(model.defaultTrip?.asked == trip.asked)
+        model.returnedFromSettings(.unknown, trip: try #require(model.defaultTrip))
+        #expect(model.defaultPage == .unknown)
+    }
+
     /// Settings did not open: the page still asks, and the trip cost nothing.
     @Test func settingsThatDidNotOpenLeaveThePageAsking() {
         let defaults = freshDefaults()
@@ -158,13 +181,13 @@ import Testing
         let early = intro()
         early.start()
         early.dropDefaultBrowserStep()
-        early.defaultProven()
+        early.defaultFoundProven()
         #expect(!early.steps.contains(.defaultBrowser))
         #expect(early.defaultPage == .asking)
         let up = intro()
         _ = onDefaultPage(up)
         up.dropDefaultBrowserStep()
-        up.defaultProven()
+        up.defaultFoundProven()
         #expect(up.step == .defaultBrowser)
         #expect(up.defaultPage == .done)
         // Behind the account page it stays: the rings there keep their count.

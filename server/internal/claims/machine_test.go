@@ -227,8 +227,17 @@ func TestNextLook(t *testing.T) {
 	if got := NextLook(m0, []Claim{p}, Unknown, true, none); !got.Equal(m0.Add(FirstLook)) {
 		t.Errorf("new pending: %v", got)
 	}
-	if got := NextLook(m0.Add(20*time.Minute), []Claim{p}, Unknown, true, none); !got.Equal(m0.Add(time.Hour)) {
+	if got := NextLook(m0.Add(20*time.Minute), []Claim{p}, Unknown, true, none); !got.Equal(m0.Add(30 * time.Minute)) {
 		t.Errorf("pending at 20 min: %v", got)
+	}
+	for _, c := range []struct{ age, wait time.Duration }{
+		{5 * time.Minute, 10 * time.Minute}, {15 * time.Minute, 15 * time.Minute}, {time.Hour, 30 * time.Minute},
+		{6 * time.Hour, 2 * time.Hour}, {72 * time.Hour, 12 * time.Hour},
+	} {
+		at := m0.Add(c.age)
+		if got := NextLook(at, []Claim{p}, Unknown, true, none); !got.Equal(at.Add(c.wait)) {
+			t.Errorf("pending at %v: next in %v, want %v", c.age, got.Sub(at), c.wait)
+		}
 	}
 	a := claim(2, Active, m0)
 	if got := NextLook(m0.Add(time.Minute), []Claim{a}, There, true, none); !got.Equal(m0.Add(time.Hour)) {

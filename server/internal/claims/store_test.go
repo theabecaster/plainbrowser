@@ -321,7 +321,7 @@ func (e *env) prove(u *user, h string) started {
 }
 
 // S1, S2: a claim starts pending with its record; the same start again
-// answers the same claim; the first look is 15 minutes later.
+// answers the same claim; the first look is 5 minutes later.
 func TestStart(t *testing.T) {
 	e := newEnv(t)
 	u := e.old("ana")
@@ -336,7 +336,7 @@ func TestStart(t *testing.T) {
 		t.Fatalf("not the same claim: %s", again.Raw)
 	}
 	if n := e.count(`SELECT count(*) FROM site_claim_hosts WHERE host = $1 AND next_check = $2`, "cooking."+host, t0.Add(claims.FirstLook)); n != 1 {
-		t.Fatal("first look not at 15 minutes")
+		t.Fatal("first look not at 5 minutes")
 	}
 }
 
@@ -1143,15 +1143,19 @@ func TestReplacementIDOrder(t *testing.T) {
 	}
 }
 
-// A pending claim not yet proved keeps its schedule: 15 minutes, then an
-// hour after the start (§2.5), though its row is never loaded.
+// A pending claim not yet proved keeps its schedule: 5, 15, 30 and 60
+// minutes after the start, though its row is never loaded.
 func TestPendingSchedule(t *testing.T) {
 	e := newEnv(t)
 	ana := e.old("ana")
 	e.start(ana, host)
-	e.later(claims.FirstLook)
-	if n := e.count(`SELECT count(*) FROM site_claim_hosts WHERE host = $1 AND next_check = $2`, host, t0.Add(time.Hour)); n != 1 {
-		t.Fatalf("next look at %s, want an hour after the start", e.text(`SELECT next_check::text FROM site_claim_hosts WHERE host = $1`, host))
+	at := time.Duration(0)
+	for _, next := range []time.Duration{5 * time.Minute, 15 * time.Minute, 30 * time.Minute, time.Hour, 90 * time.Minute} {
+		if n := e.count(`SELECT count(*) FROM site_claim_hosts WHERE host = $1 AND next_check = $2`, host, t0.Add(next)); n != 1 {
+			t.Fatalf("at %v the next look is at %s, want %v after the start", at, e.text(`SELECT next_check::text FROM site_claim_hosts WHERE host = $1`, host), next)
+		}
+		e.later(next - at)
+		at = next
 	}
 }
 

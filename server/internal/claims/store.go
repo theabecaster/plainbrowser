@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -51,6 +52,7 @@ const (
 	batch             = 500
 	newAccountAge     = 7 * 24 * time.Hour
 	listEndedFor      = 30 * 24 * time.Hour
+	modesPerDay       = 6      // L24
 	chanPush          = "push" // the devices layer's push channel (hub.go)
 )
 
@@ -97,24 +99,26 @@ type row struct {
 	Problem  string
 	LookedAt time.Time
 	EndedAt  time.Time
+	// Mode is what the holder set for the thread: "", ModeSlow or ModeOff.
+	Mode string
 }
 
 const rowSelect = `SELECT id, host, account_id, record_value, state, end_reason, problem, created_at, expires_at,
-	active_at, confirmed_until, effects_until, replace_after, looked_at, ended_at FROM site_claims `
+	active_at, confirmed_until, effects_until, replace_after, looked_at, ended_at, owner_mode FROM site_claims `
 
 func scanRow(r pgx.Row) (*row, error) {
 	var c row
 	var account *ids.ID
-	var value, reason, problem *string
+	var value, reason, problem, mode *string
 	var expires, activeAt, conf, eff, repl, looked, ended *time.Time
 	if err := r.Scan(&c.ID, &c.Host, &account, &value, &c.State, &reason, &problem, &c.CreatedAt, &expires,
-		&activeAt, &conf, &eff, &repl, &looked, &ended); err != nil {
+		&activeAt, &conf, &eff, &repl, &looked, &ended, &mode); err != nil {
 		return nil, err
 	}
 	if account != nil {
 		c.Account = *account
 	}
-	c.Value, c.EndReason, c.Problem = deref(value), deref(reason), deref(problem)
+	c.Value, c.EndReason, c.Problem, c.Mode = deref(value), deref(reason), deref(problem), deref(mode)
 	c.ExpiresAt, c.ActiveAt, c.ConfirmedUntil = tval(expires), tval(activeAt), tval(conf)
 	c.EffectsUntil, c.ReplaceAfter, c.LookedAt, c.EndedAt = tval(eff), tval(repl), tval(looked), tval(ended)
 	return &c, nil
@@ -176,6 +180,11 @@ type Answer struct {
 	Other       *struct {
 		Value string `json:"value"`
 	} `json:"other,omitempty"`
+	// CanManage: the holder may hide, pin and switch now. Mode is what it
+	// set. CanTurnOn: its own Off is all that keeps the thread closed.
+	CanManage bool   `json:"can_manage,omitempty"`
+	Mode      string `json:"mode,omitempty"`
+	CanTurnOn bool   `json:"can_turn_on,omitempty"`
 }
 
 func millis(t time.Time) *int64 {
@@ -218,7 +227,97 @@ func (s *Service) answer(ctx context.Context, q db.Querier, c *row) (Answer, err
 			return Answer{}, err
 		}
 	}
-	return answerOf(c, hv), nil
+	a := answerOf(c, hv)
+	if !c.Holds() {
+		return a, nil
+	}
+	a.CanManage = c.Powers(s.now())
+	if a.Mode = c.Mode; a.Mode == "" {
+		a.Mode = ModeOpen
+	}
+	if a.CanManage && c.Mode == ModeOff {
+		err := q.QueryRow(ctx, `SELECT s.comments_mode <> 'off' AND NOT EXISTS (SELECT 1 FROM comment_optouts WHERE host = $1)
+			AND NOT EXISTS (SELECT 1 FROM comment_hosts WHERE host = $1 AND state = 'off') FROM settings s`, c.Host).Scan(&a.CanTurnOn)
+		if err != nil {
+			return Answer{}, err
+		}
+	}
+	return a, nil
+}
+
+// What a holder sets for its thread (§3.2). The strictest of Plain's switches
+// and this one wins (comments' threadOf).
+const (
+	ModeOpen = "open"
+	ModeSlow = "slow"
+	ModeOff  = "off"
+)
+
+// HandleMode is PUT /v1/sites/claims/{id}/mode: Slow Mode, Turn Off and Turn
+// On Comments. 6 changes a day a host, whoever holds it (L24).
+func (s *Service) HandleMode(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	sess, err := s.Auth.Authenticate(ctx, r, auth.NeedBound)
+	if err != nil {
+		return err
+	}
+	var req struct {
+		Mode string `json:"mode"`
+	}
+	if err := decode(w, r, &req); err != nil {
+		return err
+	}
+	if req.Mode != ModeOpen && req.Mode != ModeSlow && req.Mode != ModeOff {
+		return httpx.ErrMalformed
+	}
+	var out Answer
+	err = db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+		now := s.now()
+		if _, err := s.enter(ctx, tx, sess, now); err != nil {
+			return err
+		}
+		stored := req.Mode
+		if stored == ModeOpen {
+			stored = ""
+		}
+		c, err := s.own(ctx, tx, r, sess.Account, "")
+		if err != nil {
+			return err
+		}
+		if !c.Powers(now) {
+			return httpx.ErrForbidden
+		}
+		if c.Mode != stored {
+			// The counter before the claim's row (lock order).
+			ok, wait, err := ratelimit.Take(ctx, tx, now, ids.Nil, "claim_mode", c.Host, modesPerDay, ratelimit.Day)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return httpx.RateLimited(wait)
+			}
+			if c, err = s.own(ctx, tx, r, sess.Account, " FOR UPDATE"); err != nil {
+				return err
+			}
+			if !c.Powers(now) {
+				return httpx.ErrForbidden // it ended or paused meanwhile
+			}
+			if _, err := tx.Exec(ctx, `UPDATE site_claims SET owner_mode = $2 WHERE id = $1`, c.ID, sptr(stored)); err != nil {
+				return err
+			}
+			if err := logRow(ctx, tx, now, c.ID, c.Host, &sess.Account, "mode", req.Mode); err != nil {
+				return err
+			}
+			c.Mode = stored
+		}
+		out, err = s.answer(ctx, tx, c)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	httpx.WriteJSON(w, http.StatusOK, out)
+	return nil
 }
 
 // guard takes an account's account_guard row (wire §5 lock 1).
@@ -516,6 +615,13 @@ func (s *Service) HandleRelease(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		if c.Holds() && c.Mode != "" {
+			// Ending it changes the thread's mode: it counts, and is never
+			// refused (L24).
+			if err := ratelimit.AddScoped(ctx, tx, now, ids.Nil, "claim_mode", c.Host, 1, ratelimit.Day); err != nil {
+				return err
+			}
+		}
 		if err := lockHost(ctx, tx, c.Host); err != nil {
 			return err
 		}
@@ -568,7 +674,7 @@ func (s *Service) endHeld(ctx context.Context, tx pgx.Tx, now time.Time, cs []*r
 				return err
 			}
 			if push && c.Account != ids.Nil {
-				if err := pushTo(ctx, tx, now, c.Account, "You no longer manage "+c.Host+"."); err != nil {
+				if err := pushTo(ctx, tx, now, c.Account, c.Host, "You no longer manage "+c.Host+"."); err != nil {
 					return err
 				}
 			}
@@ -587,11 +693,11 @@ func logRow(ctx context.Context, tx db.Querier, now time.Time, claim ids.ID, hos
 // pushTo queues one alert to the account's own devices (§3.5: pushes go
 // to the claimant only and name the host, never an account). seq 1 gives
 // each its own collapse id (devices' preparePush): one never replaces a
-// "New report" alert or another site's.
-func pushTo(ctx context.Context, tx pgx.Tx, now time.Time, account ids.ID, body string) error {
-	tag, err := tx.Exec(ctx, `INSERT INTO push_jobs (device_id, account_id, kind, seq, body, created_at, due_at)
-		SELECT d.device_id, d.account_id, 'o', 1, $2, $3, $3 FROM devices d
-		WHERE d.account_id = $1 AND d.push_token IS NOT NULL AND d.in_list AND d.signed_out_at IS NULL`, account, body, now)
+// "New report" alert or another site's. A tap opens the site's comments.
+func pushTo(ctx context.Context, tx pgx.Tx, now time.Time, account ids.ID, site, body string) error {
+	tag, err := tx.Exec(ctx, `INSERT INTO push_jobs (device_id, account_id, kind, seq, body, site, created_at, due_at)
+		SELECT d.device_id, d.account_id, 'o', 1, $2, $4, $3, $3 FROM devices d
+		WHERE d.account_id = $1 AND d.push_token IS NOT NULL AND d.in_list AND d.signed_out_at IS NULL`, account, body, now, site)
 	if err != nil || tag.RowsAffected() == 0 {
 		return err
 	}
@@ -744,18 +850,18 @@ func (s *Service) apply(ctx context.Context, host string, seq int64, l Lookup, l
 			}
 			switch {
 			case e.Action == Active:
-				if err := pushTo(ctx, tx, now, c.Account, host+" is yours to manage."); err != nil {
+				if err := pushTo(ctx, tx, now, c.Account, host, host+" is yours to manage."); err != nil {
 					return err
 				}
 				if err := ownerPush(ctx, tx, now); err != nil {
 					return err
 				}
 			case e.Action == Paused:
-				if err := pushTo(ctx, tx, now, c.Account, "Plain can't find "+host+"'s record."); err != nil {
+				if err := pushTo(ctx, tx, now, c.Account, host, "Plain can't find "+host+"'s record."); err != nil {
 					return err
 				}
 			case e.Action == Ended && before[e.Index].Holds():
-				if err := pushTo(ctx, tx, now, c.Account, "You no longer manage "+host+"."); err != nil {
+				if err := pushTo(ctx, tx, now, c.Account, host, "You no longer manage "+host+"."); err != nil {
 					return err
 				}
 			}
@@ -793,30 +899,36 @@ func (s *Service) apply(ctx context.Context, host string, seq int64, l Lookup, l
 }
 
 // pendingMarks stands for the host's pending claims in NextLook without
-// loading them (S38): one claim per schedule step that some pending claim
-// is in, at that step's earliest creation time.
+// loading them (S38): one claim per step of the schedule that some pending
+// claim is in, at that step's earliest creation time.
 func pendingMarks(ctx context.Context, tx pgx.Tx, host string, now time.Time) ([]Claim, error) {
-	var first, second *time.Time
-	var mid, late bool
-	err := tx.QueryRow(ctx, `SELECT min(created_at) FILTER (WHERE created_at > $2),
-		min(created_at) FILTER (WHERE created_at <= $2 AND created_at > $3),
-		coalesce(bool_or(created_at <= $3 AND created_at > $4), false), coalesce(bool_or(created_at <= $4), false)
-		FROM site_claims WHERE host = $1 AND state = 'pending'`,
-		host, now.Add(-FirstLook), now.Add(-time.Hour), now.Add(-72*time.Hour)).Scan(&first, &second, &mid, &late)
-	if err != nil {
+	args := []any{host}
+	var cols []string
+	for i := 0; i <= len(pendingSteps); i++ {
+		cond := "true"
+		if i > 0 { // at least as old as the step before
+			args = append(args, now.Add(-pendingSteps[i-1].until))
+			cond = fmt.Sprintf("created_at <= $%d", len(args))
+		}
+		if i < len(pendingSteps) {
+			args = append(args, now.Add(-pendingSteps[i].until))
+			cond += fmt.Sprintf(" AND created_at > $%d", len(args))
+		}
+		cols = append(cols, "min(created_at) FILTER (WHERE "+cond+")")
+	}
+	firsts := make([]*time.Time, len(cols))
+	dest := make([]any, len(cols))
+	for i := range firsts {
+		dest[i] = &firsts[i]
+	}
+	if err := tx.QueryRow(ctx, `SELECT `+strings.Join(cols, ", ")+` FROM site_claims WHERE host = $1 AND state = 'pending'`, args...).Scan(dest...); err != nil {
 		return nil, err
 	}
 	var out []Claim
-	for _, t := range []*time.Time{first, second} {
+	for _, t := range firsts {
 		if t != nil {
 			out = append(out, Claim{State: Pending, CreatedAt: *t})
 		}
-	}
-	if mid {
-		out = append(out, Claim{State: Pending, CreatedAt: now.Add(-2 * time.Hour)})
-	}
-	if late {
-		out = append(out, Claim{State: Pending, CreatedAt: now.Add(-73 * time.Hour)})
 	}
 	return out, nil
 }
@@ -1011,6 +1123,10 @@ func (s *Service) Sweep(ctx context.Context) error {
 		args []any
 	}{
 		{`DELETE FROM site_claim_log WHERE at < $1`, []any{held}},
+		// Hides of ended claims mean nothing already (0052).
+		{`DELETE FROM site_claim_hides WHERE comment_id IN (SELECT h.comment_id FROM site_claim_hides h
+			WHERE NOT EXISTS (SELECT 1 FROM site_claims c WHERE c.id = h.claim_id AND c.state IN ('active', 'paused'))
+			FOR UPDATE SKIP LOCKED)`, nil},
 		{`DELETE FROM site_claim_log WHERE claim_id IN (SELECT id FROM site_claims WHERE state = 'ended' AND active_at IS NULL AND ended_at < $1)`, []any{never}},
 		{`DELETE FROM site_claims WHERE state = 'ended' AND active_at IS NULL AND ended_at < $1`, []any{never}},
 		{`DELETE FROM site_claim_log WHERE claim_id IN (SELECT id FROM site_claims WHERE state = 'ended' AND ended_at < $1)`, []any{held}},

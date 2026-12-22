@@ -37,10 +37,36 @@ const (
 	Notice        = 24 * time.Hour      // L12
 	PendingLife   = 7 * 24 * time.Hour  // L5
 	WaitingLife   = 30 * 24 * time.Hour // L6
-	FirstLook     = 15 * time.Minute
+	FirstLook     = 5 * time.Minute
 	firstRecheck  = time.Hour
 	secondRecheck = 13 * time.Hour
 )
+
+// pendingSteps is when the server looks for a new claim's record by itself:
+// while the claim is younger than until, at that very age (every is 0) or
+// each every. Past the last step, twice a day.
+//
+// The first look waits 5 minutes on purpose: a DNS service that is asked
+// before the record exists remembers "no record" for as long as the zone
+// says (often 5 minutes to an hour), and would hide the new record that long.
+var pendingSteps = []struct{ until, every time.Duration }{
+	{FirstLook, 0}, {15 * time.Minute, 0}, {30 * time.Minute, 0}, {time.Hour, 0},
+	{6 * time.Hour, 30 * time.Minute}, {72 * time.Hour, 2 * time.Hour},
+}
+
+func nextPending(now, created time.Time) time.Time {
+	age := now.Sub(created)
+	for _, s := range pendingSteps {
+		switch {
+		case age >= s.until:
+		case s.every == 0:
+			return created.Add(s.until)
+		default:
+			return now.Add(s.every)
+		}
+	}
+	return now.Add(12 * time.Hour)
+}
 
 // Claim is a claim's row as the rules read it. A zero time is SQL NULL.
 type Claim struct {
@@ -303,17 +329,7 @@ func NextLook(now time.Time, claims []Claim, holderVerdict Verdict, retryOK bool
 			take(now.Add(24 * time.Hour))
 		case Pending:
 			live = true
-			age := now.Sub(c.CreatedAt)
-			switch {
-			case age < FirstLook:
-				take(c.CreatedAt.Add(FirstLook))
-			case age < time.Hour:
-				take(c.CreatedAt.Add(time.Hour))
-			case age < 72*time.Hour:
-				take(now.Add(2 * time.Hour))
-			default:
-				take(now.Add(12 * time.Hour))
-			}
+			take(nextPending(now, c.CreatedAt))
 		}
 		if (c.State == Pending || c.State == Waiting) && !c.ExpiresAt.IsZero() {
 			take(c.ExpiresAt)

@@ -9,7 +9,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/httpx"
 	"plainbrowser.com/server/internal/ids"
 )
@@ -37,6 +36,9 @@ type Comment struct {
 	// Mentions is set, an empty list included, only with the feature on
 	// (mentions.go).
 	Mentions *[]Mention `json:"mentions,omitempty"`
+	// Hidden: the site's owner hid it (site.go). Set only for a build that
+	// asked with site_tools.
+	Hidden bool `json:"hidden,omitempty"`
 
 	created time.Time // the stored time, for the cursor
 }
@@ -54,18 +56,20 @@ const commentSelect = `SELECT c.id, c.parent_id, c.account_id, a.handle, rt.hand
 // not expired by the server's clock ($2) and its author is not banned. A
 // reply is returned only when its own state is visible, its author is not
 // banned and its root is live. The host and global switches are checked
-// once a request, by modeOf.
+// once a request, by threadOf.
 const (
 	liveRoot  = ` c.parent_id IS NULL AND c.state IN ('visible', 'deleted') AND c.expires_at > $2 AND a.banned_at IS NULL `
 	liveReply = ` c.parent_id IS NOT NULL AND c.state = 'visible' AND a.banned_at IS NULL `
 )
 
-func scanComment(row pgx.Row) (*Comment, error) {
-	var c Comment
+func scanComment(row pgx.Row) (*Comment, error) { return scanInto(row, &Comment{}) }
+
+// scanInto scans commentSelect's columns, then any more.
+func scanInto(row pgx.Row, c *Comment, more ...any) (*Comment, error) {
 	var account *ids.ID
 	var handle, replyTo, body *string
-	if err := row.Scan(&c.ID, &c.ParentID, &account, &handle, &replyTo, &body, &c.created,
-		&c.LikeCount, &c.ReplyCount, &c.State); err != nil {
+	if err := row.Scan(append([]any{&c.ID, &c.ParentID, &account, &handle, &replyTo, &body, &c.created,
+		&c.LikeCount, &c.ReplyCount, &c.State}, more...)...); err != nil {
 		return nil, err
 	}
 	c.CreatedAt = c.created.UnixMilli()
@@ -78,7 +82,7 @@ func scanComment(row pgx.Row) (*Comment, error) {
 			c.ReplyToHandle = replyTo
 		}
 	}
-	return &c, nil
+	return c, nil
 }
 
 func collect(rows pgx.Rows, err error) ([]*Comment, error) {
@@ -128,18 +132,21 @@ func page(list []*Comment, size int) ([]*Comment, *string) {
 // readable is the gate of replies, get and one: the host must be a key,
 // and a thread that is off, opted out or globally off answers 403
 // comments_off (read alone names the exact mode).
-func readable(ctx context.Context, q db.Querier, host string) error {
+func (s *Service) readable(ctx context.Context, host string, tools bool) (*thread, error) {
 	if !ValidKey(host) {
-		return errBadHost
+		return nil, errBadHost
 	}
-	mode, err := modeOf(ctx, q, host)
+	t, err := threadOf(ctx, s.Pool, host, s.now())
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if hidden(mode) {
-		return errCommentsOff
+	if hidden(t.Mode) {
+		return nil, errCommentsOff
 	}
-	return nil
+	if !tools || !t.Hides {
+		t.Claim = nil // a build from before the site's tools reads the whole thread
+	}
+	return t, nil
 }
 
 // HandleRead is POST /v1/comments/read: a page of a host's top-level
@@ -150,6 +157,7 @@ func (s *Service) HandleRead(w http.ResponseWriter, r *http.Request) error {
 	var req struct {
 		Host   string  `json:"host"`
 		Cursor *string `json:"cursor"`
+		Tools  bool    `json:"site_tools"`
 	}
 	if err := s.readBody(w, r, &req); err != nil {
 		return err
@@ -161,26 +169,36 @@ func (s *Service) HandleRead(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	mode, err := modeOf(ctx, s.Pool, req.Host)
+	now := s.now()
+	t, err := threadOf(ctx, s.Pool, req.Host, now)
 	if err != nil {
 		return err
 	}
-	if hidden(mode) {
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"mode": mode})
+	if hidden(t.Mode) {
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"mode": t.Mode})
 		return nil
 	}
-	now := s.now()
-	list, err := collect(s.Pool.Query(ctx, commentSelect+` WHERE c.host = $1 AND`+liveRoot+`
-		AND ($3::timestamptz IS NULL OR (c.created_at, c.id) < ($3, $4))
-		ORDER BY c.created_at DESC, c.id DESC LIMIT $5`, req.Host, now, after, afterID, pageSize+1))
+	claim := t.Claim
+	if !req.Tools || !t.Hides {
+		claim = nil
+	}
+	list, err := listTop(ctx, s.Pool, claim, ` WHERE c.host = $1 AND`+liveRoot+`
+		AND ($3::timestamptz IS NULL OR (c.created_at, c.id) < ($3, $4))`, `
+		ORDER BY c.created_at DESC, c.id DESC LIMIT $5`, req.Host, now, after, afterID, pageSize+1)
 	if err != nil {
 		return err
 	}
 	list, next := page(list, pageSize)
-	if err := s.attachMentions(ctx, s.Pool, list...); err != nil {
+	out := map[string]any{"mode": t.Mode, "comments": list}
+	shown := list
+	if req.Tools && t.Claim != nil && req.Cursor == nil {
+		if shown, err = s.siteMembers(ctx, req.Host, t, list, now, out); err != nil {
+			return err
+		}
+	}
+	if err := s.attachMentions(ctx, s.Pool, shown...); err != nil {
 		return err
 	}
-	out := map[string]any{"mode": mode, "comments": list}
 	s.markMentions(out)
 	if next != nil {
 		out["next"] = *next
@@ -191,10 +209,13 @@ func (s *Service) HandleRead(w http.ResponseWriter, r *http.Request) error {
 		index := []byte{}
 		if next != nil {
 			last := list[len(list)-1]
-			rows, err := s.Pool.Query(ctx, `SELECT c.author_tag, c.id FROM comments c LEFT JOIN accounts a ON a.id = c.account_id
+			sql, args := `SELECT c.author_tag, c.id FROM comments c LEFT JOIN accounts a ON a.id = c.account_id
 				WHERE c.host = $1 AND`+liveRoot+` AND c.state = 'visible' AND c.author_tag IS NOT NULL
-				AND (c.created_at, c.id) < ($3, $4)
-				ORDER BY c.created_at DESC, c.id DESC LIMIT $5`, req.Host, now, last.created, last.ID, indexSize)
+				AND (c.created_at, c.id) < ($3, $4)`, []any{req.Host, now, last.created, last.ID, indexSize}
+			if claim != nil {
+				sql, args = sql+` AND NOT `+hiddenBy(6), append(args, *claim)
+			}
+			rows, err := s.Pool.Query(ctx, sql+` ORDER BY c.created_at DESC, c.id DESC LIMIT $5`, args...)
 			if err != nil {
 				return err
 			}
@@ -221,10 +242,10 @@ func (s *Service) HandleRead(w http.ResponseWriter, r *http.Request) error {
 // restore of a held reply land between them, and return a reply that was
 // never readable. $1 is the host, $2 the clock, $3 the id that names the
 // root: rootOf says how.
-func threadSelect(rootOf, replies string) string {
+func threadSelect(sel, rootOf, replies string) string {
 	return `WITH root AS (SELECT c.id FROM comments c LEFT JOIN accounts a ON a.id = c.account_id
 			WHERE c.host = $1 AND` + liveRoot + `AND c.id = ` + rootOf + `)
-		` + commentSelect + `
+		` + sel + `
 		WHERE c.id = (SELECT id FROM root)
 		   OR (c.parent_id = (SELECT id FROM root) AND` + liveReply + replies + `)
 		ORDER BY (c.parent_id IS NOT NULL), c.created_at, c.id`
@@ -238,11 +259,13 @@ func (s *Service) HandleReplies(w http.ResponseWriter, r *http.Request) error {
 		Host     string  `json:"host"`
 		ParentID ids.ID  `json:"parent_id"`
 		Cursor   *string `json:"cursor"`
+		Tools    bool    `json:"site_tools"`
 	}
 	if err := s.readBody(w, r, &req); err != nil {
 		return err
 	}
-	if err := readable(ctx, s.Pool, req.Host); err != nil {
+	t, err := s.readable(ctx, req.Host, req.Tools)
+	if err != nil {
 		return err
 	}
 	after, afterID, err := parseCursor(req.Cursor)
@@ -250,8 +273,18 @@ func (s *Service) HandleReplies(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	// The root comes first, then one reply more than a page.
-	list, err := collect(s.Pool.Query(ctx, threadSelect(`$3`, ` AND ($4::timestamptz IS NULL OR (c.created_at, c.id) > ($4, $5))`)+` LIMIT $6`,
-		req.Host, s.now(), req.ParentID, after, afterID, replyPageSize+2))
+	const later = ` AND ($4::timestamptz IS NULL OR (c.created_at, c.id) > ($4, $5))`
+	args := []any{req.Host, s.now(), req.ParentID, after, afterID, replyPageSize + 2}
+	var list []*Comment
+	if t.Claim == nil {
+		list, err = collect(s.Pool.Query(ctx, threadSelect(commentSelect, `$3`, later)+` LIMIT $6`, args...))
+	} else {
+		// Hidden replies stay out, except inside a comment that is itself
+		// hidden: opened from the hidden list, it shows its whole sub-thread.
+		list, err = collectSite(s.Pool.Query(ctx, threadSelect(siteSelect(7), `$3`,
+			later+` AND (NOT `+hiddenBy(7)+` OR EXISTS (SELECT 1 FROM site_claim_hides r WHERE r.comment_id = $3 AND r.claim_id = $7))`)+` LIMIT $6`,
+			append(args, *t.Claim)...))
+	}
 	if err != nil {
 		return err
 	}
@@ -276,8 +309,9 @@ func (s *Service) HandleReplies(w http.ResponseWriter, r *http.Request) error {
 func (s *Service) HandleGet(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	var req struct {
-		Host string   `json:"host"`
-		IDs  []ids.ID `json:"ids"`
+		Host  string   `json:"host"`
+		IDs   []ids.ID `json:"ids"`
+		Tools bool     `json:"site_tools"`
 	}
 	if err := s.readBody(w, r, &req); err != nil {
 		return err
@@ -292,11 +326,12 @@ func (s *Service) HandleGet(w http.ResponseWriter, r *http.Request) error {
 		}
 		seen[id] = true
 	}
-	if err := readable(ctx, s.Pool, req.Host); err != nil {
+	t, err := s.readable(ctx, req.Host, req.Tools)
+	if err != nil {
 		return err
 	}
-	list, err := collect(s.Pool.Query(ctx, commentSelect+` WHERE c.host = $1 AND`+liveRoot+` AND c.id = ANY($3)
-		ORDER BY c.created_at DESC, c.id DESC`, req.Host, s.now(), req.IDs))
+	list, err := listTop(ctx, s.Pool, t.Claim, ` WHERE c.host = $1 AND`+liveRoot+` AND c.id = ANY($3)`, `
+		ORDER BY c.created_at DESC, c.id DESC`, req.Host, s.now(), req.IDs)
 	if err != nil {
 		return err
 	}
@@ -316,20 +351,26 @@ func (s *Service) HandleGet(w http.ResponseWriter, r *http.Request) error {
 func (s *Service) HandleOne(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	var req struct {
-		Host string `json:"host"`
-		ID   ids.ID `json:"id"`
+		Host  string `json:"host"`
+		ID    ids.ID `json:"id"`
+		Tools bool   `json:"site_tools"`
 	}
 	if err := s.readBody(w, r, &req); err != nil {
 		return err
 	}
-	if err := readable(ctx, s.Pool, req.Host); err != nil {
+	t, err := s.readable(ctx, req.Host, req.Tools)
+	if err != nil {
 		return err
 	}
 	// The comment's root when live, and the comment itself when it is a
 	// readable reply under it: one statement, one snapshot.
-	list, err := collect(s.Pool.Query(ctx, threadSelect(
-		`(SELECT coalesce(t.parent_id, t.id) FROM comments t WHERE t.id = $3 AND t.host = $1)`, ` AND c.id = $3`),
-		req.Host, s.now(), req.ID))
+	const rootOf = `(SELECT coalesce(t.parent_id, t.id) FROM comments t WHERE t.id = $3 AND t.host = $1)`
+	var list []*Comment
+	if t.Claim == nil {
+		list, err = collect(s.Pool.Query(ctx, threadSelect(commentSelect, rootOf, ` AND c.id = $3`), req.Host, s.now(), req.ID))
+	} else {
+		list, err = collectSite(s.Pool.Query(ctx, threadSelect(siteSelect(4), rootOf, ` AND c.id = $3`), req.Host, s.now(), req.ID, *t.Claim))
+	}
 	if err != nil {
 		return err
 	}

@@ -138,6 +138,13 @@ func (a *App) routes() http.Handler {
 	app("GET /v1/comments/{id}/mine", cm.HandleMine)
 	app("GET /v1/comments/mentions", cm.HandleNames)
 	app("GET /v1/comments/liked", cm.HandleLiked)
+	// The site owner's tools (site-claim-design §5.3): the hidden list is
+	// everyone's, the rest the holder's.
+	app("POST /v1/comments/hidden", cm.HandleHidden)
+	app("PUT /v1/comments/{id}/hide", cm.HandleHide)
+	app("DELETE /v1/comments/{id}/hide", cm.HandleUnhide)
+	app("PUT /v1/comments/{id}/pin", cm.HandlePin)
+	app("DELETE /v1/comments/{id}/pin", cm.HandleUnpin)
 	app("POST /v1/comments/{id}/report", cm.HandleReport)
 	// Site claims (site-claim-design §5.3). Hosts travel in bodies, never in paths.
 	sc := a.Claims
@@ -145,6 +152,7 @@ func (a *App) routes() http.Handler {
 	app("GET /v1/sites/claims", sc.HandleList)
 	app("POST /v1/sites/claims/{id}/check", sc.HandleLook)
 	app("DELETE /v1/sites/claims/{id}", sc.HandleRelease)
+	app("PUT /v1/sites/claims/{id}/mode", sc.HandleMode)
 	// AI summary reports: anonymous, no session read (docs/privacy.md).
 	app("POST /v1/ai-reports", a.AIRep.Handle)
 	// Apple calls this one: no Plain-Client header.

@@ -1,0 +1,11 @@
+# The English each Spanish courtesy translation follows (privacy.md, terms.md), and the Spanish
+# text (privacy.es.md, terms.es.md): sha256 of each, `shasum -a 256 <file>`.
+# scripts/l10n.py lint fails when a file differs from its line. English changed: update the
+# Spanish, show the owner the changed Spanish sentences, then record both lines with the date.
+985fc6f97f72f5328f4e087b0e9bfc88563bd0af6f4a4d0bc6f125eca2845fd6  privacy.md
+ba24f4c221822385d391444837eb9717b85858260b06f8edbe95002d417b57d5  terms.md
+# DRAFT, NOT YET APPROVED BY THE OWNER: the sentences added 2026-12-22 to follow the English of
+# December 20 (privacy) and December 12 (terms). Do not deploy these two pages before he approves
+# them. He approved the rest on 2026-12-10, and "las alertas al dueño" on 2026-12-11.
+e07fa29b01e3a3e84e5e3f56138d5c56286fd6aa938d4876576803beda655369  privacy.es.md
+610658586b43bb8691e21857f1e02e5edf905055c53d787437168264c5ace9e4  terms.es.md

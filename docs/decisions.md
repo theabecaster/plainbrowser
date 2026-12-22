@@ -20295,8 +20295,8 @@ later." The how-to and the glossary are docs/localization.md.
 - **Plain Team's consent and device cards keep both languages in code** (`TeamWording`): they speak
   the question's language, not the phone's. The device-details line of a report stays English: it is
   exactly what the team receives.
-- **The Spanish legal pages are left out** until the owner approves their text: one commit of its own
-  (branch `spanish-legal`). The app's Spanish links get the English pages meanwhile.
+- **The Spanish legal pages hold drafts** the owner has not approved yet (`legal-es.sha256` says
+  so); they are not deployed before he does.
 
 ## What floats over the page centers on the page, not on the pill (2026-12-22, duo-centering)
 

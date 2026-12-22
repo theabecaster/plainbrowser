@@ -573,7 +573,7 @@ None of these can be done from the repo. Each is read-only unless it says otherw
       Check `review status`: `no keys yet`, `friends  true`, `greeting none yet`.
 4. **A fresh install of the 1.0 Release build**, on an iPhone and an iPad simulator (through the
    job queue) or the test iPhone, each from a deleted app:
-   - Airplane mode: launch, the intro, Skip Tour, Not Now, Not Now, type an address (the error page, no crash); turn the
+   - Airplane mode: launch, the intro, Skip, Not Now, Not Now, type an address (the error page, no crash); turn the
      network on, reload.
    - No Apple Account on the device: browse, add a favorite, open Messages (sign-in shows).
    - Deny camera, microphone, location, notifications and Local Network when asked, then use each

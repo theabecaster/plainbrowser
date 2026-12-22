@@ -76,7 +76,7 @@ struct StepView: View {
         .onChange(of: model.typingOnPhone) { model.onTypingChange?() }
     }
 
-    /// The step rings, the music's glyph and Skip Tour, in white on the dawn window's sky. A setup
+    /// The step rings, the music's glyph and Skip, in white on the dawn window's sky. A setup
     /// page has "Setup" and its own rings in their place, and no Skip: the tour is over. An
     /// update intro has "New in Plain" in the rings' place (the rings after it with two or more
     /// slides) and Skip only between slides (docs/research/update-intro.md §4.1).
@@ -114,9 +114,7 @@ struct StepView: View {
     /// a 35 x 20 pt target).
     func skipButton(on ground: MusicToggle.Ground) -> some View {
         Button { model.skip() } label: {
-            // In onboarding it says what it skips: the setup pages still come. The accessibility
-            // sizes have room for the one word.
-            Text(model.isUpdate || typeSize.isAccessibilitySize ? "Skip" : "Skip Tour")
+            Text("Skip")
                 .font(.body.weight(.semibold))
                 // Past this the word leaves the window's top on a small screen.
                 .dynamicTypeSize(...DynamicTypeSize.accessibility2)
@@ -127,8 +125,8 @@ struct StepView: View {
                 .contentShape(.rect.inset(by: -IntroLayout.targetOutset))
         }
         .accessibilityIdentifier("introSkip")
-        .accessibilityLabel(model.isUpdate ? "Skip" : "Skip Tour")
-        .accessibilityHint(model.isUpdate ? "Ends the introduction" : "")
+        // In onboarding the setup pages still come.
+        .accessibilityHint(model.isUpdate ? "Ends the introduction" : "Skips the tour")
     }
 
     /// The account page's Not Now while the form has no room for its own (`formHidesNotNow`), as Skip

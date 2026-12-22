@@ -449,12 +449,13 @@ final class IntroTests: XCTestCase {
         XCTAssertTrue(set.waitFor(timeout: 5))
         let headline = app.descendants(matching: .any)["introDefaultHeadline"].firstMatch
         XCTAssertEqual(headline.label, "Make Plain your default")
-        let place = set.frame
-        let title = headline.frame
 
         set.tap()
         leaveAndReturn(app)
         XCTAssertTrue(set.waitFor(timeout: 5))
+        // Measured here, not on arrival: the page has finished rising into place.
+        let place = set.frame
+        let title = headline.frame
         XCTAssertEqual(headline.label, "Make Plain your default", "not chosen: the page still asks")
         XCTAssertTrue(app.buttons["introNotNow"].exists)
 

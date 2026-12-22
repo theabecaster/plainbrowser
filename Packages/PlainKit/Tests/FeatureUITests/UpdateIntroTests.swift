@@ -167,11 +167,11 @@ private func intro(_ id: String = "test-2026-12", sequence: Int = 1, ships: Bool
 
     @Test func fixtures() {
         let isolated = ["-PlainInMemoryStore", "-PlainUpdateIntroFixture"]
-        #expect(UpdateIntros.presentedSlides(of: .messages, arguments: isolated + ["one"]) == [.inside])
-        #expect(UpdateIntros.presentedSlides(of: .messages, arguments: isolated + ["two"]) == [.inside, .messages])
-        #expect(UpdateIntros.presentedSlides(of: .messages, arguments: ["-PlainUpdateIntroFixture", "two"]) == [.messages])
-        #expect(UpdateIntros.presentedSlides(of: .messages, arguments: isolated + ["packages"]) == [.packages])
-        #expect(UpdateIntros.presentedSlides(of: .packages, arguments: isolated + ["messages"]) == [.messages])
+        #expect(UpdateIntros.presentedSlides([.messages], arguments: isolated + ["one"]) == [.inside])
+        #expect(UpdateIntros.presentedSlides([.messages], arguments: isolated + ["two"]) == [.inside, .messages])
+        #expect(UpdateIntros.presentedSlides([.messages], arguments: ["-PlainUpdateIntroFixture", "two"]) == [.messages])
+        #expect(UpdateIntros.presentedSlides([.messages], arguments: isolated + ["packages"]) == [.packages])
+        #expect(UpdateIntros.presentedSlides([.packages], arguments: isolated + ["messages"]) == [.messages])
     }
     #endif
 }

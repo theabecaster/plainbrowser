@@ -40,6 +40,23 @@ struct DictationTranscriptTests {
         #expect(transcript.text == "best ramen best pizza near")
     }
 
+    @Test func aRepeatedFirstWordKeepsTheUtteranceBefore() {
+        var transcript = DictationTranscript()
+        transcript.hear("hello", endsUtterance: true, span: 0...0.5)
+        transcript.hear("hello", afterPause: true, span: 2...2.5)
+        transcript.hear("hello world")
+        transcript.hear("hello world", span: 2...3.2)
+        #expect(transcript.text == "hello hello world")
+    }
+
+    @Test func aCorrectionThatMovesEveryWordReplaces() {
+        #expect(text([("I am looking for coffee", false, false), ("I'm looking for coffee near me", false, true)])
+            == "I'm looking for coffee near me")
+        #expect(text([("weather in Boston", true, false), ("the weather in Boston tomorrow", false, true)])
+            == "the weather in Boston tomorrow")
+        #expect(text([("best ramen", false, false), ("the best pizza", false, true)]) == "best ramen the best pizza")
+    }
+
     @Test func aLastResultWithEveryUtteranceRepeatsNothing() {
         #expect(text([("best ramen", true, false), ("near me", true, true), ("Best ramen near me.", false, true)]) == "Best ramen near me.")
     }

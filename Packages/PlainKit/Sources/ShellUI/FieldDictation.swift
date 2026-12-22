@@ -275,11 +275,14 @@ final class FieldDictation {
         quiet = Task { [weak self, nudgeAfter, quietEnd] in
             var left = quietEnd
             if let self, !hasHeard, !nudged {
-                do { try await Task.sleep(for: nudgeAfter) } catch { return }
+                try? await Task.sleep(for: nudgeAfter)
+                // Cancelled may also come after the sleep and before this line.
+                guard !Task.isCancelled else { return }
                 nudge(run)
                 left -= nudgeAfter
             }
-            do { try await Task.sleep(for: left) } catch { return }
+            try? await Task.sleep(for: left)
+            guard !Task.isCancelled else { return }
             self?.finish(run, byItself: true)
         }
     }
@@ -410,6 +413,12 @@ final class FieldDictation {
         private struct Feed {
             var request: SFSpeechAudioBufferRecognitionRequest?
             var waiting: [AVAudioPCMBuffer]?
+
+            /// Bounded: about 10 s of sound, should the main thread be that late.
+            mutating func wait(_ buffer: AVAudioPCMBuffer) {
+                guard let count = waiting?.count, count < 500 else { return }
+                waiting?.append(buffer)
+            }
         }
         private let feed = OSAllocatedUnfairLock(uncheckedState: Feed())
         private var recognizer: SFSpeechRecognizer?
@@ -421,12 +430,13 @@ final class FieldDictation {
         /// When one recognition task is over. Used on the queue only.
         final class End: @unchecked Sendable {
             var isOver = false
-            var onOver: (@Sendable () -> Void)?
+            /// More than one where a new run ended before this one let go.
+            var onOver: [@Sendable () -> Void] = []
 
             func over() {
                 isOver = true
-                onOver?()
-                onOver = nil
+                onOver.forEach { $0() }
+                onOver = []
             }
         }
 
@@ -460,9 +470,10 @@ final class FieldDictation {
                         try input.installAudioTap(onBus: 0, bufferSize: 1024, format: tapFormat) { [feed] buffer, _ in
                             let copy = AVAudioPCMBuffer(copying: buffer)
                             feed.withLockUnchecked { feed in
-                                if let request = feed.request { request.append(copy) } else { feed.waiting?.append(copy) }
+                                if let request = feed.request { request.append(copy) } else { feed.wait(copy) }
                             }
                         }
+                        feed.withLockUnchecked { $0 = Feed(waiting: []) }
                         engine.prepare()
                         try engine.start()
                         self.recognizer = recognizer
@@ -523,7 +534,11 @@ final class FieldDictation {
         private func observe(_ engine: AVAudioEngine, _ onLost: @escaping @Sendable () -> Void) {
             let center = NotificationCenter.default
             observers = [
-                center.addObserver(forName: AVAudioSession.didBecomeInactiveNotification, object: nil, queue: nil) { _ in onLost() },
+                center.addObserver(forName: AVAudioSession.didBecomeInactiveNotification, object: nil, queue: nil) { notification in
+                    // Plain's own end of the run before can be told late.
+                    let context = notification.userInfo?[AVAudioSessionDeactivationContextKey] as? AVAudioSession.DeactivationContext
+                    if context?.source != .app { onLost() }
+                },
                 center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
                     // Not from inside the notification: the engine may hold its own lock there.
                     self?.queue.async { [weak self] in
@@ -553,7 +568,7 @@ final class FieldDictation {
             queue.async { [self] in
                 tearDown()
                 guard let end, !end.isOver else { return then() }
-                end.onOver = then
+                end.onOver.append(then)
             }
         }
 

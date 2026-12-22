@@ -72,6 +72,8 @@ final class AddressPill: UIView {
     }
 
     private(set) var accessory = Accessory.none
+    /// Counts the changes, so a delayed one knows it is out of date.
+    private var accessoryToken = 0
     /// The microphone in the field: start dictation, or stop it.
     var onMic: () -> Void = {}
     /// Browse for Me in the empty field: arm it, or disarm it.
@@ -2852,14 +2854,15 @@ final class AddressPill: UIView {
         guard next != accessory else { return }
         let stopsDictating = accessory == .dictating && textField.isFirstResponder && window != nil
         accessory = next
+        accessoryToken += 1
         optionsView.isUserInteractionEnabled = true
         if stopsDictating { fadeMicrophoneToRest() }
         switch next {
         case .none where stopsDictating:
             // The microphone is seen to stop before the clear button takes its place.
             optionsView.isUserInteractionEnabled = false
-            DispatchQueue.main.asyncAfter(deadline: .now() + Motion.crossfadeDuration) { [weak self] in
-                guard let self, accessory == .none, textField.rightView === optionsView else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + Motion.crossfadeDuration) { [weak self, accessoryToken] in
+                guard let self, self.accessoryToken == accessoryToken, textField.rightView === optionsView else { return }
                 Motion.crossfade(textField, changes: { self.showClearButton() })
             }
         case .none:

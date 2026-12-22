@@ -586,13 +586,16 @@ extension BrowserViewController {
         dictation.onNotice = { [weak self] in self?.showNotice($0, haptic: .nothingThere) }
         dictation.keyboardIsUp = { [weak self] in self?.sheet.keyboardIsUp == true }
         dictation.onNudge = { [weak self] in
+            guard let self else { return }
             Signposts.signposter.emitEvent(Signposts.fieldOption, "micNudge")
-            self?.pill.nudgeMicrophone()
-            Haptic.tap.play(in: self?.view)
+            pill.nudgeMicrophone()
+            Haptic.tap.play(in: view)
         }
         dictation.onEnded = { [weak self] in
+            // Nothing over a call or Siri, which took the microphone and the screen.
+            guard let self, view.window?.windowScene?.activationState == .foregroundActive else { return }
             Signposts.signposter.emitEvent(Signposts.fieldOption, "micEnd")
-            Haptic.close.play(in: self?.view)
+            Haptic.close.play(in: view)
             Self.sayDictationStopped()
         }
         // A change by hand (typed, pasted, cleared) wins over what is heard next.
@@ -658,7 +661,7 @@ extension BrowserViewController {
         Haptic.tap.play()
         let listened = dictation.isListening
         dictation.toggle()
-        if listened { Self.sayDictationStopped() }
+        if listened, !dictation.isListening { Self.sayDictationStopped() }
     }
 
     /// Browse for Me in the empty field: armed, Return browses for what is typed instead of

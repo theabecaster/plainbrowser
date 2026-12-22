@@ -7,15 +7,19 @@ import Foundation
 public nonisolated struct DictationTranscript: Sendable, Equatable {
     /// What the recognisers before this one heard: nothing changes it.
     private var kept = ""
+    /// One utterance, and when it ended in the recogniser's audio, where that is said.
+    private struct Utterance: Equatable {
+        var text = ""
+        var end: TimeInterval?
+    }
     /// This recogniser's utterances that are over.
-    private var utterances: [String] = []
-    /// The utterance being heard, and when it ended in the recogniser's audio, where it says so.
-    private var current = ""
-    private var end: TimeInterval?
+    private var utterances: [Utterance] = []
+    /// The utterance being heard.
+    private var current = Utterance()
 
     public init() {}
 
-    public var text: String { Self.join([kept] + utterances + [current]) }
+    public var text: String { Self.join([kept] + utterances.map(\.text) + [current.text]) }
 
     /// The words alone, with no case or punctuation: what changes when a word is new.
     public var words: [String] { Self.words(text) }
@@ -28,17 +32,19 @@ public nonisolated struct DictationTranscript: Sendable, Equatable {
     ) {
         let next = next.trimmingCharacters(in: .whitespacesAndNewlines)
         if !next.isEmpty {
-            let isLater = if let span, let end { span.lowerBound >= end } else { false }
-            if !isLater, let first = utterances.indices.first(where: { index in
-                Self.runsOn(next, from: Self.join(utterances[index...] + [current]))
+            func isAfter(_ utterance: Utterance) -> Bool {
+                if let span, let end = utterance.end { span.lowerBound >= end } else { false }
+            }
+            if let first = utterances.indices.first(where: { index in
+                !isAfter(utterances[index]) && Self.runsOn(next, from: Self.join(utterances[index...].map(\.text) + [current.text]))
             }) {
                 // It repeats what is over, from that utterance on.
                 utterances.removeSubrange(first...)
-            } else if afterPause, isLater || !Self.runsOn(next, from: current) {
+                current.end = nil
+            } else if isAfter(current) || (afterPause && !Self.runsOn(next, from: current.text)) {
                 settle()
             }
-            current = next
-            end = span?.upperBound
+            current = Utterance(text: next, end: span?.upperBound ?? current.end)
         }
         if endsUtterance { settle() }
     }
@@ -47,23 +53,25 @@ public nonisolated struct DictationTranscript: Sendable, Equatable {
     public mutating func recogniserEnded() {
         kept = text
         utterances = []
-        current = ""
-        end = nil
+        current = Utterance()
     }
 
     private mutating func settle() {
-        guard !current.isEmpty else { return }
+        guard !current.text.isEmpty else { return }
         utterances.append(current)
-        current = ""
+        current = Utterance()
     }
 
     /// `next` says the words of `earlier` again, corrected or with more after them: at least half
-    /// of them in the same places, and more than half where it is shorter.
+    /// of them in the same places, or more than half where it is shorter or all of them moved by
+    /// one ("I am" to "I'm").
     private static func runsOn(_ next: String, from earlier: String) -> Bool {
         let next = words(next), earlier = words(earlier)
         guard !earlier.isEmpty else { return true }
         let same = zip(next, earlier).count { $0 == $1 } * 2
-        return next.count >= earlier.count ? same >= earlier.count : same > earlier.count
+        if next.count >= earlier.count, same >= earlier.count { return true }
+        let moved = max(zip(next.dropFirst(), earlier).count { $0 == $1 }, zip(next, earlier.dropFirst()).count { $0 == $1 }) * 2
+        return max(same, moved) > earlier.count
     }
 
     /// Chinese, Japanese and Thai put no spaces between words: each character counts as one there.

@@ -26,8 +26,9 @@ extension MessagesEngine {
     func saveTrust(_ t: ContactTrust, notice: KeyNotice? = nil) async {
         guard let s = scope else { return }
         // What an earlier failed write of this account left to settle goes with this one.
-        let owed = s.trustOwed[t.accountID].flatMap { $0.failed ? $0 : nil }
-        let notice = notice ?? owed?.notice
+        // (One still under way writes its own notice; the rest may be settled twice.)
+        let owed = s.trustOwed[t.accountID]
+        let notice = notice ?? (owed?.failed == true ? owed?.notice : nil)
         let wasChanged = s.trust[t.accountID]?.state == .changed || owed?.wasChanged == true
         // History records parked for this sender (a device not learned yet, a key change not
         // accepted yet) are tried again once its pin moves (review N7).
@@ -619,7 +620,7 @@ extension MessagesEngine {
         // The person chose this key here and the record could not take it yet: it is older. Except
         // a later key they accepted on another device, unless it was taken by itself there while
         // this one is verified.
-        if let owed = scope?.trustChoicesOwed[account], !owed.automatic, owed.key == t.pinnedKey,
+        if let owed = scope?.trustChoicesOwed[account], owed.key == t.pinnedKey, !owed.automatic || !verified,
            t.state != .changed || (auto && owed.verified) { return }
         if t.state == .changed {
             // Only a new key the account accepted elsewhere is accepted here; a device change on

@@ -29,6 +29,11 @@ extension MessagesEngine {
         var automatic: Bool
         /// Its place in `AccountSession.trustWrites`.
         var write: Int
+
+        func op(_ account: ID16) -> SettingsOp {
+            let key = Base64URL.encode(key.raw)
+            return automatic && !verified ? .trustAuto(account.uuidString, key: key) : .trust(account.uuidString, key: key, verified: verified)
+        }
     }
 
     struct UnsavedDraft: Sendable {
@@ -46,10 +51,15 @@ extension MessagesEngine {
         let wait = waits[min(s.owedWriteTries, waits.count - 1)]
         s.owedWriteTries += 1
         s.owedWritesRetry = LifecycleGateContext.$heldEngines.withValue([]) {
-            Task { [weak self] in
-                await sleep(wait)
-                guard !Task.isCancelled, let self else { return }
-                await self.retryOwedWrites(key)
+            // Asked for by a Sign Out's own flush, it does not work under that one's pass.
+            Self.$signOutRetry.withValue(false) {
+                Self.$signOutRetryFlushID.withValue(nil) {
+                    Task { [weak self] in
+                        await sleep(wait)
+                        guard !Task.isCancelled, let self else { return }
+                        await self.retryOwedWrites(key)
+                    }
+                }
             }
         }
     }
@@ -62,6 +72,7 @@ extension MessagesEngine {
 
     private func owesWrites(_ s: AccountSession) -> Bool {
         s.trustOwed.values.contains(where: \.failed) || !s.trustChoicesOwed.isEmpty || !s.unsavedDrafts.isEmpty || s.stored?.profileAnnounceOwed != nil
+            || !s.pendingDelivered.isEmpty || !s.pendingRead.isEmpty
     }
 
     private func retryOwedWrites(_ key: SessionKey) async {
@@ -102,7 +113,7 @@ extension MessagesEngine {
             while s.live, let owed = s.trustOwed[account], owed.failed {
                 let pin = s.trust[account] ?? owed.pin
                 await saveTrust(pin)
-                guard s.live, s.trustOwed[account]?.failed != true else { break }
+                guard s.live, s.trustOwed[account] == nil else { break }
                 stored = true
                 guard let now = s.trust[account], now != pin else { break }
                 s.trustWrites += 1

@@ -1020,24 +1020,26 @@ extension MessagesEngine {
             let unsaved = conversationID.flatMap { id in s.unsavedDrafts[id].map { (id: id, draft: $0) } }
             if let unsaved { holdDraftRetry(unsaved.id, by: 1) }
             defer { if let unsaved { holdDraftRetry(unsaved.id, by: -1) } }
+            enum Kept: Sendable { case no, asDraft, waiting }
             // Not stored: false, and the caller says the reply was not sent.
-            let kept = await store.attempt("messages.keepReply") { db -> Bool in
+            let kept = await store.attempt("messages.keepReply") { db -> Kept in
                 if let conversation = conversationID.flatMap(ID16.init(uuidString:)), let id = try db.conversationRowID(conversation) {
                     if let unsaved {
                         try Self.writeDraft(unsaved.draft.text, mentions: unsaved.draft.mentions, conversationID: unsaved.id, nowMs: now, in: db)
                     }
                     try Self.appendDraft(text, conversationRow: id, nowMs: now, in: db)
-                    return true
+                    return .asDraft
                 }
-                guard !pushThread.isEmpty else { return false }
+                guard !pushThread.isEmpty else { return .no }
                 var waiting = try db.engineValue(Self.waitingRepliesKey).flatMap { try? JSONDecoder().decode([WaitingReply].self, from: $0) } ?? []
                 waiting.append(WaitingReply(thread: pushThread, text: text, at: now))
                 try db.setEngineValue(Self.waitingRepliesKey, try JSONEncoder().encode(waiting))
-                return true
+                return .waiting
             }
-            if kept == true, let unsaved { dropUnsavedDraft(conversationID: unsaved.id, through: unsaved.draft.write) }
-            if kept == true { await publishAll() }
-            return kept == true
+            if kept == .asDraft, let unsaved { dropUnsavedDraft(conversationID: unsaved.id, through: unsaved.draft.write) }
+            guard let kept, kept != .no else { return false }
+            await publishAll()
+            return true
         }
     }
 

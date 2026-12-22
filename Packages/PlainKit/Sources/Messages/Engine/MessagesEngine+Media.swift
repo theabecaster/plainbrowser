@@ -109,6 +109,9 @@ extension MessagesEngine {
             emit(.messagesChanged(conversationID: conversationID))
             return .cancelled
         }
+        // No retry stores the caption after this read of the draft: it would outlive the send.
+        holdDraftRetry(conversationID, by: 1)
+        defer { holdDraftRetry(conversationID, by: -1) }
         let draftsBefore = s.draftWrites
         let draftRevision: Int64?
         do {
@@ -169,8 +172,6 @@ extension MessagesEngine {
         enum Stored: Sendable { case unknownConversation, declined, exists, cancelled, new(Int64) }
         // Not stored: `.failed`, and the composer keeps the picks.
         admissionWriteSubmittedForTest?()
-        holdDraftRetry(conversationID, by: 1)
-        defer { holdDraftRetry(conversationID, by: -1) }
         let stored: Stored
         do {
             stored = try await writeStore.write { db -> Stored in

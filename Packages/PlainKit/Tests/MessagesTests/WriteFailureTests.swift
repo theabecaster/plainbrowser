@@ -238,10 +238,12 @@ import Testing
         await pair.ana.engine.saveTrust(verified)
         try await pair.ana.failWrites(.insert, on: "engine_value")
         await pair.ana.engine.noteTrustChoice(ben)
-        #expect(await pair.ana.engine.accountTrust(ben)?.verified != true)
+        #expect(await pair.ana.engine.accountTrust(ben, withOwed: false)?.verified != true)
+        // What decides about a new key of Ben's knows it meanwhile.
+        #expect(await pair.ana.engine.accountTrust(ben)?.verified == true)
 
         try await pair.ana.healWrites(.insert, on: "engine_value")
-        try await eventually("the account has the choice") { await pair.ana.engine.accountTrust(ben)?.verified == true }
+        try await eventually("the account has the choice") { await pair.ana.engine.accountTrust(ben, withOwed: false)?.verified == true }
         await pair.stop()
     }
 
@@ -292,7 +294,8 @@ import Testing
         try await engine.deleteConversation(conversationID: gone)
         #expect(await engine.keepNotificationReply("on my way", conversationID: replied, pushThread: ""))
         await gate.open()
-        try await eventually("the reply joins the typed words") { await pair.ana.storedDraft(in: replied) == "typed words\non my way" }
+        try await eventually("the retry ran") { await engine.retriesEnded }
+        #expect(await pair.ana.storedDraft(in: replied) == "typed words\non my way")
         #expect(await pair.ana.storedDraft(in: chat) == "new words")
         #expect(await pair.ana.storedDraft(in: group) == nil)
         #expect(await pair.ana.storedDraft(in: gone) == nil)
@@ -317,8 +320,8 @@ import Testing
         try await pair.ana.healWrites(.insert, on: "engine_value")
 
         await gate.open()
-        try await eventually("the account has the check") { await engine.accountTrust(ben)?.verified == true }
-        try await eventually("the pin is stored") { await engine.current.trustOwed.isEmpty }
+        try await eventually("the account has the check") { await engine.accountTrust(ben, withOwed: false)?.verified == true }
+        try await eventually("the pin is stored") { await engine.pinsStored }
         await pair.stop()
     }
 
@@ -333,17 +336,21 @@ import Testing
         var pin = try #require(await engine.pin(of: ben))
         pin.markVerified()
         await engine.saveTrust(pin)
+        try await pair.ana.failWrites(.insert, on: "engine_value")
+        await engine.noteTrustChoice(ben)
         await engine.setDraft("see you at", conversationID: pair.conversation)
         await pair.server.expireSessions(of: "ana")
         await pair.server.dropStreams()
         try await eventually("Ana is signed out") { await pair.ana.probe.account.isReady == false }
         try await pair.ana.healWrites(.update, on: "contact")
         try await pair.ana.healWrites(.insert, on: "draft")
+        try await pair.ana.healWrites(.insert, on: "engine_value")
 
         await gate.open()
         try await engine.signInForDevelopment(name: "ana")
         try await eventually("Ana is back") { await pair.ana.probe.account.isReady }
         try await eventually("the pin is stored") { await pair.ana.storedKeyState(of: ben) == 1 }
+        try await eventually("the account has the choice") { await engine.accountTrust(ben, withOwed: false)?.verified == true }
         try await eventually("the draft is stored") { await pair.ana.storedDraft(in: pair.conversation) == "see you at" }
         await pair.stop()
     }
@@ -365,8 +372,11 @@ import Testing
         try await pair.ben.healWrites(.insert, on: "draft")
         await pair.ben.engine.hearDeleted(chat)
         #expect(await pair.ben.engine.draft(conversationID: chat).isEmpty)
+        _ = await pair.ana.send("again", in: chat)
+        try await eventually("the chat is back") { await pair.ben.texts(in: chat).contains("again") }
         await gate.open()
-        try await settle()
+        try await eventually("Ana's retry ran") { await engine.retriesEnded }
+        try await eventually("Ben's retry ran") { await pair.ben.engine.retriesEnded }
         #expect(await pair.ana.storedDraft(in: chat) == nil)
         #expect(await pair.ben.storedDraft(in: chat) == nil)
         await pair.stop()
@@ -393,7 +403,7 @@ import Testing
             await ben.markRead(conversationID: chat)
         }
         await gate.open()
-        try await eventually("the retry ran") { await ben.pendingRead.isEmpty }
+        try await eventually("the retry ran") { await ben.retriesEnded }
         #expect(await pair.ben.waitingReads() == (turnedOff ? 0 : 1))
         try await eventually("nothing is unread") { await pair.ben.unread(chat) == 0 }
         await pair.server.holdBundles(of: "ben", false)
@@ -434,10 +444,16 @@ private actor RetryGate {
 enum FailingWrite: String { case insert = "INSERT", update = "UPDATE", delete = "DELETE" }
 
 extension MessagesEngine {
+    var pinsStored: Bool { current.trustOwed.isEmpty }
+
+    /// A pass over the refused writes ended with nothing left owed.
+    var retriesEnded: Bool { current.owedWritesRetry == nil && current.owedWriteTries == 0 }
+
     /// The account's record says another device deleted `conversation`, all of it.
     func hearDeleted(_ conversation: String) async {
         var record = await knownSettings() ?? [:]
-        record["cleared"] = [conversation: 1_000]
+        let last = (try? await store?.read { db in try db.int("SELECT last_seq FROM conversation WHERE server_id = ?", [conversation]) }) ?? nil
+        record["cleared"] = [conversation: last ?? 0]
         await applySettings(record, pendingSeen: [])
     }
 }

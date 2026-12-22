@@ -475,7 +475,6 @@ extension MessagesEngine {
             return .cancelled
         }
         let now = nowMs
-        let draftsBefore = s.draftWrites
         let limit = MessagesRules.maxTextScalars
         let message = Self.linkAsTextUnlessHTTPS(message)
         // Mentions (docs/research/group-mentions-design.md §4.2): the picked names and the typed
@@ -591,6 +590,7 @@ extension MessagesEngine {
         // leave a bubble that never goes.
         // Not stored: false, and the caller keeps the words (the composer, a notification's
         // reply as the draft, the Share extension's record).
+        let draftsBefore = s.draftWrites
         if !keepsDraft { holdDraftRetry(conversationID, by: 1) }
         defer { if !keepsDraft { holdDraftRetry(conversationID, by: -1) } }
         let stored: Stored
@@ -1302,8 +1302,8 @@ extension MessagesEngine {
         var silent = false
     }
 
-    /// Read Receipts turned off: the `read` receipts still waiting in memory never go, as those in
-    /// the outbox do not (`dropReadReceipts`).
+    /// Read Receipts turned off, or on: the `read` receipts still waiting in memory (read before
+    /// Off, or while it was Off) never go, as those in the outbox do not (`dropReadReceipts`).
     func silencePendingReads() {
         guard let s = scope else { return }
         s.readsSilenced += 1
@@ -1375,14 +1375,14 @@ extension MessagesEngine {
         }
         guard flushed != nil else {
             guard s.live else { return }
-            // Before what came since.
+            // Before what came since; the switch turned meanwhile silences these alone.
+            let silent = s.readsSilenced != silenced
             for (conversation, senders) in delivered {
                 for (sender, clients) in senders { s.pendingDelivered[conversation, default: [:]][sender, default: []].insert(contentsOf: clients, at: 0) }
             }
             for (conversation, senders) in read {
-                for (sender, targets) in senders { s.pendingRead[conversation, default: [:]][sender, default: []].insert(contentsOf: targets, at: 0) }
+                for (sender, targets) in senders { s.pendingRead[conversation, default: [:]][sender, default: []].insert(contentsOf: silent ? targets.map { ReadTarget(client: $0.client, seq: $0.seq, silent: true) } : targets, at: 0) }
             }
-            if s.readsSilenced != silenced { silencePendingReads() }
             return retryOwedWritesLater()
         }
         // The batch publishes the list after this; a held message's release publishes its own.
@@ -1769,7 +1769,6 @@ extension MessagesEngine {
             // switch stays as it was and the person is told.
             guard await noteSettings([.readReceipts(on)]) else { throw surfaced(StoreWriteFailed()) }
             if !on {
-                silencePendingReads()
                 // Off: this account neither sends nor shows typing.
                 clearTypingIn()
             }

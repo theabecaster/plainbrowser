@@ -536,7 +536,7 @@ final class FieldDictation {
             observers = [
                 center.addObserver(forName: AVAudioSession.didBecomeInactiveNotification, object: nil, queue: nil) { notification in
                     // Plain's own end of the run before can be told late.
-                    let context = notification.userInfo?[AVAudioSessionDeactivationContextKey] as? AVAudioSession.DeactivationContext
+                    let context = notification.userInfo?[AVAudioSession.deactivationContextKey] as? AVAudioSession.DeactivationContext
                     if context?.source != .app { onLost() }
                 },
                 center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in

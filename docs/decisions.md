@@ -20062,3 +20062,23 @@ about y 40 (38 went either way, 40 to 50 always reached the sheet).
   (`-PlainTestDictationAsks`).
 - **"Made for iPhone Duo" needs the phone idiom.** "Both size classes regular" was written when
   Plain ran on iPhones only; every full-screen iPad matches it.
+
+## Large text on the Duo: the page sheet, the strip, the camera question (2026-12-21, duo-ax-layout)
+
+- **The page sheet starts below the system's side column.** On the folded Duo iOS draws the clock and
+  the battery ring over a sheet. At the accessibility sizes the sheet reached y 99 (55 at the largest)
+  of 678 and the ring hid Reload. The system reports the column's items as an occlusion region
+  (`reservedRegions(kind: .occlusion)`: x 382 to 466, y 0 to 174), and a content-sized sheet now stops
+  below the lowest such region in the window's top half (`FittedSheet.swift`,
+  `roomBelowSystemItems`). Its rows scroll, as wherever it is taller than its room. An article's sheet
+  at the default size has its top at y 175 and keeps its height.
+- **Considered:** the address row alone moved in from the ring. The host lost 50 pt and, at the largest
+  size, Share was under the ring too.
+- **The strip's text stops at the largest non-accessibility size** (`StripLook.font`), the rule the
+  address pill has as fixed-height chrome (docs/ui-reference.md): titles, a split's title, the × and
+  "+N". A 30 pt tab held a title of over 50 pt. Growing the strip was not chosen: it takes the page's
+  height for words the switcher and the sidebar show large.
+- **The camera and microphone question is iOS's to lay out.** On the folded Duo at the accessibility
+  sizes it runs 10 pt off the left edge. It is a plain `UIAlertController`; the same alert in an empty
+  window with none of Plain's views gets the same frame (x -10, y 54, 402 by 537): iOS centers a 402 pt
+  alert in the 382 pt beside its column. Its words and buttons stay on screen. Left as it is.

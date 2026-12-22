@@ -20359,7 +20359,8 @@ Messages, while buttons worked, until a restart.
   the popover's header cut "en.wikipedia.org" by a few points.
 - **The switcher's bar gives way in a fixed order** when it is wider than its room
   (`GalleryBottomBar.Squeeze`): the counts go, Done becomes a check mark (still "Done" to VoiceOver
-  and on a long press), the glyphs close up, then the switch's words take a smaller size.
+  and on a long press), the glyphs close up, then the switch's words take a smaller size, and the
+  smallest on a phone zoomed to 320 pt.
 - **A short name's 44 pt target in Site Comments takes no room**, so the gap to the age is the same
   after every name. The room above each comment stays: it is the name's touch target.
 - **Reading List keeps the eyeglasses**, as Read Later does: it is Safari's symbol for the list, and

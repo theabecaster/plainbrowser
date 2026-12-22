@@ -5,13 +5,13 @@ import UIKit
 
 /// The switcher's bar at every text size: "Done" is whole (it read "D…" at the accessibility
 /// sizes, 2026-12-21) or a check mark, and the bar stays in its room (343 pt on the narrowest
-/// phone, 320 past it).
+/// phone, 288 on one zoomed to 320).
 @MainActor
 struct GalleryBarTextFitTests {
     @Test(arguments: [
         UIContentSizeCategory.large, .extraExtraExtraLarge, .accessibilityMedium, .accessibilityExtraLarge,
         .accessibilityExtraExtraExtraLarge,
-    ], [CGFloat(320), 343, 370, 402])
+    ], [CGFloat(288), 343, 370, 402])
     func doneIsWhole(category: UIContentSizeCategory, width: CGFloat) throws {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: width, height: 800))
         window.traitOverrides.preferredContentSizeCategory = category

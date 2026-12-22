@@ -218,6 +218,7 @@ final class PageSheetController: UIViewController {
             .font: Self.gridFont(.footnote), .foregroundColor: Palette.inkSecondary,
         ]))
         button.accessibilityLabel = [menu.title, subtitle].joined(separator: ", ")
+        button.largeContentTitle = [menu.title, subtitle].joined(separator: "\n")
     }
 
     /// The visible menu with new choices: when the person went into a submenu (Listen's Speed,
@@ -612,7 +613,7 @@ final class PageSheetController: UIViewController {
         let button = UIButton(configuration: configuration)
         button.maximumContentSizeCategory = Self.gridLimit
         button.contentHorizontalAlignment = .leading
-        Self.showLarge(button, title: title, image: image)
+        Self.showLarge(button, title: [title, subtitle].compactMap(\.self).joined(separator: "\n"), image: image)
         Pointer.highlight(button, .rounded(Radius.large))
         button.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget + Spacing.xs).isActive = true
         if let mark {

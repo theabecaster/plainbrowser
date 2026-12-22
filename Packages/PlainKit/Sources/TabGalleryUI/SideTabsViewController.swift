@@ -80,6 +80,9 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     private var otherID: UUID?
     /// The mode the rows shown belong to.
     private(set) var showsPrivate = false
+    /// How many reloads swapped the whole list for the other mode's in a crossfade (tests: a close
+    /// that keeps the window's mode never does).
+    private(set) var modeSwaps = 0
     /// The in-flight `Signposts.tabCloseMotion` interval, with a token per close so a second close
     /// retargets the first and an earlier completion never ends the newer close's interval.
     private struct CloseMotion {
@@ -460,6 +463,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         }
         if modeChanged, view.window != nil {
             // The rows of the mode left go in one quick fade, the new ones come in with it.
+            modeSwaps += 1
             Motion.crossfadeMode(collectionView) {
                 self.diffable.apply(snapshot, animatingDifferences: false, completion: onDone)
             }

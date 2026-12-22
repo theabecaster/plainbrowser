@@ -26,20 +26,33 @@ final class TabCloseCaptureTests: XCTestCase {
     }
 
     func testCaptureTabCloseStrips() throws {
+        try captureCloses(private: false)
+    }
+
+    /// The same closes in private tabs, shot for shot (`<tag>-private-…`), with one regular tab
+    /// open: the two strips side by side show the same motion on Night (owner, 2026-12-22).
+    func testCapturePrivateTabCloseStrips() throws {
+        try captureCloses(private: true)
+    }
+
+    private func captureCloses(private isPrivate: Bool) throws {
         // Up to four paths (10 s close delay + 10 shots 0.6 s apart each) plus a relaunch exceed 120 s.
-        executionTimeAllowance = 300
+        executionTimeAllowance = isPrivate ? 420 : 300
         let environment = ProcessInfo.processInfo.environment
         try XCTSkipUnless(environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
-        tag = environment["PLAIN_CAPTURE_TAG"] ?? "close"
+        tag = (environment["PLAIN_CAPTURE_TAG"] ?? "close") + (isPrivate ? "-private" : "")
         server = try TestServer()
         try server.start()
 
         let openURLs = ["/a", "/b", "/c", "/long"].map { "http://" + server.address($0) }.joined(separator: ",")
-        let baseArguments = ["-PlainAnimationSpeed", "0.05", "-PlainTabCloseAfter", String(Int(closeDelay)), "-PlainOpen", openURLs]
+        let baseArguments = ["-PlainAnimationSpeed", "0.05", "-PlainTabCloseAfter", String(Int(closeDelay))]
+            + (isPrivate ? ["-PlainOpen", "http://" + server.address("/a"), "-PlainOpenPrivate", openURLs] : ["-PlainOpen", openURLs])
 
         var app = launch(baseArguments)
-        // Let the four -PlainOpen pages settle before capturing.
-        pause(3)
+        // Let the four -PlainOpen pages settle before capturing. Five pages open one at a time, and
+        // the slowed change into private (0.35 s, 7 s here) has to end too.
+        let settling: TimeInterval = isPrivate ? 14 : 3
+        pause(settling)
         var openTabs = 4
 
         let strip = app.otherElements["tabStrip"]
@@ -98,7 +111,7 @@ final class TabCloseCaptureTests: XCTestCase {
         // Path 3: closing a card in the switcher (every screen).
         // Reopen tabs so at least 3 exist before entering the slowed switcher zoom.
         while openTabs < 3 {
-            guard reopenTab(in: app, path: "/c", heading: "Page C") else { break }
+            guard reopenTab(in: app, path: "/c", heading: "Page C", private: isPrivate) else { break }
             openTabs += 1
         }
         if tabsButton.waitFor(timeout: 5) {
@@ -124,7 +137,7 @@ final class TabCloseCaptureTests: XCTestCase {
             app.terminate()
             app = launch(baseArguments + ["-PlainTabLayout", "left", "-PlainSidebar", "expanded"])
             // Let the pages and expanded sidebar settle.
-            pause(3)
+            pause(settling)
             let sidebarCloses = app.buttons.matching(identifier: "sideTab.close")
             if sidebarCloses.firstMatch.waitFor(timeout: 3), let closeRow = firstTappable(in: sidebarCloses, of: app) {
                 shot("4-sidebar-before")
@@ -160,14 +173,14 @@ final class TabCloseCaptureTests: XCTestCase {
     }
 
     @discardableResult
-    private func reopenTab(in app: XCUIApplication, path: String, heading: String) -> Bool {
+    private func reopenTab(in app: XCUIApplication, path: String, heading: String, private isPrivate: Bool) -> Bool {
         let tabs = app.hasPhoneBar() ? app.buttons["more"].firstMatch : app.tabsButton
         guard tabs.waitFor(timeout: 5) else {
             recordMissing("3-reopen-missing", detail: "tabs button missing when reopening tab")
             return false
         }
         longPress(tabs, in: app)
-        let newTab = app.buttons["menu.newTab"].firstMatch
+        let newTab = app.buttons[isPrivate ? "menu.newPrivateTab" : "menu.newTab"].firstMatch
         guard newTab.waitFor(timeout: 5) else {
             recordMissing("3-reopen-missing", detail: "menu.newTab missing when reopening tab")
             app.tapOutsideOverlay()

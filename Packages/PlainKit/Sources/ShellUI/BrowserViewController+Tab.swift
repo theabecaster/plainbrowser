@@ -632,6 +632,8 @@ extension BrowserViewController {
             } else {
                 leaving = nil
             }
+            // The next tab is this one's mode, so the window never leaves it in between.
+            tabsUI.closingMode = tab.isPrivate
             clearPage()
         } else {
             leaving = nil
@@ -704,6 +706,7 @@ extension BrowserViewController {
             // leaves (owner D3 = A).
             showFallbackTab(private: tab.isPrivate, profile: tab.profileID)
         }
+        endClosingMode()
     }
 
     /// Close Other Tabs on `tab` (docs/state-rules.md, "Closing a tab"), from every surface: the
@@ -724,6 +727,7 @@ extension BrowserViewController {
         // The field belongs to the page that goes: its text must never load into the kept tab.
         if closesShown {
             if isEditingAddress { endAddressEditing() }
+            tabsUI.closingMode = tab.isPrivate
             clearPage()
         } else if let target = tabsUI.swipe.targetTabID, closing.contains(target) {
             // The in-flight swipe's destination is closing: end the visual slide while keeping
@@ -762,6 +766,7 @@ extension BrowserViewController {
         }
         guard closesShown else { return updateButtons() }
         show(session.tabs.selected ?? tab)
+        endClosingMode()
     }
 
     /// Shows a list's fallback tab (`TabStore.fallbackTabIDs`): a new empty tab of that mode (and

@@ -57,6 +57,10 @@ final class TabsUIState: Observable {
     let swipe = TabSwipe()
     /// Leaving-page snapshots in flight after a tab on screen closes (`PageCloseCovers`).
     let closeCovers = PageCloseCovers()
+    /// The window's mode while a close has taken the tab on screen away and the next one is not
+    /// there yet (`showsPrivateMode`). Set only inside a close, in one turn; nil at every other
+    /// time (`endClosingMode`).
+    var closingMode: Bool?
     let toast = ShellToast()
     /// The center whose toast this window offers; set by `attachNotices`.
     weak var noticesCenter: NoticesCenter?
@@ -641,7 +645,10 @@ extension BrowserViewController: GalleryHost {
 
     func galleryCloseAll(private isPrivate: Bool, profile: ProfileID) {
         let closesShown = currentTab.map { $0.isPrivate == isPrivate && (isPrivate || $0.profileID == profile) } ?? false
-        if closesShown { clearPage() }
+        if closesShown {
+            tabsUI.closingMode = isPrivate
+            clearPage()
+        }
         let before = session.tabs.lastClosedBatchID
         session.tabs.closeAll(private: isPrivate, profile: profile)
         // Empty tabs alone make no batch: then there is nothing to offer.
@@ -660,6 +667,7 @@ extension BrowserViewController: GalleryHost {
             // a fresh one (D3, D10).
             showFallbackTab(private: isPrivate, profile: profile)
         }
+        endClosingMode()
     }
 
     func galleryNewTab(private isPrivate: Bool, profile: ProfileID) -> TabID {

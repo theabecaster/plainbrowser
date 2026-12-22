@@ -150,7 +150,7 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing
         iconPlate.isUserInteractionEnabled = false
         contentView.addSubview(iconPlate)
         contentView.addSubview(icons)
-        title.font = UIFont.preferredFont(forTextStyle: .footnote)
+        title.font = StripLook.font(.footnote)
         title.lineBreakMode = .byTruncatingTail
         contentView.addSubview(title)
         contentView.addSubview(closeButton)
@@ -267,7 +267,7 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing
 
     /// The title's font: semibold while the split is on screen.
     static func titleFont(onScreen: Bool) -> UIFont {
-        UIFont.preferredFont(forTextStyle: .footnote).withWeight(onScreen ? .semibold : .regular)
+        StripLook.font(.footnote).withWeight(onScreen ? .semibold : .regular)
     }
 
     /// The widest the title can be in an entry of `bounds` (`StripTabContent.titleRoom`, the

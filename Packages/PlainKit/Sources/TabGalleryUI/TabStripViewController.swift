@@ -208,6 +208,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     override public func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
+        // The close buttons' glyph takes its size from the traits.
+        view.maximumContentSizeCategory = StripLook.largestText
         view.accessibilityIdentifier = "tabStrip"
         // No surface of its own: the tabs sit on the top bar's band (owner, 2026-11-30: "that
         // darker container shouldnt be there the tabs should be on the bar and thats it").
@@ -519,7 +521,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     }
 
     private func applyCountFont() {
-        let size = UIFont.preferredFont(forTextStyle: .caption2, compatibleWith: traitCollection).pointSize
+        let size = StripLook.font(.caption2, compatibleWith: traitCollection).pointSize
         for label in [moreLeading, moreTrailing] {
             label.font = UIFont.monospacedDigitSystemFont(ofSize: size, weight: .semibold)
             label.layer.borderColor = Palette.tabPlateEdge.resolvedColor(with: traitCollection).cgColor
@@ -1227,6 +1229,17 @@ protocol StripDividing: UICollectionViewCell {
 
 /// What the row's tab and split cells draw alike.
 enum StripLook {
+    /// The strip's largest text size: its tabs are fixed-height chrome, so their words and glyphs
+    /// stop at the largest non-accessibility size, as the address pill's do (docs/ui-reference.md).
+    static let largestText = UIContentSizeCategory.extraExtraExtraLarge
+
+    /// The app's font for `style`, no larger than at `largestText`.
+    static func font(_ style: UIFont.TextStyle, compatibleWith traits: UITraitCollection? = nil) -> UIFont {
+        let font = UIFont.preferredFont(forTextStyle: style, compatibleWith: traits)
+        let largest = UIFont.preferredFont(forTextStyle: style, compatibleWith: UITraitCollection(preferredContentSizeCategory: largestText))
+        return font.pointSize > largest.pointSize ? largest : font
+    }
+
     /// The lifted plate's fill: Paper's solid card (`FixedChoices.tabStripPlateSolid`), or the
     /// veil the sidebar's rows use.
     static func plateFill(private isPrivate: Bool) -> UIColor {
@@ -1321,7 +1334,7 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
 
     /// The title's font: semibold on the tab on screen.
     static func titleFont(focused: Bool) -> UIFont {
-        UIFont.preferredFont(forTextStyle: .footnote).withWeight(focused ? .semibold : .regular)
+        StripLook.font(.footnote).withWeight(focused ? .semibold : .regular)
     }
 
     override init(frame: CGRect) {
@@ -1339,7 +1352,7 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
         joinSlot.lineDashPattern = [3, 2]
         joinSlot.opacity = 0
         contentView.layer.addSublayer(joinSlot)
-        titleLabel.font = UIFont.preferredFont(forTextStyle: .footnote)
+        titleLabel.font = StripLook.font(.footnote)
         titleLabel.textColor = Palette.textPrimary
         titleLabel.lineBreakMode = .byTruncatingTail
         contentView.addSubview(titleLabel)

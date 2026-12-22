@@ -191,7 +191,7 @@ extension BrowserViewController {
         cover.layer.shadowRadius = 12
         cover.layer.shadowPath = UIBezierPath(rect: cover.bounds).cgPath
         page.transform = CGAffineTransform(translationX: -direction * width * Motion.backToOpenerParallax, y: 0)
-        Motion.animate(Motion.backToOpener, changes: {
+        Motion.animate(Motion.even(Motion.backToOpenerSpring), changes: {
             cover.transform = CGAffineTransform(translationX: direction * (width + 24), y: 0)
             page.transform = .identity
         }, completion: Motion.ensured(Motion.backToOpenerSpring) {

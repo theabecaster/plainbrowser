@@ -179,7 +179,7 @@ extension BrowserViewController {
                     translationX: fromLeading ? -arrivesRest.maxX : container.bounds.width - arrivesRest.minX, y: 0
                 )
             }
-            Motion.animate(Motion.reflow, changes: {
+            Motion.animate(Motion.even(Motion.reflowSpring), changes: {
                 stays.frame = rest
                 arrives.transform = .identity
             })
@@ -220,7 +220,7 @@ extension BrowserViewController {
                 return
             }
             UIView.performWithoutAnimation { slot.frame = host.convert(from, to: container) }
-            Motion.animate(Motion.reflow, changes: {
+            Motion.animate(Motion.even(Motion.reflowSpring), changes: {
                 slot.frame = rest
                 picture.frame = closed
                 picture.alpha = 0

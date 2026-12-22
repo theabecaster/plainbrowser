@@ -20354,3 +20354,6 @@ States, causes and Safari: docs/research/tabs-private-flow.md.
 - **The start screen reads where the keyboard is** (its layout guide) and keeps no record of the
   keyboard's notifications: one show with no hide left Search and the shortcuts clear until the next
   keyboard.
+- **Tabs keeps its place in the wide top bar with nothing open** (the lead's call; it narrows the
+  owner's rule of 2026-11-26, which stays for the phone and the Duo's outer screen). It opens the
+  switcher on its empty list. A commit of its own, so it can be taken out alone.

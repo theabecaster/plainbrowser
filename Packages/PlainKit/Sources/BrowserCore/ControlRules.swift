@@ -340,8 +340,14 @@ public struct ControlRules: Sendable, Equatable {
     /// opens its card, as dragging the bar up does (owner, 2026-11-27). With
     /// side tabs the slot shows and hides the sidebar, which is always there to toggle (M3).
     public var tabsSlot: TabsSlotFace {
-        state.sideTabs || galleryHasCards ? .tabs : .hidden
+        state.sideTabs || opensGallery ? .tabs : .hidden
     }
+
+    /// The switcher can open: it has a card, or the wide top bar shows, whose buttons each keep a
+    /// place of their own. With nothing open Tabs stays there and opens the empty switcher (its
+    /// New Tab, its Private side), so the bar has no hole (lead, 2026-12-22; it narrows the owner's
+    /// rule of 2026-11-26 to the phone and the Duo's outer screen).
+    public var opensGallery: Bool { state.usesTopBar || galleryHasCards }
 
     /// The phone bar draws the tabs slot as the grabber inside the pill (lead, variant B), not as
     /// a button in the trailing capsule (owner, 2026-12-11: "the bottom bar seems too

@@ -811,6 +811,22 @@ import Testing
         #expect(!rules.menuCloseTab)
     }
 
+    /// With nothing open, regular or private, Tabs keeps its place in the wide top bar and opens the
+    /// empty switcher; the phone bar and the Duo's outer bar hide it (2026-12-22).
+    @Test func tabsStaysInTheTopBarWithNothingOpen() {
+        for isPrivate in [false, true] {
+            var state = Self.firstRun
+            state.hasTab = true
+            state.isFallback = true
+            state.isPrivate = isPrivate
+            state.listCount = 1
+            let bars = Self.bars(state)
+            #expect(ControlRules(bars.top).tabsButton == .shown && ControlRules(bars.top).opensGallery)
+            #expect(ControlRules(bars.vertical).tabsButton == .hidden && !ControlRules(bars.vertical).opensGallery)
+            #expect(ControlRules(bars.phone).tabsSlot == .hidden && !ControlRules(bars.phone).swipeUpOpensGallery)
+        }
+    }
+
     /// Closing the last tab of a list leaves that list with no tabs, regular or private, whatever
     /// the other list holds (owner, 2026-12-07): the fallback alone in its list still stands for
     /// "no tab" (no New Tab card, no Close Tab); only the Tabs slot stays, as the way to

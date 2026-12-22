@@ -102,6 +102,27 @@ struct PrivateFlowWalkTests {
         #expect(browser.duo.strip?.items.count == 2)
     }
 
+    /// With nothing open, Tabs in the wide top bar opens the switcher on its empty list, in the mode
+    /// on screen, and leaving it comes back to the start screen (2026-12-22).
+    @Test(arguments: [false, true])
+    func tabsWithNothingOpenOpensTheEmptySwitcher(isPrivate: Bool) async throws {
+        let (browser, window) = try await Self.makeHost(width: .wide, layout: .above)
+        defer { Self.tearDown(browser, in: window) }
+        browser.openNewTab(private: isPrivate)
+        browser.dismissSearchSheet(.escape)
+        await Self.settle(browser)
+        browser.closeTab(try #require(browser.currentTab), offer: .toast)
+        await Self.settle(browser)
+        #expect(browser.buttonBar.button(.tabs).alpha == 1)
+        browser.presentGallery(source: "test")
+        #expect(browser.isShowingGallery)
+        #expect(browser.tabsUI.galleryTabs?.isShowingPrivateTabs == isPrivate)
+        browser.leaveGalleryWithoutChoice()
+        await Self.settle(browser)
+        #expect(!browser.isShowingGallery && browser.showsPrivateMode == isPrivate)
+        #expect(browser.tabsUI.start.showsButtons)
+    }
+
     // MARK: Steps
 
     /// Takes `step` when the state offers it; false when it does not apply.

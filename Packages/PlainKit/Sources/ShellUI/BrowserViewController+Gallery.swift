@@ -136,7 +136,7 @@ extension BrowserViewController: GalleryHost {
         let screenMode: Bool? = currentTab != nil || session.tabs.panes.count > 1 ? showsPrivateMode : nil
         // A list holding only its fallback has no tab (principle 1): opened from its "no tabs"
         // screen, the switcher shows that list empty, the other side one tap away.
-        guard currentRules().galleryHasCards,
+        guard currentRules().opensGallery,
               let showsPrivate = GalleryRules.listToOpen(
                   screenTabIsPrivate: screenMode,
                   regularCount: session.tabs.userTabCount(private: false, profile: profile),
@@ -348,10 +348,10 @@ extension BrowserViewController: GalleryHost {
         tabsUI.spareGallery = gallery
     }
 
-    /// The switcher can open (it has a card) and is the gallery, not the sidebar.
+    /// The switcher can open and is the gallery, not the sidebar.
     private var wantsSpareGallery: Bool {
         let rules = currentRules()
-        return rules.galleryHasCards && !rules.state.sideTabs
+        return rules.opensGallery && !rules.state.sideTabs
     }
 
     /// Drops the spare gallery (a memory warning).

@@ -104,8 +104,8 @@ final class TabCloseTests: XCTestCase {
         let field = app.textFields["searchField"]
         Thread.sleep(forTimeInterval: 0.8)
         XCTAssertFalse(field.exists && field.hasKeyboardFocus, "the last close rests, keyboard down")
-        // Alone, it is the start screen with nothing open: no Tabs, no +.
-        XCTAssertFalse(app.tabsButton.exists)
+        // Alone, it is the start screen with nothing open: no Tabs, but in the wide top bar.
+        XCTAssertEqual(app.tabsButton.exists, app.chromeOnTop)
         let reopen = app.buttons["start.reopenClosedTab"]
         XCTAssertTrue(reopen.waitFor(timeout: 3))
         reopen.tap()

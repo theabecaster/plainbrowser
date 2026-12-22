@@ -435,14 +435,16 @@ struct PassportHomeView: View {
                         ForEach(coordinator.entries.filter { $0.isShown?() ?? true }, id: \.placeMarkID) { entry in
                             Button { coordinator.entry = entry } label: {
                                 LabeledContent {
-                                    HStack(spacing: Spacing.xs) {
+                                    // The value and chevron stand as a pushed row's do (Add Friends).
+                                    HStack(spacing: Spacing.s) {
                                         if let value = entry.value?() { Text(value) }
-                                        Image(glyph: .disclosure).font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+                                        Image(glyph: .disclosure).font(.footnote.weight(.semibold)).foregroundStyle(Color(uiColor: .tertiaryLabel))
                                     }
                                 } label: { row(entry.title, entry.systemImage) }
                             }
                             .accessibilityIdentifier("passportEntry." + entry.id)
                             .placeMarkRow(entry.placeMarkID)
+                            .paperRows()
                         }
                         // Only when notifications can't arrive as asked: the row is the way back. Not
                         // asked yet, it asks; after a no, Plain's notification settings.
@@ -460,9 +462,11 @@ struct PassportHomeView: View {
                             // The same place as the privacy rows' Notifications, when they leave it
                             // out (Neon #6).
                             .placeMarkRow("passport.notifications")
+                            .paperRows()
                         }
                     }
-                    // The entries draw their own paper (`placeMarkRow`), so the mark's tint lies on it.
+                    // Each row has its paper last, over `placeMarkRow`: the ground set inside that
+                    // does not show, and the rows stood white beside Add Friends.
                 }
 
                 Section {
@@ -477,6 +481,7 @@ struct PassportHomeView: View {
                     .disabled(leavesDisabled)
                     // Its own paper (`placeMarkRow`), in place of the section's.
                     .placeMarkRow("passport.signOut")
+                    .paperRows()
                     // Outside `.disabled`, so the question never takes the row's disabled state; on a
                     // wide screen it points at the row that asked (owner, 2026-12-09).
                     .accessibleQuestion(home.signOutMessage(device: deviceName), isPresented: confirmationBinding(.signOut), asAlert: $signOutAsAlert) {

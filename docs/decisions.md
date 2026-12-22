@@ -20260,7 +20260,7 @@ Messages, while buttons worked, until a restart.
   active on the browser's view, and UIKit lets no scroll or tap under that view begin. New tabs load
   and are as stuck. The Duo's system bar is outside that view, so its buttons work. Leaving and
   returning does not end it. That is the owner's picture. It is not
-  proved that the phone lost a touch this way: folding open under a finger, leaving with a finger
+  proved that the phone lost a touch this way: folding open or closed under a finger, leaving with a finger
   down and an idle lock all cancelled their touches properly in the simulator.
 - **Off the screen, nothing holds a touch.** When the window's scene enters the background, and again
   as it returns, every recognizer in the window still in a gesture is turned off and on, UIKit's own
@@ -20268,4 +20268,3 @@ Messages, while buttons worked, until a restart.
   line names it, so the next report says which one it was.
 - **The bar watcher was not the cause**: the freeze came with it, without it, and with it failing. It
   now fails once its last touch is over all the same, as the other watchers do.
-||||||| 176db7fda

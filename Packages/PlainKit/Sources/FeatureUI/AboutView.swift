@@ -1,4 +1,5 @@
 #if os(iOS)
+import DesignSystem
 import SwiftUI
 
 /// Settings > About: the version, the source code link and the license texts.

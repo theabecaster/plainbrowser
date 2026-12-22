@@ -67,6 +67,16 @@ import Testing
         #expect(ended == false, "nothing to set up: the intro ends")
     }
 
+    /// Killed on a setup page with none left to show at the next launch: the intro ends as it starts.
+    @Test func resumingWithNothingLeftEnds() {
+        let model = intro(defaultPage: false, account: false, resume: .defaultBrowser)
+        var ended: Bool?
+        model.onFinish = { ended = $0 }
+        model.start()
+        #expect(ended == false)
+        #expect(model.step == nil, "no page is drawn on the way")
+    }
+
     /// Not Now is "not this one, go on", on each page; an account is never needed.
     @Test func notNowGoesOnAndNeverStops() {
         let model = intro()
@@ -127,10 +137,13 @@ import Testing
 
     /// A late answer changes nothing: the page was left, or it belongs to an earlier trip.
     @Test func aLateAnswerDrawsNothing() throws {
-        let model = intro()
+        let defaults = freshDefaults()
+        let model = intro(defaults: defaults)
         _ = onDefaultPage(model)
         model.defaultMainTapped()
         let first = try #require(model.defaultTrip)
+        // The first trip's answer was kept, and not drawn yet, as the button was tapped again.
+        defaults.removeObject(forKey: DefaultBrowserStatus.askOnReturnKey)
         model.defaultMainTapped()
         model.returnedFromSettings(.isDefault, trip: first)
         #expect(model.defaultPage == .away, "the second trip is the one awaited")
@@ -152,14 +165,15 @@ import Testing
         #expect(model.defaultPage == .asking)
     }
 
-    /// Killed in Settings: the page comes back waiting for that trip's answer.
-    @Test func aTripOutlivesTheApp() throws {
+    /// Killed in Settings: the trip is spent, not given back, and the next launch gets its answer.
+    @Test func aTripPlainWasKilledInIsSpentAndAnsweredAtTheNextLaunch() throws {
         let defaults = freshDefaults()
         let trip = DefaultBrowserStatus.beginIntroTrip(defaults: defaults)
         let model = intro(resume: .defaultBrowser, defaults: defaults)
         model.start()
         #expect(model.defaultPage == .away)
         #expect(model.defaultTrip?.asked == trip.asked)
+        #expect(defaults.integer(forKey: DefaultBrowserStatus.introTripsKey) == 1)
         model.returnedFromSettings(.unknown, trip: try #require(model.defaultTrip))
         #expect(model.defaultPage == .unknown)
     }

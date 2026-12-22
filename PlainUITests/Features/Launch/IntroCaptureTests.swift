@@ -291,6 +291,27 @@ final class IntroCaptureTests: XCTestCase {
     }
 }
 
+/// The launch after a kill on a setup page that no longer applies: splash, then the browser. Proof is
+/// the recording (`scripts/matrix.sh --record`).
+final class IntroResumeCaptureTests: XCTestCase {
+    @MainActor func testCaptureResumeWithNothingLeft() {
+        continueAfterFailure = false
+        var app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainTestStore", "-PlainResetStore", "-PlainRespectIntroSeen", "-PlainForceDefaultBrowserPrompts"]
+        app.launch()
+        XCTAssertTrue(app.buttons["introSkip"].waitFor(timeout: 10))
+        app.buttons["introSkip"].tap()
+        XCTAssertTrue(app.buttons["introSetDefault"].waitFor(timeout: 5))
+        app.terminate()
+
+        app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainTestStore", "-PlainRespectIntroSeen", "-PlainSplash"]
+        app.launch()
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 15))
+        XCTAssertFalse(app.buttons["introSkip"].exists, "the tour does not come back")
+    }
+}
+
 extension XCUIApplication {
     /// To the system's Settings and back, as the default page's trip goes.
     @MainActor func leaveForSettingsAndReturn() {

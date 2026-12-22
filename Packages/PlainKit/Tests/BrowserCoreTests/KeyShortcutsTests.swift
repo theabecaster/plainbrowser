@@ -67,6 +67,10 @@ import Testing
         #expect(has(.selectTab(9), "9", .command))
         // Only the first key of each line shows in the ⌘ overlay; Escape never.
         #expect(!KeyShortcut.dismiss.isListed)
+        // The system's own keys for undo and redo; its Edit menu names the redo.
+        #expect(has(.undoCloseTab, "z", .command))
+        #expect(has(.redoTabChange, "z", [.command, .shift]))
+        #expect(!KeyShortcut.redoTabChange.isListed)
     }
 
     @Test func keysFollowTheirControls() {

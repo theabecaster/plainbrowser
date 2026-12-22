@@ -359,15 +359,6 @@ final class AccountSession {
     var chains: [ID16: MembershipChain] = [:]
 
     // Writes the disk refused, tried again later (`MessagesEngine+OwedWrites`).
-    /// Pins the store does not have yet. The pin in `trust` is the one written, so a newer one
-    /// always wins; `pin(of:)` reads this before the store.
-    var trustOwed: [ID16: MessagesEngine.OwedTrust] = [:]
-    /// Trust choices the account's settings record does not have yet (`noteTrustChoice`).
-    var trustChoicesOwed: [ID16: MessagesEngine.OwedTrustChoice] = [:]
-    /// Counts pin and choice writes, and names each account's newest choice: an older one never
-    /// lands after it.
-    var trustWrites = 0
-    var newestTrustChoice = NewestWrites<ID16>()
     /// The last draft of a conversation, until the store has it.
     var unsavedDrafts: [String: MessagesEngine.UnsavedDraft] = [:]
     /// Counts draft writes, and names each conversation's newest: a failed one is kept only while
@@ -682,11 +673,6 @@ final class AccountSession {
     /// The same account goes on with the same store: what that store does not have yet goes with
     /// it, and is written again at the next connect.
     func carryOwedWrites(from old: AccountSession) {
-        // A write under way in the old session answers nobody now: it goes again here.
-        trustOwed = old.trustOwed.mapValues { var owed = $0; owed.failed = true; return owed }
-        trustChoicesOwed = old.trustChoicesOwed
-        trustWrites = old.trustWrites
-        newestTrustChoice = old.newestTrustChoice
         unsavedDrafts = old.unsavedDrafts
         draftWrites = old.draftWrites
         newestDraftWrite = old.newestDraftWrite

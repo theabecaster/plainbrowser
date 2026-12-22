@@ -79,7 +79,7 @@ struct DictationAskAgainTests {
         browser.focusUI.dictation.answer(true)
         browser.updateFieldAccessory()
         #expect(!Self.hasMicrophone(browser), "not into a moving field")
-        while browser.sheetUI.morphInterval != nil { await Task.yield() }
+        Self.endMotion(browser)
         #expect(Self.hasMicrophone(browser))
     }
 
@@ -135,11 +135,18 @@ struct DictationAskAgainTests {
         browser.applyEditingLayout(true, animated: duringTheMotion)
         browser.pill.textField.text = "plain"
         browser.focusUI.dictation.answer(true)
-        while browser.sheetUI.morphInterval != nil { await Task.yield() }
+        Self.endMotion(browser)
         #expect(!Self.hasMicrophone(browser))
         browser.pill.textField.text = ""
         browser.updateFieldAccessory()
         #expect(Self.hasMicrophone(browser))
+    }
+
+    /// Ends the field's motion as its last frame does. A loop that waits for the frames never saw
+    /// the end on a test Mac (2026-12-22): the test must not depend on the display.
+    private static func endMotion(_ browser: BrowserViewController) {
+        browser.sheetUI.driver.complete()
+        #expect(browser.sheetUI.morphInterval == nil, "the field is at rest")
     }
 
     private static func hasMicrophone(_ browser: BrowserViewController) -> Bool {

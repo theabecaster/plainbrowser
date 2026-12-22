@@ -1,5 +1,6 @@
 import BrowserCore
 import Foundation
+import os
 import Storage
 import Testing
 @testable import FeatureUI
@@ -978,6 +979,43 @@ private nonisolated struct Answers: UpdateIntroEligibility {
         #expect(await launch(setup(.unavailable, offersDefault: true)) == ([], false))
         #expect(await launch(setup(key: .unavailable, offersDefault: true)) == ([], false))
         #expect(await launch(setup(online: false, offersDefault: true)) == ([], false))
+    }
+
+    /// Plain becomes the default just as the page is chosen: never an intro with no page.
+    @Test func itNeverShowsWithNoPage() async {
+        let offers = OSAllocatedUnfairLock(initialState: [true, true])
+        let probe = MessagesUpdateProbe(
+            session: { .present }, accountKey: { .present }, hasSession: { true }, networkSatisfied: { true })
+        let intro = UpdateIntro(
+            id: UpdateIntro.setup.id, sequence: UpdateIntro.setup.sequence, slides: UpdateIntro.setup.slides, ships: true,
+            eligibility: SetupUpdateEligibility(
+                probe: probe, offersDefault: { offers.withLock { $0.isEmpty ? false : $0.removeFirst() } }))
+        // One yes for the check, one for the choice, then no.
+        let host = FakeHost()
+        let attempt = UpdateIntroAttempt(defaults: freshDefaults())
+        #expect(attempt.begin(intro, override: .none, host: host))
+        attempt.startCheck()
+        await attempt.checksSettled()
+        attempt.splashEnded("metal", checkWait: .seconds(60))
+        #expect(attempt.phase == .abandoned || !host.slides.isEmpty)
+    }
+
+    /// An abandoned attempt's slow check ends after the next one's: its word is not kept.
+    @Test func aLateCheckChangesNothing() async {
+        let sessions = OSAllocatedUnfairLock(initialState: [MessagesPresence.present, .absent])
+        let probe = MessagesUpdateProbe(
+            session: {
+                let mine = sessions.withLock { $0.removeFirst() }
+                if mine == .present { Thread.sleep(forTimeInterval: 0.3) }
+                return mine
+            },
+            accountKey: { .absent }, hasSession: { false }, networkSatisfied: { true })
+        let eligibility = SetupUpdateEligibility(probe: probe, offersDefault: { true })
+        async let old = Task.detached { await eligibility.check() }.value
+        try? await Task.sleep(for: .milliseconds(100))
+        _ = await Task.detached { await eligibility.check() }.value
+        _ = await old
+        #expect(eligibility.dueSlides(of: .setup) == [.defaultBrowser, .messages])
     }
 
     /// An account made in another window during the splash: its page goes, the other stays.

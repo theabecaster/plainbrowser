@@ -339,17 +339,17 @@ public final class UpdateIntroAttempt {
         waitTask?.cancel()
         waitTask = nil
         let build = Signposts.signposter.beginInterval(Signposts.updateIntroBuild, "\(intro.id, privacy: .public)")
+        // Chosen now, not with the check: an account made during the splash drops its page. Chosen
+        // once: what validation passes is what shows. A forced run shows them all.
+        let slides = override.forcesDue ? intro.slides : intro.eligibility.dueSlides(of: intro)
         let reason = UpdateIntroRules.validate(
             ending: ending, check: answer, override: override,
-            seen: UpdateIntroGate.isSeen(intro, defaults: defaults), stillDue: intro.eligibility.stillDue(),
+            seen: UpdateIntroGate.isSeen(intro, defaults: defaults), stillDue: !slides.isEmpty && intro.eligibility.stillDue(),
             blocker: host.updateIntroBlocker(),
             // A return to Plain is no launch: the slot is taken so no tip follows, but a tip
             // this process already showed never holds the intro back.
             claimTipSlot: { [isResuming] in host.claimUpdateIntroTipSlot() || isResuming }
         )
-        // Chosen now, not with the check: an account made during the splash drops its page. A forced
-        // run shows them all.
-        let slides = override.forcesDue ? intro.slides : intro.eligibility.dueSlides(of: intro)
         if let reason {
             Signposts.signposter.endInterval(Signposts.updateIntroBuild, build, "abandoned")
             if slides.isEmpty { UpdateIntroGate.markSeen(intro, defaults: defaults) }

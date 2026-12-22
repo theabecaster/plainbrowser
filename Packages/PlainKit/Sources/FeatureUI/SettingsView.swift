@@ -25,6 +25,8 @@ public struct SettingsView: View {
     private let passport: SettingsPassport?
     /// Plain can be the default browser and is not known to be it (`DefaultBrowserPrompts`).
     @State private var offersDefaultBrowser = DefaultBrowserPrompts.showsSettingsRow()
+    /// This window is the active one (`readsSceneFront`).
+    @State private var isFront = false
     /// A Plain Team card's mark: the row it names scrolls into view and pulses once.
     private let mark: PlaceMarkRequest?
 
@@ -89,9 +91,11 @@ public struct SettingsView: View {
         .task { await privacyReport?.load() }
         .task { await autoFill?.load() }
         // Back from the system's Settings, which an iPad can show beside Plain (the browser asks only
-        // on a return to the foreground). As the default browser, the row leaves.
-        .onReceive(NotificationCenter.default.publisher(for: UIScene.didActivateNotification)) { _ in
-            if offersDefaultBrowser { Task { await DefaultBrowserPrompts.refreshStatusIfDue() } }
+        // on a return to the foreground). Only this window's return: another one's says nothing of
+        // a choice still being made. As the default browser, the row leaves.
+        .readsSceneFront($isFront)
+        .onChange(of: isFront) { _, front in
+            if front, offersDefaultBrowser { Task { await DefaultBrowserPrompts.refreshStatusIfDue() } }
         }
         .onReceive(NotificationCenter.default.publisher(for: DefaultBrowserPrompts.changed)) { _ in
             withAnimation(Motion.orCrossfade(Motion.content)) { offersDefaultBrowser = DefaultBrowserPrompts.showsSettingsRow() }

@@ -251,8 +251,11 @@ public nonisolated enum DefaultBrowserStatus {
         /// When it began, which names it (`askOnReturnKey` holds it until its answer is in); nil:
         /// past the limit, the system isn't asked.
         let asked: Date?
-        /// It counts against `FixedChoices.defaultBrowserIntroTrips`.
+        /// It counts against `FixedChoices.defaultBrowserIntroTrips`; false: a trip already awaited,
+        /// tapped again.
         let counted: Bool
+        /// The same trip as one still awaited: Settings not opening again takes nothing from it.
+        var isRepeat: Bool { asked != nil && !counted }
     }
 
     /// What a trip to Settings came to.
@@ -270,20 +273,19 @@ public nonisolated enum DefaultBrowserStatus {
     /// The intro is about to open Settings. A second tap before the first trip is asked about is
     /// the same trip again: it costs no other answer. One while the system is being asked does.
     public static func beginIntroTrip(now: Date = .now, defaults: UserDefaults = TestIsolation.defaults) -> Trip {
-        let waiting = defaults.object(forKey: askOnReturnKey) != nil && !inFlight.withLock { $0.busy }
+        if let awaited = pendingTrip(defaults: defaults), !inFlight.withLock({ $0.busy }) { return awaited }
         let trips = defaults.integer(forKey: introTripsKey)
-        if !waiting {
-            guard trips < FixedChoices.defaultBrowserIntroTrips else { return Trip(asked: nil, counted: false) }
-            defaults.set(trips + 1, forKey: introTripsKey)
-        }
+        guard trips < FixedChoices.defaultBrowserIntroTrips else { return Trip(asked: nil, counted: false) }
+        defaults.set(trips + 1, forKey: introTripsKey)
         markAskOnReturn(now: now, defaults: defaults)
-        return Trip(asked: now, counted: !waiting)
+        return Trip(asked: now, counted: true)
     }
 
-    /// Settings did not open: the trip never was (unless a later one took its place).
+    /// Settings did not open: the trip never was (unless a later one took its place, or it was
+    /// already awaited).
     public static func cancelIntroTrip(_ trip: Trip, defaults: UserDefaults = TestIsolation.defaults) {
-        guard let asked = trip.asked, cancelAskOnReturn(asked, defaults: defaults) else { return }
-        if trip.counted { defaults.set(max(0, defaults.integer(forKey: introTripsKey) - 1), forKey: introTripsKey) }
+        guard let asked = trip.asked, trip.counted, cancelAskOnReturn(asked, defaults: defaults) else { return }
+        defaults.set(max(0, defaults.integer(forKey: introTripsKey) - 1), forKey: introTripsKey)
     }
 
     /// Forgets the ask made at `asked`, unless a later one took its place. Returns whether it did.
@@ -306,8 +308,10 @@ public nonisolated enum DefaultBrowserStatus {
             guard defaults.object(forKey: askOnReturnKey) as? Date == asked else { break }
             if !(await refreshIfDue(asking: asking, now: now, defaults: defaults, read: read)) { await readEnded() }
         }
-        // Only a true or false answer (or a link from another app) takes the ask away.
-        guard defaults.object(forKey: askOnReturnKey) as? Date != asked else { return .unknown }
+        // A true or false answer (or a link from another app) takes the ask away. Another window's
+        // trip in its place, or an answer from before this one, says nothing about it.
+        guard defaults.object(forKey: askOnReturnKey) == nil,
+              let answered = defaults.object(forKey: answeredAtKey) as? Date, answered >= asked else { return .unknown }
         return cached(defaults: defaults) == true ? .isDefault : .notDefault
     }
 

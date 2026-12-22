@@ -10,8 +10,9 @@ import os
 public nonisolated struct SetupUpdateEligibility: UpdateIntroEligibility {
     private let probe: MessagesUpdateProbe?
     private let offersDefault: @Sendable () -> Bool
-    /// `check` found a session or an account key.
-    private let hasAccount = OSAllocatedUnfairLock(initialState: false)
+    /// `check` found a session or an account key. Only the newest check's word is kept: one from an
+    /// abandoned attempt can end after the next attempt's.
+    private let account = OSAllocatedUnfairLock(initialState: (check: 0, found: false))
 
     /// - Parameters: tests' doubles; `probe` nil reads `MessagesUpdateEligibility.probe`.
     init(
@@ -28,11 +29,15 @@ public nonisolated struct SetupUpdateEligibility: UpdateIntroEligibility {
 
     public nonisolated func check() async -> UpdateIntroCheck {
         let reads = reads
+        let check = account.withLock { state in
+            state.check += 1
+            return state.check
+        }
         let session = reads.session()
         let key = session == .present ? .present : reads.accountKey()
-        let account = session == .present || key == .present
-        hasAccount.withLock { $0 = account }
-        if account { return offersDefault() ? .show : .notNeeded("setUp") }
+        let found = session == .present || key == .present
+        account.withLock { if $0.check == check { $0.found = found } }
+        if found { return offersDefault() ? .show : .notNeeded("setUp") }
         if session == .unavailable || key == .unavailable { return .notNow("keychain") }
         // The account page could only fail: both pages wait, so the one showing is whole.
         guard await reads.networkSatisfied() else { return .notNow("offline") }
@@ -42,7 +47,7 @@ public nonisolated struct SetupUpdateEligibility: UpdateIntroEligibility {
     public func stillDue() -> Bool { !dueSlides(of: .setup).isEmpty }
 
     public func dueSlides(of intro: UpdateIntro) -> [UpdateIntroSlide] {
-        let account = hasAccount.withLock { $0 } || reads.hasSession()
-        return intro.slides.filter { $0 == .messages ? !account : offersDefault() }
+        let hasAccount = account.withLock { $0.found } || reads.hasSession()
+        return intro.slides.filter { $0 == .messages ? !hasAccount : offersDefault() }
     }
 }

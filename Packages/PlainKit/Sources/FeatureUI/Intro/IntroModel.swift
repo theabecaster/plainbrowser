@@ -334,7 +334,7 @@ final class IntroModel {
             openDefaultApps { [weak self, defaults] opened in
                 guard !opened else { return }
                 DefaultBrowserStatus.cancelIntroTrip(trip, defaults: defaults)
-                guard let self, defaultTrip == trip, defaultPage == .away else { return }
+                guard let self, !trip.isRepeat, defaultTrip == trip, defaultPage == .away else { return }
                 defaultTrip = nil
                 defaultPage = .asking
             }

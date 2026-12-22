@@ -292,12 +292,10 @@ final class IntroCaptureTests: XCTestCase {
 }
 
 extension XCUIApplication {
-    /// To the system's Settings and back. Not the Home button: on the folded Duo's simulator it
-    /// does nothing (2026-12-21).
+    /// To the system's Settings and back, as the default page's trip goes.
     @MainActor func leaveForSettingsAndReturn() {
-        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
-        settings.activate()
-        XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 15), "Settings did not open")
+        XCUIApplication.leaveForAnotherApp()
+        XCTAssertTrue(wait(for: .runningBackground, timeout: 10) || state == .runningBackgroundSuspended, "Plain did not leave")
         activate()
         XCTAssertTrue(wait(for: .runningForeground, timeout: 15), "Plain did not come back")
     }

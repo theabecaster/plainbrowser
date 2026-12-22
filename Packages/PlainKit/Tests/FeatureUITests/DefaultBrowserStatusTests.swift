@@ -257,6 +257,33 @@ import Testing
         #expect(defaults.object(forKey: DefaultBrowserStatus.askOnReturnKey) != nil)
     }
 
+    /// Trying again while a trip is awaited, and Settings not opening that time, loses nothing.
+    @Test func aFailedRetryKeepsTheTrip() async {
+        let defaults = freshDefaults()
+        let start = start
+        let first = DefaultBrowserStatus.beginIntroTrip(now: start, defaults: defaults)
+        let again = DefaultBrowserStatus.beginIntroTrip(now: start.addingTimeInterval(5), defaults: defaults)
+        DefaultBrowserStatus.cancelIntroTrip(again, defaults: defaults)
+        #expect(again.isRepeat && !first.isRepeat)
+        #expect(defaults.integer(forKey: DefaultBrowserStatus.introTripsKey) == 1)
+        let system = FakeSystem([.isDefault])
+        #expect(await DefaultBrowserStatus.answer(
+            to: again, asking: true, now: { start.addingTimeInterval(20) }, defaults: defaults, read: system.read) == .isDefault)
+    }
+
+    /// Another window goes to Settings while this trip is awaited: an older yes is not its answer.
+    @Test func anotherWindowsTripIsNoAnswer() async {
+        let defaults = freshDefaults()
+        let start = start
+        let trip = DefaultBrowserStatus.beginIntroTrip(now: start, defaults: defaults)
+        DefaultBrowserStatus.record(.isDefault, now: start.addingTimeInterval(5), askedAt: start.addingTimeInterval(-5), defaults: defaults)
+        DefaultBrowserStatus.markAskOnReturn(now: start.addingTimeInterval(10), defaults: defaults)
+        let system = FakeSystem([.notDefault])
+        #expect(await DefaultBrowserStatus.answer(
+            to: trip, asking: true, now: { start.addingTimeInterval(20) }, defaults: defaults, read: system.read) == .unknown)
+        #expect(system.calls == 0)
+    }
+
     /// No answer is not a no: the page claims nothing.
     @Test func aRefusedAskIsUnknown() async {
         for reading in [DefaultBrowserStatus.Reading.rateLimited(retry: nil), .unavailable] {

@@ -135,7 +135,9 @@ import Testing
             #expect(model.canReply(first) && model.showsHeart(first))
         }
         #expect(claims.list.isEmpty && !claims.hasAnswer)
-        #expect(!MessagesSafety.sitesEntry(claims: claims).isShown())
+        #if canImport(UIKit)
+        #expect(MessagesSafety.sitesEntry(claims: claims).isShown?() == false)
+        #endif
     }
 
     @Test func onlyTheOwnerHasTheTools() async {

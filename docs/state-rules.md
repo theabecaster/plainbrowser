@@ -1378,7 +1378,7 @@ Spec: `docs/research/site-comments.md`, section 8. One predicate each, tested.
   on others'. A banned account is offered none but Copy Text.
 - **The header's menu** (`ellipsis`, leading; `SiteCommentsModel.siteMenu`; site claims,
   2026-12-22): This Is My Site, only once the server has said it takes site claims (`site_tools`, `messages-api.md`
-  §13; signed out it leads to the sign-in, then opens the claim); with an
+  §16b; signed out it leads to the sign-in, then opens the claim); with an
   open claim, Your Site in its place; while the claim manages the site, Slow Mode with its check and Turn Off
   Comments, which asks once, or Turn On Comments when only the owner's switch keeps it off. None
   while Site Comments are off everywhere, for a banned account, on a phone still setting up, and

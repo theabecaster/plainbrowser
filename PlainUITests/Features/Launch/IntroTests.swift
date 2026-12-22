@@ -453,8 +453,7 @@ final class IntroTests: XCTestCase {
         set.tap()
         leaveAndReturn(app)
         XCTAssertTrue(set.waitFor(timeout: 5))
-        // Measured here, not on arrival: the page has finished rising into place.
-        let place = set.frame
+        let place = restingFrame(of: set)
         let title = headline.frame
         XCTAssertEqual(headline.label, "Make Plain your default", "not chosen: the page still asks")
         XCTAssertTrue(app.buttons["introNotNow"].exists)
@@ -467,10 +466,23 @@ final class IntroTests: XCTestCase {
         if ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1" { RunLoop.current.run(until: Date().addingTimeInterval(2)) }
         XCTAssertEqual(headline.label, "Plain is your default")
         XCTAssertFalse(app.buttons["introNotNow"].exists)
-        XCTAssertEqual(go.frame.midY, place.midY, accuracy: 1, "the button moved")
+        XCTAssertEqual(restingFrame(of: go).midY, place.midY, accuracy: 1, "the button moved")
         XCTAssertEqual(headline.frame.midY, title.midY, accuracy: 1, "the headline moved")
         go.tap()
         assertSearchFieldFocused(app)
+    }
+
+    /// The element's frame once two looks in a row agree: iOS is still growing the app's window back
+    /// for a moment after a return.
+    private func restingFrame(of element: XCUIElement) -> CGRect {
+        var last = element.frame
+        for _ in 0..<10 {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            let now = element.frame
+            if now == last { return now }
+            last = now
+        }
+        return last
     }
 
     /// The system gives no answer: the page claims nothing, and the way on is the button.

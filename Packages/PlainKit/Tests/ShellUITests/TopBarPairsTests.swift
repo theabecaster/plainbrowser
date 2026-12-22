@@ -199,6 +199,55 @@ struct TopBarPairsTests {
         #expect(abs(pill.width - min(560, size.width - 300)) <= 0.5, "\(pill)")
     }
 
+    /// The window loads with its screen's bar already due, where the other tests widen a window that
+    /// has loaded: the first button update comes before the bar's constraints exist (2026-12-22: a
+    /// crash at launch on every screen).
+    @Test(arguments: LoadCase.all)
+    func theWindowLoads(_ screen: LoadCase) throws {
+        let (browser, window) = try Self.unloaded(corner: screen.hasCorner ? Self.corner(screen.size) : nil)
+        defer { Self.tearDown(browser, in: window) }
+        window.frame = CGRect(origin: .zero, size: screen.size)
+        if screen.isRTL {
+            window.semanticContentAttribute = .forceRightToLeft
+            window.traitOverrides.layoutDirection = .rightToLeft
+        }
+        let sizeClass: UIUserInterfaceSizeClass = screen.isWide ? .regular : .compact
+        window.traitOverrides.horizontalSizeClass = sizeClass
+        window.traitOverrides.verticalSizeClass = .regular
+        browser.duo.tabLayout = screen.tabs
+        #expect(!browser.isViewLoaded)
+        window.rootViewController = browser
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        #expect(browser.traitCollection.horizontalSizeClass == sizeClass)
+        #expect(browser.duo.top.isPillOnTop == screen.isWide)
+        #expect((browser.duo.top.cornerSide != nil) == screen.hasCorner)
+        if !screen.hasCorner { #expect(browser.buttonBar.pairSide == nil) }
+        let pill = Self.frame(browser.pill)
+        #expect(pill.width >= 100 && browser.view.bounds.contains(pill), "pill \(pill)")
+    }
+
+    struct LoadCase: Sendable, CustomTestStringConvertible {
+        let name: String
+        let size: CGSize
+        let isWide: Bool
+        let hasCorner: Bool
+        var tabs = TabLayout.above
+        var isRTL = false
+        var testDescription: String { name }
+
+        static let all: [LoadCase] = [
+            LoadCase(name: "phone", size: CGSize(width: 402, height: 874), isWide: false, hasCorner: false),
+            LoadCase(name: "Duo upright", size: portrait, isWide: true, hasCorner: true),
+            LoadCase(name: "Duo on its side", size: landscape, isWide: true, hasCorner: true),
+            LoadCase(name: "Duo, tabs at the left", size: landscape, isWide: true, hasCorner: true, tabs: .left),
+            LoadCase(name: "Duo, tabs at the right", size: landscape, isWide: true, hasCorner: true, tabs: .right),
+            LoadCase(name: "Duo, right to left", size: landscape, isWide: true, hasCorner: true, isRTL: true),
+            LoadCase(name: "iPad mini", size: CGSize(width: 744, height: 1133), isWide: true, hasCorner: false),
+            LoadCase(name: "iPad Pro on its side", size: CGSize(width: 1376, height: 1032), isWide: true, hasCorner: false),
+        ]
+    }
+
     /// Folded, opened and folded again: each bar's own order and places, with nothing left over.
     @Test func foldingAndBack() throws {
         let phone = CGSize(width: 402, height: 874)
@@ -305,10 +354,8 @@ struct TopBarPairsTests {
         browser.view.layoutIfNeeded()
     }
 
-    /// A browser at rest (no field open) with every button of the row showing.
-    private static func host(
-        _ size: CGSize, corner: CGRect?, wide: Bool = true, direction: UISemanticContentAttribute = .unspecified
-    ) throws -> (BrowserViewController, UIWindow) {
+    /// A browser whose view has not loaded, and a window for it.
+    private static func unloaded(corner: CGRect?) throws -> (BrowserViewController, UIWindow) {
         let database = try AppDatabase.inMemory()
         let stores = AppStores(database: { database }, profileData: ProfileDataLocation(directory: nil))
         let session = BrowserSession(database: { database }, stores: stores, tabStates: nil)
@@ -319,8 +366,16 @@ struct TopBarPairsTests {
         BrowserViewController.debugStatusCorner = corner
         // Another test's side pane, remembered for the scene, is not this one's.
         browser.sidePaneUI.didRestore = true
-        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
         browser.pill.textField.isEnabled = false
+        return (browser, UIWindow(frame: .zero))
+    }
+
+    /// A browser at rest (no field open) with every button of the row showing.
+    private static func host(
+        _ size: CGSize, corner: CGRect?, wide: Bool = true, direction: UISemanticContentAttribute = .unspecified
+    ) throws -> (BrowserViewController, UIWindow) {
+        let (browser, window) = try unloaded(corner: corner)
+        window.frame = CGRect(origin: .zero, size: size)
         window.rootViewController = browser
         window.makeKeyAndVisible()
         if direction != .unspecified {

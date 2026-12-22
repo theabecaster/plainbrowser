@@ -38,7 +38,7 @@ public final class InAppNoticeHeld: UIViewController {
         self.conversation = conversation
         self.from = from
         super.init(nibName: nil, bundle: nil)
-        // Only over a sheet; else it is a child of the window's root (`show(in:)`).
+        // Only over a sheet; else it is the browser's child (`show(over:)`).
         modalPresentationStyle = .overFullScreen
         if isPrivate { overrideUserInterfaceStyle = .dark }
     }
@@ -156,20 +156,20 @@ public final class InAppNoticeHeld: UIViewController {
 
     // MARK: Coming and going
 
-    /// Over the window's root as a child, not presented: a presented screen makes iOS lay the
-    /// status items out again on the Duo's inner screen, and the page's top band moves with them.
+    /// Over the browser as its child, not presented: a presented screen makes iOS lay the status
+    /// items out again on the Duo's inner screen, and the page's top band moves with them. The
+    /// browser and not the window's root, a navigation controller, whose children are its stack.
     /// Over a sheet it has to be presented.
-    public func show(in window: UIWindow) -> Bool {
-        guard let root = window.rootViewController else { return false }
-        guard root.presentedViewController != nil else {
-            root.addChild(self)
-            view.frame = root.view.bounds
+    public func show(over browser: UIViewController) -> Bool {
+        guard let sheet = browser.presentedViewController else {
+            browser.addChild(self)
+            view.frame = browser.view.bounds
             view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            root.view.addSubview(view)
-            didMove(toParent: root)
+            browser.view.addSubview(view)
+            didMove(toParent: browser)
             return true
         }
-        var top = root
+        var top = sheet
         while let next = top.presentedViewController { top = next }
         guard !top.isBeingDismissed, !top.isBeingPresented else { return false }
         top.present(self, animated: false)

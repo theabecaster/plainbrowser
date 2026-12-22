@@ -20353,7 +20353,7 @@ show to the user within the app".
 - **Depth belongs to the hand.** It comes down on a hinge, tilts under the finger and leaves with the
   throw, all in Core Animation. `PaperMetal` would draw the same light on a flat card, and cost a
   renderer.
-- **The held chat is a child of the window's root**, presented only over a sheet: presenting made iOS
+- **The held chat is a child of the browser**, presented only over a sheet: presenting made iOS
   lay out the Duo's status items again, and the top band moved.
 - **No setting.** Mute, Show Previews, Focus and Plain's own notifications switch already say it.
 - Research, sources and every state: docs/research/in-app-notices.md.

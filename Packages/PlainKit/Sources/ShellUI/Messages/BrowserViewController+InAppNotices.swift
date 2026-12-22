@@ -292,7 +292,7 @@ extension BrowserViewController {
         ui.held = held
         // Its own reply field takes the keyboard when it is tapped; the page's goes down now.
         window.endEditing(true)
-        guard held.show(in: window) else {
+        guard held.show(over: self) else {
             ui.held = nil
             return openInAppNotice()
         }

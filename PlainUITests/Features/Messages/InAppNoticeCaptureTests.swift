@@ -132,8 +132,10 @@ final class InAppNoticeCaptureTests: XCTestCase {
         let server = try TestServer()
         try server.start()
         defer { server.stop() }
+        // Put back what the row set, or the tests after this one run in the wrong appearance.
+        let rowAppearance = XCUIDevice.shared.appearance
         XCUIDevice.shared.appearance = appearance
-        defer { XCUIDevice.shared.appearance = .light }
+        defer { XCUIDevice.shared.appearance = rowAppearance }
         let name = "paper-\(isPrivate ? "private" : appearance == .dark ? "dark" : "light")"
         let app = XCUIApplication.introSeen()
         let page = "http://" + server.address("/article")

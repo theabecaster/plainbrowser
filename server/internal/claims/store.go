@@ -39,6 +39,7 @@ const (
 	retriesPerDay     = 4                // L17
 	hostsPerRun       = 120              // L18
 	checksAtOnce      = 16
+	expireBatches     = 4
 	runFor            = 20 * time.Second
 	leaseFor          = 2 * time.Minute
 	heldChecksPerDay  = 250000 // L19
@@ -547,10 +548,12 @@ func lockHost(ctx context.Context, tx pgx.Tx, host string) error {
 // rows: each claim's row, its log, and for a holder a look at once (so a
 // waiting claim can take over) and the claimant's push.
 func (s *Service) endHeld(ctx context.Context, tx pgx.Tx, now time.Time, cs []*row, reason string, actor *ids.ID, push bool) error {
+	freed := false
 	for _, c := range cs {
 		if c.State == Ended {
 			continue
 		}
+		freed = freed || c.Holds()
 		if _, err := tx.Exec(ctx, `UPDATE site_claims SET state = 'ended', end_reason = $2, ended_at = $3, expires_at = NULL
 			WHERE id = $1 AND state <> 'ended'`, c.ID, reason, now); err != nil {
 			return err
@@ -570,7 +573,7 @@ func (s *Service) endHeld(ctx context.Context, tx pgx.Tx, now time.Time, cs []*r
 		}
 		c.State, c.EndReason = Ended, reason
 	}
-	if s.Wake != nil {
+	if freed && s.Wake != nil {
 		s.Wake()
 	}
 	return nil
@@ -876,6 +879,13 @@ func (s *Service) Run(ctx context.Context) error {
 		mu   sync.Mutex
 		errs []error
 	)
+	fail := func(err error) {
+		if err != nil {
+			mu.Lock()
+			errs = append(errs, err)
+			mu.Unlock()
+		}
+	}
 	tomorrow := now.Truncate(24 * time.Hour).Add(24 * time.Hour)
 	for _, l := range leases {
 		sem <- struct{}{}
@@ -887,6 +897,7 @@ func (s *Service) Run(ctx context.Context) error {
 				lane, limit = "held", heldChecksPerDay
 			}
 			ok, _, err := ratelimit.Take(ctx, s.Pool, s.now(), ids.Nil, "claim_checks", lane, limit, ratelimit.Day)
+			fail(err)
 			if budget = err == nil && ok; err == nil && !ok {
 				// The lane's day is spent: its hosts wait for the next UTC
 				// day, so they never crowd out the other lane (L19).
@@ -895,8 +906,9 @@ func (s *Service) Run(ctx context.Context) error {
 		}
 		if !budget {
 			<-sem
-			_, _ = s.Pool.Exec(ctx, `UPDATE site_claim_hosts SET leased_until = NULL, next_check = CASE WHEN $3::timestamptz IS NULL THEN next_check ELSE $3 END
+			_, err := s.Pool.Exec(ctx, `UPDATE site_claim_hosts SET leased_until = NULL, next_check = CASE WHEN $3::timestamptz IS NULL THEN next_check ELSE $3 END
 				WHERE host = $1 AND lease_seq = $2`, l.host, l.seq, tptr(next))
+			fail(err)
 			continue
 		}
 		wg.Add(1)
@@ -904,25 +916,23 @@ func (s *Service) Run(ctx context.Context) error {
 			defer wg.Done()
 			defer func() { <-sem }()
 			lk := s.Checker.Check(ctx, l.host)
-			if err := s.apply(ctx, l.host, l.seq, lk, ids.Nil); err != nil {
-				mu.Lock()
-				errs = append(errs, err)
-				mu.Unlock()
-			}
+			fail(s.apply(ctx, l.host, l.seq, lk, ids.Nil))
 		}(l)
 	}
 	wg.Wait()
 	return errors.Join(errs...)
 }
 
-// expire is the clock events of §9.2 outside any check, 500 rows a
-// statement: unfinished claims past their life, holders past their
-// settings' clock. The hosts' rows are locked first (lock order).
+// expire is the clock events of §9.2 outside any check: unfinished claims
+// past their life, holders past their settings' clock. 500 rows a
+// statement and expireBatches statements a rule: a backlog waits for the
+// next minute and never takes the checks' time. The hosts' rows are locked
+// first (lock order).
 func (s *Service) expire(ctx context.Context) error {
 	return s.endWhere(ctx, []endRule{
 		{`state IN ('pending', 'waiting') AND expires_at <= $1`, Expired},
 		{`state IN ('active', 'paused') AND effects_until <= $1`, Lapsed},
-	}, true)
+	}, true, expireBatches)
 }
 
 // Reconcile is the hourly reconcile_site_claims job: it ends the claims of
@@ -934,15 +944,17 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	return s.endWhere(ctx, []endRule{
 		{`EXISTS (SELECT 1 FROM accounts a WHERE a.id = site_claims.account_id AND a.banned_at <= $1)`, Banned},
 		{`$1::timestamptz IS NOT NULL AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = site_claims.account_id)`, AccountDeleted},
-	}, false)
+	}, false, 0)
 }
 
 // endRule ends the live claims where selects ($1 is the time) for reason.
 type endRule struct{ where, reason string }
 
-func (s *Service) endWhere(ctx context.Context, rules []endRule, push bool) error {
+// endWhere runs each rule in batches: at most most of them (0: until none
+// is left).
+func (s *Service) endWhere(ctx context.Context, rules []endRule, push bool, most int) error {
 	for _, q := range rules {
-		for {
+		for i := 0; most == 0 || i < most; i++ {
 			n := 0
 			err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 				now := s.now()

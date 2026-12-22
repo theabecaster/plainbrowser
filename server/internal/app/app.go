@@ -543,7 +543,7 @@ func (a *App) buildAuth() error {
 		ValidKey: comments.ValidKey, NewValue: claims.NewValue, Jitter: claims.Jitter,
 		Wake: func() { a.Jobs.Wake("check_site_claims") }}
 	a.Devs.ClaimsDelete = a.Claims.DeleteAccountTx
-	a.Jobs.Add(jobs.Job{Name: "check_site_claims", Interval: time.Minute, Run: a.Claims.Run})
+	a.Jobs.Add(jobs.Job{Name: "check_site_claims", Interval: time.Minute, Leased: true, Run: a.Claims.Run})
 	a.Jobs.Add(jobs.Job{Name: "reconcile_site_claims", Interval: time.Hour, Run: a.Claims.Reconcile})
 	a.Jobs.Add(jobs.Job{Name: "sweep_site_claims", Interval: 24 * time.Hour, Run: a.Claims.Sweep})
 	// People Nearby (docs/research/nearby.md): tokens live minutes; the sweep keeps the table small.

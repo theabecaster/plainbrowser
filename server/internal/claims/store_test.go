@@ -717,6 +717,10 @@ func TestReadUnchanged(t *testing.T) {
 	}
 	root := post(ana, "From the owner", nil)
 	reply := post(ben, "A reply", root)
+	eight := []string{root, reply} // the route takes exactly 8
+	for len(eight) < 8 {
+		eight = append(eight, ids.NewV7(e.clock.Now()).String())
+	}
 	read := func() string {
 		all := ""
 		for _, u := range []*user{nil, ana, ben} {
@@ -726,7 +730,7 @@ func TestReadUnchanged(t *testing.T) {
 			}{
 				{"/v1/comments/read", map[string]any{"host": host}},
 				{"/v1/comments/replies", map[string]any{"host": host, "parent_id": root}},
-				{"/v1/comments/get", map[string]any{"host": host, "ids": []string{root, reply}}},
+				{"/v1/comments/get", map[string]any{"host": host, "ids": eight}},
 				{"/v1/comments/one", map[string]any{"id": reply}},
 			} {
 				r := e.call("POST", q.path, u, q.body)
@@ -820,6 +824,18 @@ func TestBannedOrGoneElsewhere(t *testing.T) {
 	}
 	if n := e.count(`SELECT count(*) FROM site_claims WHERE account_id = $1`, ana.id); n != 1 {
 		t.Fatal("a banned account's claim lost its account")
+	}
+}
+
+// A run that could look at nothing because the database failed is a failed
+// run, never a good one.
+func TestRunReportsCounterError(t *testing.T) {
+	e := newEnv(t)
+	e.start(e.old("ana"), host)
+	e.exec(`UPDATE site_claim_hosts SET next_check = $1`, t0.Add(-time.Minute))
+	e.exec(`ALTER TABLE rate_counters RENAME TO rate_counters_gone`)
+	if err := e.app.Jobs.RunNow(context.Background(), "check_site_claims"); err == nil {
+		t.Fatal("reported as a good run")
 	}
 }
 

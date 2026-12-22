@@ -172,7 +172,7 @@ last_error)`. The rules marked with a spec are that spec's; this table is the ru
 | `expire_ended_sessions` | 1 day | `ended_sessions` rows (why a session ended, auth §7.7) after 90 days, the longest a session lives; a deleted account's rows count from the deletion |
 | `expire_reports` | 1 day | Moderation 9, comment reports too |
 | `expire_comments` | 1 day | Site Comments threads past `expires_at`, in batches of 1,000; replies and likes go with their root. A thread stops being readable at `expires_at`, before the job |
-| `check_site_claims` | 60 s | Nothing. Ends claims whose clock ran out, then asks the three public DNS services about at most 120 due hosts (16 at once, none started after 20 s). No transaction is open during a lookup, and no comment row is ever locked |
+| `check_site_claims` | 60 s | Nothing. Ends claims whose clock ran out, then asks the three public DNS services about at most 120 due hosts (16 at once, none started after 20 s). It runs beside the other jobs (`Job.Leased`) with no connection, advisory lock or transaction held during a lookup, and never locks a comment row |
 | `reconcile_site_claims` | 1 h | Nothing. Ends the live claims of accounts that are banned or gone without the claims step having run (a restore, an older build) |
 | `sweep_site_claims` | 1 day | Ended claims, log rows and unused host rows (4.); clears a gone account from what is left |
 | `report_reminder` | 1 h | Nothing. Moderation 6.1's one "Report waiting" push per report |

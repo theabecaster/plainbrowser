@@ -494,6 +494,7 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         model.refreshJoins()
+        model.listAppears()
         refreshIfStale()
         header.crossfade(with: transitionCoordinator, appearing: true)
     }

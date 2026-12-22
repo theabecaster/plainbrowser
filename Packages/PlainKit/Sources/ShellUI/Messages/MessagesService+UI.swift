@@ -98,6 +98,8 @@ final class MessagesServiceModel: MessagesUIModel {
     var teamLatest: [UUID: TeamLatestLine] = [:]
     /// The chats whose log was read for the list, and the read that counts (a delete ends it).
     @ObservationIgnored var teamLatestReads: [UUID: UUID] = [:]
+    /// Whose logs were read for the list.
+    @ObservationIgnored var teamLatestAccount: String?
     @ObservationIgnored var listHasShown = false
     /// Help chats the list started, so a chat started again after a delete lists after a relaunch
     /// with what its log holds, unopened (one start per chat and run).
@@ -148,7 +150,11 @@ final class MessagesServiceModel: MessagesUIModel {
             guard let self else { return }
             // Another account's Plain Team trust is read again when New Message asks.
             self.lastTeamTrustAsk = nil
-            if !state.isReady || self.teamChats.values.contains(where: { $0.account != state.account?.id.lowercased() }) { self.closeTeamChats() }
+            let account = state.account?.id.lowercased()
+            if !state.isReady || self.teamLatestAccount.map({ $0 != account }) == true || self.teamChats.values.contains(where: { $0.account != account }) {
+                self.closeTeamChats()
+                self.teamLatestAccount = nil
+            }
         }
         // Deleted on another phone: the help chat held here ends, as it does for a delete here
         // (the service erases its log).

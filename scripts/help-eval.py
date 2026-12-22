@@ -352,7 +352,7 @@ def language(message):
     """"es" when the message has a Spanish character, a SPANISH_ALONE word or SPANISH_MIN_WORDS
     Spanish words; else
     "en". Only chooses which answer and lines show; the search and the decision ignore it."""
-    if any(c in SPANISH_CHARS for c in message.lower()):
+    if any(c in SPANISH_CHARS for c in unicodedata.normalize("NFC", message).lower()):
         return "es"
     if any(w in SPANISH_ALONE for w in fold(message)):
         return "es"
@@ -813,15 +813,21 @@ def decide(message, bundle, index, phone=False):
     return dict(out, kind="notSure", line="notSure")
 
 
+def whole_answer(article, lang):
+    """An answer that ends by announcing a list comes with it: the whole article."""
+    short = article["answer"][lang]
+    return article["body"][lang] if short.endswith(":") else short
+
+
 def reply_text(d, bundle, by_id):
     """What the chat shows, for the must / must-not word checks."""
     lines = bundle["lines"][d["lang"]]
     arts = [by_id[i] for i in d["articles"]]
     if d["kind"] == "answer":
-        text = arts[0]["answer"][d["lang"]]
+        text = whole_answer(arts[0], d["lang"])
         return text + (" " + lines["stillWrong"] if d["line"] == "stillWrong" else "")
     if d["kind"] == "mightBe":
-        return lines["mightBe"] + " " + arts[0]["answer"][d["lang"]]
+        return lines["mightBe"] + " " + whole_answer(arts[0], d["lang"])
     if d["kind"] == "clarify":
         return lines["which"].replace("{a}", arts[0]["titles"][d["lang"]]).replace("{b}", arts[1]["titles"][d["lang"]])
     if d["kind"] == "report":

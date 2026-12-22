@@ -535,7 +535,8 @@ struct MessagesAdapterTests {
         #expect(row(relaunched)?.preview.contains("Plain Team.") == false)
         #expect(relaunched.teamChats[chat] == nil, "the chat is not started for it")
 
-        // Deleted elsewhere with the chat unopened: what was read of its log goes.
+        // Deleted elsewhere while the chat opens (no lease yet): what was read of its log goes.
+        #expect(relaunched.team(in: chat)?.entries.isEmpty == true)
         relaunched.closeTeamChats(leases: [])
         #expect(relaunched.teamLatest.isEmpty)
     }

@@ -82,21 +82,23 @@ extension MessagesServiceModel {
     }
 
     func listAppears() {
-        guard !listHasShown else { return }
         listHasShown = true
+        // A read that brought nothing (the engine could not say yet) is tried again.
+        for id in teamLatestReads.keys where teamLatest[id] == nil { teamLatestReads[id] = nil }
         for summary in service.conversations where summary.kind == .dm && summary.preview != nil && summary.peer.map({ service.isPlainTeam($0.id) }) == true {
             if let id = UUID(uuidString: summary.id) { readTeamLatest(id) }
         }
     }
 
     /// Reads the newest words of a help chat not opened in this run from its log, off the main
-    /// thread, once per run; opening the chat takes over from there.
+    /// thread, once it brought them; opening the chat takes over from there.
     func readTeamLatest(_ conversation: UUID) {
         guard teamChats[conversation] == nil, teamLatestReads[conversation] == nil, service.account.isReady,
               let account = service.account.account?.id.lowercased(), let url = teamLogURL(account: account)
         else { return }
         let read = UUID()
         teamLatestReads[conversation] = read
+        teamLatestAccount = account
         let log = service.teamLog, turn = log.account, queued = service.teamLogQueued
         Task { [weak self] in
             let latest = await Task.detached(priority: .userInitiated) { () -> TeamLatestLine? in
@@ -137,18 +139,18 @@ extension MessagesServiceModel {
 
     /// Closes the help chats holding these leases on the log (an erase ended them); nil: all.
     func closeTeamChats(leases: Set<Int>? = nil) {
-        // What the list read of a chat not held goes too: the log it came from is gone or left.
-        for conversation in Set(teamLatest.keys).union(teamLatestReads.keys) where teamChats[conversation] == nil {
-            noteTeamLatest(nil, in: conversation)
-        }
         for (conversation, held) in teamChats where leases?.contains(held.chat.logLease) ?? true {
             held.chat.close()
             teamChats[conversation] = nil
             noteTeamAsked(false, in: conversation)
-            noteTeamLatest(nil, in: conversation)
             // Ended (a delete, a sign-out): the list may start it again when it lists empty.
             teamStartedForList.remove(conversation)
         }
+        // What the list read of a log goes with it, also for a chat still opening: only the words a
+        // chat left open holds stay.
+        teamLatestReads = [:]
+        let left = teamChats.compactMapValues(\.chat.latest)
+        if teamLatest != left { teamLatest = left }
     }
 
     /// Plain Team's own messages with their marks: nothing under anything Abe wrote, "Automatic"

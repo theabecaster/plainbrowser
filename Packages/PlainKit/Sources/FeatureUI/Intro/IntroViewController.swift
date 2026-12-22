@@ -623,6 +623,8 @@ public final class IntroViewController: UIViewController {
     /// step lifts away first; the app then dissolves the window (`dissolve`).
     private func updateFinished(completed: Bool) {
         let reason = model.exitReason
+        // Again at its end, which may be a day later.
+        if model.steps.contains(.defaultBrowser) { IntroGate.noteDefaultPageShown() }
         music?.end(reason == .done ? .resolve : .fade)
         view.isUserInteractionEnabled = false
         presentedViewController?.dismiss(animated: true)

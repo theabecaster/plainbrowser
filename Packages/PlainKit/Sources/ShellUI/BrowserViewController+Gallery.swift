@@ -79,10 +79,6 @@ final class TabsUIState: Observable {
     var startShortcuts: [StartShortcut]?
     /// The unread count the start screen's Messages shortcut shows, as last applied.
     var startMessagesBadge = MessagesUnread.none
-    /// Whether the default-browser card may show on a regular start screen
-    /// (`DefaultBrowserPrompts.showsEmptyTabCard()`), read once and again on
-    /// `DefaultBrowserPrompts.changed` (closed, retired, or the system's first answer).
-    var defaultBrowserCardAllowed: Bool?
     /// The private start screen is on screen: drawn dark, it wants the light status bar.
     var prefersLightStatusBar = false
     /// A toast that waits while the gallery or a sheet is up (it could not act from there); the
@@ -851,6 +847,7 @@ extension BrowserViewController: GalleryHost {
             // window's is named.
             start.setPrivate(showsPrivateMode)
             updateStartScreenMessage()
+            if start.offer != nil { noteDefaultAskInSight() }
         }
         updateStatusBarForStart()
         // Over a blank tab's web view, under the page-state message.
@@ -880,21 +877,19 @@ extension BrowserViewController: GalleryHost {
     }
 
     /// The default-browser card on a regular start screen, in place of its sentence and Search
-    /// button (state rules, start screen), behind `DefaultBrowserPrompts.showsEmptyTabCard()`.
+    /// button (state rules, start screen): the first later ask, with the field closed.
     func updateStartOffer(animated: Bool) {
         let start = tabsUI.start
         let shows = startShowsOffer(private: start.isPrivate, profile: session.tabs.activeProfile)
         guard shows != (start.offer != nil) else { return }
         start.setOffer(shows ? startOffer() : nil, animated: animated)
+        noteDefaultAskInSight()
     }
 
     /// Whether a start screen in that mode and profile shows the default-browser card: a regular
     /// one whose sentence names no profile (that sentence keeps a search out of the wrong one).
     func startShowsOffer(private isPrivate: Bool, profile: ProfileID) -> Bool {
-        if tabsUI.defaultBrowserCardAllowed == nil {
-            tabsUI.defaultBrowserCardAllowed = DefaultBrowserPrompts.showsEmptyTabCard()
-        }
-        guard tabsUI.defaultBrowserCardAllowed == true, !isPrivate else { return false }
+        guard laterDefaultAsk == .first, !isPrivate else { return false }
         return startScreenMessage(private: false, profile: profile) == EmptyTabView.defaultMessage
     }
 
@@ -903,27 +898,17 @@ extension BrowserViewController: GalleryHost {
         EmptyTabView.Offer(
             message: DefaultBrowserPrompts.cardMessage, buttonTitle: DefaultBrowserPrompts.cardButtonTitle,
             buttonID: DefaultBrowserPrompts.cardButtonID, closeID: DefaultBrowserPrompts.cardCloseID,
-            action: { DefaultBrowserPrompts.openSettings() },
+            // The trip's answer needs no words here: the ask is over once Settings opened.
+            action: { DefaultBrowserPrompts.openSettings(for: .first, trip: DefaultBrowserPrompts.beginTrip()) },
             close: {
                 Signposts.signposter.emitEvent(Signposts.defaultBrowserCardClose)
-                DefaultBrowserPrompts.dismissEmptyTabCard()
+                DefaultBrowserPrompts.endAsk(.first)
             }
         )
     }
 
-    /// The card was closed (here or in another window), retired (Plain is the default), or the
-    /// system's first answer let it show: it leaves or arrives with its usual motion, and the empty
-    /// tabs' cards are drawn again.
-    func defaultBrowserPromptsChanged() {
-        let allowed = DefaultBrowserPrompts.showsEmptyTabCard()
-        guard allowed != tabsUI.defaultBrowserCardAllowed else { return }
-        tabsUI.defaultBrowserCardAllowed = allowed
-        updateStartOffer(animated: true)
-        scheduleStartLookRefresh()
-    }
-
     /// Asks the system whether Plain is the default, when an answer is due (after the launch, and
-    /// back from Settings after the card's button): never on the launch path or the main thread.
+    /// back from Settings after an offer's button): never on the launch path or the main thread.
     func refreshDefaultBrowserStatus() {
         Task { await DefaultBrowserPrompts.refreshStatusIfDue() }
     }

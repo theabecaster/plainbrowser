@@ -128,6 +128,8 @@ extension BrowserViewController {
             launchUI.heldBarGroups = nil
         }
         if reload { pill.textField.reloadInputViews() }
+        // The field is in sight from now on.
+        noteDefaultAskInSight()
     }
 
     // MARK: Update intros (docs/research/update-intro.md §3.4, §3.5)

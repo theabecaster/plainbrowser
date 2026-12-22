@@ -220,6 +220,7 @@ extension BrowserViewController {
     /// The open is over: the field is at rest, so its text is selected now (during the motion a
     /// keystroke replaced it all the same) and the caret shows.
     private func searchSheetDidSettleOpen() {
+        noteDefaultAskInSight()
         pill.holdSelectionHighlight(false)
         if let opened = focusUI.pendingSelection {
             focusUI.pendingSelection = nil
@@ -256,6 +257,7 @@ extension BrowserViewController {
         // The bar's shape changed since (a page committed during the close): it reflows now.
         ui.barBeside = nil
         updateBarShapeIfNeeded()
+        noteDefaultAskInSight()
     }
 
     /// Reads where the pill rests now by laying the resting chrome out once and the open one
@@ -576,7 +578,12 @@ extension BrowserViewController {
     /// The field's microphone: wires it once and finds out whether dictation can run here.
     func prepareDictation() {
         let dictation = focusUI.dictation
-        dictation.onChange = { [weak self] in self?.updateFieldAccessory() }
+        dictation.onChange = { [weak self] in
+            guard let self else { return }
+            updateFieldAccessory()
+            // The field is in use: the default-browser ask gives way, as to typing.
+            if focusUI.dictation.isListening { dropDefaultAskRow() }
+        }
         dictation.onText = { [weak self] text in
             guard let self, self.isEditingAddress else { return }
             self.pill.textField.text = text

@@ -190,6 +190,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     private var didWarmUp = false
     /// The search sheet's open and close: one progress value, driven frame by frame (`+SearchSheet`).
     let sheetUI = SearchSheetUIState()
+    /// The later default-browser asks (`+DefaultAsk`).
+    let defaultAsk = DefaultAskState()
     private var collapse = ChromeCollapse()
     private var collapseInterval: OSSignpostIntervalState?
     /// Runs the toolbar snap frame by frame, so a drag can take the bar from where it is on screen.
@@ -401,6 +403,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         data.observeSettings { [weak self] in self?.settingsDidChange() }
         observeAppearance()
         observeStartLook()
+        observeDefaultAsk()
 
         tabsUI.swipe.browser = self
         tabsUI.swipe.install(on: [pill, buttonBar])
@@ -481,7 +484,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         finishProfileDeletions()
         // Another app may have copied a link (checked without reading it).
         refreshCopiedLink()
-        // Back from Settings after Set as Default Browser: the card goes if Plain is the default.
+        // A new day may bring a later ask or end one; and back from Settings after Set as Default
+        // Browser, the system is asked.
+        defaultAskMayHaveChanged()
         refreshDefaultBrowserStatus()
     }
 
@@ -1213,6 +1218,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // The content is already in memory (`refreshFocusContent`); only the pasteboard is asked
         // again, without reading it.
         refreshCopiedLink()
+        decideDefaultAskForOpening()
         queryChanged()
         // The rows are in place on the sheet's first frame.
         sheet.applyPendingNow()
@@ -1352,6 +1358,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // empty field, until the user types.
         let isCurrentAddress = !query.isEmpty && query == pageAddress?.absoluteString
         sheet.setFavoritesAllowed(query.isEmpty || isCurrentAddress)
+        // Typed, pasted or said, a space too: the default-browser ask gives way for this opening.
+        if !query.isEmpty { endDefaultAskRow() }
         // Copy sits in the field while it still shows the page's own address; an empty field
         // offers its options; a typed one, the clear button.
         updateFieldAccessory()
@@ -1602,6 +1610,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         if !editing {
             launchUI.isFreshSearch = false
             focusUI.intent = nil
+            endDefaultAskRow()
         }
         guard changed || !animated else { return }
         // Editing is a mode: the bar's controls and gestures follow the rules for it, and the start

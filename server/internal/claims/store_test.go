@@ -779,7 +779,7 @@ func (e *env) device(u *user) ids.ID {
 
 // pushes are the bodies queued for a device, oldest first.
 func (e *env) pushes(d ids.ID) string {
-	return e.text(`SELECT coalesce(string_agg(body, '|' ORDER BY id), '') FROM push_jobs WHERE device_id = $1 AND kind = 'o' AND seq = 1`, d)
+	return e.text(`SELECT coalesce(string_agg(replace(body, '%@', coalesce(site, '')), '|' ORDER BY id), '') FROM push_jobs WHERE device_id = $1 AND kind = 'o' AND seq = 1`, d)
 }
 
 // §3.5, §5.4: a claim's pushes go to the claimant's own devices and name

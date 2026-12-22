@@ -1,6 +1,6 @@
 # Terms of Use
 
-Updated December 12, 2026.
+Updated December 22, 2026.
 
 These terms apply when you use Plain's Messages and Site Comments. Browsing with Plain needs no account and no agreement beyond the app's license. By creating or using an account, you agree to them.
 
@@ -33,9 +33,16 @@ Plain does not tolerate objectionable content or abusive users. In Messages and 
 
 ## If you see it
 
-- **Report** it: in Messages, long press the message (or open the chat's menu) and choose Report; in Site Comments, open the comment's menu and choose Report. **Block** the person from the chat's menu or the comment's menu: they can no longer message you, and their comments leave your view.
+- **Report** it: in Messages, long press the message (or open the chat's menu) and choose Report; in Site Comments, open the comment's menu and choose Report. **Block** the person from the chat's menu or the comment's menu: they can no longer message you, and their comments leave your view. On a site its owner manages, the owner can hide a comment; Report still goes to Plain.
 - Plain reads every report and acts within 24 hours: it removes content that breaks these rules and ends the accounts of people who post it. Plain does not read your messages: it sees only what a report sends, and what you send to Plain Team (your choice about AI answers, the questions you agree to send for answers with AI, what you send with Send to Abe, and messages written to Plain Team from an older version of Plain).
 - Messages are end-to-end encrypted, so Plain cannot filter them; requests from people you have not accepted carry one message until you accept. Site Comments are public: Plain refuses comments with words and links it does not allow, and limits how fast anyone can post.
+
+## If you own a site
+
+- You can manage your site's comments in Plain by adding a record to its domain. Do this only for sites you control. The record must stay in place; when Plain no longer finds it, your control ends.
+- You can hide comments, pin one, slow the thread or turn it off. The comments do not become yours: they stay public comments from people who use Plain, and Plain decides what is removed.
+- Do not use these controls to harass anyone. Plain may end your control of a site at any time.
+- Your own comments follow Plain's rules and can be reported like anyone's.
 
 ## Your content
 

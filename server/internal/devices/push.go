@@ -314,9 +314,10 @@ func (s *Service) dropPushBetween(ctx context.Context, tx pgx.Tx, a, b ids.ID) e
 
 // The payload (wire §13). Members are in the order every JSON answer has.
 type pushAlert struct {
-	Body   string `json:"body,omitempty"`
-	LocKey string `json:"loc-key,omitempty"`
-	Title  string `json:"title,omitempty"`
+	Body    string   `json:"body,omitempty"`
+	LocArgs []string `json:"loc-args,omitempty"`
+	LocKey  string   `json:"loc-key,omitempty"`
+	Title   string   `json:"title,omitempty"`
 }
 
 type pushAPS struct {
@@ -824,7 +825,10 @@ func (s *Service) preparePush(ctx context.Context, tx pgx.Tx, j pushJob, batch *
 		// The owner push (moderation 6.1): no user data, no mutable-content.
 		payload.APS.Alert = pushAlert{Title: "Plain", Body: *j.Body}
 		if j.Site != nil {
+			// A site claim's alert: its body is the English words with %@ for
+			// the site, and is the key of their translation in the app.
 			payload.Site = *j.Site
+			payload.APS.Alert = pushAlert{Title: "Plain", LocKey: *j.Body, LocArgs: []string{*j.Site}}
 		}
 		n.CollapseID = "report"
 		if j.Seq > 0 {

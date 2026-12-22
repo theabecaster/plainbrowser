@@ -1,7 +1,8 @@
 // Package web serves Plain's few web routes on the apex host
 // (docs/research/share-plain.md §4): /get, /get/go, /get.png, /join,
-// /@<handle>, /c (a shared comment, site-comments §9), /support, /privacy,
-// /terms (legal.go), the email's mark and the association file. They are constants served from memory: no database, no disk,
+// /@<handle>, /c (a shared comment, site-comments §9), /support, /site (what
+// a site claim's DNS record does, site-claim-design §4), /privacy, /terms
+// (legal.go), the email's mark and the association file. They are constants served from memory: no database, no disk,
 // no cookie. Only the route name is ever logged.
 package web
 
@@ -149,7 +150,7 @@ var pageTemplate = template.Must(template.New("page").Parse(`<!doctype html>
 {{if .Refresh}}<meta http-equiv="refresh" content="0; url=/get/go">
 {{end}}<style>{{.Style}}</style>
 </head>
-<body><main id="m"{{if .Open}} data-s="{{.Scheme}}"{{if .Handle}} data-h="{{.Handle}}"{{end}}{{if .Comment}} data-c="1"{{end}}{{end}}><h1>{{.Heading}}</h1>{{if .Lead}}<p>{{.Lead}}</p>{{end}}{{if .Unavailable}}<p>Plain isn't available yet.</p>{{else}}{{if .Link}}<a href="/get/go">Get Plain</a>{{end}}{{end}}{{if .Email}}<p>Questions, reports and appeals: {{.Email}}</p>{{end}}{{if .Open}}<p id="t">{{if .Then}}{{.Then}}{{else}}Then come back here and tap Open in Plain.{{end}}</p><a id="o" hidden>Open in Plain</a>{{end}}</main>{{if .Open}}<script>{{.Script}}</script>{{end}}</body>
+<body><main id="m"{{if .Open}} data-s="{{.Scheme}}"{{if .Handle}} data-h="{{.Handle}}"{{end}}{{if .Comment}} data-c="1"{{end}}{{end}}><h1>{{.Heading}}</h1>{{if .Lead}}<p>{{.Lead}}</p>{{end}}{{.Body}}{{if .Unavailable}}<p>Plain isn't available yet.</p>{{else}}{{if .Link}}<a href="/get/go">Get Plain</a>{{end}}{{end}}{{if .Email}}<p>Questions, reports and appeals: {{.Email}}</p><p>Own a site? <a href="/site">Manage its comments in Plain.</a></p>{{end}}{{if .Open}}<p id="t">{{if .Then}}{{.Then}}{{else}}Then come back here and tap Open in Plain.{{end}}</p><a id="o" hidden>Open in Plain</a>{{end}}</main>{{if .Open}}<script>{{.Script}}</script>{{end}}</body>
 </html>
 `))
 
@@ -166,8 +167,9 @@ type pageData struct {
 	Comment     bool
 	Email       template.HTML // the support link, kept from Cloudflare's email obfuscation (supportLink)
 	Heading     string
-	Lead        string // one line under the heading (a /@handle page: what the link is for)
-	Then        string // the line between the buttons, when the page's own differs
+	Lead        string        // one line under the heading (a /@handle page: what the link is for)
+	Body        template.HTML // /site's own paragraphs (siteText)
+	Then        string        // the line between the buttons, when the page's own differs
 	Style       template.CSS
 	Script      template.JS
 }
@@ -182,6 +184,15 @@ func supportLink(email string) template.HTML {
 	return template.HTML(`<!--email_off--><a href="mailto:` + e + `">` + e + `</a><!--/email_off-->`)
 }
 
+// siteText is /site: for the person who is asked to add a site claim's DNS
+// record (docs/research/site-claim-design.md §4). It looks nothing up, takes
+// no parameter and says nothing about who asked. The words are the owner's
+// (approved 2026-12-22).
+const siteText = `<p>People who use Plain can comment on any website. If the site is yours, you can manage its comments.</p>` +
+	`<p><strong>What the record does.</strong> It is one TXT record at your domain. It tells Plain that the person who sent it to you may manage the site's comments: hide a comment, pin one, slow the thread or turn it off. It changes nothing else about your site or your email.</p>` +
+	`<p><strong>Add it only if you know who sent it.</strong></p>` +
+	`<p><strong>To take it back,</strong> delete the record. Plain checks it every day, and stops the person's control when it is gone.</p>`
+
 // Site is the rendered web host.
 type Site struct {
 	cfg       Config
@@ -190,6 +201,7 @@ type Site struct {
 	goPage    []byte // /get/go's answer without a target
 	join      []byte
 	comment   []byte
+	site      []byte
 	support   []byte // nil: no support address is configured
 	privacy   []byte
 	terms     []byte
@@ -235,6 +247,8 @@ func New(cfg Config) *Site {
 		s.support = s.render(pageData{Description: "Help with Plain.", Path: "/support", Heading: "Plain support",
 			Link: false, Email: supportLink(cfg.SupportEmail)})
 	}
+	s.site = s.render(pageData{Description: "Manage your site's comments in Plain.", Path: "/site", Heading: "Manage your site's comments",
+		Body: siteText, Link: s.target != "", Unavailable: s.target == ""})
 	// /c: one static page for every shared comment (site-comments §9). It
 	// shows no comment; the host and the id stay in the fragment, which no
 	// server or edge log sees.
@@ -276,6 +290,7 @@ const (
 	routeHandle  = "/@{handle}"
 	routeAASA    = "/.well-known/apple-app-site-association"
 	routeSupport = "/support"
+	routeSite    = "/site"
 	routeOther   = "web"
 )
 
@@ -302,6 +317,8 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		route = routeAASA
 	case path == routeSupport && s.support != nil:
 		route = routeSupport
+	case path == routeSite:
+		route = routeSite
 	case path == routePrivacy:
 		route = routePrivacy
 	case path == routeTerms:
@@ -355,6 +372,8 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.page(w, r, s.comment, s.cspScript, "public, max-age=300")
 	case routeSupport:
 		s.page(w, r, s.support, s.cspPlain, "public, max-age=300")
+	case routeSite:
+		s.page(w, r, s.site, s.cspPlain, "public, max-age=300")
 	case routePrivacy:
 		s.page(w, r, s.privacy, s.cspDoc, "public, max-age=300")
 	case routeTerms:

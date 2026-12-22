@@ -674,7 +674,7 @@ func (s *Service) endHeld(ctx context.Context, tx pgx.Tx, now time.Time, cs []*r
 				return err
 			}
 			if push && c.Account != ids.Nil {
-				if err := pushTo(ctx, tx, now, c.Account, c.Host, "You no longer manage "+c.Host+"."); err != nil {
+				if err := pushTo(ctx, tx, now, c.Account, c.Host, pushEnded); err != nil {
 					return err
 				}
 			}
@@ -689,6 +689,14 @@ func logRow(ctx context.Context, tx db.Querier, now time.Time, claim ids.ID, hos
 		now, claim, host, actor, action, sptr(detail))
 	return err
 }
+
+// What a claim tells its account. The words are keys of the app's own
+// strings, with %@ for the site.
+const (
+	pushFound   = "%@ is yours to manage."
+	pushMissing = "Plain can't find %@'s record."
+	pushEnded   = "You no longer manage %@."
+)
 
 // pushTo queues one alert to the account's own devices (§3.5: pushes go
 // to the claimant only and name the host, never an account). seq 1 gives
@@ -850,18 +858,18 @@ func (s *Service) apply(ctx context.Context, host string, seq int64, l Lookup, l
 			}
 			switch {
 			case e.Action == Active:
-				if err := pushTo(ctx, tx, now, c.Account, host, host+" is yours to manage."); err != nil {
+				if err := pushTo(ctx, tx, now, c.Account, host, pushFound); err != nil {
 					return err
 				}
 				if err := ownerPush(ctx, tx, now); err != nil {
 					return err
 				}
 			case e.Action == Paused:
-				if err := pushTo(ctx, tx, now, c.Account, host, "Plain can't find "+host+"'s record."); err != nil {
+				if err := pushTo(ctx, tx, now, c.Account, host, pushMissing); err != nil {
 					return err
 				}
 			case e.Action == Ended && before[e.Index].Holds():
-				if err := pushTo(ctx, tx, now, c.Account, host, "You no longer manage "+host+"."); err != nil {
+				if err := pushTo(ctx, tx, now, c.Account, host, pushEnded); err != nil {
 					return err
 				}
 			}

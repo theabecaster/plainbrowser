@@ -16,6 +16,7 @@ public struct FavoritesEditor: View {
     @State private var renaming: Favorite?
     @State private var newTitle = ""
     @State private var editMode: EditMode
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Opens Import from Another Browser; the empty list offers it (where people look for the
     /// bookmarks they had). Nil leaves it out.
     private let onImport: (() -> Void)?
@@ -48,7 +49,7 @@ public struct FavoritesEditor: View {
                 .paperRows()
             }
             .environment(\.editMode, $editMode)
-            .animation(.snappy(duration: 0.25), value: isEditing)
+            .animation(reduceMotion ? nil : Motion.reflow, value: isEditing)
             .paperSheet()
             .overlay {
                 if model.loadFailed {

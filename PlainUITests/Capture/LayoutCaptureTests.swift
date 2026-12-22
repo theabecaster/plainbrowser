@@ -53,13 +53,11 @@ final class LayoutCaptureTests: XCTestCase {
         for _ in 0..<3 { sheet.swipeUp() }
         pause(1)
         attachEveryScreen("settings-end")
-        // A tap on a menu row's symbol, left of its words, opens the menu as one on its words does.
+        // The whole menu row opens the menu, its symbol too: a tap near the row's leading edge.
         let menuRow = app.buttons["settings.appearance"].firstMatch
         for _ in 0..<6 where !(menuRow.exists && menuRow.isHittable) { sheet.swipeDown(velocity: .slow) }
-        let card = app.buttons["settings.autoFill"].firstMatch
-        let x = (card.exists ? card.frame.minX : sheet.frame.minX + 32) + 14
-        app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
-            .withOffset(CGVector(dx: x, dy: menuRow.frame.midY)).tap()
+        menuRow.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 14, dy: 0)).tap()
+        XCTAssertTrue(app.buttons[L("Dark")].firstMatch.waitFor(timeout: 3), "a tap on the symbol opens the menu")
         pause(1)
         attachEveryScreen("settings-symbol-tap")
     }

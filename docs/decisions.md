@@ -20075,7 +20075,6 @@ On a phone with the 1.0 code, after Not Now, "How do I open a private tab?" got 
 - **An answer that ends with a colon** (What Plain can do) comes with its list: the whole article (`wholeAnswer`).
 - **The help's own words did not change.** A changed article shuts production's AI until the paid evals are recorded, so the questions only new keys can fix ("Is Plain free?", "¿Cómo envío un mensaje?") wait for the next help change.
 - **The list's row.** The help chat's questions and answers live in its log on the phone, not among the messages, so the engine's row kept the welcome. The model lays the log's newest words and time over the row. A chat not opened in this run has its log read once, off the main thread, when the Messages list first shows; nothing is read at launch.
-||||||| fc6c2b718
 
 ## Large text on the Duo: the page sheet, the strip, the camera question (2026-12-21, duo-ax-layout)
 
@@ -20096,7 +20095,6 @@ On a phone with the 1.0 code, after Not Now, "How do I open a private tab?" got 
   sizes it runs 10 pt off the left edge. It is a plain `UIAlertController`; the same alert in an empty
   window with none of Plain's views gets the same frame (x -10, y 54, 402 by 537): iOS centers a 402 pt
   alert in the 382 pt beside its column. Its words and buttons stay on screen. Left as it is.
-||||||| fc6c2b718
 
 ## Browse for Me right after dictation (2026-12-21)
 
@@ -20160,3 +20158,32 @@ default browser, then the account.
   docs/research/update-intro.md, "Setup").
 - `IntroGate.finishedAtKey` keeps when the intro ended, for the later asks planned in the search
   sheet.
+
+## Dictate waits for the person (2026-12-21)
+
+- **30 s without a new word ends it, before or after speech** (`dictationQuietEnd`), the limit Apple
+  documents for the keyboard's own dictation. It was 2 s, which cut people off while they thought;
+  the old comment that the keyboard does the same was wrong. A pause never searches by itself.
+- **One nudge.** Nothing heard for 8 s: the microphone swells once with one light haptic, once per
+  run; under Reduce Motion it dims and comes back. No sound: the open microphone would hear it. iOS
+  mutes haptics while recording, so they are let through for that moment only. After words, a
+  pause does nothing.
+- **The end is seen.** The filled microphone fades to its resting look before the clear button takes
+  its place; a soft haptic and VoiceOver's "Dictation stopped" follow once the microphone is free.
+- **It ends at once** on a tap on the microphone, Return, a row, Browse for Me, typing, the field
+  closing, a call, and the window's background. The last is explicit: Plain may play audio in the
+  background, so iOS would let it go on listening behind the lock screen.
+- **Words before a pause stay** (`DictationTranscript`). On iOS 17 and 18, developers report that the
+  on-device recogniser starts over after a pause and the earlier words are lost. Plain keeps each
+  utterance and adds the next, whether the recogniser starts over or runs on. A recogniser that ends
+  by itself is followed by another on the same microphone, unless two in a row last under a second.
+  Chinese, Japanese and Thai are compared by character and joined with no space: the recogniser
+  listens in the phone's own language.
+  The log (category `dictation`) gives word counts after each pause, never the words.
+- **Dictation off (201) points at the keyboard's microphone.** On a test iPhone, with Plain's
+  microphone and speech permissions on and iOS's Dictation switch on in Settings, Dictate still
+  failed with `kLSRErrorDomain` 201 (19:02 and 19:05). After the keyboard's own microphone was
+  tapped and Dictation turned on there, it listened to its quiet end, twice. So the note says
+  "Dictation is off. Tap the mic on the keyboard to turn it on.", clear of the keyboard, for 8 s. With
+  no on-screen keyboard it still names Settings. This replaces the wording in "Dictate answers every
+  tap".

@@ -157,8 +157,8 @@ public nonisolated enum SystemAccessRules {
 
 /// Why Dictate could not listen although Plain may use the microphone and speech recognition.
 public nonisolated enum DictationFailure: Sendable, Equatable {
-    /// Dictation is off for the whole phone (Settings > General > Keyboard): the recogniser starts
-    /// and gives up at once.
+    /// Dictation is off for the whole phone: the recogniser starts and gives up at once. The
+    /// keyboard's own microphone turns it on; the switch in Settings alone did not (2026-12-21).
     case dictationOff
     /// Anything else: the language's files are missing, a call holds the microphone, the
     /// recogniser failed.
@@ -178,10 +178,16 @@ public nonisolated enum DictationFailure: Sendable, Equatable {
         }
     }
 
-    /// No button: Plain's page in Settings can't turn Dictation on.
-    public var notice: SystemAccessNotice {
+    /// No button: Plain's page in Settings can't turn Dictation on. `keyboardIsUp`: the keyboard,
+    /// with its microphone, is on screen.
+    public func notice(keyboardIsUp: Bool) -> SystemAccessNotice {
         switch self {
-        case .dictationOff: SystemAccessNotice(message: "Dictation is off. Turn it on in Settings.", opensSettings: false)
+        case .dictationOff:
+            SystemAccessNotice(
+                message: keyboardIsUp
+                    ? "Dictation is off. Tap the mic on the keyboard to turn it on." : "Dictation is off. Turn it on in Settings.",
+                opensSettings: false
+            )
         case .unavailable: SystemAccessNotice(message: "Dictation isn't available right now.", opensSettings: false)
         }
     }

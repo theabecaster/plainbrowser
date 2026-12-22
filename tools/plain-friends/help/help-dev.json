@@ -11240,7 +11240,7 @@
    "name": "Messages",
    "where": "Bar, Messages",
    "does": "opens Messages; tap again to go back to the page; a link from another app closes it",
-   "shows": "in every bar wherever Messages is offered, on pages and new tabs, private too; steps away only with the bar (typing over a page, Find on Page); beside the field when typing on a new tab",
+   "shows": "in every bar wherever Messages is offered, on pages and new tabs, private too; steps away only with the bar (typing an address, Find on Page)",
    "article": "messages"
   },
   {
@@ -15445,6 +15445,11 @@
      "kind": "Fixed",
      "article": "side-pane",
      "text": "The last tab is no longer cut off while the side pane opens."
+    },
+    {
+     "kind": "Changed",
+     "article": "address-suggestions",
+     "text": "The Messages button no longer sits beside the search field while you type."
     }
    ]
   }

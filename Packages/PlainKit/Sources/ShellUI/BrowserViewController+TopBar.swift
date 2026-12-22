@@ -359,7 +359,6 @@ extension BrowserViewController {
         guard top.pillOpen.count == 2 else { return }
         let clearance = given ?? duo.topGeometry?.rowClearance ?? (leading: 0, trailing: 0)
         let room = sheet.cancelWidth + SearchSheet.dropdownMargin
-            + (sheetUI.showsMessages ? SearchSheet.messagesRoom : 0)
         let isRTL = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
         Self.set(top.pillOpen[0], -(Spacing.m + room))
         Self.set(top.pillOpen[1], -((isRTL ? clearance.leading : clearance.trailing) + room))

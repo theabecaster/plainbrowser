@@ -26,6 +26,37 @@ public enum ListSource: Equatable, Sendable {
     }
 }
 
+/// Where each list of an offer came from. A `device_list` row gives its queue number to the list it
+/// carried and to no other: lists fetched to fill the gap before it, and any after it, are out of
+/// band until their own rows come.
+struct ListPlaces {
+    let source: ListSource
+    /// The version the row carried; nil when every list has the one source.
+    var row: UInt64?
+    var nowMs: UInt64 = 0
+
+    func callAsFunction(_ list: SignedDeviceList) -> ListSource {
+        guard let row, list.list.version != row else { return source }
+        return .outOfBand(nowMs: nowMs)
+    }
+}
+
+/// Signatures checked before a write transaction, by list hash (the hash covers the signature). A
+/// list it does not name is checked when it is met: a shorter set only costs time.
+public struct CheckedSignatures: Sendable {
+    private var passed: Set<Bytes32> = []
+
+    public init(_ lists: some Sequence<SignedDeviceList> = []) { add(lists) }
+
+    public mutating func add(_ lists: some Sequence<SignedDeviceList>) {
+        for list in lists where list.isSignedByOwnKey { passed.insert(list.listHash) }
+    }
+
+    func callAsFunction(_ list: SignedDeviceList) -> Bool {
+        (!passed.isEmpty && passed.contains(list.listHash)) || list.isSignedByOwnKey
+    }
+}
+
 public enum ListRefusal: Error, Equatable, Sendable {
     case wrongAccount
     case badSignature
@@ -71,12 +102,12 @@ enum ListSuccession {
 
     static func validate(
         _ next: SignedDeviceList, after prev: SignedDeviceList, removedEver: Set<ID16>, everSeen: Set<ID16>,
-        earlierKeys: Set<Bytes32>
+        earlierKeys: Set<Bytes32>, signed: CheckedSignatures = .init()
     ) -> Result<Step, ListRefusal> {
         let a = prev.list, b = next.list
         guard b.accountID == a.accountID else { return .failure(.wrongAccount) }
         guard b.version == a.version + 1, b.prevHash == prev.listHash else { return .failure(.fork) }
-        guard next.isSignedByOwnKey else { return .failure(.badSignature) }
+        guard signed(next) else { return .failure(.badSignature) }
         let before = Set(a.devices.map(\.deviceID))
         let after = Set(b.devices.map(\.deviceID))
         guard after.isDisjoint(with: removedEver) else { return .failure(.removedDeviceReturned) }
@@ -106,11 +137,11 @@ enum ListSuccession {
     }
 
     /// A whole chain from version 1, link by link, each list under its own key (§5 "Forks").
-    static func validateFromFirst(_ chain: [SignedDeviceList]) -> Bool {
-        guard let first = chain.first, first.list.version == 1, first.isSignedByOwnKey else { return false }
+    static func validateFromFirst(_ chain: [SignedDeviceList], signed: CheckedSignatures = .init()) -> Bool {
+        guard let first = chain.first, first.list.version == 1, signed(first) else { return false }
         var removedEver = Set<ID16>(), everSeen = Set(first.list.devices.map(\.deviceID)), keys = Set<Bytes32>()
         for (prev, next) in zip(chain, chain.dropFirst()) {
-            switch validate(next, after: prev, removedEver: removedEver, everSeen: everSeen, earlierKeys: keys) {
+            switch validate(next, after: prev, removedEver: removedEver, everSeen: everSeen, earlierKeys: keys, signed: signed) {
             case .failure: return false
             case .success(.sameKey(_, let removed)): removedEver.formUnion(removed)
             case .success(.replacement(let removed)):
@@ -141,6 +172,9 @@ public struct ContactTrust: Equatable, Sendable {
         /// replaces): it waits for the person, also across a relaunch ("hold only verified
         /// friends").
         public var wasVerified = false
+        /// The pinned key itself was checked when this change came: an Accept of a device change
+        /// on that key keeps the mark. `wasVerified` alone can stand for another key of theirs.
+        public internal(set) var pinWasVerified = false
         public var head: SignedDeviceList { chain[chain.count - 1] }
     }
 
@@ -168,7 +202,11 @@ public struct ContactTrust: Equatable, Sendable {
     /// First contact: the list verifies with its own key and is pinned as `tofu`. With a Passport
     /// code, a matching key fingerprint pins `verified`; a mismatch refuses the add.
     public init(firstContact list: SignedDeviceList, codeFingerprint: String? = nil) throws {
-        guard list.isSignedByOwnKey else { throw PinError.badSignature }
+        try self.init(firstContact: list, codeFingerprint: codeFingerprint, signed: .init())
+    }
+
+    init(firstContact list: SignedDeviceList, codeFingerprint: String? = nil, signed: CheckedSignatures) throws {
+        guard signed(list) else { throw PinError.badSignature }
         if let codeFingerprint {
             guard SafetyNumber.codeFingerprint(accountKey: list.list.accountKey) == codeFingerprint else {
                 throw PinError.fingerprintMismatch
@@ -208,6 +246,10 @@ public struct ContactTrust: Equatable, Sendable {
     /// A list from a `device_list` row, a 409 or a fetch, with any lists between the accepted one
     /// and it. Ascending by version; lists this device already holds may be included.
     public mutating func offer(_ lists: [SignedDeviceList], source: ListSource) -> ListOutcome {
+        offer(lists, places: ListPlaces(source: source))
+    }
+
+    mutating func offer(_ lists: [SignedDeviceList], places: ListPlaces, signed: CheckedSignatures = .init()) -> ListOutcome {
         guard let target = lists.max(by: { $0.list.version < $1.list.version }) else { return .unchanged }
         guard lists.allSatisfy({ $0.list.accountID == accountID }) else { return .refused(.wrongAccount) }
         let base = candidate?.chain ?? chain
@@ -217,6 +259,7 @@ public struct ContactTrust: Equatable, Sendable {
             let mine = base.first { $0.list.version == target.list.version } ?? held(version: target.list.version)
             guard let mine else { return .refused(.rollback) }
             guard mine.listHash == target.listHash else { return .refused(.fork) }
+            let source = places(target)
             if case .queueRow(let q) = source {
                 settleRemovals(of: target, at: q)
                 // The row of a candidate list first learned out of band gives it its queue position.
@@ -241,19 +284,19 @@ public struct ContactTrust: Equatable, Sendable {
         var removedEver = Set(removed.keys)
         var seen = everSeen.union(base.flatMap { $0.list.devices.map(\.deviceID) })
         var earlierKeys = retiredKeys.union(history.map(\.list.accountKey)).union(base.map(\.list.accountKey))
-        var added = [ID16](), left = [ID16](), replaced = false
+        var added = [ID16](), left = [(device: ID16, removal: Removal)](), replaced = false
         for next in extension_ {
             if retiredKeys.contains(next.list.accountKey) { return .refused(.retiredKey) }
             earlierKeys.remove(prev.list.accountKey)
-            switch ListSuccession.validate(next, after: prev, removedEver: removedEver, everSeen: seen, earlierKeys: earlierKeys) {
+            switch ListSuccession.validate(next, after: prev, removedEver: removedEver, everSeen: seen, earlierKeys: earlierKeys, signed: signed) {
             case .failure(let refusal): return .refused(refusal)
             case .success(.sameKey(let a, let r)):
                 added += a
-                left += r
+                left += r.map { ($0, places(next).removal) }
                 removedEver.formUnion(r)
             case .success(.replacement(let r)):
                 replaced = true
-                left += r
+                left += r.map { ($0, places(next).removal) }
                 removedEver.formUnion(r)
             }
             earlierKeys.insert(prev.list.accountKey)
@@ -266,11 +309,12 @@ public struct ContactTrust: Equatable, Sendable {
             // candidate waits, lists that extend it extend the candidate, not the pin.
             let prompt = candidate?.prompt ?? .identityChanged
             var positions = candidate?.positions ?? [:]
-            for next in extension_ { positions[next.list.version] = source }
+            for next in extension_ { positions[next.list.version] = places(next) }
             candidate = Candidate(
-                chain: base + extension_, source: candidate?.source ?? source, prompt: replaced ? .identityChanged : prompt,
+                chain: base + extension_, source: candidate?.source ?? places(extension_[0]), prompt: replaced ? .identityChanged : prompt,
                 positions: positions, baseVersion: candidate?.baseVersion ?? extension_[0].list.version,
-                wasVerified: candidate?.wasVerified ?? (state == .verified)
+                wasVerified: candidate?.wasVerified ?? (state == .verified),
+                pinWasVerified: candidate?.pinWasVerified ?? (state == .verified)
             )
             state = .changed
             return .changed(candidate!.prompt)
@@ -280,10 +324,10 @@ public struct ContactTrust: Equatable, Sendable {
         for next in extension_ {
             for d in next.list.devices { knownDevices[d.deviceID] = d.deviceKey }
         }
-        for d in left { setRemoved(d, source.removal) }
+        for d in left { setRemoved(d.device, d.removal) }
         // A device added and removed inside the offered lists was never usable here.
-        let gone = Set(left)
-        return .accepted(added: added.filter { !gone.contains($0) }, removed: left)
+        let gone = left.map(\.device), goneSet = Set(gone)
+        return .accepted(added: added.filter { !goneSet.contains($0) }, removed: gone)
     }
 
     private mutating func setRemoved(_ device: ID16, _ removal: Removal) {
@@ -307,10 +351,14 @@ public struct ContactTrust: Equatable, Sendable {
     /// verifies link by link and leaves the accepted chain moves the contact to `changed` with its
     /// head as the candidate. It never changes the pin by itself.
     public mutating func offerServerChain(_ full: [SignedDeviceList], source: ListSource) -> ListOutcome {
+        offerServerChain(full, places: ListPlaces(source: source))
+    }
+
+    mutating func offerServerChain(_ full: [SignedDeviceList], places: ListPlaces, signed: CheckedSignatures = .init()) -> ListOutcome {
         guard let serverHead = full.last, full.allSatisfy({ $0.list.accountID == accountID }) else {
             return .refused(.wrongAccount)
         }
-        guard ListSuccession.validateFromFirst(full) else { return .refused(.badChain) }
+        guard ListSuccession.validateFromFirst(full, signed: signed) else { return .refused(.badChain) }
         if retiredKeys.contains(serverHead.list.accountKey) { return .refused(.retiredKey) }
         var compared = false
         var diverges = false
@@ -326,8 +374,15 @@ public struct ContactTrust: Equatable, Sendable {
         guard compared else { return .refused(.rollback) }
         if !diverges {
             // The same chain: an extension, the same head, or a server that is behind.
-            return offer(full.filter { $0.list.version > head.list.version }.isEmpty ? [serverHead] : full, source: source)
+            return offer(full.filter { $0.list.version > head.list.version }.isEmpty ? [serverHead] : full, places: places, signed: signed)
         }
+        return hold(fork: full, places: places)
+    }
+
+    /// The server's chain left the accepted one, or the candidate that waits: its head waits now.
+    /// `full` was checked link by link (`offerServerChain`).
+    mutating func hold(fork full: [SignedDeviceList], places: ListPlaces) -> ListOutcome {
+        let serverHead = full[full.count - 1], source = places(serverHead)
         // "The head MUST NOT hold a device id the accepted chain removed; else it is refused."
         guard Set(serverHead.list.devices.map(\.deviceID)).isDisjoint(with: removed.keys) else {
             return .refused(.removedDeviceReturned)
@@ -335,7 +390,8 @@ public struct ContactTrust: Equatable, Sendable {
         let prompt: ChangePrompt = serverHead.list.accountKey == pinnedKey ? .devicesChanged : .identityChanged
         candidate = Candidate(
             chain: full, source: source, prompt: prompt, positions: [serverHead.list.version: source], baseVersion: serverHead.list.version,
-            wasVerified: (candidate?.wasVerified ?? false) || state == .verified
+            wasVerified: (candidate?.wasVerified ?? false) || state == .verified,
+            pinWasVerified: (candidate?.pinWasVerified ?? false) || state == .verified
         )
         state = .changed
         return .changed(prompt)
@@ -401,13 +457,18 @@ public struct ContactTrust: Equatable, Sendable {
     /// of the contact's lists, each linked to the one before. Nil when `key` signed none of them
     /// but the last.
     public static func held(at key: Bytes32, chain full: [SignedDeviceList], source: ListSource) -> ContactTrust? {
+        held(at: key, chain: full, source: source, signed: .init())
+    }
+
+    static func held(at key: Bytes32, chain full: [SignedDeviceList], source: ListSource, signed: CheckedSignatures) -> ContactTrust? {
         guard let i = full.lastIndex(where: { $0.list.accountKey == key }), i < full.count - 1,
               zip(full, full.dropFirst()).allSatisfy({ $1.list.version == $0.list.version + 1 && $1.list.prevHash == $0.listHash }),
-              var t = try? ContactTrust(firstContact: full[i])
+              var t = try? ContactTrust(firstContact: full[i], signed: signed)
         else { return nil }
-        if i > 0 { _ = t.addHistory(Array(full[..<i])) }
-        guard case .changed = t.offer(Array(full[(i + 1)...]), source: source) else { return nil }
+        if i > 0 { _ = t.addHistory(Array(full[..<i]), signed: signed) }
+        guard case .changed = t.offer(Array(full[(i + 1)...]), places: ListPlaces(source: source), signed: signed) else { return nil }
         t.candidate?.wasVerified = true
+        t.candidate?.pinWasVerified = true
         return t
     }
 
@@ -415,7 +476,11 @@ public struct ContactTrust: Equatable, Sendable {
     /// account's lists from version 1, each linked to the one before and signed by its own key
     /// (§5 "Forks"). Anything else is no chain.
     public static func verifiesFromFirst(_ full: [SignedDeviceList], account: ID16) -> Bool {
-        full.allSatisfy { $0.list.accountID == account } && ListSuccession.validateFromFirst(full)
+        verifiesFromFirst(full, account: account, signed: .init())
+    }
+
+    static func verifiesFromFirst(_ full: [SignedDeviceList], account: ID16, signed: CheckedSignatures) -> Bool {
+        full.allSatisfy { $0.list.accountID == account } && ListSuccession.validateFromFirst(full, signed: signed)
     }
 
     /// Held for review (`holdForReview`): the pin itself is the question. Its devices are not
@@ -432,9 +497,25 @@ public struct ContactTrust: Equatable, Sendable {
     public mutating func holdForReview(source: ListSource) {
         guard candidate == nil else { return }
         candidate = Candidate(
-            chain: chain, source: source, prompt: .identityChanged, positions: [:], baseVersion: head.list.version, wasVerified: true
+            chain: chain, source: source, prompt: .identityChanged, positions: [:], baseVersion: head.list.version, wasVerified: true,
+            pinWasVerified: state == .verified
         )
         state = .changed
+    }
+
+    /// What the hold remembers, when more than the pin's own state says it (the account's record).
+    mutating func noteHold(friendChecked: Bool, pinChecked: Bool) {
+        if friendChecked { candidate?.wasVerified = true }
+        if pinChecked { candidate?.pinWasVerified = true }
+    }
+
+    /// The change that waits keeps asking about the key itself (`holdForReview`).
+    mutating func keepAskingAboutTheKey() {
+        guard let c = candidate, c.prompt != .identityChanged else { return }
+        candidate = Candidate(
+            chain: c.chain, source: c.source, prompt: .identityChanged, positions: c.positions, baseVersion: c.baseVersion,
+            wasVerified: c.wasVerified, pinWasVerified: c.pinWasVerified
+        )
     }
 
     /// Own account only: at enrollment, a server chain that verifies under this account's own key
@@ -461,13 +542,15 @@ public struct ContactTrust: Equatable, Sendable {
     /// Earlier lists of this account, for checking old commits. They must walk back from the first
     /// held list by `prev_hash`, each signed by its own key (lists under an earlier key count,
     /// because the chain links them).
-    public mutating func addHistory(_ lists: [SignedDeviceList]) -> Bool {
+    public mutating func addHistory(_ lists: [SignedDeviceList]) -> Bool { addHistory(lists, signed: .init()) }
+
+    mutating func addHistory(_ lists: [SignedDeviceList], signed: CheckedSignatures) -> Bool {
         var earliest = history.first ?? chain[0]
         var accepted = [SignedDeviceList]()
         for list in lists.sorted(by: { $0.list.version > $1.list.version }) {
             if list.list.version >= earliest.list.version { continue }
             guard list.list.accountID == accountID, list.list.version == earliest.list.version - 1,
-                  list.listHash == earliest.list.prevHash, list.isSignedByOwnKey
+                  list.listHash == earliest.list.prevHash, signed(list)
             else { return false }
             accepted.append(list)
             earliest = list
@@ -563,6 +646,8 @@ extension ContactTrust {
         var baseVersion: UInt64
         /// Absent in records written before 2026-12-06: not known to have been verified.
         var verified: Bool?
+        /// Absent in records written before 2026-12-22: not known that the pinned key was checked.
+        var pinVerified: Bool?
     }
 
     private struct Record: Codable {
@@ -610,7 +695,7 @@ extension ContactTrust {
                 CandidateRecord(
                     chain: c.chain.map(list), source: place(c.source), prompt: c.prompt == .identityChanged ? "identity" : "devices",
                     positions: Dictionary(uniqueKeysWithValues: c.positions.map { (String($0.key), place($0.value)) }),
-                    baseVersion: c.baseVersion, verified: c.wasVerified ? true : nil
+                    baseVersion: c.baseVersion, verified: c.wasVerified ? true : nil, pinVerified: c.pinWasVerified ? true : nil
                 )
             },
             deleted: deleted
@@ -674,7 +759,7 @@ extension ContactTrust {
             }
             candidate = Candidate(
                 chain: candidateChain, source: try place(c.source), prompt: c.prompt == "identity" ? .identityChanged : .devicesChanged,
-                positions: positions, baseVersion: c.baseVersion, wasVerified: c.verified ?? false
+                positions: positions, baseVersion: c.baseVersion, wasVerified: c.verified ?? false, pinWasVerified: c.pinVerified ?? false
             )
         }
         // A candidate is what `changed` waits on; a `changed` pin without one is held as changed.

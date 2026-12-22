@@ -224,6 +224,7 @@
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Panes.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+SplitEntry.swift",
         "Packages/PlainKit/Sources/ShellUI/SplitUndo.swift",
+        "Packages/PlainKit/Sources/ShellUI/TabUndoOffer.swift",
         "Packages/PlainKit/Sources/TabGalleryUI/SplitEntryCells.swift",
         "Packages/PlainKit/Sources/TabGalleryUI/SideTabsCombine.swift",
         "Packages/PlainKit/Sources/TabGalleryUI/TabStripCombine.swift",

@@ -21019,6 +21019,13 @@ and to decide on data. The lead chose B2 (docs/research/duo-bar-composition.md h
   of 951 on its side (499, was 531). Back, Forward, New Tab and More are where they were.
 - **Only beside a status corner** (`TopBarLayout.cornerSide`), never by device. iPad has no clock in
   the row to stand against and from 948 pt its pill was in the middle already: unchanged.
+- **The spare 32 pt.** The middle leaves 32 pt on the left that the pill cannot take, as New Tab stops
+  it on the right. All of it before Messages would look like a missing button. So 20 pt stand before
+  Messages and 12 between Messages and Tabs (`FixedChoices.topBarPairGap`): 35, 40 and 28 pt between
+  the glyphs, from Back to Tabs. Every target stays 44 pt.
+- **Never a hole.** Owner, on the bar with no tabs: "notice the bar is aligned left and there's a bunch
+  of empty [space] on the right of it". The pill stands in the middle in every state, and with New Tab
+  and Tabs staying with no tabs ("New Tab with no tabs", above) every place in the row holds a button.
 - **One place.** Beside the pair every button keeps its slot, shown or not. The pair hangs on where
   the pill rests (`TopBarLayout.pillRest`), not on the pill, so the open field moves no button.
 - **The open field is the exception to "in the middle".** On its side it stays there. Upright the

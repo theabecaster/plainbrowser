@@ -59,7 +59,8 @@ before, .46 to .67 for B2; ink -12 to +82 before, +22 to +68 for B2.
 - Even pairs with even gaps around the pill, and Back and Forward stand against the clock.
 - Messages and Tabs, the two heaviest glyphs, are away from the clock: D and E lean 10 to 15 pt more.
 - New Tab and More do not move, so two buttons are learned again, not three or four.
-- A 32 pt gap after Forward, where B has none.
+- A 32 pt gap after Forward, where B has none. Built as 20 pt there and 12 between Messages and
+  Tabs, after the owner saw a hole in the old bar (decisions.md); the scores above are for 32 and 0.
 
 ## What is worse
 

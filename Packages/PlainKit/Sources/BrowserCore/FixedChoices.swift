@@ -1321,7 +1321,12 @@ public enum FixedChoices {
     /// the pill takes this much, as near the middle as the buttons leave it (upright beside the side
     /// pane). Upright and alone it is 217 pt.
     public static let topBarPillCenteredMinWidth: Double = 200
-    /// The same for the open field, which has the buttons' room: an address being typed, its clear
+    /// Between Messages and Tabs by the pill, in points. The centered pill leaves 32 pt before them
+    /// that it cannot take: it would have to grow to its other side too, where New Tab stands. All of
+    /// it before Messages looked like a missing button (52 pt between the glyphs, against 35 between
+    /// Back's and Forward's). 12 here leaves 20 there: 40 and 28 pt between the glyphs.
+    public static let topBarPairGap: Double = 12
+    /// `topBarPillCenteredMinWidth` for the open field, which has the buttons' room: an address being typed, its clear
     /// button and the microphone need more than the resting host. On its side the field stays in the
     /// middle (about 547 pt); upright it grows toward the leading edge to 443 pt.
     public static let topBarFieldCenteredMinWidth: Double = 440

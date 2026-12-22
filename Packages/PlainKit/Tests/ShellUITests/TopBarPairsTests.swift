@@ -29,7 +29,8 @@ struct TopBarPairsTests {
         let order: [PageButton] = [.back, .forward, .messages, .tabs, .newTab, .more]
         for (a, b) in zip(order, order.dropFirst()) { #expect(x[a]!.maxX <= x[b]!.minX + 0.5, "\(a) before \(b)") }
         #expect(abs(x[.back]!.minX - 12) <= 0.5)
-        #expect(abs(x[.messages]!.minX - x[.forward]!.maxX - 32) <= 0.5, "a gap between Forward and Messages")
+        #expect(abs(x[.messages]!.minX - x[.forward]!.maxX - 20) <= 0.5, "a gap between Forward and Messages")
+        #expect(abs(x[.tabs]!.minX - x[.messages]!.maxX - 12) <= 0.5, "a smaller one inside the pair")
         #expect(abs(pill.minX - x[.tabs]!.maxX - 6) <= 0.5)
         #expect(abs(x[.newTab]!.minX - pill.maxX - 6) <= 0.5)
         #expect(abs(x[.more]!.maxX - (size.width - 132)) <= 0.5, "More where it was, before the clock")

@@ -108,6 +108,8 @@ final class ButtonBar: UIView {
     /// The pair's buttons; whoever places the bar ties its inner end to the pill.
     let pairStack = UIStackView()
     static let pairKinds: [PageButton] = [.messages, .tabs]
+    /// Each of the pair's buttons keeps its slot's width while it is in the pair.
+    private var pairWidths: [NSLayoutConstraint] = []
     /// The buttons in the trailing capsule of the split shape.
     /// Messages leads them, by the pill (owner, 2026-12-07: a Messages button in Plain's own bar on
     /// every screen).
@@ -176,9 +178,16 @@ final class ButtonBar: UIView {
         trailingStack.trailingAnchor.constraint(equalTo: trailingGlass.contentView.trailingAnchor).isActive = true
 
         pairStack.axis = .horizontal
-        pairStack.distribution = .fillEqually
+        pairStack.distribution = .equalSpacing
         pairStack.translatesAutoresizingMaskIntoConstraints = false
-        pairStack.widthAnchor.constraint(equalToConstant: Self.slot * CGFloat(Self.pairKinds.count)).isActive = true
+        // A little air inside the pair, so the gap before it reads as one of the row's gaps and not
+        // as a missing button. Where the pill needs the room (upright beside the side pane) it goes:
+        // the pill's own width comes first.
+        let slots = Self.slot * CGFloat(Self.pairKinds.count)
+        let airy = pairStack.widthAnchor.constraint(equalToConstant: slots + CGFloat(FixedChoices.topBarPairGap))
+        airy.priority = .defaultHigh - 5
+        NSLayoutConstraint.activate([airy, pairStack.widthAnchor.constraint(greaterThanOrEqualToConstant: slots)])
+        pairWidths = Self.pairKinds.map { button($0).widthAnchor.constraint(equalToConstant: Self.slot) }
     }
 
     /// Takes Messages and Tabs out of the trailing group into the pair by the pill, or puts them
@@ -193,12 +202,17 @@ final class ButtonBar: UIView {
             NSLayoutConstraint.activate([
                 pairStack.topAnchor.constraint(equalTo: topAnchor),
                 pairStack.bottomAnchor.constraint(equalTo: bottomAnchor),
+                // Never over the groups at the row's ends.
+                pairStack.leadingAnchor.constraint(greaterThanOrEqualTo: stack.trailingAnchor),
+                pairStack.trailingAnchor.constraint(lessThanOrEqualTo: trailingStack.leadingAnchor),
             ])
             for kind in Self.pairKinds {
                 trailingStack.removeArrangedSubview(button(kind))
                 pairStack.addArrangedSubview(button(kind))
             }
+            NSLayoutConstraint.activate(pairWidths)
         } else if side == nil {
+            NSLayoutConstraint.deactivate(pairWidths)
             for (index, kind) in Self.pairKinds.enumerated() {
                 pairStack.removeArrangedSubview(button(kind))
                 trailingStack.insertArrangedSubview(button(kind), at: index)

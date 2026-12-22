@@ -607,8 +607,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
 
     /// The site a claim's push names: a push with no category and a `site` that is a thread's key.
     nonisolated static func site(category: String, userInfo: [AnyHashable: Any]) -> String? {
-        guard category.isEmpty, let site = userInfo["site"] as? String, CommentHost.isKey(site) else { return nil }
-        return site
+        NotificationChoices.site(category: category, userInfo: userInfo)
     }
 
     /// Hands the push to the app's card when the rules let it show.

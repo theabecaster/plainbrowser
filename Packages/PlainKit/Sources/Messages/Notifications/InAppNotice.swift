@@ -54,7 +54,7 @@ public struct InAppPush: Equatable, Sendable {
         originAccount = userInfo[NotificationChoices.originAccountKey] as? String
         made = NotificationRows.Made(userInfo: userInfo)
         commentMention = NotificationComposer.commentMentionTap(category: category, userInfo: userInfo)
-        site = MessagesNotifications.site(category: category, userInfo: userInfo)
+        site = NotificationChoices.site(category: category, userInfo: userInfo)
         kind = if identifier.hasPrefix(CountdownNotifications.reminderPrefix) {
             .reminder
         } else if NotificationChoices.isAccountUpdate(category: category, userInfo: userInfo) {

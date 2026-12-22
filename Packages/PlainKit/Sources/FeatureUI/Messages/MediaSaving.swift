@@ -35,7 +35,7 @@ nonisolated enum MediaSaving {
         case .restricted: .restricted
         default: .allowed
         }
-        guard let notice = SystemAccessRules.photosNotice(access) else { return Toast(MessagesWording.couldNotSave) }
+        guard let notice = SystemAccessRules.photosNotice(access) else { return Toast(Toast.line(MessagesWording.couldNotSave)) }
         guard notice.opensSettings else { return Toast(notice.message) }
         return Toast(notice.message, button: Toast.Button(FixedChoices.switchedOffToastButton)) {
             guard let url = URL(string: UIApplication.openSettingsURLString) else { return }

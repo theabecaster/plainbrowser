@@ -1782,7 +1782,7 @@ extension BrowserViewController {
                 line = sent.count == 1 ? String(localized: "Waiting to send to \(first.name)") : String(localized: "Waiting to send")
                 haptic = nil
             } else {
-                line = sent.count == 1 ? String(localized: "Sent to \(first.name)") : String(localized: "Sent to \(sent.count) conversations")
+                line = sent.count == 1 ? String(localized: "Sent to \(first.name)") : String(localized: "Sent to \(sent.count) chats")
             }
             self.showToastWhenFree(isFailure: unsent != nil) { [weak self] in
                 // The message waits in its chat, with Try Again.

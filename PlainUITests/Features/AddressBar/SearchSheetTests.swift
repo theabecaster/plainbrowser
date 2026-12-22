@@ -277,7 +277,7 @@ final class SearchSheetTests: XCTestCase {
             ("speech-off", ["-PlainSystemAccess", "speech=denied"], "Speech recognition is off for Plain", true),
             ("both-off", ["-PlainSystemAccess", "microphone=denied,speech=denied"], "Mic and speech recognition are off for Plain", true),
             ("dictation-off", ["-PlainTestDictationFails", "201"], "Dictation is off. Tap the mic on the keyboard to turn it on.", false),
-            ("unavailable", ["-PlainTestDictationFails", "300"], "Dictation isn't available right now.", false),
+            ("unavailable", ["-PlainTestDictationFails", "300"], "Dictation isn't available right now", false),
         ]
         for (name, arguments, line, button) in cases {
             let app = try launch(["-PlainTestDictation"] + arguments)

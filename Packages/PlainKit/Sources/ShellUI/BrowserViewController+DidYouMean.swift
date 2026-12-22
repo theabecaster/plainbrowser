@@ -141,7 +141,7 @@ extension BrowserViewController {
             engineUI.typedVisitTabs.insert(tab.id)
             tab.load(url)
             showCorrectionNote(
-                String(localized: "Went to \(host) instead."), shorter: String(localized: "Went to \(host)"), in: tab
+                String(localized: "Went to \(host) instead"), shorter: String(localized: "Went to \(host)"), in: tab
             )
         case .suggest(let hosts):
             let urls = hosts.compactMap { HostCorrection.url(typed.url, withHost: $0) }
@@ -153,7 +153,7 @@ extension BrowserViewController {
             tab.load(url)
             showCorrectionNote(
                 String(localized: "Can't find \(triedHost). Searched instead."),
-                shorter: String(localized: "Searched instead."), in: tab
+                shorter: String(localized: "Searched instead"), in: tab
             )
         case .showError:
             updatePageState()

@@ -309,16 +309,6 @@
         }
       }
     },
-    "%@ is in Downloads. Wallet couldn't read it." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ está en Descargas. Wallet no pudo leerlo."
-          }
-        }
-      }
-    },
     "%@ is nearby." : {
       "localizations" : {
         "es" : {
@@ -5048,12 +5038,22 @@
         }
       }
     },
-    "Couldn't open this link." : {
+    "Couldn't open that item" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No se pudo abrir este enlace."
+            "value" : "No se pudo abrir ese elemento"
+          }
+        }
+      }
+    },
+    "Couldn't open this link" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo abrir este enlace"
           }
         }
       }
@@ -5074,6 +5074,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "No se pudo quitar tu nombre."
+          }
+        }
+      }
+    },
+    "Couldn't save the PDF" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo guardar el PDF"
           }
         }
       }
@@ -5234,6 +5244,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "No se pudo cerrar la sesión."
+          }
+        }
+      }
+    },
+    "Couldn't translate this page" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo traducir esta página"
           }
         }
       }
@@ -5661,12 +5681,12 @@
         }
       }
     },
-    "Dictation isn't available right now." : {
+    "Dictation isn't available right now" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "El dictado no está disponible en este momento."
+            "value" : "El dictado no está disponible en este momento"
           }
         }
       }
@@ -7230,6 +7250,16 @@
         }
       }
     },
+    "It's too late to change that message" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ya no se puede cambiar ese mensaje"
+          }
+        }
+      }
+    },
     "Join" : {
       "localizations" : {
         "es" : {
@@ -8720,16 +8750,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ninguna cuenta usa eso. Inicia sesión como lo hiciste antes."
-          }
-        }
-      }
-    },
-    "No app opened this link." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ninguna app abrió este enlace."
           }
         }
       }
@@ -11579,6 +11599,16 @@
         }
       }
     },
+    "Report sent" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reporte enviado"
+          }
+        }
+      }
+    },
     "Report sent. Thank you." : {
       "localizations" : {
         "es" : {
@@ -11997,12 +12027,12 @@
         }
       }
     },
-    "Saved to Photos." : {
+    "Saved to Photos" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Se guardó en Fotos."
+            "value" : "Se guardó en Fotos"
           }
         }
       }
@@ -12327,12 +12357,12 @@
         }
       }
     },
-    "Searched instead." : {
+    "Searched instead" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Se hizo una búsqueda."
+            "value" : "Se hizo una búsqueda"
           }
         }
       }
@@ -12637,12 +12667,12 @@
         }
       }
     },
-    "Sent to %lld conversations" : {
+    "Sent to %lld chats" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Enviado a %lld conversaciones"
+            "value" : "Enviado a %lld chats"
           }
         }
       }
@@ -13087,12 +13117,12 @@
         }
       }
     },
-    "Showing your saved copy." : {
+    "Showing your saved copy" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mostrando tu copia guardada."
+            "value" : "Mostrando tu copia guardada"
           }
         }
       }
@@ -14259,26 +14289,6 @@
         }
       }
     },
-    "That item couldn't be opened." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No se pudo abrir ese elemento."
-          }
-        }
-      }
-    },
-    "That message can't be changed anymore." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ese mensaje ya no se puede cambiar."
-          }
-        }
-      }
-    },
     "That user name or password didn't work." : {
       "localizations" : {
         "es" : {
@@ -14299,12 +14309,12 @@
         }
       }
     },
-    "That window is gone" : {
+    "That window was closed" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Esa ventana ya no está"
+            "value" : "Esa ventana se cerró"
           }
         }
       }
@@ -14875,26 +14885,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Esta página no se puede resumir."
-          }
-        }
-      }
-    },
-    "This page couldn't be saved as a PDF" : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No se pudo guardar esta página como PDF"
-          }
-        }
-      }
-    },
-    "This page couldn't be translated" : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No se pudo traducir esta página"
           }
         }
       }
@@ -15952,6 +15942,16 @@
         }
       }
     },
+    "Wallet couldn't read %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wallet no pudo leer %@"
+          }
+        }
+      }
+    },
     "We and 214 partners use cookies to follow you." : {
       "localizations" : {
         "es" : {
@@ -16002,12 +16002,12 @@
         }
       }
     },
-    "Went to %@ instead." : {
+    "Went to %@ instead" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Se abrió %@ en su lugar."
+            "value" : "Se abrió %@ en su lugar"
           }
         }
       }

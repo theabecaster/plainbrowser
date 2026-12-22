@@ -72,6 +72,14 @@ public struct Toast {
         self.action = action
     }
 
+    /// A sentence that also stands in running text, as a toast says it: one sentence has no full
+    /// stop, two keep theirs (docs/ui-reference.md, "The toast"). For fixed wording, not for a line
+    /// that may end with a name.
+    public static func line(_ sentence: String) -> String {
+        guard sentence.hasSuffix("."), !sentence.dropLast().contains(where: { ".?!".contains($0) }) else { return sentence }
+        return String(sentence.dropLast())
+    }
+
     /// The lines of `sentence` in `room`: whole where it fits on one; else the words before `name`,
     /// the name, cut in its middle to fit ("a-very-lo…file.zip"), and the words after it.
     static func lines(name: String, sentence: String, room: CGFloat, width: (String) -> CGFloat) -> [String] {

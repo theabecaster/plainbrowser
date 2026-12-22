@@ -18,9 +18,9 @@ struct WaitingToastsTests {
         var waiting = WaitingToasts<String>()
         waiting.add("Saving as PDF…", id: "pdf")
         waiting.add("a.txt downloaded", id: "a")
-        waiting.add("This page couldn't be saved as a PDF", id: "pdf", isFailure: true)
+        waiting.add("Couldn't save the PDF", id: "pdf", isFailure: true)
         waiting.remove("a")
-        #expect(waiting.next() == "This page couldn't be saved as a PDF")
+        #expect(waiting.next() == "Couldn't save the PDF")
         #expect(waiting.next() == nil)
     }
 

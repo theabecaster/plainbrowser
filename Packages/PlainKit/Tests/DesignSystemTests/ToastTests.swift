@@ -89,6 +89,12 @@ struct ToastViewTests {
         #expect(wide.paper.width <= 420)
     }
 
+    @Test func oneSentenceHasNoFullStop() {
+        #expect(Toast.line("You're offline.") == "You're offline")
+        #expect(Toast.line("That didn't go through. Try again.") == "That didn't go through. Try again.")
+        #expect(Toast.line("Saving as PDF…") == "Saving as PDF…")
+    }
+
     @Test func aSecondToastWaitsForTheOldWordsToGo() async {
         let host = Host()
         host.toast.show("Tab closed", button: "Reopen")
@@ -133,7 +139,7 @@ struct ToastViewTests {
     @Test func theResultTakesTheWorksPlace() {
         let host = Host()
         host.toast.show(Toast("Saving as PDF…", stay: .whileWorking, id: "pdf"))
-        host.toast.show(Toast("This page couldn't be saved as a PDF", id: "pdf"))
+        host.toast.show(Toast("Couldn't save the PDF", id: "pdf"))
         host.toast.hide(animated: false)
         host.toast.resume()
         #expect(!host.toast.isShowing, "the work is over")

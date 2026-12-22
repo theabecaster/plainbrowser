@@ -110,7 +110,7 @@ extension BrowserViewController {
             let action = UIAction(title: title, subtitle: subtitle, image: UIImage(systemName: "macwindow")) { [weak self] _ in
                 Windows.activate(other.session) { [weak self] in
                     Haptic.nothingThere.play()
-                    self?.tabsUI.toast.show(String(localized: "That window is gone"))
+                    self?.tabsUI.toast.show(String(localized: "That window was closed"))
                 }
             }
             action.accessibilityIdentifier = "menu.window.\(index)"

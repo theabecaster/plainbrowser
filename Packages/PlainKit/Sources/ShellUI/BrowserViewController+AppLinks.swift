@@ -186,7 +186,7 @@ extension BrowserViewController {
     ///   its Back target (the ids in the source).
     /// - `.comments`: a new tab after the one on screen, shown, of the window's mode and profile.
     /// - `.card` (Open in App only; a card's tap opens the post frame, owner 2026-12-04): the
-    ///   toast "No app opened this link." and nothing else.
+    ///   toast "Couldn't open this link" and nothing else.
     /// - `.frameExit`: the full site in the frame's own tab.
     /// - `.otherApp`, `.system`: as `open(externalURL:source:)`.
     /// A custom scheme from a chat or a comment asks as a tapped page link does; from a post
@@ -249,7 +249,7 @@ extension BrowserViewController {
         }
         switch source {
         case .card:
-            tabsUI.toast.show(Self.noAppOpenedLinkMessage, haptic: .nothingThere)
+            tabsUI.toast.show(Self.couldNotOpenLinkMessage, haptic: .nothingThere)
             return .nothing
         case .frameExit(let id):
             guard session.tabs.entry(id) != nil, let tab = frameTab, tab.navigationCount == navigations else { return .nothing }
@@ -277,8 +277,7 @@ extension BrowserViewController {
         }
     }
 
-    static let couldNotOpenLinkMessage = String(localized: "Couldn't open this link.")
-    static let noAppOpenedLinkMessage = String(localized: "No app opened this link.")
+    static let couldNotOpenLinkMessage = String(localized: "Couldn't open this link")
 }
 
 private extension LinkSource {

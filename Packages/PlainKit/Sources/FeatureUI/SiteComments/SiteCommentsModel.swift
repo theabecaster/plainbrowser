@@ -2273,7 +2273,7 @@ public struct SiteCommentPerson: Identifiable {
     /// One line over the list's foot; a newer one takes its place.
     public func show(toast message: String) {
         guard !isClosed else { return }
-        shownToast = Toast(message)
+        shownToast = Toast(Toast.line(message))
     }
 }
 #endif

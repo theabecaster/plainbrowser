@@ -381,6 +381,8 @@ Site Comments and Messages. Never a second one.
 - **Time:** 4 s; 8 s when it asks for a decision, says what to do, or tells of something Plain did
   unasked that took things out of view (archived tabs). A closed account stays until
   touched; "Saving as PDF…" stays while it saves. A finger on it, or its menu, holds it.
+- **Words:** one short sentence with no full stop; a full stop only between two sentences and after the
+  second (owner, 2026-12-22).
 - **One button at most.** At the accessibility sizes it stands under the words.
 - **Motion:** it rises 12 pt and leaves 8 pt down. When another takes its place the old words go, the
   capsule takes its new shape, then the new words come. A swipe down sends it away.
@@ -492,7 +494,7 @@ Site Comments and Messages. Never a second one.
   again. Open Anyway remembers the site; its ads and trackers stay blocked.
   They name the real cause: "Cellular data is off for Plain." is not "You're offline."
   An address the person typed whose site can't be found is never left on "Plain can't find this
-  site.": Plain goes to the site meant ("Went to developer.apple.com instead."),
+  site.": Plain goes to the site meant ("Went to developer.apple.com instead"),
   offers it ("Plain can't find “developer.apple.co”." / "Did you mean", the sites, Search for
   "developer.apple.co", Try Again), or searches ("Can't find plaintest.com. Searched instead.").
 - A summary that can't be written says so in one line of Plain's (`SummaryFailure`), never the
@@ -523,8 +525,8 @@ Site Comments and Messages. Never a second one.
   "<Feature> is restricted" (Apple's word in Screen Time). The toast's button is "Settings"; a page's button,
   which has room, is "Open Settings".
 - A link to another app's scheme asks "Open this link in another app?" (Cancel, Open). It names
-  no app: Plain cannot know which app would open. When nothing opens: "Couldn't open this link."
-  A post card's Open in App with no app: "No app opened this link." (docs/research/app-links.md).
+  no app: Plain cannot know which app would open. When nothing opens: "Couldn't open this link"
+  A post card's Open in App with no app: "Couldn't open this link" (docs/research/app-links.md).
 - An item captioned under its symbol uses the same short caption everywhere it shows (the page menu's rows and the start screen's shortcuts: "Private Tab", "Reopen Tab", "Archive"), with the full name for VoiceOver.
 - The same action has the same symbol everywhere: Copy Link is `link`, Share `square.and.arrow.up`, Close Tab `xmark`.
 - The private lock uses Safari's words: "Private Browsing is Locked", and a button that names what will ask: "Unlock with Face ID", "Unlock with Touch ID", "Unlock with Optic ID", or "Unlock" when only the passcode can (read on the device at lock time, never from the model). Its glyph is the system's: `faceid`, `touchid`, `opticid`, `lock.fill`. Its button is a Horizon capsule on Night, the private side's filled look (the switcher's Private side), not the Lagoon accent. docs/state-rules.md, "Private lock".

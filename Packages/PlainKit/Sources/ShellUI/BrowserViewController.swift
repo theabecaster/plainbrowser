@@ -434,7 +434,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         session.pool.onTranslationFailed = { [weak self] tab in
             guard let self, tab === self.currentTab else { return }
             // The user waited for the translation: the warning, with its toast (haptics plan, §4.2).
-            self.showToastWhenFree(isFailure: true) { [weak self] in self?.tabsUI.toast.show(String(localized: "This page couldn't be translated"), haptic: .failed) }
+            self.showToastWhenFree(isFailure: true) { [weak self] in self?.tabsUI.toast.show(String(localized: "Couldn't translate this page"), haptic: .failed) }
         }
         session.pool.onMemoryWarning = { [weak self] in
             self?.tabsUI.previews = [:]

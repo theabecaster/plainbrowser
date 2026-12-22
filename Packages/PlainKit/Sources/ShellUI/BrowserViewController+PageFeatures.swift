@@ -248,7 +248,7 @@ extension BrowserViewController {
                 // The user waited for it: the warning, with the sentence that says so.
                 // It takes the place of "Saving as PDF…", on screen, waiting or put aside.
                 return self.showToastWhenFree(id: Self.pdfToast, isFailure: true) { [weak self] in
-                    self?.tabsUI.toast.show(Toast(String(localized: "This page couldn't be saved as a PDF"), haptic: .failed, id: Self.pdfToast))
+                    self?.tabsUI.toast.show(Toast(String(localized: "Couldn't save the PDF"), haptic: .failed, id: Self.pdfToast))
                 }
             }
             self.removeToast(Self.pdfToast)
@@ -302,9 +302,9 @@ extension BrowserViewController {
         let name = download.filename
         let (sentence, isFailure): (String, Bool)
         switch download.state {
-        // A pass Wallet couldn't read: the file is all the person has, so the toast says where.
+        // A pass Wallet couldn't read: Show leads to the file, all the person has.
         case .finished where download.isUnreadablePass:
-            (sentence, isFailure) = (String(localized: "\(name) is in Downloads. Wallet couldn't read it."), true)
+            (sentence, isFailure) = (String(localized: "Wallet couldn't read \(name)"), true)
         case .finished: (sentence, isFailure) = (String(localized: "\(name) downloaded"), false)
         case .failed: (sentence, isFailure) = (String(localized: "\(name) didn't download"), true)
         case .inProgress, .cancelled, .inWallet, .handedOff: return

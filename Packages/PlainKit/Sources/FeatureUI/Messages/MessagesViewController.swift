@@ -148,7 +148,7 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
 
     /// One quiet line for a moment, on whatever is on top: over the composer in a chat; a failure
     /// in a sheet (a rename in Info, a group being made) shows on that sheet, not behind it.
-    public func say(_ text: String) { show(Toast(text)) }
+    public func say(_ text: String) { show(Toast(Toast.line(text))) }
 
     func show(_ toast: Toast) {
         var top: UIViewController = self

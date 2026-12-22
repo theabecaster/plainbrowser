@@ -229,7 +229,7 @@ public nonisolated enum DictationFailure: Sendable, Equatable {
                     ? String(localized: "Dictation is off. Tap the mic on the keyboard to turn it on.") : String(localized: "Dictation is off. Turn it on in Settings."),
                 opensSettings: false
             )
-        case .unavailable: SystemAccessNotice(message: String(localized: "Dictation isn't available right now."), opensSettings: false)
+        case .unavailable: SystemAccessNotice(message: String(localized: "Dictation isn't available right now"), opensSettings: false)
         }
     }
 }

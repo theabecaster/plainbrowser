@@ -294,12 +294,14 @@ final class DarkPagesUITests: XCTestCase {
         XCTAssertTrue(row.label.contains("Dark"), "Use Dark is the default in Settings: \(row.label)")
     }
 
-    /// Plain in dark colors at the third accessibility text size, whatever the simulator is on.
+    /// Plain in dark colors at the third accessibility text size, whatever the simulator is on. Dark
+    /// is Plain's own choice, made at the normal size and kept for the second launch: the simulator
+    /// does not always follow `XCUIDevice.appearance`, and in light colors no card is due (2026-12-22).
     private func launchDarkWithLargeText() throws -> XCUIApplication {
-        let before = XCUIDevice.shared.appearance
-        addTeardownBlock { @MainActor in XCUIDevice.shared.appearance = before }
-        XCUIDevice.shared.appearance = .dark
-        return try launch(["-PlainInMemoryStore", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
+        let first = try launch(["-PlainTestStore", "-PlainResetStore"])
+        chooseAppearance(first, "Dark")
+        first.terminate()
+        return try launch(["-PlainTestStore", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
     }
 
     func testLightColorsSuggestNothing() throws {

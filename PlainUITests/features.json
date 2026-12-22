@@ -703,6 +703,8 @@
         "Packages/PlainKit/Sources/FeatureUI/KeyboardReveal.swift",
         "Packages/PlainKit/Sources/FeatureUI/SheetDragTrace.swift",
         "Packages/PlainKit/Sources/FeatureUI/SiteComments/**",
+        "Packages/PlainKit/Sources/FeatureUI/SiteClaims/**",
+        "Packages/PlainKit/Sources/BrowserCore/SiteComments/FixedChoices+SiteComments.swift",
         "Packages/PlainKit/Sources/ShellUI/Messages/**",
         "Packages/PlainKit/Sources/ShellUI/Passport/**",
         "Packages/PlainKit/Sources/ShellUI/SiteComments/**",
@@ -761,7 +763,8 @@
         "ChatSendScrollTests",
         "CommentMentionsTests",
         "CommentMentionTapTests",
-        "CommentNamesTests"
+        "CommentNamesTests",
+        "SiteClaimTests"
       ]
     },
     "autofill": {

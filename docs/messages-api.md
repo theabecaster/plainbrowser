@@ -1398,7 +1398,7 @@ Fixtures: `comment-hosts.json`, `comment-links.json`, `comment-index.json`,
 
 A site's owner proves a host by a DNS record (`research/site-claim-design.md` §5.3, §9). Every
 route needs a bound session, answers only about the caller's own claims, and names no other
-account. No Site Comments answer (§16a) changes. The host travels in the body.
+account. The host travels in the body.
 
 | Method and path | Body | Answer |
 |---|---|---|
@@ -1406,14 +1406,36 @@ account. No Site Comments answer (§16a) changes. The host travels in the body.
 | `GET /v1/sites/claims` | | `200` `{claims}`: those not ended, and those ended in the last 30 days |
 | `POST /v1/sites/claims/{id}/check` | | `200` the claim after one look now; over a limit, within 30 s of the last look, or while the server is looking: the claim as it stands, never an error. `404 not_found` for a claim that is not the caller's |
 | `DELETE /v1/sites/claims/{id}` | | `204` (Stop Managing). `404 not_found` as above |
+| `PUT /v1/sites/claims/{id}/mode` | `mode`: `open`, `slow` or `off` | `200` the claim. `403 forbidden` while the claim does not manage the site |
+| `PUT` / `DELETE /v1/comments/{id}/hide` | | `200` `{hidden_count}`: Hide and Unhide. `403 forbidden` unless the caller manages the comment's site; `404 not_found` |
+| `PUT` / `DELETE /v1/comments/{id}/pin` | | `200` `{hidden_count}`: a visible top-level comment, in place of the one pinned before. Refusals as for hide |
 
 The claim: `{id, host, state, record?: {type, name, full_name, value}, problem?, expires_at?,
-paused_until?, end_reason?, other?: {value}}`. `state` is `pending`, `waiting`, `active`, `paused`
+paused_until?, end_reason?, other?: {value}, can_manage?, mode?, can_turn_on?}`. `can_manage` is
+true while the caller can hide, pin and switch the thread; `can_turn_on` is true while the thread is
+off by this claim alone. `state` is `pending`, `waiting`, `active`, `paused`
 or `ended`; `problem` (a pending claim's last look) is `none_yet`, `wrong_value`, `alias` or
 `unreadable`; `other.value` is the record of the claim that holds the host, for a `waiting` claim
 only. The claimant's pushes ("nytimes.com is yours to manage.", "Plain can't find nytimes.com's
-record.", "You no longer manage nytimes.com.") are plain alerts of the owner push's kind (§13),
-each with a collapse id of its own.
+record.", "You no longer manage nytimes.com.") are of the owner push's kind (§13), each with a
+collapse id of its own. Their alert is `loc-key` (the English words with `%@` for the site) and
+`loc-args` (the site), so the phone's language decides the words and a build without the entry
+still shows English; `site` beside `aps` names the site, and a tap opens its comments.
+
+**What readers get (`site_tools`).** A build that shows what an owner did sends
+`"site_tools": true` in the body of `read`, `replies`, `get` and `one` (§16a). A request without it
+gets the answers it always got: the whole thread, hidden comments included, in its own order.
+With it:
+
+- Comments the owner hid, and replies under one, are left out of `read`, `replies` and `get`. `one` answers
+  such a comment with `"hidden": true`.
+- The first page of `read` adds `claimed` (true while someone manages the site), `hidden_count`
+  (absent at 0) and `pinned` (the pinned comment, whole; it also keeps its place in the list).
+- `POST /v1/comments/hidden` `{host, cursor?}`, no session, limited as the reads: `200`
+  `{entries: [{comment, parent?}], next?}`, 30 a page, newest first. `parent` comes with a
+  hidden reply whose own top-level comment is not hidden.
+
+No answer says who manages a site.
 
 ## 17. Failure handling
 

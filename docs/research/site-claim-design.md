@@ -68,6 +68,22 @@ cited as "comments §n"), `docs/messages-moderation.md` and `docs/messages-api.m
   never puts the holder's next look off (review, 2026-12-22: a rival could otherwise keep a good
   record from being read until it lapsed).
 - **Replacing a holder** needs its record gone in that very look, not merely unconfirmed.
+- **Builds are told apart by what they ask for,** not by number: `site_tools` in the request (§5.2
+  had build thresholds). A request without it is answered as before, byte for byte.
+- **Off and Slow** by the owner sit above read-only and below Plain's own off states: Plain's off
+  always wins, and `can_turn_on` says when the owner's switch is the only thing in the way.
+- **No claim writes to the opt-out or host tables.** What an owner set hangs on the claim's id, so
+  it is void the moment the claim ends.
+- **There is no public mark on what the owner did beyond the count, the pin and the list.** Nothing
+  says "by the owner" on a comment's row: it would tie an account's acts together.
+- **An unclaimed site, or one with nothing hidden,** is read with the statements used before claims, plus one
+  indexed probe.
+- **The push** names the site (`site`), as a key and its argument, so it can be translated. A tap
+  opens the site's thread.
+- **The words** in §4.6 give way to `SiteClaimWording` and `SiteCommentsWording`, approved by the
+  owner. "New records can take a day." is gone: after an hour the screen says "Still waiting."
+- **Looks by the app:** only while the claim screen is open and Plain is in front
+  (`FixedChoices.siteClaimFirstLook` and the gaps after it).
 
 ## 1. Research
 

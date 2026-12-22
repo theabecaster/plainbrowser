@@ -20267,3 +20267,29 @@ elegant, in 1.0. After the intro's page, Plain now asks at most twice more.
   opens and the system is not asked.
 - **People from before the asks.** A card they closed counts as the first ask, ended the day this
   build first runs. No ask shows until they have met the setup update intro, nor on the day it shows.
+
+## Site claims in the app (2026-12-22)
+
+A site's owner proves the site with a DNS record and manages its comments
+(`research/site-claim-design.md`; "Changed on 2026-12-22" there has the server's changes).
+
+- **Found fast.** The server looks again 5, 15, 30 and 60 minutes after a claim begins, every 30
+  minutes to 6 hours, every 2 hours to 72, then every 12. While the claim screen is open the app
+  asks for a look every 30 seconds, the server's shortest gap, for ten looks, then every 6 minutes.
+- **The first look waits two minutes.** DNS services remember "no such record" for as long as the
+  zone says, often 5 to 60 minutes. A look before the record can exist therefore delays the moment
+  it is seen. Coming back to Plain after Copy or Send to Someone looks at once: that is when a
+  record is likely there.
+- **Opening a thread says nothing new.** Reads carry no account. The phone keeps the account's own
+  claims in one small file and asks the server about them only on a thread whose site is in it, so
+  no signed-in request ever follows the reading of another site. Rejected: asking because the
+  thread says `claimed`; every reader of a managed site would then send one.
+- **Hidden is not deleted.** Anyone can open what an owner hid, from the count in the thread. The
+  list is the comments sheet over another read, so a hidden comment keeps every action: Report
+  still goes to Plain.
+- **Hide is optimistic and asks nothing.** The row leaves at the tap and Unhide is its undo. A refused
+  hide reads the thread again and says "Couldn't hide."
+- **A pin is one comment,** repeated at the top of the first page and taken out of its own place on
+  the phone, so the server's pages and cursors stay as they were.
+- **"Remove Site"** puts away a claim nobody proved; "Stop Managing" would be untrue there.
+- **No off switch.** Plain's protection is `claims revoke` and `claims deny`, which are moderation.

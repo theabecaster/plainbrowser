@@ -1036,6 +1036,7 @@ Code: `MentionFieldController` (shared with chats), `SiteCommentsField`, `SiteCo
 | The opened-at tint | The sheet opened from a mention tap or a shared comment: that comment's ground holds the accent, then fades | Any other open |
 | Passport: Your Name in Comments (row right after Blocked; value "None", the count, blank while it loads) | Signed in and this phone ready; also on the ban notice, above Sign Out | An older server (its 404): no row |
 | Its list: rows (site, "@ana · 2h"), Remove My Name on a swipe and in the row's menu, a tap opens the comment | Every comment readers see with this account's name now, newest first; the spinner after 0.3 s; "Couldn't load." with Try Again; "No comments show your name." when empty | Held, removed or deleted comments, a banned author's, a block either way |
+| Passport: Sites (row after Your Name in Comments; value the site, or how many) | The account claims a site, or claimed one in the last 30 days | No claims, signed out |
 
 Signposts: `comments.mention.suggest` (interval), `comments.mention.pick`, `comments.mention.send`,
 `comments.mention.open`, `comments.mention.remove`, `comments.mention.unsend`, `comments.names.list`
@@ -1361,7 +1362,8 @@ Spec: `docs/research/site-comments.md`, section 8. One predicate each, tested.
   and the first read sent on a tap.
 - **The sheet's states**, each alone: loading (nothing for 0.5 s, then the spinner), the thread
   (or "No comments yet."), a failed read ("You're offline.", "Site Comments couldn't load.", with
-  Try Again), an off state with no button and no composer ("Comments are off for this site.",
+  Try Again), an off state with no composer, and no button except its owner's Turn On Comments
+  ("Comments are off for this site.",
   "This site's owner turned off Site Comments.", "Site Comments are off right now."). An off
   state wins over everything, also when a later answer brings it.
 - **The composer's place:** the field (signed in, the thread takes writes); "Sign In to Comment"
@@ -1374,6 +1376,21 @@ Spec: `docs/research/site-comments.md`, section 8. One predicate each, tested.
   phone liked, in every mode; Report signed out and signed in, never on one's own; Delete on
   one's own; Copy Text always; Send in Messages signed in with a conversation; Block signed in,
   on others'. A banned account is offered none but Copy Text.
+- **The header's menu** (`ellipsis`, leading; `SiteCommentsModel.siteMenu`; site claims,
+  2026-12-22): This Is My Site (signed out it leads to the sign-in, then opens the claim); with an
+  open claim, Your Site in its place; while the claim manages the site, Slow Mode with its check and Turn Off
+  Comments, which asks once, or Turn On Comments when only the owner's switch keeps it off. None
+  while Site Comments are off everywhere, for a banned account, on a phone still setting up, and
+  in the hidden list.
+- **The owner's items in a comment's menu:** Hide on any comment that shows; Pin or Unpin on a
+  top-level one; Unhide in the hidden list. Hide and Unhide act at once and ask nothing: each
+  undoes the other. Nobody else sees them.
+- **A managed site** says so in the thread's first line ("nytimes.com can hide comments."), for
+  everyone. "3 Hidden by nytimes.com" shows under it while there are any; a tap opens them over
+  the thread, with a composer only while replying. The list closes when it is empty.
+- **The claim screen** (`SiteClaimStatus`) says one thing at a time. The record shows until the claim ends;
+  the sentence and Send to Someone only until it is found. Stop Managing once the site was
+  theirs, Remove Site before; Start Again when the claim ended.
 - **One post at a time:** the field is empty and disabled ("Posting…") until the server answers.
 ## Messages: notifications and sharing (2026-12-05, msg-push lane)
 

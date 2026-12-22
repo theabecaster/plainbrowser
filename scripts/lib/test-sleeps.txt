@@ -101,6 +101,7 @@
 3 Packages/PlainKit/Tests/ShellUITests/FeatureTipsTests.swift
 1 Packages/PlainKit/Tests/ShellUITests/MessagesAdapterTests.swift
 1 Packages/PlainKit/Tests/ShellUITests/PagePopoverMotionTests.swift
+1 Packages/PlainKit/Tests/ShellUITests/SidebarShadowTests.swift
 1 Packages/PlainKit/Tests/ShellUITests/StaleLayoutTests.swift
 3 Packages/PlainKit/Tests/SoundtrackTests/HapticCompanionTests.swift
 2 Packages/PlainKit/Tests/SoundtrackTests/SoundtrackPlayerTests.swift

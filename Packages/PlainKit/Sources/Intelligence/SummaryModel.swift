@@ -48,6 +48,9 @@ public enum SummaryModelError: Error, Equatable {
     case busy
     /// The model took longer than the system allows: a second try can work.
     case timedOut
+    /// The system's model service failed without naming a cause: a second try, in a new session,
+    /// can work.
+    case interrupted
     case failed
 }
 

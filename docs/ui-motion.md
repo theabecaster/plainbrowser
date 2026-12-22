@@ -346,7 +346,9 @@ Design so it passes:
 5. **The first frame is the tap's.** The work in the tap's turn fits one 120 Hz frame (8 ms);
    anything heavier starts after the first frame.
 6. **Loops only on screen.** A repeating effect stops when its view leaves the window or the
-   wait ends.
+   wait ends. At rest nothing asks for frames. What moves for minutes (a countdown's ring) runs
+   at a clock's rate, `CAFrameRateRange(8, 15, 0)`: nobody can see it move, and the screen may
+   rest (heat, battery).
 7. **Signpost every user-visible transition**: an interval from the input to rest
    (`Signposts.signposter.beginInterval` / `endInterval` in the completion), an event for an
    instant change. Name it in the screen's signpost file and its state-rules row.

@@ -20075,3 +20075,52 @@ On a phone with the 1.0 code, after Not Now, "How do I open a private tab?" got 
 - **An answer that ends with a colon** (What Plain can do) comes with its list: the whole article (`wholeAnswer`).
 - **The help's own words did not change.** A changed article shuts production's AI until the paid evals are recorded, so the questions only new keys can fix ("Is Plain free?", "¿Cómo envío un mensaje?") wait for the next help change.
 - **The list's row.** The help chat's questions and answers live in its log on the phone, not among the messages, so the engine's row kept the welcome. The model lays the log's newest words and time over the row. A chat not opened in this run has its log read once, off the main thread, when the Messages list first shows; nothing is read at launch.
+||||||| fc6c2b718
+
+## Large text on the Duo: the page sheet, the strip, the camera question (2026-12-21, duo-ax-layout)
+
+- **The page sheet starts below the system's side column.** On the folded Duo iOS draws the clock and
+  the battery ring over a sheet. At the accessibility sizes the sheet reached y 99 (55 at the largest)
+  of 678 and the ring hid Reload. The system reports the column's items as an occlusion region
+  (`reservedRegions(kind: .occlusion)`: x 382 to 466, y 0 to 174), and a content-sized sheet now stops
+  below the lowest such region in the window's top half (`FittedSheet.swift`,
+  `roomBelowSystemItems`), measured again when the region changes with the sheet open. Its rows scroll, as wherever it is taller than its room. An article's sheet
+  at the default size has its top at y 175 and keeps its height.
+- **Considered:** the address row alone moved in from the ring. The host lost 50 pt and, at the largest
+  size, Share was under the ring too.
+- **The strip's text stops at the largest non-accessibility size** (`StripLook.font`), the rule the
+  address pill has as fixed-height chrome (docs/ui-reference.md): titles, a split's title, the × and
+  "+N". A 30 pt tab held a title of over 50 pt. Growing the strip was not chosen: it takes the page's
+  height for words the switcher's cards show large.
+- **The camera and microphone question is iOS's to lay out.** On the folded Duo at the accessibility
+  sizes it runs 10 pt off the left edge. It is a plain `UIAlertController`; the same alert in an empty
+  window with none of Plain's views gets the same frame (x -10, y 54, 402 by 537): iOS centers a 402 pt
+  alert in the 382 pt beside its column. Its words and buttons stay on screen. Left as it is.
+||||||| fc6c2b718
+
+## Browse for Me right after dictation (2026-12-21)
+
+- **Reported** by the owner on the Duo (TestFlight 2612211437): a dictated question followed at once
+  by Browse for Me failed; after a short wait the same question worked. The message was not noted.
+- **Ruled out, from the code and a UI test** (`testBrowseForMeWhileDictating`, both ways in): the
+  tap ends dictation, a result that comes later is dropped, the summary keeps the words in the field,
+  and nothing in the run asks whether Plain is active.
+- **What did overlap:** the run loaded the language model (`prewarm`) on the tap, while the
+  recogniser and the audio session were still being torn down, and wrote with that same session
+  seconds later. After a wait that overlap is gone. That the system's model service then fails or
+  hangs is **inferred**, not seen: a simulator can't show it, and Apple documents no error for
+  it (`prewarm` may only not load "under load"). The old log would not have named it either.
+- **The order now.** Browse for Me stops dictation first. The screen, the search and the pages start
+  at once; only the model waits, for the recogniser's own last call and the inactive audio session,
+  at most `dictationReleaseLimit` (1 s). No fixed delay, and in practice no wait at all: the pages
+  take longer.
+- **A passing failure recovers.** To the one retry (2026-12-03: busy, out of time) are added a model
+  service error the framework has no name for, the model's own cancel, and "unavailable" while the
+  system still says the model is available. The retry uses a new session. A model that is really
+  gone, a refusal and Plain's own mistakes are still said at once.
+- **A stuck model** had no limit: "Writing…" stayed up for good. Twelve seconds of silence
+  (`summaryModelSilence`) now count as out of time.
+- **The log** (category `summary`) names every failed run and the error's domain and code, with the
+  codes under it; never its text, which can quote the question. Category `dictation` says when the
+  recogniser never reported its end.
+- **An empty last result** no longer clears the words already heard.

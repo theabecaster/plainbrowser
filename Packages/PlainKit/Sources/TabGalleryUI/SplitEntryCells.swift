@@ -266,8 +266,8 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing
     }
 
     /// The title's font: semibold while the split is on screen.
-    static func titleFont(onScreen: Bool) -> UIFont {
-        StripLook.font(.footnote).withWeight(onScreen ? .semibold : .regular)
+    static func titleFont(onScreen: Bool, compatibleWith traits: UITraitCollection? = nil) -> UIFont {
+        StripLook.font(.footnote, compatibleWith: traits).withWeight(onScreen ? .semibold : .regular)
     }
 
     /// The widest the title can be in an entry of `bounds` (`StripTabContent.titleRoom`, the

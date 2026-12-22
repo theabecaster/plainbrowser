@@ -1233,7 +1233,7 @@ enum StripLook {
     /// stop at the largest non-accessibility size, as the address pill's do (docs/ui-reference.md).
     static let largestText = UIContentSizeCategory.extraExtraExtraLarge
 
-    /// The app's font for `style`, no larger than at `largestText`.
+    /// The font for `style` at the app's text size (or `traits`'), no larger than at `largestText`.
     static func font(_ style: UIFont.TextStyle, compatibleWith traits: UITraitCollection? = nil) -> UIFont {
         let font = UIFont.preferredFont(forTextStyle: style, compatibleWith: traits)
         let largest = UIFont.preferredFont(forTextStyle: style, compatibleWith: UITraitCollection(preferredContentSizeCategory: largestText))
@@ -1333,8 +1333,8 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
     var edgeIconFrame: CGRect { tile.frame }
 
     /// The title's font: semibold on the tab on screen.
-    static func titleFont(focused: Bool) -> UIFont {
-        StripLook.font(.footnote).withWeight(focused ? .semibold : .regular)
+    static func titleFont(focused: Bool, compatibleWith traits: UITraitCollection? = nil) -> UIFont {
+        StripLook.font(.footnote, compatibleWith: traits).withWeight(focused ? .semibold : .regular)
     }
 
     override init(frame: CGRect) {

@@ -43,7 +43,7 @@ final class CommentPersonTests: XCTestCase {
         let action = app.buttons["foundAction"]
         XCTAssertEqual(action.label, L("Add"))
         action.tap()
-        XCTAssertTrue(CommentPersonScene.waitForPerson(containing: "Requested", in: app), "the card says Requested")
+        XCTAssertTrue(CommentPersonScene.waitForPerson(containing: L("Requested"), in: app), "the card says Requested")
         XCTAssertEqual(action.label, L("Message"))
         app.terminate()
     }
@@ -57,7 +57,7 @@ final class CommentPersonTests: XCTestCase {
         let action = app.buttons["foundAction"]
         XCTAssertEqual(action.label, L("Accept"))
         action.tap()
-        XCTAssertTrue(CommentPersonScene.waitForPerson(containing: "Friends", in: app), "the card says Friends")
+        XCTAssertTrue(CommentPersonScene.waitForPerson(containing: L("Friends"), in: app), "the card says Friends")
         CommentPersonScene.close(app)
         CommentPersonScene.author("mira", in: app).tap()
         XCTAssertTrue(CommentPersonScene.card(in: app).waitFor(timeout: 10))

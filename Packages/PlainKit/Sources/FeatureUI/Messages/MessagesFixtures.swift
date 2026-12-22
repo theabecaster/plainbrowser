@@ -1470,7 +1470,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         }
         let line = jpeg == nil ? String(localized: "You removed the group photo.") : String(localized: "You changed the group photo.")
         // Several changes in a row are one line, the last.
-        if let last = history[conversation]?.last, last.kind == .notice, last.isOwn, last.text.hasSuffix("the group photo.") {
+        if let last = history[conversation]?.last, last.kind == .notice, last.isOwn, [String(localized: "You removed the group photo."), String(localized: "You changed the group photo.")].contains(last.text) {
             history[conversation]?.removeLast()
             if Self.isHiddenOrQuotesHidden(last) { recomputeHiddenHint(for: conversation) }
         }

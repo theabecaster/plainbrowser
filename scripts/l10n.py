@@ -708,6 +708,9 @@ def plural_shape_problems(key, en, loc, lang):
             out.append(f"(d) substitution {name!r} takes another argument: {key!r} ({lang})")
         if "plural" in sb.get("variations", {}):
             forms(f"substitution {name}", mine.get("variations", {}))
+        # Defined but never used in the text, its count would show unpluralized or not at all.
+        if f"%#@{name}@" not in json.dumps({k: v for k, v in loc.items() if k != "substitutions"}, ensure_ascii=False):
+            out.append(f"(d) the {lang} text never uses its substitution {name!r}: {key!r}")
     for name in subs:
         if name not in en_subs:
             out.append(f"(d) substitution {name!r} has no English: {key!r} ({lang})")

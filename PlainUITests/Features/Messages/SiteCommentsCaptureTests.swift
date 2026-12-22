@@ -152,7 +152,6 @@ final class SiteCommentsCaptureTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(seconds))
     }
 }
-#endif
 
 /// A comment's age as VoiceOver reads it ("4 hours ago", "hace 4 horas"): the system's relative
 /// formatter in the run's language, as the app makes it (`SiteCommentsWording.spokenAge`). The
@@ -163,3 +162,4 @@ private func spokenAge(hours: Int) -> String {
     formatter.locale = Locale(identifier: testLanguage == "es" ? "es" : "en")
     return formatter.localizedString(fromTimeInterval: -Double(hours) * 3600)
 }
+#endif

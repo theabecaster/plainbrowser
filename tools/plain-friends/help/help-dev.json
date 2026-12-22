@@ -12164,14 +12164,11 @@
   },
   {
    "row": "Page states › Blocked page",
-   "name": "Plain's ad and tracker blocking stopped this page.",
+   "name": "Open Anyway / Plain's ad and tracker blocking stopped this page.",
    "where": "A page Plain blocked",
    "does": "says Plain stopped a page that only serves ads or tracking; Open Anyway opens it",
    "shows": "when Plain's blocking stops a whole page; then the site is remembered until you undo it in Site Settings",
-   "article": "blocked-page",
-   "match": [
-    "Open Anyway"
-   ]
+   "article": "blocked-page"
   },
   {
    "row": "Page states › Certificate warning",
@@ -12888,25 +12885,19 @@
   },
   {
    "row": "Tabs › Switcher More: Close All Tabs",
-   "name": "",
+   "name": "Close All Tabs",
    "where": "Tab switcher, More, Close All Tabs",
    "does": "closes every regular tab of this profile, after asking",
    "shows": "in the regular list with two or more tabs that aren't pinned",
-   "article": "close-tabs",
-   "match": [
-    "Close All Tabs"
-   ]
+   "article": "close-tabs"
   },
   {
    "row": "Tabs › Switcher More: Close All Tabs",
-   "name": "",
+   "name": "Close All Private Tabs",
    "where": "Tab switcher, More, Close All Tabs",
    "does": "closes every private tab, after asking",
    "shows": "in the private list with any card; nothing comes back (by design)",
-   "article": "close-tabs",
-   "match": [
-    "Close All Private Tabs"
-   ]
+   "article": "close-tabs"
   },
   {
    "row": "Tabs › Archive notice",
@@ -13758,14 +13749,11 @@
   },
   {
    "row": "Passport › Name and photo",
-   "name": "Choose Photo / Choose / Save",
+   "name": "Name and Photo / Choose Photo / Choose / Save",
    "where": "Passport, your name row",
    "does": "changes the name and photo friends see",
    "shows": "on your Passport under the card; Save dims until you change something",
-   "article": "passport",
-   "match": [
-    "Name and Photo"
-   ]
+   "article": "passport"
   },
   {
    "row": "Passport › Name and photo",
@@ -13785,14 +13773,11 @@
   },
   {
    "row": "Passport › Passport card fields",
-   "name": "",
+   "name": "Member since",
    "where": "Passport, card",
    "does": "shows your username, when you joined and your number; a tap flips it to your code",
    "shows": "always on your Passport's card while you have an account",
-   "article": "passport",
-   "match": [
-    "Member since"
-   ]
+   "article": "passport"
   },
   {
    "row": "Passport › Add Friends row",
@@ -14186,14 +14171,11 @@
   },
   {
    "row": "Onboarding › Intro steps",
-   "name": "Skip",
+   "name": "Next / Skip",
    "where": "First launch",
    "does": "moves to the next intro screen, or goes straight to the setup screens",
    "shows": "on the intro's screens at first launch, once; Skip at the top until the setup, Next on most screens",
-   "article": "first-launch-intro",
-   "match": [
-    "Next"
-   ]
+   "article": "first-launch-intro"
   },
   {
    "row": "Onboarding › Intro steps",
@@ -14240,14 +14222,11 @@
   },
   {
    "row": "Onboarding › Update intro",
-   "name": "",
+   "name": "New in Plain",
    "where": "Shown once after an update",
    "does": "shows what's new once after an update",
    "shows": "once on the first launch after an update, to people who saw the intro before; not if that launch opened a link or they started something",
-   "article": "whats-new",
-   "match": [
-    "New in Plain"
-   ]
+   "article": "whats-new"
   },
   {
    "row": "Outside the app › Share extension: send to friends",
@@ -14352,14 +14331,11 @@
   },
   {
    "row": "Plain Team › Send to the Team card",
-   "name": "",
+   "name": "Send to the Team",
    "where": "Plain Team chat, describe a problem",
    "does": "sends your problem, in your words, to the team with your app and device details",
    "shows": "in Plain Team's chat after you describe a problem or ask to tell the team; nothing goes until you tap Send to the Team",
-   "article": "report-problem",
-   "match": [
-    "Send to the Team"
-   ]
+   "article": "report-problem"
   },
   {
    "row": "Messages › Chat gallery tabs",

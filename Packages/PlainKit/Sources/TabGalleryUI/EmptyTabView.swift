@@ -432,7 +432,9 @@ public final class EmptyTabView: UIView {
     public private(set) var isReceded = false
 
     /// The main button and the shortcuts are on screen (not stepped aside for the field or the keyboard).
-    var showsButtons: Bool { shortcutRow.alpha == 1 }
+    var showsButtons: Bool {
+        !stack.isHidden && stack.alpha == 1 && [button, shortcutRow].allSatisfy { $0.alpha == 1 && !$0.isHidden && $0.window != nil }
+    }
     var takesTouches: Bool { button.isUserInteractionEnabled && shortcutRow.isUserInteractionEnabled }
     /// The shortcuts in the row, by identifier.
     var shortcutIDs: [String] { shortcutRow.arrangedSubviews.compactMap(\.accessibilityIdentifier) }

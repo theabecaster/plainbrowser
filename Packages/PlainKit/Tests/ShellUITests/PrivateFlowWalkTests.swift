@@ -118,9 +118,35 @@ struct PrivateFlowWalkTests {
         #expect(browser.isShowingGallery)
         #expect(browser.tabsUI.galleryTabs?.isShowingPrivateTabs == isPrivate)
         browser.leaveGalleryWithoutChoice()
-        await Self.settle(browser)
+        for _ in 0..<100 where browser.isShowingGallery { try await Task.sleep(for: .milliseconds(20)) }
         #expect(!browser.isShowingGallery && browser.showsPrivateMode == isPrivate)
         #expect(browser.tabsUI.start.showsButtons)
+    }
+
+    /// Leave Private on the locked screen: as the shield starts to fade, nothing of the private tab
+    /// row is on its way out under it, whether the row goes (no regular tab) or lists regular tabs.
+    @Test(arguments: [0, 2])
+    func leavingTheLockLeavesNoPrivateRowBehind(regularTabs: Int) async throws {
+        let (browser, window) = try await Self.makeHost(width: .wide, layout: .above)
+        defer { Self.tearDown(browser, in: window) }
+        for _ in 0..<regularTabs {
+            browser.openNewTab(private: false)
+            browser.load(URL(string: "https://example.invalid/regular")!)
+        }
+        browser.openNewTab(private: true)
+        browser.load(URL(string: "https://example.invalid/private")!)
+        await Self.settle(browser)
+        try #require(browser.showsPrivateMode && browser.duo.strip?.items.count == 1)
+        browser.leavePrivateFromLock()
+        #expect(!browser.showsPrivateMode)
+        #expect(browser.duo.leavingTabLists.isEmpty)
+        if let strip = browser.duo.strip?.view { #expect(Self.runningTransitions(in: strip.layer).isEmpty) }
+    }
+
+    /// The crossfades still running in `layer` and under it.
+    private static func runningTransitions(in layer: CALayer) -> [String] {
+        (layer.animationKeys() ?? []).filter { layer.animation(forKey: $0) is CATransition }
+            + (layer.sublayers ?? []).flatMap { runningTransitions(in: $0) }
     }
 
     // MARK: Steps

@@ -320,7 +320,8 @@ extension BrowserViewController {
             if let restored, self.currentTab == nil { self.show(restored) }
             // A window always shows a tab (principle 1), never a start screen over restored tabs.
             let landed = self.currentTab == nil ? self.showTabAfterRestore() : nil
-            self.markLoneEmptyTabAsFallback()
+            // Only the tab the launch showed: one the user opened meanwhile is theirs.
+            if let launched = restored ?? landed, launched === self.currentTab { self.markLoneEmptyTabAsFallback() }
             self.launchSessionRestored(restored ?? landed)
             // From here a spare gallery may be built at idle: never inside the launch.
             self.tabsUI.isLaunchDone = true

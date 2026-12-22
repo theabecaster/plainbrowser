@@ -265,8 +265,20 @@ extension BrowserViewController {
     /// The locked screen's Leave Private: the regular tabs, with no unlock. The switcher's
     /// private list over a regular screen turns to the regular list; else Leave Private as on
     /// any private tab (the switcher, if up, gives way to it).
-    private func leavePrivateFromLock() {
+    func leavePrivateFromLock() {
         Signposts.signposter.emitEvent(Signposts.privateLock, "leave")
+        // The locked screen covers the change, so nothing of it moves: a crossfade of the tab row,
+        // the sidebar or the cards would still show private titles as the shield fades.
+        UIView.performWithoutAnimation {
+            showRegularTabsUnderTheLock()
+            view.layoutIfNeeded()
+        }
+        dropModeCrossfades()
+        removeLeavingTabLists()
+        updatePrivateShield(animated: true)
+    }
+
+    private func showRegularTabsUnderTheLock() {
         if !showsPrivateMode, isShowingGallery, let tabs = tabsUI.galleryTabs, tabs.isShowingPrivateTabs {
             tabs.setShowingPrivateTabs(false)
             tabsUI.gallery?.showList(tick: true)
@@ -279,7 +291,6 @@ extension BrowserViewController {
             tabsUI.galleryTabs?.setShowingPrivateTabs(false)
             leavePrivate()
         }
-        updatePrivateShield(animated: true)
     }
 }
 #endif

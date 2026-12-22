@@ -136,13 +136,13 @@ extension BrowserViewController: GalleryHost {
         let screenMode: Bool? = currentTab != nil || session.tabs.panes.count > 1 ? showsPrivateMode : nil
         // A list holding only its fallback has no tab (principle 1): opened from its "no tabs"
         // screen, the switcher shows that list empty, the other side one tap away.
-        guard currentRules().opensGallery,
-              let showsPrivate = GalleryRules.listToOpen(
-                  screenTabIsPrivate: screenMode,
-                  regularCount: session.tabs.userTabCount(private: false, profile: profile),
-                  privateCount: session.tabs.userTabCount(private: true)
-              )
-        else { return nil }
+        guard currentRules().opensGallery else { return nil }
+        // Nothing open at all: the empty list of the mode on screen.
+        let showsPrivate = GalleryRules.listToOpen(
+            screenTabIsPrivate: screenMode,
+            regularCount: session.tabs.userTabCount(private: false, profile: profile),
+            privateCount: session.tabs.userTabCount(private: true)
+        ) ?? screenMode ?? false
         return (profile, showsPrivate)
     }
 

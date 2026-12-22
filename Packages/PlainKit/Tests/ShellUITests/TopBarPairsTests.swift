@@ -106,6 +106,35 @@ struct TopBarPairsTests {
         }
     }
 
+    /// Beside the tabs' sidebar (Tab Layout Left or Right) the pill stands in the middle of the page
+    /// that is left wherever 200 pt fit there, else in the room between the buttons.
+    @Test(arguments: [landscape, portrait], [TabLayout.left, .right])
+    func besideTheSidebar(_ size: CGSize, _ tabs: TabLayout) throws {
+        let (browser, window) = try Self.host(size, corner: Self.corner(size))
+        defer { Self.tearDown(browser, in: window) }
+        browser.duo.tabLayout = tabs
+        browser.duo.sidebarRequest = .rail
+        browser.updateDuoLayout()
+        for _ in 0..<2 {
+            browser.view.setNeedsLayout()
+            browser.view.layoutIfNeeded()
+        }
+        #expect(browser.duo.layout?.sidebar == .rail)
+        #expect(browser.buttonBar.sidebarToggle != nil)
+        let lane = browser.duo.chromeLane.layoutFrame
+        let pill = Self.frame(browser.pill)
+        let bar = browser.buttonBar
+        let shown = (bar.shownLeadingButtons + bar.shownTrailingButtons).map { $0.convert($0.bounds, to: browser.view) }
+        for frame in shown { #expect(frame.maxX <= pill.minX - 5.5 || frame.minX >= pill.maxX + 5.5, "\(frame) pill \(pill)") }
+        let left = (shown.filter { $0.midX < pill.midX }.map(\.maxX).max() ?? lane.minX) + 6
+        let right = (shown.filter { $0.midX > pill.midX }.map(\.minX).min() ?? lane.maxX) - 6
+        let atMiddle = 2 * min(lane.midX - left, right - lane.midX)
+        #expect(pill.width >= 100, "pill \(pill) lane \(lane)")
+        if atMiddle >= 200 || size.width > 900 {
+            #expect(abs(pill.midX - lane.midX) <= 0.5, "pill \(pill) lane \(lane) buttons \(shown)")
+        }
+    }
+
     /// The status items stay at the right in a right-to-left layout, beside Back and Forward; the
     /// pair is then on the pill's other side, and the pill still in the middle.
     @Test(arguments: [landscape, portrait])

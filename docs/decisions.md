@@ -20419,9 +20419,7 @@ drop-downs and modals stand to the left, upright and on its side.
   (the page beside a side pane or a sidebar), the pill over the bottom bar, where nothing moves.
   System sheets and alerts were already centered on the window; menus and popovers point at their
   button.
-- **Not part of this:** the pill, the search dropdown that grows from it, and the host while reading.
-  Centered with today's buttons the pill would be 41 pt wide upright, so centering it means moving
-  buttons. That is its own change.
+- The pill itself: the next section.
 - Tests: `OverlayCenteringTests`.
 
 ## Touches whose end never comes (2026-12-22, gesture-freeze)
@@ -21010,3 +21008,30 @@ the bar under the video. Parts B (the pick and long videos) and C (the receiver,
 - **The chat stays still until the sent message's row is there** (2026-12-23). Send empties the field and
   the tray at once, and the row is measured a frame or two later. The chat used to follow the freed room
   down first, by the tray's height, and then came back up with the message.
+
+## Duo inner screen: even pairs around an address in the middle (2026-12-22, duo-bar-pairs)
+
+Owner, on drawings of the choices: "I actually like B a lot better. It's feels a lot more balanced",
+and to decide on data. The lead chose B2 (docs/research/duo-bar-composition.md has the scores).
+
+- **Chosen: Back and Forward, a gap, Messages and Tabs by the pill, the pill, New Tab and More.** The
+  pill is in the middle of the screen: 226 to 443 pt of 669 upright (217 wide, was 249), 226 to 725
+  of 951 on its side (499, was 531). Back, Forward, New Tab and More are where they were.
+- **Only beside a status corner** (`TopBarLayout.cornerSide`), never by device. iPad has no clock in
+  the row to stand against and from 948 pt its pill was in the middle already: unchanged.
+- **One place.** Beside the pair every button keeps its slot, shown or not. The pair hangs on where
+  the pill rests (`TopBarLayout.pillRest`), not on the pill, so the open field moves no button.
+- **The open field is the exception to "in the middle".** On its side it stays there. Upright the
+  middle would leave 165 pt on an empty tab, too little to type in, so it grows toward the leading edge as
+  before, its far end nearly still (`FixedChoices.topBarFieldCenteredMinWidth`).
+- **Beside the side pane:** in the middle of the page on its side (the page is what the bar acts on).
+  Upright the page is 419 pt and six buttons take 264 of it: the pill gets the same 119 pt as before,
+  between the same pairs. Moving Messages and Tabs back across the pill while the pane slides was
+  worse than standing 44 pt off the middle, which it did before too, to the other side.
+- **Beside the sidebar** the bar has no Tabs, New Tab or More: the pill is in the middle of the page.
+- **Right to left** the status items stay at the right, beside Back and Forward. A true mirror would
+  put four buttons beside the clock and leave the pill 41 pt, so the pair stands on the pill's other side.
+- **What it costs.** About four letters upright; the phone's rules for a narrow pill now hold here
+  (`AddressPill.fitsNarrowRow`): the name first, then the glyphs, then Reload.
+- **The toast** is no wider than the page there, not than the narrower pill.
+- Tests: `TopBarPairsTests`, `DuoLayoutTests`.

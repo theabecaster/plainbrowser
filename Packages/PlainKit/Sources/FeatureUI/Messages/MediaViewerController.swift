@@ -701,17 +701,23 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
             backdrop.alpha = max(0, 1 - progress * 2.2)
         case .ended, .cancelled, .failed:
             pages.isScrollEnabled = true
-            let velocity = pan.velocity(in: view).y
+            let speed = pan.velocity(in: view)
+            let velocity = speed.y
             let commits = pan.state == .ended
                 && (progress > FixedChoices.messagesViewerDismissShare || velocity > FixedChoices.messagesViewerDismissFlick)
             if commits {
                 close(velocity: velocity)
             } else {
-                Motion.animate(Motion.zoomReturn) {
+                // Straight back to its place, at the finger's pace that way.
+                let distance = hypot(travel.x, travel.y)
+                let back = pan.state == .ended && distance > 0 ? -(speed.x * travel.x + speed.y * travel.y) / distance : 0
+                let pace = Motion.releaseVelocity(speed: back, distance: distance, spring: Motion.zoomReturnSpring)
+                Motion.animate(Motion.even(Motion.zoomReturnSpring, velocity: pace), changes: {
                     page.content.transform = .identity
                     self.backdrop.alpha = 1
-                    self.topBar.alpha = self.chromeHidden ? 0 : 1
-                }
+                })
+                // Its fade out may still run: a plain spring turns it round, where an even one adds to it.
+                Motion.animate(Motion.zoomReturn, changes: { self.topBar.alpha = self.chromeHidden ? 0 : 1 })
             }
         default:
             break

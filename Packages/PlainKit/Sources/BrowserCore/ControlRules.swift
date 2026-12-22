@@ -808,13 +808,13 @@ public enum IntroRules {
     /// "Made for iPhone Duo — Unfold for two pages side by side" shows only on a phone that folds.
     /// UIKit says so directly: a `UIHingeInteraction` gets a hinge only in a hierarchy that has
     /// one (iOS 27.1). The traits back it up until that first answer: the outer screen (the system
-    /// gives it a vertical bar edge) or the inner one (both size classes regular; Plain is
-    /// iPhone-only, so no iPad takes that branch). Other iPhones can't unfold, and the row would
-    /// promise something they can't do. Never the device model (AGENTS.md).
+    /// gives it a vertical bar edge) or the inner one (both size classes regular). Only on the
+    /// phone idiom: a full-screen iPad is regular both ways too. Other iPhones can't unfold, and
+    /// the row would promise something they can't do. Never the device model (AGENTS.md).
     public static func showsUnfoldRow(
-        hasHinge: Bool = false, hasVerticalBarEdge: Bool, widthRegular: Bool, heightRegular: Bool
+        isPhone: Bool, hasHinge: Bool = false, hasVerticalBarEdge: Bool, widthRegular: Bool, heightRegular: Bool
     ) -> Bool {
-        hasHinge || hasVerticalBarEdge || (widthRegular && heightRegular)
+        isPhone && (hasHinge || hasVerticalBarEdge || (widthRegular && heightRegular))
     }
 
     /// The intro's two columns on a wide screen: the words and the picture side by side.

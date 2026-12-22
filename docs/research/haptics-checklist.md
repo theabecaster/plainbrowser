@@ -108,3 +108,4 @@ two-hit pattern. A *bump* is a faint soft impact, at most one a second.
 - [ ] Pick a file over 100 MB in Files: one bump and "Files up to 100 MB can be sent."
 - [ ] Open a photo, page the carousel, swipe it down: no haptic at any point.
 
+- [ ] Dictate and say nothing: one light tap at 8 s as the microphone swells, one soft tap at 30 s as it fades. Say something and pause: nothing until the soft tap 30 s after the last word.

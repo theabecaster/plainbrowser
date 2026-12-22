@@ -49,6 +49,7 @@ Start screen	Reopen Tab shortcut	Reopen Tab	Start screen › Reopen Tab	dev	reop
 Start screen	Archive shortcut	Archive	Start screen › Archive	dev	archived-tabs	covered	shortcut not mentioned
 Start screen	Import shortcut	Import	Start screen › Import (until something is imported)	dev	import	covered	article gives Settings only
 Start screen	Default-browser card	Set as Default Browser	Start screen › Set as Default Browser	dev	default-browser	covered	
+Search	Default-browser row	Set as Default Browser | Plain is your default	Tap the address bar on an empty tab › Set as Default Browser	dev	default-browser	covered	
 Start screen	Start screen line	(Start with a search or an address.)	Empty tab	dev		none	caption
 Start screen	Tip: Pinch to Summarize	Pinch to Summarize	Shown once on an article	dev	summarize	covered	
 More menu	The More sheet as a whole	More	Bar › More, or touch and hold the address bar	dev	more-menu	covered	article omits the address row (Back, Forward, Copy Link, Reload), Save PDF to Files, Leave Private, Downloads and New Tab

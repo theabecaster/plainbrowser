@@ -223,6 +223,16 @@ public enum HelpPlace: String, CaseIterable, Sendable, Codable, Hashable {
         }
     }
 
+    /// `places` without a card that reads the same as one before it: two articles may open the same
+    /// place, and two places may look alike (Site Settings and its permissions).
+    public static func distinctCards(_ places: [HelpPlace]) -> [HelpPlace] {
+        var shown: [HelpPlace] = []
+        for place in places where !shown.contains(where: { $0.title == place.title && $0.whereLine == place.whereLine }) {
+            shown.append(place)
+        }
+        return shown
+    }
+
     /// The first build that has the place (`since`, §6.2). Every place in this list shipped by
     /// the build that brought the catalog; a later place gets its own build number here.
     public var since: Int { HelpPlace.catalogSince }

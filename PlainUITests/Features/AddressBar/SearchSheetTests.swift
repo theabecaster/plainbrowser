@@ -201,6 +201,132 @@ final class SearchSheetTests: XCTestCase {
         XCTAssertTrue(field.hasKeyboardFocus)
     }
 
+    /// Browse for Me while the microphone still listens, from the row and from the armed binoculars
+    /// with Return: dictation ends, the words heard are the question, and the summary is written.
+    func testBrowseForMeWhileDictating() throws {
+        executionTimeAllowance = 300
+        for armed in [false, true] {
+            let name = armed ? "armed" : "row"
+            let app = try launch(["-PlainTestDictation", "-PlainTestDictationKeepsListening", "-PlainTestSummaries"])
+            let field = focus(app)
+            field.typeText(XCUIKeyboardKey.delete.rawValue)
+            let mic = app.buttons["field.mic"]
+            XCTAssertTrue(mic.waitFor(timeout: 2))
+            if armed { app.buttons["field.browse"].tap() }
+            mic.tap()
+            let row = app.buttons["browseForMe"]
+            XCTAssertTrue(row.waitFor(timeout: 3), name)
+            XCTAssertEqual(row.value as? String, "plain browser", name)
+            XCTAssertEqual(mic.label, "Stop Dictation", "\(name): still listening")
+            // The row, with a run that is 20 s old: a pause after words ends nothing.
+            if !armed {
+                let ended = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in mic.label != "Stop Dictation" }, object: nil)
+                XCTAssertEqual(fastWait(for: [ended], timeout: 20), .timedOut, "a pause ended dictation")
+                XCTAssertEqual(field.value as? String, "plain browser")
+            }
+            dictateShot("browse-\(name)-listening")
+            if armed { field.typeText("\n") } else { row.tap() }
+            XCTAssertTrue(app.staticTexts["field-notes.example"].waitFor(timeout: 5), "\(name): the sites being read are named")
+            XCTAssertTrue(app.staticTexts["plain browser"].exists, "\(name): the words heard are the question")
+            dictateShot("browse-\(name)-reading")
+            XCTAssertTrue(app.buttons["summarySource.1"].waitFor(timeout: 25), "\(name): the summary is finished")
+            dictateShot("browse-\(name)-done")
+            app.terminate()
+        }
+    }
+
+    /// Nothing said: the microphone moves once at 8 s, and dictation ends in sight at 30 s, at the
+    /// real times (the recording of a matrix run shows both). Typing ends a run at once.
+    func testSilentDictationIsNudgedAndEnds() throws {
+        executionTimeAllowance = 300
+        let app = try launch(["-PlainTestDictation", "-PlainTestDictationSilent"])
+        let field = focus(app)
+        field.typeText(XCUIKeyboardKey.delete.rawValue)
+        let mic = app.buttons["field.mic"]
+        XCTAssertTrue(mic.waitFor(timeout: 2))
+        mic.tap()
+        let start = Date()
+        print("DICTATE-SILENT tapped \(start.timeIntervalSince1970)")
+        let listening = NSPredicate { _, _ in mic.label == "Stop Dictation" }
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: listening, object: nil)], timeout: 3), .completed)
+        let resting = NSPredicate { _, _ in mic.label == "Dictate" }
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: resting, object: nil)], timeout: 45), .completed, "it never ended")
+        XCTAssertGreaterThan(Date().timeIntervalSince(start), 28, "it ended before 30 s")
+        XCTAssertTrue(field.hasKeyboardFocus, "the field stays open")
+        dictateShot("silent-ended")
+        mic.tap()
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: listening, object: nil)], timeout: 3), .completed)
+        field.typeText("a")
+        XCTAssertTrue(mic.waitForNonExistence(timeout: 3), "typing ends it")
+        XCTAssertEqual(field.value as? String, "a")
+        field.typeText(XCUIKeyboardKey.delete.rawValue)
+        XCTAssertTrue(mic.waitFor(timeout: 3))
+        mic.tap()
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: listening, object: nil)], timeout: 3), .completed)
+        field.typeText("\n")
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: resting, object: nil)], timeout: 3), .completed, "Return ends it")
+    }
+
+    /// Dictate with a switch off, or with a recogniser that gives up at once: one line says why,
+    /// at every tap, and the field stays open.
+    func testMicrophoneSaysWhyItCannotListen() throws {
+        // Five launches: more than the default two minutes on a loaded Mac.
+        executionTimeAllowance = 300
+        let cases: [(name: String, arguments: [String], line: String, button: Bool)] = [
+            ("mic-off", ["-PlainSystemAccess", "microphone=denied"], "Microphone is off for Plain", true),
+            ("speech-off", ["-PlainSystemAccess", "speech=denied"], "Speech recognition is off for Plain", true),
+            ("both-off", ["-PlainSystemAccess", "microphone=denied,speech=denied"], "Mic and speech recognition are off for Plain", true),
+            ("dictation-off", ["-PlainTestDictationFails", "201"], "Dictation is off. Tap the mic on the keyboard to turn it on.", false),
+            ("unavailable", ["-PlainTestDictationFails", "300"], "Dictation isn't available right now.", false),
+        ]
+        for (name, arguments, line, button) in cases {
+            let app = try launch(["-PlainTestDictation"] + arguments)
+            let field = focus(app)
+            field.typeText(XCUIKeyboardKey.delete.rawValue)
+            let mic = app.buttons["field.mic"]
+            XCTAssertTrue(mic.waitFor(timeout: 2))
+            mic.tap()
+            let toast = app.staticTexts[line]
+            XCTAssertTrue(toast.waitFor(timeout: 3), "\(name): nothing said why")
+            dictateShot(name)
+            XCTAssertEqual(app.buttons["toastButton"].isHittable, button, name)
+            XCTAssertTrue(toast.isHittable, "\(name): the line is covered")
+            XCTAssertTrue(field.hasKeyboardFocus, "\(name): the field stays open")
+            app.terminate()
+        }
+    }
+
+    /// The first tap: the field closes under the system's own question, and Allow still dictates into
+    /// it, with no second tap.
+    func testTheFirstAllowDictates() throws {
+        XCUIApplication.introSeen().resetAuthorizationStatus(for: .microphone)
+        let launched = try launch(["-PlainTestDictation", "-PlainTestDictationAsks"])
+        let field = focus(launched)
+        field.typeText(XCUIKeyboardKey.delete.rawValue)
+        let mic = launched.buttons["field.mic"]
+        XCTAssertTrue(mic.waitFor(timeout: 2))
+        mic.tap()
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"].firstMatch
+        XCTAssertTrue(allow.waitFor(timeout: 10), "the system did not ask")
+        XCTAssertTrue(launched.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the field closes under the question")
+        dictateShot("first-question")
+        allow.tap()
+        // Speech recognition comes first and the microphone after it; a simulator already asked
+        // about speech has the one question.
+        if launched.wait(for: .runningForeground, timeout: 1), allow.waitFor(timeout: 3) { allow.tap() }
+        let heard = NSPredicate { _, _ in (field.value as? String) == "plain browser" }
+        XCTAssertEqual(fastWait(for: [XCTNSPredicateExpectation(predicate: heard, object: nil)], timeout: 6), .completed)
+        XCTAssertTrue(field.hasKeyboardFocus)
+        dictateShot("first-allow")
+    }
+
+    private func dictateShot(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = "dictate-\(name)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     /// Turning the phone with the sheet open lays it out again: the field stays on screen at the
     /// top, inside its card, and turning back restores it.
     func testRotationWhileOpenLaysOutAgain() throws {

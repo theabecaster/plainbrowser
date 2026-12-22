@@ -42,6 +42,31 @@ import Testing
         #expect(differences.isEmpty, "\(differences.joined(separator: "\n"))")
     }
 
+    /// App Review's phone, 2026-12-21: "How do I open a private tab?" got "Did you mean Private tabs
+    /// or Leave private browsing?". What a new person asks first gets its article at once; the whole
+    /// list is the eval's `first` rows.
+    @Test func theFirstQuestionsGetTheirArticle() throws {
+        let bundle = try #require(HelpBundle.decode(Data(contentsOf: Self.repo.appending(path: "Packages/PlainKit/Sources/FeatureUI/Resources/help.json"))))
+        let decider = HelpDecider(bundle)
+        for (q, article) in [
+            ("How do I open a private tab?", "private-tabs"), ("¿Cómo abro una pestaña privada?", "private-tabs"),
+            ("how do i get out of private mode", "leave-private"), ("How do I send a message?", "new-message"),
+            ("¿Cómo borro el historial?", "clear-history-data"), ("What can Plain do?", "plain-tour"),
+        ] {
+            #expect(decider.decide(q).reference.kind == "answer", "\(q)")
+            #expect(decider.decide(q).articles.map { bundle.articles[$0].id } == [article], "\(q)")
+        }
+        // "Soporto" is not "soporte": a person who can't take any more gets no help article.
+        #expect(decider.decide("No soporto más") == .notSure)
+        // The tour's first line announces a list: the phone says the list too.
+        let tour = try #require(bundle.articles.first { $0.id == "plain-tour" })
+        for lang in ["en", "es"] {
+            #expect(tour.answer(in: lang).hasSuffix(":"))
+            #expect(tour.wholeAnswer(in: lang) == tour.body[lang])
+        }
+        #expect(bundle.articles.allSatisfy { a in ["en", "es"].allSatisfy { !a.wholeAnswer(in: $0).hasSuffix(":") } })
+    }
+
     @Test func theShippedHelpHasEveryLineAndPhraseList() throws {
         let bundle = try #require(HelpBundle.decode(Data(contentsOf: Self.repo.appending(path: "Packages/PlainKit/Sources/FeatureUI/Resources/help.json"))))
         for lang in ["en", "es"] {

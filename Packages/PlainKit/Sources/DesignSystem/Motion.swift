@@ -209,6 +209,9 @@ public enum Motion {
     public static let hideItemDissolveBlur: CGFloat = 6
     /// The Reduce Motion replacement for any movement.
     public static let crossfadeDuration: TimeInterval = 0.2
+    /// The listening microphone's one swell when nothing was heard (or its dimming, under Reduce
+    /// Motion): slow enough to be a breath and not an alert.
+    public static let micNudgeDuration: TimeInterval = 0.7
 
     /// Whether movement should become a crossfade. Read live: the user can change it any time.
     public static var prefersCrossfade: Bool { UIAccessibility.isReduceMotionEnabled || debugReducesMotion }
@@ -277,6 +280,26 @@ public enum Motion {
                 options: [.beginFromCurrentState, .allowUserInteraction], animations: changes, completion: { _ in completion?() }
             )
         }
+    }
+
+    /// `spring` for `animate(_:)`, in even steps, leaving at a finger's pace. UIKit steps a plain
+    /// `Animation.spring` unevenly on a 120 Hz phone, long and short frames in turn; an
+    /// interpolating spring of the same curve is even there (iPhone 14 Pro: docs/perf-log.md,
+    /// "Motion audit"). For anything that crosses the screen.
+    /// - Parameter velocity: the pace a finger let go at, as shares of the way left per second
+    ///   (`releaseVelocity`); 0 starts from rest, as a tap does.
+    public static func even(_ spring: Spring, velocity: CGFloat = 0) -> Animation {
+        .interpolatingSpring(duration: spring.duration, bounce: spring.bounce, initialVelocity: Double(velocity))
+    }
+
+    /// A finger's release as `even(_:velocity:)` takes it: `speed` (points per second toward where
+    /// the move ends; negative away from it) as shares of the `distance` left. Held to the
+    /// spring's own pace (2π over its duration): past it, a release close to the end would be
+    /// thrown beyond it, and a spring with no bounce never passes its end below it.
+    public static func releaseVelocity(speed: CGFloat, distance: CGFloat, spring: Spring) -> CGFloat {
+        guard distance >= 1, spring.duration > 0 else { return 0 }
+        let limit = 2 * .pi / CGFloat(spring.duration)
+        return min(max(speed / distance, -limit), limit)
     }
 
     /// When a move on `spring` from rest (`animate(spring:)`) first covers `fraction` of its way,

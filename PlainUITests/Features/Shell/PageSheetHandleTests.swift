@@ -33,6 +33,25 @@ final class PageSheetHandleTests: XCTestCase {
         return (app, sheet)
     }
 
+    /// The sheet starts below the system's clock and battery, which iOS draws over it: on the
+    /// folded Duo they stand in a side column and hid Reload (duo-ax-layout, 2026-12-21). Its last
+    /// row is still reached by scrolling.
+    func testTheSheetStartsBelowTheSystemsClockAndBattery() throws {
+        let (app, sheet) = try openSheetAtTheLargestText()
+        attachEveryScreen("page-sheet-below-status")
+        let window = app.windowFrame
+        // The Duo has a status bar for each of its screens: this window's.
+        let bars = XCUIApplication(bundleIdentifier: "com.apple.springboard").statusBars.allElementsBoundByIndex
+        let bar = try XCTUnwrap(bars.first { abs($0.frame.width - window.width) < 1 }, "the window's status bar")
+        let items = (bar.staticTexts.allElementsBoundByIndex + bar.images.allElementsBoundByIndex).map(\.frame)
+        let lowest = try XCTUnwrap(items.map(\.maxY).max(), "the clock and the battery")
+        XCTAssertGreaterThanOrEqual(sheet.frame.minY, lowest, "the sheet starts below the system's items")
+        let settings = app.buttons["menu.settings"]
+        sheet.swipeUp()
+        XCTAssertTrue(waitUntil(timeout: 3) { sheet.frame.insetBy(dx: -1, dy: -1).contains(settings.frame) }, "the last row scrolls into the sheet")
+        XCTAssertTrue(settings.isHittable)
+    }
+
     /// A drag that starts on the handle and goes most of the way down closes the sheet.
     func testADragFromTheHandleClosesTheSheet() throws {
         let (app, sheet) = try openSheetAtTheLargestText()

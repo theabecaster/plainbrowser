@@ -25,6 +25,25 @@ New items go under "Open" or "New".
 
 ## New
 
+### Motion (2026-12-21, motion-audit)
+
+- **One still frame after a release:** a page let go in a swipe stands still for one frame (8 ms at
+  120 Hz) before its spring moves it, on every spring UIKit steps itself (docs/perf-log.md,
+  "Motion audit"). A Core Animation spring has no such frame, but with the swipe on one XCUITest
+  waited 60 s at every later step (2 of 3 Release runs), cause not found.
+- **A photo pile's second swipe is cut off:** a swipe begun while the last photo is still flying off
+  loses the pile when that throw lands (`ChatMediaView.endStackDrag`'s completion lays the cards out
+  again under the finger).
+- **The sidebar still moves on the plain spring:** in uneven steps on a 120 Hz phone's or iPad's
+  screen, its edge trailing the finger a little (`Motion.sidebarTrack`), and a finger that takes it
+  while it settles starts from its rest, not from where it shows. `Motion.even` alone does not fix
+  the last: set without an animation, the edge is held but the running spring goes on being drawn
+  (simulator, 2026-12-21). It needs a frame-by-frame spring (`SpringDriver`).
+- **Not checked for that wait:** the tap moves on Core Animation springs (`Motion.animate(spring:)`
+  and direct `UIView.animate(springDuration:)`), which carry no finger's speed.
+  The one place that hands a finger's speed to one, the photo viewer closing on a swipe, was: five
+  closes on the iPhone 14 Pro, optimized build, no wait (2026-12-21).
+
 ### Side pane (2026-12-16)
 
 - **Find's empty line is a hint (2026-12-16, lead's design read of ui-pane-reader):** the side

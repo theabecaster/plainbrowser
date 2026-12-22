@@ -796,3 +796,5 @@ merged. Where the code had moved on:
 | Accept on a key change | `.success` once the engine shows the row settled, never on the tap; nothing for a row another device settled | the first set of rows with it settled | notification success | `ConversationViewController.apply`, `KeyChangeAccepts` | glyph-sweep |
 | Share extension: every pick sent, or saved for later | `.success` as the confirmation shows (the sheet then closes by itself) | `finish` | notification success | `PlainShare/ShareViewController.swift` | glyph-sweep |
 | Share extension: some picks did not go | `.failed` with the line that says which | `show(_:)`, `finish` | notification warning | same | glyph-sweep |
+| Dictate heard nothing for 8 s | `.tap`, once per run, with the microphone's one swell; let through the open microphone for that moment (rule 11) | the swell's start | light | `BVC+SearchSheet.swift` `prepareDictation` (`onNudge`) | dictate-patience |
+| Dictate ended by itself (30 s without a new word, a call, the recogniser) | `.close`, once the microphone is free | the end, with the fade | soft | same (`onEnded`) | dictate-patience |

@@ -24,6 +24,25 @@ doc for its slides, eligibility and strings. Instances:
 |---|---|---|
 | `messages-2026-12` | Messages | `messages-update-intro.md` |
 | `packages-2026-12` | Packages | `packages-update-intro.md` |
+| `setup-2026-12` | The intro's setup pages | "Setup", below |
+
+### Setup (`setup-2026-12`, sequence 3)
+
+The intro's two setup pages (docs/decisions.md, "The intro ends in setup"), once, for people whose
+intro ended before it had them. After any earlier intro they have not seen.
+
+| Person | Sees |
+|---|---|
+| Plain not the default (or not known), no account | The default page, then the account page |
+| Not the default, a session or account key here | The default page |
+| The default, no account | The account page |
+| Both done | Nothing; marked seen |
+| No account and offline, or the Keychain can't be read | Nothing yet; the next calm start tries again |
+
+The pages are chosen right before the intro shows (`UpdateIntroEligibility.dueSlides`), so an account
+made during the splash drops its page. It is not news: the pages look as they do in the intro
+("Setup", rings with two pages, no "New in Plain", no Skip; Not Now goes on). It is spent once it
+shows, as every update intro is.
 
 ## Depends on
 

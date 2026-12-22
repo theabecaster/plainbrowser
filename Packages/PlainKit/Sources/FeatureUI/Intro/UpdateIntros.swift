@@ -39,6 +39,8 @@ public nonisolated struct UpdateIntro: Sendable {
 public nonisolated enum UpdateIntroSlide: String, Sendable, CaseIterable {
     /// Messages: the offer to sign in or create a Passport (messages-update-intro.md §2).
     case messages
+    /// The intro's default-browser page (the setup intro's first).
+    case defaultBrowser
     /// Packages: a tracking code in a chat, its strip's glyph filling in, and the saved package
     /// (packages-update-intro.md §2). Informational: no buttons of its own.
     case packages
@@ -67,6 +69,13 @@ public protocol UpdateIntroEligibility: Sendable {
     /// At the splash's end, on the main actor, from in-memory mirrors only: catches an action in
     /// another window during the splash.
     @MainActor func stillDue() -> Bool
+    /// The slides this person still needs, right before the intro shows, from in-memory values only.
+    @MainActor func dueSlides(of intro: UpdateIntro) -> [UpdateIntroSlide]
+}
+
+public nonisolated extension UpdateIntroEligibility {
+    /// All of them, for an intro that is the same for everyone.
+    @MainActor func dueSlides(of intro: UpdateIntro) -> [UpdateIntroSlide] { intro.slides }
 }
 
 /// An intro with no rules of its own.
@@ -83,7 +92,7 @@ public nonisolated enum UpdateIntros {
     /// Every declared intro, in sequence order. Each shows once, in turn: the current one is
     /// the oldest this device hasn't seen, so a newer intro never retires an older one someone
     /// hasn't met yet (lead, 2026-12-18: Packages' does not replace Messages').
-    public static let declared: [UpdateIntro] = [.messages, .packages]
+    public static let declared: [UpdateIntro] = [.messages, .packages, .setup]
 
     /// The intro due next on this device; nil when every declared one is seen.
     public static var current: UpdateIntro? { current(defaults: TestIsolation.defaults) }
@@ -96,25 +105,26 @@ public nonisolated enum UpdateIntros {
     public static let history: [(id: String, sequence: Int)] = [
         ("messages-2026-12", 1),
         ("packages-2026-12", 2),
+        ("setup-2026-12", 3),
     ]
 
     /// Debug, isolated runs only: `-PlainUpdateIntroFixture one|two|messages|packages` swaps the
     /// presented slides for a fixture, so the matrix and the tests see the top row with one slide
     /// and with two, and each declared intro's slide whichever is current. Never changes what is
     /// current, seen or marked.
-    public static func presentedSlides(of intro: UpdateIntro, arguments: [String] = ProcessInfo.processInfo.arguments) -> [UpdateIntroSlide] {
+    public static func presentedSlides(_ slides: [UpdateIntroSlide], arguments: [String] = ProcessInfo.processInfo.arguments) -> [UpdateIntroSlide] {
         #if DEBUG
         guard TestIsolation.mode(for: arguments) != .off, let index = arguments.firstIndex(of: "-PlainUpdateIntroFixture"),
-              index + 1 < arguments.count else { return intro.slides }
+              index + 1 < arguments.count else { return slides }
         switch arguments[index + 1] {
         case "one": return [.inside]
         case "two": return [.inside, .messages]
         case "messages": return [.messages]
         case "packages": return [.packages]
-        default: return intro.slides
+        default: return slides
         }
         #else
-        return intro.slides
+        return slides
         #endif
     }
 }
@@ -139,5 +149,16 @@ nonisolated extension UpdateIntro {
         // supersedes the per-intro ships flag of update-intro.md §13 item 8.
         ships: true,
         eligibility: PackagesUpdateEligibility()
+    )
+
+    /// The third: the intro's setup pages (the default browser, the account), for people whose
+    /// intro ended before it had them (owner, 2026-12-21). Not news: its pages look as they do in the
+    /// intro ("Setup", no "New in Plain", no Skip).
+    public static let setup = UpdateIntro(
+        id: "setup-2026-12",
+        sequence: 3,
+        slides: [.defaultBrowser, .messages],
+        ships: true,
+        eligibility: SetupUpdateEligibility()
     )
 }

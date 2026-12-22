@@ -12,6 +12,9 @@
     "en": [
      "about",
      "version",
+     "free",
+     "price",
+     "cost",
      "which version",
      "support",
      "contact",
@@ -28,6 +31,9 @@
      "share the app"
     ],
     "es": [
+     "gratis",
+     "precio",
+     "cuánto cuesta",
      "versión",
      "acerca de",
      "soporte",
@@ -47,6 +53,8 @@
    },
    "asks": {
     "en": [
+     "is plain free",
+     "does plain cost money",
      "what version of plain do i have",
      "where do i find the privacy policy",
      "is plain open source",
@@ -73,8 +81,8 @@
     "es": "Settings › About muestra tu versión de Plain, con Share Plain, Source Code, Privacy Policy, Terms of Use y Support. En Intro Music ves los créditos de la música de bienvenida."
    },
    "body": {
-    "en": "Settings › About shows your version of Plain, with Share Plain, Source Code, Privacy Policy, Terms of Use and Support.\n\nPlain is free software: its source code is public. For anything else, you can tell me here and I'll share it with the team.\n\nIntro Music, under About, lists the credits for the music in Plain's welcome.",
-    "es": "Settings › About muestra tu versión de Plain, con Share Plain, Source Code, Privacy Policy, Terms of Use y Support. En Intro Music ves los créditos de la música de bienvenida.\n\nPlain es software libre: su código es público. Para cualquier otra cosa, cuéntamelo aquí y lo comparto con el equipo.\n\nIntro Music, en About, tiene los créditos de la música de bienvenida de Plain."
+    "en": "Settings › About shows your version of Plain, with Share Plain, Source Code, Privacy Policy, Terms of Use and Support.\n\nPlain is free. It has no ads and nothing to buy.\n\nPlain is free software: its source code is public. For anything else, you can tell me here and I'll share it with the team.\n\nIntro Music, under About, lists the credits for the music in Plain's welcome.",
+    "es": "Settings › About muestra tu versión de Plain, con Share Plain, Source Code, Privacy Policy, Terms of Use y Support. En Intro Music ves los créditos de la música de bienvenida.\n\nPlain es gratis. No tiene anuncios ni nada que comprar.\n\nPlain es software libre: su código es público. Para cualquier otra cosa, cuéntamelo aquí y lo comparto con el equipo.\n\nIntro Music, en About, tiene los créditos de la música de bienvenida de Plain."
    },
    "changed": []
   },
@@ -1801,8 +1809,8 @@
     "es": "En la app Settings de tu iPhone: Apps › Default Apps › Browser App, y elige Plain."
    },
    "body": {
-    "en": "In your iPhone's Settings app: Apps › Default Apps › Browser App, then Plain. Links from other apps then open in Plain, with blocking on.\n\nThe start screen may also offer Set as Default Browser, which goes to the same place.\n\nThe × on the start screen's card closes it for good.",
-    "es": "En la app Settings de tu iPhone: Apps › Default Apps › Browser App, y elige Plain.\n\nLa pantalla de inicio también puede ofrecer Set as Default Browser, que lleva al mismo sitio.\n\nLa × de la tarjeta en la pantalla de inicio la cierra para siempre."
+    "en": "In your iPhone's Settings app: Apps › Default Apps › Browser App, then Plain. Links from other apps then open in Plain, with blocking on.\n\nPlain's own Settings has Set as Default Browser, which opens that list. The start screen and the search field may offer it too, at most twice. Neither shows once Plain is the default.\n\nThe × closes that offer. After the second one, only Plain's Settings has it.",
+    "es": "En la app Settings de tu iPhone: Apps › Default Apps › Browser App, y elige Plain.\n\nEn Settings de Plain, Set as Default Browser abre esa lista. La pantalla de inicio y el campo de búsqueda también pueden ofrecerlo, dos veces como máximo. No sale si Plain ya es el predeterminado.\n\nLa × cierra esa oferta. Después de la segunda, solo queda la fila en Settings."
    },
    "changed": []
   },
@@ -2043,12 +2051,12 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "Tap the address bar, then tap the microphone at the right end of the empty field and say what you want. Plain types it for you. Tap the microphone again to stop.",
-    "es": "Toca la barra de direcciones y luego el micrófono al final del campo vacío. Di lo que buscas y Plain lo escribe. Toca el micrófono otra vez para parar. Solo aparece con el campo vacío y donde tu iPhone puede dictar."
+    "en": "Tap the address bar, then tap the microphone at the right end of the empty field and say what you want. Plain types it for you. A pause does not stop it. It stops after 30 seconds without a new word, or when you tap the microphone again.",
+    "es": "Para buscar hablando, toca la barra de direcciones y luego el micrófono al final del campo vacío. Di lo que buscas y Plain lo escribe. Se para tras 30 segundos sin una palabra nueva, o al tocarlo otra vez. Solo aparece con el campo vacío y donde tu iPhone puede dictar."
    },
    "body": {
-    "en": "Tap the address bar, then tap the microphone at the right end of the empty field and say what you want. Plain types it for you. Tap the microphone again to stop.\n\nThe microphone shows only while the field is empty, and only where your iPhone can dictate.",
-    "es": "Toca la barra de direcciones y luego el micrófono al final del campo vacío. Di lo que buscas y Plain lo escribe. Toca el micrófono otra vez para parar. Solo aparece con el campo vacío y donde tu iPhone puede dictar."
+    "en": "Tap the address bar, then tap the microphone at the right end of the empty field and say what you want. Plain types it for you. A pause does not stop it. It stops after 30 seconds without a new word, or when you tap the microphone again.\n\nThe microphone shows only while the field is empty, and only where your iPhone can dictate.\n\nIf a note says Microphone or Speech recognition is off for Plain, tap Settings and turn it on. If it says Dictation is off, tap the microphone on the keyboard and turn it on there. Then tap Plain's microphone again.",
+    "es": "Para buscar hablando, toca la barra de direcciones y luego el micrófono al final del campo vacío. Di lo que buscas y Plain lo escribe. Se para tras 30 segundos sin una palabra nueva, o al tocarlo otra vez. Solo aparece con el campo vacío y donde tu iPhone puede dictar.\n\nSi un aviso dice que Microphone o Speech recognition está apagado para Plain, toca Settings y enciéndelo. Si dice que Dictation está apagado, toca el micrófono del teclado y enciéndelo ahí. Luego toca otra vez el micrófono de Plain."
    },
    "changed": []
   },
@@ -2498,12 +2506,12 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "The first time you open Plain, a few screens show what it does. Tap Next to move on, or Skip at the top right to end them.",
-    "es": "La primera vez que abres Plain, unas pantallas muestran lo que hace. Toca Next para seguir, o Skip arriba a la derecha para terminar. La última ofrece Set as Default Browser o Not Now. Solo salen una vez."
+    "en": "The first time you open Plain, a few screens show what it does. Tap Next to move on, or Skip at the top right to go straight to setup.",
+    "es": "La primera vez que abres Plain, unas pantallas muestran lo que hace. Toca Next para seguir, o Skip arriba a la derecha para ir a la configuración. Solo salen una vez."
    },
    "body": {
-    "en": "The first time you open Plain, a few screens show what it does. Tap Next to move on, or Skip at the top right to end them.\n\nThey cover blocking, tabs, the app icon, summaries and Messages. One can offer Turn On Apple Intelligence, or Not Now. The last offers Set as Default Browser, which opens Settings, or Not Now.\n\nThey show once, and I can't bring them back. The app icon and the default browser can be changed later in Settings.\n\nThe last button is Let’s Go (Done after an update). The Block Ads and Trackers switch on the blocking screen only shows the difference: blocking is always on.",
-    "es": "La primera vez que abres Plain, unas pantallas muestran lo que hace. Toca Next para seguir, o Skip arriba a la derecha para terminar. La última ofrece Set as Default Browser o Not Now. Solo salen una vez.\n\nHablan del bloqueo, las pestañas, el icono de la app, los resúmenes y Messages. Una puede ofrecer Turn On Apple Intelligence o Not Now. Set as Default Browser abre Settings.\n\nYo no puedo volver a mostrarlas. El icono de la app y el navegador por defecto se pueden cambiar después en Settings.\n\nEl último botón es Let’s Go (Done después de una actualización). El interruptor Block Ads and Trackers de la pantalla del bloqueo solo muestra la diferencia: el bloqueo siempre está activado."
+    "en": "The first time you open Plain, a few screens show what it does. Tap Next to move on, or Skip at the top right to go straight to setup.\n\nThey cover blocking, tabs, the app icon and summaries. Then two setup pages: Set as Default Browser, which opens Settings, and signing in to Plain. Not Now goes on without either.\n\nThey show once, and I can't bring them back. The app icon and the default browser can be changed later in Settings.\n\nThe last button is Let’s Go (Done after an update). The Block Ads and Trackers switch on the blocking screen only shows the difference: blocking is always on.",
+    "es": "La primera vez que abres Plain, unas pantallas muestran lo que hace. Toca Next para seguir, o Skip arriba a la derecha para ir a la configuración. Solo salen una vez.\n\nHablan del bloqueo, las pestañas, el icono y los resúmenes. Al final: Set as Default Browser, que abre Settings, y tu cuenta de Plain. Not Now sigue sin ellos.\n\nYo no puedo volver a mostrarlas. El icono de la app y el navegador por defecto se pueden cambiar después en Settings.\n\nEl último botón es Let’s Go (Done después de una actualización). El interruptor Block Ads and Trackers de la pantalla del bloqueo solo muestra la diferencia: el bloqueo siempre está activado."
    },
    "changed": []
   },

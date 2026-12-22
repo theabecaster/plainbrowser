@@ -102,7 +102,8 @@ public enum Signposts {
     /// Interval: a finger dragging the search sheet down, from the drag's start to its release
     /// ("collapsed" or "kept").
     public static let searchSheetDrag: StaticString = "urlBar.sheetDrag"
-    /// Event: an option in the empty field was used ("mic", "micStop", "browseArm", "browseDisarm").
+    /// Event: an option in the empty field was used ("mic", "micStop", "browseArm", "browseDisarm"), or
+    /// the microphone acted by itself ("micNudge", "micEnd").
     public static let fieldOption: StaticString = "urlBar.fieldOption"
     /// Event: the address field's inline completion was used: "accept" (Right Arrow, End or Tab),
     /// "dismiss" (Escape or Forward Delete), "backspace" (taken away), "return" (Return opened it).
@@ -638,6 +639,9 @@ public enum Signposts {
     /// Animation interval: the default-browser step's demo (a link opening in Plain), by itself
     /// on arrival or again from a tap on its message.
     public static let introLinkDemo: StaticString = "intro.linkDemo"
+    /// Interval: back from Settings on the default-browser step, from the scene's activation to the
+    /// turn that changes the page (on screen with the next frame); the message is the answer.
+    public static let introDefaultAnswer: StaticString = "intro.defaultAnswer"
     /// Event: Turn On Apple Intelligence was tapped on the intro's Browse for Me step.
     public static let introAISettings: StaticString = "intro.aiSettings"
     /// Event: the intro's Browse for Me step re-read the model's availability; the message names

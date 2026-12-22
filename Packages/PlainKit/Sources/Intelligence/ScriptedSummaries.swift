@@ -18,6 +18,8 @@ import Reader
     /// Only the first this many writes fail; the ones after write the summary (a busy model
     /// that frees up, for the retry).
     public var failingWrites = Int.max
+    /// The first this many writes send nothing and never end (a model that is stuck).
+    public var stuckWrites = 0
     /// Each request the model was asked to write, for tests.
     public private(set) var requests: [SummaryRequest] = []
     public private(set) var prewarmed: [SummaryKind] = []
@@ -54,9 +56,11 @@ import Reader
         let pace = pace
         let failure = requests.count <= failingWrites ? failure : nil
         let failsBeforeWriting = failsBeforeWriting
+        let isStuck = requests.count <= stuckWrites
         return AsyncThrowingStream { continuation in
             let task = Task { @MainActor in
                 do {
+                    if isStuck { try await Task.sleep(for: .seconds(600)) }
                     if failsBeforeWriting, let failure { throw failure }
                     var draft = SummaryDraft()
                     for (sectionIndex, section) in script.sections.enumerated() {

@@ -8,6 +8,8 @@ import Testing
         let name = "IntroGateTests-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
         defaults.removePersistentDomain(forName: name)
+        // The later asks wait for the setup update intro.
+        UpdateIntroGate.markSeen(.setup, defaults: defaults)
         return defaults
     }
 
@@ -46,26 +48,26 @@ import Testing
         #expect(DefaultBrowserPrompts.isEnabled(arguments: ["-PlainInMemoryStore", "-PlainForceDefaultBrowserPrompts"], entitled: false))
         let forced = ["-PlainForceDefaultBrowserPrompts"]
         // The card waits for the system's first answer, then shows while Plain isn't the default.
-        #expect(!DefaultBrowserPrompts.showsEmptyTabCard(arguments: [], defaults: defaults, introSeenThisLaunch: false, entitled: true))
+        #expect(DefaultBrowserPrompts.laterAsk(arguments: [], defaults: defaults, introSeenThisLaunch: false, entitled: true) == nil)
         DefaultBrowserStatus.record(.notDefault, defaults: defaults)
-        #expect(DefaultBrowserPrompts.showsEmptyTabCard(arguments: [], defaults: defaults, introSeenThisLaunch: false, entitled: true))
-        #expect(!DefaultBrowserPrompts.showsEmptyTabCard(arguments: ["-PlainInMemoryStore"], defaults: defaults, introSeenThisLaunch: false, entitled: true))
+        #expect(DefaultBrowserPrompts.laterAsk(arguments: [], defaults: defaults, introSeenThisLaunch: false, entitled: true) == .first)
+        #expect(DefaultBrowserPrompts.laterAsk(arguments: ["-PlainInMemoryStore"], defaults: defaults, introSeenThisLaunch: false, entitled: true) == nil)
         #expect(WebBrowserEntitlement.isGranted(bundleID: "dev.abrahamgonzalez.plainbrowser"))
         #expect(!WebBrowserEntitlement.isGranted(bundleID: "dev.abrahamgonzalez.plainbrowser.dev"))
-        #expect(DefaultBrowserPrompts.showsEmptyTabCard(arguments: forced, defaults: defaults, introSeenThisLaunch: false))
+        #expect(DefaultBrowserPrompts.laterAsk(arguments: forced, defaults: defaults, introSeenThisLaunch: false) == .first)
         // Not in the launch whose intro ended on the same offer.
-        #expect(!DefaultBrowserPrompts.showsEmptyTabCard(arguments: forced, defaults: defaults, introSeenThisLaunch: true))
-        DefaultBrowserPrompts.dismissEmptyTabCard(defaults: defaults)
-        #expect(!DefaultBrowserPrompts.showsEmptyTabCard(arguments: forced, defaults: defaults, introSeenThisLaunch: false))
+        #expect(DefaultBrowserPrompts.laterAsk(arguments: forced, defaults: defaults, introSeenThisLaunch: true) == nil)
+        DefaultBrowserPrompts.endAsk(.first, defaults: defaults)
+        #expect(DefaultBrowserPrompts.laterAsk(arguments: forced, defaults: defaults, introSeenThisLaunch: false) == nil)
     }
 
     /// The prompts' tests force them on and never ask the system (the simulator's answer would decide).
     @Test func forcedPromptsNeverAskTheSystem() {
         let defaults = freshDefaults()
         #expect(!DefaultBrowserPrompts.asksSystem(arguments: ["-PlainForceDefaultBrowserPrompts"], defaults: defaults, entitled: true))
-        #expect(DefaultBrowserPrompts.showsEmptyTabCard(
+        #expect(DefaultBrowserPrompts.laterAsk(
             arguments: ["-PlainForceDefaultBrowserPrompts"], defaults: defaults, introSeenThisLaunch: false, entitled: true
-        ))
+        ) == .first)
     }
     #endif
 

@@ -220,6 +220,7 @@ extension BrowserViewController {
     /// The open is over: the field is at rest, so its text is selected now (during the motion a
     /// keystroke replaced it all the same) and the caret shows.
     private func searchSheetDidSettleOpen() {
+        noteDefaultAskInSight()
         pill.holdSelectionHighlight(false)
         if let opened = focusUI.pendingSelection {
             focusUI.pendingSelection = nil
@@ -256,6 +257,7 @@ extension BrowserViewController {
         // The bar's shape changed since (a page committed during the close): it reflows now.
         ui.barBeside = nil
         updateBarShapeIfNeeded()
+        noteDefaultAskInSight()
     }
 
     /// Reads where the pill rests now by laying the resting chrome out once and the open one
@@ -576,21 +578,97 @@ extension BrowserViewController {
     /// The field's microphone: wires it once and finds out whether dictation can run here.
     func prepareDictation() {
         let dictation = focusUI.dictation
-        dictation.onChange = { [weak self] in self?.updateFieldAccessory() }
+        dictation.onChange = { [weak self] in
+            guard let self else { return }
+            updateFieldAccessory()
+            // The field is in use: the default-browser ask gives way, as to typing.
+            if focusUI.dictation.isListening { dropDefaultAskRow() }
+        }
         dictation.onText = { [weak self] text in
             guard let self, self.isEditingAddress else { return }
             self.pill.textField.text = text
             self.queryChanged()
         }
+        // The user's own tap: it is always answered.
+        dictation.onNotice = { [weak self] in self?.showNotice($0, haptic: .nothingThere) }
+        dictation.keyboardIsUp = { [weak self] in self?.sheet.keyboardIsUp == true }
+        dictation.onNudge = { [weak self] in
+            guard let self else { return }
+            Signposts.signposter.emitEvent(Signposts.fieldOption, "micNudge")
+            pill.nudgeMicrophone()
+            Haptic.tap.play(in: view)
+        }
+        dictation.onEnded = { [weak self] in
+            // Nothing over a call or Siri, which took the microphone and the screen.
+            guard let self, view.window?.windowScene?.activationState == .foregroundActive else { return }
+            Signposts.signposter.emitEvent(Signposts.fieldOption, "micEnd")
+            Haptic.close.play(in: view)
+            Self.sayDictationStopped()
+        }
+        // A change by hand (typed, pasted, cleared) wins over what is heard next.
+        pill.textField.addTarget(self, action: #selector(fieldChangedByHand), for: .editingChanged)
+        // Locked, or Plain left: Plain may play audio in the background, and must not listen there.
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(dictationSceneDidEnterBackground(_:)), name: UIScene.didEnterBackgroundNotification, object: nil
+        )
+        dictation.onAllowed = { [weak self] in self?.reopenFieldForDictation() }
+        #if DEBUG
+        if dictation.script != nil { scriptDictationPermissions() }
+        #endif
         dictation.prepare()
     }
+
+    @objc private func fieldChangedByHand() { focusUI.dictation.stop() }
+
+    @objc private func dictationSceneDidEnterBackground(_ notification: Notification) {
+        guard let scene = view.window?.windowScene, (notification.object as? UIScene) === scene else { return }
+        focusUI.dictation.stop()
+    }
+
+    /// VoiceOver hears the end: the microphone it stood on may be gone.
+    private static func sayDictationStopped() {
+        UIAccessibility.post(notification: .announcement, argument: String(localized: "Dictation stopped"))
+    }
+
+    /// The user allowed it in the system's question: a field that closed under it opens again,
+    /// empty as it was. Where it can't (another window is in front, the switcher or a sheet is up),
+    /// there is nothing to dictate into.
+    func reopenFieldForDictation() {
+        guard view.window?.windowScene?.activationState == .foregroundActive else { return focusUI.dictation.stop() }
+        guard !isEditingAddress else { return }
+        if !isShowingGallery, presentedViewController == nil { beginAddressEditing(text: "") }
+        if !isEditingAddress { focusUI.dictation.stop() }
+    }
+
+    #if DEBUG
+    /// With `-PlainTestDictation` iOS allows everything `-PlainSystemAccess` doesn't take away;
+    /// `-PlainTestDictationAsks` keeps the system's own questions,
+    /// and closes the field under them, as was seen on a phone (a simulator leaves it open).
+    private func scriptDictationPermissions() {
+        let asks = ProcessInfo.processInfo.arguments.contains("-PlainTestDictationAsks")
+        let monitor = session.pool.systemAccess
+        if asks {
+            focusUI.dictation.permissions.ask = { [weak self] feature in
+                self?.endAddressEditing()
+                return await FieldDictation.Permissions.system.ask(feature)
+            }
+        }
+        focusUI.dictation.permissions.status = { feature in
+            if asks { return await FieldDictation.Permissions.system.status(feature) }
+            let access = monitor.access(feature)
+            return access.isBlocked ? access : .allowed
+        }
+    }
+    #endif
 
     func toggleDictation() {
         let dictation = focusUI.dictation
         let option = dictation.isListening ? "micStop" : "mic"
         Signposts.signposter.emitEvent(Signposts.fieldOption, "\(option, privacy: .public)")
         Haptic.tap.play()
+        let listened = dictation.isListening
         dictation.toggle()
+        if listened, !dictation.isListening { Self.sayDictationStopped() }
     }
 
     /// Browse for Me in the empty field: armed, Return browses for what is typed instead of

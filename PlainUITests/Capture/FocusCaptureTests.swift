@@ -118,6 +118,19 @@ final class FocusCaptureTests: XCTestCase {
             XCTAssertTrue(row.waitFor(timeout: 3), "\(name): Open Copied Link with Paste")
             let paste = row.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Paste")).firstMatch
             guard row.exists, paste.exists else { return XCTFail("\(name): no Paste button in the row") }
+            // The rows end at the keyboard and scroll under it. On a small phone on its side
+            // (iPhone mini) favorites and the field leave the row half under the keyboard, where
+            // the pixels below are the keys': scroll it up into sight first, as a person would.
+            let keyboard = app.keyboards.firstMatch
+            for _ in 0..<4 where keyboard.exists && row.frame.maxY > keyboard.frame.minY - 2 {
+                let top = keyboard.frame.minY
+                let start = app.windowPoint(.zero).withOffset(CGVector(
+                    dx: row.frame.minX + 40 - app.windowFrame.minX, dy: min(row.frame.midY, top - 8) - app.windowFrame.minY
+                ))
+                start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -min(120, top / 2))),
+                            withVelocity: .slow, thenHoldForDuration: 0.5)
+                print("COPIEDROW \(name): scrolled the row up from under the keyboard at \(top): row \(row.frame)")
+            }
             let inner = row.frame.insetBy(dx: 4, dy: 0)
             XCTAssertTrue(inner.contains(paste.frame), "\(name): Paste \(paste.frame) is cut by its row \(row.frame)")
             // The frame says nothing of a clip: the pixels do. The capsule's left cap is drawn

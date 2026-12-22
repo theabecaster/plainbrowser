@@ -9,8 +9,12 @@ kind: howto
 since: 2612091530
 changed: {}
 ---
-Tap the address bar, then tap the microphone at the right end of the empty field and say what you want. Plain types it for you. Tap the microphone again to stop.
+Tap the address bar, then tap the microphone at the right end of the empty field and say what you want. Plain types it for you. A pause does not stop it. It stops after 30 seconds without a new word, or when you tap the microphone again.
 
 The microphone shows only while the field is empty, and only where your iPhone can dictate.
+
+If a note says Microphone or Speech recognition is off for Plain, tap Settings and turn it on. If it says Dictation is off, tap the microphone on the keyboard and turn it on there. Then tap Plain's microphone again.
 <!-- es -->
-Toca la barra de direcciones y luego el micrófono al final del campo vacío. Di lo que buscas y Plain lo escribe. Toca el micrófono otra vez para parar. Solo aparece con el campo vacío y donde tu iPhone puede dictar.
+Para buscar hablando, toca la barra de direcciones y luego el micrófono al final del campo vacío. Di lo que buscas y Plain lo escribe. Se para tras 30 segundos sin una palabra nueva, o al tocarlo otra vez. Solo aparece con el campo vacío y donde tu iPhone puede dictar.
+
+Si un aviso dice que Microphone o Speech recognition está apagado para Plain, toca Settings y enciéndelo. Si dice que Dictation está apagado, toca el micrófono del teclado y enciéndelo ahí. Luego toca otra vez el micrófono de Plain.

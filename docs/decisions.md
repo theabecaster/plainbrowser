@@ -7637,6 +7637,16 @@ entry's bullets).
   (`aps-environment`), in both entitlements files; `PlainCloudContainer` in Info.plist. Plain Dev
   uses the container's Development environment, TestFlight its Production one. The account steps
   (container, capabilities, schema deploy) are the lead's.
+- **Schema (ck-package-schema, 2026-12-21):** `docs/cloudkit-schema.ckdb` is the CloudKit schema
+  in the language `xcrun cktool export-schema` writes, derived from `SyncRecordCodec`: every record
+  type and field Plain sends, no indexes (the engine fetches zone changes and never queries), the
+  default grants. `SyncSchemaFileTests` fails when a `SyncKind`, record type or field is not in it
+  with the same CloudKit type. Production refuses a type or field it does not hold
+  (`invalidArguments`, "Cannot create new type … in production schema"); the coordinator drops
+  that record's change as refused for good, so it is not sent again until it changes, while the
+  other kinds go on. A change to the file is a schema deploy for the lead (Development, then
+  Deploy Schema Changes) before the TestFlight build that sends it. Found when `Package` (synced
+  since TestFlight 2612191241) was in neither environment.
 - **Signposts:** `sync.fetch`, `sync.send`, `sync.apply`, `sync.initialUpload`, `sync.account`,
   `sync.openRemoteTab`.
 
@@ -14182,7 +14192,17 @@ research it and use the same method." The research, with dated sources and what 
 - **Not given the viewer:** the address text (it grows to the pill's cap and a hold on the pill
   is the page sheet's), the gallery's profile button (its name is text that grows with the
   gallery bar, and a tap opens its menu of profiles).
-- **Not checked:** the Duo's system vertical bar (no Duo while this landed).
+- **The Duo's system vertical bar (checked 2026-12-21, duo-ax-hold): the system's own viewer first,
+  then the menu, and Plain leaves it so.** Folded, at every accessibility size tried (M, XL, XXXL),
+  a hold on Back, Forward, Tabs or New Tab shows the glyph and its name large, then opens the menu
+  about 1.2 s in (simulator holds: 1.1 s acts as a tap, 1.2 s and longer open it; about 0.5 s at the
+  standard sizes). No `UILargeContentViewerInteraction` sits on or above those buttons: the bar's
+  container has a private accessibility long press of UIKit's, and with it switched off in a
+  throwaway diagnostic a 1.0 s hold opened all four menus. No public API removes it (capping
+  `maximumContentSizeCategory` on the navigation controller or the window changed nothing), and
+  the bar has no other large view of its glyphs. b121 does the same. The unfolded Duo in landscape
+  uses Plain's own top bar, whose menus open at a second. A UI test that holds a button of the
+  vertical bar at an accessibility size must hold longer than a second.
 - **Listen to Page's glyph (2026-12-09, listen-to-page):** shows in the viewer as its state,
   "Playing" (the filled disc) or "Paused" (the bare headphones). Its tap opens the controls, so an
   action's name ("Pause") would promise what lifting on it does not do. Its hold is its own, as
@@ -20015,3 +20035,181 @@ about y 40 (38 went either way, 40 to 50 always reached the sheet).
   `MallocScribble` did not reproduce it (0 crashes in 100 launches, unchanged code): the URL
   WebKit reads is on the main thread's stack, which malloc's scribbling never touches. Reports in
   `build/cookie-launch-crash-proof/`.
+
+## Dictate answers every tap (2026-12-21)
+
+- **Found on a test iPhone with the 1.0 code:** Dictate with a permission denied did nothing and
+  said nothing. Allowed, the microphone lit for about 0.2 s and quit. The address sheet was closed
+  under iOS's first question.
+- **A denied switch is said** with the toast a site's request gets (`SystemAccessRules.notice`,
+  `showNotice`), at every tap, since the tap is the user's own (as Save Image). `SystemFeature`
+  gains `speech`, so speech recognition is named in the same words. Nothing after a Don't Allow in
+  iOS's own question: the rule for every switched-off feature.
+- **The 0.2 s.** Apple's table of recognition errors (`SFSpeechRecognitionTask.error`) lists
+  `kLSRErrorDomain` 201, "Siri or Dictation is disabled". The audio had started (the orange dot was
+  on), so the recogniser had said it was available, and the task then failed. On that phone the
+  keyboard's own microphone offered "Turn on Dictation", so Dictation was off. The code itself was
+  not logged then; a failure now logs its domain and code (category `dictation`). 201 says
+  "Dictation is off. Turn it on in Settings."; anything else that stops it before a word says
+  "Dictation isn't available right now." Silence (`kAFAssistantErrorDomain` 1110) stays silent.
+- **No Settings button for Dictation:** apps can only open their own page in Settings, and
+  Dictation is under General, Keyboard.
+- **The first Allow listens.** A field that closes stops dictation, so where the field closes under
+  the question the Allow was lost. A run now outlives the field while the question is up; on Allow,
+  once Plain is active again, the field opens empty (if it closed) and dictation starts. Leaving
+  Plain before that drops it. What closes the field on the phone is not known: on the iPhone, Duo
+  and iPad simulators it stays open under both questions, so the UI test closes it itself
+  (`-PlainTestDictationAsks`).
+- **"Made for iPhone Duo" needs the phone idiom.** "Both size classes regular" was written when
+  Plain ran on iPhones only; every full-screen iPad matches it.
+
+## Plain Team's phone answers the question an article names (2026-12-21, team-first-answer)
+
+On a phone with the 1.0 code, after Not Now, "How do I open a private tab?" got "Did you mean Private tabs or Leave private browsing?" with the same card twice. The automatic answers are made in the app (`BrowserCore/TeamHelp`), from its own `help.json`; the server is not asked.
+
+- **Cause.** BM25 counts words, and "open", "private" and "tab" are in both articles about as often (6.4 against 6.0; a clear answer needs a lead of 15 %). The articles' `asks`, the questions they answer, were in the bundle and not read.
+- **Fix.** Each article's score is raised by how close the question is to one of its titles, keys or asks, or to a sentence of its answer ("It blocks ads and trackers"; `helpAsk…` and `helpAnswer…` in `FixedChoices+PlainTeam.swift`). A question with exactly the words of one, and of no other article's, gets that article. Troubleshooting articles give way when the question asks how or where with no negation. A Spanish question is searched by stems ("borro" is "borrar").
+- **Measured** on the questions of `tools/plain-friends/eval/cases`, which the articles never list: of 972 with one right article, 648 get it at once (497 before), 119 get it as one of two (276), 87 get a wrong one (95). help-eval has a new bar: its `first` rows, what a new person asks first in English and Spanish, must all get their article at once.
+- **Not an ending: "e".** With it, "No soporto más" (I can't take any more) found "soporte" (support). It stays not sure.
+- **Cards.** A bubble never shows two cards that read the same (`HelpPlace.distinctCards`), also for answers already in the log.
+- **An answer that ends with a colon** (What Plain can do) comes with its list: the whole article (`wholeAnswer`).
+- **The help's own words did not change.** A changed article shuts production's AI until the paid evals are recorded, so the questions only new keys can fix ("Is Plain free?", "¿Cómo envío un mensaje?") wait for the next help change.
+- **The list's row.** The help chat's questions and answers live in its log on the phone, not among the messages, so the engine's row kept the welcome. The model lays the log's newest words and time over the row. A chat not opened in this run has its log read once, off the main thread, when the Messages list first shows; nothing is read at launch.
+
+## Large text on the Duo: the page sheet, the strip, the camera question (2026-12-21, duo-ax-layout)
+
+- **The page sheet starts below the system's side column.** On the folded Duo iOS draws the clock and
+  the battery ring over a sheet. At the accessibility sizes the sheet reached y 99 (55 at the largest)
+  of 678 and the ring hid Reload. The system reports the column's items as an occlusion region
+  (`reservedRegions(kind: .occlusion)`: x 382 to 466, y 0 to 174), and a content-sized sheet now stops
+  below the lowest such region in the window's top half (`FittedSheet.swift`,
+  `roomBelowSystemItems`), measured again when the region changes with the sheet open. Its rows scroll, as wherever it is taller than its room. An article's sheet
+  at the default size has its top at y 175 and keeps its height.
+- **Considered:** the address row alone moved in from the ring. The host lost 50 pt and, at the largest
+  size, Share was under the ring too.
+- **The strip's text stops at the largest non-accessibility size** (`StripLook.font`), the rule the
+  address pill has as fixed-height chrome (docs/ui-reference.md): titles, a split's title, the × and
+  "+N". A 30 pt tab held a title of over 50 pt. Growing the strip was not chosen: it takes the page's
+  height for words the switcher's cards show large.
+- **The camera and microphone question is iOS's to lay out.** On the folded Duo at the accessibility
+  sizes it runs 10 pt off the left edge. It is a plain `UIAlertController`; the same alert in an empty
+  window with none of Plain's views gets the same frame (x -10, y 54, 402 by 537): iOS centers a 402 pt
+  alert in the 382 pt beside its column. Its words and buttons stay on screen. Left as it is.
+
+## Browse for Me right after dictation (2026-12-21)
+
+- **Reported** by the owner on the Duo (TestFlight 2612211437): a dictated question followed at once
+  by Browse for Me failed; after a short wait the same question worked. The message was not noted.
+- **Ruled out, from the code and a UI test** (`testBrowseForMeWhileDictating`, both ways in): the
+  tap ends dictation, a result that comes later is dropped, the summary keeps the words in the field,
+  and nothing in the run asks whether Plain is active.
+- **What did overlap:** the run loaded the language model (`prewarm`) on the tap, while the
+  recogniser and the audio session were still being torn down, and wrote with that same session
+  seconds later. After a wait that overlap is gone. That the system's model service then fails or
+  hangs is **inferred**, not seen: a simulator can't show it, and Apple documents no error for
+  it (`prewarm` may only not load "under load"). The old log would not have named it either.
+- **The order now.** Browse for Me stops dictation first. The screen, the search and the pages start
+  at once; only the model waits, for the recogniser's own last call and the inactive audio session,
+  at most `dictationReleaseLimit` (1 s). No fixed delay, and in practice no wait at all: the pages
+  take longer.
+- **A passing failure recovers.** To the one retry (2026-12-03: busy, out of time) are added a model
+  service error the framework has no name for, the model's own cancel, and "unavailable" while the
+  system still says the model is available. The retry uses a new session. A model that is really
+  gone, a refusal and Plain's own mistakes are still said at once.
+- **A stuck model** had no limit: "Writing…" stayed up for good. Twelve seconds of silence
+  (`summaryModelSilence`) now count as out of time.
+- **The log** (category `summary`) names every failed run and the error's domain and code, with the
+  codes under it; never its text, which can quote the question. Category `dictation` says when the
+  recogniser never reported its end.
+- **An empty last result** no longer clears the words already heard.
+
+## The intro ends in setup (2026-12-21)
+
+The owner asked that new people set Plain as their default browser and make an account, and that
+every button do what its words say. The intro is now a tour, then up to two setup pages: the
+default browser, then the account.
+
+- **Skip ends the tour, not the setup.** One tap on Skip used to lose both asks. The button says
+  just "Skip" (owner, 2026-12-21); VoiceOver's hint says it skips the tour. A setup page has no Skip and none of the
+  tour's rings: it says "Setup" and counts its own pages.
+- **Not Now means "not this one, go on"** on every page that has it. No account is ever needed (App
+  Review 5.1.1(v)).
+- **The default page waits for the answer.** The intro used to end at the tap that opened iOS
+  Settings, so nobody learned whether it worked. The page now stays, names the two taps in Settings
+  ("In Settings: Browser App › Plain"), and on the return says "Plain is your default" only when the system says
+  so (`UIApplication.isDefault`). Not chosen: the page still asks, with no comment. No answer
+  (rate-limited, failed): it claims nothing and offers the way on.
+- **The system answers four times a year,** so the intro asks after at most two trips
+  (`FixedChoices.defaultBrowserIntroTrips`), and only while fewer than three answers came in the
+  last year; any other trip opens Settings and offers the way on.
+- **Plain Dev rehearses.** It has no entitlement, so its button plays the answered page without
+  opening Settings, for judging the design. The rule is that build's exact bundle id, never "not
+  entitled": no other build can show a false success (`IntroSetupPagesTests`).
+- **The account page speaks for the account,** not Messages alone: "Your Plain account", "Message
+  friends and comment on any site.", and Plain Team's own hello, which is true for a person with no
+  friends on Plain.
+- **Settings has a Set as Default Browser row** while Plain is not the default, so an ask that was
+  passed over can be found again.
+- **How far "no nags" is loosened:** someone who skips the tour still meets the two setup pages,
+  once; reaching the browser then takes Skip, Not Now, Not Now. Still never: an alert, sheet,
+  badge or notification for either, anything over a page, anything once Plain was ever the default,
+  or an unprompted account ask after the intro.
+- **Existing testers see the pages they lack, once** (`UpdateIntro.setup`,
+  docs/research/update-intro.md, "Setup").
+- `IntroGate.finishedAtKey` keeps when the intro ended, for the later asks ("Two later asks for the
+  default browser").
+
+## Dictate waits for the person (2026-12-21)
+
+- **30 s without a new word ends it, before or after speech** (`dictationQuietEnd`), the limit Apple
+  documents for the keyboard's own dictation. It was 2 s, which cut people off while they thought;
+  the old comment that the keyboard does the same was wrong. A pause never searches by itself.
+- **One nudge.** Nothing heard for 8 s: the microphone swells once with one light haptic, once per
+  run; under Reduce Motion it dims and comes back. No sound: the open microphone would hear it. iOS
+  mutes haptics while recording, so they are let through for that moment only. After words, a
+  pause does nothing.
+- **The end is seen.** The filled microphone fades to its resting look before the clear button takes
+  its place; a soft haptic and VoiceOver's "Dictation stopped" follow once the microphone is free.
+- **It ends at once** on a tap on the microphone, Return, a row, Browse for Me, typing, the field
+  closing, a call, and the window's background. The last is explicit: Plain may play audio in the
+  background, so iOS would let it go on listening behind the lock screen.
+- **Words before a pause stay** (`DictationTranscript`). On iOS 17 and 18, developers report that the
+  on-device recogniser starts over after a pause and the earlier words are lost. Plain keeps each
+  utterance and adds the next, whether the recogniser starts over or runs on. A recogniser that ends
+  by itself is followed by another on the same microphone, unless two in a row last under a second.
+  Chinese, Japanese and Thai are compared by character and joined with no space: the recogniser
+  listens in the phone's own language.
+  The log (category `dictation`) gives word counts after each pause, never the words.
+- **Dictation off (201) points at the keyboard's microphone.** On a test iPhone, with Plain's
+  microphone and speech permissions on and iOS's Dictation switch on in Settings, Dictate still
+  failed with `kLSRErrorDomain` 201 (19:02 and 19:05). After the keyboard's own microphone was
+  tapped and Dictation turned on there, it listened to its quiet end, twice. So the note says
+  "Dictation is off. Tap the mic on the keyboard to turn it on.", clear of the keyboard, for 8 s. With
+  no on-screen keyboard it still names Settings. This replaces the wording in "Dictate answers every
+  tap".
+
+## Two later asks for the default browser (2026-12-21)
+
+The owner asked for the default-browser ask to be "a little bit more annoying", streamlined and
+elegant, in 1.0. After the intro's page, Plain now asks at most twice more.
+
+- **How far "no nags" is loosened.** Before: one start-screen card, which its X ended for good. Now
+  one X ends one ask, and there are two. Still never: an alert, sheet, badge or notification,
+  anything over a page or in a private tab, anything once Plain was ever the default.
+- **A row in the empty search field.** A launch with no page opens the field, which hides the card's
+  button, so most people never saw the card. The row has the card's words. The card stays for the
+  first ask while the field is closed; the two are never in view together.
+- **The dates.** The first from the calendar day after the intro; the last 14 calendar days after the
+  first ended, beside Open Copied Link: a link in hand is when the setting would have helped. Chrome
+  spaces its own promos at least 14 days apart. An ask nobody answers ends after 3 different days in
+  sight (`FixedChoices.defaultBrowserFirstAskDays`, `defaultBrowserLastAskDays`, `defaultBrowserAskDaysSeen`).
+- **One owner.** `DefaultBrowserAsks` turns dates into "which ask"; the shell only places it. A date
+  in the future (the clock was set back) becomes now, so an ask is neither lost nor rushed.
+- **Nothing arrives under a finger.** The row is decided before the sheet's first frame; at launch,
+  while the splash still covers it, because the saved tabs and the system's answer land there. Later
+  news waits for the next opening. It keeps its height when it says "Plain is your default".
+- **A trip ends an ask only once Settings opened,** and costs one of the system's four answers a year,
+  read by the trip code the intro uses (`DefaultBrowserStatus.Trip`). With the four used up, Settings
+  opens and the system is not asked.
+- **People from before the asks.** A card they closed counts as the first ask, ended the day this
+  build first runs. No ask shows until they have met the setup update intro, nor on the day it shows.

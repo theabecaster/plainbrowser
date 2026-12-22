@@ -191,7 +191,7 @@ extension BrowserViewController {
         cover.layer.shadowRadius = 12
         cover.layer.shadowPath = UIBezierPath(rect: cover.bounds).cgPath
         page.transform = CGAffineTransform(translationX: -direction * width * Motion.backToOpenerParallax, y: 0)
-        Motion.animate(Motion.backToOpener, changes: {
+        Motion.animate(Motion.even(Motion.backToOpenerSpring), changes: {
             cover.transform = CGAffineTransform(translationX: direction * (width + 24), y: 0)
             page.transform = .identity
         }, completion: Motion.ensured(Motion.backToOpenerSpring) {
@@ -324,6 +324,7 @@ extension BrowserViewController {
             self.launchSessionRestored(restored ?? landed)
             // From here a spare gallery may be built at idle: never inside the launch.
             self.tabsUI.isLaunchDone = true
+            self.decideDefaultAskOnceMore()
             // A mention row's tap waiting for the window takes its mark now, in this turn.
             self.noteCommentMentionReadiness()
             self.tabsDidChange()

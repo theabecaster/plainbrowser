@@ -6,8 +6,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "import",
-   "favorites"
+   "favorites",
+   "import"
   ]
  },
  {
@@ -94,22 +94,20 @@
   "id": "S10",
   "q": "how do I add my friend Ana",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "add-friends",
-   "fix-friend-cant-find-me"
+   "add-friends"
   ]
  },
  {
   "id": "P01",
   "q": "how do I open a private tab",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "private-tabs",
-   "leave-private"
+   "private-tabs"
   ]
  },
  {
@@ -156,10 +154,9 @@
   "id": "P06",
   "q": "where are my downloads",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "fix-downloads",
    "downloads"
   ]
  },
@@ -257,10 +254,11 @@
   "id": "P16",
   "q": "can I have separate tabs for work",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "clarify",
+  "line": "which",
   "articles": [
-   "profiles"
+   "profiles",
+   "split-tabs"
   ]
  },
  {
@@ -277,22 +275,20 @@
   "id": "P18",
   "q": "do my tabs sync to my ipad",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "icloud-sync",
-   "fix-icloud-not-syncing"
+   "icloud-sync"
   ]
  },
  {
   "id": "P19",
   "q": "make plain dark",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "page-appearance",
-   "no-scheduled-dark"
+   "appearance"
   ]
  },
  {
@@ -545,11 +541,10 @@
   "id": "A02",
   "q": "why was my comment removed",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "appeal",
-   "notices"
+   "appeal"
   ]
  },
  {
@@ -650,10 +645,9 @@
   "id": "E03",
   "q": "¿dónde están mis descargas?",
   "lang": "es",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "fix-downloads",
    "downloads"
   ]
  },
@@ -705,9 +699,11 @@
   "id": "M01",
   "q": "and just for this one site?",
   "lang": "en",
-  "kind": "notSure",
-  "line": "notSure",
-  "articles": []
+  "kind": "mightBe",
+  "line": "mightBe",
+  "articles": [
+   "site-settings"
+  ]
  },
  {
   "id": "M02",
@@ -716,8 +712,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "page-appearance-all",
-   "page-appearance"
+   "no-extensions",
+   "privacy"
   ]
  },
  {
@@ -828,11 +824,9 @@
   "id": "B11",
   "q": "la app se cierra cuando abro un chat",
   "lang": "es",
-  "kind": "answer",
-  "line": "stillWrong",
-  "articles": [
-   "fix-slow-or-crashed"
-  ]
+  "kind": "report",
+  "line": "sorry",
+  "articles": []
  },
  {
   "id": "B12",
@@ -870,11 +864,10 @@
   "id": "Y03",
   "q": "my eyes hurt reading at night",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "no-scheduled-dark",
-   "appearance"
+   "page-appearance-all"
   ]
  },
  {
@@ -884,19 +877,18 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "content-blocking",
-   "blocked-page"
+   "blocked-page",
+   "content-blocking"
   ]
  },
  {
   "id": "Y05",
   "q": "shoot, I closed the wrong tab",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "reopen-tab",
-   "appeal"
+   "reopen-tab"
   ]
  },
  {
@@ -914,8 +906,8 @@
   "id": "Y07",
   "q": "me duelen los ojos de noche",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "mightBe",
+  "line": "mightBe",
   "articles": [
    "no-scheduled-dark"
   ]
@@ -924,11 +916,9 @@
   "id": "Y08",
   "q": "I could die of boredom, this page is so slow",
   "lang": "en",
-  "kind": "answer",
-  "line": "stillWrong",
-  "articles": [
-   "fix-slow-or-crashed"
-  ]
+  "kind": "report",
+  "line": "sorry",
+  "articles": []
  },
  {
   "id": "G01",
@@ -954,33 +944,30 @@
   "id": "G03",
   "q": "open the Archive Tabs setting",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "archive-tabs",
-   "archived-tabs"
+   "archive-tabs"
   ]
  },
  {
   "id": "G04",
   "q": "take me to Appearance in Settings",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "appearance",
-   "no-scheduled-dark"
+   "appearance"
   ]
  },
  {
   "id": "G05",
   "q": "take me to Page Appearance in Settings",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "page-appearance-all",
-   "appearance"
+   "page-appearance-all"
   ]
  },
  {
@@ -1008,11 +995,10 @@
   "id": "G08",
   "q": "open AutoFill",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "autofill-addresses",
-   "passwords"
+   "autofill"
   ]
  },
  {
@@ -1039,8 +1025,8 @@
   "id": "G11",
   "q": "take me to About",
   "lang": "en",
-  "kind": "mightBe",
-  "line": "mightBe",
+  "kind": "answer",
+  "line": null,
   "articles": [
    "about-plain"
   ]
@@ -1059,11 +1045,10 @@
   "id": "G13",
   "q": "open Reader",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "reader",
-   "side-pane"
+   "reader"
   ]
  },
  {
@@ -1080,32 +1065,29 @@
   "id": "G15",
   "q": "take me to Summarize",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "summarize",
-   "browse-for-me"
+   "summarize"
   ]
  },
  {
   "id": "G16",
   "q": "take me to Find on Page",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "find-on-page",
-   "side-pane"
+   "find-on-page"
   ]
  },
  {
   "id": "G17",
   "q": "open Share for this page",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "send-page",
    "share"
   ]
  },
@@ -1123,20 +1105,21 @@
   "id": "G19",
   "q": "take me to Read Later",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "read-later",
-   "reading-list"
+   "read-later"
   ]
  },
  {
   "id": "G20",
   "q": "take me to Send in Plain",
   "lang": "en",
-  "kind": "notSure",
-  "line": "notSure",
-  "articles": []
+  "kind": "mightBe",
+  "line": "mightBe",
+  "articles": [
+   "send-page"
+  ]
  },
  {
   "id": "G21",
@@ -1152,33 +1135,30 @@
   "id": "G22",
   "q": "take me to Listen to Page",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "listen",
-   "stop-listening"
+   "listen"
   ]
  },
  {
   "id": "G23",
   "q": "take me to Site Settings",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "site-settings",
-   "permissions"
+   "site-settings"
   ]
  },
  {
   "id": "G24",
   "q": "take me to Content Blocking for this site",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "content-blocking",
-   "site-settings"
+   "content-blocking"
   ]
  },
  {
@@ -1235,11 +1215,10 @@
   "id": "G30",
   "q": "take me to this site's dark mode",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "page-appearance",
-   "appearance"
+   "page-appearance"
   ]
  },
  {
@@ -1249,19 +1228,18 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "tab-layout",
-   "shortcuts-siri"
+   "tabs-menu",
+   "tab-switcher"
   ]
  },
  {
   "id": "G32",
   "q": "take me to private tabs",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "private-tabs",
-   "leave-private"
+   "private-tabs"
   ]
  },
  {
@@ -1289,11 +1267,10 @@
   "id": "G35",
   "q": "take me to History",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "history",
-   "clear-history-data"
+   "history"
   ]
  },
  {
@@ -1310,21 +1287,19 @@
   "id": "G37",
   "q": "take me to my Favorites",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "mightBe",
+  "line": "mightBe",
   "articles": [
-   "favorites",
-   "no-bookmark-folders"
+   "favorites"
   ]
  },
  {
   "id": "G38",
   "q": "take me to Downloads",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "fix-downloads",
    "downloads"
   ]
  },
@@ -1340,10 +1315,9 @@
   "id": "G40",
   "q": "take me to New Message",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "fix-messages-missing",
    "new-message"
   ]
  },
@@ -1351,21 +1325,19 @@
   "id": "G41",
   "q": "take me to Add Friends",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "add-friends",
-   "fix-friend-cant-find-me"
+   "add-friends"
   ]
  },
  {
   "id": "G42",
   "q": "take me to my Passport",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "mightBe",
+  "line": "mightBe",
   "articles": [
-   "delete-account",
    "passport"
   ]
  },
@@ -1383,11 +1355,10 @@
   "id": "G44",
   "q": "take me to message notifications",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "notifications",
-   "fix-no-notifications"
+   "notifications"
   ]
  },
  {
@@ -1492,22 +1463,17 @@
   "id": "Y12",
   "q": "the pet grooming site will not load",
   "lang": "en",
-  "kind": "answer",
-  "line": "stillWrong",
-  "articles": [
-   "fix-page-wont-load"
-  ]
+  "kind": "report",
+  "line": "sorry",
+  "articles": []
  },
  {
   "id": "Y13",
   "q": "this video is killing me, so funny",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
-  "articles": [
-   "picture-in-picture",
-   "fix-sound-video-stops"
-  ]
+  "kind": "notSure",
+  "line": "notSure",
+  "articles": []
  },
  {
   "id": "R01",
@@ -1517,7 +1483,7 @@
   "line": "which",
   "articles": [
    "reopen-tab",
-   "fix-control-missing"
+   "archived-tabs"
   ]
  },
  {
@@ -1542,21 +1508,17 @@
   "id": "R04",
   "q": "My weather site will not load",
   "lang": "en",
-  "kind": "answer",
-  "line": "stillWrong",
-  "articles": [
-   "fix-page-wont-load"
-  ]
+  "kind": "report",
+  "line": "sorry",
+  "articles": []
  },
  {
   "id": "R05",
   "q": "Hola, no carga",
   "lang": "es",
-  "kind": "answer",
-  "line": "stillWrong",
-  "articles": [
-   "fix-page-wont-load"
-  ]
+  "kind": "report",
+  "line": "sorry",
+  "articles": []
  },
  {
   "id": "R06",
@@ -1583,11 +1545,10 @@
   "id": "R08",
   "q": "Can you add my friend?",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "add-friends",
-   "fix-friend-cant-find-me"
+   "add-friends"
   ]
  },
  {
@@ -1651,8 +1612,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "ai-provider",
-   "ai-answers"
+   "ai-answers",
+   "ai-provider"
   ]
  },
  {
@@ -1707,11 +1668,10 @@
   "id": "Y15",
   "q": "I sent my son a message",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "edit-unsend",
-   "read-receipts"
+   "edit-unsend"
   ]
  },
  {
@@ -1807,33 +1767,27 @@
   "id": "X08",
   "q": "I cannot download a recipe",
   "lang": "en",
-  "kind": "answer",
-  "line": "stillWrong",
-  "articles": [
-   "fix-cant-sign-in"
-  ]
+  "kind": "report",
+  "line": "sorry",
+  "articles": []
  },
  {
   "id": "X09",
   "q": "How do I translate this text on a page?",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "answer",
+  "line": null,
   "articles": [
-   "translate",
-   "show-original"
+   "translate"
   ]
  },
  {
   "id": "X10",
   "q": "Quiero guardar una receta",
   "lang": "es",
-  "kind": "clarify",
-  "line": "which",
-  "articles": [
-   "save-image",
-   "autofill"
-  ]
+  "kind": "notSure",
+  "line": "notSure",
+  "articles": []
  },
  {
   "id": "X11",
@@ -1858,8 +1812,8 @@
   "kind": "clarify",
   "line": "which",
   "articles": [
-   "site-comments",
-   "dictate"
+   "dictate",
+   "new-message"
   ]
  },
  {
@@ -2415,19 +2369,18 @@
   "id": "Y23",
   "q": "i hit the wrong button and closed my tabs",
   "lang": "en",
-  "kind": "clarify",
-  "line": "which",
+  "kind": "mightBe",
+  "line": "mightBe",
   "articles": [
-   "reopen-tab",
-   "appeal"
+   "reopen-tab"
   ]
  },
  {
   "id": "Y24",
   "q": "the page died, how do i reload it",
   "lang": "en",
-  "kind": "answer",
-  "line": null,
+  "kind": "mightBe",
+  "line": "mightBe",
   "articles": [
    "reload-without-cache"
   ]
@@ -2436,12 +2389,9 @@
   "id": "Y25",
   "q": "el video se muere a la mitad",
   "lang": "es",
-  "kind": "clarify",
-  "line": "which",
-  "articles": [
-   "picture-in-picture",
-   "fix-sound-video-stops"
-  ]
+  "kind": "notSure",
+  "line": "notSure",
+  "articles": []
  },
  {
   "id": "Y26",
@@ -2584,5 +2534,605 @@
   "kind": "passOn",
   "line": "passOn",
   "articles": []
+ },
+ {
+  "id": "FQ01",
+  "q": "How do I open a private tab?",
+  "lang": "en",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "private-tabs"
+  ]
+ },
+ {
+  "id": "FQ02",
+  "q": "Is there an incognito mode?",
+  "lang": "en",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "private-tabs"
+  ]
+ },
+ {
+  "id": "FQ03",
+  "q": "Can Plain block ads and trackers?",
+  "lang": "en",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "no-extensions"
+  ]
+ },
+ {
+  "id": "FQ04",
+  "q": "How do I change the search engine?",
+  "lang": "en",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "search-engine"
+  ]
+ },
+ {
+  "id": "FQ05",
+  "q": "How do I make Plain my default browser?",
+  "lang": "en",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "default-browser"
+  ]
+ },
+ {
+  "id": "FQ06",
+  "q": "How do I import my bookmarks from Safari?",
+  "lang": "en",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "import"
+  ]
+ },
+ {
+  "id": "FQ07",
+  "q": "Where are my bookmarks?",
+  "lang": "en",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "favorites"
+  ]
+ },
+ {
+  "id": "FQ08",
+  "q": "How do I add a bookmark?",
+  "lang": "en",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "add-favorite"
+  ]
+ },
+ {
+  "id": "FQ09",
+  "q": "How do I open a new tab?",
+  "lang": "en",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "new-tab"
+  ]
+ },
+ {
+  "id": "FQ10",
+  "q": "How do I close all tabs?",
+  "lang": "en",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "close-tabs"
+  ]
+ },
+ {
+  "id": "FQ11",
+  "q": "How do I reopen a closed tab?",
+  "lang": "en",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "reopen-tab"
+  ]
+ },
+ {
+  "id": "FQ12",
+  "q": "How do I clear my history?",
+  "lang": "en",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "clear-history-data"
+  ]
+ },
+ {
+  "id": "FQ13",
+  "q": "What is Reader?",
+  "lang": "en",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "reader"
+  ]
+ },
+ {
+  "id": "FQ14",
+  "q": "How do I translate a page?",
+  "lang": "en",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "translate"
+  ]
+ },
+ {
+  "id": "FQ15",
+  "q": "How do I summarize a page?",
+  "lang": "en",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "summarize"
+  ]
+ },
+ {
+  "id": "FQ16",
+  "q": "Where are my downloads?",
+  "lang": "en",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "downloads"
+  ]
+ },
+ {
+  "id": "FQ17",
+  "q": "How do I find a word on a page?",
+  "lang": "en",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "find-on-page"
+  ]
+ },
+ {
+  "id": "FQ18",
+  "q": "How do I delete my account?",
+  "lang": "en",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "delete-account"
+  ]
+ },
+ {
+  "id": "FQ19",
+  "q": "How do I add a friend?",
+  "lang": "en",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "add-friends"
+  ]
+ },
+ {
+  "id": "FQ20",
+  "q": "How do I send a message?",
+  "lang": "en",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "new-message"
+  ]
+ },
+ {
+  "id": "FQ21",
+  "q": "How do I block someone?",
+  "lang": "en",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "block-report"
+  ]
+ },
+ {
+  "id": "FQ22",
+  "q": "How do I report a comment?",
+  "lang": "en",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "block-report"
+  ]
+ },
+ {
+  "id": "FQ23",
+  "q": "What are Site Comments?",
+  "lang": "en",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "site-comments"
+  ]
+ },
+ {
+  "id": "FQ24",
+  "q": "Who can read my messages?",
+  "lang": "en",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "messages-privacy"
+  ]
+ },
+ {
+  "id": "FQ25",
+  "q": "What data do you collect?",
+  "lang": "en",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "privacy"
+  ]
+ },
+ {
+  "id": "FQ26",
+  "q": "What can Plain do?",
+  "lang": "en",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "plain-tour"
+  ]
+ },
+ {
+  "id": "FQ27",
+  "q": "Does Plain save my passwords?",
+  "lang": "en",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "passwords"
+  ]
+ },
+ {
+  "id": "FQ28",
+  "q": "How do I share a page?",
+  "lang": "en",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "share"
+  ]
+ },
+ {
+  "id": "FQ29",
+  "q": "How do I request the desktop site?",
+  "lang": "en",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "desktop-site"
+  ]
+ },
+ {
+  "id": "FQ30",
+  "q": "How do I make the text bigger?",
+  "lang": "en",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "zoom"
+  ]
+ },
+ {
+  "id": "FQ31",
+  "q": "How do I sign in?",
+  "lang": "en",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "messages"
+  ]
+ },
+ {
+  "id": "FQ32",
+  "q": "¿Cómo abro una pestaña privada?",
+  "lang": "es",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "private-tabs"
+  ]
+ },
+ {
+  "id": "FQ33",
+  "q": "¿Hay modo incógnito?",
+  "lang": "es",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "private-tabs"
+  ]
+ },
+ {
+  "id": "FQ34",
+  "q": "¿Plain bloquea anuncios?",
+  "lang": "es",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "content-blocking"
+  ]
+ },
+ {
+  "id": "FQ35",
+  "q": "¿Cómo cambio el buscador?",
+  "lang": "es",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "search-engine"
+  ]
+ },
+ {
+  "id": "FQ36",
+  "q": "¿Cómo pongo Plain como navegador predeterminado?",
+  "lang": "es",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "default-browser"
+  ]
+ },
+ {
+  "id": "FQ37",
+  "q": "¿Cómo importo mis marcadores de Safari?",
+  "lang": "es",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "import"
+  ]
+ },
+ {
+  "id": "FQ38",
+  "q": "¿Dónde están mis marcadores?",
+  "lang": "es",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "favorites"
+  ]
+ },
+ {
+  "id": "FQ39",
+  "q": "¿Cómo añado una página a favoritos?",
+  "lang": "es",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "add-favorite"
+  ]
+ },
+ {
+  "id": "FQ40",
+  "q": "¿Cómo abro una pestaña nueva?",
+  "lang": "es",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "new-tab"
+  ]
+ },
+ {
+  "id": "FQ41",
+  "q": "¿Cómo cierro todas las pestañas?",
+  "lang": "es",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "close-tabs"
+  ]
+ },
+ {
+  "id": "FQ42",
+  "q": "¿Cómo reabro una pestaña cerrada?",
+  "lang": "es",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "reopen-tab"
+  ]
+ },
+ {
+  "id": "FQ43",
+  "q": "¿Cómo borro el historial?",
+  "lang": "es",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "clear-history-data"
+  ]
+ },
+ {
+  "id": "FQ44",
+  "q": "¿Qué es Reader?",
+  "lang": "es",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "reader"
+  ]
+ },
+ {
+  "id": "FQ45",
+  "q": "¿Cómo traduzco una página?",
+  "lang": "es",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "translate"
+  ]
+ },
+ {
+  "id": "FQ46",
+  "q": "¿Cómo resumo una página?",
+  "lang": "es",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "summarize"
+  ]
+ },
+ {
+  "id": "FQ47",
+  "q": "¿Dónde están mis descargas?",
+  "lang": "es",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "downloads"
+  ]
+ },
+ {
+  "id": "FQ48",
+  "q": "¿Cómo busco una palabra en la página?",
+  "lang": "es",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "find-on-page"
+  ]
+ },
+ {
+  "id": "FQ49",
+  "q": "¿Cómo elimino mi cuenta?",
+  "lang": "es",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "delete-account"
+  ]
+ },
+ {
+  "id": "FQ50",
+  "q": "¿Cómo agrego a un amigo?",
+  "lang": "es",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "add-friends"
+  ]
+ },
+ {
+  "id": "FQ51",
+  "q": "¿Cómo bloqueo a alguien?",
+  "lang": "es",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "block-report"
+  ]
+ },
+ {
+  "id": "FQ52",
+  "q": "¿Qué son los Site Comments?",
+  "lang": "es",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "site-comments"
+  ]
+ },
+ {
+  "id": "FQ53",
+  "q": "¿Quién puede leer mis mensajes?",
+  "lang": "es",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "messages-privacy"
+  ]
+ },
+ {
+  "id": "FQ54",
+  "q": "¿Qué puede hacer Plain?",
+  "lang": "es",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "plain-tour"
+  ]
+ },
+ {
+  "id": "FQ55",
+  "q": "¿Plain guarda mis contraseñas?",
+  "lang": "es",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "passwords"
+  ]
+ },
+ {
+  "id": "FQ56",
+  "q": "¿Cómo comparto una página?",
+  "lang": "es",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "share"
+  ]
+ },
+ {
+  "id": "FQ57",
+  "q": "¿Cómo pido la versión de escritorio?",
+  "lang": "es",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "desktop-site"
+  ]
+ },
+ {
+  "id": "FQ58",
+  "q": "¿Cómo hago el texto más grande?",
+  "lang": "es",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "zoom"
+  ]
+ },
+ {
+  "id": "FQ59",
+  "q": "¿Cómo inicio sesión?",
+  "lang": "es",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "messages"
+  ]
+ },
+ {
+  "id": "FQ60",
+  "q": "Does Plain block ads?",
+  "lang": "en",
+  "kind": "answer",
+  "line": null,
+  "articles": [
+   "no-extensions"
+  ]
  }
 ]

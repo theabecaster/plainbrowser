@@ -188,6 +188,10 @@ public final class EmptyTabView: UIView {
     /// The sentence of a regular start screen that names no profile.
     public static let defaultMessage = String(localized: "Start with a search or an address.")
 
+    /// The largest text an offer's sentence and its button take (`applyOffer`).
+    static let offerSentenceLimit = UIContentSizeCategory.accessibilityLarge
+    static let offerButtonLimit = UIContentSizeCategory.accessibilityMedium
+
     /// The offer's close button sits this far trailing of the column's center: half the
     /// sentence's 320 pt measure less half a tap target, so its edge lines up with the sentence's.
     static let offerCloseOffset: CGFloat = 160 - Metrics.tapTarget / 2
@@ -423,7 +427,7 @@ public final class EmptyTabView: UIView {
             UIView.performWithoutAnimation(changes)
             return
         }
-        Motion.animate(Motion.reflow, crossfading: self, changes: changes)
+        Motion.animate(Motion.even(Motion.reflowSpring), crossfading: self, changes: changes)
     }
 
     /// The mark and its company stepped back for typed suggestions.
@@ -476,6 +480,10 @@ public final class EmptyTabView: UIView {
 
     private func applyOffer() {
         label.text = offer?.message ?? message
+        // An offer's sentence and button both have to clear the bar on the smallest phone at the
+        // largest sizes: the button stops where the intro's does, the sentence a little later.
+        label.maximumContentSizeCategory = offer == nil ? nil : Self.offerSentenceLimit
+        button.maximumContentSizeCategory = offer == nil ? nil : Self.offerButtonLimit
         button.accessibilityIdentifier = offer?.buttonID ?? "emptyTabAction"
         closeButton.accessibilityIdentifier = offer?.closeID
         closeButton.isHidden = offer == nil

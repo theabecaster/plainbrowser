@@ -423,14 +423,14 @@ final class IntroTests: XCTestCase {
         XCTAssertFalse(app.buttons["defaultBrowserCardClose"].exists, "the default-browser card right after the intro's own step")
     }
 
-    /// Skip Tour ends the tour, for the setup; there Not Now is each page's own way on, to the end.
-    func testSkipTourThenNotNowTwice() {
+    /// Skip ends the tour, for the setup; there Not Now is each page's own way on, to the end.
+    func testSkipThenNotNowTwice() {
         let app = launch(["-PlainForceDefaultBrowserPrompts", "-PlainIntroMessages"])
         let skip = app.buttons["introSkip"]
         XCTAssertTrue(skip.waitFor(timeout: 5), "the intro did not show")
-        XCTAssertEqual(skip.label, "Skip Tour")
+        XCTAssertEqual(skip.label, "Skip")
         skip.tap()
-        XCTAssertTrue(app.buttons["introSetDefault"].waitFor(timeout: 5), "Skip Tour leads to the default page")
+        XCTAssertTrue(app.buttons["introSetDefault"].waitFor(timeout: 5), "Skip leads to the default page")
         XCTAssertTrue(app.staticTexts["introSetup"].exists, "the page says it is setup")
         XCTAssertFalse(skip.exists, "the tour is over")
         app.buttons["introNotNow"].tap()

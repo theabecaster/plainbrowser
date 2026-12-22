@@ -3780,7 +3780,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "App de navegación %@"
+            "value" : "Navegador %@"
           }
         }
       }
@@ -7155,7 +7155,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "En Configuración, elige App de navegación y luego Plain."
+            "value" : "En Configuración, elige Navegador y luego Plain."
           }
         }
       }

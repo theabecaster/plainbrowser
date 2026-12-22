@@ -137,7 +137,7 @@ applelocalization.com (bundles named per row).
 | Notices, Appeal | Avisos, Apelar / apelación | Plain, 2026-12-10 |
 | Dictation stopped | Dictado detenido | owner |
 | Speech recognition | Reconocimiento de voz | Apple |
-| Browser App (the row in iOS Settings) | App de navegación | Apple's es_419 uses "app de navegación"; check the row on an iPhone in Spanish |
+| Browser App (the row in iOS Settings) | Navegador | Apple, iOS 27.2 es_419 (DefaultAppsSettingsUI, "Browser App"); Spain's Spanish says "App de navegación" |
 | Plain's AI; Automatic answers | la IA de Plain; Respuestas automáticas | owner; never a provider's name |
 
 ## Legal pages

@@ -72,8 +72,8 @@ final class DuoUIState {
     var statusCornerSource = "none"
     var lastStatusReading: StatusZoneReading?
     /// Page tabs of the shown mode in the window, kept as tabs change: the strip shows from the
-    /// second.
-    var pageTabCount = 0
+    /// first. 1 until the saved tabs are in, so the row does not arrive after the launch.
+    var pageTabCount = 1
     /// The mode `pageTabCount` was counted in: a change of it fades the list in or out in place.
     var pageTabCountIsPrivate = false
     /// The lists (a profile's regular tabs by its id, the private tabs by nil) that have shown in

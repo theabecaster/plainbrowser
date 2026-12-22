@@ -20337,3 +20337,21 @@ Messages, while buttons worked, until a restart.
   line names it, so the next report says which one it was.
 - **The bar watcher was not the cause**: the freeze came with it, without it, and with it failing. It
   now fails once its last touch is over all the same, as the other watchers do.
+||||||| parent of 6dae24b43 (New Tab stays with no tabs, and the tab row goes with the last tab)
+
+## New Tab with no tabs, and a start screen that never loses its buttons (2026-12-22)
+
+Owner, on the unfolded Duo: "when I close all tabs in regular mode, there's no way to add more empty
+tabs if I wanted to", and a private start screen whose buttons came back only after he left the app.
+States, causes and Safari: docs/research/tabs-private-flow.md.
+
+- **New Tab stays with no tabs,** in both modes: the bar's "+", and More's chip on the phone bar. "No
+  tabs" itself stays (2026-12-07). The first New Tab makes the empty tab on screen the user's, so the
+  row or the count shows it; the next adds one. This reverses the "+" part of "Always a tab".
+- **No tabs, no row.** The tab row goes with the last tab and returns with the first, on the spring
+  the sidebar uses, the start screen moving with it. Until now its empty 44 pt stayed. D7 A holds:
+  with one tab the row shows.
+- **Taking the fallback is a change of the tabs** (`EngineTabs.takeFallback`), announced as any other.
+- **The start screen reads where the keyboard is** (its layout guide) and keeps no record of the
+  keyboard's notifications: one show with no hide left Search and the shortcuts clear until the next
+  keyboard.

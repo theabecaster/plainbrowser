@@ -85,16 +85,38 @@ final class NewTabTests: XCTestCase {
         expectTabCount(app, 2)
     }
 
-    /// With no tab at all (first run) the start screen's Search and the pill are the new tab: no
-    /// "+" beside them.
-    func testNoNewTabButtonWithNoTab() throws {
+    /// With no tabs New Tab is there and adds them, regular and private (owner, 2026-12-22: "when
+    /// I close all tabs in regular mode, there's no way to add more empty tabs"): the first makes
+    /// the empty tab on screen the user's, the second adds one. The start screen keeps its buttons.
+    func testNewTabWithNoTabsAddsTabs() throws {
+        try addTabsFromNoTabs(launch(), leavingBy: "start.privateTab", name: "regular")
+    }
+
+    func testNewTabWithNoPrivateTabsAddsTabs() throws {
         let app = try launch()
-        // First run: the field is up over the start screen; close it.
         closeSheet(app)
-        XCTAssertTrue(app.buttons["more"].waitFor(timeout: 3))
-        // Hidden in place (the top bar keeps its slot): not on screen to tap.
-        let plus = app.buttons["newTab"].firstMatch
-        XCTAssertFalse(plus.exists && plus.isHittable, "no tab yet: Search is the new tab")
+        app.buttons["start.privateTab"].tap()
+        expectNewTabField(app)
+        closeSheet(app)
+        app.openTabsMenu()
+        app.buttons["menu.closeTab"].firstMatch.tap()
+        try addTabsFromNoTabs(app, leavingBy: "start.regularTab", name: "private")
+    }
+
+    private func addTabsFromNoTabs(_ app: XCUIApplication, leavingBy shortcutID: String, name: String) throws {
+        if app.textFields["searchField"].hasKeyboardFocus { closeSheet(app) }
+        let shortcut = app.buttons[shortcutID]
+        XCTAssertTrue(shortcut.waitFor(timeout: 3) && shortcut.isHittable, "no tabs, at rest")
+        attachShowingScreen("\(name)-no-tabs")
+        for count in 1...2 {
+            app.tapNewTab()
+            expectNewTabField(app)
+            attachShowingScreen("\(name)-new-tab-\(count)-field")
+            closeSheet(app)
+            XCTAssertTrue(shortcut.waitFor(timeout: 3) && shortcut.isHittable, "the start screen has its buttons")
+            attachShowingScreen("\(name)-new-tab-\(count)")
+        }
+        expectTabCount(app, 2)
     }
 
     /// New Tab from Start adds a tab (owner, 2026-11-29: "we should be able to open many new tabs

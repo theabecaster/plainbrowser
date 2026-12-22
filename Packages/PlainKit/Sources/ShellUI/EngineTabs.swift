@@ -347,6 +347,14 @@ final class EngineTabs {
         loneFallback(private: isPrivate, profile: profile) == nil ? entries(private: isPrivate, profile: profile).count : 0
     }
 
+    /// The user took the fallback as their own (New Tab on it, content on its way into it): its
+    /// list has a tab from now on, which the tab row, the sidebar and the counts must hear.
+    func takeFallback(_ id: TabID) {
+        guard isFallback(id) else { return }
+        store.endFallback(id)
+        scheduleChange()
+    }
+
     /// The tab of a list the user saw last.
     func mostRecent(private isPrivate: Bool) -> TabID? {
         entries(private: isPrivate).max { $0.lastActiveAt < $1.lastActiveAt }?.id

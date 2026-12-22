@@ -276,7 +276,7 @@ extension BrowserViewController {
             guard let fallback else { return }
             // Opening a new tab directly takes over from any running slide and its queued presses.
             if !keepingSwipeQueue { tabsUI.swipe.cancel() }
-            session.tabs.store.endFallback(fallback.id)
+            session.tabs.takeFallback(fallback.id)
             updateButtons()
             givePageItsRoom(for: .requestedTab, cause: cause)
             beginAddressEditing()
@@ -286,7 +286,7 @@ extension BrowserViewController {
             // fallback, off screen, gets that one as the new tab, so no empty tab is left beside it.
             let tab: Tab
             if let lone = offscreenLoneFallback(private: isPrivate, profile: nil) {
-                session.tabs.store.endFallback(lone.id)
+                session.tabs.takeFallback(lone.id)
                 tab = lone
             } else {
                 tab = session.tabs.newTab(isPrivate: isPrivate)

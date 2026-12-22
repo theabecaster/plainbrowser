@@ -1122,7 +1122,10 @@ extension BrowserViewController {
     func updatePageTabCount() {
         let isPrivate = showsPrivateMode
         // A list holding only its fallback has no tab (closing the last one ends there): no list.
-        let count = session.tabs.userTabCount(private: isPrivate)
+        // Until the saved tabs are in, the row keeps its place: most launches bring a tab.
+        let isLaunching = !tabsUI.isLaunchDone
+        let count = max(isLaunching ? 1 : 0, session.tabs.userTabCount(private: isPrivate))
+        let hadTabs = duo.pageTabCount > 0
         let modeChanged = isPrivate != duo.pageTabCountIsPrivate
         let listed = duo.listsTabs
         duo.pageTabCountIsPrivate = isPrivate
@@ -1137,10 +1140,11 @@ extension BrowserViewController {
         } else if count == 0 {
             duo.tabListHeld.remove(list)
         }
-        let crossed = duo.listsTabs != listed
-        guard crossed, let tabLayout = duo.layout?.tabLayout, view.window != nil else { return }
-        // The row under a top bar shows with one tab too: nothing comes or goes there.
-        guard tabLayout.isSidebar || !FixedChoices.tabRowShowsWithOneTab else { return }
+        guard let tabLayout = duo.layout?.tabLayout, view.window != nil else { return }
+        // The row under a top bar shows from the first tab and goes with the last; the sidebar
+        // keeps its own rule.
+        let rowFromFirst = !tabLayout.isSidebar && FixedChoices.tabRowShowsWithOneTab
+        guard rowFromFirst ? hadTabs != (count > 0) : duo.listsTabs != listed else { return }
         animateTabListPresence(fadeInPlace: modeChanged)
     }
 

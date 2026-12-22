@@ -675,7 +675,7 @@ extension BrowserViewController: GalleryHost {
         // and the fallback goes with no trace (`openNewTab`, principle 1 of the tab model).
         let fallback = currentTab.flatMap { session.tabs.isFallback($0.id) ? $0 : nil }
         if let current = fallback, current.isPrivate == isPrivate, isPrivate || current.profileID == profile {
-            session.tabs.store.endFallback(current.id)
+            session.tabs.takeFallback(current.id)
             dismissGalleryFading()
             givePageItsRoom(for: .requestedTab, cause: .user)
             beginAddressEditing()
@@ -685,7 +685,7 @@ extension BrowserViewController: GalleryHost {
         // but its fallback off screen gets that one (`offscreenLoneFallback`).
         let tab: Tab
         if let lone = offscreenLoneFallback(private: isPrivate, profile: profile) {
-            session.tabs.store.endFallback(lone.id)
+            session.tabs.takeFallback(lone.id)
             tab = lone
         } else {
             tab = session.tabs.newTab(isPrivate: isPrivate, profile: profile)

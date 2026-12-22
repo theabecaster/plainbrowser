@@ -95,6 +95,8 @@ extension BrowserViewController {
         // A closing pane's picture too.
         tabsUI.closeCovers.removeAll()
         dropPanePictures()
+        // A tab row's or sidebar's too: it names the private tabs it listed.
+        removeLeavingTabLists()
         privateLockUI.isInactive = true
         updatePrivateShield(animated: false)
     }

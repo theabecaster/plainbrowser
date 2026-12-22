@@ -129,6 +129,13 @@ struct DuoLayoutTests {
         }
     }
 
+    /// With no tabs the row has nothing to list and leaves no empty band (owner, 2026-12-22).
+    @Test func theTabRowGoesWithTheLastTab() {
+        let none = inner(layout: .above, tabs: 0)
+        #expect(none.chromeOnTop && !none.showsStrip)
+        #expect(none.stripHeight == 0)
+    }
+
     /// The sidebar holds New Tab and the tab controls the skinny bar gave up (owner, 2026-12-01),
     /// so it shows from the first tab and nothing moves when the second opens
     /// (`FixedChoices.sidebarShowsWithOneTab`).

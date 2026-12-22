@@ -309,16 +309,18 @@ public struct ControlRules: Sendable, Equatable {
     /// one to add (owner, 2026-11-29: "we should be able to open many new tabs as we want"). Never
     /// in the phone bar (owner, 2026-11-29): there New Tab is the tabs menu's first item, the page
     /// sheet's chip (`moreNewTab`), the swipe past the last tab, the switcher's "+" and Command-T
-    /// (the pill searches in the tab on screen since 2026-11-30, owner: "Same tab"). With no tab at all (first run) the start screen's Search button and
-    /// the pill are the new tab: a "+" beside them would only repeat them.
-    public var newTab: ControlVisibility { usesPhoneBar || standsForNoTab || usesSkinnyBar ? .hidden : .shown }
+    /// (the pill searches in the tab on screen since 2026-11-30, owner: "Same tab"). With no tabs too, in both modes (owner, 2026-12-22: "when I close all tabs in
+    /// regular mode, there's no way to add more empty tabs if I wanted to"): the first tap makes
+    /// the empty tab on screen the user's, the next adds one.
+    public var newTab: ControlVisibility { usesPhoneBar || usesSkinnyBar ? .hidden : .shown }
 
     /// No tab of the user's on screen: none at all (before the saved tabs are in), or a fallback
     /// tab alone in its list (docs/state-rules.md, principle 1). The window always shows a tab,
     /// but a fallback alone in its list is the start screen "with no tabs" of that list, regular
     /// or private, whatever the other list holds (owner, 2026-12-07: "I should be able to go to
-    /// the no tabs state by closing the last tab in both regular and private mode"): no "+", no
-    /// New Tab card and no Close Tab, which would each only make another one like it. The Tabs
+    /// the no tabs state by closing the last tab in both regular and private mode"): no New Tab
+    /// card and no Close Tab, which would each only make another one like it. New Tab stays
+    /// (`newTab`, `moreNewTab`). The Tabs
     /// slot stays while the other list has tabs (`galleryHasCards`): the switcher is the way to
     /// them.
     public var standsForNoTab: Bool { !state.hasTab || (state.isFallback && state.listCount <= 1) }
@@ -621,8 +623,8 @@ public struct ControlRules: Sendable, Equatable {
 
     /// New Tab, first among the page sheet's places: where the bar has no "+" (the phone bar),
     /// on a page and on Start alike (New Tab always adds a tab). Not where the bar holds "+"
-    /// (principle 8), and not with no tab at all (the start screen's Search is the new tab).
-    public var moreNewTab: Bool { usesPhoneBar && !standsForNoTab }
+    /// (principle 8). With no tabs too, as the "+" (`newTab`).
+    public var moreNewTab: Bool { usesPhoneBar }
 
     /// Show All Tabs in the page sheet, beside New Tab, where the tabs slot is the phone bar's
     /// grabber: the one way to the switcher that is neither a gesture nor a small target (lead,

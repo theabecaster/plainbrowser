@@ -98,11 +98,11 @@ import Testing
 
     // MARK: §8 rows
 
-    @Test func firstRunShowsOnlyMoreAndBumpsEveryGesture() {
+    @Test func firstRunShowsMoreWithNewTabAndBumpsEveryGesture() {
         let rules = ControlRules(Self.firstRun)
         #expect(rules.back == .hidden)
         #expect(rules.forward == .hidden)
-        #expect(rules.newTab == .hidden)
+        #expect(rules.newTab == .hidden && rules.moreNewTab)
         #expect(rules.more == .shown)
         #expect(rules.tabsSlot == .hidden)
         #expect(!rules.swipeUpOpensGallery)
@@ -796,7 +796,7 @@ import Testing
     }
 
     /// A lone fallback tab is the start screen with nothing open (principle 1 of the tab model):
-    /// no Tabs slot, no "+", no New Tab card, no Close Tab.
+    /// no Tabs slot, no New Tab card, no Close Tab. New Tab stays (owner, 2026-12-22).
     @Test func aLoneFallbackStandsForNoTab() {
         var state = Self.firstRun
         state.hasTab = true
@@ -806,14 +806,14 @@ import Testing
         let rules = ControlRules(state)
         #expect(rules.standsForNoTab)
         #expect(rules.tabsSlot == .hidden)
-        #expect(rules.newTab == .hidden)
+        #expect(rules.newTab == .shown)
         #expect(!rules.offersNewTabCard)
         #expect(!rules.menuCloseTab)
     }
 
     /// Closing the last tab of a list leaves that list with no tabs, regular or private, whatever
     /// the other list holds (owner, 2026-12-07): the fallback alone in its list still stands for
-    /// "no tab" (no "+", no New Tab card, no Close Tab); only the Tabs slot stays, as the way to
+    /// "no tab" (no New Tab card, no Close Tab); only the Tabs slot stays, as the way to
     /// the other list's tabs. Until then a tab in the other list made it a tab like any other,
     /// so closing the last private tab looked like a New Private Tab.
     @Test func aFallbackAloneInItsListStandsForNoTabBesideTheOtherList() {
@@ -826,7 +826,7 @@ import Testing
         state.usesVerticalBar = true
         let rules = ControlRules(state)
         #expect(rules.standsForNoTab)
-        #expect(rules.newTab == .hidden)
+        #expect(rules.newTab == .shown)
         #expect(!rules.offersNewTabCard)
         #expect(!rules.menuCloseTab)
         #expect(!rules.menuCloseOtherTabs)
@@ -1007,11 +1007,20 @@ import Testing
             #expect(ControlRules(bars.phone).newTab == .hidden)
             #expect(ControlRules(bars.phone).moreNewTab)
         }
-        // No tab at all: the start screen's Search and the pill are the new tab.
-        let none = Self.bars(Self.firstRun)
-        for state in [none.phone, none.vertical, none.top] {
-            #expect(ControlRules(state).newTab == .hidden)
-            #expect(!ControlRules(state).moreNewTab)
+        // With no tabs too, in both modes: there is always one to add (owner, 2026-12-22).
+        for isPrivate in [false, true] {
+            var fallback = Self.firstRun
+            fallback.hasTab = true
+            fallback.isFallback = true
+            fallback.listCount = 1
+            fallback.isPrivate = isPrivate
+            for state in [Self.firstRun, fallback] {
+                let none = Self.bars(state)
+                #expect(ControlRules(none.phone).newTab == .hidden && ControlRules(none.phone).moreNewTab)
+                for bar in [none.vertical, none.top] {
+                    #expect(ControlRules(bar).newTab == .shown && !ControlRules(bar).moreNewTab)
+                }
+            }
         }
     }
 

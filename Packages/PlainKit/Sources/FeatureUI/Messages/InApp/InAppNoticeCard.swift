@@ -209,8 +209,11 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
             if mirrored { frame.origin.x = width - frame.maxX }
             view.frame = frame
         }
-        put(avatar, CGRect(x: Spacing.l, y: (height - side) / 2, width: side, height: side))
-        put(glyph, CGRect(x: Spacing.l, y: (height - side) / 2, width: side, height: side))
+        // Beside the name and the first line, however many follow: where the chat's header has it.
+        let beside = min(text, titleHeight + (hasTitle ? 2 : 0) + ceil(body.font.lineHeight))
+        let picture = CGRect(x: Spacing.l, y: max(Spacing.m, (height - text) / 2 + (beside - side) / 2), width: side, height: side)
+        put(avatar, picture)
+        put(glyph, picture)
         var y = (height - text) / 2
         put(title, CGRect(x: left, y: y, width: room, height: titleHeight))
         y += titleHeight + (hasTitle ? 2 : 0)

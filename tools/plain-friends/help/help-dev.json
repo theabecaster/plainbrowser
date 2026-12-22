@@ -15437,15 +15437,22 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2612221428,
+   "order": 2612221428,
    "version": "1.0.1",
    "lines": [
     {
      "kind": "Fixed",
      "article": "side-pane",
      "text": "The last tab is no longer cut off while the side pane opens."
-    },
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.0.1",
+   "lines": [
     {
      "kind": "Changed",
      "article": "address-suggestions",

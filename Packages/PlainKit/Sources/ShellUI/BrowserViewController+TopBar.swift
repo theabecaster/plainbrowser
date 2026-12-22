@@ -25,6 +25,9 @@ final class TopBarLayout {
     let overlayCenter = UILayoutGuide()
     var overlayOnPill: NSLayoutConstraint!
     var overlayOnLane: NSLayoutConstraint!
+    /// For a width that follows the pill's: under every priority that sizes or places the pill. A
+    /// constraint pulls both ways, so at the pill's own priority a capped card may narrow the pill.
+    static let followsPill = UILayoutPriority(700)
     /// The pull indicator's top: under the top bar when it shows.
     var pullIndicatorTop: NSLayoutConstraint!
     /// The pill in the row: on the status row or under the status bar, centered on the lane, as

@@ -15471,6 +15471,18 @@
      "text": "The rows in your Passport line up, with one arrow at the edge."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.0.1",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "page-appearance",
+     "text": "On iPad and the unfolded iPhone Duo, the address bar keeps its width after the Page Appearance card has shown."
+    }
+   ]
   }
  ]
 }

@@ -36,6 +36,40 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
     /// comment naming the reader (Remove My Name) and one naming a friend, the page to
     /// send.
     case mentions
+    // Site claims (docs/research/site-claim-design.md).
+    /// A site whose owner manages it, as anyone sees it: a pinned comment and three hidden ones.
+    case claimed
+    /// The same, opened at what the owner hid.
+    case hidden
+    /// This account is the owner: the thread, the hidden list, and the thread turned off.
+    case owner
+    case ownerHidden = "owner-hidden"
+    case ownerOff = "owner-off"
+    /// The claim screen: a new claim (its first look finds the record once Plain is left and
+    /// opened again), and each of its other states.
+    case claimNew = "claim-new"
+    case claimStill = "claim-still"
+    case claimWrong = "claim-wrong"
+    case claimTaken = "claim-taken"
+    case claimMissing = "claim-missing"
+    case claimFound = "claim-found"
+    case claimActive = "claim-active"
+    case claimEnded = "claim-ended"
+    case claimRefused = "claim-refused"
+
+    /// The claim this account has on the site.
+    @MainActor var claim: SiteClaim? {
+        let host = SiteCommentsFixtures.host
+        return switch self {
+        case .owner, .ownerHidden, .claimActive: SiteClaimFixtures.claim(.active, host: host)
+        case .ownerOff: SiteClaimFixtures.claim(.active, host: host, mode: .off)
+        case .claimStill, .claimFound: SiteClaimFixtures.claim(.still, host: host)
+        case .claimWrong: SiteClaimFixtures.claim(.wrong, host: host)
+        case .claimTaken: SiteClaimFixtures.claim(.taken, host: host)
+        case .claimMissing: SiteClaimFixtures.claim(.missing, host: host)
+        default: nil
+        }
+    }
 
     public var title: String {
         switch self {
@@ -67,6 +101,20 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
         case .report: "Report"
         case .settingUp: "Signed in, setting up"
         case .mentions: "Mentions"
+        case .claimed: "A managed site"
+        case .hidden: "Hidden by the site"
+        case .owner: "The site's owner"
+        case .ownerHidden: "The owner's hidden list"
+        case .ownerOff: "Turned off by its owner"
+        case .claimNew: "Claim: new"
+        case .claimStill: "Claim: still waiting"
+        case .claimWrong: "Claim: wrong value"
+        case .claimTaken: "Claim: someone else's"
+        case .claimMissing: "Claim: record missing"
+        case .claimFound: "Claim: found on the first look"
+        case .claimActive: "Claim: yours"
+        case .claimEnded: "Claim: ended"
+        case .claimRefused: "Claim: not possible"
         }
     }
 }
@@ -153,6 +201,8 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
         case .mentions:
             script.page = SiteCommentsPage(comments: data.mentioning + data.roots, mentionsOn: true)
             script.handles = Dictionary(uniqueKeysWithValues: friends.map { ($0.id, $0.handle) })
+        case .claimed, .hidden, .owner, .ownerHidden: script.setHidden(data)
+        case .ownerOff: script.read = .fails(.off(.optedOut))
         default: break
         }
         if fixedTarget != nil { openAt = nil }
@@ -161,6 +211,13 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
             host: host, account: account, client: ScriptedSiteComments(script: script), openAt: openAt, tintHold: tintHold,
             now: { now }
         )
+        // Every state offers what the app does there: This Is My Site, or the owner's.
+        var claim = scenario.claim
+        claim?.host = host
+        model.claims = SiteClaimFixtures.claims(
+            claim.map { [$0] } ?? [], refuses: scenario == .claimRefused ? .notClaimable : nil, found: scenario == .claimFound
+        )
+        Task { [claims = model.claims] in await claims?.refresh() }
         if scenario == .mentions {
             model.mentionFriends = { friends }
             model.ownAccountID = { Self.account(1) }
@@ -198,6 +255,18 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
                 model.post()
             case .toast: model.toggleLike(data.roots[0])
             case .report: model.report(data.roots[2])
+            case .hidden, .ownerHidden: model.openHidden()
+            case .claimNew, .claimStill, .claimWrong, .claimTaken, .claimMissing, .claimFound, .claimActive, .claimRefused:
+                Task {
+                    await model.claims?.refresh()
+                    model.openClaim()
+                }
+            case .claimEnded:
+                guard let claims = model.claims else { break }
+                model.claimSheet = SiteClaimSheet(
+                    model: SiteClaimModel(host: host, claims: SiteClaimFixtures.claims([SiteClaimFixtures.claim(.ended, host: host)]), startsNew: false),
+                    managed: claims.claim(for: host)?.canManage == true
+                )
             default: break
             }
         }
@@ -231,6 +300,10 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
                     model.delete(own.root)
                 }
             }
+        case "hide": model.setHidden(true, first.root)
+        case "pin": if let last = threads.last { model.setPinned(!last.root.isPinned, last.root) }
+        case "unhide":
+            if let list = model.hiddenList?.model, let hidden = list.threads.first(where: \.root.isHidden) { list.setHidden(false, hidden.root) }
         case "off": model.show(.failure(.off(.optedOut)))
         case "report":
             Task { _ = await model.sendReport(first.root, category: .spam, note: "") }
@@ -365,6 +438,30 @@ actor ScriptedSiteComments: SiteCommentsClient {
         var post = Answer<SiteCommentsPostFailure>.succeeds
         var likeFails = false
         var shared: (comment: SiteComment, parent: SiteComment?)?
+        /// What the site's owner hid: a comment alone, or a reply under the comment it answers.
+        var hidden: [(comment: SiteComment, parent: UUID?)] = []
+
+        /// Three comments hidden (one a reply), one pinned, in a site its owner manages.
+        mutating func setHidden(_ thread: SiteCommentsFixtures.FakeThread) {
+            page.isClaimed = true
+            page.comments.removeAll { $0.id == thread.sam || $0.handle == "nadia" }
+            if let jules = page.comments.firstIndex(where: { $0.id == thread.jules }) {
+                var pinned = page.comments.remove(at: jules)
+                pinned.isPinned = true
+                page.comments.insert(pinned, at: 0)
+            }
+            func hide(_ comment: SiteComment?, under parent: UUID? = nil) {
+                guard var comment else { return }
+                comment.isHidden = true
+                comment.replyCount = 0
+                hidden.append((comment, parent))
+            }
+            hide(thread.roots.first { $0.id == thread.sam })
+            if let reply = replies[thread.ana]?.removeFirst() { hide(reply, under: thread.ana) }
+            if let ana = page.comments.firstIndex(where: { $0.id == thread.ana }) { page.comments[ana].replyCount -= 1 }
+            hide(thread.roots.first { $0.handle == "nadia" })
+        }
+
         /// Handles by account: a post's stored mentions carry them.
         var handles: [String: String] = [:]
     }
@@ -385,12 +482,61 @@ actor ScriptedSiteComments: SiteCommentsClient {
 
     func read(host: String, cursor: String?) async throws(SiteCommentsReadError) -> SiteCommentsPage {
         switch script.read {
-        case .succeeds: return script.page
+        case .succeeds:
+            var page = script.page
+            page.hiddenCount = script.hidden.count
+            return page
         case .fails(let error): throw error
         case .never:
             await forever()
             throw .failed(.server)
         }
+    }
+
+    func hidden(host: String, cursor: String?) async throws(SiteCommentsReadError) -> SiteCommentsPage {
+        var page = SiteCommentsPage(comments: [])
+        for entry in script.hidden {
+            guard let parent = entry.parent else {
+                page.comments.append(entry.comment)
+                continue
+            }
+            if page.hiddenReplies[parent] == nil, let root = script.page.comments.first(where: { $0.id == parent }) { page.comments.append(root) }
+            page.hiddenReplies[parent, default: []].append(entry.comment)
+        }
+        return page
+    }
+
+    func setOwnerAct(_ act: CommentOwnerAct, _ on: Bool, comment: UUID) async throws(SiteCommentsActionError) -> Int {
+        try? await Task.sleep(for: .milliseconds(300))
+        switch act {
+        case .pin:
+            for index in script.page.comments.indices { script.page.comments[index].isPinned = on && script.page.comments[index].id == comment }
+        case .hide where on:
+            if let index = script.page.comments.firstIndex(where: { $0.id == comment }) {
+                var hidden = script.page.comments.remove(at: index)
+                (hidden.isHidden, hidden.isPinned) = (true, false)
+                script.hidden.insert((hidden, nil), at: 0)
+            }
+            for (parent, list) in script.replies {
+                guard let index = list.firstIndex(where: { $0.id == comment }) else { continue }
+                var hidden = script.replies[parent]!.remove(at: index)
+                hidden.isHidden = true
+                script.hidden.insert((hidden, parent), at: 0)
+                if let root = script.page.comments.firstIndex(where: { $0.id == parent }) { script.page.comments[root].replyCount -= 1 }
+            }
+        case .hide:
+            guard let index = script.hidden.firstIndex(where: { $0.comment.id == comment }) else { throw .server }
+            var (shown, parent) = script.hidden.remove(at: index)
+            shown.isHidden = false
+            if let parent {
+                script.replies[parent, default: []].append(shown)
+                if let root = script.page.comments.firstIndex(where: { $0.id == parent }) { script.page.comments[root].replyCount += 1 }
+            } else {
+                shown.replyCount = script.replies[shown.id]?.count ?? 0
+                script.page.comments.append(shown)
+            }
+        }
+        return script.hidden.count
     }
 
     func replies(to parent: UUID, host: String, cursor: String?) async throws(SiteCommentsActionError) -> SiteCommentsPage {

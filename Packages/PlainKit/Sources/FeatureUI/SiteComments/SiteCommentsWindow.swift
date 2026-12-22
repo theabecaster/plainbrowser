@@ -68,6 +68,10 @@ nonisolated enum SiteCommentsWindow {
         var commentIDs: Set<UUID>
         var lastTopPageIDs: Set<UUID>
         var exhaustedEmptyBudget: Bool
+        /// The first page's word on the site's owner, and the hidden list's replies.
+        var isClaimed = false
+        var hiddenCount = 0
+        var hiddenReplies: [UUID: [SiteComment]] = [:]
     }
 
     enum FetchResult: Sendable {
@@ -103,6 +107,8 @@ nonisolated enum SiteCommentsWindow {
         var snapshotParentIDs: Set<UUID>
         var lastTopPageHadVisible: Bool
         var exhaustedEmptyBudget: Bool
+        var isClaimed = false
+        var hiddenCount = 0
 
         /// True once this read already contains `post` or proves its parent gone (Codex round 55, items 1–3).
         func dropsOwnPost(_ post: OwnPost) -> Bool {
@@ -134,6 +140,7 @@ nonisolated enum SiteCommentsWindow {
     static func fetch(_ plan: Plan, client: any SiteCommentsClient) async -> FetchResult {
         var (topComments, topPages, cursor, lastTop) = ([SiteComment](), 0, Optional<String>.none, Optional<SiteCommentsPage>.none)
         var (seenTop, lastTopPageIDs, lastPageHadVisible, emptyLeft) = (Set<UUID>(), Set<UUID>(), false, 5)
+        var (isClaimed, hiddenCount, hiddenReplies) = (false, 0, [UUID: [SiteComment]]())
         let targetTopPages = max(1, plan.topPages)
         let maxTop = plan.topExhausted ? max(targetTopPages + 10, 50) : targetTopPages + 6
         while topPages < maxTop {
@@ -146,6 +153,8 @@ nonisolated enum SiteCommentsWindow {
                 }
             }
             topComments.append(contentsOf: page.comments)
+            if topPages == 0 { (isClaimed, hiddenCount) = (page.isClaimed, page.hiddenCount) }
+            hiddenReplies.merge(page.hiddenReplies) { $0 + $1 }
             var (pageNewIDs, pageHasVisible) = (Set<UUID>(), false)
             for comment in page.comments where seenTop.insert(comment.id).inserted {
                 pageNewIDs.insert(comment.id)
@@ -214,7 +223,8 @@ nonisolated enum SiteCommentsWindow {
             isReadOnly: lastTop.isReadOnly, mentionsOn: lastTop.mentionsOn,
             replies: replies, cardFound: cardFound, cardLookedUp: cardLookedUp, goneParents: goneParents,
             authorIDs: authorIDs, commentIDs: commentIDs,
-            lastTopPageIDs: lastTopPageIDs, exhaustedEmptyBudget: exhaustedEmptyBudget
+            lastTopPageIDs: lastTopPageIDs, exhaustedEmptyBudget: exhaustedEmptyBudget,
+            isClaimed: isClaimed, hiddenCount: hiddenCount, hiddenReplies: hiddenReplies
         ))
     }
 
@@ -274,6 +284,9 @@ nonisolated enum SiteCommentsWindow {
                 let res = applyReplies(rawReplies, to: &thread, context: context)
                 seenIDs.formUnion(res.presentIDs); hiddenByDelete.formUnion(res.hiddenByDelete)
             }
+            if let res = applyHiddenReplies(raw.hiddenReplies[thread.id], to: &thread, context: context) {
+                seenIDs.formUnion(res.presentIDs); hiddenByDelete.formUnion(res.hiddenByDelete)
+            }
             threads.append(thread)
         }
 
@@ -314,8 +327,22 @@ nonisolated enum SiteCommentsWindow {
             cardPin: cardPin, presentIDs: seenIDs, readIDs: readIDs, readRootIDs: readRootIDs,
             goneParents: raw.goneParents, snapshotParentIDs: snapshotParentIDs,
             lastTopPageHadVisible: threads.contains { raw.lastTopPageIDs.contains($0.id) },
-            exhaustedEmptyBudget: raw.exhaustedEmptyBudget
+            exhaustedEmptyBudget: raw.exhaustedEmptyBudget, isClaimed: raw.isClaimed, hiddenCount: raw.hiddenCount
         )
+    }
+
+    /// The hidden list: a comment that is not hidden, over the replies to it that are. They are
+    /// all it shows (the rest are in the thread), open from the start. Nil: none.
+    private static func applyHiddenReplies(
+        _ hidden: [SiteComment]?, to thread: inout SiteCommentThread, context: PageContext
+    ) -> PageResult? {
+        guard let hidden else { return nil }
+        var raw = RawReplies(comments: thread.onlyHidden ? thread.replies : [], pages: 1, next: nil)
+        raw.comments = (raw.comments + hidden).sorted { $0.created < $1.created }
+        let result = applyReplies(raw, to: &thread, context: context)
+        (thread.onlyHidden, thread.isExpanded) = (true, true)
+        thread.root.replyCount = thread.replies.count
+        return result
     }
 
     /// Preserves the sheet's current expand/collapse choices and any local own posts when applying
@@ -539,7 +566,19 @@ nonisolated enum SiteCommentsWindow {
                 if moved.earlierReplies > 0 { moved.earlierReplies = max(0, moved.root.replyCount - moved.replies.count) }
                 incoming.append(moved)
             } else {
-                incoming.append(SiteCommentThread(root: own))
+                var thread = SiteCommentThread(root: own)
+                if let res = applyHiddenReplies(page.hiddenReplies[comment.id], to: &thread, context: context) {
+                    seenIDs.formUnion(res.presentIDs); hiddenByDelete.formUnion(res.hiddenByDelete)
+                }
+                incoming.append(thread)
+            }
+        }
+        // A later page of the hidden list with more replies to a comment already in it.
+        if !replacing {
+            for index in threads.indices where threads[index].onlyHidden {
+                if let res = applyHiddenReplies(page.hiddenReplies[threads[index].id], to: &threads[index], context: context) {
+                    seenIDs.formUnion(res.presentIDs); hiddenByDelete.formUnion(res.hiddenByDelete)
+                }
             }
         }
         var snapshots: Set<UUID> = []
@@ -604,6 +643,7 @@ nonisolated enum SiteCommentsWindow {
         placeholder.isLiked = false
         placeholder.likeCount = 0
         placeholder.mentions = []
+        placeholder.isPinned = false
         return placeholder
     }
 }

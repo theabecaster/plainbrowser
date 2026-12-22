@@ -20,6 +20,12 @@ nonisolated public struct SiteCommentsPage: Sendable {
     /// The thread's answer said `"mentions": true` (comment mentions, design §1.1): the field may
     /// offer friends' names. Only a page of top-level comments says it.
     public var mentionsOn: Bool
+    /// The first page only (site claims): the site's owner can hide comments here, and how many
+    /// they hid.
+    public var isClaimed = false
+    public var hiddenCount = 0
+    /// The hidden list only: the hidden replies under a comment that is not hidden itself.
+    public var hiddenReplies: [UUID: [SiteComment]] = [:]
 
     public var hasMore: Bool { next != nil }
 
@@ -63,6 +69,14 @@ nonisolated public protocol SiteCommentsClient: Sendable {
     /// gone. A thread that is off throws: its state wins.
     func one(_ comment: UUID, host: String) async throws(SiteCommentsReadError) -> (comment: SiteComment, parent: SiteComment?)?
 
+    // Site claims (docs/research/site-claim-design.md). Defaults below for a client without them.
+
+    /// A page of what the site's owner hid: the hidden comments, and the comments whose replies
+    /// are hidden with those replies in `hiddenReplies`.
+    func hidden(host: String, cursor: String?) async throws(SiteCommentsReadError) -> SiteCommentsPage
+    /// Hide or Pin, or its undoing, by the site's owner; answers how many comments are hidden now.
+    func setOwnerAct(_ act: CommentOwnerAct, _ on: Bool, comment: UUID) async throws(SiteCommentsActionError) -> Int
+
     // Comment mentions (docs/research/comment-mentions-design.md). Defaults below for a client
     // without them: a post goes without its mentions, Remove My Name fails, a Delete is the
     // sheet's own.
@@ -93,6 +107,14 @@ nonisolated public protocol SiteCommentsClient: Sendable {
 }
 
 extension SiteCommentsClient {
+    public func hidden(host: String, cursor: String?) async throws(SiteCommentsReadError) -> SiteCommentsPage {
+        SiteCommentsPage(comments: [])
+    }
+
+    public func setOwnerAct(_ act: CommentOwnerAct, _ on: Bool, comment: UUID) async throws(SiteCommentsActionError) -> Int {
+        throw .server
+    }
+
     /// A client that does not bind a post to an account (the fixtures) posts as before.
     public func post(
         _ comment: SiteComment, host: String, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost?, as account: String?
@@ -154,6 +176,74 @@ nonisolated public enum SiteCommentDeleteOutcome: Equatable, Sendable {
     case pending
 }
 
+/// What the site's owner hid, on screen over the thread: the same sheet over another read.
+struct SiteCommentsHiddenList: Identifiable {
+    let id = UUID()
+    let model: SiteCommentsModel
+}
+
+/// The claim screen over the thread, and whether the account managed the site when it opened.
+struct SiteClaimSheet: Identifiable {
+    let id = UUID()
+    let model: SiteClaimModel
+    let managed: Bool
+}
+
+/// The hidden list's client: its pages are the hidden comments, and every action on one is the
+/// thread's own.
+nonisolated struct HiddenSiteComments: SiteCommentsClient {
+    let base: any SiteCommentsClient
+    /// The thread's own state, which the hidden list's answer leaves out.
+    let isReadOnly: Bool
+    let mentionsOn: Bool
+
+    func makeID() -> UUID { base.makeID() }
+    func read(host: String, cursor: String?) async throws(SiteCommentsReadError) -> SiteCommentsPage {
+        var page = try await base.hidden(host: host, cursor: cursor)
+        (page.isReadOnly, page.mentionsOn) = (isReadOnly, mentionsOn)
+        return page
+    }
+    func replies(to parent: UUID, host: String, cursor: String?) async throws(SiteCommentsActionError) -> SiteCommentsPage {
+        try await base.replies(to: parent, host: host, cursor: cursor)
+    }
+    func one(_ comment: UUID, host: String) async throws(SiteCommentsReadError) -> (comment: SiteComment, parent: SiteComment?)? {
+        try await base.one(comment, host: host)
+    }
+    func post(_ comment: SiteComment, host: String, parent: UUID?, replyTo: String?) async throws(SiteCommentsPostFailure) -> SiteComment {
+        try await base.post(comment, host: host, parent: parent, replyTo: replyTo)
+    }
+    func post(
+        _ comment: SiteComment, host: String, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost
+    ) async throws(SiteCommentsPostFailure) -> SiteComment {
+        try await base.post(comment, host: host, parent: parent, replyTo: replyTo, mentioning: mentioning)
+    }
+    func post(
+        _ comment: SiteComment, host: String, parent: UUID?, replyTo: String?, mentioning: SiteCommentMentionPost?, as account: String?
+    ) async throws(SiteCommentsPostFailure) -> SiteComment {
+        try await base.post(comment, host: host, parent: parent, replyTo: replyTo, mentioning: mentioning, as: account)
+    }
+    func setLiked(_ liked: Bool, comment: UUID) async throws(SiteCommentsActionError) -> (isLiked: Bool, count: Int) {
+        try await base.setLiked(liked, comment: comment)
+    }
+    func delete(_ comment: UUID) async throws(SiteCommentsActionError) { try await base.delete(comment) }
+    func report(_ comment: UUID, category: SiteCommentReportCategory, note: String) async throws(SiteCommentsActionError) {
+        try await base.report(comment, category: category, note: note)
+    }
+    func removeMyName(from comment: UUID) async throws(SiteCommentsActionError) { try await base.removeMyName(from: comment) }
+    func removeMyName(from comment: UUID, as account: String?) async throws(SiteCommentsActionError) {
+        try await base.removeMyName(from: comment, as: account)
+    }
+    func deleteWithinWindow(_ comment: UUID, host: String, tappedAt: Date) async -> SiteCommentDeleteOutcome {
+        await base.deleteWithinWindow(comment, host: host, tappedAt: tappedAt)
+    }
+    func deleteWithinWindow(_ comment: UUID, host: String, tappedAt: Date, as account: String?) async -> SiteCommentDeleteOutcome {
+        await base.deleteWithinWindow(comment, host: host, tappedAt: tappedAt, as: account)
+    }
+    func setOwnerAct(_ act: CommentOwnerAct, _ on: Bool, comment: UUID) async throws(SiteCommentsActionError) -> Int {
+        try await base.setOwnerAct(act, on, comment: comment)
+    }
+}
+
 /// One top-level comment and what the sheet knows of its sub-thread.
 nonisolated public struct SiteCommentThread: Identifiable, Equatable, Sendable {
     public var root: SiteComment
@@ -169,6 +259,8 @@ nonisolated public struct SiteCommentThread: Identifiable, Equatable, Sendable {
     public var posted: Set<UUID> = []
     /// Opened at a shared reply: the reply alone under its parent, with the rest one tap above it.
     public var earlierReplies = 0
+    /// The hidden list: the root is not hidden, and its replies here are the hidden ones alone.
+    public var onlyHidden = false
 
     public var id: UUID { root.id }
 
@@ -188,6 +280,8 @@ nonisolated public enum SiteCommentsIntent: Equatable, Sendable {
     case person(UUID)
     /// A friend a comment mentions (comment id, their account): their card, once signed in.
     case mention(UUID, account: String)
+    /// This Is My Site: the claim screen, once signed in.
+    case claim
 }
 
 /// Where a tap on a commenter's username goes (docs/decisions.md, "Site Comments: a tap on a
@@ -246,6 +340,20 @@ public struct SiteCommentPerson: Identifiable {
         return isLoadingMore ? .loading : .more
     }
     public private(set) var isReadOnly = false
+    /// Which comments this list holds: the thread, or what the site's owner hid from it.
+    public enum Scope: Sendable { case thread, hidden }
+    public let scope: Scope
+    /// The site's owner can hide comments here, and how many they hid (site claims).
+    public private(set) var isClaimed = false
+    public private(set) var hiddenCount = 0
+    /// The hidden comments, on screen over the thread.
+    var hiddenList: SiteCommentsHiddenList?
+    /// The claim screen, on screen over the thread.
+    var claimSheet: SiteClaimSheet?
+    /// A change to the whole thread is on its way: its controls wait.
+    private(set) var isChangingMode = false
+    /// It did not go through: "Couldn't change that." with OK.
+    var modeFailed = false
     public private(set) var account: SiteCommentsAccount
 
     // The composer.
@@ -365,6 +473,14 @@ public struct SiteCommentPerson: Identifiable {
     /// comments by blocked authors.
     @ObservationIgnored public var isBlocked: (String) -> Bool = { _ in false }
 
+    /// This account's site claims; nil: the sheet offers none (no Messages).
+    @ObservationIgnored public var claims: SiteClaims?
+    /// The hidden list: the owner's act there, with how many comments are hidden now (nil: it
+    /// failed, or something else changed). The thread under it follows.
+    @ObservationIgnored var onHiddenChanged: ((Int?) -> Void)?
+    /// Hides and pins still on their way.
+    @ObservationIgnored private var ownerActs = 0
+
     @ObservationIgnored private let client: any SiteCommentsClient
     @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private let tintHold: Duration
@@ -468,9 +584,10 @@ public struct SiteCommentPerson: Identifiable {
     public init(
         host: String, account: SiteCommentsAccount, client: any SiteCommentsClient, openAt: UUID? = nil, startAt: UUID? = nil,
         draft: String = "", draftOwner: SiteCommentDraftOwner? = nil, tintHold: Duration = FixedChoices.commentSharedTintHold,
-        now: @escaping @Sendable () -> Date = { Date() }
+        scope: Scope = .thread, now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.host = host
+        self.scope = scope
         self.account = account
         self.draftOwner = draftOwner ?? SiteCommentDraftOwner(account)
         self.client = client
@@ -522,7 +639,7 @@ public struct SiteCommentPerson: Identifiable {
     }
 
     /// True when no client work or window re-read is in flight, for tests to wait without sleeps.
-    var isIdleForTesting: Bool { work.isEmpty && windowTask == nil && !windowDirty }
+    var isIdleForTesting: Bool { work.isEmpty && windowTask == nil && !windowDirty && ownerActs == 0 }
     /// The top-level cursor currently loaded, for tests to compare against a window read of truth.
     var loadedTopCursorForTesting: String? { nextCursor }
 
@@ -699,6 +816,7 @@ public struct SiteCommentPerson: Identifiable {
         }
         friendsChanged()
         if identityChanged { windowGeneration += 1; refreshWindow() }
+        hiddenList?.model.accountChanged(account)
     }
 
     /// Removes rows that belong only to the previous account's local state (its pending or kept
@@ -781,10 +899,16 @@ public struct SiteCommentPerson: Identifiable {
     /// The Passport screen closed signed in: the sheet is as it was, and what the tap asked for
     /// happens once (Like is done, Reply and the composer take the caret, Report opens).
     public func signedIn(as account: SiteCommentsAccount, resuming intent: SiteCommentsIntent?) {
+        // The tap was in the hidden list over the thread: it goes on there.
+        if let hiddenList {
+            accountChanged(account)
+            return hiddenList.model.signedIn(as: account, resuming: intent)
+        }
         accountChanged(account)
         guard isSignedIn, let intent else { return }
         switch intent {
         case .comment: focusField()
+        case .claim: openClaim()
         case .reply(let id): if let comment = comment(id) { reply(to: comment) }
         case .like(let id): if let comment = comment(id), !comment.isLiked { toggleLike(comment) }
         // One's own comment, now known as such, is not reported.
@@ -905,6 +1029,7 @@ public struct SiteCommentPerson: Identifiable {
             var built: [SiteCommentThread] = []
             let res = SiteCommentsWindow.applyTopPage(page, to: &built, replacing: true, pinnedRootID: nil, context: pageContext(for: page.comments))
             (threads, hasMore, nextCursor, isReadOnly, mentionsOn) = (built, page.hasMore, page.next, page.isReadOnly, page.mentionsOn)
+            (isClaimed, hiddenCount) = (page.isClaimed, page.hiddenCount)
             return res
         }
         if let applied { finishPage(applied) }
@@ -1657,6 +1782,7 @@ public struct SiteCommentPerson: Identifiable {
 
     private func hideAuthor(of comment: SiteComment) {
         guard let handle = comment.handle else { return }
+        lostRows = true
         withAnimation(SiteCommentsMotion.reflow) {
             threads.removeAll { $0.root.handle == handle }
             for index in threads.indices {
@@ -1674,6 +1800,197 @@ public struct SiteCommentPerson: Identifiable {
         UIPasteboard.plain.string = comment.body
         Haptic.success.play()
     }
+
+    // MARK: The site's owner (docs/research/site-claim-design.md §4.5)
+
+    /// This account's claim on the site, if it has one.
+    var ownClaim: SiteClaim? { isSignedIn ? claims?.claim(for: host) : nil }
+    /// The account manages this site now: Hide, Pin and the thread's own switches.
+    public var canManage: Bool { ownClaim?.canManage == true }
+
+    /// The thread is off by this account's own doing, and it can turn it on again.
+    var canTurnOn: Bool { ownClaim?.canTurnOn == true }
+
+    /// What the header's menu holds (`docs/state-rules.md`).
+    enum SiteMenu: Equatable {
+        case none
+        /// This Is My Site, for anyone who has no claim here.
+        case claim
+        /// Your Site, and the thread's switches while the account manages it.
+        case own(manages: Bool)
+    }
+
+    var siteMenu: SiteMenu {
+        guard scope == .thread, claims != nil, phase != .off(.everywhere) else { return .none }
+        switch account {
+        case .banned, .settingUp: return .none
+        case .signedOut: return .claim
+        case .signedIn:
+            guard let ownClaim, ownClaim.state != .ended else { return .claim }
+            return .own(manages: ownClaim.canManage)
+        }
+    }
+
+    /// Hide: a comment that can be read and is not hidden yet.
+    public func canHide(_ comment: SiteComment) -> Bool {
+        canManage && comment.state == .visible && !comment.isPending && !comment.isHidden
+    }
+
+    /// Unhide: whatever became of the comment since.
+    public func canUnhide(_ comment: SiteComment) -> Bool { canManage && comment.isHidden }
+
+    /// Pin and Unpin: a comment of the thread itself, never a reply or a hidden one.
+    public func canPin(_ comment: SiteComment) -> Bool {
+        canHide(comment) && scope == .thread && threads.contains { $0.id == comment.id }
+    }
+
+    /// Hide or Unhide, at once and with no confirmation: the other one undoes it.
+    public func setHidden(_ hides: Bool, _ comment: SiteComment) {
+        guard hides ? canHide(comment) : canUnhide(comment), let place = position(of: comment.id) else { return }
+        let id = comment.id
+        Haptic.close.play()
+        // Read here, not kept as this phone's own post: a read without it is right.
+        ownPosts = ownPosts.filter { $0.key != id && $0.value.parentID != id }
+        withAnimation(SiteCommentsMotion.reflow) {
+            if scope == .thread {
+                remove(id)
+                hiddenCount += 1
+            } else if hides || (place.reply != nil && threads[place.thread].root.isHidden) {
+                // Inside a hidden comment every reply stays with it.
+                update(id) { $0.isHidden = hides }
+            } else {
+                remove(id)
+                if place.reply != nil, threads[place.thread].replies.isEmpty { threads.remove(at: place.thread) }
+            }
+        }
+        let after: @MainActor (SiteCommentsModel) -> Void = { model in
+            if model.scope == .hidden, hides { model.refreshWindow() }
+        }
+        act(.hide, hides, id, signpost: Signposts.commentsHide, failure: SiteCommentsWording.couldNotHide, after: after)
+    }
+
+    /// Pin puts the comment first, in place of any other; Unpin lets it go back to its place.
+    public func setPinned(_ pins: Bool, _ comment: SiteComment) {
+        guard canPin(comment), let index = threads.firstIndex(where: { $0.id == comment.id }) else { return }
+        Haptic.selection.play()
+        withAnimation(SiteCommentsMotion.reflow) {
+            for other in threads.indices where threads[other].root.isPinned { threads[other].root.isPinned = false }
+            if pins {
+                threads[index].root.isPinned = true
+                threads.insert(threads.remove(at: index), at: 0)
+            }
+        }
+        if pins { scroll(to: comment.id, atTop: true) }
+        act(.pin, pins, comment.id, signpost: Signposts.commentsPin,
+            failure: pins ? SiteCommentsWording.couldNotPin : SiteCommentsWording.couldNotChange) { model in
+            // Its place among the others is the server's to say.
+            if !pins { model.refreshWindow() }
+        }
+    }
+
+    /// Sends an owner's act. It is not one of `run`'s: closing the sheet does not take it back.
+    private func act(
+        _ act: CommentOwnerAct, _ on: Bool, _ id: UUID, signpost: StaticString, failure line: String,
+        after: @escaping @MainActor (SiteCommentsModel) -> Void
+    ) {
+        ownerActs += 1
+        let asker = accountKey
+        Task { [weak self, client, claims] in
+            let interval = Signposts.signposter.beginInterval(signpost, id: Signposts.signposter.makeSignpostID())
+            var failure: SiteCommentsActionError?, count = 0
+            do throws(SiteCommentsActionError) { count = try await client.setOwnerAct(act, on, comment: id) } catch { failure = error }
+            Signposts.signposter.endInterval(signpost, interval)
+            // Refused: the claim may have ended meanwhile.
+            if failure == .server { _ = await claims?.refresh() }
+            guard let self else { return }
+            self.ownerActs -= 1
+            guard !self.isClosed, self.accountKey == asker else { return }
+            guard let failure else {
+                if self.ownerActs == 0, self.scope == .thread { withAnimation(SiteCommentsMotion.quick) { self.hiddenCount = count } }
+                self.onHiddenChanged?(count)
+                // A read that began before the act may still hold the comment as it was.
+                if self.windowTask != nil || self.isLoadingMore || !self.loadingReplies.isEmpty { self.refreshWindow() }
+                return after(self)
+            }
+            self.onHiddenChanged?(nil)
+            self.refreshWindow()
+            if case .changed(let change) = failure { return self.apply(change) }
+            self.show(toast: Self.message(failure, else: line))
+        }
+    }
+
+    /// Slow Mode, Turn Off Comments, Turn On Comments.
+    func setMode(_ mode: SiteClaim.Mode) {
+        guard !isChangingMode, let claims, let claim = ownClaim else { return }
+        Haptic.selection.play()
+        isChangingMode = true
+        Task { [weak self] in
+            let interval = Signposts.signposter.beginInterval(Signposts.commentsOwnerMode, id: Signposts.signposter.makeSignpostID())
+            var changed = true
+            do throws(SiteClaimError) { _ = try await claims.setMode(mode, of: claim) } catch { changed = false }
+            Signposts.signposter.endInterval(Signposts.commentsOwnerMode, interval)
+            guard let self else { return }
+            self.isChangingMode = false
+            guard !self.isClosed else { return }
+            guard changed else {
+                self.modeFailed = true
+                return
+            }
+            switch (mode, self.phase) {
+            case (.off, _): self.show(.failure(.off(.optedOut)))
+            case (_, .off): await self.load()
+            default: break
+            }
+        }
+    }
+
+    /// This Is My Site, or Your Site: the claim screen, after the sign-in it needs.
+    func openClaim() {
+        guard let claims, claimSheet == nil else { return }
+        guard isSignedIn else { return onNeedsPassport(.claim) }
+        claimSheet = SiteClaimSheet(model: SiteClaimModel(host: host, claims: claims, startsNew: true), managed: canManage)
+    }
+
+    /// The claim screen closed. A site gained or let go there changes the thread's first line,
+    /// and what its owner had set.
+    func claimClosed(_ sheet: SiteClaimSheet?) {
+        guard let sheet, sheet.managed != canManage else { return }
+        if case .off = phase { Task { await load() } } else { refreshWindow() }
+    }
+
+    /// The hidden row: what the site's owner hid, with everything a comment has. It is this
+    /// sheet's own list over another read.
+    func openHidden() {
+        guard hiddenList == nil, scope == .thread, phase == .thread else { return }
+        let signposter = Signposts.signposter
+        let interval = signposter.beginInterval(Signposts.commentsHidden, id: signposter.makeSignpostID())
+        let list = SiteCommentsModel(host: host, account: account, client: HiddenSiteComments(
+            base: client, isReadOnly: isReadOnly, mentionsOn: mentionsOn
+        ), scope: .hidden, now: now)
+        (list.claims, list.ownAccountID, list.isDeleting, list.isBlocked) = (claims, ownAccountID, isDeleting, isBlocked)
+        (list.mentionFriends, list.mentionCounts) = (mentionFriends, mentionCounts)
+        (list.onNeedsPassport, list.onSendInMessages, list.onOpenPassport) = (onNeedsPassport, onSendInMessages, onOpenPassport)
+        (list.onAddFriend, list.onMessageFriend, list.prepareMessageFriend) = (onAddFriend, onMessageFriend, prepareMessageFriend)
+        (list.friendConversation, list.onBlock, list.makePerson) = (friendConversation, onBlock, makePerson)
+        // The thread comes back at its own place: the comment is not in it.
+        list.onOpenLink = { [weak self] url, comment in self?.onOpenLink(url, comment) }
+        list.onDone = { [weak self] in self?.hiddenList = nil }
+        list.onFirstShown = { signposter.endInterval(Signposts.commentsHidden, interval) }
+        list.onHiddenChanged = { [weak self] count in
+            if let self, let count { withAnimation(SiteCommentsMotion.quick) { self.hiddenCount = count } }
+        }
+        // A comment put back, or deleted, reported or answered there, is read again here.
+        list.onClosed = { [weak self, weak list] in
+            if let list, list.lostRows || list.didEmpty { self?.refreshWindow() }
+        }
+        hiddenList = SiteCommentsHiddenList(model: list)
+    }
+
+    /// A row left this list here (put back, deleted, reported, its author blocked).
+    @ObservationIgnored private var lostRows = false
+
+    /// The hidden list has nothing (more) to show: it closes.
+    var didEmpty: Bool { scope == .hidden && phase == .thread && threads.isEmpty && !hasMore }
 
     // MARK: Comment mentions (docs/research/comment-mentions-design.md)
 
@@ -2036,6 +2353,8 @@ public struct SiteCommentPerson: Identifiable {
         if let failedThread = failedPost?.thread {
             replyPlans[failedThread] = .init(pages: max(1, loadedReplyPages[failedThread] ?? 1), exhausted: true)
         }
+        // The hidden list's replies come with its own pages, never from the thread's.
+        for thread in threads where thread.onlyHidden { replyPlans[thread.id] = nil }
         let activeTarget = cardTarget ?? openAt.map { .init(id: $0, marks: true) } ?? startAt.map { .init(id: $0, marks: false) }
         return .init(
             host: host, topPages: max(1, loadedTopPages), topExhausted: loadedTopPages > 0 && !hasMore,
@@ -2067,6 +2386,9 @@ public struct SiteCommentPerson: Identifiable {
             if wasLoading { replacesPreviousState = false }
             (showsSpinner, phase, hasMore, nextCursor, loadedTopPages) = (false, .thread, built.topNext != nil, built.topNext, built.topPages)
             if changed { threads = updated }
+            // A hide or pin still on its way counted itself already; its answer has the count.
+            if isClaimed != built.isClaimed { isClaimed = built.isClaimed }
+            if ownerActs == 0, hiddenCount != built.hiddenCount { hiddenCount = built.hiddenCount }
             if readOnlyChanged {
                 isReadOnly = built.isReadOnly
                 if built.isReadOnly { replyTarget = nil }
@@ -2153,6 +2475,7 @@ public struct SiteCommentPerson: Identifiable {
 
     private func hideForDelete(_ id: UUID, at place: (thread: Int, reply: Int?)) {
         guard let stored = comment(id) else { return }
+        lostRows = true
         if place.reply == nil, stored.replyCount > 0 || !threads[place.thread].replies.isEmpty {
             withAnimation(SiteCommentsMotion.inPlace) { threads[place.thread].root = SiteCommentsWindow.deletedPlaceholder(from: stored) }
         } else {
@@ -2255,6 +2578,7 @@ public struct SiteCommentPerson: Identifiable {
 
     private func remove(_ id: UUID) {
         guard let (thread, reply) = position(of: id) else { return }
+        lostRows = true
         if let reply {
             threads[thread].replies.remove(at: reply)
             threads[thread].posted.remove(id)
@@ -2273,6 +2597,8 @@ public struct SiteCommentPerson: Identifiable {
 
     /// One line over the list's foot for `FixedChoices.toastDuration`; a newer one replaces it.
     public func show(toast message: String) {
+        // Seen where the person is: over the hidden list while it is up.
+        if let hiddenList { return hiddenList.model.show(toast: message) }
         guard !isClosed else { return }
         toastTask?.cancel()
         withAnimation(SiteCommentsMotion.quick) { toast = message }

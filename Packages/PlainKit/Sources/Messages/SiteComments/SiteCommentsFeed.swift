@@ -24,6 +24,17 @@ public struct SiteCommentItem: Hashable, Sendable {
     public var isOwn: Bool
     /// This phone liked it.
     public var isLiked: Bool
+    /// The site's owner pinned it: first in the thread.
+    public var isPinned = false
+}
+
+/// Comments a site's owner hid: those they hid themselves, and hidden replies under the comment
+/// they answer, which is not hidden.
+public struct SiteCommentsHiddenPage: Sendable {
+    public var roots: [SiteCommentItem]
+    /// The hidden replies by the comment they are under, newest first as listed.
+    public var replies: [UUID: [SiteCommentItem]]
+    public var next: String?
 }
 
 /// A page of a thread, ranked and filtered for this reader.
@@ -35,6 +46,9 @@ public struct SiteCommentsFeedPage: Sendable {
     /// The thread's answer said `"mentions": true` (comment mentions, design §1.1): the field
     /// may offer mentions. Only a page of top-level comments says it.
     public var mentionsOn = false
+    /// The first page of a thread only (`CommentsReadAnswer`).
+    public var isClaimed = false
+    public var hiddenCount = 0
 }
 
 /// One host's thread for one reader: the calls, plus what the phone adds to them. Comments by
@@ -70,9 +84,41 @@ public actor SiteCommentsFeed {
             shown, id: \.id, created: \.created, likes: \.likeCount,
             isFriend: { $0.authorID.map(viewer.friends.contains) ?? false }
         )
+        var items = await items(ranked, viewer)
+        // The pinned comment comes first, once: its own place in the pages gives way to it.
+        if let pinned = answer.pinned, !isHidden(pinned, viewer) {
+            let own = await self.items([pinned], viewer)
+            items.removeAll { $0.comment.id == pinned.id }
+            items.insert(contentsOf: own.map { SiteCommentItem(comment: $0.comment, isOwn: $0.isOwn, isLiked: $0.isLiked, isPinned: true) }, at: 0)
+        }
         return SiteCommentsFeedPage(
-            items: await items(ranked, viewer), next: answer.next, isReadOnly: answer.mode == .readOnly, mentionsOn: answer.mentionsOn
+            items: items, next: answer.next, isReadOnly: answer.mode == .readOnly, mentionsOn: answer.mentionsOn,
+            isClaimed: answer.isClaimed, hiddenCount: answer.hiddenCount
         )
+    }
+
+    /// A page of what the site's owner hid.
+    public func hidden(host: String, cursor: String?) async throws(CommentsError) -> SiteCommentsHiddenPage {
+        let answer = try await client.hidden(host: host, cursor: cursor)
+        let viewer = await viewer()
+        var roots: [Comment] = [], replies: [UUID: [Comment]] = [:]
+        for entry in answer.entries where !isHidden(entry.comment, viewer) {
+            guard let parent = entry.parent else {
+                roots.append(entry.comment)
+                continue
+            }
+            guard !isHidden(parent, viewer) else { continue }
+            if replies[parent.id] == nil { roots.append(parent) }
+            replies[parent.id, default: []].append(entry.comment)
+        }
+        var items: [UUID: [SiteCommentItem]] = [:]
+        for (parent, list) in replies { items[parent] = await self.items(list, viewer) }
+        return SiteCommentsHiddenPage(roots: await self.items(roots, viewer), replies: items, next: answer.next)
+    }
+
+    /// Hide or Pin, or its undoing, by the site's owner; answers how many comments are hidden now.
+    public func setOwnerAct(_ act: CommentOwnerAct, _ on: Bool, comment id: UUID) async throws(CommentsError) -> Int {
+        try await client.setOwnerAct(act, on, comment: id)
     }
 
     /// A page of a sub-thread's replies, oldest first.

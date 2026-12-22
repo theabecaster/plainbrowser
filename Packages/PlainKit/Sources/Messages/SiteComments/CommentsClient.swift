@@ -43,19 +43,36 @@ public actor CommentsClient {
 
     /// A page of a host's top-level comments, newest first. An off thread answers its mode alone.
     public func read(host: String, cursor: String?) async throws(CommentsError) -> CommentsReadAnswer {
-        var body: [String: Any] = ["host": host]
+        var body: [String: Any] = ["host": host, Self.siteTools: true]
         if let cursor { body["cursor"] = cursor }
         let answer: CommentsWire.Read = try await read("/v1/comments/read", body)
         guard let mode = CommentsMode(rawValue: answer.mode) else { throw .server }
         return CommentsReadAnswer(
             mode: mode, comments: (answer.comments ?? []).compactMap(\.value), next: answer.next,
-            index: CommentsWire.index(answer.index), mentionsOn: answer.mentions == true
+            index: CommentsWire.index(answer.index), mentionsOn: answer.mentions == true, isClaimed: answer.claimed == true,
+            hiddenCount: max(0, answer.hidden_count ?? 0), pinned: answer.pinned?.value?.value
         )
+    }
+
+    /// This build shows what a site's owner did (site claims): the thread comes without the
+    /// comments the owner hid, and says how many there are. Without it the server answers the
+    /// whole thread, as for a build that has no hidden list to show.
+    private static let siteTools = "site_tools"
+
+    /// A page of what a site's owner hid, newest first. Everyone may read it, with no account.
+    public func hidden(host: String, cursor: String?) async throws(CommentsError) -> (entries: [CommentHiddenEntry], next: String?) {
+        var body: [String: Any] = ["host": host]
+        if let cursor { body["cursor"] = cursor }
+        let answer: CommentsWire.Hidden = try await read("/v1/comments/hidden", body)
+        let entries = answer.entries.compactMap(\.value).compactMap { entry in
+            entry.comment.value.map { CommentHiddenEntry(comment: $0, parent: entry.parent?.value) }
+        }
+        return (entries, answer.next)
     }
 
     /// A page of a sub-thread's replies, oldest first.
     public func replies(host: String, parent: UUID, cursor: String?) async throws(CommentsError) -> (replies: [Comment], next: String?) {
-        var body: [String: Any] = ["host": host, "parent_id": parent.uuidString.lowercased()]
+        var body: [String: Any] = ["host": host, "parent_id": parent.uuidString.lowercased(), Self.siteTools: true]
         if let cursor { body["cursor"] = cursor }
         let answer: CommentsWire.Replies = try await read("/v1/comments/replies", body)
         return (answer.replies.compactMap(\.value), answer.next)
@@ -64,7 +81,9 @@ public actor CommentsClient {
     /// The live top-level comments among exactly `FixedChoices.commentFriendsLookup` ids (the
     /// friends lookup, section 5).
     public func get(host: String, ids: [UUID]) async throws(CommentsError) -> [Comment] {
-        let answer: CommentsWire.Get = try await read("/v1/comments/get", ["host": host, "ids": ids.map { $0.uuidString.lowercased() }])
+        let answer: CommentsWire.Get = try await read("/v1/comments/get", [
+            "host": host, "ids": ids.map { $0.uuidString.lowercased() }, Self.siteTools: true,
+        ])
         return answer.comments.compactMap(\.value)
     }
 
@@ -76,7 +95,9 @@ public actor CommentsClient {
     /// `one`, with the thread's mentions mark (comment mentions, design §1.1).
     public func oneAnswer(host: String, id: UUID) async throws(CommentsError) -> CommentsOneAnswer? {
         do {
-            let answer: CommentsWire.One = try await read("/v1/comments/one", ["host": host, "id": id.uuidString.lowercased()])
+            let answer: CommentsWire.One = try await read("/v1/comments/one", [
+                "host": host, "id": id.uuidString.lowercased(), Self.siteTools: true,
+            ])
             guard let comment = answer.comment.value else { return nil }
             return CommentsOneAnswer(comment: comment, parent: answer.parent?.value, mentionsOn: answer.mentions == true)
         } catch .notFound {
@@ -127,6 +148,14 @@ public actor CommentsClient {
         let data = try await write(liked ? "PUT" : "DELETE", "/v1/comments/\(id.uuidString.lowercased())/like", nil)
         guard let answer = try? JSONDecoder().decode(CommentsWire.Like.self, from: data) else { throw .server }
         return (answer.liked, max(0, answer.like_count))
+    }
+
+    /// Hide or Pin (or its undoing) by the site's owner; answers how many comments are hidden now.
+    /// The server refuses anyone else.
+    public func setOwnerAct(_ act: CommentOwnerAct, _ on: Bool, comment id: UUID) async throws(CommentsError) -> Int {
+        let data = try await write(on ? "PUT" : "DELETE", "/v1/comments/\(id.uuidString.lowercased())/\(act.rawValue)", nil)
+        guard let answer = try? JSONDecoder().decode(CommentsWire.OwnerActed.self, from: data) else { throw .server }
+        return max(0, answer.hidden_count)
     }
 
     /// A page of the comments this account likes, newest like first (api §16a, `GET

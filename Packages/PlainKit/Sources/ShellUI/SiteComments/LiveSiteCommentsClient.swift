@@ -160,16 +160,37 @@ nonisolated struct LiveSiteCommentsClient: SiteCommentsClient {
         }
     }
 
+    func hidden(host: String, cursor: String?) async throws(SiteCommentsReadError) -> SiteCommentsPage {
+        do {
+            let page = try await feed.hidden(host: host, cursor: cursor)
+            var answer = SiteCommentsPage(comments: page.roots.map { Self.comment($0) }, next: page.next)
+            answer.hiddenReplies = page.replies.mapValues { $0.map { Self.comment($0) } }
+            return answer
+        } catch {
+            throw Self.readError(error)
+        }
+    }
+
+    func setOwnerAct(_ act: CommentOwnerAct, _ on: Bool, comment: UUID) async throws(SiteCommentsActionError) -> Int {
+        do {
+            return try await feed.setOwnerAct(act, on, comment: comment)
+        } catch {
+            throw Self.actionError(error)
+        }
+    }
+
     // MARK: The sheet's types
 
     static func comment(_ item: SiteCommentItem) -> SiteComment {
-        comment(item.comment, isOwn: item.isOwn, isLiked: item.isLiked)
+        var comment = comment(item.comment, isOwn: item.isOwn, isLiked: item.isLiked)
+        comment.isPinned = item.isPinned
+        return comment
     }
 
     /// The server's comment with what this phone knows of it. Its mentions are the ones the
     /// server stored (design §1.1): an answer without them (the feature off) has none.
     static func comment(_ comment: Comment, isOwn: Bool, isLiked: Bool) -> SiteComment {
-        SiteComment(
+        var shown = SiteComment(
             id: comment.id, authorID: comment.authorID, handle: comment.handle, isOwn: isOwn, replyTo: comment.replyToHandle,
             body: comment.body, created: comment.created, likeCount: comment.likeCount, isLiked: isLiked,
             replyCount: comment.replyCount, state: comment.isDeleted ? .deleted : .visible,
@@ -177,11 +198,17 @@ nonisolated struct LiveSiteCommentsClient: SiteCommentsClient {
                 SiteCommentMention(accountID: $0.accountID, handle: $0.handle, start: $0.start, length: $0.length, name: $0.name)
             }
         )
+        shown.isHidden = comment.isHidden
+        return shown
     }
 
     /// A page in the sheet's types; `mentionsOn` is the thread's own `"mentions": true`.
     static func page(_ page: SiteCommentsFeedPage) -> SiteCommentsPage {
-        SiteCommentsPage(comments: page.items.map { comment($0) }, next: page.next, isReadOnly: page.isReadOnly, mentionsOn: page.mentionsOn)
+        var answer = SiteCommentsPage(
+            comments: page.items.map { comment($0) }, next: page.next, isReadOnly: page.isReadOnly, mentionsOn: page.mentionsOn
+        )
+        (answer.isClaimed, answer.hiddenCount) = (page.isClaimed, page.hiddenCount)
+        return answer
     }
 
     static func readError(_ error: CommentsError) -> SiteCommentsReadError {

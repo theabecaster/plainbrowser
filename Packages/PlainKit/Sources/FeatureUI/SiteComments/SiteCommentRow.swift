@@ -157,17 +157,29 @@ struct SiteCommentRow: View {
         Group {
             if typeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: 0) {
+                    if comment.isPinned { pin }
                     author.accessibilityFocused($isFocusTarget)
                     age
                 }
             } else {
                 HStack(alignment: .lastTextBaseline, spacing: Spacing.s) {
+                    if comment.isPinned { pin }
                     author.accessibilityFocused($isFocusTarget)
                     age.layoutPriority(1)
                 }
             }
         }
         .padding(.top, typeSize.isAccessibilitySize ? Spacing.m : 0)
+    }
+
+    /// The owner's pin, before the username.
+    private var pin: some View {
+        Image(systemName: "pin.fill")
+            .font(.footnote)
+            .imageScale(.small)
+            .foregroundStyle(Style.accent)
+            .transition(.opacity)
+            .accessibilityLabel(SiteCommentsWording.pinned)
     }
 
     /// "@ana": a button where a tap opens the person (their card, one's own Passport, or the
@@ -277,7 +289,7 @@ struct SiteCommentRow: View {
 
     // MARK: The menu (the long press, the ellipsis button and VoiceOver's actions)
 
-    private var hasMenu: Bool { comment.state == .visible && !comment.isPending }
+    private var hasMenu: Bool { (comment.state == .visible && !comment.isPending) || model.canUnhide(comment) }
 
     @ViewBuilder private var menuItems: some View {
         if model.canReply(comment) {
@@ -292,6 +304,25 @@ struct SiteCommentRow: View {
                 }
             }
         }
+        ownerItems
+        if comment.state == .visible { commonItems }
+    }
+
+    /// The site's owner's: Hide or Unhide, Pin or Unpin. Nobody else has them.
+    @ViewBuilder private var ownerItems: some View {
+        if model.canHide(comment) {
+            Button { model.setHidden(true, comment) } label: { Label(SiteCommentsWording.hide, systemImage: "eye.slash") }
+        } else if model.canUnhide(comment) {
+            Button { model.setHidden(false, comment) } label: { Label(SiteCommentsWording.unhide, systemImage: "eye") }
+        }
+        if model.canPin(comment) {
+            Button { model.setPinned(!comment.isPinned, comment) } label: {
+                Label(comment.isPinned ? SiteCommentsWording.unpin : SiteCommentsWording.pin, systemImage: comment.isPinned ? "pin.slash" : "pin")
+            }
+        }
+    }
+
+    @ViewBuilder private var commonItems: some View {
         Button { model.copy(comment) } label: { Label(String(localized: "Copy Text"), systemImage: "doc.on.doc") }
         if model.canSendInMessages(comment) {
             Button { model.onSendInMessages(comment) } label: { Label(String(localized: "Send in Messages"), systemImage: "paperplane") }

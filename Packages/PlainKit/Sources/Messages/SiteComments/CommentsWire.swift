@@ -24,10 +24,13 @@ public struct Comment: Hashable, Sendable {
     /// docs/research/comment-mentions-design.md §1.1). Nil when the answer had no `mentions`
     /// member (the feature off, an older server): no card may go for it.
     public var mentions: [CommentMention]?
+    /// The site's owner hid it: it is listed under "Hidden by" the site, not in the thread.
+    public var isHidden: Bool
 
     public init(
         id: UUID, authorID: String?, handle: String?, parentID: UUID? = nil, replyToHandle: String? = nil, body: String,
-        created: Date, likeCount: Int = 0, replyCount: Int = 0, isDeleted: Bool = false, mentions: [CommentMention]? = nil
+        created: Date, likeCount: Int = 0, replyCount: Int = 0, isDeleted: Bool = false, mentions: [CommentMention]? = nil,
+        isHidden: Bool = false
     ) {
         self.id = id
         self.authorID = authorID
@@ -40,6 +43,7 @@ public struct Comment: Hashable, Sendable {
         self.replyCount = replyCount
         self.isDeleted = isDeleted
         self.mentions = mentions
+        self.isHidden = isHidden
     }
 }
 
@@ -112,7 +116,23 @@ public struct CommentsReadAnswer: Sendable {
     /// The thread's answer said `"mentions": true`: the server stores mentions now, so the field
     /// may offer them (design §1.1). False with the feature off or from an older server.
     public var mentionsOn = false
+    /// The first page only: the site's owner can hide comments here (site claims, docs/research/
+    /// site-claim-design.md §3.4). Never who.
+    public var isClaimed = false
+    /// The first page only: how many comments the owner hid.
+    public var hiddenCount = 0
+    /// The first page only: the comment the owner pinned. It also keeps its place in the pages.
+    public var pinned: Comment?
 }
+
+/// A comment the site's owner hid; for a reply, with the comment it is under.
+public struct CommentHiddenEntry: Sendable {
+    public var comment: Comment
+    public var parent: Comment?
+}
+
+/// What a site's owner does to one comment.
+public enum CommentOwnerAct: String, Sendable { case hide, pin }
 
 /// `one`'s answer: the comment, its parent for a reply, and the thread's mentions mark (`"mentions": true`; an older server's answer has none).
 public struct CommentsOneAnswer: Sendable {
@@ -233,6 +253,7 @@ enum CommentsWire {
         let reply_count: Int?
         let state: String?
         let mentions: [Lossy<WireMention>]?
+        let hidden: Bool?
 
         var value: Comment? {
             guard let id = UUID(uuidString: id) else { return nil }
@@ -242,7 +263,7 @@ enum CommentsWire {
                 parentID: parent_id.flatMap(UUID.init(uuidString:)), replyToHandle: reply_to_handle, body: text,
                 created: Date(timeIntervalSince1970: Double(created_at) / 1000), likeCount: max(0, like_count ?? 0),
                 replyCount: max(0, reply_count ?? 0), isDeleted: state == "deleted" || author == nil,
-                mentions: mentions.map { CommentsWire.mentions($0.compactMap(\.value), body: text) }
+                mentions: mentions.map { CommentsWire.mentions($0.compactMap(\.value), body: text) }, isHidden: hidden == true
             )
         }
     }
@@ -272,6 +293,24 @@ enum CommentsWire {
         let next: String?
         let index: String?
         let mentions: Bool?
+        let claimed: Bool?
+        let hidden_count: Int?
+        let pinned: Lossy<WireComment>?
+    }
+
+    /// `POST /v1/comments/hidden`.
+    struct Hidden: Decodable {
+        struct Entry: Decodable {
+            let comment: WireComment
+            let parent: WireComment?
+        }
+        let entries: [Lossy<Entry>]
+        let next: String?
+    }
+
+    /// The answer to a hide or a pin.
+    struct OwnerActed: Decodable {
+        let hidden_count: Int
     }
 
     struct Replies: Decodable {

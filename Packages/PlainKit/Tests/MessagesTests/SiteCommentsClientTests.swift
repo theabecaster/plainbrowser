@@ -479,4 +479,55 @@ import Testing
         })
         #expect(await likes.liked(for: "a").isEmpty)
     }
+
+    // MARK: Site claims
+
+    /// The pinned comment comes first and once, the first page says what the owner can do, and
+    /// every read says this build shows the hidden list.
+    @Test func thePinnedCommentLeadsItsPageOnce() async throws {
+        let pinned = Self.comment(3, author: Self.account(3))
+        let page = Self.json([
+            "mode": "open", "comments": [Self.comment(1, author: Self.account(1)), pinned], "index": "",
+            "claimed": true, "hidden_count": 2, "pinned": pinned,
+        ])
+        Stub.reset { _, _ in (200, page) }
+        let (feed, _) = feed()
+        let answer = try await feed.page(host: "nytimes.com", cursor: nil)
+        #expect(answer.items.map(\.comment.id) == [Self.id(3), Self.id(1)])
+        #expect(answer.items.map(\.isPinned) == [true, false])
+        #expect(answer.isClaimed && answer.hiddenCount == 2)
+        #expect(Stub.requests.first?.body["site_tools"] as? Bool == true)
+    }
+
+    /// The hidden list: a hidden comment by itself, hidden replies under the comment they answer.
+    @Test func hiddenRepliesComeUnderTheirComment() async throws {
+        var root = Self.comment(1, author: Self.account(1)), first = Self.comment(2, author: Self.account(2)), second = first
+        let parent = Self.comment(5, author: Self.account(5))
+        root["hidden"] = true
+        first["hidden"] = true
+        second["hidden"] = true
+        second["id"] = Self.id(4).uuidString.lowercased()
+        let page = Self.json(["entries": [["comment": root], ["comment": first, "parent": parent], ["comment": second, "parent": parent]], "next": "n"])
+        Stub.reset { _, _ in (200, page) }
+        let session = Session()
+        let (feed, _) = feed(session: session)
+        let answer = try await feed.hidden(host: "nytimes.com", cursor: nil)
+        #expect(answer.roots.map(\.comment.id) == [Self.id(1), Self.id(5)])
+        #expect(answer.roots.map(\.comment.isHidden) == [true, false])
+        #expect(answer.replies[Self.id(5)]?.map(\.comment.id) == [Self.id(2), Self.id(4)])
+        #expect(answer.next == "n")
+        // A read, so with no account.
+        #expect(session.requests.isEmpty && Stub.requests.map(\.path) == ["/v1/comments/hidden"])
+    }
+
+    @Test func anOwnersActAnswersTheCount() async throws {
+        let session = Session()
+        session.answer = { _ in (200, Data(#"{"hidden_count":4}"#.utf8)) }
+        let (feed, _) = feed(session: session)
+        #expect(try await feed.setOwnerAct(.hide, true, comment: Self.id(1)) == 4)
+        #expect(try await feed.setOwnerAct(.pin, false, comment: Self.id(1)) == 4)
+        let id = Self.id(1).uuidString.lowercased()
+        #expect(session.requests.map { "\($0.httpMethod ?? "") \($0.url!.path)" }
+            == ["PUT /v1/comments/\(id)/hide", "DELETE /v1/comments/\(id)/pin"])
+    }
 }

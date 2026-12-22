@@ -1,0 +1,499 @@
+#if os(iOS)
+import BrowserCore
+import DesignSystem
+import UIKit
+
+/// The card for a message that arrives while Plain is in front (docs/research/in-app-notices.md):
+/// a piece of Plain's paper at the top of the window. At rest it is a still view. Under a finger
+/// it tilts and its light moves, all of it transforms and opacities the render server draws: no
+/// motion sensor, no Metal, nothing running once it has left.
+public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
+    /// PROTOTYPE: the looks offered to the lead; one stays.
+    public enum Look: String, Sendable, CaseIterable { case paper, glass, fold }
+
+    public enum Leaving: Sendable { case time, thrown(velocity: CGFloat), opened }
+
+    /// What it says. `chat` gives the picture; nil: Plain's Messages glyph and no one's name.
+    public struct Content: Equatable {
+        public var title: String
+        public var subtitle: String
+        public var body: String
+        public var chat: ChatSummary?
+
+        public init(title: String, subtitle: String, body: String, chat: ChatSummary?) {
+            self.title = title
+            self.subtitle = subtitle
+            self.body = body
+            self.chat = chat
+        }
+    }
+
+    public var onTap: (() -> Void)?
+    /// Held, or pulled down past the threshold.
+    public var onLift: (() -> Void)?
+    public var onThrow: ((CGFloat) -> Void)?
+    /// A finger is on it: its time waits.
+    public var onTouch: ((Bool) -> Void)?
+
+    public private(set) var content: Content?
+    private let look: Look
+    private let stage = UIView()
+    private let shadow = UIView()
+    private let plate = UIView()
+    private let glass: UIVisualEffectView?
+    private let light = GlintView()
+    private let avatar = ChatAvatarView(frame: CGRect(x: 0, y: 0, width: 40, height: 40))
+    private let glyph = UIImageView()
+    private let title = UILabel()
+    private let subtitle = UILabel()
+    private let body = UILabel()
+    private let press = UILongPressGestureRecognizer()
+    private let hold = UILongPressGestureRecognizer()
+    private let pan = UIPanGestureRecognizer()
+    private let tap = UITapGestureRecognizer()
+    private var isArmed = false
+    private var isGone = false
+    /// Depth and light under the finger: off in Low Power Mode, when the phone is hot, and under
+    /// Reduce Motion. Read as the card is made.
+    private let hasDepth: Bool
+
+    static let radius: CGFloat = 22
+    private static let avatarSide: CGFloat = 40
+    /// How far a pull or a push goes before it means something.
+    private static let threshold: CGFloat = 24
+
+    public init(look: Look = .paper, isPrivate: Bool) {
+        self.look = look
+        glass = look == .glass
+            ? Glass.makeView(shape: .rounded(Self.radius), interactive: true, tint: isPrivate ? Palette.privateGlassTint : Palette.cardGlassTint) : nil
+        let info = ProcessInfo.processInfo
+        let isHot = info.thermalState == .serious || info.thermalState == .critical
+        hasDepth = !Motion.prefersCrossfade && !info.isLowPowerModeEnabled && !isHot && look != .glass
+        super.init(frame: .zero)
+        if isPrivate { overrideUserInterfaceStyle = .dark }
+        maximumContentSizeCategory = .accessibilityExtraLarge
+        accessibilityIdentifier = "inAppNotice"
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+
+        shadow.layer.shadowColor = Palette.floatingShadow.cgColor
+        shadow.layer.shadowOpacity = 0.22
+        shadow.layer.shadowRadius = 16
+        shadow.layer.shadowOffset = CGSize(width: 0, height: 8)
+        shadow.isUserInteractionEnabled = false
+        // The perspective is the stage's alone, so the shadow under it is never sorted into it.
+        var depth = CATransform3DIdentity
+        depth.m34 = -1 / 700
+        stage.layer.sublayerTransform = depth
+        for view in [shadow, stage] { addSubview(view) }
+
+        plate.layer.cornerRadius = Self.radius
+        plate.layer.cornerCurve = .continuous
+        plate.clipsToBounds = true
+        stage.addSubview(plate)
+        if let glass {
+            plate.addSubview(glass)
+            shadow.isHidden = true
+        } else {
+            plate.backgroundColor = isPrivate ? Palette.nightLifted : Palette.paperCard
+            plate.layer.borderWidth = 1 / max(traitCollection.displayScale, 1)
+            plate.layer.borderColor = Palette.cardEdge.resolvedColor(with: traitCollection).cgColor
+            plate.addSubview(light)
+        }
+        avatar.layer.cornerRadius = Self.avatarSide / 2
+        glyph.image = UIImage(systemName: "message.fill")
+        glyph.contentMode = .center
+        glyph.preferredSymbolConfiguration = .init(pointSize: 20, weight: .semibold)
+        glyph.tintColor = Palette.ink
+        title.textColor = Palette.ink
+        subtitle.textColor = Palette.inkSecondary
+        body.textColor = Palette.ink
+        body.numberOfLines = 2
+        for label in [title, subtitle, body] { label.adjustsFontForContentSizeCategory = true }
+        for view in [avatar, glyph, title, subtitle, body] as [UIView] { plate.addSubview(view) }
+        setFonts()
+
+        press.minimumPressDuration = 0
+        press.cancelsTouchesInView = false
+        press.addTarget(self, action: #selector(pressed))
+        hold.minimumPressDuration = 0.35
+        hold.addTarget(self, action: #selector(held))
+        pan.maximumNumberOfTouches = 1
+        pan.addTarget(self, action: #selector(panned))
+        tap.addTarget(self, action: #selector(tapped))
+        tap.require(toFail: hold)
+        for recognizer in [press, hold, pan, tap] as [UIGestureRecognizer] {
+            recognizer.delegate = self
+            addGestureRecognizer(recognizer)
+        }
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitUserInterfaceStyle.self]) { (card: InAppNoticeCard, _) in
+            card.setFonts()
+            card.plate.layer.borderColor = Palette.cardEdge.resolvedColor(with: card.traitCollection).cgColor
+            card.superview?.setNeedsLayout()
+            card.setNeedsLayout()
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func setFonts() {
+        title.font = ChatMetrics.font(.subheadline, weight: .semibold, traits: traitCollection)
+        subtitle.font = ChatMetrics.font(.footnote, traits: traitCollection)
+        body.font = ChatMetrics.font(.subheadline, traits: traitCollection)
+    }
+
+    // MARK: Content
+
+    public func show(_ new: Content) {
+        let old = content
+        content = new
+        let apply = { [self] in
+            title.text = new.title
+            title.isHidden = new.title.isEmpty
+            subtitle.text = new.subtitle
+            subtitle.isHidden = new.subtitle.isEmpty
+            body.text = new.body
+            avatar.isHidden = new.chat == nil
+            glyph.isHidden = new.chat != nil
+            if let chat = new.chat { avatar.show(chat) }
+            setNeedsLayout()
+        }
+        // A newer message in place: the words cross over, the card stays where it is.
+        if old != nil, window != nil {
+            Motion.crossfade(plate, changes: apply)
+        } else {
+            apply()
+        }
+        accessibilityLabel = [new.title, new.subtitle, new.body].filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+
+    private var showsPicture: Bool { !traitCollection.preferredContentSizeCategory.isAccessibilityCategory }
+
+    public override func sizeThatFits(_ size: CGSize) -> CGSize {
+        CGSize(width: size.width, height: arrange(width: size.width, place: false))
+    }
+
+    public override func layoutSubviews() {
+        super.layoutSubviews()
+        shadow.frame = bounds
+        shadow.layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: Self.radius).cgPath
+        stage.frame = bounds
+        // Never the frame of a tilted view.
+        plate.bounds = CGRect(origin: .zero, size: bounds.size)
+        plate.center = CGPoint(x: bounds.midX, y: bounds.midY)
+        glass?.frame = plate.bounds
+        light.frame = plate.bounds
+        arrange(width: bounds.width, place: true)
+    }
+
+    @discardableResult
+    private func arrange(width: CGFloat, place: Bool) -> CGFloat {
+        let side = showsPicture ? Self.avatarSide : 0
+        let left = Spacing.m + (side > 0 ? side + Spacing.m : Spacing.xs)
+        let room = max(0, width - left - Spacing.l)
+        let limit = CGSize(width: room, height: .greatestFiniteMagnitude)
+        let hasTitle = !(title.text ?? "").isEmpty, hasSubtitle = !(subtitle.text ?? "").isEmpty
+        let titleHeight = hasTitle ? ceil(title.sizeThatFits(limit).height) : 0
+        let subtitleHeight = hasSubtitle ? ceil(subtitle.sizeThatFits(limit).height) : 0
+        let bodyHeight = ceil(body.sizeThatFits(limit).height)
+        let text = titleHeight + subtitleHeight + bodyHeight + (hasTitle ? 2 : 0)
+        let height = max(text, side) + 2 * Spacing.m
+        guard place else { return height }
+        let mirrored = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        func put(_ view: UIView, _ frame: CGRect) {
+            var frame = frame
+            if mirrored { frame.origin.x = width - frame.maxX }
+            view.frame = frame
+        }
+        put(avatar, CGRect(x: Spacing.m, y: (height - side) / 2, width: side, height: side))
+        put(glyph, CGRect(x: Spacing.m, y: (height - side) / 2, width: side, height: side))
+        var y = (height - text) / 2
+        put(title, CGRect(x: left, y: y, width: room, height: titleHeight))
+        y += titleHeight + (hasTitle ? 2 : 0)
+        put(subtitle, CGRect(x: left, y: y, width: room, height: subtitleHeight))
+        y += subtitleHeight
+        put(body, CGRect(x: left, y: y, width: room, height: bodyHeight))
+        for label in [title, subtitle, body] { label.textAlignment = mirrored ? .right : .left }
+        return height
+    }
+
+    // MARK: Coming and going
+
+    /// Above the window's top edge, whatever its place.
+    private var away: CGFloat { -(center.y - bounds.midY + bounds.height + Spacing.xl) }
+
+    private func hinged(_ degrees: CGFloat) -> CATransform3D {
+        // Turns about its top edge, as a note hung there would.
+        let half = bounds.height / 2
+        var t = CATransform3DMakeTranslation(0, -half, 0)
+        t = CATransform3DRotate(t, degrees * .pi / 180, 1, 0, 0)
+        return CATransform3DTranslate(t, 0, half, 0)
+    }
+
+    public func arrive() {
+        layoutIfNeeded()
+        guard !Motion.prefersCrossfade else {
+            alpha = 0
+            UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: .allowUserInteraction) { self.alpha = 1 }
+            return
+        }
+        if look == .fold, hasDepth, unfold() { return }
+        transform = CGAffineTransform(translationX: 0, y: away)
+        if hasDepth {
+            plate.transform3D = hinged(-52)
+            light.place(-0.9)
+        }
+        Motion.animate(spring: Motion.surfaceArriveSpring) {
+            self.transform = .identity
+            self.plate.transform3D = CATransform3DIdentity
+            self.light.place(GlintView.rest)
+        }
+    }
+
+    /// The note comes down folded in half and opens: two pictures of it, turned by the render
+    /// server, and the live card under them once it lies flat.
+    private func unfold() -> Bool {
+        let renderer = UIGraphicsImageRenderer(bounds: plate.bounds)
+        let picture = renderer.image { plate.layer.render(in: $0.cgContext) }
+        guard let image = picture.cgImage else { return false }
+        let half = CGSize(width: bounds.width, height: bounds.height / 2)
+        let leaf = CATransformLayer()
+        let top = CALayer(), bottom = CALayer(), back = CALayer()
+        for (layer, y) in [(top, 0.0), (bottom, 0.5)] {
+            layer.contents = image
+            layer.contentsRect = CGRect(x: 0, y: y, width: 1, height: 0.5)
+            layer.isDoubleSided = false
+        }
+        top.frame = CGRect(origin: .zero, size: half)
+        leaf.anchorPoint = CGPoint(x: 0.5, y: 0)
+        leaf.bounds = CGRect(origin: .zero, size: half)
+        leaf.position = CGPoint(x: half.width / 2, y: half.height)
+        bottom.frame = leaf.bounds
+        back.frame = leaf.bounds
+        back.backgroundColor = plate.backgroundColor?.resolvedColor(with: traitCollection).cgColor
+        back.cornerRadius = Self.radius
+        back.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+        back.zPosition = -0.5
+        leaf.addSublayer(bottom)
+        leaf.addSublayer(back)
+        stage.layer.addSublayer(top)
+        stage.layer.addSublayer(leaf)
+        plate.isHidden = true
+        let spring = Motion.surfaceArriveSpring
+        let turn = CASpringAnimation(perceptualDuration: spring.duration + 0.1, bounce: 0.12)
+        turn.keyPath = "transform.rotation.x"
+        turn.fromValue = CGFloat.pi * 0.98
+        turn.toValue = 0
+        turn.duration = turn.settlingDuration
+        turn.beginTime = CACurrentMediaTime() + 0.1
+        turn.fillMode = .backwards
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self] in
+            self?.plate.isHidden = false
+            top.removeFromSuperlayer()
+            leaf.removeFromSuperlayer()
+        }
+        leaf.add(turn, forKey: "unfold")
+        CATransaction.commit()
+        shadow.alpha = 0
+        transform = CGAffineTransform(translationX: 0, y: away)
+        Motion.animate(spring: spring) {
+            self.transform = .identity
+            self.shadow.alpha = 1
+        }
+        return true
+    }
+
+    /// Leaves; `done` runs once, when it is out of sight.
+    public func leave(_ how: Leaving, done: @escaping () -> Void) {
+        guard !isGone else { return }
+        isGone = true
+        isUserInteractionEnabled = false
+        let done = Motion.ensured(within: 0.6, done)
+        if Motion.prefersCrossfade {
+            UIView.animate(withDuration: Motion.crossfadeDuration, animations: { self.alpha = 0 }, completion: { _ in done() })
+            return
+        }
+        if case .opened = how {
+            UIView.animate(withDuration: 0.12, delay: 0, options: .beginFromCurrentState, animations: { self.alpha = 0 }, completion: { _ in done() })
+            return
+        }
+        var pace: CGFloat = 0
+        if case .thrown(let velocity) = how { pace = velocity }
+        let distance = transform.ty - away
+        let spring = Motion.surfaceLeaveSpring
+        let velocity = Motion.releaseVelocity(speed: max(0, -pace), distance: distance, spring: spring)
+        UIView.animate(
+            springDuration: spring.duration, bounce: 0, initialSpringVelocity: velocity, delay: 0,
+            options: [.beginFromCurrentState],
+            animations: {
+                self.transform = CGAffineTransform(translationX: 0, y: self.away)
+                // It tips away the way it is thrown.
+                if self.hasDepth { self.plate.transform3D = self.hinged(-min(48, 14 + abs(pace) / 40)) }
+            }, completion: { _ in done() }
+        )
+    }
+
+    // MARK: Under the finger
+
+    public override var canBecomeFirstResponder: Bool { false }
+
+    public func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        gesture === press || other === press
+    }
+
+    /// The card gives under the finger: the part pressed goes down, and its light runs to it.
+    private func tilt(to point: CGPoint?) {
+        guard hasDepth, !isGone else { return }
+        guard let point, bounds.width > 0, bounds.height > 0 else {
+            Motion.animate(spring: Motion.cardReturnSpring) {
+                self.plate.transform3D = CATransform3DIdentity
+                self.light.place(GlintView.rest)
+            }
+            return
+        }
+        let x = min(max(point.x / bounds.width * 2 - 1, -1), 1), y = min(max(point.y / bounds.height * 2 - 1, -1), 1)
+        var t = CATransform3DMakeScale(0.985, 0.985, 1)
+        t = CATransform3DRotate(t, -y * 7 * .pi / 180, 1, 0, 0)
+        t = CATransform3DRotate(t, x * 5 * .pi / 180, 0, 1, 0)
+        Motion.animate(spring: Motion.quickSpring) {
+            self.plate.transform3D = t
+            self.light.place(x)
+        }
+    }
+
+    @objc private func pressed(_ gesture: UILongPressGestureRecognizer) {
+        switch gesture.state {
+        case .began:
+            Haptic.threshold.prepare(in: self)
+            onTouch?(true)
+            tilt(to: gesture.location(in: self))
+        case .changed:
+            tilt(to: gesture.location(in: self))
+        case .ended, .cancelled, .failed:
+            tilt(to: nil)
+            onTouch?(false)
+        default: break
+        }
+    }
+
+    @objc private func held(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began, !isGone else { return }
+        lift()
+    }
+
+    private func lift() {
+        Haptic.threshold.play(in: self)
+        onLift?()
+    }
+
+    @objc private func tapped() {
+        guard !isGone else { return }
+        onTap?()
+    }
+
+    @objc private func panned(_ gesture: UIPanGestureRecognizer) {
+        guard !isGone else { return }
+        let y = gesture.translation(in: superview).y
+        switch gesture.state {
+        case .changed:
+            // Up: with the finger. Down: it gives, less and less.
+            let shift = y < 0 ? y : 60 * (1 - 1 / (y * 0.55 / 60 + 1))
+            transform = CGAffineTransform(translationX: 0, y: shift)
+            let armed = abs(shift) > Self.threshold
+            if armed != isArmed {
+                isArmed = armed
+                (armed ? Haptic.threshold : Haptic.selection).play(in: self)
+            }
+        case .ended:
+            let velocity = gesture.velocity(in: superview).y
+            if y < 0, isArmed || velocity < -200 {
+                // A quick flick leaves before the threshold: it is felt as it goes.
+                if !isArmed { Haptic.threshold.play(in: self) }
+                onThrow?(velocity)
+            } else if y > 0, isArmed || velocity > 300 {
+                if !isArmed { Haptic.threshold.play(in: self) }
+                onLift?()
+            } else {
+                settle()
+            }
+        case .cancelled, .failed: settle()
+        default: break
+        }
+    }
+
+    private func settle() {
+        isArmed = false
+        Motion.animate(spring: Motion.cardReturnSpring) { self.transform = .identity }
+    }
+
+    // MARK: Accessibility
+
+    public override func accessibilityActivate() -> Bool {
+        guard !isGone else { return false }
+        onTap?()
+        return true
+    }
+
+    public override func accessibilityPerformEscape() -> Bool {
+        onThrow?(0)
+        return true
+    }
+
+    public override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+        get {
+            guard content?.chat != nil, onLift != nil else { return nil }
+            return [UIAccessibilityCustomAction(name: MessagesWording.reply) { [weak self] _ in
+                self?.onLift?()
+                return true
+            }]
+        }
+        set {}
+    }
+}
+
+/// The card's light: one soft white glint, slanted as the Passport card's, slid by a transform.
+private final class GlintView: UIView {
+    /// Off the card's leading edge: a card nobody touches shows no light.
+    static let rest: CGFloat = -1.7
+    private let band = UIView()
+    private let gradient = CAGradientLayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        gradient.startPoint = CGPoint(x: 0, y: 0.5)
+        gradient.endPoint = CGPoint(x: 1, y: 0.5)
+        gradient.locations = [0, 0.5, 1]
+        band.layer.addSublayer(gradient)
+        addSubview(band)
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: GlintView, _) in view.color() }
+        color()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func color() {
+        let peak: CGFloat = traitCollection.userInterfaceStyle == .dark ? 0.16 : 0.85
+        gradient.colors = [0, peak, 0].map { UIColor(white: 1, alpha: $0).cgColor }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        band.bounds = CGRect(x: 0, y: 0, width: bounds.width * 0.55, height: bounds.width)
+        band.center = CGPoint(x: bounds.midX, y: bounds.midY)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        gradient.frame = band.bounds
+        CATransaction.commit()
+        if band.transform.isIdentity { place(Self.rest) }
+    }
+
+    /// −1 the leading edge, 1 the trailing one.
+    func place(_ x: CGFloat) {
+        band.transform = CGAffineTransform(translationX: x * bounds.width / 2, y: 0).rotated(by: 24 * .pi / 180)
+    }
+}
+#endif

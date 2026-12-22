@@ -1128,6 +1128,9 @@ extension BrowserViewController {
     /// A link in a message: a new tab over Messages' place. On a phone Messages steps aside for
     /// it; beside the page (the pane) it stays, and gives the page its room
     /// (`givePageItsRoom(for: .chat, cause:)`).
+    /// A link or a post's card tapped in a held notice's chat: as from the chat in Messages.
+    func openInAppNoticeLink(_ url: URL) { messagesOpenLink(url, cause: .user) }
+
     private func messagesOpenLink(_ url: URL, cause: PaneCause) {
         if messagesOpenSiteComment(url, cause: cause) { return }
         givePageItsRoom(for: .chat, cause: cause)
@@ -1166,6 +1169,9 @@ extension BrowserViewController {
         loadMessagesOpeners()
         connectPassport()
         MessagesUnreadWatch.add(self)
+        #if DEBUG
+        startInAppNoticeTestsIfAsked()
+        #endif
         guard let request = MessagesEntry.openRequest, let model = messagesModel else { return }
         let parts = request.split(separator: ":")
         let index = parts.count > 1 ? Int(parts[1]) ?? 0 : 0

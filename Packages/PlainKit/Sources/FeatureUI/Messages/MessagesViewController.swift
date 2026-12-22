@@ -40,6 +40,8 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         case fullScreen
         /// The side pane's section: the pane has its own close.
         case pane
+        /// A held notice's chat alone (`InAppNoticeHeld`): no list under it, so no Back.
+        case held
     }
 
     /// Done on the list.
@@ -121,7 +123,7 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         Paper.apply(to: view)
         view.accessibilityIdentifier = "messages"
         navigation.setNavigationBarHidden(true, animated: false)
-        navigation.setViewControllers([list], animated: false)
+        if style != .held { navigation.setViewControllers([list], animated: false) }
         navigation.delegate = self
         addChild(navigation)
         navigation.view.frame = view.bounds
@@ -238,11 +240,11 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         loadViewIfNeeded()
         guard model.summary(id) != nil else { return }
         if conversation?.conversationID != id {
-            let controller = ConversationViewController(conversation: id, model: model, host: self)
+            let controller = ConversationViewController(conversation: id, model: model, host: self, showsBack: style != .held)
             controller.helpPlaces = helpPlaces
             controller.packages = packages
             controller.isSurfaceShown = isShown
-            navigation.setViewControllers([list, controller], animated: animated && !Motion.prefersCrossfade)
+            navigation.setViewControllers(style == .held ? [controller] : [list, controller], animated: animated && !Motion.prefersCrossfade)
         }
         if let message {
             conversation?.reveal(fromGallery: message, flash: true, announceIfGone: false)

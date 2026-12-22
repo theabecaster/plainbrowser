@@ -87,6 +87,11 @@ enum TabCellWords {
     static let closeTab = String(localized: "Close Tab")
     static let selected = String(localized: "Selected")
     static let inOtherPane = String(localized: "In other pane")
+
+    /// "Private, <title>": the sentence is looked up once and each title put in its place.
+    static func privateTab(_ title: String) -> String { privateFormat.replacingOccurrences(of: slot, with: title) }
+    private static let slot = "\u{FFFC}"
+    private static let privateFormat = String(localized: "Private, \(slot)")
 }
 
 /// One tab in the sidebar: its site icon on a tile, then its title and a close button. The cell is

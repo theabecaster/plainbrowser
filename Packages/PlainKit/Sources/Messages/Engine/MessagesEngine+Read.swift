@@ -286,7 +286,10 @@ extension MessagesEngine {
                     let shownBody = (r["m_body"] as String?).map { body in
                         (r["m_countdown_line"] as Int64?).map { CountdownBody.display(body, line: $0 == 0 ? nil : Int($0)) } ?? body
                     }
-                    preview = Self.previewText(kind: r["m_kind"], state: r["m_state"], body: shownBody, cardTitle: r["card_title"], cardCaption: r["card_caption"], cardURL: r["card_url"])
+                    preview = Self.previewText(
+                        kind: r["m_kind"], state: r["m_state"], body: shownBody, cardTitle: r["card_title"], cardCaption: r["card_caption"], cardURL: r["card_url"],
+                        mediaKinds: try Self.mediaKinds(kind: r["m_kind"], body: shownBody, message: r["m_id"], in: db)
+                    )
                 }
                 let own = (r["m_author"] as String?) == me
                 let waiting = (r["waiting"] as Int64) > 0 || (r["outgoing_request"] as Int64) == 1
@@ -623,7 +626,8 @@ extension MessagesEngine {
                             kind: r["kind"], state: r["state"],
                             // A countdown's words without the line old builds read (chat-timer-plan §14 T21).
                             body: (r["body"] as String?).map { CountdownBody.display($0, line: (r["countdown_line"] as Int64?).map { Int($0) }) },
-                            cardTitle: r["card_title"], cardCaption: r["card_caption"], cardURL: r["card_url"]
+                            cardTitle: r["card_title"], cardCaption: r["card_caption"], cardURL: r["card_url"],
+                            mediaKinds: try Self.mediaKinds(kind: r["kind"], body: r["body"], message: r["id"], in: db)
                         ),
                         isHidden: hidden
                     )

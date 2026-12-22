@@ -3449,7 +3449,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Apela antes del %@"
+            "value" : "Puedes apelar hasta el %@"
           }
         }
       }
@@ -7437,7 +7437,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dejar entrar a otro dispositivo a tus mensajes."
+            "value" : "Permite que otro dispositivo entre a tus mensajes."
           }
         }
       }
@@ -17095,7 +17095,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ te agregó %2$@."
+            "value" : "%1$@ agregó al grupo a %2$@."
           }
         }
       }
@@ -17146,7 +17146,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ te quitó %2$@."
+            "value" : "%1$@ quitó del grupo a %2$@."
           }
         }
       }

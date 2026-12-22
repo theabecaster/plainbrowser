@@ -255,9 +255,9 @@ final class GalleryBottomBar: UIView {
 final class GalleryModeSwitch: UIView {
     /// The private side's word: the list of private tabs, which Spanish says in the plural
     /// ("Privadas"), not the one tab's "Private" of the pill.
-    nonisolated static var privateTitle: String {
-        String(localized: "gallery.private", defaultValue: "Private", comment: "The tab switcher's side that lists the private tabs (plural in Spanish)")
-    }
+    nonisolated static let privateTitle = String(
+        localized: "gallery.private", defaultValue: "Private", comment: "The tab switcher's side that lists the private tabs (plural in Spanish)"
+    )
 
     let privateSide = UIButton(type: .custom)
     let tabsSide = UIButton(type: .custom)
@@ -336,7 +336,7 @@ final class GalleryModeSwitch: UIView {
         if showingCounts, count > 0 {
             let digits = UIFont.monospacedDigitSystemFont(ofSize: font.pointSize, weight: .regular)
             title.append(NSAttributedString(
-                string: " \(count.formatted())", attributes: [.font: digits, .foregroundColor: color.withAlphaComponent(0.72)]
+                string: " \(count)", attributes: [.font: digits, .foregroundColor: color.withAlphaComponent(0.72)]
             ))
         }
         return title

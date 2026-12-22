@@ -13,6 +13,7 @@ private enum PillWords {
     static let askBrowseForMe = String(localized: "Ask Browse for Me")
     static let newTab = String(localized: "New Tab")
     static let address = String(localized: "Address")
+    static let addressHint = String(localized: "Search or enter an address. Long press for page actions.")
     static let privateAddress = String(localized: "Private Address")
 }
 
@@ -423,7 +424,7 @@ final class AddressPill: UIView {
         accessibilityIdentifier = Self.identifier
         accessibilityLabel = PillWords.address
         accessibilityTraits = .button
-        accessibilityHint = String(localized: "Search or enter an address. Long press for page actions.")
+        accessibilityHint = PillWords.addressHint
         setEditing(false)
         display(url: nil)
     }

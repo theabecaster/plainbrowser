@@ -1427,7 +1427,7 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
         closeButton.isHidden = !isFocused
         // No hand on each tab: the row lists one mode, the band says which (design review,
         // round 2: the marks cost the titles their room).
-        accessibilityLabel = item.isPrivate ? String(localized: "Private, \(item.displayTitle)") : item.displayTitle
+        accessibilityLabel = item.isPrivate ? TabCellWords.privateTab(item.displayTitle) : item.displayTitle
         accessibilityValue = isFocused ? TabCellWords.selected : (isInOtherPane ? TabCellWords.inOtherPane : nil)
         accessibilityTraits = isFocused ? [.button, .selected] : .button
         accessibilityCustomActions = [

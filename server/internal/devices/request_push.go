@@ -27,10 +27,7 @@ const (
 	// Friends. Each sender is held by moderation's new-request limit (countNewRequest).
 	requestPushDay = 10
 	// requestPushText: the alert when the extension cannot open the push, and what a build
-	// without kind r shows. It names nobody, so nothing readable travels through APNs. Sent as
-	// the alert's loc-key, so iOS shows it in the phone's language from the app's String
-	// Catalog (docs/localization.md); a build whose catalog lacks the key shows the key itself,
-	// which is this English sentence, as the body did before.
+	// without kind r shows. It names nobody, so nothing readable travels through APNs.
 	requestPushText = "New friend request"
 	// requestThread: every request row sits in one stack.
 	requestThread = "requests"
@@ -156,7 +153,7 @@ func (s *Service) prepareRequestPush(ctx context.Context, tx pgx.Tx, j pushJob, 
 		return nil, "", err
 	}
 	ref := PushRef(secret, *j.Conv)
-	payload.APS.Alert = pushAlert{LocKey: requestPushText}
+	payload.APS.Alert = pushAlert{Body: requestPushText}
 	payload.APS.Category, payload.APS.Mutable, payload.APS.Thread = requestCategory, 1, requestThread
 	payload.APS.Level = "passive"
 	payload.P = &pushP{H: sealed, K: "r", R: ref}

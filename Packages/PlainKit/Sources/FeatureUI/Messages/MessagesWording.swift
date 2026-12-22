@@ -291,7 +291,8 @@ nonisolated enum MessagesWording {
     /// A video's length, "0:34", "1:02:05".
     static func duration(_ seconds: Double) -> String {
         let total = Int(seconds.rounded())
-        return Duration.seconds(total).formatted(.time(pattern: total >= 3600 ? .hourMinuteSecond : .minuteSecond))
+        let h = total / 3600, m = (total % 3600) / 60, s = total % 60
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
     }
 
     /// "2.4 MB".

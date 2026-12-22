@@ -20242,8 +20242,8 @@ later." The how-to and the glossary are docs/localization.md.
   counts other than one or compare with the same `String(localized:)`. Plural choice is the
   catalog's, checked by the lint and seen in the matrix.
 - **Keys are the English.** An explicit key (`area.what` with `defaultValue:`) only where one
-  English needs two Spanish words. Push loc-keys: `NEW_MESSAGE` (manual, older) and the friend
-  request's, which is its English sentence so builds without it show the same English.
+  English needs two Spanish words. Push loc-key: `NEW_MESSAGE`
+  (manual, older).
 - **Language `es`, Latin American wording.** Every Spanish region gets it (Spain included,
   "Configuración" not "Ajustes"; lead, 2026-12-10). Terms follow Apple's iOS 27 es_419 strings
   except where the owner chose otherwise (docs/localization.md).
@@ -20263,7 +20263,8 @@ later." The how-to and the glossary are docs/localization.md.
   app in Spanish (`-AppleLanguages (es-419)`, with text the catalog misses in capitals via
   `-NSShowNonLocalizedStrings`); `--lang double` is Apple's double-length pseudolanguage.
 - **Server text.** Error codes, bans, blocked words and username rules were already codes the app
-  words. The friend-request push now sends a loc-key. The sign-in email, the web pages and the
+  words. The friend-request push stays as it was (English
+  `alert.body`); the extension words that row in the phone's language when it cannot open the push. The sign-in email, the web pages and the
   legal texts stay English for now (follow-up in build/spanish-proof/HANDOFF.md; legal: the
   owner's call, English binding meanwhile).
 

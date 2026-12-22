@@ -113,24 +113,35 @@ public struct PostCard: Hashable, Sendable, Codable {
 
     /// The card's fallback line: "Instagram reel", "YouTube Short", "Reddit", or the host.
     public var fallbackTitle: String {
-        guard let link = SocialLink(url), let platform else { return site?.name ?? hostName ?? String(localized: "Link") }
+        guard let link = SocialLink(url), let platform else { return site?.name ?? hostName ?? FallbackTitles.link }
         switch link.shape {
-        case .reel: return String(localized: "\(platform.displayName) reel")
-        case .short: return String(localized: "\(platform.displayName) Short", comment: "YouTube's short video, by its own name")
+        case .reel: return FallbackTitles.reels[platform] ?? platform.displayName
+        case .short: return FallbackTitles.shorts[platform] ?? platform.displayName
         case .post:
             switch platform {
-            case .youtube, .tiktok, .facebook: return String(localized: "\(platform.displayName) video")
+            case .youtube, .tiktok, .facebook: return FallbackTitles.videos[platform] ?? platform.displayName
             case .spotify:
-                switch link.scope ?? "" {
-                case "track": return String(localized: "Spotify song")
-                case "album": return String(localized: "Spotify album")
-                case "playlist": return String(localized: "Spotify playlist")
-                case "episode": return String(localized: "Spotify episode")
-                default: return "Spotify"
-                }
-            default: return String(localized: "\(platform.displayName) post")
+                return FallbackTitles.spotify[link.scope ?? ""] ?? "Spotify"
+            default: return FallbackTitles.posts[platform] ?? platform.displayName
             }
         }
+    }
+}
+
+/// The fallback lines, looked up once: a chat asks for them while it measures and fills its rows.
+private enum FallbackTitles {
+    static let link = String(localized: "Link")
+    static let reels = each { String(localized: "\($0.displayName) reel") }
+    static let shorts = each { String(localized: "\($0.displayName) Short", comment: "YouTube's short video, by its own name") }
+    static let videos = each { String(localized: "\($0.displayName) video") }
+    static let posts = each { String(localized: "\($0.displayName) post") }
+    static let spotify = [
+        "track": String(localized: "Spotify song"), "album": String(localized: "Spotify album"),
+        "playlist": String(localized: "Spotify playlist"), "episode": String(localized: "Spotify episode"),
+    ]
+
+    private static func each(_ title: (SocialLink.Platform) -> String) -> [SocialLink.Platform: String] {
+        Dictionary(uniqueKeysWithValues: SocialLink.Platform.allCases.map { ($0, title($0)) })
     }
 }
 

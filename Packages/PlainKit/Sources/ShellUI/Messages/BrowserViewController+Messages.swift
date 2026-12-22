@@ -1784,12 +1784,14 @@ extension BrowserViewController {
             } else {
                 line = sent.count == 1 ? String(localized: "Sent to \(first.name)") : String(localized: "Sent to \(sent.count) chats")
             }
-            self.showToastWhenFree(isFailure: unsent != nil) { [weak self] in
-                // The message waits in its chat, with Try Again.
-                self?.tabsUI.toast.show(line, button: unsent == nil ? nil : String(localized: "Show"), haptic: haptic) { [weak self] in
-                    self?.showMessages(opening: unsent, cause: .user)
-                }
-            }
+            self.showToastWhenFree(isFailure: unsent != nil) { [weak self] in self?.showSendOutcome(line, haptic: haptic, unsent: unsent) }
+        }
+    }
+
+    /// What became of a send. One that failed waits in its chat, with Try Again: Show opens it.
+    private func showSendOutcome(_ line: String, haptic: Haptic?, unsent: UUID?) {
+        tabsUI.toast.show(line, button: unsent == nil ? nil : String(localized: "Show"), haptic: haptic) { [weak self] in
+            self?.showMessages(opening: unsent, cause: .user)
         }
     }
 

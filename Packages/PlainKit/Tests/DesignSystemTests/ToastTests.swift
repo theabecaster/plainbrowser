@@ -48,7 +48,7 @@ struct ToastLinesTests {
 @MainActor
 @Suite(.serialized)
 struct ToastViewTests {
-    private struct Host {
+    @MainActor private struct Host {
         let window: UIWindow
         let toast = ToastView()
 

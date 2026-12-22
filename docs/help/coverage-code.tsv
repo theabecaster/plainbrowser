@@ -284,7 +284,7 @@ Site Comments	Comment report reasons	(the same reasons as a message report)	Comm
 Site Comments	Posting limits	(the reason under the comment field)	Post fails	dev	site-comments-wont-post	covered	people ask why a comment won't post
 Site Comments	Comments off	Commenting is paused right now	Site Comments	dev	site-comments-wont-post	covered	site-owner opt-out not explained
 Site Comments	Shared comment card in a chat	Send in Messages	Comment menu › Send in Messages	dev	site-comments	covered	
-Onboarding	Intro steps	Next | Skip Tour | Not Now	First launch	dev	first-launch-intro	covered	no article on the intro or replaying it
+Onboarding	Intro steps	Next | Skip | Not Now	First launch	dev	first-launch-intro	covered	no article on the intro or replaying it
 Onboarding	Turn On Apple Intelligence	Turn On Apple Intelligence	Intro step	dev	summarize	covered	summarize says it needs Apple Intelligence; no steps
 Onboarding	App icon in the intro	Dawn | Night | Coral | Paper	Intro step	dev	app-icon	covered	
 Onboarding	Music toggle	(the speaker button on the intro)	Intro › Music	dev	intro-music	covered	how to mute the intro music

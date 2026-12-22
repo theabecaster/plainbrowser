@@ -692,6 +692,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         #endif
         // Rows a little past the screen are ready before they scroll in.
         collectionView.isPrefetchingEnabled = true
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(dropCardPictures), name: UIApplication.didReceiveMemoryWarningNotification, object: nil
+        )
         typingView.isHidden = true
         collectionView.addSubview(typingView)
 
@@ -5441,6 +5444,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     func postPicture(for id: UUID) -> UIImage? { pictures.cached(id) }
+
+    /// A memory warning: only the cards on screen keep their pictures.
+    @objc private func dropCardPictures() {
+        pictures.empty(keeping: collectionView.visibleCells.compactMap { ($0 as? ChatMessageCell)?.message?.id })
+    }
 
     func setScrollLocked(_ locked: Bool) {
         collectionView.isScrollEnabled = !locked

@@ -377,7 +377,7 @@ Site Comments › Comment report reasons		tells Plain why a comment breaks the r
 Site Comments › Posting limits		says why a comment was not posted and what to change	under the comment field after a post is refused: links, repeats, a wait, offline; a number counts down near the length limit	
 Site Comments › Comments off		says nobody can write on this site's comments for now	in the field's place while commenting is paused; when comments are off for the site, the thread shows only that line	
 Site Comments › Shared comment card in a chat		puts the comment in a chat as a card that opens it on its page	Send in Messages shows when signed in with at least one chat	
-Onboarding › Intro steps	Next|Skip Tour	moves to the next intro screen, or goes straight to the setup screens	on the intro's screens at first launch, once; Skip Tour at the top until the setup, Next on most screens	
+Onboarding › Intro steps	Next|Skip	moves to the next intro screen, or goes straight to the setup screens	on the intro's screens at first launch, once; Skip at the top until the setup, Next on most screens	
 Onboarding › Intro steps	Not Now	moves on without turning that thing on	only on the Apple Intelligence, default browser and account screens	
 Onboarding › Turn On Apple Intelligence		opens iOS Settings to turn on Apple Intelligence	on its intro screen when Apple Intelligence is off on a device that can run it; the screen is skipped where it can't run	
 Onboarding › App icon in the intro		picks Plain's Home Screen icon	on its intro screen where the device can change app icons; later in Settings, App Icon	

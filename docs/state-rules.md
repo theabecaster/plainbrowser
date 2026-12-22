@@ -669,7 +669,7 @@ asks stay away for the launch. A link from another app ends it at once.
 
 | Control | Shown | Not shown |
 |---|---|---|
-| Skip Tour ("Skip" at the accessibility text sizes) | On every page of the tour: ends it, for the first setup page (or the search field when there is none) | On the setup pages: the tour is over |
+| Skip | On every page of the tour: ends it, for the first setup page (or the search field when there is none) | On the setup pages: the tour is over |
 | "Setup", and rings counting the setup pages only | On the default-browser and account pages; no rings where there is one page | On the tour, which has its own rings |
 | Not Now | On both pages while they ask: "not this one, go on". While a field of the account page is open and the form has no room for it over the keyboard, it is in the top row, in Skip's place. VoiceOver's escape and Esc do the same | On the default page once it is answered |
 | "In Settings: Browser App › Plain" over the button | While the default page asks | Once it is answered; its room stays, so nothing moves |

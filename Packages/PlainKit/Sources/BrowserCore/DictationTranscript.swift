@@ -35,7 +35,9 @@ public nonisolated struct DictationTranscript: Sendable, Equatable {
             func isAfter(_ utterance: Utterance) -> Bool {
                 if let span, let end = utterance.end { span.lowerBound >= end } else { false }
             }
-            if let first = utterances.indices.first(where: { index in
+            // No times this time, but the one it goes on from had them: it was placed then.
+            let isPlaced = span == nil && current.end != nil && Self.runsOn(next, from: current.text)
+            if !isPlaced, let first = utterances.indices.first(where: { index in
                 !isAfter(utterances[index]) && Self.runsOn(next, from: Self.join(utterances[index...].map(\.text) + [current.text]))
             }) {
                 // It repeats what is over, from that utterance on.

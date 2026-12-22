@@ -113,7 +113,7 @@ final class FixtureTeamTransport: TeamChatTransport {
     }
 
     private static func history(_ question: String) -> TeamAnswer {
-        TeamAnswer(inReplyTo: question, kind: "answer", text: "Open More and tap History. Type in Search History at the top to find a page.", ai: true)
+        TeamAnswer(inReplyTo: question, kind: "answer", text: "Open More and tap History. Type in Search at the top to find a page.", ai: true)
     }
 
     func states(_ ids: [String]) async -> [String: TeamSendState] {

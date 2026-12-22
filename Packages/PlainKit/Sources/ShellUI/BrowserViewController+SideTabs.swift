@@ -268,13 +268,25 @@ extension BrowserViewController {
     /// One window, one mode: the strip, the sidebar, New Tab and the chrome all follow it, and
     /// each window has its own (it is read from the window's own panes). The switcher never drops
     /// the tab on screen (an empty one is a card), so the screen under the cards keeps its mode.
+    /// A close takes the tab on screen away before the next one shows: the mode is the closing
+    /// tab's until then (`TabsUIState.closingMode`), so nothing reads regular in between and swaps
+    /// the lists, the chrome and the page's picture there and back.
     var showsPrivateMode: Bool {
         if let currentTab { return currentTab.isPrivate }
+        if let closing = tabsUI.closingMode { return closing }
         let panes = session.tabs.panes
         let focused = session.tabs.focusedPane
         return panes.indices.contains { index in
             index != focused && panes[index].map { session.tabs.store.tabs[$0]?.isPrivate == true } == true
         }
+    }
+
+    /// The close is done: the mode is the tab on screen's again. With none there (the store's next
+    /// tab was refused) the chrome and the lock follow what the window shows now, at once.
+    func endClosingMode() {
+        guard tabsUI.closingMode != nil else { return }
+        tabsUI.closingMode = nil
+        if currentTab == nil { setPrivateChrome(showsPrivateMode) }
     }
 
     /// A row tapped: the tab shows in the focused pane (or its pane gets the focus). A floating

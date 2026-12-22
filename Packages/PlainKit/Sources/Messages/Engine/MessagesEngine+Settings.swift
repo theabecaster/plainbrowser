@@ -326,6 +326,7 @@ extension MessagesEngine {
             return true
         })
         guard kept == true, s.live else { return false }
+        if ops.contains(where: { if case .readReceipts = $0 { true } else { false } }) { silencePendingReads() }
         // A hidden-messages change: the chat's open thread reads its messages again.
         for conversation in Set(ops.compactMap(\.hiddenConversation)) { emit(.messagesChanged(conversationID: conversation)) }
         await publishAll()
@@ -650,20 +651,49 @@ extension MessagesEngine {
     /// change: the account's other devices follow. `automatic`: an unverified friend's new key
     /// taken by itself, which never overwrites a verified mark (`trustAuto`).
     func noteTrustChoice(_ account: ID16, automatic: Bool = false) async {
-        guard let t = await pin(of: account), t.state != .changed else { return }
-        let key = Base64URL.encode(t.pinnedKey.raw)
+        guard let t = await pin(of: account), t.state != .changed, let s = scope, s.store != nil else { return }
         let verified = t.state == .verified
-        if let stored = await accountTrust(account), stored.key == key, stored.verified == verified, automatic || !stored.auto { return }
-        // Lost, it is logged (`WriteFailures`) and the account's record stays as it was.
-        await noteSettings([automatic && !verified ? .trustAuto(account.uuidString, key: key) : .trust(account.uuidString, key: key, verified: verified)])
+        // One the person made that the record does not have yet stands before one taken by itself,
+        // as it would in the record.
+        if automatic, !verified, let owed = s.trustChoicesOwed[account], !owed.automatic, owed.verified || owed.key == t.pinnedKey {
+            return retryOwedWritesLater()
+        }
+        // One the record never had still goes with the key that followed it: written as taken by
+        // itself, an earlier verified mark there would undo it.
+        let automatic = automatic && s.trustChoicesOwed[account]?.automatic != false
+        s.trustWrites += 1
+        let choice = OwedTrustChoice(key: t.pinnedKey, verified: verified, automatic: automatic, write: s.trustWrites)
+        s.trustChoicesOwed[account] = choice
+        s.newestTrustChoice[account] = choice.write
+        await writeTrustChoice(choice, of: account)
+    }
+
+    /// Puts `choice` in the account's record, unless a newer one came. Not stored, it is logged
+    /// (`WriteFailures`) and stays owed: tried again until the record has it.
+    func writeTrustChoice(_ choice: OwedTrustChoice, of account: ID16) async {
+        guard let s = scope, s.trustChoicesOwed[account] == choice else { return }
+        let key = Base64URL.encode(choice.key.raw), verified = choice.verified, automatic = choice.automatic
+        if let stored = await accountTrust(account, withOwed: false), stored.key == key, stored.verified == verified, automatic || !stored.auto {
+            if s.trustChoicesOwed[account] == choice { s.trustChoicesOwed[account] = nil }
+            return
+        }
+        let newest = s.newestTrustChoice
+        let noted = await noteSettings(
+            [choice.op(account)],
+            onlyIf: { _ in newest[account] == choice.write }
+        )
+        guard s.live, s.trustChoicesOwed[account] == choice else { return }
+        if noted { s.trustChoicesOwed[account] = nil } else { retryOwedWritesLater() }
     }
 
     /// What the account's settings record says about a contact's key, with this device's changes
     /// that have not reached the server yet on top: the key the account accepted, whether someone
-    /// on the account verified it, and whether it was taken by itself.
-    func accountTrust(_ account: ID16) async -> (key: String, verified: Bool, auto: Bool)? {
+    /// on the account verified it, and whether it was taken by itself. `withOwed`: a choice made
+    /// here that the disk refused counts too.
+    func accountTrust(_ account: ID16, withOwed: Bool = true) async -> (key: String, verified: Bool, auto: Bool)? {
         var record = await knownSettings() ?? [:]
         for op in await pendingSettings() { Self.apply(op, to: &record) }
+        if withOwed, let owed = scope?.trustChoicesOwed[account] { Self.apply(owed.op(account), to: &record) }
         guard let entry = (record["trust"] as? [String: Any])?[account.uuidString] as? [String: Any], let key = entry["key"] as? String
         else { return nil }
         return (key, entry["verified"] as? Bool ?? false, entry["auto"] as? Bool ?? false)
@@ -1016,7 +1046,8 @@ extension MessagesEngine {
         // One transaction with the words' removal from the log and the `read` receipts that may
         // no longer go. Lost, the record applies again at the next settings sync.
         let applied = await store.attempt("messages.applySettings") { db -> (
-            forgot: Bool, hidden: Set<String>, deleted: Set<String>, removed: [ID16: [ID16]], receipts: Bool, cleared: Bool, trust: Data, teamHelp: Bool
+            forgot: Bool, hidden: Set<String>, deleted: Set<String>, removed: [ID16: [ID16]], receipts: Bool, cleared: Bool, trust: Data, teamHelp: Bool,
+            gone: Set<String>
         ) in
             // The operations still pending go on top here, in the same transaction. The callers
             // put them on top too, but read them earlier: a change noted since (Hide Media turned
@@ -1081,6 +1112,7 @@ extension MessagesEngine {
             var deleted = Set<String>()
             var removedByConversation: [ID16: [ID16]] = [:]
             var teamHelp = false
+            var gone = Set<String>()
             for (c, through) in cleared {
                 guard let server = ID16(uuidString: c) else { continue }
                 // The account deleted this chat, whether or not this phone holds it (a new phone).
@@ -1105,6 +1137,7 @@ extension MessagesEngine {
                 if let clearedBefore, UInt64(max(0, clearedBefore)) < through || stateBefore != stateAfter {
                     deleted.insert(c)
                 }
+                if stateAfter == StoredConversationState.deleted.rawValue { gone.insert(c) }
                 forget += clearedTargets
                 let removed = clearedTargets.filter { $0.seq != nil }.map(\.client)
                 if !removed.isEmpty { removedByConversation[server, default: []] += removed }
@@ -1112,9 +1145,11 @@ extension MessagesEngine {
             try Self.noteForget(forget, keys: keys, in: db)
             return (
                 !forget.isEmpty, hiddenChanged, deleted, removedByConversation, receipts, !cleared.isEmpty,
-                Self.settingsData(["trust": record["trust"] ?? [String: Any]()]), teamHelp
+                Self.settingsData(["trust": record["trust"] ?? [String: Any]()]), teamHelp, gone
             )
         }
+        // Their drafts went with them, one the disk refused too.
+        for chat in applied?.gone ?? [] { dropUnsavedDraft(conversationID: chat, through: .max) }
         if let removed = applied?.removed, !removed.isEmpty {
             emit(.messagesCommitted(
                 conversationIDs: Array(removed.keys.map(\.uuidString)),
@@ -1122,6 +1157,7 @@ extension MessagesEngine {
             ))
         }
         let receipts = applied?.receipts ?? ((record["read_receipts"] as? Bool) ?? true)
+        if !receipts || !wasOn { silencePendingReads() }
         if applied?.forgot == true { Task { await self.flushHistory() } }
         // Reacted on another device: this one's quick row learns it too.
         if record["reaction_uses"] != nil { await publishQuickReactions() }

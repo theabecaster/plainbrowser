@@ -38,6 +38,8 @@ extension MessagesEngine {
         await flushReports()
         // Notification replies that waited for their conversation become its draft (review N3).
         await adoptWaitingReplies()
+        // Writes the disk refused, a new name's announcement from an earlier run among them.
+        retryOwedWritesIfAny()
         // Profile photos owed or about to expire go again; friends' photos still to fetch come.
         await checkProfilePhotos()
         // Card pictures a passing failure left waiting go once more (the network or Plain is back).

@@ -357,6 +357,37 @@ final class AccountSession {
     // Protocol state, cached from the store.
     var trust: [ID16: ContactTrust] = [:]
     var chains: [ID16: MembershipChain] = [:]
+
+    // Writes the disk refused, tried again later (`MessagesEngine+OwedWrites`).
+    /// Pins the store does not have yet. The pin in `trust` is the one written, so a newer one
+    /// always wins; `pin(of:)` reads this before the store.
+    var trustOwed: [ID16: MessagesEngine.OwedTrust] = [:]
+    /// Trust choices the account's settings record does not have yet (`noteTrustChoice`).
+    var trustChoicesOwed: [ID16: MessagesEngine.OwedTrustChoice] = [:]
+    /// Counts pin and choice writes, and names each account's newest choice: an older one never
+    /// lands after it.
+    var trustWrites = 0
+    var newestTrustChoice = NewestWrites<ID16>()
+    /// The last draft of a conversation, until the store has it.
+    var unsavedDrafts: [String: MessagesEngine.UnsavedDraft] = [:]
+    /// Counts draft writes, and names each conversation's newest: a failed one is kept only while
+    /// nothing newer came.
+    var draftWrites = 0
+    var newestDraftWrite = NewestWrites<String>()
+    /// Sends and replies under way that take a conversation's draft: no retry writes it meanwhile.
+    var draftsTaken: [String: Int] = [:]
+    /// Counts the times Read Receipts was turned off (`silencePendingReads`).
+    var readsSilenced = 0
+    /// Announcements running, and how many times one came to be owed: one that ends well clears
+    /// the debt only when none was added while it ran.
+    var profileAnnouncing = 0
+    var profileDebts = 0
+    /// Profile photos uploaded for a conversation whose write then failed, so the next try does
+    /// not upload again.
+    var profilePhotoUploaded: [ID16: (hash: Bytes32, uploaded: MessagesEngine.Uploaded)] = [:]
+    var owedWritesRetry: Task<Void, Never>?
+    var owedWriteTries = 0
+
     /// The prekeys last fetched for an account's devices, and when.
     var offered: [ID16: (at: UInt64, devices: [ID16: AudiencePlanner.Offered])] = [:]
 
@@ -648,6 +679,21 @@ final class AccountSession {
         self.key = key
     }
 
+    /// The same account goes on with the same store: what that store does not have yet goes with
+    /// it, and is written again at the next connect.
+    func carryOwedWrites(from old: AccountSession) {
+        // A write under way in the old session answers nobody now: it goes again here.
+        trustOwed = old.trustOwed.mapValues { var owed = $0; owed.failed = true; return owed }
+        trustChoicesOwed = old.trustChoicesOwed
+        trustWrites = old.trustWrites
+        newestTrustChoice = old.newestTrustChoice
+        unsavedDrafts = old.unsavedDrafts
+        draftWrites = old.draftWrites
+        newestDraftWrite = old.newestDraftWrite
+        pendingDelivered = old.pendingDelivered
+        pendingRead = old.pendingRead
+    }
+
     /// Throws `.notSignedIn` when this session has been retired.
     func checkLive() throws {
         guard live else { throw MessagesError.notSignedIn }
@@ -682,6 +728,8 @@ final class AccountSession {
         blocksRetry = nil
         blocksSync?.cancel()
         blocksSync = nil
+        owedWritesRetry?.cancel()
+        owedWritesRetry = nil
         publishPump?.cancel()
         publishPump = nil
         transferWake?.cancel()

@@ -26,20 +26,33 @@ final class TabCloseCaptureTests: XCTestCase {
     }
 
     func testCaptureTabCloseStrips() throws {
+        try captureCloses(private: false)
+    }
+
+    /// The same closes in private tabs, shot for shot (`<tag>-private-…`), with one regular tab
+    /// open: the two strips side by side show the same motion on Night (owner, 2026-12-22).
+    func testCapturePrivateTabCloseStrips() throws {
+        try captureCloses(private: true)
+    }
+
+    private func captureCloses(private isPrivate: Bool) throws {
         // Up to four paths (10 s close delay + 10 shots 0.6 s apart each) plus a relaunch exceed 120 s.
-        executionTimeAllowance = 300
+        executionTimeAllowance = isPrivate ? 420 : 300
         let environment = ProcessInfo.processInfo.environment
         try XCTSkipUnless(environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
-        tag = environment["PLAIN_CAPTURE_TAG"] ?? "close"
+        tag = (environment["PLAIN_CAPTURE_TAG"] ?? "close") + (isPrivate ? "-private" : "")
         server = try TestServer()
         try server.start()
 
         let openURLs = ["/a", "/b", "/c", "/long"].map { "http://" + server.address($0) }.joined(separator: ",")
-        let baseArguments = ["-PlainAnimationSpeed", "0.05", "-PlainTabCloseAfter", String(Int(closeDelay)), "-PlainOpen", openURLs]
+        let baseArguments = ["-PlainAnimationSpeed", "0.05", "-PlainTabCloseAfter", String(Int(closeDelay))]
+            + (isPrivate ? ["-PlainOpen", "http://" + server.address("/a"), "-PlainOpenPrivate", openURLs] : ["-PlainOpen", openURLs])
 
         var app = launch(baseArguments)
-        // Let the four -PlainOpen pages settle before capturing.
-        pause(3)
+        // Let the four -PlainOpen pages settle before capturing. Five pages open one at a time, and
+        // the slowed change into private (0.35 s, 7 s here) has to end too.
+        let settling: TimeInterval = isPrivate ? 14 : 3
+        pause(settling)
         var openTabs = 4
 
         let strip = app.otherElements["tabStrip"]
@@ -98,7 +111,7 @@ final class TabCloseCaptureTests: XCTestCase {
         // Path 3: closing a card in the switcher (every screen).
         // Reopen tabs so at least 3 exist before entering the slowed switcher zoom.
         while openTabs < 3 {
-            guard reopenTab(in: app, path: "/c", heading: "Page C") else { break }
+            guard reopenTab(in: app, path: "/c", heading: "Page C", private: isPrivate) else { break }
             openTabs += 1
         }
         if tabsButton.waitFor(timeout: 5) {
@@ -119,23 +132,25 @@ final class TabCloseCaptureTests: XCTestCase {
             recordMissing("3-card-missing", detail: "tabs button did not appear for gallery")
         }
 
-        // Path 4: closing a row in the expanded sidebar (wide windows only).
+        // Path 4: closing the focused row in the expanded sidebar (wide windows only): the last
+        // page opened, so the page on screen leaves with its row.
         if hasStrip {
             app.terminate()
             app = launch(baseArguments + ["-PlainTabLayout", "left", "-PlainSidebar", "expanded"])
-            // Let the pages and expanded sidebar settle.
-            pause(3)
+            // Let the pages and expanded sidebar settle: a tap sent before they do waits for the
+            // app to idle, and the close then lands after the last shot.
+            pause(max(settling, 14))
             let sidebarCloses = app.buttons.matching(identifier: "sideTab.close")
-            if sidebarCloses.firstMatch.waitFor(timeout: 3), let closeRow = firstTappable(in: sidebarCloses, of: app) {
+            if sidebarCloses.firstMatch.waitFor(timeout: 3), let closeRow = lastTappable(in: sidebarCloses, of: app) {
                 shot("4-sidebar-before")
                 tapThenWaitForClose { tap(closeRow, in: app) }
                 for f in 0..<10 { shot(String(format: "4-sidebar-%02d", f), every: 0.6) }
             } else {
                 // SideTabCell is an accessibility element, so XCUITest may not expose sideTab.close
-                // separately; fall back to the first visible row's trailing close button.
+                // separately; fall back to the last visible row's trailing close button.
                 let sideRows = app.otherElements["sideTabs"].descendants(matching: .any).matching(identifier: "sideTab")
-                if sideRows.firstMatch.waitFor(timeout: 3), let row = firstTappable(in: sideRows, of: app) {
-                    XCTContext.runActivity(named: "sideTab.close not exposed; tapping first sideTab trailing close") { _ in }
+                if sideRows.firstMatch.waitFor(timeout: 3), let row = lastTappable(in: sideRows, of: app) {
+                    XCTContext.runActivity(named: "sideTab.close not exposed; tapping last sideTab trailing close") { _ in }
                     shot("4-sidebar-before")
                     tapThenWaitForClose { tapTrailingClose(of: row, insetFromRight: 26, in: app) }
                     for f in 0..<10 { shot(String(format: "4-sidebar-%02d", f), every: 0.6) }
@@ -160,14 +175,14 @@ final class TabCloseCaptureTests: XCTestCase {
     }
 
     @discardableResult
-    private func reopenTab(in app: XCUIApplication, path: String, heading: String) -> Bool {
+    private func reopenTab(in app: XCUIApplication, path: String, heading: String, private isPrivate: Bool) -> Bool {
         let tabs = app.hasPhoneBar() ? app.buttons["more"].firstMatch : app.tabsButton
         guard tabs.waitFor(timeout: 5) else {
             recordMissing("3-reopen-missing", detail: "tabs button missing when reopening tab")
             return false
         }
         longPress(tabs, in: app)
-        let newTab = app.buttons["menu.newTab"].firstMatch
+        let newTab = app.buttons[isPrivate ? "menu.newPrivateTab" : "menu.newTab"].firstMatch
         guard newTab.waitFor(timeout: 5) else {
             recordMissing("3-reopen-missing", detail: "menu.newTab missing when reopening tab")
             app.tapOutsideOverlay()
@@ -192,6 +207,11 @@ final class TabCloseCaptureTests: XCTestCase {
             return hittable
         }
         return elements.first(where: { app.showsInWindow($0) })
+    }
+
+    private func lastTappable(in query: XCUIElementQuery, of app: XCUIApplication) -> XCUIElement? {
+        let elements = query.allElementsBoundByIndex
+        return elements.last { $0.exists && $0.isHittable } ?? elements.last { app.showsInWindow($0) }
     }
 
     private func tapThenWaitForClose(_ action: () -> Void) {

@@ -138,6 +138,40 @@ import Testing
         }
         await pair.stop()
     }
+
+    /// iOS ends a background refresh by cancelling it: the snapshot it was writing says nothing
+    /// is wrong with the store, so the extensions keep their file. What changed just before is in
+    /// it all the same: an old file would still show a person blocked since.
+    @Test func aCancelledRefreshKeepsTheFileAndItsLastChange() async throws {
+        let shared = Self.folder()
+        defer { try? FileManager.default.removeItem(at: shared.root.deletingLastPathComponent()) }
+        let pair = try await Pair.make(shared: shared)
+        try await eventually("Ben is a target") { Self.titles(shared, pair.ana) == ["ben"] }
+        let engine = pair.ana.engine
+        try await engine.closeForTest()
+        func cancelledWrite() async {
+            let work = Task {
+                while !Task.isCancelled { await Task.yield() }
+                await engine.writeTrustSnapshotIfNeeded(force: true)
+            }
+            work.cancel()
+            await work.value
+        }
+        await cancelledWrite()
+        #expect(Self.titles(shared, pair.ana) == ["ben"])
+
+        let store = try #require(await engine.store), ben = await pair.ben.accountID
+        try await store.write { db in try db.execute(sql: "INSERT INTO block (account_id, blocked_at) VALUES (?, 1)", arguments: [ben]) }
+        await cancelledWrite()
+        #expect(Self.titles(shared, pair.ana) == [])
+
+        // A read that really failed still takes the file away, cancelled or not.
+        try await pair.ana.failReads(of: "block")
+        await cancelledWrite()
+        #expect(Self.titles(shared, pair.ana) == nil)
+        try await pair.ana.healReads(of: "block")
+        await pair.stop()
+    }
 }
 
 /// Every phone of the account lists the friend: a second phone that got the history, and the

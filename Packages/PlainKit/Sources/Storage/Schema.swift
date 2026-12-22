@@ -288,6 +288,12 @@ extension Schema {
         migrator.registerMigration("v19.downloadFileNumber") { db in
             try db.execute(sql: #"ALTER TABLE "downloadEntry" ADD COLUMN "fileNumber" INTEGER"#)
         }
+
+        // Packages saved before iCloud's Production schema had their record type were refused and
+        // dropped from the outbox: those go into it once more (`SyncSchema.requeuePackages`).
+        migrator.registerMigration("v20.requeuePackages") { db in
+            try SyncSchema.requeuePackages(in: db)
+        }
     }
 
     /// An external-content FTS5 table over `content`, kept in step by triggers, then filled from

@@ -72,6 +72,48 @@ struct OverlayCenteringTests {
         #expect(abs(mark.convert(mark.bounds, to: browser.view).midX - toast.center.x) <= 0.5)
     }
 
+    /// The card follows the pill and the pill never the card: the pill and the open field are as wide
+    /// before the card, with it and after it, and a card that has gone holds no constraint.
+    @Test(arguments: [
+        CGSize(width: 951, height: 669), CGSize(width: 669, height: 951),
+        CGSize(width: 744, height: 1133), CGSize(width: 1376, height: 1032),
+    ])
+    func theCardNeverSizesThePill(_ size: CGSize) async throws {
+        let (browser, window) = try Self.host(size, wide: true)
+        defer { Self.tearDown(browser, in: window) }
+        func width(open: Bool) -> CGFloat {
+            browser.sheetUI.isLaidOutOpen = open
+            browser.updatePillRestConstraint()
+            browser.view.setNeedsLayout()
+            browser.view.layoutIfNeeded()
+            return browser.pill.bounds.width
+        }
+        browser.closeSearchSheet(animated: false)
+        browser.sheetUI.driver.stop()
+        let field = width(open: true), rest = width(open: false)
+        let card = DarkPagesSuggestionView()
+        card.translatesAutoresizingMaskIntoConstraints = false
+        browser.view.addSubview(card)
+        defer { card.removeFromSuperview() }
+        for _ in 0..<2 {
+            browser.placeDarkPagesSuggestion(card)
+            card.show()
+            let link = try #require(browser.darkPagesUI.placement.first {
+                $0.relation == .equal && $0.firstAttribute == .width && $0.secondItem === browser.pill
+            })
+            for held in browser.duo.top.pill where held.priority < .required { #expect(link.priority < held.priority, "\(held)") }
+            #expect(abs(width(open: false) - rest) <= 0.5, "with the card")
+            #expect(abs(card.bounds.width - min(420, rest)) <= 0.5, "the card \(card.bounds.width), the pill \(rest)")
+            #expect(abs(width(open: true) - field) <= 0.5, "the field with the card")
+            card.hide()
+            #expect(abs(width(open: false) - rest) <= 0.5, "as the card goes")
+            for _ in 0..<100 where !card.isHidden { try await Task.sleep(for: .milliseconds(50)) }
+            #expect(card.isHidden && browser.darkPagesUI.placement.isEmpty)
+            #expect(abs(width(open: true) - field) <= 0.5, "the field after it")
+            #expect(abs(width(open: false) - rest) <= 0.5, "after it")
+        }
+    }
+
     /// A phone, and the Duo folded, opened and folded again: over the pill, as before.
     @Test func overThePillOnThePhonesBar() throws {
         let phone = CGSize(width: 402, height: 874)

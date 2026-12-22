@@ -20414,3 +20414,16 @@ Messages, while buttons worked, until a restart.
   line names it, so the next report says which one it was.
 - **The bar watcher was not the cause**: the freeze came with it, without it, and with it failing. It
   now fails once its last touch is over all the same, as the other watchers do.
+
+## A card on the pill never sizes the pill (2026-12-22, duo-bar-card-width)
+
+On the unfolded Duo the address bar went from 532 to 420 pt once the Page Appearance card had shown,
+and stayed so. The card's "as wide as the pill" had the same priority as the pill's "fill the row", so
+the layout could meet the card's 420 pt cap by narrowing the pill; and a card that had gone was only
+hidden, its constraints still on.
+
+- **A width that follows the pill has `TopBarLayout.followsPill`,** under every priority that sizes or
+  places the pill. The other things hung on the pill (the toast's cap, the host while reading) only
+  stay inside it and cannot narrow it.
+- **A card that has left the screen has no constraints.** `DarkPagesSuggestionView.onHidden` ends them.
+- Test: `OverlayCenteringTests.theCardNeverSizesThePill`.

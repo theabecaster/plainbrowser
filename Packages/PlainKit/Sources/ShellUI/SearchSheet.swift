@@ -1382,7 +1382,7 @@ final class SuggestionRow: UIControl {
             accessibilityIdentifier = "focus.hint"
         case .defaultBrowser(let done):
             let lines = Self.askLines(done: done)
-            setLines(lines.title, lines.detail)
+            setLines(lines.title, showsAskDetail ? lines.detail : nil)
             setSymbol((done ? Glyph.checked : Glyph.open).rawValue)
             tint = Palette.accentOnPaper
             pick = done ? nil : .defaultBrowser
@@ -1410,6 +1410,7 @@ final class SuggestionRow: UIControl {
         icon.tintColor = tint
         accessibilityLabel = title.text
         accessibilityValue = detail.text
+        if case .defaultBrowser(let done) = item { accessibilityValue = Self.askLines(done: done).detail }
         accessibilityTraits = item.isHint || !isEnabled ? .staticText : .button
         setAccessory(kind)
         // With a button beside it, the row's main part carries its identifier (UI tests, VoiceOver).
@@ -1429,6 +1430,10 @@ final class SuggestionRow: UIControl {
             : (DefaultBrowserPrompts.cardButtonTitle, DefaultBrowserPrompts.cardMessage)
     }
 
+    /// At the accessibility text sizes the ask is its name alone: with the sentence it would fill
+    /// the sheet and put its close button under the keyboard. VoiceOver still reads both.
+    private var showsAskDetail: Bool { !traitCollection.preferredContentSizeCategory.isAccessibilityCategory }
+
     /// The ask's row is as tall as the taller of its two states at every width and text size, so
     /// nothing under it moves on the way back from Settings: the other state's words lie unseen
     /// under the ones shown.
@@ -1442,6 +1447,7 @@ final class SuggestionRow: UIControl {
         if let labels = unseenWords?.arrangedSubviews as? [UILabel] {
             setText(labels[0], lines.title)
             setText(labels[1], lines.detail)
+            labels[1].isHidden = !showsAskDetail
             return
         }
         guard let shown = title.superview else { return }
@@ -1454,6 +1460,7 @@ final class SuggestionRow: UIControl {
             label.isAccessibilityElement = false
             return label
         })
+        words.arrangedSubviews[1].isHidden = !showsAskDetail
         words.axis = .vertical
         words.spacing = Spacing.xxs
         words.alpha = 0

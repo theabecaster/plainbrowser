@@ -271,7 +271,7 @@ public struct TabSearchView: View {
                     .paperRows()
                 }
             }
-            .paperSheet()
+            .paperList()
             // The field stays put above the results, outside the list: rows coming and going
             // under it never rebuild it, so the keyboard never drops mid-typing.
             .safeAreaInset(edge: .top, spacing: 0) {

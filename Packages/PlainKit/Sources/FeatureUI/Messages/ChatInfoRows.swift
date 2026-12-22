@@ -368,7 +368,7 @@ struct ChatMembersView: View {
             .paperRows()
         }
         .listStyle(.insetGrouped)
-        .paperSheet()
+        .paperList()
         .sheetTitle(MessagesWording.members)
         .alert(
             state.removing.map { MessagesWording.removeConfirm($0.person.name) } ?? "",

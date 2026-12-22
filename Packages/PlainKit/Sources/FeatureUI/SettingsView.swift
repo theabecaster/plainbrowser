@@ -74,11 +74,10 @@ public struct SettingsView: View {
                     }
                     clearSection
                 }
-                // Every other row draws its own paper (`placeMarkRow`): a row's ground set
-                // around the rows would cover the one under the mark's tint.
+                // Every other row has its paper from `placeMarkRow`.
             }
             .placeMarkScrolling(mark)
-            .paperSheet()
+            .paperList()
             .sheetTitle(String(localized: "Settings"), onDone: onDone)
             .alert(model.errorMessage ?? "", isPresented: Binding(
                 get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } }
@@ -128,31 +127,35 @@ public struct SettingsView: View {
             .accessibilityIdentifier("settings.searchEngine")
             .placeMarkRow("settings.searchEngine")
 
-            Picker(selection: Binding(
-                get: { model.settings.archiveAfter }, set: { model.setArchiveAfter($0) }
-            )) {
-                ForEach(ArchiveAfter.allCases, id: \.self) { Text($0.title).tag($0) }
-            } label: {
-                SettingsLabel(String(localized: "Archive Tabs"), glyph: "archivebox")
+            GlyphRow(glyph: "archivebox") {
+                Picker(selection: Binding(
+                    get: { model.settings.archiveAfter }, set: { model.setArchiveAfter($0) }
+                )) {
+                    ForEach(ArchiveAfter.allCases, id: \.self) { Text($0.title).tag($0) }
+                } label: {
+                    Text(String(localized: "Archive Tabs")).foregroundStyle(Style.ink)
+                }
+                .pickerStyle(.menu)
+                .disabled(!model.isLoaded)
+                .accessibilityIdentifier("settings.archiveTabs")
             }
-            .pickerStyle(.menu)
-            .disabled(!model.isLoaded)
-            .accessibilityIdentifier("settings.archiveTabs")
             .placeMarkRow("settings.archiveTabs")
 
             // Only where a tab list fits: on a screen too narrow for one the row is left out,
             // never dimmed with a line saying why (docs/state-rules.md).
             if model.isTabLayoutAvailable {
-                Picker(selection: Binding(
-                    get: { model.settings.tabLayout }, set: { model.setTabLayout($0) }
-                )) {
-                    ForEach(TabLayout.allCases, id: \.self) { Text($0.title).tag($0) }
-                } label: {
-                    SettingsLabel(String(localized: "Tab Layout"), glyph: "sidebar.left")
+                GlyphRow(glyph: "sidebar.left") {
+                    Picker(selection: Binding(
+                        get: { model.settings.tabLayout }, set: { model.setTabLayout($0) }
+                    )) {
+                        ForEach(TabLayout.allCases, id: \.self) { Text($0.title).tag($0) }
+                    } label: {
+                        Text(String(localized: "Tab Layout")).foregroundStyle(Style.ink)
+                    }
+                    .pickerStyle(.menu)
+                    .disabled(!model.isLoaded)
+                    .accessibilityIdentifier("settings.tabLayout")
                 }
-                .pickerStyle(.menu)
-                .disabled(!model.isLoaded)
-                .accessibilityIdentifier("settings.tabLayout")
                 .placeMarkRow("settings.tabLayout")
             }
         }
@@ -162,29 +165,33 @@ public struct SettingsView: View {
     /// right under it with its own name, is websites' (docs/decisions.md, "Page appearance").
     private var lookSection: some View {
         Section {
-            Picker(selection: Binding(
-                get: { model.settings.appearance }, set: { model.setAppearance($0) }
-            )) {
-                ForEach(Appearance.allCases, id: \.self) { Text($0.title).tag($0) }
-            } label: {
-                SettingsLabel(String(localized: "Appearance"), glyph: "paintpalette")
+            GlyphRow(glyph: "paintpalette") {
+                Picker(selection: Binding(
+                    get: { model.settings.appearance }, set: { model.setAppearance($0) }
+                )) {
+                    ForEach(Appearance.allCases, id: \.self) { Text($0.title).tag($0) }
+                } label: {
+                    Text(String(localized: "Appearance")).foregroundStyle(Style.ink)
+                }
+                .pickerStyle(.menu)
+                .disabled(!model.isLoaded)
+                .accessibilityIdentifier("settings.appearance")
             }
-            .pickerStyle(.menu)
-            .disabled(!model.isLoaded)
-            .accessibilityIdentifier("settings.appearance")
             .placeMarkRow("settings.appearance")
 
-            Picker(selection: Binding(
-                get: { model.settings.pageAppearance ?? .off }, set: { model.setPageAppearance($0) }
-            )) {
-                ForEach(PageAppearance.allCases, id: \.self) { Text($0.settingsTitle).tag($0) }
-            } label: {
-                // The Page Appearance suggestion's own symbol.
-                SettingsLabel(String(localized: "Page Appearance"), glyph: "circle.lefthalf.filled")
+            // The Page Appearance suggestion's own symbol.
+            GlyphRow(glyph: "circle.lefthalf.filled") {
+                Picker(selection: Binding(
+                    get: { model.settings.pageAppearance ?? .off }, set: { model.setPageAppearance($0) }
+                )) {
+                    ForEach(PageAppearance.allCases, id: \.self) { Text($0.settingsTitle).tag($0) }
+                } label: {
+                    Text(String(localized: "Page Appearance")).foregroundStyle(Style.ink)
+                }
+                .pickerStyle(.menu)
+                .disabled(!model.isLoaded)
+                .accessibilityIdentifier("settings.pageAppearance")
             }
-            .pickerStyle(.menu)
-            .disabled(!model.isLoaded)
-            .accessibilityIdentifier("settings.pageAppearance")
             .placeMarkRow("settings.pageAppearance")
 
             if showsAppIcon {
@@ -332,7 +339,7 @@ struct SearchEngineView: View {
             }
             .paperRows()
         }
-        .paperSheet()
+        .paperList()
         .sheetTitle(String(localized: "Search Engine"))
     }
 }

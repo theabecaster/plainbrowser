@@ -54,6 +54,7 @@ public struct CommentNamesView: View {
                     }
                     .paperRows()
                 }
+                .paperListSpacing()
                 // The row leaves on the content spring; under Reduce Motion it goes inside a
                 // crossfade (below).
                 .animation(reduceMotion ? nil : Motion.content, value: model.rows)

@@ -402,12 +402,11 @@ struct PassportHomeView: View {
                 if home.setup == nil {
                     Section {
                         NavigationLink(value: PassportCoordinator.Route.addFriends) {
-                            LabeledContent {
-                                if !home.incomingRequests.isEmpty {
-                                    Text("\(home.incomingRequests.count)").monospacedDigit()
-                                        .accessibilityLabel(AddFriendsWording.requestCount(home.incomingRequests.count))
-                                }
-                            } label: { row(AddFriendsWording.title, Glyph.addFriend.rawValue) }
+                            let requests = home.incomingRequests.count
+                            ValueLabel(
+                                AddFriendsWording.title, value: requests == 0 ? nil : "\(requests)",
+                                spokenValue: AddFriendsWording.requestCount(requests), glyph: Glyph.addFriend.rawValue
+                            )
                         }
                         .accessibilityIdentifier("passportAddFriends")
                     }
@@ -434,13 +433,13 @@ struct PassportHomeView: View {
                         // finds it by that id.
                         ForEach(coordinator.entries.filter { $0.isShown?() ?? true }, id: \.placeMarkID) { entry in
                             Button { coordinator.entry = entry } label: {
-                                LabeledContent {
-                                    // The value and chevron stand as a pushed row's do (Add Friends).
-                                    HStack(spacing: Spacing.s) {
-                                        if let value = entry.value?() { Text(value) }
-                                        Image(glyph: .disclosure).font(.footnote.weight(.semibold)).foregroundStyle(Color(uiColor: .tertiaryLabel))
-                                    }
-                                } label: { row(entry.title, entry.systemImage) }
+                                // The value and chevron stand as a pushed row's do (Add Friends): the
+                                // chevron at the row's edge, wherever the value went.
+                                HStack(spacing: Spacing.s) {
+                                    ValueLabel(entry.title, value: entry.value?(), glyph: entry.systemImage)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    Image(glyph: .disclosure).font(.footnote.weight(.semibold)).foregroundStyle(Color(uiColor: .tertiaryLabel))
+                                }
                             }
                             .accessibilityIdentifier("passportEntry." + entry.id)
                             .placeMarkRow(entry.placeMarkID)
@@ -456,7 +455,7 @@ struct PassportHomeView: View {
                                     PassportNotifications.openSettings()
                                 }
                             } label: {
-                                LabeledContent { Text(value) } label: { row(String(localized: "Notifications"), "bell") }
+                                ValueLabel(String(localized: "Notifications"), value: value, glyph: "bell")
                             }
                             .accessibilityIdentifier("passportNotifications")
                             // The same place as the privacy rows' Notifications, when they leave it
@@ -479,7 +478,6 @@ struct PassportHomeView: View {
                     }
                     .accessibilityIdentifier("passportSignOut")
                     .disabled(leavesDisabled)
-                    // Its own paper (`placeMarkRow`), in place of the section's.
                     .placeMarkRow("passport.signOut")
                     .paperRows()
                     // Outside `.disabled`, so the question never takes the row's disabled state; on a
@@ -531,8 +529,8 @@ struct PassportHomeView: View {
                     .padding(.top, Spacing.xl * 2)
                     .padding(.bottom, Spacing.l)
                 }
-                // Sign Out draws its own paper (`placeMarkRow`).
             }
+            .paperListSpacing()
             // Each confirmation hangs on the control that asked (Sign Out's row, Delete Account's
             // words, Start Fresh's button), placed outside that control's `.disabled`: a dialog takes
             // the enabled state of the view it hangs on, and on a wide screen it is a popover that
@@ -792,11 +790,7 @@ struct PassportHomeView: View {
     }
 
     private func row(_ title: String, _ systemImage: String) -> some View {
-        Label {
-            Text(title).foregroundStyle(Style.ink)
-        } icon: {
-            Image(systemName: systemImage).foregroundStyle(Style.accent)
-        }
+        SettingsLabel(title, glyph: systemImage)
     }
 }
 

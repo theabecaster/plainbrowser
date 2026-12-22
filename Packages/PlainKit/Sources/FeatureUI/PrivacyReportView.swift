@@ -127,7 +127,7 @@ public struct PagePrivacyReportView: View {
                 }
                 .paperRows()
             }
-            .paperSheet()
+            .paperList()
             .sheetTitle(String(localized: "Privacy Report"), onDone: onDone)
         }
         .tint(Style.accent)
@@ -177,7 +177,7 @@ public struct PrivacyReportView: View {
                 .paperRows()
             }
         }
-        .paperSheet()
+        .paperList()
         .overlay {
             if model.loadFailed {
                 ReadFailedView(message: Wording.privacyReportReadFailed, systemImage: "shield.lefthalf.filled") { await model.load() }

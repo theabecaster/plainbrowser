@@ -138,7 +138,7 @@ public struct DownloadsView<Source: DownloadListSource>: View {
                     .paperRows()
                 }
             }
-            .paperSheet()
+            .paperList()
             .overlay {
                 if items.isEmpty {
                     PaperEmptyState(message: String(localized: "Files you download show up here."), systemImage: "arrow.down.circle")

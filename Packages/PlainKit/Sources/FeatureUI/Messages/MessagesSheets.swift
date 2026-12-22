@@ -429,7 +429,7 @@ struct PeoplePickerView: View {
                 )
             }
         }
-        .paperSheet()
+        .paperList()
         .sheetTitle(title) {
             if picking.isGroup {
                 // Back to New Message: one tap on a person opens their conversation again.

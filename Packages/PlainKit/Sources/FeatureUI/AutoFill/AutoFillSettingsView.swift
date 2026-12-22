@@ -81,7 +81,7 @@ public struct AutoFillSettingsView: View {
             }
             .paperRows()
         }
-        .paperSheet()
+        .paperList()
         .sheetTitle(AutoFillRules.settingsTitle)
         // On the list, not a row: a destination inside a lazy row is dropped when the row is.
         .navigationDestination(item: $openedCard) { card in
@@ -224,7 +224,7 @@ struct AutoFillAddressEditor: View {
             }
             .paperRows()
         }
-        .paperSheet()
+        .paperList()
         .scrollDismissesKeyboard(.interactively)
         .sheetTitle(isNew ? String(localized: "Add Address") : String(localized: "Address"), leading: { EditorBack() }, trailing: {
             Button("Save") { save() }
@@ -373,7 +373,7 @@ struct AutoFillCardEditor: View {
             .paperRows()
         }
         .opacity(isCovered ? 0 : 1)
-        .paperSheet()
+        .paperList()
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in isCovered = true }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in isCovered = false }
         .scrollDismissesKeyboard(.interactively)

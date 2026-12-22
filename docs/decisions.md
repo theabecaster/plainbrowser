@@ -16526,8 +16526,9 @@ in `makeMessagesController`, so the chat reaches the browser only through it.
   one pulse to `Motion.pulseScale` on `quick`, back on `zoomReturn`, the pressed wash
   (`Palette.pressed`, the selection tint) in on `quick` and fading on `content`. In SwiftUI lists
   the wash is a rounded highlight behind the row's content, inside its card, and pulses with it:
-  a row's `listRowBackground` never redrew for the change, and a ground set around the rows
-  (`paperRows` on a section) wins over the row's own, so markable rows draw their own paper. A target wider
+  a row's `listRowBackground` never redrew for the change. The row's paper is set last, outside the
+  mark (tidy-layouts, 2026-12-22: set inside it the list never saw it, and Settings and the
+  Passport stood on the system's white). A target wider
   than 60% of the window (a full-width row) keeps its tint and does not scale: 4% of a row is
   16 pt past its card. Reduce Motion: the tint alone. VoiceOver moves to the target
   (`.layoutChanged`; `accessibilityFocused` in SwiftUI). It waits for the screen to rest first
@@ -20337,3 +20338,14 @@ Messages, while buttons worked, until a restart.
   line names it, so the next report says which one it was.
 - **The bar watcher was not the cause**: the freeze came with it, without it, and with it failing. It
   now fails once its last touch is over all the same, as the other watchers do.
+
+## Paper lists: one card, one top margin, one gap (2026-12-22, tidy-layouts)
+
+- **Every `List` on paper takes `paperList()`** (`FeatureUI/Style.swift`): `paperSheet()` with a top
+  margin of `Spacing.l` (16) and `Spacing.xl` (24) between cards. The system's own left about 35 pt
+  over the first card and between cards, so a sheet of short cards read as scattered. A sheet whose
+  paper is around more than the list puts `paperListSpacing()` on the list. Nothing is measured or
+  computed for it: both are constants the list's layout already takes, so scrolling costs the same.
+- **A row's symbol is outside the words it leads** (`GlyphRow`), so a value that wraps under its
+  name (large text, Spanish on the closed Duo) starts at the name's edge. The Passport's rows use
+  the same `ValueLabel` as Settings; a chevron or arrow stays at the row's edge at every size.

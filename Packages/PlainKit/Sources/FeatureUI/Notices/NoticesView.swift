@@ -145,7 +145,7 @@ struct NoticesView: View {
         )
         // On the list itself: put after the header, it would name the header's Back too.
         .accessibilityIdentifier("notices")
-        .paperSheet()
+        .paperList()
         .sheetTitle(NoticeWording.title)
         .navigationTitle(NoticeWording.title)
         .task {

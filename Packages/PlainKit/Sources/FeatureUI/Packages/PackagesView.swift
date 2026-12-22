@@ -94,7 +94,7 @@ public struct PackagesView: View {
                     Section(PackagesWording.received) { rows(model.received) }
                 }
             }
-            .paperSheet()
+            .paperList()
             .animation(.snappy(duration: 0.25), value: model.packages)
             .overlay {
                 if model.loadFailed {
@@ -325,7 +325,7 @@ struct PackageDetailView: View {
             }
             .paperRows()
         }
-        .paperSheet()
+        .paperList()
         // The sheet's own pinned header with Back, as every pushed screen in a sheet: the system
         // bar put Back in the Duo's outer status rail, outside the sheet (design lead, 2026-12-19).
         .sheetTitle(package?.carrier.name ?? "")

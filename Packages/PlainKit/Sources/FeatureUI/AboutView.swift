@@ -56,19 +56,31 @@ public struct AboutView: View {
                 .paperRows()
             }
         }
-        .paperSheet()
+        .paperList()
         .sheetTitle(String(localized: "About"))
     }
 
     /// A row that opens a page: its name, and the arrow that says it leaves the sheet.
     private func linkRow(_ title: LocalizedStringKey, _ url: URL, id: String? = nil) -> some View {
         Link(destination: url) {
-            LabeledContent(title) {
-                Image(systemName: "arrow.up.right").foregroundStyle(.secondary)
-            }
+            EdgeSymbolLabel(title: Text(title), symbol: "arrow.up.right")
         }
         .tint(.primary)
         .accessibilityIdentifier(id ?? "")
+    }
+}
+
+/// A row's name with a symbol that says what a tap does, at the row's edge at every text size
+/// (`LabeledContent` puts it under the name at the large ones).
+struct EdgeSymbolLabel: View {
+    let title: Text
+    let symbol: String
+
+    var body: some View {
+        HStack(spacing: Spacing.m) {
+            title.frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: symbol).foregroundStyle(.secondary).accessibilityHidden(true)
+        }
     }
 }
 
@@ -103,7 +115,7 @@ struct CreditsView: View {
             }
             .paperRows()
         }
-        .paperSheet()
+        .paperList()
         .sheetTitle(title)
     }
 }

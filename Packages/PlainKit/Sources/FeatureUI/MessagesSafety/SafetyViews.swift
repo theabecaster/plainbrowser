@@ -43,6 +43,7 @@ public struct BlockedPeopleView: View {
                     }
                     .paperRows()
                 }
+                .paperListSpacing()
                 // Under Reduce Motion the rows take their places at once inside a crossfade.
                 .animation(reduceMotion ? nil : Motion.reflow, value: model.people)
             }

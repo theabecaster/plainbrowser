@@ -629,9 +629,7 @@ public struct SharePlainRow: View {
         Button {
             anchor.share(environment.sharePlainURL, title: "Plain", kind: "plain")
         } label: {
-            LabeledContent("Share Plain") {
-                Image(systemName: "square.and.arrow.up").foregroundStyle(.secondary)
-            }
+            EdgeSymbolLabel(title: Text("Share Plain"), symbol: "square.and.arrow.up")
         }
         .tint(.primary)
         .background { PassportShareAnchorView(anchor: anchor) }

@@ -136,7 +136,7 @@ public struct HistoryView: View {
                 }
             }
         }
-        .paperSheet()
+        .paperList()
         .overlay {
             if model.loadFailed {
                 ReadFailedView(message: Wording.historyReadFailed, systemImage: "clock") { await model.load() }

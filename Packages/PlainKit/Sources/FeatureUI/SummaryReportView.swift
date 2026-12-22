@@ -65,7 +65,7 @@ struct SummaryReportView: View {
                 }
                 .paperRows()
             }
-            .paperSheet()
+            .paperList()
             .sheetTitle(String(localized: "Report")) {
                 Button(String(localized: "Cancel")) {
                     Signposts.signposter.emitEvent(Signposts.summaryReportChoice, "cancel")

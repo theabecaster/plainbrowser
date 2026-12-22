@@ -54,7 +54,7 @@ struct AppIconView: View {
             }
             .paperRows()
         }
-        .paperSheet()
+        .paperList()
         .sheetTitle(String(localized: "App Icon"))
         .task {
             for choice in AppIconChoice.allCases where previews[choice] == nil {

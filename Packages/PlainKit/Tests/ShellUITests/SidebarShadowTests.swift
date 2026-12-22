@@ -45,8 +45,47 @@ import WebEngine
         sidebar.view.bounds.size.height -= 100
         sidebar.view.layoutIfNeeded()
         #expect(sidebar.view.layer.shadowPath == nil, "the old shape is gone")
-        sidebar.restShadow()
+        // A rotation or a window resize ends: the path comes back in the new shape.
+        let rotation = Rotation()
+        sidebar.viewWillTransition(to: sidebar.view.bounds.size, with: rotation)
+        #expect(sidebar.view.layer.shadowPath == nil, "nothing before it ends")
+        rotation.end()
         #expect(sidebar.view.layer.shadowPath?.boundingBox == sidebar.view.bounds)
+    }
+
+    /// A size change the test ends itself.
+    private final class Rotation: NSObject, UIViewControllerTransitionCoordinator {
+        private var completions: [(any UIViewControllerTransitionCoordinatorContext) -> Void] = []
+        func end() { for completion in completions { completion(self) } }
+
+        func animate(
+            alongsideTransition animation: ((any UIViewControllerTransitionCoordinatorContext) -> Void)?,
+            completion: ((any UIViewControllerTransitionCoordinatorContext) -> Void)? = nil
+        ) -> Bool {
+            if let completion { completions.append(completion) }
+            return true
+        }
+        func animateAlongsideTransition(
+            in view: UIView?, animation: ((any UIViewControllerTransitionCoordinatorContext) -> Void)?,
+            completion: ((any UIViewControllerTransitionCoordinatorContext) -> Void)? = nil
+        ) -> Bool { animate(alongsideTransition: animation, completion: completion) }
+        func notifyWhenInteractionEnds(_ handler: @escaping (any UIViewControllerTransitionCoordinatorContext) -> Void) {}
+        func notifyWhenInteractionChanges(_ handler: @escaping (any UIViewControllerTransitionCoordinatorContext) -> Void) {}
+
+        var isAnimated: Bool { true }
+        var presentationStyle: UIModalPresentationStyle { .none }
+        var initiallyInteractive: Bool { false }
+        var isInterruptible: Bool { false }
+        var isInteractive: Bool { false }
+        var isCancelled: Bool { false }
+        var transitionDuration: TimeInterval { 0.3 }
+        var percentComplete: CGFloat { 0 }
+        var completionVelocity: CGFloat { 1 }
+        var completionCurve: UIView.AnimationCurve { .easeInOut }
+        var targetTransform: CGAffineTransform { .identity }
+        var containerView: UIView { UIView() }
+        func viewController(forKey key: UITransitionContextViewControllerKey) -> UIViewController? { nil }
+        func view(forKey key: UITransitionContextViewKey) -> UIView? { nil }
     }
 }
 #endif

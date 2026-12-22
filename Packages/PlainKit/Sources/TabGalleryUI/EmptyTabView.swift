@@ -423,7 +423,7 @@ public final class EmptyTabView: UIView {
             UIView.performWithoutAnimation(changes)
             return
         }
-        Motion.animate(Motion.reflow, crossfading: self, changes: changes)
+        Motion.animate(Motion.even(Motion.reflowSpring), crossfading: self, changes: changes)
     }
 
     /// The mark and its company stepped back for typed suggestions.

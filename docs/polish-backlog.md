@@ -44,6 +44,23 @@ New items go under "Open" or "New".
   The one place that hands a finger's speed to one, the photo viewer closing on a swipe, was: five
   closes on the iPhone 14 Pro, optimized build, no wait (2026-12-21).
 
+### ShellUITests' process dies in a layout commit (2026-12-22, gesture-freeze)
+
+- **Open, cause not found.** `EXC_BAD_ACCESS` on the main thread in `objc_msgSend`, called from
+  `-[UIView(CALayerDelegate) layoutSublayersOfLayer:]` (+2744), under `-[CALayer layoutSublayers]`,
+  `CA::Layer::perform_update_`, `CA::Context::commit_transaction` and the run loop's Core Animation
+  observer. No Plain frame in all 28, so the report names neither the view nor who freed it.
+- **Dates:** reports with that same whole stack from 2026-12-16 07:04, 12-21 06:34, and 12-22 13:17,
+  13:46 and 14:21. The 14:21 one ran without the gesture-freeze change, so that change is not needed
+  for it. Earlier ones (12-11, twice, and 12-13) are known by signature only.
+- **Where it came on 12-22:** once in all of ShellUITests; twice in a short run of BarItemGateTests,
+  DatabaseMemoryReleaseTests, HostLabelDrawingTests, CommentMentionsClearTests and ChromeHideTests
+  (once with StaleTouchesTests too), which died in 2 of 10 runs. The smallest set known to die is
+  those five classes.
+- **Not measured: the rate,** and whether any change moves it. The tests it names are the ones
+  running when the process died, not failures of their own.
+- Reports and the runs' log: build/gesture-freeze-proof (`crash-without-the-change.ips`, `bisect.log`).
+
 ### Side pane (2026-12-16)
 
 - **Find's empty line is a hint (2026-12-16, lead's design read of ui-pane-reader):** the side

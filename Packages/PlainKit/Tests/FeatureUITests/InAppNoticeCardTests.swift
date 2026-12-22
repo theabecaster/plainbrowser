@@ -21,7 +21,7 @@ import UIKit
 
     /// A finger already on its way to the page lands on the page; once the card lies still it is
     /// the card's.
-    @Test func aTouchBeforeItSettlesIsThePages() async {
+    @Test(.timeLimit(.minutes(1))) func aTouchBeforeItSettlesIsThePages() async {
         let (window, under, card) = shown()
         let point = CGPoint(x: 200, y: 100)
         #expect(window.hitTest(point, with: nil) === under)
@@ -29,8 +29,7 @@ import UIKit
         #expect(!card.isSettled)
         #expect(window.hitTest(point, with: nil) === under)
         // Awaited, not a run loop inside the test: the main queue, which settles it, waits for the test.
-        let deadline = ContinuousClock.now + .seconds(30)
-        while !card.isSettled, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
+        await withCheckedContinuation { done in card.onSettled = { done.resume() } }
         #expect(card.isSettled)
         #expect(window.hitTest(point, with: nil) === card)
         // Outside it, always the page's.

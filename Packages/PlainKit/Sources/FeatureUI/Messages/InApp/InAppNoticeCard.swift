@@ -53,6 +53,8 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     /// It lies still in its place. Until then every touch goes to what is under it: a finger on its
     /// way to a page's button lands on the page (lead, 2026-12-22).
     private(set) var isSettled = false
+    /// For the tests: told once, as it settles.
+    var onSettled: (() -> Void)?
     private let shade = UIView()
     private var isGone = false
     /// Depth and light under the finger: off in Low Power Mode, when the phone is hot, and under
@@ -274,6 +276,8 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + time) { [weak self] in
             guard let self, !self.isGone else { return }
             self.isSettled = true
+            self.onSettled?()
+            self.onSettled = nil
         }
     }
 

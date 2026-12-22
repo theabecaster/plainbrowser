@@ -293,8 +293,8 @@ extension BrowserViewController {
         let side: ButtonBar.PairSide? = hasBar ? top.cornerSide.map { $0 == .trailing ? .leading : .trailing } : nil
         buttonBar.setPair(side)
         let pair = buttonBar.pairSide
-        let wanted = pair == nil ? [] : top.pillRestPlace + [pair == .leading ? top.pairLeading : top.pairTrailing]
-        let all = top.pillRestPlace + [top.pairLeading, top.pairTrailing]
+        let wanted: [NSLayoutConstraint] = pair == nil ? [] : top.pillRestPlace + [pair == .leading ? top.pairLeading : top.pairTrailing]
+        let all: [NSLayoutConstraint] = top.pillRestPlace + [top.pairLeading, top.pairTrailing]
         let leaving = all.filter { old in old.isActive && !wanted.contains { $0 === old } }
         if !leaving.isEmpty { NSLayoutConstraint.deactivate(leaving) }
 

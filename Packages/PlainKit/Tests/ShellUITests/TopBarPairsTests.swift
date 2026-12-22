@@ -315,6 +315,8 @@ struct TopBarPairsTests {
             session: session, data: data, sheets: FeatureSheets(addressBar: data), launch: .search, onLaunchReady: {}
         )
         BrowserViewController.debugStatusCorner = corner
+        // Another test's side pane, remembered for the scene, is not this one's.
+        browser.sidePaneUI.didRestore = true
         let window = UIWindow(frame: CGRect(origin: .zero, size: size))
         browser.pill.textField.isEnabled = false
         window.rootViewController = browser
@@ -338,6 +340,7 @@ struct TopBarPairsTests {
     }
 
     private static func tearDown(_ browser: BrowserViewController, in window: UIWindow) {
+        if browser.sidePaneUI.isRequested { browser.closeSidePane(animated: false, cause: .user) }
         BrowserViewController.debugStatusCorner = nil
         browser.sheetUI.driver.stop()
         browser.pill.textField.resignFirstResponder()

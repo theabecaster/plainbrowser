@@ -223,7 +223,7 @@ func command(args []string, getenv func(string) string, stdout, stderr io.Writer
 		// A ban also deletes the account's Site Comments likes, and its
 		// replies stop counting until an unban.
 		Auth: &auth.Service{Pool: pool, Clock: c, Log: log, Bucket: store, Cfg: auth.Config{Env: cfg.Env, TombstoneKey: cfg.TombstoneKey, Review: reviewSignIns(cfg),
-			TeamAccount: cfg.Team.Account},
+			TeamAccount: cfg.Team.Account, TeamProvider: cfg.Team.Provider, TeamProcessors: cfg.Team.Processors},
 			BanStep: func(ctx context.Context, tx pgx.Tx, account ids.ID, already bool) error {
 				if err := comments.BanTx(ctx, tx, account, already); err != nil {
 					return err

@@ -48,12 +48,12 @@ final class SiteClaimTests: XCTestCase {
         let menu = app.buttons["siteComments.menu"].firstMatch
         XCTAssertTrue(menu.waitFor(timeout: 10))
         menu.tap()
-        app.buttons["This Is My Site"].firstMatch.tap()
+        app.buttons[L("This Is My Site")].firstMatch.tap()
         XCTAssertTrue(app.staticTexts[String(format: L("Add this record where you manage %@'s domain."), "nytimes.com")].waitFor(timeout: 15))
         XCTAssertTrue(app.staticTexts[L("Waiting for the record.")].exists)
         XCTAssertTrue(app.staticTexts["_plain"].exists)
         let copy = app.buttons["siteClaim.copy.value"].firstMatch
-        XCTAssertEqual(copy.label, "Copy, Value")
+        XCTAssertEqual(copy.label, "\(L("Copy")), \(L("Value"))")
         copy.tap()
         attachEveryScreen("claim-copied")
         let send = app.buttons["siteClaim.send"].firstMatch
@@ -68,7 +68,7 @@ final class SiteClaimTests: XCTestCase {
         confirm.element(boundBy: confirm.count - 1).tap()
         XCTAssertTrue(any(app, "siteClaim").waitForNonExistence(timeout: 10), "put away, the screen closes")
         menu.tap()
-        XCTAssertTrue(app.buttons["This Is My Site"].firstMatch.waitFor(timeout: 5))
+        XCTAssertTrue(app.buttons[L("This Is My Site")].firstMatch.waitFor(timeout: 5))
     }
 
     /// The record is found while the screen is open.
@@ -76,7 +76,7 @@ final class SiteClaimTests: XCTestCase {
         let app = launch("claim-found")
         XCTAssertTrue(app.staticTexts[String(format: L("%@ is yours to manage."), "nytimes.com")].waitFor(timeout: 20), "Plain looked, with the screen open")
         // Under the record, so below the screen's end at the largest text sizes.
-        let stop = app.buttons["Stop Managing"].firstMatch
+        let stop = app.buttons[L("Stop Managing")].firstMatch
         if !stop.waitFor(timeout: 5) { scrollUntilHittable(app, stop) }
         XCTAssertTrue(stop.exists)
         XCTAssertFalse(app.buttons["siteClaim.send"].exists, "nothing left to send")
@@ -117,14 +117,14 @@ final class SiteClaimTests: XCTestCase {
         let menu = app.buttons["siteComments.menu"].firstMatch
         XCTAssertTrue(menu.waitFor(timeout: 10))
         menu.tap()
-        XCTAssertTrue(app.buttons["Your Site"].firstMatch.waitFor(timeout: 5))
+        XCTAssertTrue(app.buttons[L("Your Site")].firstMatch.waitFor(timeout: 5))
         attachEveryScreen("owner-menu")
         app.buttons[L("Turn Off Comments")].firstMatch.tap()
         XCTAssertTrue(app.staticTexts[String(format: L("Turn Off Comments for %@"), "nytimes.com")].waitFor(timeout: 5))
         attachEveryScreen("owner-off-question")
         let off = app.buttons.matching(NSPredicate(format: "label == %@", L("Turn Off Comments")))
         off.element(boundBy: off.count - 1).tap()
-        let on = app.buttons["Turn On Comments"].firstMatch
+        let on = app.buttons[L("Turn On Comments")].firstMatch
         XCTAssertTrue(on.waitFor(timeout: 10))
         on.tap()
         XCTAssertTrue(any(app, "siteComments.list").waitFor(timeout: 10))

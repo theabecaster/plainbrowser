@@ -71,7 +71,8 @@ public final class IntroViewController: UIViewController {
     /// dawn is at the first slide's scene from the first frame.
     public init(update intro: UpdateIntro, slides: [UpdateIntroSlide]? = nil) {
         aiAvailability = { .deviceNotEligible }
-        model = IntroModel(update: intro, slides: (slides ?? intro.slides).map(\.step), icon: AppIcons.current)
+        model = IntroModel(update: intro, slides: (slides ?? intro.slides).map(\.step), icon: AppIcons.current,
+                           rehearsesDefault: WebBrowserEntitlement.isRehearsal && !TestIsolation.isActive)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -140,6 +141,7 @@ public final class IntroViewController: UIViewController {
             model.onFinish = { [weak self] completed in self?.finished(completed: completed) }
             mark.isHidden = true
             markPlace = .gone
+            if model.steps.contains(.defaultBrowser) { watchDefaultBrowser() }
             return
         }
         // Only for the splash; it never takes a touch from the steps' buttons.

@@ -638,6 +638,7 @@ feature (rarely a few), with "New in Plain" in the rings' place, and Done. The f
 | An earlier intro seen | The new one, once | Each is its own |
 | One slide | "New in Plain", the music's glyph; no Skip (the slide's own Not Now or Done is the way out) | Two exits would repeat each other |
 | Two or more slides | The rings after "New in Plain", Skip on every slide but the last | As onboarding |
+| The setup intro (`setup-2026-12`) | The setup pages this person lacks, looking as in the intro ("Setup"; no "New in Plain", no Skip); none lacked: never | Setup is not news |
 | Plain Dev or a Debug build | Settings > About has "Show Update Intro", which shows it now | A fresh install is a new user and would never see it |
 
 While it is up, no tip starts (it takes the launch's tip slot) and the empty-tab default-browser

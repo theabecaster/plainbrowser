@@ -190,7 +190,16 @@ final class IntroModel {
     /// Skip shows on the tour's steps, never on a setup page (Not Now is the way on there), and on
     /// every update slide but the last (whose own exit is the way out; one slide has none).
     var showsSkip: Bool {
-        isUpdate ? steps.count > 1 && !isLastStep : step?.isSetup != true
+        if let step, isSetupPage(step) { return false }
+        return !isUpdate || (steps.count > 1 && !isLastStep)
+    }
+
+    /// The step is one of the setup pages, in the intro or in the update intro made of them: its top
+    /// row says "Setup". Messages' own update intro shows the same account page as news.
+    func isSetupPage(_ step: Step) -> Bool {
+        guard step.isSetup else { return false }
+        if case .update(let intro) = flavor { return intro.id == UpdateIntro.setup.id }
+        return true
     }
 
     /// The steps `step`'s rings count: onboarding's tour and its setup pages are counted apart, so
@@ -229,8 +238,10 @@ final class IntroModel {
     /// The system said Plain already is the default browser: the default-browser step leaves the
     /// intro, unless it is on screen (a step never goes from under the user).
     func dropDefaultBrowserStep() {
-        guard step != .defaultBrowser, !didFinish else { return }
-        steps.removeAll { $0 == .defaultBrowser }
+        // Once it was reached it stays, so the pages after it keep their count.
+        guard !didFinish, let page = steps.firstIndex(of: .defaultBrowser) else { return }
+        if let step, let here = steps.firstIndex(of: step), here >= page { return }
+        steps.remove(at: page)
     }
 
     var isLastStep: Bool { step == steps.last }
@@ -473,6 +484,7 @@ extension UpdateIntroSlide {
     var step: IntroModel.Step {
         switch self {
         case .messages: .messages
+        case .defaultBrowser: .defaultBrowser
         case .inside: .inside
         case .packages: .packages
         }

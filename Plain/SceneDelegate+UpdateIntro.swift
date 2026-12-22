@@ -170,13 +170,13 @@ extension SceneDelegate: UpdateIntroHost {
         browser?.releaseLaunchKeyboard(.updateIntro, reload: reload)
     }
 
-    func presentUpdateIntro(_ intro: UpdateIntro, generation: Int) {
+    func presentUpdateIntro(_ intro: UpdateIntro, slides: [UpdateIntroSlide], generation: Int) {
         (window as? BrowserWindow)?.watchesLaunchInput = false
         // The keyboard draws above every window: after a late check or on a return to Plain it
         // is up, and goes down under the intro (a launch held it down from the first frame).
         if !UpdateIntroAttempt.shared.holdsKeyboard { browser?.holdKeyboardForLateUpdateIntro() }
         guard let windowScene = window?.windowScene else { return }
-        let controller = IntroViewController(update: intro, slides: UpdateIntros.presentedSlides(of: intro))
+        let controller = IntroViewController(update: intro, slides: UpdateIntros.presentedSlides(slides))
         controller.messagesEngine = messagesEngine
         controller.onUpdateExit = { reason in UpdateIntroAttempt.shared.close(reason, generation: generation) }
         let introWindow = UIWindow(windowScene: windowScene)

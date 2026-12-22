@@ -130,8 +130,8 @@ struct StepView: View {
     /// then rings where there is more than one page.
     @ViewBuilder var topRowLeading: some View {
         let rings = model.rings(for: step)
-        let label: (words: String, id: String)? = model.isUpdate ? ("New in Plain", "updateIntroNewInPlain")
-            : step.isSetup ? ("Setup", "introSetup") : nil
+        let label: (words: String, id: String)? = model.isSetupPage(step) ? ("Setup", "introSetup")
+            : model.isUpdate ? ("New in Plain", "updateIntroNewInPlain") : nil
         HStack(spacing: 10) {
             if let label {
                 Text(label.words)

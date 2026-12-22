@@ -20093,5 +20093,7 @@ default browser, then the account.
   once; reaching the browser then takes Skip Tour, Not Now, Not Now. Still never: an alert, sheet,
   badge or notification for either, anything over a page, anything once Plain was ever the default,
   or an unprompted account ask after the intro.
+- **Existing testers see the pages they lack, once** (`UpdateIntro.setup`,
+  docs/research/update-intro.md, "Setup").
 - `IntroGate.finishedAtKey` keeps when the intro ended, for the later asks planned in the search
   sheet.

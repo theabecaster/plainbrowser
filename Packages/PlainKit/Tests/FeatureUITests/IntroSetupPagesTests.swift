@@ -167,6 +167,10 @@ import Testing
         up.defaultProven()
         #expect(up.step == .defaultBrowser)
         #expect(up.defaultPage == .done)
+        // Behind the account page it stays: the rings there keep their count.
+        up.defaultMainTapped()
+        up.dropDefaultBrowserStep()
+        #expect(up.rings(for: .messages).count == 2)
     }
 
     /// VoiceOver's escape does what Not Now does, and Next once done.

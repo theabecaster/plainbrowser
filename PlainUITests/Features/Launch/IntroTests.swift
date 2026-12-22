@@ -507,6 +507,25 @@ final class IntroTests: XCTestCase {
         assertSearchFieldFocused(app)
     }
 
+    /// A tap on Continue with Email by mistake: a way on is in sight and works with the keyboard up,
+    /// also at a size where the form has no room for its own Not Now.
+    func testTheAccountPageAlwaysHasAWayOn() {
+        for size in ["UICTContentSizeCategoryL", "UICTContentSizeCategoryAccessibilityXL"] {
+            let app = launch(["-PlainIntroMessages", "-UIPreferredContentSizeCategoryName", size])
+            app.buttons["introSkip"].tap()
+            XCTAssertTrue(app.buttons["introMessagesEmail"].waitFor(timeout: 5))
+            app.buttons["introMessagesEmail"].tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 5))
+            RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+            let top = app.buttons["introTopNotNow"]
+            let way = top.exists ? top : app.buttons["introNotNow"]
+            XCTAssertTrue(way.isHittable, "no way on at \(size)")
+            way.tap()
+            assertSearchFieldFocused(app)
+            app.terminate()
+        }
+    }
+
     /// Settings' own way to the choice, first in its section, whenever Plain is not the default.
     func testSettingsOffersTheDefaultBrowser() {
         let app = XCUIApplication.isolated()

@@ -275,7 +275,9 @@ public nonisolated enum DefaultBrowserStatus {
     public static func beginIntroTrip(now: Date = .now, defaults: UserDefaults = TestIsolation.defaults) -> Trip {
         if let awaited = pendingTrip(defaults: defaults), !inFlight.withLock({ $0.busy }) { return awaited }
         let trips = defaults.integer(forKey: introTripsKey)
-        guard trips < FixedChoices.defaultBrowserIntroTrips else { return Trip(asked: nil, counted: false) }
+        guard trips < FixedChoices.defaultBrowserIntroTrips,
+              answers(since: now.addingTimeInterval(-budgetSpan), defaults: defaults).count < FixedChoices.defaultBrowserIntroAnswers
+        else { return Trip(asked: nil, counted: false) }
         defaults.set(trips + 1, forKey: introTripsKey)
         markAskOnReturn(now: now, defaults: defaults)
         return Trip(asked: now, counted: true)
@@ -294,6 +296,14 @@ public nonisolated enum DefaultBrowserStatus {
         guard defaults.object(forKey: askOnReturnKey) as? Date == asked else { return false }
         defaults.removeObject(forKey: askOnReturnKey)
         return true
+    }
+
+    /// The system said Plain is the default to a read asked for by `trip`, or by a later one: a read
+    /// from before it leaves the trip's ask in place (`record`).
+    static func proves(_ trip: Trip, defaults: UserDefaults = TestIsolation.defaults) -> Bool {
+        guard let asked = trip.asked, defaults.object(forKey: askOnReturnKey) == nil, cached(defaults: defaults) == true,
+              let answered = defaults.object(forKey: answeredAtKey) as? Date else { return false }
+        return answered >= asked
     }
 
     /// The answer to `trip`, asked once whoever comes first: the browser under an update intro
@@ -368,15 +378,19 @@ public nonisolated enum DefaultBrowserStatus {
         if reading == .isDefault || reading == .notDefault { noteSystemAnswer(now: now(), defaults: defaults) }
         // A web link proved "is the default" while the system was asked: that answer is newer.
         if let answered = defaults.object(forKey: answeredAtKey) as? Date, answered > askedAt {
-            NotificationCenter.default.post(name: DefaultBrowserPrompts.changed, object: nil)
+            await postChanged()
             return true
         }
         if record(reading, now: now(), askedAt: askedAt, defaults: defaults) {
-            DefaultBrowserPrompts.dismissEmptyTabCard(defaults: defaults)
-        } else {
-            NotificationCenter.default.post(name: DefaultBrowserPrompts.changed, object: nil)
+            defaults.set(true, forKey: DefaultBrowserPrompts.cardDismissedKey)
         }
+        await postChanged()
         return true
+    }
+
+    /// On the main thread, though the read ran off it: views listen.
+    private static func postChanged() async {
+        await MainActor.run { NotificationCenter.default.post(name: DefaultBrowserPrompts.changed, object: nil) }
     }
 
     /// Returns once no read is under way.

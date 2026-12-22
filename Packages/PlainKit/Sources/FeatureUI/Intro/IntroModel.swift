@@ -129,6 +129,13 @@ final class IntroModel {
     /// keyboard (`IntroLayout.windowHeight`).
     var typingOnPhone: Bool { mode == .phone && step == .messages && messagesEngaged }
 
+    /// The sign-in's own Not Now is out of sight: a field is open and it doesn't fit over the
+    /// keyboard. The top row has it meanwhile, where there is no Skip: there is always a way on.
+    var formHidesNotNow = false {
+        didSet { if formHidesNotNow != oldValue { onTypingChange?() } }
+    }
+    var showsTopNotNow: Bool { step == .messages && formHidesNotNow && !showsSkip }
+
     /// The view controller moves the dawn window when `typingOnPhone` changes (the steps' SwiftUI
     /// reports it: the flow lives in the step).
     @ObservationIgnored var onTypingChange: (() -> Void)?
@@ -306,6 +313,9 @@ final class IntroModel {
         }
     }
 
+    /// This launch goes on at the setup page an earlier one was killed on: no tour page comes.
+    var resumes: Bool { resumeStep != nil }
+
     /// Onboarding's Skip Tour goes to the first setup page, and with none ends the intro, as an
     /// update intro's Skip does.
     func skip() {
@@ -329,7 +339,8 @@ final class IntroModel {
         case .asking, .away:
             if rehearsesDefault { return defaultProven() }
             let trip = DefaultBrowserStatus.beginIntroTrip(defaults: defaults)
-            defaultTrip = trip
+            // Tapped twice, it is one trip: the first tap's.
+            if trip.asked == nil || defaultTrip?.asked != trip.asked { defaultTrip = trip }
             defaultPage = .away
             openDefaultApps { [weak self, defaults] opened in
                 guard !opened else { return }
@@ -345,23 +356,30 @@ final class IntroModel {
     /// left, draws nothing.
     func returnedFromSettings(_ answer: DefaultBrowserStatus.TripAnswer, trip: DefaultBrowserStatus.Trip) {
         guard step == .defaultBrowser, defaultPage == .away, defaultTrip == trip else { return }
-        defaultTrip = nil
         switch answer {
         case .isDefault: defaultProven()
-        case .notDefault: defaultPage = .asking
+        case .notDefault:
+            defaultTrip = nil
+            defaultPage = .asking
+        // The trip is kept: another window may still prove it.
         case .unknown: defaultPage = .unknown
         }
     }
 
-    /// A read this page did not ask for says Plain is the default. Not during a trip: only the
-    /// answer to that one counts, since the person may be choosing another browser.
+    /// A read this page did not ask for says Plain is the default. During or after a trip, only one
+    /// from after it began: the person may have been choosing another browser.
     func defaultFoundProven() {
-        if defaultPage == .asking { defaultProven() }
+        switch defaultPage {
+        case .asking: defaultProven()
+        case .away, .unknown:
+            if let defaultTrip, DefaultBrowserStatus.proves(defaultTrip, defaults: defaults) { defaultProven() }
+        case .done: break
+        }
     }
 
     /// Plain is the default: the page says so. The one way into `done`.
     private func defaultProven() {
-        guard step == .defaultBrowser, defaultPage == .asking || defaultPage == .away else { return }
+        guard step == .defaultBrowser, defaultPage != .done else { return }
         defaultTrip = nil
         defaultPage = .done
         Haptic.success.play()
@@ -370,6 +388,9 @@ final class IntroModel {
     /// The default page's Not Now: only while it asks (it fades with the answer).
     func defaultNotNow() {
         guard step == .defaultBrowser, defaultPage == .asking || defaultPage == .away else { return }
+        // Nobody waits for the trip's answer any more: the system isn't asked for it.
+        if let asked = defaultTrip?.asked { DefaultBrowserStatus.cancelAskOnReturn(asked, defaults: defaults) }
+        defaultTrip = nil
         notNow()
     }
 
@@ -420,7 +441,11 @@ final class IntroModel {
         } else if step == .messages {
             notNow()
         } else if step == .defaultBrowser {
-            if defaultPage == .done { next() } else { notNow() }
+            switch defaultPage {
+            case .asking, .away: defaultNotNow()
+            case .done: next()
+            case .unknown: notNow()
+            }
         } else {
             finish(completed: false, reason: .escape)
         }
@@ -442,6 +467,7 @@ final class IntroModel {
         if next != step {
             slideGeneration += 1
             messagesLine = nil
+            formHidesNotNow = false
         }
         withAnimation(Motion.prefersCrossfade ? IntroMotion.crossfade : IntroMotion.exit) { step = next }
         onStepChange?(next)

@@ -11,6 +11,7 @@ import SwiftUI
 struct DefaultBrowserStep: View {
     @Bindable var model: IntroModel
     @Environment(\.dynamicTypeSize) private var typeSize
+    @AccessibilityFocusState private var headingFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -42,7 +43,7 @@ struct DefaultBrowserStep: View {
 
     private func words(example: Bool) -> some View {
         VStack(spacing: 0) {
-            DefaultBrowserHeadline(model: model)
+            DefaultBrowserHeadline(model: model, focused: $headingFocused)
                 .entrance(2)
             if example {
                 // Shown, not told: a link from another app opening in Plain, already blocked.
@@ -101,10 +102,11 @@ struct DefaultBrowserMark: View {
 
 /// "Make Plain your default", and "Plain is your default" once the system said so. Both are laid out
 /// all the time, on the same last line, so the page keeps its height and only the first line's words
-/// change; VoiceOver has one heading, told and focused as it changes.
+/// change; VoiceOver has one heading, which takes its focus as it changes.
 struct DefaultBrowserHeadline: View {
     var model: IntroModel
-    @AccessibilityFocusState private var focused: Bool
+    /// The page's one heading focus: a second on the same words would fight it.
+    var focused: AccessibilityFocusState<Bool>.Binding
 
     var body: some View {
         let done = model.defaultPage == .done
@@ -119,14 +121,18 @@ struct DefaultBrowserHeadline: View {
         .accessibilityLabel(done ? "Plain is your default" : "Make Plain your default")
         .accessibilityAddTraits(.isHeader)
         .accessibilityIdentifier("introDefaultHeadline")
-        .accessibilityFocused($focused)
+        .accessibilityFocused(focused)
         .onChange(of: done) {
             guard done, UIAccessibility.isVoiceOverRunning else { return }
-            AccessibilityNotification.Announcement("Plain is your default").post()
+            // The focus says the words; already there, it would say nothing.
+            if focused.wrappedValue {
+                AccessibilityNotification.Announcement("Plain is your default").post()
+                return
+            }
             // After VoiceOver has put its own focus back on the return to Plain.
             Task {
                 try? await Task.sleep(for: .milliseconds(150))
-                focused = true
+                focused.wrappedValue = true
             }
         }
     }

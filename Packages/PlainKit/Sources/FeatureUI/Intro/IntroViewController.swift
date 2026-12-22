@@ -26,7 +26,8 @@ public final class IntroViewController: UIViewController {
     /// says Messages can't be reached.
     public var messagesEngine: IntroMessagesEngine?
 
-    private let model: IntroModel
+    /// Read by the tests.
+    let model: IntroModel
     private let dawn = DawnView()
     private let mark = StemMarkView(shadowed: true)
     private lazy var steps = UIHostingController(rootView: IntroStepsView(model: model))
@@ -387,10 +388,13 @@ public final class IntroViewController: UIViewController {
         splashInterval = nil
         // Is Plain the default browser already (picked before its first launch)? Asked off the
         // main thread, out of the launch; the answer is in long before the last step.
-        if model.steps.contains(.defaultBrowser) { Task { await DefaultBrowserPrompts.refreshStatusIfDue() } }
+        // Not when Plain was killed during a trip to Settings: that page asks, and says the answer.
+        if model.steps.contains(.defaultBrowser), !(model.resumes && DefaultBrowserStatus.pendingTrip() != nil) {
+            Task { await DefaultBrowserPrompts.refreshStatusIfDue() }
+        }
         // The first step waits a moment at most for the model's answer; without it the intro goes
         // on with no Browse for Me step. The answer is almost always in by now.
-        guard model.aiAvailability == nil, let firstAnswer else {
+        guard !model.resumes, model.aiAvailability == nil, let firstAnswer else {
             model.start()
             return
         }
@@ -442,8 +446,9 @@ public final class IntroViewController: UIViewController {
         // Skip's inset and width (which grows with the text size), then the glyph's target. An
         // update intro's last slide has no Skip: the inset alone.
         // The words' width at the default size: "Skip Tour", or "Skip" (`StepView.skipButton`).
-        let words: CGFloat = model.isUpdate || traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? 33 : 77
-        let skip = model.showsSkip ? max(44, UIFontMetrics(forTextStyle: .body).scaledValue(for: words) + 2 * IntroLayout.controlPadding) : 0
+        let words: CGFloat = model.showsTopNotNow ? 66
+            : model.isUpdate || traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? 33 : 77
+        let skip = model.showsSkip || model.showsTopNotNow ? max(44, UIFontMetrics(forTextStyle: .body).scaledValue(for: words) + 2 * IntroLayout.controlPadding) : 0
         let glyph = max(44, UIFontMetrics(forTextStyle: .body).scaledValue(for: 22) + 2 * IntroLayout.controlPadding)
         return IntroLayout.rowInset + skip + glyph
     }
@@ -596,7 +601,8 @@ public final class IntroViewController: UIViewController {
     /// The update intro comes in as the splash's window goes: the paper and the settled dawn
     /// fade in, then the slide's parts arrive. No zoom: the dive already carried the movement.
     private func arrive() {
-        guard let first = model.steps.first else { return }
+        // Its only page left before it showed (Plain just turned out to be the default): over, unseen.
+        guard let first = model.steps.first else { return model.finish(completed: false) }
         IntroMusic.prepare()
         view.layoutIfNeeded()
         dawn.apply(scene(first))
@@ -638,16 +644,19 @@ public final class IntroViewController: UIViewController {
         presentedViewController?.dismiss(animated: false)
     }
 
+    /// Escape acts in an update intro and on onboarding's setup pages; the tour is not left by it.
+    private var escapes: Bool { isUpdate || model.step?.isSetup == true }
+
     /// The escape gesture (VoiceOver) and Esc: an update intro's Skip where it shows, else the
-    /// slide's own way out.
+    /// page's own way out (Not Now on a setup page).
     override public func accessibilityPerformEscape() -> Bool {
-        guard isUpdate else { return super.accessibilityPerformEscape() }
+        guard escapes else { return super.accessibilityPerformEscape() }
         model.escape()
         return true
     }
 
     override public var keyCommands: [UIKeyCommand]? {
-        guard isUpdate else { return super.keyCommands }
+        guard escapes else { return super.keyCommands }
         let escape = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(escapePressed))
         escape.wantsPriorityOverSystemBehavior = true
         return [escape]

@@ -126,7 +126,8 @@ struct MessagesForm: View {
                     finished: { model.passportEnded(.finished, generation: generation) }
                 ),
                 scroll: scroll,
-                room: room
+                room: room,
+                notNowHidden: { model.formHidesNotNow = $0 }
             )
             .onChange(of: flow.stage, initial: true) { _, stage in
                 // A banned account ends the step (and an update intro) at once.

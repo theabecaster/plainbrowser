@@ -131,6 +131,8 @@ extension StepView {
             MusicToggle(on: .paper)
             if model.showsSkip {
                 skipButton(on: .paper)
+            } else if model.showsTopNotNow {
+                topNotNow(on: .paper)
                     .padding(.trailing, -IntroLayout.controlPadding)
             }
         }
@@ -290,8 +292,7 @@ extension StepView {
                 MessagesHeading(model: model)
                     .accessibilityFocused($headingFocused)
             case .defaultBrowser:
-                DefaultBrowserHeadline(model: model)
-                    .accessibilityFocused($headingFocused)
+                DefaultBrowserHeadline(model: model, focused: $headingFocused)
                     .entrance(2)
             case .packages:
                 PackagesHeading()

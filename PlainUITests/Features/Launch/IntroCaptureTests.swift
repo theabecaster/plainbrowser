@@ -113,7 +113,14 @@ final class IntroCaptureTests: XCTestCase {
         XCTAssertTrue(app.buttons["introMessagesApple"].waitFor(timeout: 5))
         pause(2)
         shot("setup-3-account", app)
-        app.buttons["introNotNow"].tap()
+        app.buttons["introMessagesEmail"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 5))
+        pause(2)
+        shot("setup-3b-account-email", app)
+        let top = app.buttons["introTopNotNow"]
+        let way = top.exists ? top : app.buttons["introNotNow"]
+        XCTAssertTrue(way.isHittable, "no way on with the email field open")
+        way.tap()
         XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 8))
         app.terminate()
 

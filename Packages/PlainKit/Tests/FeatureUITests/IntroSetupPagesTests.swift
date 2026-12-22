@@ -178,6 +178,74 @@ import Testing
         #expect(model.defaultPage == .unknown)
     }
 
+    /// Two taps before Settings fails to open: the page still asks, and the trip cost nothing.
+    @Test func aDoubleTapWhenSettingsDoesNotOpen() {
+        let defaults = freshDefaults()
+        let model = intro(defaults: defaults)
+        _ = onDefaultPage(model)
+        var answers: [@MainActor (Bool) -> Void] = []
+        model.openDefaultApps = { answers.append($0) }
+        model.defaultMainTapped()
+        model.defaultMainTapped()
+        for answer in answers { answer(false) }
+        #expect(model.defaultPage == .asking)
+        #expect(model.defaultTrip == nil)
+        #expect(defaults.integer(forKey: DefaultBrowserStatus.introTripsKey) == 0)
+    }
+
+    /// Another window's read, asked for after this page's trip began, proves it here too.
+    @Test func anotherWindowsYesAfterTheTripIsShown() {
+        for unknownFirst in [false, true] {
+            let defaults = freshDefaults()
+            let model = intro(defaults: defaults)
+            _ = onDefaultPage(model)
+            model.defaultMainTapped()
+            if unknownFirst, let trip = model.defaultTrip { model.returnedFromSettings(.unknown, trip: trip) }
+            // A read from before the trip: not its answer.
+            DefaultBrowserStatus.record(.isDefault, askedAt: .distantPast, defaults: defaults)
+            model.defaultFoundProven()
+            #expect(model.defaultPage != .done)
+            DefaultBrowserStatus.record(.isDefault, defaults: defaults)
+            model.defaultFoundProven()
+            #expect(model.defaultPage == .done)
+        }
+    }
+
+    /// Not Now during a trip: the system is not asked about it later.
+    @Test func notNowDuringATripForgetsTheAsk() {
+        let defaults = freshDefaults()
+        let model = intro(defaults: defaults)
+        _ = onDefaultPage(model)
+        model.defaultMainTapped()
+        model.defaultNotNow()
+        #expect(model.step == .messages)
+        #expect(defaults.object(forKey: DefaultBrowserStatus.askOnReturnKey) == nil)
+    }
+
+    /// While the form hides its own Not Now, the account page's top row has one.
+    @Test func theAccountPageAlwaysHasAWayOn() {
+        let model = intro(defaultPage: false)
+        model.start()
+        model.formHidesNotNow = true
+        #expect(!model.showsTopNotNow, "the tour has Skip Tour")
+        model.skip()
+        #expect(model.step == .messages && !model.showsTopNotNow)
+        model.formHidesNotNow = true
+        #expect(model.showsTopNotNow)
+    }
+
+    /// An update intro whose only page leaves before it shows ends; its window never stays, empty.
+    @Test func anUpdateIntroWithNoPageLeftEnds() async {
+        let controller = IntroViewController(update: .setup, slides: [.defaultBrowser])
+        var exits = 0
+        controller.onUpdateExit = { _ in exits += 1 }
+        controller.loadViewIfNeeded()
+        controller.model.dropDefaultBrowserStep()
+        controller.viewDidAppear(false)
+        for _ in 0..<100 where exits == 0 { try? await Task.sleep(for: .milliseconds(20)) }
+        #expect(exits == 1)
+    }
+
     /// Settings did not open: the page still asks, and the trip cost nothing.
     @Test func settingsThatDidNotOpenLeaveThePageAsking() {
         let defaults = freshDefaults()

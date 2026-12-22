@@ -92,6 +92,9 @@ struct StepView: View {
             if model.showsSkip {
                 skipButton(on: .sky)
                     .padding(.trailing, IntroLayout.rowInset)
+            } else if model.showsTopNotNow {
+                topNotNow(on: .sky)
+                    .padding(.trailing, IntroLayout.rowInset)
             } else {
                 // The glyphs keep Skip's inset from the window's edge.
                 Color.clear.frame(width: IntroLayout.rowInset, height: 1)
@@ -124,6 +127,23 @@ struct StepView: View {
         .accessibilityIdentifier("introSkip")
         .accessibilityLabel(model.isUpdate ? "Skip" : "Skip Tour")
         .accessibilityHint(model.isUpdate ? "Ends the introduction" : "")
+    }
+
+    /// The account page's Not Now while the form has no room for its own (`formHidesNotNow`), as Skip
+    /// looks.
+    func topNotNow(on ground: MusicToggle.Ground) -> some View {
+        Button { model.messagesNotNow() } label: {
+            Text("Not Now")
+                .font(.body.weight(.semibold))
+                .lineLimit(1)
+                .foregroundStyle(ground == .sky ? Color.white : IntroStyle.text)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+                .padding(.horizontal, IntroLayout.controlPadding)
+                .frame(minHeight: 44)
+                .contentShape(.rect.inset(by: -IntroLayout.targetOutset))
+        }
+        .accessibilityIdentifier("introTopNotNow")
+        .transition(.opacity.animation(Motion.quick))
     }
 
     /// The tour's rings; for a setup page or an update intro, the words that say why it is here,

@@ -20080,7 +20080,8 @@ default browser, then the account.
   so (`UIApplication.isDefault`). Not chosen: the page still asks, with no comment. No answer
   (rate-limited, failed): it claims nothing and offers the way on.
 - **The system answers four times a year,** so the intro asks after at most two trips
-  (`FixedChoices.defaultBrowserIntroTrips`); a third trip opens Settings and offers the way on.
+  (`FixedChoices.defaultBrowserIntroTrips`), and only while fewer than three answers came in the
+  last year; any other trip opens Settings and offers the way on.
 - **Plain Dev rehearses.** It has no entitlement, so its button plays the answered page without
   opening Settings, for judging the design. The rule is that build's exact bundle id, never "not
   entitled": no other build can show a false success (`IntroSetupPagesTests`).

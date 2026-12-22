@@ -239,6 +239,17 @@ import Testing
         #expect(system.calls == 2)
     }
 
+    /// Someone who used Plain before the page existed may have spent answers: one of the four stays.
+    @Test func theIntroKeepsOneOfTheYearsAnswers() {
+        let start = start
+        for (spent, asks) in [(2, true), (3, false)] {
+            let defaults = freshDefaults()
+            for day in 0..<spent { DefaultBrowserStatus.noteSystemAnswer(now: start.addingTimeInterval(Double(day) * 86_400), defaults: defaults) }
+            let trip = DefaultBrowserStatus.beginIntroTrip(now: start.addingTimeInterval(30 * 86_400), defaults: defaults)
+            #expect((trip.asked != nil) == asks)
+        }
+    }
+
     /// Trying again while the system answers the first trip is a second one: the limit holds.
     @Test func aRetryDuringTheAskCounts() async {
         nonisolated(unsafe) let defaults = freshDefaults()

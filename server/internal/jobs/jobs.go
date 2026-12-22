@@ -22,6 +22,11 @@ type Job struct {
 	Name     string
 	Interval time.Duration
 	Run      func(ctx context.Context) error
+	// Leased says the job leases its own work in the database and waits on
+	// the network. It runs beside the other jobs, one run at a time in this
+	// process, and holds no connection and no advisory lock while it runs:
+	// its leases are what keeps a second replica from doubling the work.
+	Leased bool
 }
 
 // Runner schedules jobs.
@@ -34,11 +39,15 @@ type Runner struct {
 	jobs    []Job
 	lastRun map[string]time.Time
 	wake    chan string
+	// beside holds the leased jobs now running; true: woken meanwhile, so
+	// it runs once more.
+	beside map[string]bool
+	wg     sync.WaitGroup
 }
 
 // New returns a runner with no jobs.
 func New(pool *pgxpool.Pool, c clock.Clock, log *slog.Logger) *Runner {
-	return &Runner{Pool: pool, Clock: c, Log: log, lastRun: map[string]time.Time{}, wake: make(chan string, 64)}
+	return &Runner{Pool: pool, Clock: c, Log: log, lastRun: map[string]time.Time{}, wake: make(chan string, 64), beside: map[string]bool{}}
 }
 
 // Add registers a job. Call before Run.
@@ -56,10 +65,12 @@ func (r *Runner) Wake(name string) {
 	}
 }
 
-// Run is the scheduler loop. It returns when ctx ends.
+// Run is the scheduler loop. It returns when ctx ends and the leased jobs
+// have stopped.
 func (r *Runner) Run(ctx context.Context) {
 	t := time.NewTicker(60 * time.Second)
 	defer t.Stop()
+	defer r.wg.Wait()
 	r.Tick(ctx)
 	for {
 		select {
@@ -68,9 +79,40 @@ func (r *Runner) Run(ctx context.Context) {
 		case <-t.C:
 			r.Tick(ctx)
 		case name := <-r.wake:
-			_ = r.RunNow(ctx, name)
+			if j := r.job(name); j != nil && j.Leased {
+				r.start(ctx, *j)
+			} else {
+				_ = r.RunNow(ctx, name)
+			}
 		}
 	}
+}
+
+// start runs a leased job on its own goroutine. While one runs, any number
+// of starts add one run after it.
+func (r *Runner) start(ctx context.Context, j Job) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, running := r.beside[j.Name]; running {
+		r.beside[j.Name] = true
+		return
+	}
+	r.beside[j.Name] = false
+	r.wg.Add(1)
+	go func() {
+		defer r.wg.Done()
+		for {
+			_ = r.runJob(ctx, j)
+			r.mu.Lock()
+			if !r.beside[j.Name] || ctx.Err() != nil {
+				delete(r.beside, j.Name)
+				r.mu.Unlock()
+				return
+			}
+			r.beside[j.Name] = false
+			r.mu.Unlock()
+		}
+	}()
 }
 
 // Tick runs every job whose interval has passed since this process last
@@ -87,20 +129,29 @@ func (r *Runner) Tick(ctx context.Context) {
 		if ran && now.Sub(last) < j.Interval {
 			continue
 		}
+		if j.Leased {
+			r.start(ctx, j)
+			continue
+		}
 		_ = r.runJob(ctx, j)
 	}
 }
 
-// RunNow runs one job by name, whatever its interval.
-func (r *Runner) RunNow(ctx context.Context, name string) error {
+func (r *Runner) job(name string) *Job {
 	r.mu.Lock()
-	var job *Job
+	defer r.mu.Unlock()
 	for i := range r.jobs {
 		if r.jobs[i].Name == name {
-			job = &r.jobs[i]
+			j := r.jobs[i]
+			return &j
 		}
 	}
-	r.mu.Unlock()
+	return nil
+}
+
+// RunNow runs one job by name, whatever its interval, and waits for it.
+func (r *Runner) RunNow(ctx context.Context, name string) error {
+	job := r.job(name)
 	if job == nil {
 		return fmt.Errorf("jobs: no job %q", name)
 	}
@@ -112,6 +163,9 @@ func lockKey(name string) int64 {
 }
 
 func (r *Runner) runJob(ctx context.Context, j Job) error {
+	if j.Leased {
+		return r.record(ctx, j)
+	}
 	conn, err := r.Pool.Acquire(ctx)
 	if err != nil {
 		return err
@@ -130,6 +184,11 @@ func (r *Runner) runJob(ctx context.Context, j Job) error {
 			_ = conn.Conn().Close(context.WithoutCancel(ctx))
 		}
 	}()
+	return r.record(ctx, j)
+}
+
+// record runs the job and writes its job_runs row.
+func (r *Runner) record(ctx context.Context, j Job) error {
 	r.mu.Lock()
 	r.lastRun[j.Name] = r.Clock.Now()
 	r.mu.Unlock()
@@ -143,7 +202,7 @@ func (r *Runner) runJob(ctx context.Context, j Job) error {
 			ON CONFLICT (name) DO UPDATE SET last_run_at = $2, last_error = $3`, j.Name, now, classOf(runErr))
 		return runErr
 	}
-	_, err = r.Pool.Exec(wctx, `INSERT INTO job_runs (name, last_ok_at, last_run_at, last_error) VALUES ($1, $2, $2, NULL)
+	_, err := r.Pool.Exec(wctx, `INSERT INTO job_runs (name, last_ok_at, last_run_at, last_error) VALUES ($1, $2, $2, NULL)
 		ON CONFLICT (name) DO UPDATE SET last_ok_at = $2, last_run_at = $2, last_error = NULL`, j.Name, now)
 	return err
 }

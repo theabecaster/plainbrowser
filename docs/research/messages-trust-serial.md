@@ -81,31 +81,39 @@ them get the first row's number (fault 9).
 
 ### 2.3 A refused write
 
-Every event that must not be lost is put in the account's kept list **before** its transaction, with an
-id, and taken out when that id commits or proves not to fit. So a failure, a session that ends in the
-middle, or a new session of the same account all find it there. Running one that did commit changes
-nothing.
-
-| Event | Kept | What the phone does meanwhile |
+| Event | When the store refuses it | What the phone does meanwhile |
 |---|---|---|
-| A person's Accept or check | Yes, whole: the candidate's hash, the key, the first list of an Add | The old state stands. The card still waits |
-| A list or record entry that ends in a hold | Yes, whole, with its lists | The pin counts as `changed` in memory: nothing is sent to it or shown from it |
-| A `device_list` or `account_deleted` queue row | No: the row is not done and comes again | The queue waits at that row, as today when its commit fails |
-| Anything else | No: the next fetch brings it again | The old state stands. The caller is told "not stored" (5.2) |
+| A person's act: Accept, a matched code, Add | It throws. Nothing changed, in memory or on disk, and nothing is kept | The old state stands. The person sees that it failed and taps again |
+| A list or record entry that ends in a hold | Kept whole in memory, with its lists, and tried again | The pin counts as `changed` in memory: nothing is sent to it or shown from it |
+| A `device_list` or `account_deleted` queue row | Not kept: the row is not done and comes again | The queue waits at that row. If it ends in a hold, that hold counts in memory |
+| Anything else | Not kept: the next fetch brings it again | The old state stands. The caller is told "not stored" (5.2) |
 
-- **Memory may only be stricter than the disk, never more trusting.** The one exception to "memory
-  follows the commit" is a refused hold.
-- **Kept events run first**, oldest first, in the next transaction for that account, through the same
-  rule on the state as it is then.
-- **None replaces another.** "K1 checked", "K2 arrived", "Accept K2" must run in that order. Lists that
-  extend a kept candidate join its event. At eight events for one account, a further act of the person
-  fails with the error a full disk gives today, and a further list is not kept but the pin stays held.
-- The retry is the one drafts and receipts have (`retryOwedWritesLater`, with its growing waits), so a
-  full disk is never tried in a tight loop.
-- Kept events are tried once more before every capture of leftovers: Sign Out, an account switch
-  (`Account` 464) and `LedgerRecovery` 587.
-- A process that ends before the disk takes them loses them, as with drafts. It fails safe for a person's
-  act: the card waits again. A lost hold comes back with the next list or record.
+**A person's act has one outcome, in the call that made it:** committed, or thrown.
+
+- It is never in a shared list, so nothing can run it a second time, later, or on another state. A second
+  tap is a new act, decided against what is true then.
+- While it waits for lists, or behind a kept list that needs some, it lives in its caller's own call. When
+  the lists are in, it is decided again from the current state.
+- The session or the store gone meanwhile: it throws.
+- It does not need the record to be safe. When the stored record does not decode, its choice is made
+  against "nobody" (section 4), which never replaces another phone's check. A read that fails still fails
+  the act.
+
+**What fails closed is a hold.** Memory may only be stricter than the disk, never more trusting. The one
+exception to "memory follows the commit" is a refused hold.
+
+- It stops sends, and outlives a change of session on the same account.
+- It ends only when what it holds is settled: its own list or entry gets its final decision, a queue row
+  for that friend is decided, or a commit leaves the stored pin on that same change, held or taken. An act
+  or a look that changed nothing never ends it.
+- Kept lists and entries run first, oldest first, in the next transaction for that account. At eight for
+  one account a further one is not kept, but the pin stays held.
+- The retry is the one drafts and receipts have (`retryOwedWritesLater`, with its growing waits), so a full
+  disk is never tried in a tight loop.
+- A process that ends before the disk takes a hold loses it. It comes back with the next list or record.
+
+Before a capture of leftovers (Sign Out, a switch, a recovery) the calls under way end first. There is
+nothing else to add: an act that committed has its choice in the pending changes, one that failed has none.
 
 ### 2.4 No work when nothing changes
 
@@ -244,9 +252,7 @@ version 1.
 | P13 | none | Add with a list, no code | L2 to L4 | see there | the friend is added |
 | P14 | T(K), V(K) | Add with a list of K, no code | no change | – | the friend is added |
 | P15 | T, V, H | Add or check of a key that is not the one asked about | no change | – | the check starts again, as today |
-| P16 | another pin | **Kept** check of K | as an entry `checked` K (R5 to R8, R15) | `checked` K; none where R6 fits | as there |
-| P17 | none | **Kept** check or Add | P12, P13 with its kept list | as there | as there |
-| S1 | any | Account deleted | same, plus deleted. A contact with no pin is only marked | – | as today |
+| S1 | any | Account deleted | same, plus deleted. With no pin the contact is marked, and made first when there is none; a first list later gives a deleted pin | – | as today |
 | S2 | none | Account deleted, last list known | T(K), deleted | – | as today |
 | S3 | any | Earlier lists that link to the pin | same, more history | – | nothing |
 | S4 | H | Start-up look at holds | Hk, Hr: R12 to R14 if E fits. Else, if the friend was never checked, L14 or L15. Else no change | as there | as there |
@@ -257,6 +263,9 @@ version 1.
 `MessageItem.KeyChange`, `MessagesService` and `acceptKeyChange` into the event. Read at the tap it would
 be too late: a second change of the same kind can land between the drawing and the tap. When a hold gets a
 new candidate its rows are published again, so the next tap fits.
+
+P16 and P17 were rules for a kept check. No act is kept (2.3), so they are gone. A check of a key that is
+not the one asked about is P15 or P9, always.
 
 ### 3.5 What must hold
 
@@ -346,7 +355,7 @@ updated. R3 and R6 put it back from any phone that has it.
 | `Trust` 425, 431 `offerList`, first contact | L2 to L4 |
 | `Trust` 455, 459 `offerList` | L1, L5 to L18 |
 | `Trust` 508 `acceptCandidate` | P1 to P5, with the hash from the card |
-| `Trust` 717 `acceptKeyChange` | The same. The check of its kind (`devicesOnly`) stays |
+| `Trust` 717 `acceptKeyChange` | The same, and it throws when it was not stored (2.3) |
 | `Trust` 580 `applyKeyPolicyToHeld` | S4, all held contacts in one call |
 | `Trust` 601, 608, 644, 661, and 623, 638 through `holdVerified` 709 | R1 to R16. `reconcileTrust`, `heldForVerified` and `holdVerified` go |
 | `Trust` 877 `keepEarlierLists` | S3 |
@@ -387,7 +396,7 @@ read it from memory as "no such device":
 | Enrollment 1421 | throw: setup says it failed, as for any store error | an account ready with no own pin |
 | `Outbox` 729 (`devices_changed`) | `.retry` with the send's own backoff | the same 409 in a loop |
 | `Outbox` 1308 to 1367, 1816 | as offline | "Not Delivered" |
-| `Extras` 118 and `add` | throw the store's error. The check itself is kept | "doesn't match" for a good code |
+| `Extras` 118 and `add` | throw the store's error; nothing is kept | "doesn't match" for a good code |
 | `Typing`, `AcceptProof`, `Media`, `Actions`, `loadPins` | as a fetch that failed | – |
 
 ### 5.3 Places that only read
@@ -421,18 +430,19 @@ helper that sends the same event.
 | aMarkAdoptedDuringAChoicesWriteStands, aChoiceStillToBeWrittenNeverReplacesALaterMark | Reworded: the basis (section 4) |
 | aMarkEndedByAWaitingChoiceStopsNothing | Reworded: E is the record with pending on top |
 | aMarkAdoptedDuringTheReadCounts | Carries over |
-| aVerificationThatCannotBeStoredIsStoredLater | Changed: the pin is **not** verified in memory until stored |
-| anAcceptThatCannotBeStoredSettlesItsRowLater | Changed: the card waits until stored, then settles once |
+| aVerificationThatCannotBeStoredIsStoredLater | Changed: it throws, nothing changed; a second try lands whole |
+| anAcceptThatCannotBeStoredSettlesItsRowLater | Changed: it throws, the card waits; a second tap settles it once |
 | aTrustChoiceThatCannotBeNotedReachesTheAccountLater | Changed: neither the pin nor the choice lands alone |
-| aCheckTheDiskRefusedOutlivesALaterHold | Carries over (kept events in order) |
+| aCheckTheDiskRefusedOutlivesALaterHold | Gone: a refused check was never made. The friend's next key follows the policy for the state that stands |
 | aKeyThatFollowsAnOwedChoiceNeverReplacesAVerifiedMark | Carries over, both orders |
-| whatIsOwedOutlivesTheSession | Carries over with a kept event |
+| whatIsOwedOutlivesTheSession | Carries over for a hold |
 
 **New, on the engine:** a second decision while the first one's failure is on its way; a session that ends
 during a transaction; a refused hold stops sends, also after the session is replaced; a refused
 `device_list` row comes again, and one that needs lists is not marked done; bootstrap, history and
 enrollment on a full disk; `devices_changed` on a full disk does not loop; an unreadable record; two phones
-that check different keys, with a lost answer; Sign Out with a kept check; the account's own pin.
+that check different keys, with a lost answer; Sign Out right after a refused act; the account's own pin; an
+act that changed nothing leaves a hold; a server that shows an older record after a failed write.
 
 ## 7. Migration
 
@@ -604,18 +614,19 @@ None changes an outcome a person sees, except the third.
 - **L6, L17:** a queue row's place is kept for the row's own list also when that list first waits as a
   fork, and is applied when it is accepted. The exhaustive test found it.
 - **2.3:** a further list is its own kept event instead of joining the one before. The cap of eight is
-  reached sooner. An Add without a code is not kept: the person sees the error and tries again.
+  reached sooner.
 - **2.5:** a stored record that does not decode is not deleted. Decisions that need it fail and ask for a
   sync, whose record replaces it.
 - **3.3:** a record entry whose chain got no answer is judged as if the server had refused: a checked
   friend's pin waits for the person, never for the network.
 - **2.1:** a turn decides all its events before it writes any, so a write that fails for one friend still
   leaves every hold of the turn in memory.
-- **2.3:** a kept act of a person carries the entry it was first made against, so a retry never replaces a
-  mark that came later. The hold of a refused queue row ends when a queue row or a person decides it, or
-  when a change is stored; a look that changes nothing does not end it.
-- **2.3, Sign Out:** what the disk still refuses of a person's acts goes with the leftovers. An Accept that
-  was never decided, because the stored record cannot be read, is the one that is lost.
-- **R5:** when the pin goes back to an earlier key, removals keep the place in the queue they have.
-- **P16:** a kept check of an earlier key gives way also while a later checked key waits with a change.
+- **2.3, history:** a person's refused act was kept and tried again until 2026-12-22. Two reviews showed that
+  most faults left came from that: an act run twice, or later against another state. The lead took it out.
+- **2.5:** the newest record seen is also what the next sync builds on, though the write that followed it
+  failed. An older copy the server shows then is not taken.
+- **R5:** when the pin goes back to an earlier key, every removal it knows keeps its place in the queue, also
+  one from before the list the pin goes back to. Two devices dropped by one list both get the later place.
+- **L5:** the pin's own newest list, out of band, is "no change" also while another list waits. The list
+  rules alone called that "server behind".
 - **L8:** a gap in the server's own answer is final when the pin has not moved back since.

@@ -1343,9 +1343,9 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   (`MessagesEngine+OwedWrites.swift`), and at the next connect: the announcement of a new name or
   photo, noted in the session file so it outlives the run where that file could be saved; drafts, never over a newer draft, a
   send, a delete or a notification reply; receipts, never `read` ones once Read Receipts was turned
-  off. The same account signing in again carries drafts and receipts. Trust holds and
-  trust choices followed the same day (branch `messages-trust-serial`, decisions.md "Messages: one
-  path for a friend's key"). Still open: Drafts and receipts are lost if Plain ends before the disk takes
+  off. The same account signing in again carries drafts and receipts. Trust holds
+  followed the same day; a refused Accept or check now says it failed (branch `messages-trust-serial`,
+  decisions.md "Messages: one path for a friend's key"). Still open: Drafts and receipts are lost if Plain ends before the disk takes
   them, and receipts being written when the session is replaced are lost if that write fails; `resendProfile` and `resendAccountData` (a friend's new
   device) still only log a mark that fails; a snapshot key the Keychain cannot read leaves the old
   trust snapshot in place (`writeTrustSnapshot`, `messages.snapshotKey`). A background refresh that iOS cancels no

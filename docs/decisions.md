@@ -20470,10 +20470,14 @@ faults it ends: `research/messages-trust-serial.md`.
   commit. Only that file can change a pin: the compiler checks it.
 - **Network first.** The rule names the lists it lacks; the caller fetches and asks again, and all is
   read again.
-- **A full disk loses nothing and trusts nothing.** A check or an Accept is kept and tried again with
-  the drafts; until then the old state stands and the card waits. A refused hold holds in memory. A
-  queue row is done in the same write as what it decided, else it comes again. An unreadable record is
-  never "nobody checked".
+- **A refused act fails, and says so** (lead, 2026-12-22). An Accept, a code check or an Add that the disk
+  refuses changes nothing, and nothing of it is kept or tried again: the chat says "That didn't go
+  through. Try again." and the row keeps its Accept. Before, it held until the next launch and was then
+  gone. An error the person sees is better than a yes that is gone at the next launch.
+- **A refused hold still holds,** in memory, and is written again later. It ends only when that same change
+  is settled. A queue row is done in the same write as what it decided, else it comes again. A record that
+  cannot be read is never "nobody checked": a new key is not taken. An act of the person goes on when the
+  record was read but does not decode; its choice never replaces another phone's check.
 - **Four changes a person can notice** (approved with the design):
   1. A key taken by itself on another phone never takes a checked friend's new key here.
   2. A later checked key stays when the record still names an earlier one, and goes back to the record.

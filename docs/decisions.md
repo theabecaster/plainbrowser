@@ -20156,8 +20156,8 @@ default browser, then the account.
   or an unprompted account ask after the intro.
 - **Existing testers see the pages they lack, once** (`UpdateIntro.setup`,
   docs/research/update-intro.md, "Setup").
-- `IntroGate.finishedAtKey` keeps when the intro ended, for the later asks planned in the search
-  sheet.
+- `IntroGate.finishedAtKey` keeps when the intro ended, for the later asks ("Two later asks for the
+  default browser").
 
 ## Dictate waits for the person (2026-12-21)
 
@@ -20187,3 +20187,29 @@ default browser, then the account.
   "Dictation is off. Tap the mic on the keyboard to turn it on.", clear of the keyboard, for 8 s. With
   no on-screen keyboard it still names Settings. This replaces the wording in "Dictate answers every
   tap".
+
+## Two later asks for the default browser (2026-12-21)
+
+The owner asked for the default-browser ask to be "a little bit more annoying", streamlined and
+elegant, in 1.0. After the intro's page, Plain now asks at most twice more.
+
+- **How far "no nags" is loosened.** Before: one start-screen card, which its X ended for good. Now
+  one X ends one ask, and there are two. Still never: an alert, sheet, badge or notification,
+  anything over a page or in a private tab, anything once Plain was ever the default.
+- **A row in the empty search field.** A launch with no page opens the field, which hides the card's
+  button, so most people never saw the card. The row has the card's words. The card stays for the
+  first ask while the field is closed; the two are never in view together.
+- **The dates.** The first from the calendar day after the intro; the last 14 calendar days after the
+  first ended, beside Open Copied Link: a link in hand is when the setting would have helped. Chrome
+  spaces its own promos at least 14 days apart. An ask nobody answers ends after 3 different days in
+  sight (`FixedChoices.defaultBrowserFirstAskDays`, `defaultBrowserLastAskDays`, `defaultBrowserAskDaysSeen`).
+- **One owner.** `DefaultBrowserAsks` turns dates into "which ask"; the shell only places it. A date
+  in the future (the clock was set back) becomes now, so an ask is neither lost nor rushed.
+- **Nothing arrives under a finger.** The row is decided before the sheet's first frame; at launch,
+  while the splash still covers it, because the saved tabs and the system's answer land there. Later
+  news waits for the next opening. It keeps its height when it says "Plain is your default".
+- **A trip ends an ask only once Settings opened,** and costs one of the system's four answers a year,
+  read by the trip code the intro uses (`DefaultBrowserStatus.Trip`). With the four used up, Settings
+  opens and the system is not asked.
+- **People from before the asks.** A card they closed counts as the first ask, ended the day this
+  build first runs. No ask shows until they have met the setup update intro, nor on the day it shows.

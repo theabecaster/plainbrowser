@@ -49,6 +49,7 @@ extension BrowserViewController {
         if tabsUI.start.message != message { tabsUI.start.message = message }
         // A named profile takes the default-browser card's place.
         updateStartOffer(animated: false)
+        profilesMayHaveEndedDefaultAskRow()
     }
 
     /// The window's profile's name while there are two or more profiles; nil with Personal alone,

@@ -11,6 +11,8 @@ import Testing
         let name = "DefaultBrowserStatusTests-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
         defaults.removePersistentDomain(forName: name)
+        // The later asks wait for the setup update intro.
+        UpdateIntroGate.markSeen(.setup, defaults: defaults)
         return defaults
     }
 
@@ -50,20 +52,20 @@ import Testing
         let system = FakeSystem([.isDefault])
         #expect(!(await DefaultBrowserStatus.refreshIfDue(asking: false, defaults: defaults, read: system.read)))
         #expect(system.calls == 0)
-        // Closed card: Plain Dev-like or dismissed, nothing to ask for.
-        defaults.set(true, forKey: DefaultBrowserPrompts.cardDismissedKey)
+        // The asks are over, or Plain Dev: nothing to ask for.
+        DefaultBrowserPrompts.retireAsks(defaults: defaults)
         #expect(!DefaultBrowserPrompts.asksSystem(arguments: [], defaults: defaults, entitled: true))
         #expect(!DefaultBrowserPrompts.asksSystem(arguments: [], defaults: freshDefaults(), entitled: false))
     }
 
-    /// "Is the default" retires the card for good, as closing it does, and drops the intro's offer;
+    /// "Is the default" retires the later asks for good, and drops the intro's offer;
     /// a later "not the default" (switched away) never brings it back, because Plain stops asking.
     @Test func beingTheDefaultRetiresTheCardForGood() async {
         let defaults = freshDefaults()
         let system = FakeSystem([.isDefault])
         #expect(await DefaultBrowserStatus.refreshIfDue(asking: true, defaults: defaults, read: system.read))
-        #expect(defaults.bool(forKey: DefaultBrowserPrompts.cardDismissedKey))
-        #expect(!DefaultBrowserPrompts.showsEmptyTabCard(arguments: [], defaults: defaults, introSeenThisLaunch: false, entitled: true))
+        #expect(defaults.bool(forKey: DefaultBrowserAsks.overKey))
+        #expect(DefaultBrowserPrompts.laterAsk(arguments: [], defaults: defaults, introSeenThisLaunch: false, entitled: true) == nil)
         #expect(!DefaultBrowserPrompts.offersIntroStep(arguments: [], defaults: defaults, entitled: true))
         #expect(!DefaultBrowserPrompts.asksSystem(arguments: [], defaults: defaults, entitled: true))
     }
@@ -82,7 +84,7 @@ import Testing
         let system = FakeSystem([.isDefault])
         let later = start.addingTimeInterval(60)
         #expect(await DefaultBrowserStatus.refreshIfDue(asking: true, now: { later }, defaults: defaults, read: system.read))
-        #expect(defaults.bool(forKey: DefaultBrowserPrompts.cardDismissedKey))
+        #expect(defaults.bool(forKey: DefaultBrowserAsks.overKey))
         #expect(defaults.object(forKey: DefaultBrowserStatus.askOnReturnKey) == nil)
     }
 
@@ -95,7 +97,7 @@ import Testing
         let system = FakeSystem([.rateLimited(retry: retry), .notDefault])
         #expect(await DefaultBrowserStatus.refreshIfDue(asking: true, now: { start }, defaults: defaults, read: system.read))
         #expect(DefaultBrowserStatus.cached(defaults: defaults) == nil)
-        #expect(!DefaultBrowserPrompts.showsEmptyTabCard(arguments: [], defaults: defaults, introSeenThisLaunch: false, entitled: true))
+        #expect(DefaultBrowserPrompts.laterAsk(arguments: [], defaults: defaults, introSeenThisLaunch: false, entitled: true) == nil)
         DefaultBrowserStatus.markAskOnReturn(now: start, defaults: defaults)
         #expect(!DefaultBrowserStatus.isDue(now: retry.addingTimeInterval(-1), defaults: defaults))
         #expect(DefaultBrowserStatus.isDue(now: retry, defaults: defaults))
@@ -124,10 +126,10 @@ import Testing
         let start = start
         let system = FakeSystem([.unavailable, .notDefault])
         #expect(await DefaultBrowserStatus.refreshIfDue(asking: true, now: { start }, defaults: defaults, read: system.read))
-        #expect(!DefaultBrowserPrompts.showsEmptyTabCard(arguments: [], defaults: defaults, introSeenThisLaunch: false, entitled: true))
+        #expect(DefaultBrowserPrompts.laterAsk(arguments: [], defaults: defaults, introSeenThisLaunch: false, entitled: true) == nil)
         let later = start.addingTimeInterval(FixedChoices.defaultBrowserRetryFallback)
         #expect(await DefaultBrowserStatus.refreshIfDue(asking: true, now: { later }, defaults: defaults, read: system.read))
-        #expect(DefaultBrowserPrompts.showsEmptyTabCard(arguments: [], defaults: defaults, introSeenThisLaunch: false, entitled: true))
+        #expect(DefaultBrowserPrompts.laterAsk(arguments: [], defaults: defaults, introSeenThisLaunch: false, entitled: true) == .first)
     }
 
     /// A stale "not the default" (Plain picked in Settings without the card) is asked again after
@@ -163,18 +165,18 @@ import Testing
         let defaults = freshDefaults()
         let web = URL(string: "https://example.com/a")!
         DefaultBrowserStatus.record(.notDefault, now: start, defaults: defaults)
-        #expect(DefaultBrowserPrompts.showsEmptyTabCard(arguments: [], defaults: defaults, introSeenThisLaunch: false, entitled: true))
+        #expect(DefaultBrowserPrompts.laterAsk(arguments: [], defaults: defaults, introSeenThisLaunch: false, entitled: true) == .first)
         let own = [URL(string: "plainbrowser://open?url=https%3A%2F%2Fexample.com")!, URL(string: "plainbrowser.dev://tabs")!]
         #expect(!DefaultBrowserStatus.recordLinkFromAnotherApp(own, arguments: [], defaults: defaults, entitled: true, onMac: false))
         #expect(!DefaultBrowserStatus.recordLinkFromAnotherApp([web], arguments: [], defaults: defaults, entitled: true, onMac: true))
         #expect(!DefaultBrowserStatus.recordLinkFromAnotherApp([web], arguments: [], defaults: defaults, entitled: false, onMac: false))
         #expect(!DefaultBrowserStatus.recordLinkFromAnotherApp(
             [web], arguments: ["-PlainInMemoryStore"], defaults: defaults, entitled: true, onMac: false))
-        #expect(DefaultBrowserPrompts.showsEmptyTabCard(arguments: [], defaults: defaults, introSeenThisLaunch: false, entitled: true))
+        #expect(DefaultBrowserPrompts.laterAsk(arguments: [], defaults: defaults, introSeenThisLaunch: false, entitled: true) == .first)
         #expect(DefaultBrowserStatus.recordLinkFromAnotherApp(
             [URL(string: "HTTP://example.com")!], arguments: [], defaults: defaults, entitled: true, onMac: false))
         #expect(DefaultBrowserStatus.cached(defaults: defaults) == true)
-        #expect(!DefaultBrowserPrompts.showsEmptyTabCard(arguments: [], defaults: defaults, introSeenThisLaunch: false, entitled: true))
+        #expect(DefaultBrowserPrompts.laterAsk(arguments: [], defaults: defaults, introSeenThisLaunch: false, entitled: true) == nil)
         #expect(!DefaultBrowserPrompts.asksSystem(arguments: [], defaults: defaults, entitled: true))
         // Already known: nothing more to write.
         #expect(!DefaultBrowserStatus.recordLinkFromAnotherApp([web], arguments: [], defaults: defaults, entitled: true, onMac: false))
@@ -211,10 +213,10 @@ import Testing
     @Test func aWebLinkRetiresTheForcedCard() {
         let defaults = freshDefaults()
         let forced = ["-PlainInMemoryStore", "-PlainForceDefaultBrowserPrompts"]
-        #expect(DefaultBrowserPrompts.showsEmptyTabCard(arguments: forced, defaults: defaults, introSeenThisLaunch: false, entitled: false))
+        #expect(DefaultBrowserPrompts.laterAsk(arguments: forced, defaults: defaults, introSeenThisLaunch: false, entitled: false) == .first)
         #expect(DefaultBrowserStatus.recordLinkFromAnotherApp(
             [URL(string: "http://example.com")!], arguments: forced, defaults: defaults, entitled: false, onMac: false))
-        #expect(!DefaultBrowserPrompts.showsEmptyTabCard(arguments: forced, defaults: defaults, introSeenThisLaunch: false, entitled: false))
+        #expect(DefaultBrowserPrompts.laterAsk(arguments: forced, defaults: defaults, introSeenThisLaunch: false, entitled: false) == nil)
     }
 
     // MARK: The intro's trips to Settings
@@ -336,7 +338,7 @@ import Testing
     /// A closed card doesn't stop the ask about a trip from Settings' row or the intro.
     @Test func aTripIsAskedAboutWithTheCardClosed() {
         let defaults = freshDefaults()
-        defaults.set(true, forKey: DefaultBrowserPrompts.cardDismissedKey)
+        DefaultBrowserPrompts.retireAsks(defaults: defaults)
         #expect(DefaultBrowserPrompts.showsSettingsRow(arguments: [], defaults: defaults, entitled: true))
         let trip = DefaultBrowserStatus.beginIntroTrip(defaults: defaults)
         #expect(DefaultBrowserPrompts.asksSystem(arguments: [], defaults: defaults, entitled: true))

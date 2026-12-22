@@ -1,5 +1,6 @@
 #if os(iOS)
 import DesignSystem
+import FeatureUI
 @testable import ShellUI
 import Storage
 import TabGalleryUI
@@ -56,6 +57,38 @@ struct StartScreenPlacementTests {
             let middle = (top + bottom) / 2
             #expect(frame.midY <= middle && frame.midY > middle - 60, "about the middle, a little above: \(frame.midY), \(middle)")
         }
+    }
+
+    /// The default-browser card with a shortcut under it: whole above the bar at every text size,
+    /// on the smallest phone and the Duo's outer screen.
+    @Test(arguments: [CGSize(width: 375, height: 667), CGSize(width: 466, height: 678)],
+          [UIContentSizeCategory.large, .extraExtraExtraLarge, .accessibilityMedium, .accessibilityExtraLarge, .accessibilityExtraExtraExtraLarge])
+    func theDefaultBrowserCardClearsTheBar(size: CGSize, text: UIContentSizeCategory) throws {
+        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        window.traitOverrides.preferredContentSizeCategory = text
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let start = EmptyTabView(resting: true)
+        start.frame = window.bounds
+        start.restingInsets = UIEdgeInsets(top: 20, left: 0, bottom: 0, right: 0)
+        start.chromeInsets = UIEdgeInsets(top: 0, left: 0, bottom: 64, right: 0)
+        window.addSubview(start)
+        start.setShortcuts([.init(id: "private", title: "Private Tab", symbol: "hand.raised") {}])
+        start.setOffer(.init(
+            message: DefaultBrowserPrompts.cardMessage, buttonTitle: DefaultBrowserPrompts.cardButtonTitle,
+            buttonID: "offer", closeID: "close", action: {}, close: {}
+        ), animated: false)
+        window.updateTraitsIfNeeded()
+        window.layoutIfNeeded()
+        let column = try #require(start.mark.superview as? UIStackView)
+        let button = try #require(column.arrangedSubviews.first { $0.accessibilityIdentifier == "offer" } as? UIButton)
+        let bar = size.height - 64
+        #expect(button.convert(button.bounds, to: window).maxY <= bar)
+        #expect(column.convert(column.bounds, to: window).maxY <= bar, "the shortcut too")
+        #expect(start.mark.convert(start.mark.bounds, to: window).minY >= 20)
+        let title = try #require(button.titleLabel)
+        #expect(title.bounds.height + 0.5 >= title.sizeThatFits(CGSize(width: title.bounds.width, height: .greatestFiniteMagnitude)).height, "whole words")
+        #expect(button.bounds.height >= title.bounds.height)
     }
 
     // MARK: Host

@@ -85,12 +85,14 @@
         "Packages/PlainKit/Sources/ShellUI/SearchSheet.swift",
         "Packages/PlainKit/Sources/ShellUI/SearchSheetGeometry.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+SearchSheet.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+DefaultAsk.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+SheetPaneTapScript.swift",
         "Packages/PlainKit/Sources/ShellUI/SidePaneTouchWatcher.swift"
       ],
       "classes": [
         "SearchSheetTests",
         "SearchSheetIdleTests",
+        "DefaultAskTests",
         "SidePaneSheetTapTests"
       ]
     },

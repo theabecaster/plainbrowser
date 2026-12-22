@@ -66,6 +66,10 @@ final class PageSheetController: UIViewController {
     var onRest: () -> Void = {}
     private var hasGrown = false
     private var hasAppeared = false
+    /// The bottom sheet's presentation (`fit`), and the room under the system's items it was last
+    /// laid out with (`followSystemItems`).
+    private weak var fittedSheet: UISheetPresentationController?
+    private var systemRoom: CGFloat?
     private let scroll = UIScrollView()
     private let stack = UIStackView()
     private var stackTop: NSLayoutConstraint?
@@ -382,6 +386,16 @@ final class PageSheetController: UIViewController {
         super.viewDidLayoutSubviews()
         // A backstop for a popover that took its size after it appeared.
         if hasAppeared { fitPopover() }
+        followSystemItems()
+    }
+
+    /// The sheet's height again when the system's items over the window change while it is open (a
+    /// fold reports them late). Reading the regions here makes UIKit run this pass on a change.
+    private func followSystemItems() {
+        let room = UISheetPresentationController.roomBelowSystemItems(in: view.window)
+        guard room != systemRoom else { return }
+        systemRoom = room
+        if hasAppeared { fittedSheet?.invalidateDetents() }
     }
 
     /// Rebuilds the content from the shell's current state, without animation: it changes only
@@ -779,6 +793,7 @@ extension PageSheetController: UIPopoverPresentationControllerDelegate {
     /// The bottom sheet's form: sized to its content, on the bottom edge on a phone on its side
     /// too (`fitContent`).
     func fit(_ sheet: UISheetPresentationController) {
+        fittedSheet = sheet
         sheet.preferredCornerRadius = Radius.large * 2
         sheet.fitContent { [weak self] in self.map { $0.fittingHeight(width: $0.view.bounds.width) } }
     }

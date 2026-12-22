@@ -1257,6 +1257,10 @@ public enum FixedChoices {
     /// On a phone with a Dynamic Island a full sheet's handle clears it anyway (top at y 62); one
     /// rule for all is simpler.
     public static let fittedSheetTopGap: Double = 28
+    /// How far above the window's bottom edge UIKit floats a bottom sheet (measured on the Duo's
+    /// outer screen, 2026-12-21: a 461 pt detent over a 34 pt safe area has its top at y 175 of
+    /// 678). A sheet that must start below the system's clock and battery ring counts it.
+    public static let floatingSheetInset: Double = 8
     /// The top bar's address pill at its widest: about Safari's address field there. Wider, an
     /// address reads as a sentence across the screen and the buttons drift from it.
     public static let topBarPillMaxWidth: Double = 560

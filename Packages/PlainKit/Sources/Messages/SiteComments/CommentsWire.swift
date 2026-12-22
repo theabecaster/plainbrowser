@@ -116,6 +116,9 @@ public struct CommentsReadAnswer: Sendable {
     /// The thread's answer said `"mentions": true`: the server stores mentions now, so the field
     /// may offer them (design §1.1). False with the feature off or from an older server.
     public var mentionsOn = false
+    /// The first page only: this server takes site claims. False from a server without them, and
+    /// then nothing offers one.
+    public var hasSiteTools = false
     /// The first page only: the site's owner can hide comments here (site claims, docs/research/
     /// site-claim-design.md §3.4). Never who.
     public var isClaimed = false
@@ -293,6 +296,7 @@ enum CommentsWire {
         let next: String?
         let index: String?
         let mentions: Bool?
+        let site_tools: Bool?
         let claimed: Bool?
         let hidden_count: Int?
         let pinned: Lossy<WireComment>?

@@ -20,6 +20,8 @@ nonisolated public struct SiteCommentsPage: Sendable {
     /// The thread's answer said `"mentions": true` (comment mentions, design §1.1): the field may
     /// offer friends' names. Only a page of top-level comments says it.
     public var mentionsOn: Bool
+    /// The first page only: the server takes site claims.
+    public var hasSiteTools = false
     /// The first page only (site claims): the site's owner can hide comments here, and how many
     /// they hid.
     public var isClaimed = false
@@ -359,6 +361,8 @@ public struct SiteCommentPerson: Identifiable {
     public let scope: Scope
     /// The site's owner can hide comments here, and how many they hid (site claims).
     public private(set) var isClaimed = false
+    /// The server takes site claims: without its word nothing here offers one.
+    private var hasSiteTools = false
     public private(set) var hiddenCount = 0
     /// The hidden comments, on screen over the thread.
     var hiddenList: SiteCommentsHiddenList?
@@ -1047,6 +1051,7 @@ public struct SiteCommentPerson: Identifiable {
             let res = SiteCommentsWindow.applyTopPage(page, to: &built, replacing: true, pinnedRootID: nil, context: pageContext(for: page.allComments))
             (threads, hasMore, nextCursor, isReadOnly, mentionsOn) = (built, page.hasMore, page.next, page.isReadOnly, page.mentionsOn)
             (isClaimed, hiddenCount) = (page.isClaimed, page.hiddenCount)
+            if page.hasSiteTools { hasSiteTools = true }
             return res
         }
         if let applied { finishPage(applied) }
@@ -1846,19 +1851,22 @@ public struct SiteCommentPerson: Identifiable {
     /// What the header's menu holds (`docs/state-rules.md`).
     enum SiteMenu: Equatable {
         case none
-        /// This Is My Site, for anyone who has no claim here.
+        /// This Is My Site, for anyone who has no claim here, on a server that takes claims.
         case claim
         /// Your Site, and the thread's switches while the account manages it.
         case own(manages: Bool)
     }
 
     var siteMenu: SiteMenu {
-        guard scope == .thread, claims != nil, phase != .off(.everywhere) else { return .none }
+        guard scope == .thread, let claims, phase != .off(.everywhere) else { return .none }
+        // The thread's answer says it; a thread that is off brings none, and there the server's
+        // own list of this account's claims does.
+        let offered: SiteMenu = hasSiteTools || (isSignedIn && claims.hasAnswer) ? .claim : .none
         switch account {
         case .banned, .settingUp: return .none
-        case .signedOut: return .claim
+        case .signedOut: return offered
         case .signedIn:
-            guard let ownClaim, ownClaim.state != .ended else { return .claim }
+            guard let ownClaim, ownClaim.state != .ended else { return offered }
             return .own(manages: ownClaim.canManage)
         }
     }

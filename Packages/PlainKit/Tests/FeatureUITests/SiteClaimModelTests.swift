@@ -108,6 +108,36 @@ import Testing
         while !until(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
     }
 
+    /// A server from before site claims: the thread is as it was, and nothing offers a claim,
+    /// signed in or out. Its list of claims fails, as an unknown route does.
+    @Test func aServerWithoutClaimsShowsNoneOfIt() async {
+        final class Account: SiteClaimsAccount { let sessionAccountID: String? = "a" }
+        struct NoRoute: SiteClaimsCalls {
+            func list() async throws(SiteClaimError) -> [SiteClaim] { throw .gone }
+            func start(host: String) async throws(SiteClaimError) -> SiteClaim { throw .gone }
+            func look(_ id: UUID) async throws(SiteClaimError) -> SiteClaim { throw .gone }
+            func release(_ id: UUID) async throws(SiteClaimError) { throw .gone }
+            func setMode(_ mode: SiteClaim.Mode, claim id: UUID) async throws(SiteClaimError) -> SiteClaim { throw .gone }
+        }
+        let claims = SiteClaims(account: Account(), calls: NoRoute())
+        await claims.fetchIfUnknown()
+        for account in [SiteCommentsAccount.signedIn(handle: "robin", hasConversations: true), .signedOut] {
+            let page = SiteCommentsPage(comments: [SiteComment(id: UUID(), handle: "ana", body: "Hello", created: Date())])
+            let model = SiteCommentsModel(
+                host: Self.host, account: account, client: ScriptedSiteComments(script: .init(page: page, replies: [:]))
+            )
+            model.claims = claims
+            #expect(model.siteMenu == .none)
+            await model.load()
+            #expect(model.siteMenu == .none && !model.canManage && !model.isClaimed && model.hiddenCount == 0)
+            let first = model.threads[0].root
+            #expect(!first.isPinned && !model.canHide(first) && !model.canUnhide(first) && !model.canPin(first))
+            #expect(model.canReply(first) && model.showsHeart(first))
+        }
+        #expect(claims.list.isEmpty && !claims.hasAnswer)
+        #expect(!MessagesSafety.sitesEntry(claims: claims).isShown())
+    }
+
     @Test func onlyTheOwnerHasTheTools() async {
         let reader = await thread(.claimed), owner = await thread(.owner)
         #expect(reader.isClaimed && reader.hiddenCount == 3 && reader.siteMenu == .claim)

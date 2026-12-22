@@ -190,6 +190,10 @@ func (s *Service) HandleRead(w http.ResponseWriter, r *http.Request) error {
 	}
 	list, next := page(list, pageSize)
 	out := map[string]any{"mode": t.Mode, "comments": list}
+	if req.Tools && req.Cursor == nil {
+		// This server takes site claims: the app offers one only when told so.
+		out["site_tools"] = true
+	}
 	shown := list
 	if req.Tools && t.Claim != nil && req.Cursor == nil {
 		if shown, err = s.siteMembers(ctx, req.Host, t, list, now, out); err != nil {

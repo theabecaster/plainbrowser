@@ -488,15 +488,30 @@ import Testing
         let pinned = Self.comment(3, author: Self.account(3))
         let page = Self.json([
             "mode": "open", "comments": [Self.comment(1, author: Self.account(1)), pinned], "index": "",
-            "claimed": true, "hidden_count": 2, "pinned": pinned,
+            "site_tools": true, "claimed": true, "hidden_count": 2, "pinned": pinned,
         ])
         Stub.reset { _, _ in (200, page) }
         let (feed, _) = feed()
         let answer = try await feed.page(host: "nytimes.com", cursor: nil)
         #expect(answer.items.map(\.comment.id) == [Self.id(3), Self.id(1)])
         #expect(answer.items.map(\.isPinned) == [true, false])
-        #expect(answer.isClaimed && answer.hiddenCount == 2)
+        #expect(answer.hasSiteTools && answer.isClaimed && answer.hiddenCount == 2)
         #expect(Stub.requests.first?.body["site_tools"] as? Bool == true)
+    }
+
+    /// The answer of the server released with 1.0, recorded from its own code for a read that
+    /// sends `site_tools`: the thread as before, and no word of claims.
+    @Test func aServerWithoutClaimsReadsAsBefore() async throws {
+        let recorded = #"{"comments":[{"id":"01a240ed-6b18-7c84-8d80-45d29c36c6fb","author":"#
+            + #"{"account_id":"2e993c80-b6fa-4d5b-a4e9-a494d0f65a10","handle":"ana"},"body":"First comment","#
+            + #""created_at":1796385631000,"like_count":0,"reply_count":1,"state":"visible","mentions":[]}],"#
+            + #""index":"","mentions":true,"mode":"open"}"#
+        Stub.reset { _, _ in (200, Data(recorded.utf8)) }
+        let (feed, _) = feed()
+        let page = try await feed.page(host: "nytimes.com", cursor: nil)
+        #expect(page.items.map(\.comment.body) == ["First comment"] && page.items[0].comment.replyCount == 1)
+        #expect(page.mentionsOn && !page.isReadOnly && page.next == nil)
+        #expect(!page.hasSiteTools && !page.isClaimed && page.hiddenCount == 0 && !page.items[0].isPinned)
     }
 
     /// The hidden list: a hidden comment by itself, hidden replies under the comment they answer.

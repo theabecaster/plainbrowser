@@ -213,6 +213,8 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
         case .ownerOff: script.read = .fails(.off(.optedOut))
         default: break
         }
+        // The scripted server takes site claims, as Plain's does; an older one never says so.
+        script.page.hasSiteTools = true
         edit(&script, data)
         if fixedTarget != nil { openAt = nil }
         if let routed { openAt = routed }

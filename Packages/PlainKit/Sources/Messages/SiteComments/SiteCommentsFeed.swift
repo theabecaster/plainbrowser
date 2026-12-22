@@ -47,6 +47,7 @@ public struct SiteCommentsFeedPage: Sendable {
     /// may offer mentions. Only a page of top-level comments says it.
     public var mentionsOn = false
     /// The first page of a thread only (`CommentsReadAnswer`).
+    public var hasSiteTools = false
     public var isClaimed = false
     public var hiddenCount = 0
 }
@@ -93,7 +94,7 @@ public actor SiteCommentsFeed {
         }
         return SiteCommentsFeedPage(
             items: items, next: answer.next, isReadOnly: answer.mode == .readOnly, mentionsOn: answer.mentionsOn,
-            isClaimed: answer.isClaimed, hiddenCount: answer.hiddenCount
+            hasSiteTools: answer.hasSiteTools, isClaimed: answer.isClaimed, hiddenCount: answer.hiddenCount
         )
     }
 

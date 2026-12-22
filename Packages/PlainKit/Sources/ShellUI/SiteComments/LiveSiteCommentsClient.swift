@@ -207,7 +207,7 @@ nonisolated struct LiveSiteCommentsClient: SiteCommentsClient {
         var answer = SiteCommentsPage(
             comments: page.items.map { comment($0) }, next: page.next, isReadOnly: page.isReadOnly, mentionsOn: page.mentionsOn
         )
-        (answer.isClaimed, answer.hiddenCount) = (page.isClaimed, page.hiddenCount)
+        (answer.hasSiteTools, answer.isClaimed, answer.hiddenCount) = (page.hasSiteTools, page.isClaimed, page.hiddenCount)
         return answer
     }
 

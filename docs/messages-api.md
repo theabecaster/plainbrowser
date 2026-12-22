@@ -1429,6 +1429,8 @@ With it:
 
 - Comments the owner hid, and replies under one, are left out of `read`, `replies` and `get`. `one` answers
   such a comment with `"hidden": true`.
+- The first page of `read` always adds `"site_tools": true`: this server takes site claims. The app
+  offers This Is My Site only after it, so against a server without claims it shows nothing of them.
 - The first page of `read` adds `claimed` (true while someone manages the site), `hidden_count`
   (absent at 0) and `pinned` (the pinned comment, whole; it also keeps its place in the list).
 - `POST /v1/comments/hidden` `{host, cursor?}`, no session, limited as the reads: `200`

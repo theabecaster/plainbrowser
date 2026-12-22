@@ -26,6 +26,10 @@ func (e *env) say(u *user, h, body string, parent string) string {
 	return id
 }
 
+// toolsMember tells a build that sends site_tools that this server takes
+// site claims.
+const toolsMember = `,"site_tools":true`
+
 // ask is a read as the new app sends it; askOld as every build before it.
 func (e *env) ask(path string, body map[string]any) resp {
 	e.t.Helper()
@@ -116,7 +120,12 @@ func TestHide(t *testing.T) {
 	r2 := e.say(cat, host, "two", "")
 	r2a := e.say(ben, host, "two a", r2)
 	before := e.everything(e.askOld, host, r1, r2)
-	if got := e.everything(e.ask, host, r1, r2); got != before {
+	// site_tools on the first page of read is the one thing a new build gets here.
+	got := e.everything(e.ask, host, r1, r2)
+	if strings.Count(got, toolsMember) != 1 || strings.Contains(before, "site_tools") {
+		t.Fatalf("who is told of site_tools:\n%s\n%s", before, got)
+	}
+	if got = strings.Replace(got, toolsMember, "", 1); got != before {
 		t.Fatalf("an unclaimed host answers a new build differently:\n%s\n%s", before, got)
 	}
 	// Nobody holds it: everyone is refused, and nothing says a claim exists.
@@ -250,7 +259,7 @@ func TestToolsClocks(t *testing.T) {
 	}
 	e.clock.Advance(4 * day)
 	r = e.ask("read", map[string]any{"host": host})
-	if r.str("mode") != "open" || r.Raw != e.askOld("read", map[string]any{"host": host}).Raw {
+	if r.str("mode") != "open" || strings.Replace(r.Raw, toolsMember, "", 1) != e.askOld("read", map[string]any{"host": host}).Raw {
 		t.Fatalf("past the settings: %s", r.Raw)
 	}
 }

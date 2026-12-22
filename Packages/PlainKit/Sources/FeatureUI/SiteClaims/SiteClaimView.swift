@@ -93,6 +93,8 @@ struct SiteClaimView: View {
             Group {
                 Section {
                     statusRow(status)
+                        // One sentence and its button: nothing to divide.
+                        .listRowSeparator(claim.state == .ended ? .hidden : .automatic)
                     if case .taken(let value?) = status { copyRow(SiteClaimWording.value, value, id: "other") }
                     if claim.state == .ended {
                         Button { Task { await model.start() } } label: {

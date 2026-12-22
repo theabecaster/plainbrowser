@@ -49,7 +49,8 @@ public actor CommentsClient {
         guard let mode = CommentsMode(rawValue: answer.mode) else { throw .server }
         return CommentsReadAnswer(
             mode: mode, comments: (answer.comments ?? []).compactMap(\.value), next: answer.next,
-            index: CommentsWire.index(answer.index), mentionsOn: answer.mentions == true, isClaimed: answer.claimed == true,
+            index: CommentsWire.index(answer.index), mentionsOn: answer.mentions == true,
+            hasSiteTools: answer.site_tools == true, isClaimed: answer.claimed == true,
             hiddenCount: max(0, answer.hidden_count ?? 0), pinned: answer.pinned?.value?.value
         )
     }

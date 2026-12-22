@@ -6,9 +6,9 @@ import UIKit
 @testable import FeatureUI
 
 /// A memory warning empties a conversation's card pictures, but nothing on screen changes: the
-/// cards that show keep their picture (and the zoom finds it), and one scrolled back to shows its
-/// stand-in at once and its picture after the usual decode.
-@MainActor @Suite(.serialized) struct CardPictureMemoryTests {
+/// cards that show keep their picture (and the zoom finds it), and one scrolled back to loads as any
+/// card does: its stand-in at once, its picture after the usual decode.
+@MainActor @Suite(.serialized) struct CardPictureMemoryTests: ChatGalleryTestSupport {
     @Test func aWarningKeepsTheCardsOnScreenAndTheRestComeBack() async throws {
         let conversation = MessagesFixtureModel.Conversation.runClub
         let messages = Self.cards(12)
@@ -25,16 +25,16 @@ import UIKit
         }
         controller.view.frame = window.bounds
         controller.view.layoutIfNeeded()
-        try await wait("the rows") { controller.rowCount >= messages.count }
+        try await untilEachTurn("the rows") { controller.rowCount >= messages.count }
 
         // Up to the oldest card, then back down to the newest: both ends are decoded.
         let oldest = messages[0].id
         scroll(controller, to: 0)
-        try await wait("the oldest card's picture") { controller.postPicture(for: oldest) != nil }
+        try await untilEachTurn("the oldest card's picture") { controller.postPicture(for: oldest) != nil }
         scroll(controller, to: controller.layout.contentHeight - controller.collectionView.bounds.height)
-        try await wait("the pictures on screen") {
+        try await untilEachTurn("the pictures on screen") {
             let shown = Self.shown(controller)
-            return !shown.isEmpty && shown.allSatisfy { controller.postPicture(for: $0.key) != nil && $0.value === controller.postPicture(for: $0.key) }
+            return !shown.isEmpty && shown.count == controller.collectionView.visibleCells.count && shown.allSatisfy { controller.postPicture(for: $0.key) != nil && $0.value === controller.postPicture(for: $0.key) }
         }
         let before = Self.shown(controller)
         try #require(before[oldest] == nil, "the oldest card is off screen")
@@ -51,13 +51,31 @@ import UIKit
         }
 
         scroll(controller, to: 0)
-        let back = Self.shown(controller)
-        #expect(back[oldest] != nil, "scrolled back to, it shows its stand-in at once, never an empty place")
         let start = ContinuousClock.now
-        try await wait("the oldest card's picture again") {
+        try await untilEachTurn("the oldest card's picture again") {
             controller.postPicture(for: oldest).map { $0 === Self.shown(controller)[oldest] } ?? false
         }
         print("CARD-PICTURE-BACK \(ContinuousClock.now - start)")
+    }
+
+    /// A stand-in decoded before shows in the same call, not an empty place until the picture is
+    /// decoded again.
+    @Test func aDecodedStandInShowsAtOnce() async throws {
+        let message = Self.cards(1)[0]
+        let pictures = ChatPictures()
+        let decoded: UIImage? = await withCheckedContinuation { done in
+            pictures.loadThumb(message) { done.resume(returning: $0) }
+        }
+        let standIn = try #require(decoded)
+        let fonts = ChatFonts(category: .large)
+        let rows = ChatMeasurer.measure(
+            ChatTimeline(messages: [message], isGroup: false, now: message.date).rows, width: 390, isGroup: false, fonts: fonts
+        )
+        let layout = try #require(rows.first { if case .bubble = $0.row { true } else { false } })
+        let cell = ChatMessageCell(frame: CGRect(x: 0, y: 0, width: 390, height: layout.height))
+        cell.configure(layout, fonts: fonts, pictures: pictures)
+        #expect(cell.cardView.pictureView.image === standIn)
+        try await untilEachTurn("the picture") { pictures.cached(message.id) != nil && cell.cardView.pictureView.image === pictures.cached(message.id) }
     }
 
     /// The pictures the cards on screen show, by message.
@@ -76,13 +94,6 @@ import UIKit
         controller.scrollViewDidScroll(list)
         controller.scrollViewDidEndDragging(list, willDecelerate: false)
         controller.view.layoutIfNeeded()
-    }
-
-    private func wait(_ what: String, until done: () -> Bool) async throws {
-        // A poll inside a bounded wait; 30 s only guards a hang.
-        let deadline = ContinuousClock.now + .seconds(30)
-        while !done(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
-        try #require(done(), "\(what) did not come")
     }
 
     private static func cards(_ count: Int) -> [ChatMessage] {

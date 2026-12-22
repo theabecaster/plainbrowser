@@ -372,7 +372,7 @@ private enum InAppNoticeTestHook {
         let isRequest = push.kind == .request
         let arrived = InAppPush(
             identifier: "test-\(n)", category: isRequest ? NotificationChoices.requestCategory : NotificationChoices.category, title: push.chat,
-            subtitle: "", body: push.body.isEmpty ? NotificationChoices.genericBody : push.body, sounds: true, thread: id,
+            body: push.body.isEmpty ? NotificationChoices.genericBody : push.body, sounds: true, thread: id,
             userInfo: isRequest ? [:] : [NotificationChoices.conversationKey: id], deliveredAt: Date()
         )
         guard let notice = InAppNoticeRules.notice(

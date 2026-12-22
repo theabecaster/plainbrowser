@@ -72,6 +72,12 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     /// Shows a push that came while Plain is in front in the app's own card
     /// (docs/research/in-app-notices.md); set by the app once a window can.
     public var showInApp: (@MainActor (InAppNotice) -> Void)?
+    /// Plain's notifications off, and Show Previews: Never, in the Settings app. A value so the
+    /// tests, whose process has no notification center, can say.
+    var alertSettings: @MainActor () async -> (alertsOff: Bool, previewsOff: Bool) = {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        return (settings.alertSetting == .disabled, settings.showPreviewsSetting == .never)
+    }
     /// When Plain last came to the front: a push from before it is the unread mark's.
     private var activeSince = Date.distantPast
 
@@ -566,7 +572,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         let chat = content.userInfo[NotificationChoices.conversationKey] as? String
         let push = InAppPush(
             identifier: notification.request.identifier, category: content.categoryIdentifier, title: content.title,
-            subtitle: content.subtitle, body: content.body, sounds: content.sound != nil, thread: content.threadIdentifier,
+            body: content.body, sounds: content.sound != nil, thread: content.threadIdentifier,
             userInfo: content.userInfo, deliveredAt: notification.date
         )
         Task { @MainActor in
@@ -593,8 +599,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         case .message, .mention, .request, .other: break
         }
         Task {
-            let settings = await UNUserNotificationCenter.current().notificationSettings()
-            let (alertsOff, previewsOff) = (settings.alertSetting == .disabled, settings.showPreviewsSetting == .never)
+            let (alertsOff, previewsOff) = await alertSettings()
             var conversation = push.conversation
             if push.isUnopened {
                 conversation = await resolveThread(push.thread)

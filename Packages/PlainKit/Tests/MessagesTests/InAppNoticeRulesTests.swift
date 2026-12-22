@@ -15,7 +15,7 @@ import Testing
         info[NotificationChoices.conversationKey] = conversation
         info[NotificationChoices.originAccountKey] = account
         return InAppPush(
-            identifier: id, category: category, title: "Ana", subtitle: "", body: body, sounds: true, thread: "ref", userInfo: info,
+            identifier: id, category: category, title: "Ana", body: body, sounds: true, thread: "ref", userInfo: info,
             deliveredAt: delivered
         )
     }

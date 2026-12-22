@@ -27,7 +27,6 @@ public struct InAppPush: Equatable, Sendable {
     public var kind: Kind
     public var category: String
     public var title: String
-    public var subtitle: String
     public var body: String
     /// The push rules would have played a sound for it.
     public var sounds: Bool
@@ -40,12 +39,11 @@ public struct InAppPush: Equatable, Sendable {
     public var deliveredAt: Date
 
     public init(
-        identifier: String, category: String, title: String, subtitle: String, body: String, sounds: Bool, thread: String,
+        identifier: String, category: String, title: String, body: String, sounds: Bool, thread: String,
         userInfo: [AnyHashable: Any], deliveredAt: Date
     ) {
         self.category = category
         self.title = title
-        self.subtitle = subtitle
         self.body = body
         self.sounds = sounds
         self.thread = thread

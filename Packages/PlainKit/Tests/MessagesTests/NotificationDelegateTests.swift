@@ -219,6 +219,31 @@ import UserNotifications
         }
     }
 
+    /// A message that comes while Plain is in front: iOS is told to show nothing, and the app's card
+    /// gets the row's words. With Plain's notifications off, or no chat unread, nobody hears of it.
+    @Test func aPushInFrontGoesToTheAppsCardAndNeverToBoth() async throws {
+        let service = MessagesService.preview()
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !service.account.isReady || service.conversations.isEmpty, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        let chat = try #require(service.conversations.first { ($0.mutedUntil ?? .distantPast) < Date() })
+        let delegate = MessagesNotifications(
+            service: service, secrets: nil, environment: nil, outbox: nil, registerForRemote: {}, keepAlive: { {} }, open: { _ in }
+        )
+        var off = false
+        var shown: [InAppNotice] = []
+        delegate.alertSettings = { (off, false) }
+        delegate.showInApp = { shown.append($0) }
+        let push = try Self.notification(category: NotificationChoices.category, conversation: chat.id, title: "Ana", body: "See you at 7")
+        #expect(await Self.willPresent(delegate, push).map(\.options) == [0], "iOS shows nothing")
+        while shown.isEmpty, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(shown.map(\.body) == ["See you at 7"])
+        #expect(shown.first?.title == chat.title, "the name the app knows the chat by")
+        off = true
+        #expect(await Self.willPresent(delegate, push).map(\.options) == [0])
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(shown.count == 1, "off is off")
+    }
+
     // MARK: Calling as the system does
 
     /// Calls `userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:` and
@@ -280,8 +305,10 @@ import UserNotifications
 
     /// UserNotifications has no public way to make a notification or a response, so these use its
     /// own class factories by name. Test code only.
-    private static func notification(category: String, conversation: String) throws -> UNNotification {
+    private static func notification(category: String, conversation: String, title: String = "", body: String = "") throws -> UNNotification {
         let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
         content.categoryIdentifier = category
         content.userInfo = [NotificationChoices.conversationKey: conversation]
         let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)

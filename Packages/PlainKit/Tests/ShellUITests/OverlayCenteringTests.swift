@@ -31,9 +31,10 @@ struct OverlayCenteringTests {
         }
     }
 
-    @Test(arguments: [UIContentSizeCategory.large, .accessibilityExtraLarge])
-    func centeredOnThePageBesideTheSidePane(_ text: UIContentSizeCategory) throws {
-        let (browser, window) = try Self.host(CGSize(width: 951, height: 669), wide: true)
+    /// Upright the page beside the pane is narrower than the card's cap: the card keeps to the page.
+    @Test(arguments: [CGSize(width: 951, height: 669), CGSize(width: 669, height: 951)], [UIContentSizeCategory.large, .accessibilityExtraLarge])
+    func centeredOnThePageBesideTheSidePane(_ size: CGSize, _ text: UIContentSizeCategory) throws {
+        let (browser, window) = try Self.host(size, wide: true)
         defer { Self.tearDown(browser, in: window) }
         #expect(browser.openSidePane(.history, cause: .user))
         browser.settleSidePane()
@@ -41,7 +42,7 @@ struct OverlayCenteringTests {
         browser.updateTraitsIfNeeded()
         let (toast, card) = Self.showBoth(browser)
         let lane = browser.duo.chromeLane.layoutFrame
-        #expect(lane.maxX < 951, "the pane took its share")
+        #expect(lane.maxX < size.width, "the pane took its share")
         #expect(abs(toast.midX - lane.midX) <= 0.5)
         #expect(abs(card.midX - lane.midX) <= 0.5)
         #expect(card.minX >= lane.minX && card.maxX <= lane.maxX)

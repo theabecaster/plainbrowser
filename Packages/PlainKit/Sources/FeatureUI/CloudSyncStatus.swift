@@ -8,5 +8,5 @@ public enum CloudSyncStatus {
     public static var isOn = false
 
     /// The line a history clear's confirmation adds while sync runs.
-    static let clearsOtherDevices = "History is also cleared on your other devices using iCloud."
+    static let clearsOtherDevices = String(localized: "History is also cleared on your other devices using iCloud.")
 }

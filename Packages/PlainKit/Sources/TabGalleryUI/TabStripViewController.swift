@@ -1008,12 +1008,12 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
             }
             var top: [UIMenuElement] = []
             if dataSource.canOpenInOtherPane, id != focusedTabID || otherID != nil {
-                top.append(UIAction(title: "Open in Other Pane", image: UIImage(systemName: "rectangle.split.2x1")) { [weak self] _ in
+                top.append(UIAction(title: String(localized: "Open in Other Pane"), image: UIImage(systemName: "rectangle.split.2x1")) { [weak self] _ in
                     self?.dataSource.openInOtherPane(id)
                     self?.reloadTabs()
                 })
             }
-            let close = UIAction(title: "Close Tab", image: UIImage(systemName: "xmark"), attributes: .destructive) { [weak self] _ in
+            let close = UIAction(title: String(localized: "Close Tab"), image: UIImage(systemName: "xmark"), attributes: .destructive) { [weak self] _ in
                 self?.close(id)
             }
             return UIMenu(children: top + [UIMenu(options: .displayInline, children: [close] + [others].compactMap { $0 })])
@@ -1365,7 +1365,7 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
             for: .normal
         )
         closeButton.tintColor = Palette.textSecondary
-        closeButton.accessibilityLabel = "Close Tab"
+        closeButton.accessibilityLabel = TabCellWords.closeTab
         closeButton.addAction(UIAction { [weak self] _ in self?.onClose?() }, for: .primaryActionTriggered)
         Pointer.highlight(closeButton, .circle)
         contentView.addSubview(closeButton)
@@ -1431,11 +1431,11 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
         closeButton.isHidden = !isFocused
         // No hand on each tab: the row lists one mode, the band says which (design review,
         // round 2: the marks cost the titles their room).
-        accessibilityLabel = item.isPrivate ? "Private, \(item.displayTitle)" : item.displayTitle
-        accessibilityValue = isFocused ? "Selected" : (isInOtherPane ? "In other pane" : nil)
+        accessibilityLabel = item.isPrivate ? TabCellWords.privateTab(item.displayTitle) : item.displayTitle
+        accessibilityValue = isFocused ? TabCellWords.selected : (isInOtherPane ? TabCellWords.inOtherPane : nil)
         accessibilityTraits = isFocused ? [.button, .selected] : .button
         accessibilityCustomActions = [
-            UIAccessibilityCustomAction(name: "Close Tab") { [weak self] _ in
+            UIAccessibilityCustomAction(name: TabCellWords.closeTab) { [weak self] _ in
                 self?.onClose?()
                 return true
             },

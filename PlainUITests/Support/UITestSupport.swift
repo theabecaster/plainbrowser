@@ -4,6 +4,55 @@ import XCTest
 // One copy here instead of one per file. The app-side helpers (isolation, the window, keys,
 // haptics) are in IsolatedApplication.swift beside this file.
 
+// MARK: - Language
+
+/// The language the run shows Plain in: `PLAIN_TEST_LANGUAGE` (scripts/matrix.sh --lang): `es`,
+/// `double` (Apple's double-length pseudolanguage), or unset for English. IsolatedApplication
+/// passes it to the app as launch arguments.
+let testLanguage = ProcessInfo.processInfo.environment["PLAIN_TEST_LANGUAGE"] ?? ""
+
+private final class LanguageBundleMarker {}
+
+/// Plain's own text for an English key in the run's language, read from the same String Catalog
+/// the app shows (docs/localization.md, compiled into this bundle too). Tests that must find a
+/// control or a line by its words use it: `app.buttons[L("Done")]`. Identifiers stay the first
+/// choice; text is for what has none. English runs get the key back unchanged.
+func L(_ english: String) -> String {
+    switch testLanguage {
+    case "es":
+        let tests = Bundle(for: LanguageBundleMarker.self)
+        guard let path = tests.path(forResource: "es", ofType: "lproj"), let bundle = Bundle(path: path) else {
+            XCTFail("the UI tests' bundle has no es.lproj: Localization/Localizable.xcstrings is not compiled into it")
+            return english
+        }
+        return bundle.localizedString(forKey: english, value: english, table: nil)
+    case "double":
+        // NSDoubleLocalizedStrings repeats each looked-up string once, with a space.
+        return english + " " + english
+    default:
+        return english
+    }
+}
+
+/// `L` for a key with arguments ("Went to %@ instead."): the line as the app shows it, with the
+/// arguments in. The double-length run repeats the whole line, as `L` does.
+func LF(_ english: String, _ arguments: CVarArg...) -> String {
+    switch testLanguage {
+    case "double":
+        let line = String(format: english, arguments: arguments)
+        return line + " " + line
+    default:
+        return String(format: L(english), arguments: arguments)
+    }
+}
+
+/// The words a line starts with, before its first argument ("Private, %@" -> "Private, "), in the
+/// run's language: for a check that the line is there whatever its arguments say.
+func LPrefix(_ english: String) -> String {
+    let line = testLanguage == "double" ? english : L(english)
+    return String(line[..<(line.range(of: "%")?.lowerBound ?? line.endIndex)])
+}
+
 // MARK: - Waits
 
 /// How often the fast waits look again. XCTest's own waits (`waitForExistence`,
@@ -598,7 +647,7 @@ extension XCUIApplication {
         let settings = buttons["menu.settings"]
         XCTAssertTrue(settings.waitFor(timeout: 3), file: file, line: line)
         settings.tap()
-        let layout = buttons.matching(NSPredicate(format: "label BEGINSWITH 'Tab Layout'")).firstMatch
+        let layout = buttons.matching(NSPredicate(format: "label BEGINSWITH %@", L("Tab Layout"))).firstMatch
         XCTAssertTrue(layout.waitFor(timeout: 3), "Tab Layout is in Settings", file: file, line: line)
         XCTAssertTrue(waitUntil(timeout: 15) { layout.isEnabled },
                       "Tab Layout turns on once the stored settings are read", file: file, line: line)
@@ -606,6 +655,6 @@ extension XCUIApplication {
         let option = buttons[choice]
         XCTAssertTrue(option.waitFor(timeout: 2), "\"\(choice)\" is not a Tab Layout choice", file: file, line: line)
         option.tap()
-        buttons["Done"].tap()
+        buttons[L("Done")].tap()
     }
 }

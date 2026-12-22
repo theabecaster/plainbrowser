@@ -1,0 +1,353 @@
+# Literals the scanner sees that a person never does, one per line: file<TAB>literal (or * for the whole file)<TAB>why.
+# scripts/l10n.py lint fails on a line that no longer matches anything. See docs/localization.md.
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillClassifier.swift	*	form-field keywords and autocomplete tokens matched against web pages, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	Amex	card-type spellings matched against a form's list, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	April	English month names matched against a form's expiry list, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	August	English month names matched against a form's expiry list, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	China UnionPay	card-type spellings matched against a form's list, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	December	English month names matched against a form's expiry list, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	Diners	card-type spellings matched against a form's list, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	Diners Club	card brands, the same in every language
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	Discover	card brands, the same in every language
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	February	English month names matched against a form's expiry list, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	January	English month names matched against a form's expiry list, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	July	English month names matched against a form's expiry list, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	June	English month names matched against a form's expiry list, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	Maestro	card brands, the same in every language
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	March	English month names matched against a form's expiry list, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	Master Card	card-type spellings matched against a form's list, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	Mastercard	card brands, the same in every language
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	May	English month names matched against a form's expiry list, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	November	English month names matched against a form's expiry list, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	October	English month names matched against a form's expiry list, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	September	English month names matched against a form's expiry list, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillData.swift	Visa	card brands, the same in every language
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillWording.swift	address/\(…)/\(…)	dedupe key for a save offer, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/AutoFillWording.swift	card/\(…)/\(…)/\(…)/\(…)	dedupe key for a save offer, never shown
+Packages/PlainKit/Sources/BrowserCore/AutoFill/Regions.swift	*	state/province names and country aliases matched against form fields, never shown; Settings shows countries via Locale.current
+Packages/PlainKit/Sources/BrowserCore/CalendarFile.swift	*	iCalendar property names and Windows time-zone names parsed from .ics files, never shown
+Packages/PlainKit/Sources/BrowserCore/FixedChoices+MessagesEngine.swift	Messages	folder name on disk, never shown
+Packages/PlainKit/Sources/BrowserCore/FixedChoices+MessagesSafety.swift	?lang=	URL query that picks the legal page's language, never shown
+Packages/PlainKit/Sources/BrowserCore/FixedChoices+PlainTeam.swift	how can i	question openings matched in what a person types, never shown
+Packages/PlainKit/Sources/BrowserCore/FixedChoices+PlainTeam.swift	how do you	question openings matched in what a person types, never shown
+Packages/PlainKit/Sources/BrowserCore/FixedChoices+PlainTeam.swift	how to	question openings matched in what a person types, never shown
+Packages/PlainKit/Sources/BrowserCore/FixedChoices+PlainTeam.swift	where are	question openings matched in what a person types, never shown
+Packages/PlainKit/Sources/BrowserCore/FixedChoices+PlainTeam.swift	where do i	question openings matched in what a person types, never shown
+Packages/PlainKit/Sources/BrowserCore/FixedChoices+PlainTeam.swift	where is	question openings matched in what a person types, never shown
+Packages/PlainKit/Sources/BrowserCore/FixedChoices+ShortTitles.swift	*	title words matched to trim page titles (multilingual heuristics), never shown
+Packages/PlainKit/Sources/BrowserCore/HiddenItemsChoices.swift	*	internal marker id, never shown
+Packages/PlainKit/Sources/BrowserCore/PackageCodes.swift	post(AR)	carrier ids, never shown
+Packages/PlainKit/Sources/BrowserCore/PackageCodes.swift	post(DE)	carrier ids, never shown
+Packages/PlainKit/Sources/BrowserCore/PackageCodes.swift	post(FR)	carrier ids, never shown
+Packages/PlainKit/Sources/BrowserCore/PackageCodes.swift	post(GB)	carrier ids, never shown
+Packages/PlainKit/Sources/BrowserCore/PackageCodes.swift	post(\(…))	carrier ids, never shown
+Packages/PlainKit/Sources/BrowserCore/PostFrame/EmbedHostPage.swift	*	HTML, CSS, JS and URL parameters of the embed host page, never shown
+Packages/PlainKit/Sources/BrowserCore/Proofs/CardSite.swift	Apple Music	brand name, not translated
+Packages/PlainKit/Sources/BrowserCore/Proofs/CardSite.swift	Facebook	brand name, not translated
+Packages/PlainKit/Sources/BrowserCore/Proofs/CardSite.swift	Instagram	brand name, not translated
+Packages/PlainKit/Sources/BrowserCore/Proofs/CardSite.swift	Reddit	brand name, not translated
+Packages/PlainKit/Sources/BrowserCore/Proofs/CardSite.swift	Spotify	brand name, not translated
+Packages/PlainKit/Sources/BrowserCore/Proofs/CardSite.swift	Threads	brand name, not translated
+Packages/PlainKit/Sources/BrowserCore/Proofs/CardSite.swift	Vimeo	brand name, not translated
+Packages/PlainKit/Sources/BrowserCore/Proofs/PostCard.swift	Spotify	brand name, not translated
+Packages/PlainKit/Sources/BrowserCore/Proofs/SocialLink.swift	Facebook	brand name, not translated
+Packages/PlainKit/Sources/BrowserCore/Proofs/SocialLink.swift	Instagram	brand name, not translated
+Packages/PlainKit/Sources/BrowserCore/Proofs/SocialLink.swift	Reddit	brand name, not translated
+Packages/PlainKit/Sources/BrowserCore/Proofs/SocialLink.swift	Spotify	brand name, not translated
+Packages/PlainKit/Sources/BrowserCore/Proofs/SocialLink.swift	Threads	brand name, not translated
+Packages/PlainKit/Sources/BrowserCore/SearchEngine.swift	*	engine ids, URL templates, URL charset; engine names are brands (Google, DuckDuckGo, Bing, Brave Search, Kagi, Ecosia, Startpage, Yahoo, Perplexity, ChatGPT), not translated
+Packages/PlainKit/Sources/BrowserCore/ShortTitles/ShortTitleGuard.swift	*	labels stripped from the model's answer, never shown
+Packages/PlainKit/Sources/BrowserCore/ShortTitles/TitleShortener.swift	*	separators matched in page titles, never shown
+Packages/PlainKit/Sources/BrowserCore/TeamHelp/HelpBundle.swift	*	fallback for a help file that lacks a line; help.json holds every line in English and Spanish (docs/help/lines.json)
+Packages/PlainKit/Sources/CloudSync/DeviceModelName.swift	*	Apple's device names and model ids, the same in every language
+Packages/PlainKit/Sources/CloudSync/SyncRecords.swift	Device	CloudKit record type names stored in iCloud, never shown
+Packages/PlainKit/Sources/CloudSync/SyncRecords.swift	Favorite	CloudKit record type names stored in iCloud, never shown
+Packages/PlainKit/Sources/CloudSync/SyncRecords.swift	Package	CloudKit record type names stored in iCloud, never shown
+Packages/PlainKit/Sources/CloudSync/SyncRecords.swift	Profile	CloudKit record type names stored in iCloud, never shown
+Packages/PlainKit/Sources/ContentBlocking/ContentBlocker.swift	Content blocking ready: \(…) lists (\(…) compiled) in \(…)	log text, never shown
+Packages/PlainKit/Sources/ContentBlocking/CookieBanners.swift	^http://	signpost reason and URL-match patterns, never shown
+Packages/PlainKit/Sources/ContentBlocking/CookieBanners.swift	^https://	signpost reason and URL-match patterns, never shown
+Packages/PlainKit/Sources/ContentBlocking/CookieBanners.swift	site rule	signpost reason and URL-match patterns, never shown
+Packages/PlainKit/Sources/ContentBlocking/RuleListManifest.swift	manifest format \(…), not \(…)	error text for logs, never shown
+Packages/PlainKit/Sources/FeatureUI/AboutInfo.swift	CC BY 4.0	a license's name in the intro music credits, stays as written
+Packages/PlainKit/Sources/FeatureUI/AboutInfo.swift	CC0 1.0	a license's name in the intro music credits, stays as written
+Packages/PlainKit/Sources/FeatureUI/AboutInfo.swift	Plain	the app's name, the fallback when the bundle has none; stays in English
+Packages/PlainKit/Sources/FeatureUI/AboutInfo.swift	Rhodes	an instrument's proper name (the Rhodes piano), stays as written
+Packages/PlainKit/Sources/FeatureUI/AutoFill/AutoFillSettingsModel.swift	address deleted	signpost label (StaticString), never shown
+Packages/PlainKit/Sources/FeatureUI/AutoFill/AutoFillSettingsModel.swift	card deleted	signpost label (StaticString), never shown
+Packages/PlainKit/Sources/FeatureUI/Intro/SoundtrackLog.swift	*	UI-test log on a hidden element, only in isolated test runs, never shown
+Packages/PlainKit/Sources/FeatureUI/Intro/StemMark.swift	Plain	the app's name as the mark's VoiceOver label; stays in English
+Packages/PlainKit/Sources/FeatureUI/Messages/ChatMeasurer.swift	A\nA	sample letters measured for a line height, never shown
+Packages/PlainKit/Sources/FeatureUI/Messages/ChatMeasurer.swift	X\nX	sample letters measured for a line height, never shown
+Packages/PlainKit/Sources/FeatureUI/Messages/ConversationViewController+Reactions.swift	reactions read named nobody: counts only (\(…) emoji)	log text, never shown
+Packages/PlainKit/Sources/FeatureUI/Messages/ConversationViewController+Reactions.swift	reactions read: \(…) emoji, \(…) people	log text, never shown
+Packages/PlainKit/Sources/FeatureUI/Messages/ConversationViewController+Reactions.swift	reactions tap: \(…) emoji, \(…) in all	log text, never shown
+Packages/PlainKit/Sources/FeatureUI/Messages/MessagesFixtures+Gallery.swift	*	made-up Messages world, only under the fixtures launch arguments, never for a person
+Packages/PlainKit/Sources/FeatureUI/Messages/MessagesFixtures.swift	*	made-up Messages world: only under the -PlainMessagesFixtures/-PlainMessagesDesign launch arguments (captures, UI tests, App Store shots), never for a person
+Packages/PlainKit/Sources/FeatureUI/Messages/Team/FixtureTeamTransport.swift	*	made-up help answers, only under the fixtures launch arguments, never for a person
+Packages/PlainKit/Sources/FeatureUI/Messages/Team/TeamChat.swift	Ahora no	written in both languages here: the card speaks the question's language, not the phone's
+Packages/PlainKit/Sources/FeatureUI/Messages/Team/TeamChat.swift	Allow	written in both languages here: the card speaks the question's language, not the phone's
+Packages/PlainKit/Sources/FeatureUI/Messages/Team/TeamChat.swift	Answer with Plain's AI?	written in both languages here: the card speaks the question's language, not the phone's
+Packages/PlainKit/Sources/FeatureUI/Messages/Team/TeamChat.swift	Answers from Plain's AI	written in both languages here: the card speaks the question's language, not the phone's
+Packages/PlainKit/Sources/FeatureUI/Messages/Team/TeamChat.swift	Automatic answers	written in both languages here: the card speaks the question's language, not the phone's
+Packages/PlainKit/Sources/FeatureUI/Messages/Team/TeamChat.swift	Can I see these? Then I can check your version.	written in both languages here: the card speaks the question's language, not the phone's
+Packages/PlainKit/Sources/FeatureUI/Messages/Team/TeamChat.swift	Can I see these? They'll help me look into it.	written in both languages here: the card speaks the question's language, not the phone's
+Packages/PlainKit/Sources/FeatureUI/Messages/Team/TeamChat.swift	Depende de tu dispositivo. ¿Puedo ver estos datos?	written in both languages here: the card speaks the question's language, not the phone's
+Packages/PlainKit/Sources/FeatureUI/Messages/Team/TeamChat.swift	Depends on your device. Can I see these?	written in both languages here: the card speaks the question's language, not the phone's
+Packages/PlainKit/Sources/FeatureUI/Messages/Team/TeamChat.swift	Goes to Plain's AI for today's answers.	written in both languages here: the card speaks the question's language, not the phone's
+Packages/PlainKit/Sources/FeatureUI/Messages/Team/TeamChat.swift	Not Now	written in both languages here: the card speaks the question's language, not the phone's
+Packages/PlainKit/Sources/FeatureUI/Messages/Team/TeamChat.swift	Permitir	written in both languages here: the card speaks the question's language, not the phone's
+Packages/PlainKit/Sources/FeatureUI/Messages/Team/TeamChat.swift	Plain \(…) (\(…)) · iOS \(…) · \(…) · \(…)	the report's own text, sent to the team, in English for them
+Packages/PlainKit/Sources/FeatureUI/Messages/Team/TeamChat.swift	Política de privacidad	written in both languages here: the card speaks the question's language, not the phone's
+Packages/PlainKit/Sources/FeatureUI/Messages/Team/TeamChat.swift	Privacy Policy	written in both languages here: the card speaks the question's language, not the phone's
+Packages/PlainKit/Sources/FeatureUI/Messages/Team/TeamChat.swift	Problem	the report's own text, sent to the team, in English for them
+Packages/PlainKit/Sources/FeatureUI/Messages/Team/TeamChat.swift	Respuestas automáticas	written in both languages here: the card speaks the question's language, not the phone's
+Packages/PlainKit/Sources/FeatureUI/Messages/Team/TeamChat.swift	Respuestas de la IA de Plain	written in both languages here: the card speaks the question's language, not the phone's
+Packages/PlainKit/Sources/FeatureUI/Messages/Team/TeamChat.swift	Tus mensajes aquí van a la IA de Plain para que responda.	written in both languages here: the card speaks the question's language, not the phone's
+Packages/PlainKit/Sources/FeatureUI/Messages/Team/TeamChat.swift	Va a la IA de Plain para las respuestas de hoy.	written in both languages here: the card speaks the question's language, not the phone's
+Packages/PlainKit/Sources/FeatureUI/Messages/Team/TeamChat.swift	Your messages here go to Plain's AI so it can answer.	written in both languages here: the card speaks the question's language, not the phone's
+Packages/PlainKit/Sources/FeatureUI/Messages/Team/TeamChat.swift	iPhone, large screen	the report's own text, sent to the team, in English for them
+Packages/PlainKit/Sources/FeatureUI/Messages/Team/TeamChat.swift	¿Puedo ver estos datos? Así lo miro en tu versión.	written in both languages here: the card speaks the question's language, not the phone's
+Packages/PlainKit/Sources/FeatureUI/Messages/Team/TeamChat.swift	¿Puedo ver estos datos? Me ayudan a revisarlo.	written in both languages here: the card speaks the question's language, not the phone's
+Packages/PlainKit/Sources/FeatureUI/Messages/Team/TeamChat.swift	¿Responder con la IA de Plain?	written in both languages here: the card speaks the question's language, not the phone's
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportAuthorizer.swift	Abe	fixture sign-in given name; PassportFixtureAuthorizer is built only by Debug-only PassportHost.startDebug
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportCardView.swift	Reduce Motion	probe and log reasons, never shown
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportCardView.swift	live(\(…))	probe and log reasons, never shown
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportCardView.swift	no Metal kit: \(…)	probe and log reasons, never shown
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportCardView.swift	no first frame	probe and log reasons, never shown
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportCardView.swift	no pictures: \(…)	probe and log reasons, never shown
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportCardView.swift	pictures given back (memory warning)	probe and log reasons, never shown
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportCoordinator.swift	Plain	share sheet's title: the app's name (brand, stays English)
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportFlipProbe.swift	*	perf probe text, never shown
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportModel.swift	Abe	PassportFixtureService data: built only by Debug-only PassportHost.startDebug and tests
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportModel.swift	Ana	PassportFixtureService data: built only by Debug-only PassportHost.startDebug and tests
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportModel.swift	Ben	PassportFixtureService data: built only by Debug-only PassportHost.startDebug and tests
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportModel.swift	Climbing Saturdays	PassportFixtureService data: built only by Debug-only PassportHost.startDebug and tests
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportModel.swift	Hey, it's Leo from the climbing gym.	PassportFixtureService data: built only by Debug-only PassportHost.startDebug and tests
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportModel.swift	Hey, it's Leo from the climbing gym. This is the trail.	PassportFixtureService data: built only by Debug-only PassportHost.startDebug and tests
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportModel.swift	Max	PassportFixtureService data: built only by Debug-only PassportHost.startDebug and tests
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportModel.swift	Mia	PassportFixtureService data: built only by Debug-only PassportHost.startDebug and tests
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportModel.swift	Mist Ridge Loop	PassportFixtureService data: built only by Debug-only PassportHost.startDebug and tests
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportModel.swift	Sam	PassportFixtureService data: built only by Debug-only PassportHost.startDebug and tests
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportModel.swift	add:\(…):\(…)	fixture call log for tests, never shown
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportModel.swift	check:\(…):\(…)	fixture call log for tests, never shown
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportRules.swift	\(…)://join#	invite link URL prefix
+Packages/PlainKit/Sources/FeatureUI/Passport/PassportRules.swift	today at 	PassportCardText.footerDate has no caller in the app (tests only)
+Packages/PlainKit/Sources/FeatureUI/Splash/LaunchSplash.swift	*	log reasons and a UI-test report element, only in isolated test runs, never shown
+Packages/PlainKit/Sources/FeatureUI/Splash/PaperCard.swift	no Metal device	renderer errors for logs, never shown
+Packages/PlainKit/Sources/FeatureUI/Splash/PaperCard.swift	no index buffer	renderer errors for logs, never shown
+Packages/PlainKit/Sources/FeatureUI/Splash/PaperCard.swift	no outline	renderer errors for logs, never shown
+Packages/PlainKit/Sources/FeatureUI/Splash/PaperCard.swift	no picture	renderer errors for logs, never shown
+Packages/PlainKit/Sources/FeatureUI/Splash/PaperCard.swift	no texture	renderer errors for logs, never shown
+Packages/PlainKit/Sources/FeatureUI/Splash/PaperMetal.swift	no depth state	renderer errors for logs, never shown
+Packages/PlainKit/Sources/FeatureUI/Splash/PaperMetal.swift	no sampler	renderer errors for logs, never shown
+Packages/PlainKit/Sources/FeatureUI/Splash/PaperMetal.swift	no texture	renderer errors for logs, never shown
+Packages/PlainKit/Sources/FeatureUI/Splash/SplashRenderer.swift	*	renderer errors and frame stats for logs and the test report, never shown
+Packages/PlainKit/Sources/Intelligence/SummaryPrompt.swift	Search: \(…)\n\nSources:	the model's prompt, never shown
+Packages/PlainKit/Sources/Intelligence/SummaryRun.swift	too long	signpost reason, never shown
+Packages/PlainKit/Sources/Messages/AIReportClient.swift	apple-intelligence \(…).\(…)	client header / user agent sent to the server
+Packages/PlainKit/Sources/Messages/AIReportClient.swift	ios/\(…)/\(…)	client header / user agent sent to the server
+Packages/PlainKit/Sources/Messages/CardBuilder.swift	bad url	diagnostic error field of a probe result, never shown
+Packages/PlainKit/Sources/Messages/Countdowns/CountdownEffectLock.swift	Plain countdown effect	ids, lock names and decoding errors for logs, never shown
+Packages/PlainKit/Sources/Messages/Countdowns/CountdownEffectsTypes.swift	13.4#8end	ids, lock names and decoding errors for logs, never shown
+Packages/PlainKit/Sources/Messages/Countdowns/CountdownEffectsTypes.swift	13.4#8left	ids, lock names and decoding errors for logs, never shown
+Packages/PlainKit/Sources/Messages/Countdowns/CountdownIntakeJournal.swift	Plain countdown journal	ids, lock names and decoding errors for logs, never shown
+Packages/PlainKit/Sources/Messages/Countdowns/CountdownIntakeJournal.swift	Unknown countdown journal entry kind	ids, lock names and decoding errors for logs, never shown
+Packages/PlainKit/Sources/Messages/Countdowns/SystemCountdownRecordStore.swift	Plain countdown records	ids, lock names and decoding errors for logs, never shown
+Packages/PlainKit/Sources/Messages/Engine/LedgerRecovery.swift	Transfers	log text, folder names, URL queries and SQL, never shown
+Packages/PlainKit/Sources/Messages/Engine/LedgerRecovery.swift	messages.ledgerRecovery file=\(…) step=\(…) outcome=\(…)	log text, folder names, URL queries and SQL, never shown
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+AcceptProof.swift	accept_owed = 0, accepted_contact_id = 0, accept_refused = 1	SQL
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+AcceptProof.swift	c.kind = 0 AND c.state = 0 AND c.accept_owed != 0 AND \(…) AND (c.accepted_contact_id = c.peer_contact_id OR \(…))	SQL
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Account.swift	Plain	passkey user name fallback: the app name (brand)
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+CommentMentions.swift	?cursor=	log text, folder names, URL queries and SQL, never shown
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Gallery.swift	AND m.id = \(…)	log text, folder names, URL queries and SQL, never shown
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Gallery.swift	t.conversation_id = ?	log text, folder names, URL queries and SQL, never shown
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Gallery.swift	t.message_id = ?	log text, folder names, URL queries and SQL, never shown
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+GroupPhoto.swift	AND m.seq IS NOT NULL AND m.seq <= \(…)	SQL
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+GroupPhoto.swift	avatar-\(…).jpg	file name on disk
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+GroupPhoto.swift	kind = \(…) AND (instr(CAST(card_data AS TEXT), '\"renamed\"') > 0 OR instr(CAST(card_data AS TEXT), '\"photo\"') > 0)	SQL
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Join.swift	?reason=failed	log text, folder names, URL queries and SQL, never shown
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Media.swift	 AND conversation_id = ?	SQL
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Media.swift	File	a file ref's name on the wire (protocol §9), sent to the recipient and stored there, so never in this phone's language; a file always has its own name
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Outbox.swift	 AND contact_id NOT IN (\(…))	SQL
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Outbox.swift	id = ? AND client_id = ?	SQL
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Photos.swift	avatar-\(…).jpg	file name on disk
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Receive.swift	&through=\(…)	URL query
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Receive.swift	conversation_server_id = ?	SQL
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Receive.swift	reason = 2	SQL
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Receive.swift	sender_account = ?	SQL
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine.swift	Attachments	folder name on disk
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine.swift	messages.leftovers dropped foreign file	log text, folder names, URL queries and SQL, never shown
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine.swift	messages.leftovers switch skipped capture reason=\(…)	log text, folder names, URL queries and SQL, never shown
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine.swift	messages.leftovers unproven owner	log text, folder names, URL queries and SQL, never shown
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine.swift	messages.leftovers unsendable rows=\(…) reason=\(…)	log text, folder names, URL queries and SQL, never shown
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine.swift	messages.signOut dropped unsendable history_out row id=\(…) reason=\(…)	log text, folder names, URL queries and SQL, never shown
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine.swift	no answer	log text
+Packages/PlainKit/Sources/Messages/Engine/MessagesEngine.swift	no local token	log text, folder names, URL queries and SQL, never shown
+Packages/PlainKit/Sources/Messages/MessagesPreview.swift	*	MessagesService.preview(): only under the -PlainMessagesFixtures launch argument and the Debug-only safety design, never for a person
+Packages/PlainKit/Sources/Messages/MessagesService+Live.swift	Messages	folder name on disk
+Packages/PlainKit/Sources/Messages/MessagesService+Live.swift	ios/\(…)/\(…)	client header / user agent sent to the server
+Packages/PlainKit/Sources/Messages/Notices/NoticesFixtureServer.swift	*	a pretend server's errors, only under the fixtures launch arguments, never for a person
+Packages/PlainKit/Sources/Messages/Notices/NoticesFixtures.swift	*	made-up notices, only under the fixtures launch arguments, never for a person
+Packages/PlainKit/Sources/Messages/Notifications/Handoff.swift	Plain share handoff	lock name for the system, never shown
+Packages/PlainKit/Sources/Messages/Notifications/MessagesSharedEnvironment.swift	Plain Messages mark	lock name for the system, never shown
+Packages/PlainKit/Sources/Messages/Notifications/NotificationPlan.swift	An update about your account	the push's loc-key; the catalog holds its words
+Packages/PlainKit/Sources/Messages/Notifications/NotificationProcessor.swift	ios/\(…)/\(…)	client header / user agent sent to the server
+Packages/PlainKit/Sources/MessagesCore/Bytes.swift	labels are short ASCII	decoding error / precondition text for logs, never shown
+Packages/PlainKit/Sources/MessagesCore/Keychain.swift	account-key.\(…).	Keychain names, never shown
+Packages/PlainKit/Sources/MessagesCore/Keychain.swift	kept-account-key.\(…).	Keychain names, never shown
+Packages/PlainKit/Sources/MessagesCore/Keys.swift	account-key.\(…).\(…)	Keychain names, never shown
+Packages/PlainKit/Sources/MessagesCore/Keys.swift	kept-account-key.\(…).\(…)	Keychain names, never shown
+Packages/PlainKit/Sources/MessagesCore/StrictJSON.swift	number \(…) outside 0 to 2^53 - 1 (wire §3)	decoding error text for logs, never shown
+Packages/PlainKit/Sources/MessagesCore/StrictJSON.swift	relevance-score outside 0 to 1 (wire §13)	decoding error text for logs, never shown
+Packages/PlainKit/Sources/MessagesCore/TeamDeviceModels.swift	*	Apple's device names and model ids, the same in every language
+Packages/PlainKit/Sources/MessagesCore/Wire/WireCoding.swift	not a lowercase UUID (wire §3)	decoding error / precondition text for logs, never shown
+Packages/PlainKit/Sources/MessagesCore/Wire/WireCoding.swift	not base64url without padding (wire §3)	decoding error / precondition text for logs, never shown
+Packages/PlainKit/Sources/MessagesCore/Wire/WireCoding.swift	not standard base64 (wire §9)	decoding error / precondition text for logs, never shown
+Packages/PlainKit/Sources/MessagesCore/Wire/WireCoding.swift	unknown class (wire §5)	decoding error / precondition text for logs, never shown
+Packages/PlainKit/Sources/MessagesCore/Wire/WireCoding.swift	unknown notify (wire §5)	decoding error / precondition text for logs, never shown
+Packages/PlainKit/Sources/MessagesCore/Wire/WirePush.swift	push members do not fit kind \(…) (wire §13)	decoding error / precondition text for logs, never shown
+Packages/PlainKit/Sources/PerfSignposts/HardwareProbe.swift	hapticEngine=\(…) cameraFrames=\(…)	probe and signpost text, never shown
+Packages/PlainKit/Sources/PerfSignposts/HardwareProbe.swift	motion=\(…) hapticFires=\(…) 	probe and signpost text, never shown
+Packages/PlainKit/Sources/PerfSignposts/Signposts.swift	Stale intent dropped	probe and signpost text, never shown
+Packages/PlainKit/Sources/PlainSQLite/Backend/Connection.swift	*	SQL and SQLite error text for logs and crashes, never shown (errors shown are Plain's own)
+Packages/PlainKit/Sources/PlainSQLite/Backend/ObservationRegistry.swift	*	SQLite internal error text, never shown
+Packages/PlainKit/Sources/PlainSQLite/Frontend/DatabaseError.swift	*	SQLite error descriptions for logs, never shown
+Packages/PlainKit/Sources/PlainSQLite/Frontend/DatabaseValue.swift	*	debug description, never shown
+Packages/PlainKit/Sources/PlainSQLite/Frontend/Migrator.swift	*	migration error text for logs and crashes, never shown
+Packages/PlainKit/Sources/PlainSQLite/Frontend/Records.swift	*	programmer error text, never shown
+Packages/PlainKit/Sources/PlainSQLite/Frontend/Row.swift	*	programmer error text, never shown
+Packages/PlainKit/Sources/PlainSQLite/Frontend/StatementArguments.swift	*	SQL argument error text for logs, never shown
+Packages/PlainKit/Sources/PlainShared/SharedFavorites.swift	Hacker News	site names in the widget gallery sample, brand names, not translated
+Packages/PlainKit/Sources/PlainShared/SharedFavorites.swift	The Verge	site names in the widget gallery sample, brand names, not translated
+Packages/PlainKit/Sources/PlainShared/SharedFavorites.swift	Wikipedia	site names in the widget gallery sample, brand names, not translated
+Packages/PlainKit/Sources/Reader/ReaderRenderer.swift	&amp;	CSP header and HTML entities, never shown
+Packages/PlainKit/Sources/Reader/ReaderRenderer.swift	&gt;	CSP header and HTML entities, never shown
+Packages/PlainKit/Sources/Reader/ReaderRenderer.swift	&lt;	CSP header and HTML entities, never shown
+Packages/PlainKit/Sources/Reader/ReaderRenderer.swift	&quot;	CSP header and HTML entities, never shown
+Packages/PlainKit/Sources/Reader/ReaderRenderer.swift	base-uri 'none'; form-action 'none'	CSP header and HTML entities, never shown
+Packages/PlainKit/Sources/Reader/ReaderRenderer.swift	default-src 'none'; style-src \(…):; img-src \(…): https: http: data:; media-src https: http:; 	CSP header and HTML entities, never shown
+Packages/PlainKit/Sources/Reader/ReaderResources.swift	Readability	resource and log names, never shown
+Packages/PlainKit/Sources/Reader/ReaderResources.swift	Reader	resource and log names, never shown
+Packages/PlainKit/Sources/Reader/ReaderResources.swift	paper tile	resource and log names, never shown
+Packages/PlainKit/Sources/Reader/ReaderSchemeHandler.swift	class=\"\"	HTML attributes and MIME types, never shown
+Packages/PlainKit/Sources/Reader/ReaderSchemeHandler.swift	class=\"\(…)\"	HTML attributes and MIME types, never shown
+Packages/PlainKit/Sources/Reader/ReaderSchemeHandler.swift	text/css; charset=utf-8	HTML attributes and MIME types, never shown
+Packages/PlainKit/Sources/Reader/ReaderSchemeHandler.swift	text/html; charset=utf-8	HTML attributes and MIME types, never shown
+Packages/PlainKit/Sources/ShellUI/BarLog.swift	Bar log	test-only accessibility marker read by UI tests (isolated runs), never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+AutoFill.swift	address gone	signpost reason, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	arriveInGallery #1	diagnostic detail for logs and tests, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	arriveInGallery #2	diagnostic detail for logs and tests, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	arriveInGallery #3	diagnostic detail for logs and tests, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	at the page: \(…) (\(…))	diagnostic detail for logs and tests, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	at the tap: \(…)	diagnostic detail for logs and tests, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	clearSheetsForPlace #1	diagnostic detail for logs and tests, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	endPlaceIfNoMark #1	diagnostic detail for logs and tests, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	mark #1	diagnostic detail for logs and tests, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	noteShown #1	diagnostic detail for logs and tests, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	noteShown #2	diagnostic detail for logs and tests, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	openHelpPlace #1	diagnostic detail for logs and tests, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	openMenu #1	diagnostic detail for logs and tests, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	openMenu #2	diagnostic detail for logs and tests, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	openMessagesScreenPlace #1	diagnostic detail for logs and tests, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	openMessagesScreenPlace #2	diagnostic detail for logs and tests, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	openPageAppearancePlace #1	diagnostic detail for logs and tests, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	openPageSheetPlace #1	diagnostic detail for logs and tests, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	openPassportPlace #1	diagnostic detail for logs and tests, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	openPassportPlace #2	diagnostic detail for logs and tests, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	openPassportPlace #3	diagnostic detail for logs and tests, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	openSiteSettingsPlace #1	diagnostic detail for logs and tests, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	openTabsPlace #1	diagnostic detail for logs and tests, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	openTabsPlace #2	diagnostic detail for logs and tests, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	share \(…), tab \(…), address \(…), loading \(…), editing \(…), up \(…)	diagnostic detail for logs and tests, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	the mark found no target	diagnostic detail for logs and tests, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	withPageSheet #1	diagnostic detail for logs and tests, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	withPageSheet #2	diagnostic detail for logs and tests, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	withPageSheet #3	diagnostic detail for logs and tests, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+Panes.swift	safe area	signpost and log text, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+Panes.swift	viewWillTransition to \(…)x\(…) from \(…)x\(…)	signpost and log text, never shown
+Packages/PlainKit/Sources/ShellUI/HapticSetup.swift	Haptic log	test-only accessibility marker read by UI tests (isolated runs), never shown
+Packages/PlainKit/Sources/ShellUI/PrivateLock.swift	after media	lock reason for signposts and logs, never shown
+Packages/PlainKit/Sources/ShellUI/PrivateLock.swift	left app	lock reason for signposts and logs, never shown
+Packages/PlainKit/Sources/ShellUI/PrivateLock.swift	left private	lock reason for signposts and logs, never shown
+Packages/PlainKit/Sources/ShellUI/SearchSheet.swift	Example	off-screen warm-up row sample, never on screen
+Packages/PlainKit/Sources/ShellUI/SearchSheet.swift	default done	view id, never shown
+Packages/PlainKit/Sources/ShellUI/TabSwipe.swift	no switcher	log reason, never shown
+Packages/PlainKit/Sources/ShellUI/TabsMenuTip.swift	Tips	test isolation folder name, never shown
+Packages/PlainKit/Sources/Soundtrack/HapticCompanionPlayer.swift	*	trace log lines, never shown
+Packages/PlainKit/Sources/Soundtrack/HapticScore.swift	*	Core Haptics AHAP dictionary keys, never shown
+Packages/PlainKit/Sources/Soundtrack/SoundtrackPlayer.swift	*	trace log lines, never shown
+Packages/PlainKit/Sources/Soundtrack/SoundtrackSessionWatch.swift	*	trace log lines, never shown
+Packages/PlainKit/Sources/Storage/AutoFillStore.swift	*	Keychain service names, DEBUG probe, and seed data only for isolated test runs (-PlainAutoFillSeed), never shown in Release use
+Packages/PlainKit/Sources/Storage/Favorites.swift	*	SQL, never shown
+Packages/PlainKit/Sources/Storage/History.swift	*	SQL and FTS patterns, never shown
+Packages/PlainKit/Sources/Storage/HistorySearchIndex.swift	*	SQL, never shown
+Packages/PlainKit/Sources/Storage/Packages.swift	"id", "key", "code", "carrier", "name", "savedAt", "receivedAt", "sourceURL", "sourceTitle"	SQL and error text, never shown
+Packages/PlainKit/Sources/Storage/Packages.swift	package not saved	SQL and error text, never shown
+Packages/PlainKit/Sources/Storage/ProfileData.swift	*	precondition message, never shown
+Packages/PlainKit/Sources/Storage/Schema.swift	*	SQL, never shown
+Packages/PlainKit/Sources/Storage/Sync.swift	*	SQL, never shown
+Packages/PlainKit/Sources/Storage/SyncSchema.swift	*	SQL triggers, never shown
+Packages/PlainKit/Sources/TabGalleryUI/EmptyTabView.swift	Plain	the app's name as the mark's VoiceOver label; stays in English
+Packages/PlainKit/Sources/TabGalleryUI/TabGalleryDemoData.swift	*	fixture tabs for package tests and previews; no app code uses it, never in a Release build's UI
+Packages/PlainKit/Sources/TabGalleryUI/TransitionTrace.swift	*	motion trace table on a hidden element, only with -PlainGalleryTrace in isolated test runs, never shown
+Packages/PlainKit/Sources/WebEngine/Downloads.swift	No destination	failure detail kept on the download, not shown (the list shows its own state)
+Packages/PlainKit/Sources/WebEngine/EngineChoices.swift	Downloads	folder name on disk (Files shows it); one name in every language so downloads stay in one folder
+Packages/PlainKit/Sources/WebEngine/NavigationRules.swift	S.browser_fallback_url=	intent URL key parsed from links, never shown
+Packages/PlainKit/Sources/WebEngine/PageExport.swift	Plain	PDF metadata creator: the app name, a brand
+Packages/PlainKit/Sources/WebEngine/PopupBlocking.swift	noopener,noreferrer	window.open features string, never shown
+Packages/PlainKit/Sources/WebEngine/UserScripts.swift	if (!event.isTrusted) return;	JavaScript, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+AutoFill.swift	__plainAutoFill.mark(key, indexes)	JavaScript and log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+AutoFill.swift	fill refused: \(…)	JavaScript and log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	by id	log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	by path	log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	none (fraction)	log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	none (top)	log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	pane change \(…) begins (\(…))	log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	panes did change (change \(…))	log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	place reply (change \(…)) dropped	log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	place reply (change \(…)): page width \(…) scrollY \(…) anchor \(…)	log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	place request (change \(…)): view \(…)x\(…) offset \(…) top \(…)	log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	probe failed: \(…)	log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	read before the change	log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	read now	log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	reload commit	log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	reload finish: restore \(…)	log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	reload start: \(…) covered \(…)	log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+ContentMode.swift	restore: scrollY \(…) view \(…) offset \(…)	log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+Translation.swift	new page	signpost reasons, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+Translation.swift	not ready	signpost reasons, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool+Translation.swift	show original	signpost reasons, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool.swift	Thumbnails	cache folder name and log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool.swift	web view attach: \(…)x\(…)	cache folder name and log text, never shown
+Packages/PlainKit/Sources/WebEngine/WebViewPool.swift	web view detach	cache folder name and log text, never shown
+Plain/CountdownActivities.swift	Messages not started	log reasons, never shown
+Plain/CountdownActivities.swift	an answer on this card was still waiting	log reasons, never shown
+Plain/CountdownActivities.swift	no countdown runner	log reasons, never shown
+Plain/CountdownActivities.swift	no signed-in account tag	log reasons, never shown
+Plain/CountdownActivities.swift	the card has no account tag	log reasons, never shown
+Plain/CountdownActivities.swift	the card is another account's	log reasons, never shown
+Plain/CountdownActivities.swift	the countdown runner did not take it	log reasons, never shown
+Plain/CountdownActivities.swift	the signed-in account changed after it was taken	log reasons, never shown
+Plain/CountdownActivities.swift	unknown answer	log reasons, never shown
+Plain/MessagesPushWiring.swift	Messages reply	background task name for the system, never shown
+Plain/PerfReference.swift	Done	perf reference screen, isolated test runs only (-PlainPerfReference), never shown to people
+Plain/PerfReference.swift	Focus	perf reference screen, isolated test runs only (-PlainPerfReference), never shown to people
+Plain/PerfReference.swift	Search or enter address	perf reference screen, isolated test runs only (-PlainPerfReference), never shown to people
+Plain/SceneDelegate.swift	A farewell to Arc	test-isolation seed data and folder names (-PlainSeed* arguments, isolated runs only), never shown in Release
+Plain/SceneDelegate.swift	Apple Developer	test-isolation seed data and folder names (-PlainSeed* arguments, isolated runs only), never shown in Release
+Plain/SceneDelegate.swift	Archived page \(…)	test-isolation seed data and folder names (-PlainSeed* arguments, isolated runs only), never shown in Release
+Plain/SceneDelegate.swift	Food — The New York Times	test-isolation seed data and folder names (-PlainSeed* arguments, isolated runs only), never shown in Release
+Plain/SceneDelegate.swift	Hacker News	test-isolation seed data and folder names (-PlainSeed* arguments, isolated runs only), never shown in Release
+Plain/SceneDelegate.swift	Liquid glass — Wikipedia	test-isolation seed data and folder names (-PlainSeed* arguments, isolated runs only), never shown in Release
+Plain/SceneDelegate.swift	Show HN: A plain browser	test-isolation seed data and folder names (-PlainSeed* arguments, isolated runs only), never shown in Release
+Plain/SceneDelegate.swift	Test isolation	test-only accessibility marker read by UI tests (isolated runs), never shown
+Plain/SceneDelegate.swift	The Verge	test-isolation seed data and folder names (-PlainSeed* arguments, isolated runs only), never shown in Release
+Plain/SceneDelegate.swift	The Verge — Tech	test-isolation seed data and folder names (-PlainSeed* arguments, isolated runs only), never shown in Release
+Plain/SceneDelegate.swift	Thumbnails	folder name on disk in isolated test runs, never shown
+Plain/SceneDelegate.swift	WebKit | Apple Developer Documentation	test-isolation seed data and folder names (-PlainSeed* arguments, isolated runs only), never shown in Release
+Plain/SceneDelegate.swift	Wikipedia	test-isolation seed data and folder names (-PlainSeed* arguments, isolated runs only), never shown in Release
+Plain/SceneDelegate.swift	iPhone - Apple	test-isolation seed data and folder names (-PlainSeed* arguments, isolated runs only), never shown in Release
+PlainShare/ShareViewController.swift	Plain	fallback app name: the brand
+PlainWidgets/CountdownAnswerIntent.swift	card answer dropped: performed with no handler (\(…))	log text, never shown
+Packages/PlainKit/Sources/Messages/Engine/MediaPreparer.swift	File	the name a file gets on the wire when its own is empty (protocol §9), stored by the recipient, so never in this phone's language

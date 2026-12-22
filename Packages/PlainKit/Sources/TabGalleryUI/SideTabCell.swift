@@ -81,6 +81,19 @@ extension UIView {
     }
 }
 
+/// The words a tab's row or strip cell sets each time it is configured, looked up once: cells are
+/// configured while the list scrolls. A change of language relaunches the app.
+enum TabCellWords {
+    static let closeTab = String(localized: "Close Tab")
+    static let selected = String(localized: "Selected")
+    static let inOtherPane = String(localized: "In other pane")
+
+    /// "Private, <title>": the sentence is looked up once and each title put in its place.
+    static func privateTab(_ title: String) -> String { privateFormat.replacingOccurrences(of: slot, with: title) }
+    private static let slot = "\u{FFFC}"
+    private static let privateFormat = String(localized: "Private, \(slot)")
+}
+
 /// One tab in the sidebar: its site icon on a tile, then its title and a close button. The cell is
 /// always as wide as the expanded sidebar; the sidebar clips it, so the rail shows the tile alone
 /// and a resize never lays a cell out again. Only the selection mark's width and the title's
@@ -139,7 +152,7 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
 
         SideTabMetrics.capCloseGlyph(of: closeButton)
         closeButton.tintColor = Palette.textSecondary
-        closeButton.accessibilityLabel = "Close Tab"
+        closeButton.accessibilityLabel = TabCellWords.closeTab
         closeButton.accessibilityIdentifier = "sideTab.close"
         closeButton.addAction(UIAction { [weak self] _ in self?.onClose?() }, for: .primaryActionTriggered)
         Pointer.highlight(closeButton, .circle)
@@ -197,14 +210,14 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
         setVisibleWidth(visibleWidth)
 
         accessibilityLabel = item.displayTitle
-        accessibilityValue = isFocused ? "Selected" : (isInOtherPane ? "In other pane" : nil)
+        accessibilityValue = isFocused ? TabCellWords.selected : (isInOtherPane ? TabCellWords.inOtherPane : nil)
         accessibilityTraits = isFocused ? [.button, .selected] : .button
         updateAccessibilityActions()
     }
 
     private func updateAccessibilityActions() {
         var actions = [
-            UIAccessibilityCustomAction(name: "Close Tab") { [weak self] _ in
+            UIAccessibilityCustomAction(name: TabCellWords.closeTab) { [weak self] _ in
                 self?.onClose?()
                 return true
             },

@@ -33,11 +33,20 @@ public enum PillLead: Equatable, Sendable {
     /// The word, sentence case as the pill shows it.
     public var word: String {
         switch self {
-        case .private: "Private"
-        case .reader: "Reader"
-        case .postView: "Post View"
-        case .translated: "Translated"
-        case .notSecure: "Not Secure"
+        case .private: Words.private
+        case .reader: Words.reader
+        case .postView: Words.postView
+        case .translated: Words.translated
+        case .notSecure: Words.notSecure
         }
+    }
+
+    /// Looked up once: the pill asks for its word on every layout.
+    private enum Words {
+        static let `private` = String(localized: "pill.private", defaultValue: "Private", comment: "The pill's word before the host: this tab is private")
+        static let reader = String(localized: "Reader")
+        static let postView = String(localized: "Post View")
+        static let translated = String(localized: "Translated")
+        static let notSecure = String(localized: "Not Secure")
     }
 }

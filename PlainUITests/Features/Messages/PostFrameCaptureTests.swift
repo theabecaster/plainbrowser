@@ -25,7 +25,7 @@ final class PostFrameCaptureTests: XCTestCase {
 
         let open = app.buttons["postFrame.open"].firstMatch
         XCTAssertTrue(open.waitFor(timeout: 5), "the header has Show Website")
-        XCTAssertEqual(open.label, "Show Website")
+        XCTAssertEqual(open.label, L("Show Website"))
         open.tap()
         pause(6)
         XCTAssertFalse(frame.exists, "the full site takes the frame's place")

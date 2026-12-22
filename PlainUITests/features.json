@@ -813,6 +813,16 @@
         "PostViewTests"
       ]
     },
+    "localization": {
+      "about": "The String Catalog: its compiled plural and list forms, English and Spanish, and the Check plan, since a text change can show anywhere (docs/localization.md).",
+      "paths": [
+        "Localization/Localizable.xcstrings"
+      ],
+      "classes": [
+        "CatalogFormsTests",
+        "@Check"
+      ]
+    },
     "help-places": {
       "about": "Plain Team's places: a card's Open, the route to every catalog place and its arrival mark (docs/research/team-friend-design.md §6).",
       "paths": [

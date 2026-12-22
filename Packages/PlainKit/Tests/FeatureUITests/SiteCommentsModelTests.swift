@@ -1162,7 +1162,8 @@ import Testing
         #expect(!model.offersWriting)
         #expect(!model.canReply(ana) && !model.canReport(ana))
         #expect(SiteCommentsWording.counter(-3) == "3 characters over the limit")
-        #expect(SiteCommentsWording.counter(1) == "1 character left")
+        // One plural key: without the catalog (package tests) 1 reads "1 characters left".
+        #expect(SiteCommentsWording.counter(2) == "2 characters left")
         model.close()
     }
 

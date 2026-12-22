@@ -111,9 +111,9 @@ struct DefaultBrowserHeadline: View {
     var body: some View {
         let done = model.defaultPage == .done
         ZStack(alignment: .bottom) {
-            DisplayText(lead: "Make Plain\nyour ", emphasis: "default", trail: "")
+            DisplayText("Make Plain\nyour *default*")
                 .opacity(done ? 0 : 1)
-            DisplayText(lead: "Plain is\nyour ", emphasis: "default", trail: "")
+            DisplayText("Plain is\nyour *default*")
                 .opacity(done ? 1 : 0)
         }
         .animation(IntroMotion.crossfade, value: done)
@@ -126,7 +126,7 @@ struct DefaultBrowserHeadline: View {
             guard done, UIAccessibility.isVoiceOverRunning else { return }
             // The focus says the words; already there, it would say nothing.
             if focused.wrappedValue {
-                AccessibilityNotification.Announcement("Plain is your default").post()
+                AccessibilityNotification.Announcement(String(localized: "Plain is your default")).post()
                 return
             }
             // After VoiceOver has put its own focus back on the return to Plain.
@@ -142,6 +142,10 @@ struct DefaultBrowserHeadline: View {
 /// words changing, its meaning decided as the tap lands. The route to the choice in Settings and Not
 /// Now fade out when the asking is over; their room stays.
 struct DefaultBrowserButtons: View {
+    /// Its own key: the heading above already says "browser", so a language may leave it out here
+    /// to keep the button on one line.
+    private static let buttonTitle = String(localized: "intro.setDefault", defaultValue: "Set as Default Browser", comment: "Intro button under the heading Make Plain your default (browser): opens Settings. One line")
+
     @Bindable var model: IntroModel
 
     var body: some View {
@@ -156,8 +160,8 @@ struct DefaultBrowserButtons: View {
             Button { model.defaultMainTapped() } label: {
                 ZStack {
                     // Large text wraps the longer words: their height stays when Next replaces them.
-                    IntroButtonLabel(title: "Set as Default Browser").hidden()
-                    IntroButtonLabel(title: asks ? "Set as Default Browser" : model.onwardTitle)
+                    IntroButtonLabel(title: Self.buttonTitle).hidden()
+                    IntroButtonLabel(title: asks ? Self.buttonTitle : model.onwardTitle)
                         .contentTransition(.opacity)
                 }
                 // The words stay whole on the smallest screen: capped as the route is, then smaller.
@@ -207,7 +211,7 @@ private struct DefaultBrowserRoute: View {
     }
 
     private var row: some View {
-        Text("Browser App \(Text("›").foregroundStyle(IntroStyle.text.opacity(0.5)))")
+        Text("Browser App \(Text(verbatim: "›").foregroundStyle(IntroStyle.text.opacity(0.5)))")
             .lineLimit(1)
     }
 

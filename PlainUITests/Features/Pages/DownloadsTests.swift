@@ -84,7 +84,7 @@ final class DownloadsTests: XCTestCase {
     }
 
     private func closeDownloads(_ app: XCUIApplication) {
-        let done = app.otherElements["downloadsSheet"].buttons["Done"]
+        let done = app.otherElements["downloadsSheet"].buttons[L("Done")]
         if done.exists { done.tap() } else { app.tapOutsideOverlay() }
         _ = app.otherElements["downloadsSheet"].waitForNonExistence(timeout: 3)
     }
@@ -109,7 +109,7 @@ final class DownloadsTests: XCTestCase {
         for (link, name) in [("Attachment", "plain-attachment.txt"), ("Zip archive", "archive.zip"),
                              ("Disk image", "installer.dmg"), ("Installer package", "package.pkg")] {
             tapLink(app, link)
-            expectToast(app, "\(name) downloaded")
+            expectToast(app, LF("%@ downloaded", name))
             XCTAssertTrue(app.webViews.staticTexts["Downloads"].exists, "the page stays after \(link)")
         }
         let sheet = openDownloads(app)
@@ -131,11 +131,11 @@ final class DownloadsTests: XCTestCase {
         let save = app.buttons["menu.savePDF"]
         XCTAssertTrue(save.waitFor(timeout: 3), "Save PDF to Files on a PDF")
         save.tap()
-        expectToast(app, "report.pdf downloaded")
+        expectToast(app, LF("%@ downloaded", "report.pdf"))
 
         downloadsPage(app)
         tapLink(app, "PDF to save")
-        expectToast(app, "plain-report.pdf downloaded")
+        expectToast(app, LF("%@ downloaded", "plain-report.pdf"))
     }
 
     /// `<a download>`, and `blob:` and `data:` links a script made, save under their own names.
@@ -143,11 +143,11 @@ final class DownloadsTests: XCTestCase {
         let app = try launch()
         downloadsPage(app)
         tapLink(app, "Download attribute")
-        expectToast(app, "page.txt downloaded")
+        expectToast(app, LF("%@ downloaded", "page.txt"))
         tapLink(app, "Blob link")
-        expectToast(app, "blob-notes.txt downloaded")
+        expectToast(app, LF("%@ downloaded", "blob-notes.txt"))
         tapLink(app, "Data link")
-        expectToast(app, "data-notes.txt downloaded")
+        expectToast(app, LF("%@ downloaded", "data-notes.txt"))
         let sheet = openDownloads(app)
         for name in ["page.txt", "blob-notes.txt", "data-notes.txt"] {
             XCTAssertTrue(finishedRow(sheet, name).waitFor(timeout: 3), "\(name)'s row")
@@ -162,7 +162,7 @@ final class DownloadsTests: XCTestCase {
         let item = app.buttons["linkMenu.downloadLinkedFile"]
         XCTAssertTrue(item.waitFor(timeout: 5), "Download File in the link menu")
         item.tap()
-        expectToast(app, "archive.zip downloaded")
+        expectToast(app, LF("%@ downloaded", "archive.zip"))
     }
 
     // MARK: Progress, failure, cancel, names
@@ -192,16 +192,16 @@ final class DownloadsTests: XCTestCase {
         let app = try launch()
         downloadsPage(app)
         tapLink(app, "Flaky file")
-        expectToast(app, "flaky.zip didn't download", timeout: 20)
+        expectToast(app, LF("%@ didn't download", "flaky.zip"), timeout: 20)
         let sheet = openDownloads(app)
-        XCTAssertTrue(text(sheet, "Failed").waitFor(timeout: 3), "the failed row")
+        XCTAssertTrue(text(sheet, L("Failed")).waitFor(timeout: 3), "the failed row")
         XCTAssertFalse(finishedRow(sheet, "flaky.zip").exists, "a failed row is not a file")
         let retry = sheet.buttons["downloads.retry"]
         XCTAssertTrue(retry.waitFor(timeout: 3), "Retry on the failed row")
         attachMainScreen("downloads-failed")
         retry.tap()
         XCTAssertTrue(finishedRow(sheet, "flaky.zip").waitFor(timeout: 20), "the retried download finished")
-        XCTAssertFalse(text(sheet, "Failed").exists, "the retry took the failed row's place")
+        XCTAssertFalse(text(sheet, L("Failed")).exists, "the retry took the failed row's place")
     }
 
     /// Cancel stops it: the row says Cancelled, offers Retry, and is not a file.
@@ -215,7 +215,7 @@ final class DownloadsTests: XCTestCase {
         let cancel = sheet.buttons["downloads.cancel"]
         XCTAssertTrue(cancel.waitFor(timeout: 5))
         cancel.tap()
-        XCTAssertTrue(text(sheet, "Cancelled").waitFor(timeout: 5), "the row says Cancelled")
+        XCTAssertTrue(text(sheet, L("Cancelled")).waitFor(timeout: 5), "the row says Cancelled")
         XCTAssertTrue(sheet.buttons["downloads.retry"].exists, "Retry on a cancelled row")
         XCTAssertFalse(finishedRow(sheet, "slow.zip").exists)
     }
@@ -225,9 +225,9 @@ final class DownloadsTests: XCTestCase {
         let app = try launch()
         downloadsPage(app)
         tapLink(app, "Attachment")
-        expectToast(app, "plain-attachment.txt downloaded")
+        expectToast(app, LF("%@ downloaded", "plain-attachment.txt"))
         tapLink(app, "Attachment")
-        expectToast(app, "plain-attachment 2.txt downloaded")
+        expectToast(app, LF("%@ downloaded", "plain-attachment 2.txt"))
         let sheet = openDownloads(app)
         XCTAssertTrue(finishedRow(sheet, "plain-attachment 2.txt").waitFor(timeout: 3))
         XCTAssertTrue(finishedRow(sheet, "plain-attachment.txt").exists)
@@ -254,7 +254,7 @@ final class DownloadsTests: XCTestCase {
         var app = try launch(["-PlainTestStore", "-PlainResetStore"])
         downloadsPage(app)
         tapLink(app, "Attachment")
-        expectToast(app, "plain-attachment.txt downloaded")
+        expectToast(app, LF("%@ downloaded", "plain-attachment.txt"))
         // The finished download is saved before the app is killed; nothing shows that from outside.
         pause(1)
         app.terminate()
@@ -292,7 +292,7 @@ final class DownloadsTests: XCTestCase {
         app.go(to: server.address("/a"), heading: "Page A")
         downloadsPage(app)
         tapLink(app, "Attachment")
-        expectToast(app, "plain-attachment 2.txt downloaded")
+        expectToast(app, LF("%@ downloaded", "plain-attachment 2.txt"))
     }
 
     /// Delete File removes the file and its row, after a confirmation.
@@ -300,22 +300,22 @@ final class DownloadsTests: XCTestCase {
         let app = try launch()
         downloadsPage(app)
         tapLink(app, "Zip archive")
-        expectToast(app, "archive.zip downloaded")
+        expectToast(app, LF("%@ downloaded", "archive.zip"))
         let sheet = openDownloads(app)
         let row = finishedRow(sheet, "archive.zip")
         XCTAssertTrue(row.waitFor(timeout: 3))
         row.press(forDuration: 1.0)
-        let delete = app.buttons["Delete File"]
+        let delete = app.buttons[L("Delete File")]
         XCTAssertTrue(delete.waitFor(timeout: 3), "Delete File in the row's menu")
         delete.tap()
-        let confirm = app.buttons.matching(NSPredicate(format: "label == 'Delete File'")).firstMatch
+        let confirm = app.buttons.matching(NSPredicate(format: "label == %@", L("Delete File"))).firstMatch
         XCTAssertTrue(confirm.waitFor(timeout: 3), "the confirmation")
         confirm.tap()
         XCTAssertTrue(row.waitForNonExistence(timeout: 3), "the row went with the file")
         closeDownloads(app)
         // The name is free again.
         tapLink(app, "Zip archive")
-        expectToast(app, "archive.zip downloaded")
+        expectToast(app, LF("%@ downloaded", "archive.zip"))
     }
 
     // MARK: Private tabs, clearing
@@ -326,12 +326,12 @@ final class DownloadsTests: XCTestCase {
         let app = try launch()
         app.go(to: server.address("/a"), heading: "Page A")
         app.openTabsMenu()
-        let newPrivate = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Private Tab'")).firstMatch
+        let newPrivate = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", L("New Private Tab"))).firstMatch
         XCTAssertTrue(newPrivate.waitFor(timeout: 3))
         newPrivate.tap()
         downloadsPage(app)
         tapLink(app, "Attachment")
-        expectToast(app, "plain-attachment.txt downloaded")
+        expectToast(app, LF("%@ downloaded", "plain-attachment.txt"))
         let sheet = openDownloads(app)
         XCTAssertTrue(finishedRow(sheet, "plain-attachment.txt").waitFor(timeout: 3), "listed in the private session")
         closeDownloads(app)
@@ -368,14 +368,14 @@ final class DownloadsTests: XCTestCase {
         let app = try launch()
         downloadsPage(app)
         tapLink(app, "Attachment")
-        expectToast(app, "plain-attachment.txt downloaded")
+        expectToast(app, LF("%@ downloaded", "plain-attachment.txt"))
         openPageSheet(app)
         XCTAssertTrue(app.buttons["menu.downloads"].waitFor(timeout: 3))
         let settings = app.buttons["menu.settings"]
         XCTAssertTrue(settings.waitFor(timeout: 3))
         settings.tap()
         // As SystemAccessTests: the row's label can carry more than its title.
-        let clear = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Clear History and Data'"))
+        let clear = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", L("Clear History and Data")))
         // The row sits low in Settings; a list loads rows as they come on screen (iPad's form sheet).
         for _ in 0..<6 where !clear.firstMatch.waitFor(timeout: 1) {
             app.otherElements["settingsSheet"].exists ? app.otherElements["settingsSheet"].swipeUp() : app.swipeUp()
@@ -383,13 +383,13 @@ final class DownloadsTests: XCTestCase {
         XCTAssertTrue(clear.firstMatch.waitFor(timeout: 5))
         clear.firstMatch.tap()
         // The confirmation's own button, over the row of the same name.
-        let confirm = app.sheets.buttons["Clear History and Data"].exists
-            ? app.sheets.buttons["Clear History and Data"] : clear.element(boundBy: clear.count - 1)
+        let confirm = app.sheets.buttons[L("Clear History and Data")].exists
+            ? app.sheets.buttons[L("Clear History and Data")] : clear.element(boundBy: clear.count - 1)
         XCTAssertTrue(confirm.waitFor(timeout: 3), "the confirmation")
         confirm.tap()
         // The clear runs; nothing on screen marks its end.
         pause(2)
-        let done = app.buttons["Done"].firstMatch
+        let done = app.buttons[L("Done")].firstMatch
         if done.exists { done.tap() } else { app.tapOutsideOverlay() }
         // The settings sheet slides away; nothing on screen marks the end.
         pause(1)
@@ -417,7 +417,7 @@ final class DownloadsTests: XCTestCase {
         otherPane.tap()
         wait("both panes") { app.webViews.staticTexts["Downloads"].exists && app.webViews.staticTexts["Page B"].exists }
         tapLink(app, "Zip archive")
-        expectToast(app, "archive.zip downloaded")
+        expectToast(app, LF("%@ downloaded", "archive.zip"))
         let sheet = openDownloads(app)
         XCTAssertTrue(finishedRow(sheet, "archive.zip").waitFor(timeout: 3))
     }
@@ -434,8 +434,8 @@ final class DownloadsTests: XCTestCase {
         let row = finishedRow(sheet, "plain-notes")
         XCTAssertTrue(row.waitFor(timeout: 3), "the finished file's row")
         row.press(forDuration: 1.0)
-        XCTAssertTrue(app.buttons["Delete File"].waitFor(timeout: 3), "the row's menu offers Delete File")
-        let share = app.buttons["Share"]
+        XCTAssertTrue(app.buttons[L("Delete File")].waitFor(timeout: 3), "the row's menu offers Delete File")
+        let share = app.buttons[L("Share")]
         XCTAssertTrue(share.waitFor(timeout: 3), "the row's menu offers Share")
         share.tap()
         // The system share sheet with the file: Save to Files is one of its actions.
@@ -453,10 +453,10 @@ final class DownloadsTests: XCTestCase {
         let app = try launch()
         downloadsPage(app)
         tapLink(app, "Zip archive")
-        expectToast(app, "archive.zip downloaded")
+        expectToast(app, LF("%@ downloaded", "archive.zip"))
         attachMainScreen("toast")
         tapLink(app, "Flaky file")
-        expectToast(app, "didn't download", timeout: 20)
+        expectToast(app, testLanguage == "es" ? "no se descargó" : "didn't download", timeout: 20)
         attachMainScreen("toast-failed")
         tapLink(app, "Slow file")
         // The row appears once WebKit hands the download over; the page sheet lists it from then.
@@ -470,12 +470,12 @@ final class DownloadsTests: XCTestCase {
         closeDownloads(app)
 
         app.openTabsMenu()
-        let newPrivate = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Private Tab'")).firstMatch
+        let newPrivate = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", L("New Private Tab"))).firstMatch
         XCTAssertTrue(newPrivate.waitFor(timeout: 3))
         newPrivate.tap()
         downloadsPage(app)
         tapLink(app, "Attachment")
-        expectToast(app, "plain-attachment.txt downloaded")
+        expectToast(app, LF("%@ downloaded", "plain-attachment.txt"))
         attachMainScreen("private-toast")
         openDownloads(app)
         // Capture only: the list settles before the shot.

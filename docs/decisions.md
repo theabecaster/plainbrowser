@@ -20075,7 +20075,6 @@ On a phone with the 1.0 code, after Not Now, "How do I open a private tab?" got 
 - **An answer that ends with a colon** (What Plain can do) comes with its list: the whole article (`wholeAnswer`).
 - **The help's own words did not change.** A changed article shuts production's AI until the paid evals are recorded, so the questions only new keys can fix ("Is Plain free?", "¿Cómo envío un mensaje?") wait for the next help change.
 - **The list's row.** The help chat's questions and answers live in its log on the phone, not among the messages, so the engine's row kept the welcome. The model lays the log's newest words and time over the row. A chat not opened in this run has its log read once, off the main thread, when the Messages list first shows; nothing is read at launch.
-||||||| fc6c2b718
 
 ## Large text on the Duo: the page sheet, the strip, the camera question (2026-12-21, duo-ax-layout)
 
@@ -20096,7 +20095,6 @@ On a phone with the 1.0 code, after Not Now, "How do I open a private tab?" got 
   sizes it runs 10 pt off the left edge. It is a plain `UIAlertController`; the same alert in an empty
   window with none of Plain's views gets the same frame (x -10, y 54, 402 by 537): iOS centers a 402 pt
   alert in the 382 pt beside its column. Its words and buttons stay on screen. Left as it is.
-||||||| fc6c2b718
 
 ## Browse for Me right after dictation (2026-12-21)
 
@@ -20189,4 +20187,3 @@ default browser, then the account.
   "Dictation is off. Tap the mic on the keyboard to turn it on.", clear of the keyboard, for 8 s. With
   no on-screen keyboard it still names Settings. This replaces the wording in "Dictate answers every
   tap".
-||||||| e2577967d

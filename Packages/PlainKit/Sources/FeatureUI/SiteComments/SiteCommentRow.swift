@@ -337,17 +337,19 @@ struct SiteCommentAuthorStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .frame(minHeight: Metrics.tapTarget, alignment: .bottomLeading)
-            .contentShape(TapWidth())
+            .contentShape(TapWidth(minimum: Metrics.tapTarget))
             .opacity(configuration.isPressed ? 0.35 : 1)
             .animation(Motion.quick, value: configuration.isPressed)
     }
 }
 
-/// A view's own frame, at least 44 pt wide from its leading edge (a shape is mirrored with the
-/// layout right to left).
-private struct TapWidth: Shape {
+/// A view's own frame, at least `minimum` wide from its leading edge (a shape is mirrored with the
+/// layout right to left). Not on the main actor, as `Shape` asks.
+private nonisolated struct TapWidth: Shape {
+    let minimum: CGFloat
+
     func path(in rect: CGRect) -> Path {
-        Path(CGRect(x: rect.minX, y: rect.minY, width: max(rect.width, Metrics.tapTarget), height: rect.height))
+        Path(CGRect(x: rect.minX, y: rect.minY, width: max(rect.width, minimum), height: rect.height))
     }
 }
 

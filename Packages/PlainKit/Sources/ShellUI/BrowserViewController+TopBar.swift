@@ -287,6 +287,8 @@ extension BrowserViewController {
     /// trailing group holds them and the pill fills the room. Touches only what differs.
     func arrangeTopBar() {
         let top = duo.top
+        // The first button update comes before the constraints; `updateBarMode` arranges once they exist.
+        guard top.pairLeading != nil else { return }
         let onTop = top.isPillOnTop
         let hasBar = onTop && top.isBarOnTop
         let cornered = onTop && top.cornerSide != nil

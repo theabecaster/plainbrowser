@@ -252,7 +252,13 @@ on run argv
         set b to my pickLabeled(barOnly, foldState)
       end if
       -- The waits above leave time for the window to change device: check it again before a press.
-      if not (my matchesSim(name of window 1, simName)) or not (selected of target) then error "Device Hub moved off " & simName & " before the press"
+      -- A row that answers "not selected" stops it; one that gives no value (as above) does not,
+      -- because it was selected above and the window's title names the device.
+      set movedOff to false
+      try
+        if (selected of target) is false then set movedOff to true
+      end try
+      if movedOff or not (my matchesSim(name of window 1, simName)) then error "Device Hub moved off " & simName & " before the press"
       if b is missing value and foldState is "Rotate Right" then
         -- Controls > Rotate Right acts on the device of the front window (the one checked above).
         set clicked to true

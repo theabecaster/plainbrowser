@@ -58,8 +58,10 @@ extension MessagesEngine {
     /// the other side has not answered (`outgoing_request`) hears the name only with a message
     /// (a request shows who wrote, protocol §9 `profile`); a bare Add, a rename or a new phone of
     /// theirs tells a stranger nothing, and the name goes when they accept (`request_accepted`).
-    func sendProfileIfNeeded(_ conversation: ID16, removed: Bool = false, withMessage: Bool = false) async {
-        guard let store, let session else { return }
+    /// False only when its write failed: nothing was queued or marked.
+    @discardableResult
+    func sendProfileIfNeeded(_ conversation: ID16, removed: Bool = false, withMessage: Bool = false) async -> Bool {
+        guard let store, let session else { return true }
         let name = session.profileName
         let photo = photoForFriends()
         let now = nowMs
@@ -67,8 +69,8 @@ extension MessagesEngine {
         // Whether the DM waits, as of now; `mayPost` decides again when the item is posted.
         let waits = waitsSQL()
         // Lost, `profile_sent` still says what is owed, and the next message, connect or photo
-        // check sends it.
-        let needsUpload = (await store.attempt("messages.profileQueue") { db -> Bool in
+        // check sends it; an announcement tries again itself (`resumeProfileAnnounce`).
+        let needsUpload = await store.attempt("messages.profileQueue") { db -> Bool in
             guard let row = try Row.fetchOne(
                 db, sql: """
                     SELECT c.id, c.profile_sent, c.state, \(waits) AS waits, c.profile_photo_ref, c.profile_photo_hash, c.profile_photo_expires
@@ -113,8 +115,8 @@ extension MessagesEngine {
                 )
             }
             return false
-        }) ?? false
-        if needsUpload, let s = scope {
+        }
+        if needsUpload == true, let s = scope {
             if !s.photoUploadQueue.contains(conversation) { s.photoUploadQueue.append(conversation) }
             if withMessage { s.photoUploadsWithMessage.insert(conversation) }
             if !s.photoUploading {
@@ -127,6 +129,7 @@ extension MessagesEngine {
             }
         }
         wakeOutbox()
+        return needsUpload != nil
     }
 
     /// The profile goes to a conversation again (people were added): the photo under the ref
@@ -165,8 +168,13 @@ extension MessagesEngine {
         if sent == 1 { return }
         let sessionKey = s.key
         var uploaded: Uploaded?
+        // Already up, from a try whose write failed.
+        if let kept = s.profilePhotoUploaded.removeValue(forKey: conversation), kept.hash == photo.hash,
+           kept.uploaded.expiresAt > nowMs + UInt64(FixedChoices.messagesProfilePhotoMargin * 1000) {
+            uploaded = kept.uploaded
+        }
         do {
-            uploaded = try await uploadSealed(photo.jpeg, conversation: conversation, kind: .image)
+            if uploaded == nil { uploaded = try await uploadSealed(photo.jpeg, conversation: conversation, kind: .image) }
         } catch {
             handleBestEffortSessionError(error, session: sessionKey, token: startToken)
             // A request not yet accepted (`request_pending`), the day's quota, no network: the
@@ -185,7 +193,7 @@ extension MessagesEngine {
         let expiresAt = uploaded?.expiresAt
         // Decided again, as at the start: the DM may wait now.
         let waits = waitsSQL(), goesWith: Bool? = withMessage ? true : nil
-        await writeStore.attempt("messages.profilePhotoQueue") { db -> Void in
+        let queued: Void? = await writeStore.attempt("messages.profilePhotoQueue") { db -> Void in
             guard let row = try Row.fetchOne(db, sql: "SELECT c.id, c.profile_sent, c.state, \(waits) AS waits FROM conversation c WHERE c.server_id = ?", arguments: [conversation.uuidString]),
                   (row["state"] as Int64) == StoredConversationState.active.rawValue,
                   withMessage || (row["waits"] as Int64) == 0,
@@ -219,7 +227,12 @@ extension MessagesEngine {
                 try db.execute(sql: "UPDATE conversation SET profile_sent = 2 WHERE id = ?", arguments: [rowID])
             }
         }
-        if s.live, startStore.sameLease(s.store), s.token == startToken { wakeOutbox() }
+        guard s.live, startStore.sameLease(s.store), s.token == startToken else { return }
+        if queued == nil {
+            if let uploaded { s.profilePhotoUploaded[conversation] = (photo.hash, uploaded) }
+            oweProfileAnnounce(removed: false, marked: true)
+        }
+        wakeOutbox()
     }
 
     /// At a connect, at most every `messagesProfilePhotoCheck`: photos owed to conversations (a

@@ -94,6 +94,10 @@ extension FixedChoices {
     /// tries over about 15 minutes instead of one every 15 s for ever (battery). After the last,
     /// history waits until the app comes back to the foreground.
     public static let messagesHistoryRetryBackoff: [TimeInterval] = [15, 30, 60, 120, 240, 480]
+    /// The waits before each new try of what Messages still owes the disk (`retryOwedWrites`: a
+    /// pin, a draft, receipts, a new name's announcement): the history ladder, for the same
+    /// reason, but its last wait repeats, since none of these may be given up.
+    public static let messagesOwedWriteBackoff: [TimeInterval] = messagesHistoryRetryBackoff
     /// The waits before each new try of a history read the server refused as too many (429), each
     /// at least the server's own `retry_after_s`. A phone held at the limit costs a few reads over
     /// about 15 minutes instead of one per connect and stream event; after the last, reads wait

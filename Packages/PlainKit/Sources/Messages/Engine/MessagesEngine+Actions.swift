@@ -590,6 +590,9 @@ extension MessagesEngine {
         // leave a bubble that never goes.
         // Not stored: false, and the caller keeps the words (the composer, a notification's
         // reply as the draft, the Share extension's record).
+        let draftsBefore = s.draftWrites
+        if !keepsDraft { holdDraftRetry(conversationID, by: 1) }
+        defer { if !keepsDraft { holdDraftRetry(conversationID, by: -1) } }
         let stored: Stored
         do {
             stored = try await writeStore.write { db -> Stored in
@@ -687,6 +690,8 @@ extension MessagesEngine {
             if keptPicture != nil, s.live { emit(.messagesChanged(conversationID: conversationID)) }
             return .stored
         case .new(_, let messageID, let reply):
+            // Its draft went with it, one the disk refused too.
+            if !keepsDraft { dropUnsavedDraft(conversationID: conversationID, through: draftsBefore) }
             let cancelRequested = admission?.finishCommit() ?? false
             admission?.unregister()
             if cancelRequested {
@@ -1293,6 +1298,16 @@ extension MessagesEngine {
     struct ReadTarget: Sendable {
         let client: ID16
         let seq: UInt64
+        /// Read Receipts was turned off since: it moves the read position here and tells nobody.
+        var silent = false
+    }
+
+    /// Read Receipts turned off, or on: the `read` receipts still waiting in memory (read before
+    /// Off, or while it was Off) never go, as those in the outbox do not (`dropReadReceipts`).
+    func silencePendingReads() {
+        guard let s = scope else { return }
+        s.readsSilenced += 1
+        s.pendingRead = s.pendingRead.mapValues { $0.mapValues { $0.map { ReadTarget(client: $0.client, seq: $0.seq, silent: true) } } }
     }
 
     /// One `delivered` receipt per sender for what a queue batch stored, and, for what landed in
@@ -1300,16 +1315,17 @@ extension MessagesEngine {
     /// transaction (protocol §9 `receipt`; review N2). `read` goes only with the switch On and
     /// only in an active conversation, and stands for `delivered` too.
     func flushReceipts() async {
-        guard let store, !pendingDelivered.isEmpty || !pendingRead.isEmpty else { return }
+        guard let s = scope, let store = s.store, !pendingDelivered.isEmpty || !pendingRead.isEmpty else { return }
         let delivered = pendingDelivered, read = pendingRead
         pendingDelivered = [:]
         pendingRead = [:]
-        let now = nowMs
-        // Lost, these receipts do not go; the messages themselves are stored.
-        await store.attempt("messages.flushReceipts") { db -> Void in
+        let now = nowMs, silenced = s.readsSilenced
+        // Not stored, they go with the next batch's or the next retry, whichever is first; the
+        // messages themselves are stored.
+        let flushed: Void? = await store.attempt("messages.flushReceipts") { db -> Void in
             let receiptsOn = try Self.readReceiptsOn(db)
             for conversation in Set(delivered.keys).union(read.keys) {
-                guard let row = try Row.fetchOne(db, sql: "SELECT id, state, kind FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString])
+                guard let row = try Row.fetchOne(db, sql: "SELECT id, state, kind, read_seq FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString])
                 else { continue }
                 let id: Int64 = row["id"]
                 if let targets = read[conversation]?.values.joined(), let seq = targets.map(\.seq).max() {
@@ -1319,7 +1335,7 @@ extension MessagesEngine {
                 // A request tells its sender nothing until it is accepted.
                 guard (row["state"] as Int64) == StoredConversationState.active.rawValue else { continue }
                 let group = (row["kind"] as Int64) == 1
-                var readNow = receiptsOn ? (read[conversation] ?? [:]).mapValues { $0.map(\.client) } : [:]
+                var readNow = receiptsOn ? (read[conversation] ?? [:]).mapValues { $0.filter { !$0.silent }.map(\.client) } : [:]
                 if group {
                     // A group: one `read` for the batch, to every other member, with the
                     // position it reached (group-seen). What it does not name (behind a position
@@ -1327,7 +1343,7 @@ extension MessagesEngine {
                     var named = Set<ID16>()
                     if receiptsOn, let reads = read[conversation] {
                         named = try Self.enqueueGroupRead(
-                            id, read: reads.values.joined().map { (client: $0.client, seq: Int64($0.seq)) }, nowMs: now, in: db
+                            id, read: reads.values.joined().filter { !$0.silent }.map { (client: $0.client, seq: Int64($0.seq)) }, nowMs: now, in: db
                         )
                     }
                     readNow = readNow.mapValues { $0.filter { named.contains($0) } }
@@ -1338,7 +1354,10 @@ extension MessagesEngine {
                     receipts.append((.delivered, sender, clients.filter { !alsoRead.contains($0) }))
                 }
                 if !group {
-                    for (sender, clients) in readNow { receipts.append((.read, sender, clients)) }
+                    // Opened again while these waited (`markRead`): that read went already.
+                    let told = UInt64(max(0, row["read_seq"] as Int64))
+                    let before = Set((read[conversation] ?? [:]).values.joined().filter { $0.seq <= told }.map(\.client))
+                    for (sender, clients) in readNow { receipts.append((.read, sender, clients.filter { !before.contains($0) })) }
                 }
                 for (state, sender, clients) in receipts {
                     for chunk in stride(from: 0, to: clients.count, by: 100).map({ Array(clients[$0..<min($0 + 100, clients.count)]) }) {
@@ -1353,6 +1372,18 @@ extension MessagesEngine {
                     }
                 }
             }
+        }
+        guard flushed != nil else {
+            guard s.live else { return }
+            // Before what came since; the switch turned meanwhile silences these alone.
+            let silent = s.readsSilenced != silenced
+            for (conversation, senders) in delivered {
+                for (sender, clients) in senders { s.pendingDelivered[conversation, default: [:]][sender, default: []].insert(contentsOf: clients, at: 0) }
+            }
+            for (conversation, senders) in read {
+                for (sender, targets) in senders { s.pendingRead[conversation, default: [:]][sender, default: []].insert(contentsOf: silent ? targets.map { ReadTarget(client: $0.client, seq: $0.seq, silent: true) } : targets, at: 0) }
+            }
+            return retryOwedWritesLater()
         }
         // The batch publishes the list after this; a held message's release publishes its own.
         for conversation in read.keys { await sendReadPosition(conversation) }
@@ -1570,6 +1601,7 @@ extension MessagesEngine {
     func draft(conversationID: String) async -> String {
         await withSession(orElse: "") {
             guard let store else { return "" }
+            if let unsaved = scope?.unsavedDrafts[conversationID] { return unsaved.text }
             return (try? await store.read { db in
                 try String.fetchOne(
                     db, sql: "SELECT d.body FROM draft d JOIN conversation c ON c.id = d.conversation_id WHERE c.server_id = ?", arguments: [conversationID]
@@ -1580,27 +1612,22 @@ extension MessagesEngine {
 
     func setDraft(_ text: String, mentions: [OutgoingMention] = [], conversationID: String) async {
         await withSession(orElse: ()) {
-            guard let store else { return }
+            guard let s = scope, let store = s.store else { return }
             let now = nowMs
             // The draft's names, bound to its text as a message's are (design §3.3, "Drafts").
-            let ranges = mentions.compactMap { m in
+            let ranges = MessageMentions.valid(mentions.compactMap { m in
                 ID16(uuidString: m.accountID.lowercased()).map { MentionRange(account: $0, start: m.range.location, length: m.range.length) }
+            }, in: text)
+            // The newest draft: one still waiting for a retry is over. Kept until the store has it.
+            s.draftWrites += 1
+            let write = s.draftWrites
+            s.newestDraftWrite[conversationID] = write
+            s.unsavedDrafts[conversationID] = UnsavedDraft(text: text, mentions: ranges, write: write)
+            let stored: Void? = await store.attempt("messages.setDraft") { db -> Void in
+                try Self.writeDraft(text, mentions: ranges, conversationID: conversationID, nowMs: now, in: db)
             }
-            let stored = StoredMentions.bind(MessageMentions.valid(ranges, in: text), to: text)
-            // Lost, the draft stays as last stored.
-            await store.attempt("messages.setDraft") { db -> Void in
-                guard let id = try db.int("SELECT id FROM conversation WHERE server_id = ?", [conversationID]) else { return }
-                if text.isEmpty {
-                    try db.execute(sql: "DELETE FROM draft WHERE conversation_id = ?", arguments: [id])
-                } else {
-                    try db.execute(
-                        sql: """
-                            INSERT INTO draft (conversation_id, body, updated_at, mentions) VALUES (?, ?, ?, ?)
-                            ON CONFLICT(conversation_id) DO UPDATE SET body = excluded.body, updated_at = max(excluded.updated_at, draft.updated_at + 1), mentions = excluded.mentions
-                            """,
-                        arguments: [id, text, Int64(now), stored]
-                    )
-                }
+            if s.unsavedDrafts[conversationID]?.write == write {
+                if stored != nil { s.unsavedDrafts[conversationID] = nil } else if s.live { retryOwedWritesLater() }
             }
             await publishAll()
         }
@@ -1704,6 +1731,7 @@ extension MessagesEngine {
             emit(.messagesCommitted(conversationIDs: [conversationID], removedMessages: Self.removedMessageUUIDs([conversation: removed])))
         }
         if deleted != nil {
+            dropUnsavedDraft(conversationID: conversationID, through: .max)
             notifyCountdownDeleteConversation()
         }
         await cancelOrphanedUploads()

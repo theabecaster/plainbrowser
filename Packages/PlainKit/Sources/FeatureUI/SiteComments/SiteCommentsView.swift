@@ -36,7 +36,11 @@ public struct SiteCommentsView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            SiteCommentsHeader(host: model.host, onDone: model.onDone)
+            if model.scope == .hidden {
+                SiteCommentsHeader(title: SiteCommentsWording.hiddenTitle(host: model.host), host: nil, onDone: model.onDone) {}
+            } else {
+                SiteCommentsHeader(host: model.host, onDone: model.onDone) { SiteCommentsMenu(model: model) }
+            }
             content
         }
         .paperSheet()
@@ -56,6 +60,19 @@ public struct SiteCommentsView: View {
         .onChange(of: model.isFieldFocused) { _, focused in if focused { onFieldFocus() } }
         .alert(SiteCommentsWording.couldNotRemoveName, isPresented: $model.removeNameFailed) {
             Button(SiteCommentsWording.ok, role: .cancel) {}
+        }
+        .alert(SiteCommentsWording.couldNotChange, isPresented: $model.modeFailed) {
+            Button(SiteCommentsWording.ok, role: .cancel) {}
+        }
+        // What the site's owner hid, over the thread: this sheet again, on that list. Its last
+        // comment gone, it closes.
+        .sheet(item: $model.hiddenList) { SiteCommentsView(model: $0.model) }
+        .onChange(of: model.didEmpty) { _, empty in if empty { model.onDone() } }
+        // This Is My Site, and Your Site.
+        .sheet(item: $model.claimSheet) { shown in
+            NavigationStack { SiteClaimView(model: shown.model) { model.claimSheet = nil } }
+                .tint(Style.accent)
+                .onDisappear { model.claimClosed(shown) }
         }
         // A person card over a phone's half-height thread hid the thread: the thread takes its
         // full height first, so the person stays over the comment they were tapped from.
@@ -95,6 +112,7 @@ public struct SiteCommentsView: View {
             hasher.combine(thread.isExpanded)
             hasher.combine(thread.root.isLiked)
             hasher.combine(thread.root.isPending)
+            hasher.combine(thread.root.isPinned)
             hasher.combine(thread.replies.count)
             for reply in thread.replies {
                 hasher.combine(reply.id)
@@ -107,6 +125,8 @@ public struct SiteCommentsView: View {
         hasher.combine(model.hasText)
         hasher.combine(model.showsCounter)
         hasher.combine(model.showsPage)
+        hasher.combine(model.isClaimed)
+        hasher.combine(model.hiddenCount)
         return hasher.finalize()
     }
 
@@ -132,7 +152,11 @@ public struct SiteCommentsView: View {
                 )
                 .transition(stateChange)
             case .off(let off):
-                SiteCommentsNotice(message: SiteCommentsWording.message(off), systemImage: "text.bubble", retry: nil)
+                SiteCommentsNotice(
+                    message: SiteCommentsWording.message(off), systemImage: "text.bubble",
+                    // The owner turned it off here, and nothing else keeps it off.
+                    button: model.canTurnOn ? SiteCommentsWording.turnOn : nil, retry: model.canTurnOn ? { model.setMode(.open) } : nil
+                )
                     .transition(stateChange)
             }
         }
@@ -156,6 +180,8 @@ public struct SiteCommentsView: View {
                     switch model.emptyFoot {
                     case nil:
                         PaperEmptyState(message: SiteCommentsWording.empty, systemImage: "text.bubble")
+                    case .loading where model.scope == .hidden:
+                        DelayedSpinner()
                     case .loading:
                         // The next page is on its way: not "no comments" yet.
                         ProgressView().controlSize(.small)
@@ -179,17 +205,21 @@ public struct SiteCommentsView: View {
         // Over the list's foot, above the composer.
         .toast($model.shownToast)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            SiteCommentsComposer(model: model, sheetHeight: sheetHeight)
+            // The hidden list is for reading: its field comes with a reply.
+            if model.scope == .thread || model.replyTarget != nil {
+                SiteCommentsComposer(model: model, sheetHeight: sheetHeight)
+            }
         }
     }
 
     private var list: some View {
-        ScrollViewReader { proxy in
+        let isManaged = model.canManage
+        return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     listHead
                     ForEach(model.threads) { thread in
-                        SiteCommentThreadView(thread: thread, model: model, isLast: thread.id == model.threads.last?.id)
+                        SiteCommentThreadView(thread: thread, model: model, isManaged: isManaged, isLast: thread.id == model.threads.last?.id)
                             .id(thread.id)
                             .transition(.siteCommentsReveal)
                             .onAppear { if thread.id == model.threads.last?.id { model.loadMore() } }
@@ -198,6 +228,11 @@ public struct SiteCommentsView: View {
                             }
                     }
                     if model.moreFailed { moreFailed.transition(.opacity) }
+                    // A page of the hidden list may only add replies to a comment that is
+                    // already on screen: the list's foot asks for the next one, page by page.
+                    if model.scope == .hidden, model.hasMore, !model.moreFailed {
+                        Color.clear.frame(height: 1).id(model.loadedTopPages).onAppear { model.loadMore() }
+                    }
                 }
                 .padding(.bottom, Spacing.s)
             }
@@ -267,15 +302,43 @@ public struct SiteCommentsView: View {
                     .overlay { RoundedRectangle(cornerRadius: Radius.large, style: .continuous).strokeBorder(Style.hairline, lineWidth: 0.5) }
                     .accessibilityIdentifier("siteComments.gone")
             }
-            Text(SiteCommentsWording.publicLine(host: model.host))
-                .font(.footnote)
-                .foregroundStyle(Style.inkSecondary)
-                .accessibilityIdentifier("siteComments.publicLine")
+            if model.scope == .thread {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(model.isClaimed
+                        ? SiteCommentsWording.claimedLine(host: model.host) : SiteCommentsWording.publicLine(host: model.host))
+                        .font(.footnote)
+                        .foregroundStyle(Style.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("siteComments.publicLine")
+                    if model.hiddenCount > 0 { hiddenRow }
+                }
+            }
         }
         .padding(.horizontal, Spacing.l)
-        .padding(.top, Spacing.m)
+        .padding(.top, model.scope == .thread || model.showsGoneNotice ? Spacing.m : 0)
         .frame(maxWidth: CGFloat(FixedChoices.commentReadingWidth), alignment: .leading)
         .frame(maxWidth: .infinity)
+    }
+
+    /// "3 Hidden by nytimes.com": everyone sees that the owner hid comments, and a tap shows them.
+    private var hiddenRow: some View {
+        Button { model.openHidden() } label: {
+            HStack(spacing: Spacing.xs) {
+                Text(SiteCommentsWording.hiddenRow(model.hiddenCount, host: model.host))
+                    .monospacedDigit()
+                    .contentTransition(.numericText(value: Double(model.hiddenCount)))
+                    // One line, a very long name cut in its middle; at the accessibility sizes even
+                    // a short one needs a second.
+                    .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                    .multilineTextAlignment(.leading)
+                    .truncationMode(.middle)
+                Image(systemName: "chevron.forward").imageScale(.small)
+            }
+        }
+        .buttonStyle(SiteCommentActionStyle(color: Style.accent, alignment: .leading))
+        .transition(.opacity)
+        .accessibilityLabel(SiteCommentsWording.spokenHiddenRow(model.hiddenCount, host: model.host))
+        .accessibilityIdentifier("siteComments.hidden")
     }
 }
 
@@ -284,12 +347,13 @@ public struct SiteCommentsView: View {
 struct SiteCommentThreadView: View {
     let thread: SiteCommentThread
     let model: SiteCommentsModel
+    let isManaged: Bool
     /// The last thread has no hairline under it.
     var isLast = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SiteCommentRow(comment: thread.root, model: model, thread: thread)
+            SiteCommentRow(comment: thread.root, model: model, thread: thread, isManaged: isManaged)
             // The sub-thread comes and goes as one piece, once it has something to show (the
             // first opening's replies are on their way while the button already reads "Hide").
             if thread.isExpanded, !thread.replies.isEmpty || thread.earlierReplies > 0 || thread.hasMoreReplies {
@@ -298,7 +362,7 @@ struct SiteCommentThreadView: View {
                         more(SiteCommentsWording.moreReplies(thread.earlierReplies))
                     }
                     ForEach(thread.replies) { reply in
-                        SiteCommentRow(comment: reply, model: model)
+                        SiteCommentRow(comment: reply, model: model, isManaged: isManaged)
                             .id(reply.id)
                             .transition(.siteCommentsReveal)
                     }
@@ -396,31 +460,41 @@ extension AnyTransition {
 
 /// The sheet's pinned header: "Site Comments" in New York over the host in footnote, Done in the
 /// trailing corner. `SheetHeader`'s layout, paper, margins and hairline, with the host as a
-/// second line (phase 1b folds this into `SheetHeader` as an optional subtitle).
-struct SiteCommentsHeader: View {
-    let host: String
-    let onDone: () -> Void
+/// second line (phase 1b folds this into `SheetHeader` as an optional subtitle). The claim screen
+/// wears it with its own title, and the leading side holds the thread's menu or Back.
+struct SiteCommentsHeader<Leading: View>: View {
+    var title = SiteCommentsWording.title
+    /// Nil: the title names the site itself ("Hidden by nytimes.com").
+    let host: String?
+    /// Nil: a pushed screen, with no Done.
+    let onDone: (() -> Void)?
+    @ViewBuilder let leading: Leading
     @State private var safeInsets = EdgeInsets()
 
     var body: some View {
         SheetHeaderLayout(gap: Spacing.m) {
-            ZStack {}
+            ZStack { leading }
+                .lineLimit(1)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                .fixedSize()
             VStack(spacing: 0) {
-                Text(SiteCommentsWording.title)
+                Text(title)
                     .font(.system(.headline, design: .serif))
                     .foregroundStyle(Style.ink)
                 // The key itself, in ASCII: the exact name the tap sent.
-                Text(host)
-                    .font(.footnote)
-                    .foregroundStyle(Style.inkSecondary)
-                    .truncationMode(.middle)
+                if let host {
+                    Text(host)
+                        .font(.footnote)
+                        .foregroundStyle(Style.inkSecondary)
+                        .truncationMode(.middle)
+                }
             }
             .lineLimit(1)
             .minimumScaleFactor(SheetHeader<EmptyView, EmptyView>.titleScaleFloor)
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
-            ZStack { SheetDone(onDone: onDone) }
+            ZStack { if let onDone { SheetDone(onDone: onDone) } }
                 .lineLimit(1)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .fixedSize()
@@ -436,11 +510,63 @@ struct SiteCommentsHeader: View {
     }
 }
 
+/// The thread's own menu, at the header's leading side (docs/state-rules.md): This Is My Site for
+/// anyone, Your Site for whoever claims it, and the owner's switches while they manage it.
+private struct SiteCommentsMenu: View {
+    @Bindable var model: SiteCommentsModel
+    @State private var asksOff = false
+
+    var body: some View {
+        if model.siteMenu != .none {
+            Menu {
+                switch model.siteMenu {
+                case .none: EmptyView()
+                case .claim:
+                    Button(SiteCommentsWording.thisIsMySite, systemImage: "globe") { model.openClaim() }
+                case .own(let manages):
+                    Button(SiteCommentsWording.yourSite, systemImage: "globe") { model.openClaim() }
+                    if manages { switches }
+                }
+            } label: {
+                Label(String(localized: "More"), systemImage: "ellipsis").labelStyle(.iconOnly)
+            }
+            .menuStyle(.button)
+            .buttonStyle(SheetHeaderButtonStyle(font: .body.weight(.semibold), alignment: .leading))
+            .accessibilityIdentifier("siteComments.menu")
+            .confirmationDialog(
+                SiteCommentsWording.turnOffQuestion(host: model.host), isPresented: $asksOff, titleVisibility: .visible
+            ) {
+                Button(SiteCommentsWording.turnOff, role: .destructive) { model.setMode(.off) }
+            }
+        }
+    }
+
+    @ViewBuilder private var switches: some View {
+        let mode = model.ownClaim?.mode ?? .open
+        Section {
+            if mode == .off {
+                // Something above the owner may keep it off: then there is nothing to turn on.
+                if model.canTurnOn {
+                    Button(SiteCommentsWording.turnOn, systemImage: "text.bubble") { model.setMode(.open) }
+                }
+            } else {
+                Toggle(SiteCommentsWording.slowMode, systemImage: "tortoise", isOn: Binding(
+                    get: { mode == .slow }, set: { model.setMode($0 ? .slow : .open) }
+                ))
+                Button(SiteCommentsWording.turnOff, systemImage: "nosign", role: .destructive) { asksOff = true }
+            }
+        }
+        .disabled(model.isChangingMode)
+    }
+}
+
 /// A thread that can't show: the symbol and one sentence, as `PaperEmptyState` draws them, and
 /// Try Again under it only where a second try can help.
 struct SiteCommentsNotice: View {
     let message: String
     let systemImage: String
+    /// The button's words; nil: Try Again.
+    var button: String?
     let retry: (() async -> Void)?
     @Environment(\.colorScheme) private var colorScheme
 
@@ -458,7 +584,7 @@ struct SiteCommentsNotice: View {
                     .accessibilityIdentifier("siteComments.notice")
             }
             if let retry {
-                Button(SiteCommentsWording.tryAgain) { Task { await retry() } }
+                Button(button ?? SiteCommentsWording.tryAgain) { Task { await retry() } }
                     .buttonStyle(.borderedProminent)
                     .tint(Style.accent)
                     // The summary's Try Again: a full 44 pt target, white on the accent by day.

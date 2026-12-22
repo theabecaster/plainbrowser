@@ -277,33 +277,69 @@ const (
 	modeGlobalOff = "global_off"
 )
 
-// modeOf reads the switches for a host, without a lock (§11: a switch that
-// changes during a request takes effect from the next one). The strongest
-// wins: global off, opted out, host off, read-only, slow, open.
-func modeOf(ctx context.Context, q db.Querier, host string) (string, error) {
+// thread is a host's thread as the switches and its holder have it.
+type thread struct {
+	Mode string
+	// Claim holds the host and what it set applies (site-claim-design
+	// §5.2); nil: nobody's settings do.
+	Claim *ids.ID
+	// Claimed: the holder can act now, so the thread says the site can
+	// hide comments.
+	Claimed bool
+	// Hides: the claim has hidden something. Without it the plain statements
+	// read the thread, so a claimed host costs what any other does.
+	Hides    bool
+	Pinned   *ids.ID
+	PinnedAt *time.Time
+}
+
+// threadOf reads the switches for a host and its holder's settings, without
+// a lock (§11: a switch that changes during a request takes effect from the
+// next one). The strongest wins: global off, opted out, host off, the site
+// owner's off, read-only, slow (Plain's or the owner's), open. The owner's
+// off is answered as opted_out: that is what it is, and every build knows it.
+func threadOf(ctx context.Context, q db.Querier, host string, now time.Time) (*thread, error) {
+	var t thread
 	var global string
 	var optedOut bool
-	var state *string
+	var state, owner *string
 	err := q.QueryRow(ctx, `SELECT s.comments_mode,
 			EXISTS (SELECT 1 FROM comment_optouts o WHERE o.host = $1),
-			(SELECT h.state FROM comment_hosts h WHERE h.host = $1)
-		FROM settings s`, host).Scan(&global, &optedOut, &state)
+			(SELECT h.state FROM comment_hosts h WHERE h.host = $1),
+			k.id, coalesce(k.state = 'active' AND k.confirmed_until > $2, false), k.owner_mode, k.pinned, k.pinned_at,
+			EXISTS (SELECT 1 FROM site_claim_hides d WHERE d.claim_id = k.id)
+		FROM settings s LEFT JOIN site_claims k ON k.host = $1 AND k.state IN ('active', 'paused') AND k.effects_until > $2`,
+		host, now).Scan(&global, &optedOut, &state, &t.Claim, &t.Claimed, &owner, &t.Pinned, &t.PinnedAt, &t.Hides)
+	if err != nil {
+		return nil, err
+	}
+	is := func(s *string, v string) bool { return s != nil && *s == v }
+	switch {
+	case global == "off":
+		t.Mode = modeGlobalOff
+	case optedOut:
+		t.Mode = modeOptedOut
+	case is(state, "off"):
+		t.Mode = modeOff
+	case is(owner, "off"):
+		t.Mode = modeOptedOut
+	case global == "read_only":
+		t.Mode = modeReadOnly
+	case is(state, "slow"), is(owner, "slow"):
+		t.Mode = modeSlow
+	default:
+		t.Mode = modeOpen
+	}
+	return &t, nil
+}
+
+// modeOf is threadOf's mode alone.
+func modeOf(ctx context.Context, q db.Querier, host string, now time.Time) (string, error) {
+	t, err := threadOf(ctx, q, host, now)
 	if err != nil {
 		return "", err
 	}
-	switch {
-	case global == "off":
-		return modeGlobalOff, nil
-	case optedOut:
-		return modeOptedOut, nil
-	case state != nil && *state == "off":
-		return modeOff, nil
-	case global == "read_only":
-		return modeReadOnly, nil
-	case state != nil && *state == "slow":
-		return modeSlow, nil
-	}
-	return modeOpen, nil
+	return t.Mode, nil
 }
 
 // hidden reports a mode in which the thread cannot be read.

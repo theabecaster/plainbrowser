@@ -1515,7 +1515,7 @@ import UIKit
         await model.load()
         let automation = try #require(AccessibilityAutomation.on(), "the accessibility runtime's switch")
         defer { automation.restore() }
-        let host = UIHostingController(rootView: SiteCommentRow(comment: comment, model: model))
+        let host = UIHostingController(rootView: SiteCommentRow(comment: comment, model: model, isManaged: false))
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 400))
         window.rootViewController = host
         window.makeKeyAndVisible()

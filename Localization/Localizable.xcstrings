@@ -339,6 +339,16 @@
         }
       }
     },
+    "%@ is yours to manage." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ya puedes administrar %@."
+          }
+        }
+      }
+    },
     "%@ late" : {
       "localizations" : {
         "es" : {
@@ -647,6 +657,16 @@
         }
       }
     },
+    "%@, %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@, %2$@"
+          }
+        }
+      }
+    },
     "%@, %lld percent" : {
       "localizations" : {
         "en" : {
@@ -760,6 +780,22 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "%lld Hidden by %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld Hidden by %2$@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld ocultos por %2$@"
           }
         }
       }
@@ -1402,6 +1438,22 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "%lld comments hidden by %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld comments hidden by %2$@"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$lld comentarios ocultos por %2$@"
           }
         }
       }
@@ -2573,6 +2625,26 @@
         }
       }
     },
+    "1 Hidden by %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 oculto por %@"
+          }
+        }
+      }
+    },
+    "1 comment hidden by %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 comentario oculto por %@"
+          }
+        }
+      }
+    },
     "1 hour" : {
       "localizations" : {
         "es" : {
@@ -3034,6 +3106,32 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Agrega una nota (opcional)"
+          }
+        }
+      }
+    },
+    "Add it by %@. It lets me manage %@'s comments in the Plain browser." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add it by %1$@. It lets me manage %2$@'s comments in the Plain browser."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agrégalo antes del %1$@. Me permite administrar los comentarios de %2$@ en el navegador Plain."
+          }
+        }
+      }
+    },
+    "Add this record where you manage %@'s domain." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agrega este registro donde administras el dominio de %@."
           }
         }
       }
@@ -4777,6 +4875,16 @@
         }
       }
     },
+    "Copy Full Name" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiar nombre completo"
+          }
+        }
+      }
+    },
     "Copy Image" : {
       "localizations" : {
         "es" : {
@@ -4898,6 +5006,16 @@
         }
       }
     },
+    "Couldn't change that." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo cambiar."
+          }
+        }
+      }
+    },
     "Couldn't change the photo." : {
       "localizations" : {
         "es" : {
@@ -4954,6 +5072,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "No se pudo eliminar. Inténtalo de nuevo."
+          }
+        }
+      }
+    },
+    "Couldn't hide." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo ocultar."
           }
         }
       }
@@ -5054,6 +5182,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "No se pudo abrir este enlace"
+          }
+        }
+      }
+    },
+    "Couldn't pin." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo anclar."
           }
         }
       }
@@ -6408,6 +6546,16 @@
         }
       }
     },
+    "Finish or remove a site first." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Primero termina o quita un sitio."
+          }
+        }
+      }
+    },
     "Finish setting up Messages here first." : {
       "localizations" : {
         "es" : {
@@ -6858,6 +7006,16 @@
         }
       }
     },
+    "Hidden by %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ocultos por %@"
+          }
+        }
+      }
+    },
     "Hidden message" : {
       "localizations" : {
         "es" : {
@@ -7236,6 +7394,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Música de la introducción"
+          }
+        }
+      }
+    },
+    "It lets me manage %@'s comments in the Plain browser." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Me permite administrar los comentarios de %@ en el navegador Plain."
           }
         }
       }
@@ -8473,6 +8641,22 @@
         }
       }
     },
+    "Name: %@ (full name: %@)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Name: %1$@ (full name: %2$@)"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nombre: %1$@ (nombre completo: %2$@)"
+          }
+        }
+      }
+    },
     "Narrow" : {
       "localizations" : {
         "es" : {
@@ -8854,6 +9038,16 @@
         }
       }
     },
+    "No longer managed." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ya no lo administras."
+          }
+        }
+      }
+    },
     "No matches" : {
       "localizations" : {
         "es" : {
@@ -8930,6 +9124,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "No se infringió ninguna regla."
+          }
+        }
+      }
+    },
+    "No sites yet." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aún no hay sitios."
           }
         }
       }
@@ -10276,6 +10480,60 @@
         }
       }
     },
+    "Plain can't find %@'s record." : {
+      "comment" : "Manual: the push's alert loc-key when a site's record is gone (server/internal/claims). The site is its loc-args.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plain can't find %@'s record."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plain no encuentra el registro de %@."
+          }
+        }
+      }
+    },
+    "Plain can't find the record." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plain no encuentra el registro."
+          }
+        }
+      }
+    },
+    "Plain can't find the record. Put it back by %@ to keep %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plain can't find the record. Put it back by %1$@ to keep %2$@."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plain no encuentra el registro. Vuelve a ponerlo antes del %1$@ para conservar %2$@."
+          }
+        }
+      }
+    },
+    "Plain can't find the record. Put it back by %@." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plain no encuentra el registro. Vuelve a ponerlo antes del %@."
+          }
+        }
+      }
+    },
     "Plain can't find this site." : {
       "localizations" : {
         "es" : {
@@ -10296,12 +10554,42 @@
         }
       }
     },
+    "Plain can't read %@'s records right now." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plain no puede leer los registros de %@ por ahora."
+          }
+        }
+      }
+    },
+    "Plain can't read its records right now." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plain no puede leer sus registros por ahora."
+          }
+        }
+      }
+    },
     "Plain can't read this file." : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Plain no puede leer este archivo."
+          }
+        }
+      }
+    },
+    "Plain can't take new sites right now." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plain no puede recibir más sitios por ahora."
           }
         }
       }
@@ -10692,6 +10980,16 @@
         }
       }
     },
+    "Plain stopped looking." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plain dejó de buscar."
+          }
+        }
+      }
+    },
     "Plain's ad and tracker blocking stopped this page." : {
       "localizations" : {
         "es" : {
@@ -10738,6 +11036,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Vuelve a reproducir el ejemplo."
+          }
+        }
+      }
+    },
+    "Please add this DNS record for %@." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agrega este registro DNS para %@, por favor."
           }
         }
       }
@@ -10988,6 +11296,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Perfil: %@"
+          }
+        }
+      }
+    },
+    "Public comments from people who use Plain. %@ can hide comments." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comentarios públicos de personas que usan Plain. %@ puede ocultar comentarios."
           }
         }
       }
@@ -11385,6 +11703,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Quitar vista previa"
+          }
+        }
+      }
+    },
+    "Remove Site" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quitar sitio"
           }
         }
       }
@@ -12547,6 +12875,16 @@
         }
       }
     },
+    "Send to Someone" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviar a alguien"
+          }
+        }
+      }
+    },
     "Send to the Team" : {
       "localizations" : {
         "es" : {
@@ -13403,12 +13741,42 @@
         }
       }
     },
+    "Slow Mode" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modo lento"
+          }
+        }
+      }
+    },
     "Someone" : {
       "localizations" : {
         "es" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Alguien"
+          }
+        }
+      }
+    },
+    "Someone else manages this site." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otra persona administra este sitio."
+          }
+        }
+      }
+    },
+    "Someone else manages this site. Delete their record and keep yours. %@ is yours a day later." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otra persona administra este sitio. Borra su registro y deja el tuyo. Un día después podrás administrar %@."
           }
         }
       }
@@ -13619,6 +13987,16 @@
         }
       }
     },
+    "Start Again" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Empezar de nuevo"
+          }
+        }
+      }
+    },
     "Start Fresh" : {
       "localizations" : {
         "es" : {
@@ -13737,6 +14115,16 @@
         }
       }
     },
+    "Still waiting." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seguimos esperando."
+          }
+        }
+      }
+    },
     "Stop" : {
       "localizations" : {
         "es" : {
@@ -13773,6 +14161,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Detener carga"
+          }
+        }
+      }
+    },
+    "Stop Managing" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dejar de administrar"
+          }
+        }
+      }
+    },
+    "Stop Managing %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dejar de administrar %@"
           }
         }
       }
@@ -14449,6 +14857,16 @@
         }
       }
     },
+    "The record's value doesn't match. Copy it again." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El valor del registro no coincide. Cópialo de nuevo."
+          }
+        }
+      }
+    },
     "The report sends when you're back online." : {
       "localizations" : {
         "es" : {
@@ -14575,6 +14993,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "¿Crees que es un error? Pide una revisión"
+          }
+        }
+      }
+    },
+    "This Is My Site" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este es mi sitio"
           }
         }
       }
@@ -14959,6 +15387,16 @@
         }
       }
     },
+    "This site can't be claimed." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este sitio no se puede reclamar."
+          }
+        }
+      }
+    },
     "This site is restricted on this device." : {
       "localizations" : {
         "es" : {
@@ -15300,6 +15738,26 @@
         }
       }
     },
+    "Turn Off Comments" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desactivar comentarios"
+          }
+        }
+      }
+    },
+    "Turn Off Comments for %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desactivar comentarios en %@"
+          }
+        }
+      }
+    },
     "Turn On" : {
       "localizations" : {
         "es" : {
@@ -15316,6 +15774,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Activar Apple Intelligence"
+          }
+        }
+      }
+    },
+    "Turn On Comments" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Activar comentarios"
           }
         }
       }
@@ -15360,6 +15828,16 @@
         }
       }
     },
+    "Type" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tipo"
+          }
+        }
+      }
+    },
     "Type to find on this page." : {
       "localizations" : {
         "es" : {
@@ -15376,6 +15854,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Escribe para buscar o ir a otra dirección; edita para cambiar esta."
+          }
+        }
+      }
+    },
+    "Type: %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tipo: %@"
           }
         }
       }
@@ -15820,6 +16308,26 @@
         }
       }
     },
+    "Value" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Valor"
+          }
+        }
+      }
+    },
+    "Value: %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Valor: %@"
+          }
+        }
+      }
+    },
     "Version %@ (%@)" : {
       "localizations" : {
         "en" : {
@@ -15908,6 +16416,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Esperando a que %@ acepte"
+          }
+        }
+      }
+    },
+    "Waiting for the record." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esperando el registro."
           }
         }
       }
@@ -16272,6 +16790,16 @@
         }
       }
     },
+    "You can add another site tomorrow." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Podrás agregar otro sitio mañana."
+          }
+        }
+      }
+    },
     "You can add more people %@." : {
       "localizations" : {
         "es" : {
@@ -16454,6 +16982,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Le pusiste “%@” al grupo."
+          }
+        }
+      }
+    },
+    "You no longer manage %@." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ya no administras %@."
           }
         }
       }
@@ -16644,6 +17182,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tu perfil"
+          }
+        }
+      }
+    },
+    "Your Site" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu sitio"
           }
         }
       }
@@ -16888,6 +17436,16 @@
         }
       }
     },
+    "Yours to manage." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Puedes administrarlo."
+          }
+        }
+      }
+    },
     "ZIP" : {
       "comment" : "An address field: the postal code",
       "localizations" : {
@@ -16947,6 +17505,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Zoom, %@, Tamaño real"
+          }
+        }
+      }
+    },
+    "_plain points somewhere else. Remove that, then add the TXT record." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "_plain apunta a otro lugar. Quítalo y luego agrega el registro TXT."
           }
         }
       }

@@ -32,6 +32,10 @@ nonisolated public struct SiteComment: Identifiable, Equatable, Sendable {
     /// The friends it mentions, as the server stored them (comment mentions, design §1.1): each
     /// shows by its name over its words `@handle`. Empty with the feature off.
     public var mentions: [SiteCommentMention]
+    /// The site's owner hid it: it shows under "Hidden by" the site, not in the thread.
+    public var isHidden = false
+    /// The site's owner pinned it: first in the thread, with `pin.fill` before the username.
+    public var isPinned = false
 
     public init(
         id: UUID = UUID(), authorID: String? = nil, handle: String?, isOwn: Bool = false, replyTo: String? = nil, body: String, created: Date,
@@ -182,6 +186,35 @@ enum SiteCommentsWording {
     static func publicLine(host: String) -> String {
         String(localized: "Public comments from people who use Plain. Not run by \(host).")
     }
+    /// The same for a site whose owner manages its comments (site claims, docs/research/
+    /// site-claim-design.md §3.4): what the site can do, never who does it.
+    static func claimedLine(host: String) -> String {
+        String(localized: "Public comments from people who use Plain. \(host) can hide comments.")
+    }
+    static func hiddenRow(_ count: Int, host: String) -> String {
+        count == 1 ? String(localized: "1 Hidden by \(host)") : String(localized: "\(count) Hidden by \(host)")
+    }
+    static func spokenHiddenRow(_ count: Int, host: String) -> String {
+        count == 1 ? String(localized: "1 comment hidden by \(host)") : String(localized: "\(count) comments hidden by \(host)")
+    }
+    static func hiddenTitle(host: String) -> String { String(localized: "Hidden by \(host)") }
+
+    // The site's owner's tools (site claims).
+    static let hide = String(localized: "Hide")
+    static let unhide = String(localized: "Unhide")
+    static let pin = String(localized: "Pin")
+    static let unpin = String(localized: "Unpin")
+    static let pinned = String(localized: "Pinned")
+    static let thisIsMySite = String(localized: "This Is My Site")
+    static let yourSite = String(localized: "Your Site")
+    static let slowMode = String(localized: "Slow Mode")
+    static let turnOff = String(localized: "Turn Off Comments")
+    static let turnOn = String(localized: "Turn On Comments")
+    static func turnOffQuestion(host: String) -> String { String(localized: "Turn Off Comments for \(host)") }
+    static let couldNotHide = String(localized: "Couldn't hide.")
+    static let couldNotPin = String(localized: "Couldn't pin.")
+    static let couldNotChange = String(localized: "Couldn't change that.")
+
     static let reported = String(localized: "Report sent")
     static let empty = String(localized: "No comments yet.")
     static let field = String(localized: "Add a comment")

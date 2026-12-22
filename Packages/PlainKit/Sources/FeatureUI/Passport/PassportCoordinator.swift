@@ -36,6 +36,9 @@ public struct PassportEntry: Identifiable {
 }
 
 extension PassportEntry {
+    /// The account's sites: the Passport shows this row in Add Friends' card.
+    static let sitesID = "messages.sites"
+
     /// The row's place id (team-friend-design §6.2): Read Receipts and Notifications are places a
     /// card may open; Blocked keeps its own id, which no card names. The row's identity in the
     /// Passport's list too.
@@ -566,6 +569,12 @@ final class PassportShareAnchor {
 
     /// Shows the share sheet for one link. `completion` gets whether something was chosen.
     func share(_ url: URL, title: String, kind: String, completion: (@MainActor (Bool) -> Void)? = nil) {
+        guard present([PassportLinkItem(url: url, title: title)], completion: completion) else { return }
+        Signposts.signposter.emitEvent(Signposts.passportShare, "\(kind, privacy: .public)")
+    }
+
+    /// The share sheet for `items`, from the row the anchor sits behind. False: it did not open.
+    @discardableResult func present(_ items: [Any], completion: (@MainActor (Bool) -> Void)? = nil) -> Bool {
         // Only from the row that asked, while it is on screen in an active scene: a mint that
         // answers after the sheet closed or the app left the foreground opens nothing (the code
         // is kept, and the next tap shares it).
@@ -573,17 +582,17 @@ final class PassportShareAnchor {
               var presenter = window.rootViewController
         else {
             completion?(false)
-            return
+            return false
         }
         while let presented = presenter.presentedViewController, !presented.isBeingDismissed { presenter = presented }
-        Signposts.signposter.emitEvent(Signposts.passportShare, "\(kind, privacy: .public)")
-        let sheet = UIActivityViewController(activityItems: [PassportLinkItem(url: url, title: title)], applicationActivities: nil)
+        let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
         sheet.completionWithItemsHandler = { _, completed, _, _ in
             Task { @MainActor in completion?(completed) }
         }
         sheet.popoverPresentationController?.sourceView = view
         sheet.popoverPresentationController?.sourceRect = view.bounds
         presenter.present(sheet, animated: true)
+        return true
     }
 }
 

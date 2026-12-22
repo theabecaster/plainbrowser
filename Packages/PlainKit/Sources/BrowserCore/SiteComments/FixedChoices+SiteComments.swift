@@ -60,4 +60,23 @@ extension FixedChoices {
     /// Under this window height the sheet opens large: at medium the thread would be a few lines
     /// (the SE, the Duo's outer screen).
     public static let commentsShortWindow = 700.0
+
+    // Site claims (docs/research/site-claim-design.md).
+    /// The claim screen's first look at a new record. DNS services remember "no such record" for
+    /// minutes, so a look before the record can exist only makes it show later: nobody has added
+    /// one two minutes after they first saw its value. Coming back to Plain after Copy or Send
+    /// looks at once.
+    public static let siteClaimFirstLook = Duration.seconds(120)
+    /// Then a look this often while the screen is open: the server's own shortest gap, so the
+    /// record is seen within half a minute of being there.
+    public static let siteClaimLookGap = Duration.seconds(30)
+    /// After this many looks the gap grows: someone who leaves the screen open for an hour keeps
+    /// inside the server's 20 looks an hour.
+    public static let siteClaimQuickLooks = 10
+    public static let siteClaimSlowLookGap = Duration.seconds(360)
+    /// "Waiting for the record." becomes "Still waiting." after this long: most records show
+    /// within minutes, so an hour says something may be wrong.
+    public static let siteClaimStillWaiting: TimeInterval = 3600
+    /// How long the server looks for a new claim's record: its end less this is when it began.
+    public static let siteClaimLife: TimeInterval = 7 * 86400
 }

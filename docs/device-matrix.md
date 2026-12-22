@@ -121,7 +121,7 @@ scripts/matrix.sh --full                                        # every row, bef
   isolated (`scripts/lib/check-isolation.zsh` runs first).
 - The rows that fold the Duo open (every Duo row but the closed ones) need Device Hub, and they
   run only where it can be driven: this Mac, and the test Macs named in `PLAIN_FOLD_HOSTS`
-  (`scripts/local.env`; none since 2026-12-17, when both test Macs failed every inner row).
+  (`scripts/local.env`; test Mac 1 since 2026-12-22).
   `--host fold` sends the run there (the queue's `fold` host is the same set). `--host auto:<test
   Mac>` waits for this Mac's slot instead; a test Mac named outright stops the run at once with a
   message. On the Mac that runs it, `scripts/duo-fold.sh --probe` checks Device Hub before the

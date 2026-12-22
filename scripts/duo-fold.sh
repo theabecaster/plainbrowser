@@ -222,7 +222,12 @@ on run argv
       end repeat
       if target is missing value and not anyID then set target to byName
       if target is missing value then error "Device Hub's sidebar has no row for " & simName & " (" & simID & ")"
-      if not (selected of target) then
+      -- Some Macs answer `selected` with no value (macOS 27.2, 2026-12-22): then select anyway.
+      set isSelected to false
+      try
+        if (selected of target) is true then set isSelected to true
+      end try
+      if not isSelected then
         select target
         delay 1.5
       end if

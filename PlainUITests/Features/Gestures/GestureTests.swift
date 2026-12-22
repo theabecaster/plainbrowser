@@ -85,6 +85,55 @@ final class GestureTests: XCTestCase {
         XCTAssertEqual(app.noted("keyToPageLeft") ?? 0, 0, "a key went to the page that left")
     }
 
+    /// A hardware keyboard connected with a page already open: the page takes the keys at once, so
+    /// Space and the arrows scroll it without a tab switch first. The keyboard is a stand-in the
+    /// test connects (`-PlainTestKeyboardConnects`), not a real one.
+    func testAKeyboardConnectedOnAnOpenPageGivesThePageTheKeys() throws {
+        let app = try launch(["-PlainTestKeyboardConnects"])
+        app.go(to: server.address("/tally"), heading: "Key Count Two")
+        XCTAssertEqual(app.noted("keysClaimedByPage"), 0, "no keyboard yet: the browser holds the keys")
+        connectKeyboard(app)
+        XCTAssertEqual(app.noted("keysClaimedByPage"), 1, "the page did not take the keys")
+    }
+
+    /// The same keyboard while an address is typed: the field keeps the keys and what was typed.
+    func testAKeyboardConnectedWhileTypingLeavesTheFieldTheKeys() throws {
+        let app = try launch(["-PlainTestKeyboardConnects"])
+        app.go(to: server.address("/tally"), heading: "Key Count Two")
+        app.buttons["addressPill"].firstMatch.tap()
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitFor(timeout: 3))
+        field.typeText("pla")
+        connectKeyboard(app)
+        XCTAssertEqual(app.noted("keysClaimedByPage"), 0, "the page took the keys from the field")
+        field.typeText("in")
+        XCTAssertTrue((field.value as? String)?.hasPrefix("plain") == true, "the typing went on: \(String(describing: field.value))")
+    }
+
+    /// The same keyboard with something in front of the page: no key may act on a page out of sight.
+    func testAKeyboardConnectedOverMessagesOrASheetLeavesThePageWithout() throws {
+        for sheet in [false, true] {
+            let app = try launch(["-PlainTestKeyboardConnects", "-PlainMessagesDesign", "standard"])
+            app.go(to: server.address("/tally"), heading: "Key Count Two")
+            app.buttons[sheet ? "more" : "bar.messages"].firstMatch.tap()
+            let front = sheet ? app.buttons["pageSheet.address"].firstMatch
+                : app.descendants(matching: .any)["messages.list"].firstMatch
+            XCTAssertTrue(front.waitFor(timeout: 5))
+            connectKeyboard(app)
+            XCTAssertEqual(app.noted("keysClaimedByPage"), 0, "the page took the keys under \(sheet ? "a sheet" : "Messages")")
+            app.terminate()
+        }
+    }
+
+    /// Connects the stand-in and waits until the app has made its claim for it.
+    private func connectKeyboard(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        CFNotificationCenterPostNotification(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName("com.theabecaster.plain.test.keyboardConnects" as CFString), nil, nil, true
+        )
+        XCTAssertTrue(app.waitForNote("keyboardConnected", after: 0, timeout: 5), "the stand-in did not connect", file: file, line: line)
+    }
+
     func testKeyboardShortcutsMoveThroughHistoryAndTabs() throws {
         let app = try launch()
         openAThenB(app)

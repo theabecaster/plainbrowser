@@ -465,6 +465,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         for name in [NSNotification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(browserUndoDidAct), name: name, object: undo)
         }
+        claimKeysWhenAKeyboardConnects()
         // A page's form taking the keyboard brings the whole bar back, so it is there when the
         // keyboard leaves (state rules §7, item 8).
         NotificationCenter.default.addObserver(

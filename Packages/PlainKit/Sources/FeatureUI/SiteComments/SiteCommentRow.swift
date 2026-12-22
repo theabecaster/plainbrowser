@@ -22,6 +22,9 @@ struct SiteCommentRow: View {
     let model: SiteCommentsModel
     /// A root's thread, for its sub-thread button; nil for a reply.
     var thread: SiteCommentThread?
+    /// The account manages the site. Handed down by the list, not read here: the claims can come
+    /// after the rows, and a row of the lazy list did not always see them come.
+    let isManaged: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
     /// Bumped by a like: the heart's one pop.
     @State private var likes = 0
@@ -229,9 +232,6 @@ struct SiteCommentRow: View {
                 }
                 .menuStyle(.button)
                 .buttonStyle(SiteCommentActionStyle(alignment: .trailing))
-                // Made anew when the account's claim is known: a menu already made kept the items
-                // it had, without the owner's.
-                .id(model.canManage)
                 .accessibilityIdentifier("siteComment.more")
             }
         }
@@ -292,7 +292,7 @@ struct SiteCommentRow: View {
 
     // MARK: The menu (the long press, the ellipsis button and VoiceOver's actions)
 
-    private var hasMenu: Bool { (comment.state == .visible && !comment.isPending) || model.canUnhide(comment) }
+    private var hasMenu: Bool { (comment.state == .visible && !comment.isPending) || (isManaged && model.canUnhide(comment)) }
 
     @ViewBuilder private var menuItems: some View {
         if model.canReply(comment) {
@@ -307,7 +307,7 @@ struct SiteCommentRow: View {
                 }
             }
         }
-        ownerItems
+        if isManaged { ownerItems }
         if comment.state == .visible { commonItems }
     }
 

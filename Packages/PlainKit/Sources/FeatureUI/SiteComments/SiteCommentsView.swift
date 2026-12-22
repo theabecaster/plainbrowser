@@ -214,12 +214,13 @@ public struct SiteCommentsView: View {
     }
 
     private var list: some View {
-        ScrollViewReader { proxy in
+        let isManaged = model.canManage
+        return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     listHead
                     ForEach(model.threads) { thread in
-                        SiteCommentThreadView(thread: thread, model: model, isLast: thread.id == model.threads.last?.id)
+                        SiteCommentThreadView(thread: thread, model: model, isManaged: isManaged, isLast: thread.id == model.threads.last?.id)
                             .id(thread.id)
                             .transition(.siteCommentsReveal)
                             .onAppear { if thread.id == model.threads.last?.id { model.loadMore() } }
@@ -364,12 +365,13 @@ public struct SiteCommentsView: View {
 struct SiteCommentThreadView: View {
     let thread: SiteCommentThread
     let model: SiteCommentsModel
+    let isManaged: Bool
     /// The last thread has no hairline under it.
     var isLast = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SiteCommentRow(comment: thread.root, model: model, thread: thread)
+            SiteCommentRow(comment: thread.root, model: model, thread: thread, isManaged: isManaged)
             // The sub-thread comes and goes as one piece, once it has something to show (the
             // first opening's replies are on their way while the button already reads "Hide").
             if thread.isExpanded, !thread.replies.isEmpty || thread.earlierReplies > 0 || thread.hasMoreReplies {
@@ -378,7 +380,7 @@ struct SiteCommentThreadView: View {
                         more(SiteCommentsWording.moreReplies(thread.earlierReplies))
                     }
                     ForEach(thread.replies) { reply in
-                        SiteCommentRow(comment: reply, model: model)
+                        SiteCommentRow(comment: reply, model: model, isManaged: isManaged)
                             .id(reply.id)
                             .transition(.siteCommentsReveal)
                     }

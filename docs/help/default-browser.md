@@ -11,12 +11,12 @@ changed: {}
 ---
 In your iPhone's Settings app: Apps › Default Apps › Browser App, then Plain. Links from other apps then open in Plain, with blocking on.
 
-Plain's own Settings has Set as Default Browser, which opens that list. The start screen may offer it too. Neither shows once Plain is the default.
+Plain's own Settings has Set as Default Browser, which opens that list. The start screen and the empty search field may offer it too, at most twice after the intro. None of them shows once Plain is the default.
 
-The × on the start screen's card closes it for good.
+The × closes that offer. After the second one, only the row in Settings stays.
 <!-- es -->
 En la app Settings de tu iPhone: Apps › Default Apps › Browser App, y elige Plain.
 
-En Settings de Plain, Set as Default Browser abre esa lista. La pantalla de inicio también puede ofrecerlo. No sale si Plain ya es el predeterminado.
+En Settings de Plain, Set as Default Browser abre esa lista. La pantalla de inicio y el campo de búsqueda vacío también pueden ofrecerlo, dos veces como máximo. No sale si Plain ya es el predeterminado.
 
-La × de la tarjeta en la pantalla de inicio la cierra para siempre.
+La × cierra esa oferta. Después de la segunda, solo queda la fila en Settings.

@@ -101,9 +101,9 @@ final class DefaultAskTests: XCTestCase {
         XCTAssertFalse(ask(app).waitFor(timeout: 1), "not back in the same opening")
         reopenField(app)
         XCTAssertTrue(ask(app).waitFor(timeout: 3), "back at the next one")
-        app.buttons["field.dictate"].tap()
+        app.buttons["field.mic"].tap()
         XCTAssertTrue(ask(app).waitForNonExistence(timeout: 2))
-        XCTAssertEqual(app.buttons["field.dictate"].label, "Stop Dictation", "it goes on listening")
+        XCTAssertEqual(app.buttons["field.mic"].label, "Stop Dictation", "it goes on listening")
     }
 
     func testNeverOverAPageNorInAPrivateTab() throws {
@@ -146,13 +146,6 @@ final class DefaultAskTests: XCTestCase {
 /// Pictures of the asks (`scripts/matrix.sh`).
 @MainActor
 final class DefaultAskCaptureTests: XCTestCase {
-    private func shot(_ name: String) {
-        let screenshot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        screenshot.name = name
-        screenshot.lifetime = .keepAlways
-        add(screenshot)
-    }
-
     func testCaptureLaterAsks() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         let ask = "focus.defaultBrowser"
@@ -169,12 +162,12 @@ final class DefaultAskCaptureTests: XCTestCase {
             app.buttons["addressPill"].tap()
             XCTAssertTrue(app.descendants(matching: .any)[ask].waitFor(timeout: 5), name)
             pause(1.2)
-            shot(name)
+            attachEveryScreen(name)
             app.descendants(matching: .any)[ask].tap()
             app.leaveForSettingsAndReturn()
             XCTAssertTrue(app.descendants(matching: .any)[ask + ".done"].waitFor(timeout: 5), name)
             pause(1.2)
-            shot(name + "-done")
+            attachEveryScreen(name + "-done")
             app.terminate()
         }
         let app = XCUIApplication.introSeen()
@@ -183,13 +176,13 @@ final class DefaultAskCaptureTests: XCTestCase {
         XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 10))
         app.closeSearchSheet()
         pause(1)
-        shot("ask-0-card")
+        attachEveryScreen("ask-0-card")
         app.buttons["addressPill"].tap()
         XCTAssertTrue(app.buttons[ask + ".close"].waitFor(timeout: 5))
         pause(1)
         print("MARK close \(Date().timeIntervalSince1970)")
         app.buttons[ask + ".close"].tap()
         pause(1.2)
-        shot("ask-3-closed")
+        attachEveryScreen("ask-3-closed")
     }
 }

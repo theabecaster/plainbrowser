@@ -1801,8 +1801,8 @@
     "es": "En la app Settings de tu iPhone: Apps › Default Apps › Browser App, y elige Plain."
    },
    "body": {
-    "en": "In your iPhone's Settings app: Apps › Default Apps › Browser App, then Plain. Links from other apps then open in Plain, with blocking on.\n\nPlain's own Settings has Set as Default Browser, which opens that list. The start screen may offer it too. Neither shows once Plain is the default.\n\nThe × on the start screen's card closes it for good.",
-    "es": "En la app Settings de tu iPhone: Apps › Default Apps › Browser App, y elige Plain.\n\nEn Settings de Plain, Set as Default Browser abre esa lista. La pantalla de inicio también puede ofrecerlo. No sale si Plain ya es el predeterminado.\n\nLa × de la tarjeta en la pantalla de inicio la cierra para siempre."
+    "en": "In your iPhone's Settings app: Apps › Default Apps › Browser App, then Plain. Links from other apps then open in Plain, with blocking on.\n\nPlain's own Settings has Set as Default Browser, which opens that list. The start screen and the empty search field may offer it too, at most twice after the intro. None of them shows once Plain is the default.\n\nThe × closes that offer. After the second one, only the row in Settings stays.",
+    "es": "En la app Settings de tu iPhone: Apps › Default Apps › Browser App, y elige Plain.\n\nEn Settings de Plain, Set as Default Browser abre esa lista. La pantalla de inicio y el campo de búsqueda vacío también pueden ofrecerlo, dos veces como máximo. No sale si Plain ya es el predeterminado.\n\nLa × cierra esa oferta. Después de la segunda, solo queda la fila en Settings."
    },
    "changed": []
   },
@@ -11428,6 +11428,14 @@
    "article": "open-copied-link"
   },
   {
+   "row": "Search › Default-browser row",
+   "name": "Set as Default Browser / Plain is your default",
+   "where": "Tap the address bar on an empty tab, Set as Default Browser",
+   "does": "opens iPhone Settings to make Plain your default browser",
+   "shows": "when the search field opens on an empty tab: from the day after the intro, and once more two weeks later while a web address is copied; the × closes it; never in private or once Plain is the default",
+   "article": "default-browser"
+  },
+  {
    "row": "Search › Closed Tab suggestion",
    "name": "",
    "where": "Tap the address bar, type, Closed Tab row",
@@ -11520,7 +11528,7 @@
    "name": "Set as Default Browser",
    "where": "Start screen, Set as Default Browser",
    "does": "opens iPhone Settings to make Plain your default browser",
-   "shows": "on a regular start screen until you close it or Plain is the default; never in private, with two or more profiles, or right after the intro",
+   "shows": "on a regular start screen from the day after the intro, until you close it, use it or have seen it on three days; never once Plain is the default, in private, or with two or more profiles",
    "article": "default-browser"
   },
   {
@@ -14308,7 +14316,7 @@
    "name": "Set as Default Browser",
    "where": "iOS Settings",
    "does": "opens iOS Settings to make Plain your default browser",
-   "shows": "in Plain's Settings until Plain is the default; on the start screen's card until closed or Plain is the default; on the intro's setup screen; never on a private start screen (by design)",
+   "shows": "in Plain's Settings until Plain is the default; at most twice after the intro in the empty search field, the first time on the start screen too; on the intro's setup screen; never in private",
    "article": "default-browser"
   },
   {
@@ -15277,6 +15285,18 @@
      "kind": "Changed",
      "article": "cookie-banners",
      "text": "Plain answers cookie banners on more sites."
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "0.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "default-browser",
+     "text": "Plain may offer to be your default browser twice more, in the empty search field. The × closes each offer."
     }
    ]
   }

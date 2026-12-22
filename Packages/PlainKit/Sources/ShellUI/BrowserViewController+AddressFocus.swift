@@ -70,6 +70,7 @@ extension BrowserViewController {
         if let offer = focusUI.copiedLink.offer(excluding: page) {
             items.append(.copiedLink(offer.url))
         }
+        if let ask = defaultAskItem { items.append(ask) }
         // Unread Reading List pages: saved on purpose to read next, so private tabs show them
         // too, as they show favorites.
         var taken = Set([page].compactMap { $0 }.map(AddressBarSuggestions.addressKey))
@@ -169,7 +170,10 @@ extension BrowserViewController {
 
     /// The pasteboard may hold a new link: check it (no paste alert) and update an open field.
     func refreshCopiedLink() {
-        focusUI.copiedLink.onChange = { [weak self] in self?.refreshFocusRowsIfShown() }
+        focusUI.copiedLink.onChange = { [weak self] in
+            self?.refreshFocusRowsIfShown()
+            self?.decideDefaultAskOnceMore()
+        }
         focusUI.copiedLink.refresh()
     }
 
@@ -204,6 +208,8 @@ extension BrowserViewController {
             _ = galleryReopen(batch: batch)
         case .openTab(let id):
             switchToOpenTab(id)
+        case .defaultBrowser:
+            openDefaultAskRow()
         case .page, .search:
             return false
         }

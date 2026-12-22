@@ -48,8 +48,8 @@ public nonisolated enum UpdateIntroGate {
         (defaults.dictionary(forKey: seenKey) as? [String: Int]) ?? [:]
     }
 
-    /// An update intro showed in this process (`DefaultBrowserPrompts.showsEmptyTabCard` stays
-    /// away, as after onboarding).
+    /// An update intro showed in this process (`DefaultBrowserPrompts.laterAsk` stays away, as
+    /// after onboarding).
     public static var shownThisLaunch: Bool { shown.withLock { $0 } }
     static func markShownThisLaunch() { shown.withLock { $0 = true } }
     private static let shown = OSAllocatedUnfairLock(initialState: false)

@@ -401,15 +401,15 @@ public enum FixedChoices {
     /// pointed at a choice that was not there.
     public static let defaultBrowserPromptsEnabled = true
     /// How old the system's "is Plain the default?" answer ("not the default", since "is" retires
-    /// the card) gets before Plain asks again while the card can still show: 30 days. Someone who
-    /// picked Plain in Settings on their own, not through the card, stops seeing it within a month
+    /// the later asks) gets before Plain asks again while one can still show: 30 days. Someone who
+    /// picked Plain in Settings on their own, not through an ask, stops seeing them within a month
     /// (sooner when a link from another app opens Plain). The budget below keeps this from
     /// spending the system's answers.
     public static let defaultBrowserRecheckInterval: TimeInterval = 30 * 24 * 60 * 60
     /// The scheduled asks (the first, and the recheck above) run only while fewer than 2 answers
     /// came in the last year. The system answers an app at most four times a year
     /// (`UIApplication.isDefault(_:)`), so at least two stay for the return from Settings after
-    /// the card's button (the ask that matters most).
+    /// an offer's button (the ask that matters most).
     public static let defaultBrowserScheduledAnswers = 2
     /// The intro's default page asks the system after at most 2 trips to Settings. With the ask
     /// after the splash that is three of the year's four answers, so one is left for later. A third
@@ -422,6 +422,18 @@ public enum FixedChoices {
     /// before asking again (meanwhile the last answer, or else the card, stands): failures don't
     /// repeat on every return to the app.
     public static let defaultBrowserRetryFallback: TimeInterval = 24 * 60 * 60
+    /// The first later ask waits for the calendar day after the intro ended: never twice on the
+    /// day someone met Plain, and soon enough that they still remember why it matters.
+    public static let defaultBrowserFirstAskDays = 1
+    /// The second and last waits 14 calendar days after the first ended: Chrome spaces its own at
+    /// least that far apart (docs/decisions.md, "Two later asks for the default browser"), and two
+    /// weeks of browsing is a new reason to say yes.
+    public static let defaultBrowserLastAskDays = 14
+    /// An ask nobody answers ends after 3 different days on screen: seen, and passed over.
+    public static let defaultBrowserAskDaysSeen = 3
+    /// A day counts once the ask has been in sight for a second, so one that flashes by on the way
+    /// to a page doesn't use up the days.
+    public static let defaultBrowserAskInSight: Duration = .seconds(1)
 
     // MARK: Sign-in (docs/research/sign-in.md)
 

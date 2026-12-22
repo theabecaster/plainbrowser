@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import BrowserCore
 import DesignSystem
+import FeatureUI
 import PerfSignposts
 import UIKit
 import UniformTypeIdentifiers
@@ -17,6 +18,8 @@ enum SearchPick: Equatable {
     /// An open tab ("Switch to Tab"): shown, here or in its window, instead of loading its page
     /// again.
     case openTab(UUID)
+    /// A later default-browser ask: iOS Settings, with the sheet kept for the way back.
+    case defaultBrowser
 }
 
 /// One row of the search sheet: a suggestion while typing, or what the focused field offers
@@ -34,6 +37,9 @@ enum SheetItem: Hashable {
     /// An open tab that matches what is typed: "Switch to Tab" (docs/state-rules.md, "Search
     /// field"). `isInOtherWindow`: the tab is in another window, which a pick brings forward.
     case openTab(id: UUID, url: URL, title: String?, isInOtherWindow: Bool)
+    /// A later default-browser ask, with its close button; `done`: the trip it sent the person on
+    /// made Plain the default (`+DefaultAsk`).
+    case defaultBrowser(done: Bool)
 
     /// A visited page offered before typing: the same row a page suggestion uses.
     static func recent(url: URL, title: String?) -> SheetItem {
@@ -114,6 +120,10 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
     var onPan: (UIPanGestureRecognizer) -> Void = { _ in }
     /// Browse for Me for what is typed (the row under the field).
     var onBrowse: (String) -> Void = { _ in }
+    /// The default-browser row's close button.
+    var onCloseDefaultBrowser: () -> Void = {}
+    /// A scroll of the rows came to rest.
+    var onRowsRested: () -> Void = {}
     /// Messages beside the field on an empty tab (owner, 2026-12-13).
     var onMessages: () -> Void = {}
     /// A point (in the sheet's own coordinates) the sheet lets through to what is under it: the
@@ -165,6 +175,8 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
     /// The list waiting for the end of this run loop turn, and the observer that applies it.
     private var pending: [SheetItem]?
     private var flushObserver: CFRunLoopObserver?
+    /// The next list closes the gap of a row that leaves (`closesGap`).
+    private var closesGapOnNextList = false
     private var current: [SheetItem] = []
     let favoritesStrip = FavoritesStrip()
     let browseRow = BrowseForMeRow()
@@ -540,6 +552,12 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         return velocity.y > 0 && velocity.y > abs(velocity.x)
     }
 
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { onRowsRested() }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { onRowsRested() }
+
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         guard scrollView === rowsScroll else { return }
         Signposts.signposter.emitEvent(Signposts.suggestionsScroll)
@@ -556,6 +574,18 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
     func show(items: [SheetItem]) {
         pending = items
         scheduleFlush()
+    }
+
+    /// The next list takes away a row the person closed (or whose job is over) from an untouched
+    /// field: its ink goes first, then the rows under it move up (docs/ui-motion.md, "A row
+    /// leaving"). Any other list crossfades in place.
+    func closesGap() { closesGapOnNextList = true }
+
+    /// The default-browser ask's row is in sight: most of it above the keyboard.
+    var showsDefaultBrowserAsk: Bool {
+        guard progress == 1, let row = shownRows.first(where: { $0.pick == .defaultBrowser }) else { return false }
+        let frame = contentFrame(of: row)
+        return frame.intersection(content.bounds).height > frame.height / 2
     }
 
     /// Applies a waiting list now rather than at the end of the run loop turn: the sheet is
@@ -609,7 +639,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
     }
 
     /// The most rows the sheet keeps: a full suggestion list, or the focused field's content
-    /// (copied link, the page, recent pages, closed tabs). Every row is laid out in the scroll
+    /// (copied link, the default-browser ask, recent pages, closed tabs). Every row is laid out in the scroll
     /// view, so this bounds the work.
     static let maxRows = max(
         FixedChoices.maxAddressBarSuggestions,
@@ -692,6 +722,8 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         let signpost = signposter.beginInterval(Signposts.suggestionsApply)
         defer { signposter.endInterval(Signposts.suggestionsApply, signpost) }
         let items = Array(suggestions.prefix(Self.maxRows))
+        let closesGap = closesGapOnNextList
+        closesGapOnNextList = false
         let showFavorites = showsFavorites && hasFavorites
         let nextBrowseQuery = wantsBrowseQuery
         let showBrowse = nextBrowseQuery != nil
@@ -717,7 +749,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
                 self.update(items, showFavorites: showFavorites, browseQuery: nextBrowseQuery, animated: false)
             }
         } else {
-            update(items, showFavorites: showFavorites, browseQuery: nextBrowseQuery, animated: shown)
+            update(items, showFavorites: showFavorites, browseQuery: nextBrowseQuery, animated: shown, closesGap: closesGap)
         }
         topUpSpareRows()
     }
@@ -746,7 +778,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
     }
 
     private func update(
-        _ items: [SheetItem], showFavorites: Bool, browseQuery: String?, animated: Bool
+        _ items: [SheetItem], showFavorites: Bool, browseQuery: String?, animated: Bool, closesGap: Bool = false
     ) {
         let showBrowse = browseQuery != nil
         let wasFavoritesShown = favoritesShown
@@ -774,6 +806,8 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         // every place on screen only ever crossfades from one text to the next, and rows never
         // drift past each other.
         let keepsRowPlace = !headerLayoutChanged || !animated
+        // But a row closed in an untouched field: the ones under it keep their rows and move up.
+        let slides = closesGap && animated && !headerLayoutChanged
         var shownByID: [String: SuggestionRow] = [:]
         for row in shownRows { if let id = row.identity { shownByID[id] = row } }
         var next: [SuggestionRow] = []
@@ -781,7 +815,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         for (index, item) in items.enumerated() {
             let id = SuggestionRow.identity(of: item)
             let row: SuggestionRow
-            if keepsRowPlace, let kept = shownByID[id], kept.place == index {
+            if keepsRowPlace, let kept = shownByID[id], slides || kept.place == index {
                 shownByID[id] = nil
                 row = kept
             } else if keepsRowPlace, let back = leavingRows.firstIndex(where: { $0.identity == id && $0.place == index }) {
@@ -871,8 +905,8 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
             // Its place moved on screen though its index did not: it fades in at the new place
             // rather than sliding there.
             row.layer.removeAllAnimations()
-            row.transform = .identity
-            row.alpha = moved ? 0 : seen.alpha
+            row.transform = slides ? CGAffineTransform(translationX: 0, y: offset) : .identity
+            row.alpha = moved && !slides ? 0 : seen.alpha
             moves.append((row, 1))
         }
         // VoiceOver reads best first.
@@ -975,6 +1009,23 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         guard !moves.isEmpty || !leavingNow.isEmpty || !headerFades.isEmpty else { return }
         // Linear: where one text replaces another, their opacities add up to one throughout.
         let options: UIView.AnimationOptions = [.curveLinear, .allowUserInteraction, .beginFromCurrentState]
+        if slides {
+            UIView.animate(withDuration: Motion.stepFadeOut, delay: 0, options: options) {
+                for (row, _) in leavingNow { row.alpha = 0 }
+            } completion: { [weak self] _ in
+                for (row, token) in leavingNow { self?.finishLeaving(row, token: token) }
+            }
+            UIView.animate(
+                springDuration: Motion.contentSpring.duration, bounce: Motion.contentSpring.bounce, initialSpringVelocity: 0,
+                delay: Motion.stepFadeOut, options: [.allowUserInteraction, .beginFromCurrentState]
+            ) {
+                for (row, alpha) in moves {
+                    row.transform = .identity
+                    row.alpha = alpha
+                }
+            }
+            return
+        }
         UIView.animate(withDuration: Motion.suggestionFade, delay: 0, options: options) {
             for (row, alpha) in moves {
                 row.transform = .identity
@@ -1066,6 +1117,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
             self.onPick(.copiedLink(url))
         }
         row.sessionProvider = { [weak self] in self?.session ?? 0 }
+        row.onClose = { [weak self] in self?.onCloseDefaultBrowser() }
         return row
     }
 
@@ -1136,7 +1188,7 @@ final class SuggestionRow: UIControl {
     private let title = UILabel()
     private let detail = UILabel()
     /// The trailing slot: the system Paste button on the copied link's row (it hands Plain the
-    /// link with no paste alert), empty elsewhere. The slot takes the button's own size through
+    /// link with no paste alert), a close button on the default-browser ask, empty elsewhere. The slot takes the button's own size through
     /// Auto Layout, read again whenever the button's size changes: `UIPasteControl` reports no
     /// size until the system has drawn its label, so a width taken when it was made is 0 and
     /// left the button cut to a sliver of its capsule at the row's end (owner, 2026-12-09).
@@ -1146,8 +1198,13 @@ final class SuggestionRow: UIControl {
     private var slotEmpty: NSLayoutConstraint!
     /// The Paste button's place in the slot, active while it shows.
     private var pasteConstraints: [NSLayoutConstraint] = []
+    private var closeButton: UIButton?
+    private var closeConstraints: [NSLayoutConstraint] = []
+    /// The default-browser ask's close button was tapped.
+    var onClose: () -> Void = {}
     private var textTrailing: NSLayoutConstraint!
-    private enum Accessory { case none, paste }
+    /// `room`: nothing, in the close button's width, so words keep their lines when it goes.
+    private enum Accessory { case none, paste, close, room }
     private var accessoryKind = Accessory.paste
     /// The row's identifier while a button sits beside it (the row itself then is a container).
     private(set) var mainIdentifier: String?
@@ -1179,6 +1236,8 @@ final class SuggestionRow: UIControl {
         case .closed(let batch, _, _, _): "closed " + batch.uuidString
         case .hint: "hint"
         case .openTab(let id, _, _, _): "tab " + id.uuidString
+        // Two rows: the words crossfade in place.
+        case .defaultBrowser(let done): done ? "default done" : "default"
         }
     }
 
@@ -1319,13 +1378,28 @@ final class SuggestionRow: UIControl {
             pick = nil
             isEnabled = false
             accessibilityIdentifier = "focus.hint"
+        case .defaultBrowser(let done):
+            // Two lines in both states, so nothing under it moves on the way back from Settings.
+            setLines(
+                done ? DefaultBrowserPrompts.doneTitle : DefaultBrowserPrompts.cardButtonTitle,
+                done ? String(localized: "Links from every app open here, with blocking on.") : DefaultBrowserPrompts.cardMessage
+            )
+            setSymbol((done ? Glyph.checked : Glyph.open).rawValue)
+            tint = Palette.accentOnPaper
+            pick = done ? nil : .defaultBrowser
+            isEnabled = !done
+            accessibilityIdentifier = done ? "focus.defaultBrowser.done" : "focus.defaultBrowser"
+            kind = done ? .room : .close
         }
+        // The ask's sentence is read whole; an address keeps its ends.
+        detail.numberOfLines = item.isDefaultAsk ? 0 : 1
+        detail.lineBreakMode = item.isDefaultAsk ? .byWordWrapping : .byTruncatingMiddle
         if case .hint = item {
             title.numberOfLines = 0
             title.textColor = Palette.textSecondary
             title.font = .preferredFont(forTextStyle: .subheadline)
         } else {
-            title.numberOfLines = 1
+            title.numberOfLines = item.isDefaultAsk ? 0 : 1
             title.textColor = Palette.textPrimary
             title.font = .preferredFont(forTextStyle: .body)
         }
@@ -1336,11 +1410,11 @@ final class SuggestionRow: UIControl {
         icon.tintColor = tint
         accessibilityLabel = title.text
         accessibilityValue = detail.text
-        accessibilityTraits = item.isHint ? .staticText : .button
+        accessibilityTraits = item.isHint || !isEnabled ? .staticText : .button
         setAccessory(kind)
         // With a button beside it, the row's main part carries its identifier (UI tests, VoiceOver).
         mainIdentifier = accessibilityIdentifier
-        if kind != .none { accessibilityIdentifier = (mainIdentifier ?? "") + ".row" }
+        if kind == .paste || kind == .close { accessibilityIdentifier = (mainIdentifier ?? "") + ".row" }
     }
 
     /// A page: its title over its address, or the address alone.
@@ -1388,17 +1462,39 @@ final class SuggestionRow: UIControl {
             ]
             pasteControl = control
         }
+        if kind == .close, closeButton == nil {
+            // As the start screen's card closes: the same mark, 44 pt to tap.
+            var plain = UIButton.Configuration.plain()
+            plain.image = UIImage(systemName: Glyph.close.rawValue, withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .bold))
+            plain.baseForegroundColor = Palette.textSecondary
+            let button = UIButton(configuration: plain, primaryAction: UIAction { [weak self] _ in self?.onClose() })
+            button.accessibilityLabel = String(localized: "Close")
+            button.accessibilityIdentifier = "focus.defaultBrowser.close"
+            button.translatesAutoresizingMaskIntoConstraints = false
+            slot.addSubview(button)
+            closeConstraints = [
+                button.leadingAnchor.constraint(equalTo: slot.leadingAnchor),
+                button.trailingAnchor.constraint(equalTo: slot.trailingAnchor),
+                button.topAnchor.constraint(equalTo: slot.topAnchor),
+                button.bottomAnchor.constraint(equalTo: slot.bottomAnchor),
+                button.widthAnchor.constraint(equalToConstant: Metrics.tapTarget),
+            ]
+            closeButton = button
+        }
         pasteControl?.isHidden = kind != .paste
-        if kind == .paste {
-            slotEmpty.isActive = false
-            NSLayoutConstraint.activate(pasteConstraints)
-        } else {
-            NSLayoutConstraint.deactivate(pasteConstraints)
+        closeButton?.isHidden = kind != .close
+        slotEmpty.isActive = false
+        NSLayoutConstraint.deactivate(pasteConstraints + closeConstraints)
+        switch kind {
+        case .paste: NSLayoutConstraint.activate(pasteConstraints)
+        case .close: NSLayoutConstraint.activate(closeConstraints)
+        case .none, .room:
+            slotEmpty.constant = kind == .room ? Metrics.tapTarget : 0
             slotEmpty.isActive = true
         }
         textTrailing.constant = kind == .none ? -Spacing.m + Spacing.xs : -Spacing.xs
         // With a button beside it, the row's main part and the button are two elements.
-        let button: UIView? = kind == .paste ? pasteControl : nil
+        let button: UIView? = kind == .paste ? pasteControl : kind == .close ? closeButton : nil
         isAccessibilityElement = button == nil
         accessibilityElements = button.map { [mainElement, $0] }
     }
@@ -1496,6 +1592,7 @@ final class SuggestionRow: UIControl {
 
 private extension SheetItem {
     var isHint: Bool { if case .hint = self { true } else { false } }
+    var isDefaultAsk: Bool { if case .defaultBrowser = self { true } else { false } }
 }
 
 

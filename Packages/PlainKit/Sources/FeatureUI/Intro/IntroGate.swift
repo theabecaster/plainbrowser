@@ -30,9 +30,23 @@ public nonisolated enum IntroGate {
     /// User-defaults key: the setup step the person reached (`IntroModel.Step`'s raw value), while
     /// the intro is unfinished. Plain killed there comes back to it, not to the tour.
     public static let resumeStepKey = "PlainIntroResumeStep"
-    /// User-defaults key: when the intro ended (`Date`). The later default-browser asks count
-    /// their days from it.
+    /// User-defaults key: when the intro ended (`Date`), or an update intro last showed the
+    /// default-browser page. The later asks count their days from it.
     public static let finishedAtKey = "PlainIntroFinishedAt"
+
+    /// When the intro ended; nil when it ended before Plain kept the date. A date in the future (the
+    /// clock was set back) becomes now, so the asks after it still come.
+    static func finishedAt(now: Date = .now, defaults: UserDefaults = TestIsolation.defaults) -> Date? {
+        guard let date = defaults.object(forKey: finishedAtKey) as? Date else { return nil }
+        guard date > now else { return date }
+        defaults.set(now, forKey: finishedAtKey)
+        return now
+    }
+
+    /// An update intro made the default-browser offer: the later asks wait from it, as from the intro.
+    static func noteDefaultPageShown(now: Date = .now, defaults: UserDefaults = TestIsolation.defaults) {
+        defaults.set(now, forKey: finishedAtKey)
+    }
 
     /// Records that the intro was finished or skipped, so it never shows again.
     public static func markSeen(now: Date = .now, defaults: UserDefaults = TestIsolation.defaults) {
@@ -60,14 +74,11 @@ public nonisolated enum IntroTaught {
     }
 }
 
-/// The intro's default-browser step and the empty-tab card share one switch:
+/// The intro's default-browser step and the later asks share one switch:
 /// `FixedChoices.defaultBrowserPromptsEnabled`, plus a Debug launch argument to see them.
 public nonisolated enum DefaultBrowserPrompts {
-    /// User-defaults key: the empty-tab card was dismissed, so it stays away.
-    public static let cardDismissedKey = "PlainDefaultBrowserCardDismissed"
-
     /// Off in an isolated test run (`TestIsolation`, the UI and perf tests), as the intro is, so
-    /// their empty tabs have no card, and in a build without the entitlement (Plain Dev), which
+    /// their empty tabs have no ask, and in a build without the entitlement (Plain Dev), which
     /// can't be chosen as the default. `-PlainForceDefaultBrowserPrompts` (Debug builds) shows
     /// both anyway: the prompts' own tests and screenshots.
     public static func isEnabled(
@@ -80,21 +91,26 @@ public nonisolated enum DefaultBrowserPrompts {
         return FixedChoices.defaultBrowserPromptsEnabled
     }
 
-    /// Whether the empty start screen should show the card: prompts on, not closed (or retired
-    /// because Plain is the default) before, not in the launch that showed the intro, whose last
-    /// step was the same offer (two default-browser prompts back to back), and only once the
-    /// system said Plain is not the default (`DefaultBrowserStatus`). Before the first answer, or
-    /// when the only reads failed, the card waits: a phone where Plain already is the default never
-    /// sees it.
-    public static func showsEmptyTabCard(
-        arguments: [String] = ProcessInfo.processInfo.arguments, defaults: UserDefaults = TestIsolation.defaults,
-        introSeenThisLaunch: Bool = IntroGate.wasSeenThisLaunch || UpdateIntroGate.shownThisLaunch, entitled: Bool = WebBrowserEntitlement.isPresent
-    ) -> Bool {
-        guard isEnabled(arguments: arguments, entitled: entitled), !introSeenThisLaunch,
-              !defaults.bool(forKey: cardDismissedKey) else { return false }
-        // `-PlainForceDefaultBrowserPrompts` asks nothing and shows the card anyway.
-        guard asksSystem(arguments: arguments, defaults: defaults, entitled: entitled) else { return true }
-        return DefaultBrowserStatus.cached(defaults: defaults) == false
+    /// The later ask that may show now, if any (`DefaultBrowserAsks`): prompts on, not in the launch
+    /// that showed an intro, whose last pages made the same offer, and only once the system said
+    /// Plain is not the default (`DefaultBrowserStatus`). Before the first answer, or when the only
+    /// reads failed, the asks wait: a phone where Plain already is the default never sees one.
+    public static func laterAsk(
+        now: Date = .now, arguments: [String] = ProcessInfo.processInfo.arguments,
+        defaults: UserDefaults = TestIsolation.defaults, calendar: Calendar = .current,
+        introSeenThisLaunch: Bool = IntroGate.wasSeenThisLaunch || UpdateIntroGate.shownThisLaunch,
+        entitled: Bool = WebBrowserEntitlement.isPresent
+    ) -> DefaultBrowserAsk? {
+        guard isEnabled(arguments: arguments, entitled: entitled), !introSeenThisLaunch else { return nil }
+        let introEndedAt = IntroGate.finishedAt(now: now, defaults: defaults)
+        let asks = DefaultBrowserAsks.load(now: now, defaults: defaults, calendar: calendar)
+        guard let ask = asks.ask(now: now, introEndedAt: introEndedAt, calendar: calendar) else { return nil }
+        // `-PlainForceDefaultBrowserPrompts` asks nothing and shows the ask anyway.
+        guard asksSystem(arguments: arguments, defaults: defaults, entitled: entitled) else { return ask }
+        // Someone who used Plain before its setup pages is owed them once, as an update intro: the
+        // same offer, made there first, so never both on one day.
+        guard UpdateIntroGate.isSeen(.setup, defaults: defaults) else { return nil }
+        return DefaultBrowserStatus.cached(defaults: defaults) == false ? ask : nil
     }
 
     /// Whether the intro has its default-browser step: prompts on, and Plain not known to be the
@@ -109,7 +125,7 @@ public nonisolated enum DefaultBrowserPrompts {
     }
 
     /// Whether Settings has its Set as Default Browser row: a build that can be the default, and
-    /// Plain not known to be it. Closing the start screen's card doesn't take it away.
+    /// Plain not known to be it. The later asks ending doesn't take it away.
     public static func showsSettingsRow(
         arguments: [String] = ProcessInfo.processInfo.arguments, defaults: UserDefaults = TestIsolation.defaults,
         entitled: Bool = WebBrowserEntitlement.isPresent
@@ -118,8 +134,8 @@ public nonisolated enum DefaultBrowserPrompts {
     }
 
     /// Whether Plain asks the system if it is the default: only while an offer could still show
-    /// (prompts on, the card neither closed nor retired), or on the return from Settings after any
-    /// offer, whatever became of the card. Never with
+    /// (prompts on, the later asks not over), or on the return from Settings after any
+    /// offer, whatever became of the asks. Never with
     /// `-PlainForceDefaultBrowserPrompts`: the prompts' own tests and screenshots show them
     /// whatever the simulator would answer.
     public static func asksSystem(
@@ -130,18 +146,27 @@ public nonisolated enum DefaultBrowserPrompts {
         if arguments.contains("-PlainForceDefaultBrowserPrompts") { return false }
         #endif
         guard isEnabled(arguments: arguments, entitled: entitled) else { return false }
-        return !defaults.bool(forKey: cardDismissedKey) || defaults.object(forKey: DefaultBrowserStatus.askOnReturnKey) != nil
+        return !DefaultBrowserAsks.load(defaults: defaults).isOver || defaults.object(forKey: DefaultBrowserStatus.askOnReturnKey) != nil
     }
 
-    /// Remembers the card was closed (or retired: Plain is the default), and tells every window's
-    /// start screen.
-    public static func dismissEmptyTabCard(defaults: UserDefaults = TestIsolation.defaults) {
-        defaults.set(true, forKey: cardDismissedKey)
+    /// `ask` ended: closed, or its button opened Settings. Tells every window.
+    public static func endAsk(_ ask: DefaultBrowserAsk, now: Date = .now, defaults: UserDefaults = TestIsolation.defaults) {
+        DefaultBrowserAsks.update(now: now, defaults: defaults) { $0.end(ask, at: now) }
         NotificationCenter.default.post(name: changed, object: nil)
     }
 
-    /// Posted when the card was closed or retired, or the system's answer came in: every window's
-    /// start screen reads `showsEmptyTabCard()` again, and the intro `offersIntroStep()`.
+    /// `ask` was on screen today.
+    public static func noteAskSeen(_ ask: DefaultBrowserAsk, now: Date = .now, defaults: UserDefaults = TestIsolation.defaults) {
+        DefaultBrowserAsks.update(now: now, defaults: defaults) { $0.noteSeen(ask, now: now) }
+    }
+
+    /// Plain is the default: no ask ever again, whatever is picked later.
+    static func retireAsks(defaults: UserDefaults) {
+        DefaultBrowserAsks.update(defaults: defaults) { $0.isOver = true }
+    }
+
+    /// Posted when an ask ended or all were retired, or the system's answer came in: every window
+    /// reads `laterAsk()` again, and the intro `offersIntroStep()`.
     public static let changed = Notification.Name("PlainDefaultBrowserPromptsChanged")
 }
 
@@ -156,8 +181,8 @@ public nonisolated enum DefaultBrowserPrompts {
 /// A web link from another app is the same answer for free: iOS sends those only to the default
 /// browser (`recordLinkFromAnotherApp`).
 ///
-/// "Is the default" retires the card for good, as closing it does, so someone who later picks
-/// another browser is not asked again. While rate-limited (or after any other failure) the last
+/// "Is the default" retires the later asks for good, so someone who later picks another browser is
+/// not asked again. While rate-limited (or after any other failure) the last
 /// answer stands; with none, no offer shows.
 public nonisolated enum DefaultBrowserStatus {
     /// What one call to the system gave.
@@ -218,7 +243,7 @@ public nonisolated enum DefaultBrowserStatus {
     /// browser ("The system invokes the default web browser in iOS whenever the user opens an HTTP
     /// or HTTPS link", Apple, "Preparing your app to be the default web browser"), so Plain is the
     /// default, known without spending one of the system's answers. Records it and retires the
-    /// card, as the system's "is the default" does. Returns whether anything changed.
+    /// asks, as the system's "is the default" does. Returns whether anything changed.
     ///
     /// Only links the system routed: a cold launch's `urlContexts` and `scene(_:openURLContexts:)`.
     /// Not Plain's own scheme (widgets, App Intents, the share sheet, Passport links), and not a
@@ -233,10 +258,11 @@ public nonisolated enum DefaultBrowserStatus {
     ) -> Bool {
         let webLink = urls.contains { url in url.scheme.map { ["http", "https"].contains($0.lowercased()) } ?? false }
         guard webLink, !onMac, DefaultBrowserPrompts.isEnabled(arguments: arguments, entitled: entitled) else { return false }
-        let known = cached(defaults: defaults) == true && defaults.bool(forKey: DefaultBrowserPrompts.cardDismissedKey)
+        let known = cached(defaults: defaults) == true && DefaultBrowserAsks.load(now: now, defaults: defaults).isOver
         guard !known else { return false }
         record(.isDefault, now: now, defaults: defaults)
-        DefaultBrowserPrompts.dismissEmptyTabCard(defaults: defaults)
+        DefaultBrowserPrompts.retireAsks(defaults: defaults)
+        NotificationCenter.default.post(name: DefaultBrowserPrompts.changed, object: nil)
         return true
     }
 
@@ -246,7 +272,7 @@ public nonisolated enum DefaultBrowserStatus {
         defaults.set(now, forKey: askOnReturnKey)
     }
 
-    /// One trip to Settings from the intro's default page.
+    /// One trip to Settings from the intro's default page or a later ask.
     public struct Trip: Sendable, Equatable {
         /// When it began, which names it (`askOnReturnKey` holds it until its answer is in); nil:
         /// past the limit, the system isn't asked.
@@ -281,6 +307,14 @@ public nonisolated enum DefaultBrowserStatus {
         defaults.set(trips + 1, forKey: introTripsKey)
         markAskOnReturn(now: now, defaults: defaults)
         return Trip(asked: now, counted: true)
+    }
+
+    /// A later ask is about to open Settings. A second tap before the first trip is asked about is
+    /// the same trip again. No count against the intro's limit: an ask makes one trip and ends.
+    static func beginAskTrip(now: Date = .now, defaults: UserDefaults = TestIsolation.defaults) -> Trip {
+        if let awaited = pendingTrip(defaults: defaults), !inFlight.withLock({ $0.busy }) { return awaited }
+        markAskOnReturn(now: now, defaults: defaults)
+        return Trip(asked: now, counted: false)
     }
 
     /// Settings did not open: the trip never was (unless a later one took its place, or it was
@@ -326,7 +360,7 @@ public nonisolated enum DefaultBrowserStatus {
     }
 
     /// Keeps what the system said. Returns true when Plain is the default (the caller retires the
-    /// card). A failure keeps the last answer and waits for the retry date (or a fixed while).
+    /// asks). A failure keeps the last answer and waits for the retry date (or a fixed while).
     /// `askedAt`: when the read started; a return from Settings asked for after it still stands.
     @discardableResult
     public static func record(
@@ -349,7 +383,7 @@ public nonisolated enum DefaultBrowserStatus {
     }
 
     /// Asks the system when `asking` (an offer can still show) and an answer is due, records it,
-    /// and retires the card when Plain is the default; then posts `DefaultBrowserPrompts.changed`.
+    /// and retires the later asks when Plain is the default; then posts `DefaultBrowserPrompts.changed`.
     /// One call at a time across windows. `read` is the system call (tests inject it); it runs on
     /// a utility-priority task, off the main thread. Returns whether it asked.
     @discardableResult
@@ -382,7 +416,7 @@ public nonisolated enum DefaultBrowserStatus {
             return true
         }
         if record(reading, now: now(), askedAt: askedAt, defaults: defaults) {
-            defaults.set(true, forKey: DefaultBrowserPrompts.cardDismissedKey)
+            DefaultBrowserPrompts.retireAsks(defaults: defaults)
         }
         await postChanged()
         return true

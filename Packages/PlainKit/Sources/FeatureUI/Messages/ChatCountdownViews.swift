@@ -69,12 +69,16 @@ final class CountdownRingView: UIView {
         animation.duration = max(0.01, c.end.timeIntervalSince(now))
         animation.timingFunction = CAMediaTimingFunction(name: .linear)
         animation.isRemovedOnCompletion = true
+        let rate = FixedChoices.messagesCountdownRingRate
+        animation.preferredFrameRateRange = CAFrameRateRange(minimum: Float(rate.minimum), maximum: Float(rate.maximum), preferred: 0)
         fill.add(animation, forKey: "fill")
     }
 
     #if DEBUG
     /// The fill is moving to full by itself (`ChatMessageLiftTests`).
     var isFilling: Bool { fill.animation(forKey: "fill") != nil }
+    /// The fill's frame rate, while it moves (`CountdownViewTests`).
+    var fillingRate: CAFrameRateRange? { fill.animation(forKey: "fill")?.preferredFrameRateRange }
     #endif
 
     private static func withoutAnimation(_ change: () -> Void) {

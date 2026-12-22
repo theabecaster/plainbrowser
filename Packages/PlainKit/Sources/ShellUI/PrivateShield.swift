@@ -63,7 +63,6 @@ final class PrivateShield: UIView {
         title.text = PrivateLockRules.lockedTitle
         title.textColor = Palette.privateGlyph
         title.textAlignment = .center
-        title.numberOfLines = 0
         title.accessibilityTraits = .header
 
         count.textColor = Palette.privateInactiveTitle
@@ -188,14 +187,24 @@ final class PrivateShield: UIView {
     /// The text size of the words and the buttons: the user's, up to the largest that leaves room
     /// for both buttons where the height is short (a phone on its side).
     private var textTraits: UITraitCollection {
-        let wanted = traitCollection.preferredContentSizeCategory
-        let short = traitCollection.verticalSizeClass == .compact
-        return UITraitCollection(preferredContentSizeCategory: short && wanted > .extraExtraExtraLarge ? .extraExtraExtraLarge : wanted)
+        UITraitCollection(preferredContentSizeCategory: textIsCapped ? .extraExtraExtraLarge : traitCollection.preferredContentSizeCategory)
+    }
+
+    private var textIsCapped: Bool {
+        traitCollection.verticalSizeClass == .compact && traitCollection.preferredContentSizeCategory > .extraExtraExtraLarge
     }
 
     private func sizeWords() {
         title.font = UIFont.preferredFont(forTextStyle: .title2, compatibleWith: textTraits).withWeight(.semibold)
+        // One line where the height is short: there is no room for a second.
+        let short = traitCollection.verticalSizeClass == .compact
+        title.numberOfLines = short ? 1 : 0
+        title.adjustsFontSizeToFitWidth = short
+        title.minimumScaleFactor = short ? 0.6 : 0
         count.font = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: textTraits)
+        // The button sizes its symbol by the app's text size, not by its title's.
+        unlockButton.configuration?.preferredSymbolConfigurationForImage = textIsCapped
+            ? UIImage.SymbolConfiguration(font: UIFont.preferredFont(forTextStyle: .body, compatibleWith: textTraits)) : nil
         unlockButton.setNeedsUpdateConfiguration()
         leaveButton.setNeedsUpdateConfiguration()
     }

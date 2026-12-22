@@ -589,9 +589,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             duo.top.pillHeight as NSLayoutConstraint,
 
             // The toast floats just above the pill, centered on it (under a top bar: low on the
-            // page, `+TopBar`).
+            // page and centered there, `TopBarLayout.overlayCenter`).
             duo.top.toastOverPill as NSLayoutConstraint,
-            tabsUI.toast.centerXAnchor.constraint(equalTo: pill.centerXAnchor),
+            tabsUI.toast.centerXAnchor.constraint(equalTo: duo.top.overlayCenter.centerXAnchor),
             tabsUI.toast.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget),
             tabsUI.toast.widthAnchor.constraint(lessThanOrEqualTo: pill.widthAnchor),
         ] + capWidth(centerX: row.centerXAnchor, width: row.widthAnchor))

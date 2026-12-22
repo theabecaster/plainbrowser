@@ -443,9 +443,10 @@ extension BrowserViewController {
     }
 
     /// By the address bar, on the side away from the screen's edge: above the pill at the bottom,
-    /// under it in the top bar (the Duo's inner screen, iPad). As wide as the pill, capped; at the
-    /// accessibility text sizes as wide as the window less its margins, or its words would break.
-    private func placeDarkPagesSuggestion(_ card: DarkPagesSuggestionView) {
+    /// under it in the top bar (the Duo's inner screen, iPad), there centered on the page
+    /// (`TopBarLayout.overlayCenter`). As wide as the pill, capped; at the accessibility text sizes
+    /// as wide as the window less its margins, or its words would break.
+    func placeDarkPagesSuggestion(_ card: DarkPagesSuggestionView) {
         NSLayoutConstraint.deactivate(darkPagesUI.placement)
         view.bringSubviewToFront(card)
         let onTop = duo.top.isPillOnTop
@@ -455,7 +456,7 @@ extension BrowserViewController {
             ? card.widthAnchor.constraint(equalTo: room.widthAnchor, constant: -2 * Spacing.l)
             : card.widthAnchor.constraint(equalTo: pill.widthAnchor)
         wide.priority = .defaultHigh
-        let centered = card.centerXAnchor.constraint(equalTo: pill.centerXAnchor)
+        let centered = card.centerXAnchor.constraint(equalTo: duo.top.overlayCenter.centerXAnchor)
         if isLargeText { centered.priority = .defaultLow }
         darkPagesUI.placement = [centered, wide, card.widthAnchor.constraint(lessThanOrEqualToConstant: 420)]
         darkPagesUI.placement += isLargeText

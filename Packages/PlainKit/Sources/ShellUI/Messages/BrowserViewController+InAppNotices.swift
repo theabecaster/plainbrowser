@@ -23,6 +23,8 @@ final class InAppNoticeUIState {
     var waited: TimeInterval = 0
     var form = InAppNoticeRules.Form.wait
     var hooks: InAppNoticeHooks?
+    /// The last notice being made ready: they show in the order they came.
+    var preparing: Task<Void, Never>?
     #if DEBUG
     var look = InAppNoticeCard.Look.paper
     #endif
@@ -52,6 +54,18 @@ extension BrowserViewController {
     public func showInAppNotice(_ notice: InAppNotice, hooks: InAppNoticeHooks) {
         let ui = inAppNoticeUI
         ui.hooks = hooks
+        guard ui.held == nil, inAppNoticeForm(notice) != .nothing else { return }
+        // Its picture first, decoded off the main thread, so nothing is made in a moving frame.
+        let chat = inAppNoticeContent(notice, form: .full).chat, before = ui.preparing
+        ui.preparing = Task { [weak self] in
+            await before?.value
+            await InAppNoticeCard.prepare(chat)
+            self?.queueInAppNotice(notice)
+        }
+    }
+
+    private func queueInAppNotice(_ notice: InAppNotice) {
+        let ui = inAppNoticeUI
         // A held chat has the screen: what comes in meanwhile is the unread mark's.
         guard ui.held == nil, inAppNoticeForm(notice) != .nothing else { return }
         switch ui.queue.add(notice) {
@@ -196,6 +210,15 @@ extension BrowserViewController {
         card.onTouch = { [weak ui] in ui?.isTouched = $0 }
         window.addSubview(card)
         card.frame = placeInAppNotice(card, in: window)
+        card.park()
+        // One turn of the run loop out of sight, so the card is drawn before it moves.
+        DispatchQueue.main.async { [weak self] in
+            DispatchQueue.main.async { self?.arriveInAppNotice(card, notice: notice) }
+        }
+    }
+
+    private func arriveInAppNotice(_ card: InAppNoticeCard, notice: InAppNotice) {
+        guard inAppNoticeUI.card === card else { return }
         card.arrive()
         // Felt only when its push would have been heard: the first of a run, never each one.
         if notice.push.sounds { Haptic.tap.play(in: card) }

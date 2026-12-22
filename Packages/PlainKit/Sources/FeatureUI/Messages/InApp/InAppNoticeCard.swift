@@ -52,6 +52,10 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     private let pan = UIPanGestureRecognizer()
     private let tap = UITapGestureRecognizer()
     private var isArmed = false
+    /// It lies still in its place. Until then every touch goes to what is under it: a finger on its
+    /// way to a page's button lands on the page (lead, 2026-12-22).
+    private(set) var isSettled = false
+    private let shade = UIView()
     private var isGone = false
     /// Depth and light under the finger: off in Low Power Mode, when the phone is hot, and under
     /// Reduce Motion. Read as the card is made.
@@ -100,6 +104,8 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
             plate.layer.borderColor = Palette.cardEdge.resolvedColor(with: traitCollection).cgColor
             plate.addSubview(light)
         }
+        shade.isUserInteractionEnabled = false
+        shade.backgroundColor = .clear
         avatar.layer.cornerRadius = Self.avatarSide / 2
         glyph.image = UIImage(systemName: "message.fill")
         glyph.contentMode = .center
@@ -110,7 +116,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         body.textColor = Palette.ink
         body.numberOfLines = 2
         for label in [title, subtitle, body] { label.adjustsFontForContentSizeCategory = true }
-        for view in [avatar, glyph, title, subtitle, body] as [UIView] { plate.addSubview(view) }
+        for view in [avatar, glyph, title, subtitle, body, shade] as [UIView] { plate.addSubview(view) }
         setFonts()
 
         press.minimumPressDuration = 0
@@ -184,6 +190,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         plate.center = CGPoint(x: bounds.midX, y: bounds.midY)
         glass?.frame = plate.bounds
         light.frame = plate.bounds
+        shade.frame = plate.bounds
         arrange(width: bounds.width, place: true)
     }
 
@@ -231,8 +238,64 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         return CATransform3DTranslate(t, 0, half, 0)
     }
 
+    /// What it shows that must be decoded, made off the main thread before the card exists, so its
+    /// picture is there from the first frame.
+    public static func prepare(_ chat: ChatSummary?) async {
+        guard let chat else { return }
+        let pixels = AvatarImages.pixels(for: avatarSide)
+        if !chat.isGroup, let person = chat.people.first {
+            if let data = person.avatar {
+                _ = await AvatarImages.shared.image(data: data, key: AvatarImages.key(for: data), pixels: pixels)
+            } else if let file = ProfilePhotos.shared.file(for: person.id.uuidString) {
+                _ = await AvatarImages.shared.image(file: file, pixels: pixels)
+            }
+        } else if let file = ProfilePhotos.shared.file(forGroup: chat.id.uuidString) {
+            _ = await AvatarImages.shared.image(file: file, pixels: pixels)
+        }
+    }
+
+    /// Waits out of sight above its place: its words and layers are drawn there, before anything
+    /// moves.
+    public func park() {
+        layoutIfNeeded()
+        if Motion.prefersCrossfade { alpha = 0 } else { transform = CGAffineTransform(translationX: 0, y: away) }
+    }
+
+    public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        isSettled ? super.hitTest(point, with: event) : nil
+    }
+
+    /// How long until it is still enough to be aimed at.
+    private func settle(after time: TimeInterval) {
+        #if DEBUG
+        let time = time / SpringDriver.debugTimeScale
+        #endif
+        DispatchQueue.main.asyncAfter(deadline: .now() + time) { [weak self] in
+            guard let self, !self.isGone else { return }
+            self.isSettled = true
+        }
+    }
+
+    /// The splash's paper light (`PaperMetal.lightSource`: top left, in front, flat paper exactly
+    /// 1) on a flat card turned `x` and `y` degrees. A flat card has one normal, so its light is one
+    /// number, and one flat layer over it draws what the shader would.
+    static func light(x: CGFloat, y: CGFloat) -> CGFloat {
+        let a = x * .pi / 180, b = y * .pi / 180
+        let length = (0.35 * 0.35 + 0.55 * 0.55 + 0.75 * 0.75 as CGFloat).squareRoot()
+        let front = 0.75 / length
+        let facing = (-0.35 * sin(b) + 0.55 * sin(a) * cos(b) + 0.75 * cos(a) * cos(b)) / length
+        return (0.55 + 0.45 * max(facing, 0)) / (0.55 + 0.45 * front)
+    }
+
+    private func turn(_ transform: CATransform3D, x: CGFloat, y: CGFloat) {
+        plate.transform3D = transform
+        let light = Self.light(x: x, y: y)
+        shade.backgroundColor = light < 1 ? UIColor(white: 0, alpha: 1 - light) : UIColor(white: 1, alpha: light - 1)
+    }
+
     public func arrive() {
         layoutIfNeeded()
+        settle(after: Motion.prefersCrossfade ? Motion.crossfadeDuration : Motion.surfaceArriveSpring.duration)
         guard !Motion.prefersCrossfade else {
             alpha = 0
             UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: .allowUserInteraction) { self.alpha = 1 }
@@ -241,12 +304,12 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         if look == .fold, hasDepth, unfold() { return }
         transform = CGAffineTransform(translationX: 0, y: away)
         if hasDepth {
-            plate.transform3D = hinged(-52)
+            turn(hinged(-52), x: -52, y: 0)
             light.place(-0.9)
         }
         Motion.animate(spring: Motion.surfaceArriveSpring) {
             self.transform = .identity
-            self.plate.transform3D = CATransform3DIdentity
+            self.turn(CATransform3DIdentity, x: 0, y: 0)
             self.light.place(GlintView.rest)
         }
     }
@@ -330,7 +393,10 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
             animations: {
                 self.transform = CGAffineTransform(translationX: 0, y: self.away)
                 // It tips away the way it is thrown.
-                if self.hasDepth { self.plate.transform3D = self.hinged(-min(48, 14 + abs(pace) / 40)) }
+                if self.hasDepth {
+                    let degrees = -min(48, 14 + abs(pace) / 40)
+                    self.turn(self.hinged(degrees), x: degrees, y: 0)
+                }
             }, completion: { _ in done() }
         )
     }
@@ -348,7 +414,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         guard hasDepth, !isGone else { return }
         guard let point, bounds.width > 0, bounds.height > 0 else {
             Motion.animate(spring: Motion.cardReturnSpring) {
-                self.plate.transform3D = CATransform3DIdentity
+                self.turn(CATransform3DIdentity, x: 0, y: 0)
                 self.light.place(GlintView.rest)
             }
             return
@@ -358,7 +424,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         t = CATransform3DRotate(t, -y * 7 * .pi / 180, 1, 0, 0)
         t = CATransform3DRotate(t, x * 5 * .pi / 180, 0, 1, 0)
         Motion.animate(spring: Motion.quickSpring) {
-            self.plate.transform3D = t
+            self.turn(t, x: -y * 7, y: x * 5)
             self.light.place(x)
         }
     }

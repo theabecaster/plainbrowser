@@ -78,7 +78,9 @@ The push path decides, once. The card reads the notification iOS hands the app a
 | Reply sent, reaction | The chat's own | Same screen |
 | Sound | Never | Plain is silent in front today, and a card in view does not need one |
 
-**The 3D.** Transforms and opacities the render server draws: a perspective, a hinge at the top edge, a tilt of up to 7 degrees toward the finger and one soft glint from the Passport card's light. No Metal, so nothing to warm, and nothing left running. Low Power Mode, a hot phone and Reduce Motion drop the depth; Reduce Motion fades. Lane mode-motion also uses Core Animation only, so there is no paper renderer to share between the two.
+**The 3D.** Transforms, opacities and one flat layer of light that the render server draws: a perspective, a hinge at the top edge, a tilt of up to 7 degrees toward the finger and one soft glint. Low Power Mode, a hot phone and Reduce Motion drop the depth; Reduce Motion fades. The sender's picture is decoded off the main thread before the card exists, and the card is drawn once out of sight before it moves, so its first moving frame makes nothing.
+
+**What `PaperMetal`'s light would add: nothing on a flat card.** Its light is one number for each direction the paper faces (ambient 0.55, diffuse 0.45, flat exactly 1). A flat card faces one way, so the whole card has one number: about 0.63 as it swings in at 52 degrees, and within 4% of 1 under a finger. One layer over the card draws exactly that. It would add something only if the card bent, with light changing across it. The cost would be the card's pictures drawn and uploaded for every message, a Metal layer with its multisampled targets, a render thread and display link, and a hand-over to the live view at both ends. Choose Metal only if the card must curl. Lane mode-motion also uses Core Animation only, so there is no renderer to share.
 
 **Looks offered**: *Paper* (opaque card, comes down on its hinge), *Glass* (flat, the app's toast material), *Fold* (a note that unfolds; it must first draw itself to a picture on the main thread, so it costs the most as it arrives).
 
@@ -100,7 +102,7 @@ The push path decides, once. The card reads the notification iOS hands the app a
 | The push is for an account signed out since | Nothing |
 | 40 messages in a group | One card, updated; one haptic |
 | Reading the card as it changes | Words cross over in place, and the time starts again |
-| Finger already coming down on a page button as the card arrives | On a phone only the page's top strip is under it. To test: whether a touch in the first moment should pass through |
+| Finger already coming down on a page button as the card arrives | A touch that begins before the card lies still is the page's (lead, 2026-12-22) |
 | Rotating, folding, resizing with a card up | It is placed again; to test |
 | A menu or alert is open | Card shows above; to test that it does not close the menu |
 | Text at the largest sizes | Picture goes, words stay, up to the accessibility extra-large size |

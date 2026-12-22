@@ -1134,14 +1134,17 @@ final class ChatMediaView: UIView {
     }
 
     /// The swipe ended: past the line the top card goes behind the others and the next one is
-    /// on top; short of it the stack settles back.
-    func endStackDrag(commit direction: Int?, pictures: ChatMediaPictures, onChange: @escaping (Int) -> Void) {
+    /// on top; short of it the stack settles back. Both leave at the finger's pace (`velocity`,
+    /// points per second along x).
+    func endStackDrag(commit direction: Int?, velocity: CGFloat = 0, pictures: ChatMediaPictures, onChange: @escaping (Int) -> Void) {
         guard layout?.style == .stack, let message, let layout else { return }
+        let dx = cards.first?.transform.tx ?? 0
         guard let direction, cards.count > 1 else {
-            Motion.animate(Motion.zoomReturn, crossfading: self) {
+            let back = Motion.releaseVelocity(speed: dx < 0 ? velocity : -velocity, distance: abs(dx), spring: Motion.zoomReturnSpring)
+            Motion.animate(Motion.even(Motion.zoomReturnSpring, velocity: back), crossfading: self, changes: {
                 for (slot, card) in self.cards.enumerated() where !card.isHidden { card.transform = Self.stackTransform(slot: slot) }
                 self.countBadge.alpha = 1
-            }
+            })
             return
         }
         let count = message.media.count
@@ -1161,7 +1164,9 @@ final class ChatMediaView: UIView {
         }
         // Thrown aside on `quick`, a spring that keeps going from where it is if another swipe
         // comes (it was a 0.16 s ease: docs/ui-motion.md §3).
-        Motion.animate(Motion.quick, changes: {
+        let left = away - dx
+        let pace = Motion.releaseVelocity(speed: left < 0 ? -velocity : velocity, distance: abs(left), spring: Motion.quickSpring)
+        Motion.animate(Motion.even(Motion.quickSpring, velocity: pace), changes: {
             top.transform = CGAffineTransform(translationX: away, y: 6).rotated(by: CGFloat(direction) * 0.2)
         }, completion: Motion.ensured(Motion.quickSpring) {
             // The cell was given another message meanwhile (reused): this throw is no longer its.
@@ -1175,10 +1180,10 @@ final class ChatMediaView: UIView {
             if self.cards.count > 1 { self.cards[0].transform = Self.stackTransform(slot: 1) }
             if let last = self.cards.prefix(3).last { last.transform = CGAffineTransform(translationX: away * 0.5, y: 6) }
             self.countBadge.alpha = 0
-            Motion.animate(Motion.zoomReturn) {
+            Motion.animate(Motion.even(Motion.zoomReturnSpring), changes: {
                 for (slot, card) in self.cards.prefix(3).enumerated() { card.transform = landing[slot] }
                 self.countBadge.alpha = 1
-            }
+            })
         })
     }
 

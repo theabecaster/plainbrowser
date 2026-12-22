@@ -5272,6 +5272,20 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     private var timesReveal: CGFloat = 0
 
+    /// Where a reply swipe holds its row for a finger `pulled` points along, and how fast the row
+    /// moves per point of finger there: past the arm point it follows at a fraction, having said
+    /// what it will do.
+    private static func replyPull(_ pulled: CGFloat) -> (offset: CGFloat, rate: CGFloat) {
+        let arm = CGFloat(FixedChoices.messagesReplySwipeArm)
+        return pulled <= arm ? (pulled, 1) : (arm + (pulled - arm) * 0.25, 0.25)
+    }
+
+    /// The same for the swipe that shows the times.
+    private static func timesPull(_ pulled: CGFloat) -> (offset: CGFloat, rate: CGFloat) {
+        let limit = CGFloat(FixedChoices.messagesTimestampReveal)
+        return pulled <= limit ? (pulled, 1) : (limit + (pulled - limit) * 0.15, 0.15)
+    }
+
     @objc private func panned(_ pan: UIPanGestureRecognizer) {
         let rtl = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
         let travel = pan.translation(in: collectionView).x * (rtl ? -1 : 1)
@@ -5283,16 +5297,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             switch swipe {
             case .reply(let id):
                 guard let cell = swipeCell(id) else { return }
-                let arm = CGFloat(FixedChoices.messagesReplySwipeArm)
                 let pulled = max(0, travel)
-                // Past the arm point the row follows at a fraction: it has said what it will do.
-                let offset = pulled <= arm ? pulled : arm + (pulled - arm) * 0.25
                 replyLatch.update(pulled)?.play(in: view)
-                cell.setSwipe(reply: offset, armed: replyLatch.isArmed, times: 0)
+                cell.setSwipe(reply: Self.replyPull(pulled).offset, armed: replyLatch.isArmed, times: 0)
             case .times:
-                let limit = CGFloat(FixedChoices.messagesTimestampReveal)
-                let pulled = max(0, -travel)
-                timesReveal = pulled <= limit ? pulled : limit + (pulled - limit) * 0.15
+                timesReveal = Self.timesPull(max(0, -travel)).offset
                 for case let cell as ChatMessageCell in collectionView.visibleCells {
                     cell.setSwipe(reply: 0, armed: false, times: timesReveal)
                 }
@@ -5315,19 +5324,24 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                     Signposts.signposter.emitEvent(Signposts.messagesStack, "swipe")
                     Haptic.selection.play(in: view)
                 }
-                cell.mediaViewIfLoaded?.endStackDrag(commit: direction, pictures: mediaPictures) { [weak self] top in
+                cell.mediaViewIfLoaded?.endStackDrag(commit: direction, velocity: pan.state == .ended ? vx : 0, pictures: mediaPictures) { [weak self] top in
                     self?.stackTops[message.id] = top
                     cell.accessibilityLabel = nil
                 }
                 return
             }
+            let isTimes = if case .times = swipe { true } else { false }
+            let pull = isTimes ? Self.timesPull(max(0, -travel)) : Self.replyPull(max(0, travel))
+            let speed = pan.velocity(in: collectionView).x * (rtl ? -1 : 1) * (isTimes ? 1 : -1)
+            let pace = pan.state == .ended
+                ? Motion.releaseVelocity(speed: speed * pull.rate, distance: pull.offset, spring: Motion.zoomReturnSpring) : 0
             let replyTo = endSwipe(committed: pan.state == .ended && replyLatch.isArmed)
             // The finger let go: a swipe that did not commit springs back with its slight give.
-            Motion.animate(Motion.zoomReturn, crossfading: collectionView) {
+            Motion.animate(Motion.even(Motion.zoomReturnSpring, velocity: pace), crossfading: collectionView, changes: {
                 for case let cell as ChatMessageCell in self.collectionView.visibleCells {
                     cell.setSwipe(reply: 0, armed: false, times: 0)
                 }
-            }
+            })
             if let replyTo { startReply(to: replyTo, by: "swipe") }
         default:
             break

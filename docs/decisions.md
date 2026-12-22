@@ -20337,3 +20337,23 @@ Messages, while buttons worked, until a restart.
   line names it, so the next report says which one it was.
 - **The bar watcher was not the cause**: the freeze came with it, without it, and with it failing. It
   now fails once its last touch is over all the same, as the other watchers do.
+
+## One toast (2026-12-22, one-toast)
+
+Eight places drew their own toast: the page (glass), the switcher's Reopen and its archive notice, the
+Passport, Site Comments, Messages (a dark bubble), Info and the photo viewer, each with its own size,
+place and time.
+
+- **One view, `ToastView` in DesignSystem**, with one value, `Toast`. DesignSystem now imports
+  BrowserCore, for the toast's times and width in `FixedChoices`.
+- **Paper, not glass.** Glass takes the colour of what is under it: over a sheet's own paper it had
+  nothing to show, and over a busy page its words lost contrast. Private tabs use the private paper.
+- **The view is the room, the capsule is inside it.** Hosts give a room and a bottom line, so a toast
+  that takes another's place changes its shape without moving any host's layout, and only the capsule
+  takes touches.
+- **One text at a time.** The old words go, the paper takes its new shape, the new words come.
+- **A toast that stays** (a closed account, "Saving as PDF…") gives way to a passing one and comes back.
+- **Waiting toasts are a queue** (`WaitingToasts`). Only the newest used to be kept, so a failed download
+  behind a sheet was lost when another finished.
+- **The archive notice has a toast's time, 4 s**, no longer 8 s: it asks for nothing.
+- Tests: `ToastTests`, `WaitingToastsTests`, `OverlayCenteringTests`, `ToastKeyboardTieTests`.

@@ -22,6 +22,8 @@ protocol ChatGalleryHost: AnyObject {
     /// gallery's covered items then; the owner is asked once per visit, as in the chat. Pages
     /// read later come covered.
     func galleryShowAll(_ loaded: Set<UUID>)
+    /// Messages' own toast, over Info.
+    func galleryShow(_ toast: Toast)
     /// Every item the gallery has loaded, across its tabs (empty when Info closes): the visit
     /// covers again one it showed that is hidden again or left, and keeps the chat open while
     /// one shows (hidden-rework, `noteGalleryItems`).
@@ -59,6 +61,7 @@ protocol ChatGalleryHost: AnyObject {
 }
 
 extension ChatGalleryHost {
+    func galleryShow(_ toast: Toast) {}
     func galleryDeleted(_ message: UUID) {}
     /// The visit covers this item now.
     func galleryIsCovered(_ item: ChatGalleryCoverQuery) -> Bool { galleryCoverRule().isCovered(item) }
@@ -233,7 +236,6 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// Per-task tokens so an obsolete page read never clears a newer one's `pageTasks` entry.
     private var pageTaskTurns: [ChatGalleryTab: Int] = [:]
     private var pageTaskTurn = 0
-    private lazy var toast = ToastView()
     private let galleryHeights = ChatGalleryHeightCache()
     private nonisolated struct HeaderContentKey: Hashable, Sendable {
         var title: String?
@@ -6077,7 +6079,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
         Task { [weak self] in
             let saved = await execute(file, media.kind == .video, allowed)
-            self?.show(MediaSaving.toast(saved: saved))
+            self?.host?.galleryShow(MediaSaving.toast(saved: saved))
             if saved { Haptic.success.play(in: self?.view) }
         }
     }
@@ -6189,11 +6191,6 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             guard let indexPath = indexPath(forGalleryID: changed) else { continue }
             (collectionView.cellForItem(at: indexPath) as? ChatGalleryTileCell)?.tile.isHidden = changed == hiddenTile
         }
-    }
-
-    private func show(_ toast: Toast) {
-        self.toast.place(in: view, above: view.safeAreaLayoutGuide.bottomAnchor)
-        self.toast.show(toast)
     }
 
     func viewerSetChrome(visible: Bool) {}

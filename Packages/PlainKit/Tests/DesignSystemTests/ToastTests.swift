@@ -119,6 +119,17 @@ struct ToastViewTests {
         #expect(!host.toast.isShowing)
     }
 
+    @Test func itSpeaksAfterAMessagesCard() async {
+        let host = Host()
+        let card = ContinuousClock.now + .milliseconds(200)
+        ToastView.speaksUntil = card
+        host.toast.show("Tab closed")
+        #expect(host.toast.isShowing, "only its haptic and its announcement wait")
+        #expect(ToastView.speaksUntil == card)
+        await until { ToastView.speaksUntil > card }
+        #expect(ToastView.speaksUntil > card)
+    }
+
     @Test func theResultTakesTheWorksPlace() {
         let host = Host()
         host.toast.show(Toast("Saving as PDF…", stay: .whileWorking, id: "pdf"))
@@ -134,6 +145,8 @@ struct ToastViewTests {
         let middle = CGPoint(x: host.paper.midX, y: host.paper.midY)
         #expect(host.toast.hitTest(middle, with: nil) != nil)
         #expect(host.toast.hitTest(CGPoint(x: host.paper.minX - 4, y: middle.y), with: nil) == nil)
+        host.toast.hide(animated: true)
+        #expect(host.toast.hitTest(middle, with: nil) === host.toast, "a late tap stops here, and does nothing")
         host.toast.hide(animated: false)
         #expect(host.toast.hitTest(middle, with: nil) == nil)
     }

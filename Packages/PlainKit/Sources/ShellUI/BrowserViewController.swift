@@ -2971,6 +2971,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         let sheet = UIActivityViewController(activityItems: items, applicationActivities: exportActivities(currentRules()))
         sheet.completionWithItemsHandler = { [weak self, weak sheet] type, completed, _, _ in
             if completed, let type, let sheet { self?.runExportActivity(type, after: sheet) }
+            self?.shareSheetDidClose()
         }
         sheet.popoverPresentationController?.sourceItem = source ?? pill
         present(sheet, animated: true)

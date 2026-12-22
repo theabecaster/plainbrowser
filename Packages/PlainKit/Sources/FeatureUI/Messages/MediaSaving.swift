@@ -1,7 +1,9 @@
 #if os(iOS)
 import BrowserCore
+import DesignSystem
 import Foundation
 import Photos
+import UIKit
 
 /// Save in the viewer: a photo or video added to Photos with add-only access
 /// (`NSPhotoLibraryAddUsageDescription`). Plain never asks to read the library: the browser

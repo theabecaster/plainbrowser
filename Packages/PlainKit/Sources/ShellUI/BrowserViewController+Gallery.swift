@@ -824,7 +824,14 @@ extension BrowserViewController: GalleryHost {
     func showPendingToast() {
         guard !isShowingGallery, presentedViewController == nil else { return }
         while !tabsUI.toast.isBusy, let show = tabsUI.waitingToasts.next() { show() }
-        tabsUI.toast.resume()
+        // One that stays never comes back over the search: its close asks again.
+        if !sheetUI.isLaidOutOpen { tabsUI.toast.resume() }
+    }
+
+    /// The system's share sheet tells no presentation delegate that it is gone.
+    func shareSheetDidClose() {
+        guard let closing = presentedViewController?.transitionCoordinator else { return showPendingToast() }
+        closing.animate(alongsideTransition: nil) { [weak self] _ in self?.showPendingToast() }
     }
 
     /// What `id` tells is over: its toast goes, shown or waiting.

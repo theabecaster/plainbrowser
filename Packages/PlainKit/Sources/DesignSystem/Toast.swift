@@ -111,8 +111,13 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
     /// Toasts that stay (a closed account, work going on) put aside by another or by `hide`.
     private var aside: [Toast] = []
     private var hideTask: Task<Void, Never>?
+    private var speechTask: Task<Void, Never>?
+    /// What this toast itself last set `speaksUntil` to.
+    private var spokeUntil: ContinuousClock.Instant?
     private var isMenuOpen = false
-    /// A touch can still bring a leaving toast back: it left by itself, not because the app took it.
+    /// The toast the button was pressed on.
+    private var pressed: ContinuousClock.Instant?
+    /// A touch can still bring a leaving toast back: its time ran out, nobody sent it away.
     private var canComeBack = false
     /// Its place is free once it is gone: nothing came over it.
     private var givesWay = false
@@ -158,11 +163,21 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
             return attributes
         }
         button.configuration = configuration
-        button.addAction(UIAction { [weak self] _ in self?.hold() }, for: .touchDown)
-        button.addAction(UIAction { [weak self] _ in self?.scheduleHide() }, for: [.touchUpOutside, .touchCancel])
         button.addAction(UIAction { [weak self] _ in
-            let action = self?.toast?.action
-            self?.leave()
+            self?.pressed = self?.toast?.made
+            self?.hold()
+        }, for: .touchDown)
+        button.addAction(UIAction { [weak self] _ in
+            self?.pressed = nil
+            self?.scheduleHide()
+        }, for: [.touchUpOutside, .touchCancel])
+        button.addAction(UIAction { [weak self] _ in
+            guard let self, phase == .up else { return }
+            defer { pressed = nil }
+            // Pressed on the toast before this one: its action is gone, and this one's was not asked.
+            guard pressed == nil || pressed == toast?.made else { return scheduleHide() }
+            let action = toast?.action
+            leave()
             action?()
         }, for: .primaryActionTriggered)
         button.menuShown = { [weak self] shown in
@@ -205,6 +220,8 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
         guard superview !== host else { return host.bringSubviewToFront(self) }
         hide(animated: false)
         removeFromSuperview()
+        // One toast in one place, whoever put the other there.
+        for case let other as ToastView in host.subviews { other.hide(animated: false) }
         host.addSubview(self)
         NSLayoutConstraint.activate(fit(in: host.safeAreaLayoutGuide) + [bottomAnchor.constraint(equalTo: bottom, constant: -Spacing.s)])
     }
@@ -247,11 +264,44 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
     /// - Parameter animated: false where it arrives with something that moves it (the switcher).
     public func show(_ toast: Toast, animated: Bool = true) {
         Signposts.signposter.emitEvent(Signposts.toast)
-        toast.haptic?.play(in: self)
-        UIAccessibility.post(notification: .announcement, argument: toast.announcement ?? toast.text)
+        speak(toast)
         if let shown = self.toast, phase == .up, stays(shown) { aside.append(shown) }
         if let id = toast.id { aside.removeAll { $0.id == id } }
         present(toast, animated: animated)
+    }
+
+    /// Until when a toast, or a message's card at the top, is felt and heard. They may show
+    /// together, but the later one waits for this with its haptic and its announcement; whoever
+    /// speaks sets it (`speech(of:)`).
+    public static var speaksUntil = ContinuousClock.now
+
+    /// How long `text` takes: a haptic's moment, or VoiceOver reading it.
+    public static func speech(of text: String) -> Duration {
+        UIAccessibility.isVoiceOverRunning ? .seconds(1 + Double(text.count) * 0.07) : .milliseconds(400)
+    }
+
+    private func speak(_ toast: Toast) {
+        speechTask?.cancel()
+        let words = toast.announcement ?? toast.text
+        let say = { [weak self] in
+            Self.speaksUntil = .now + Self.speech(of: words)
+            if let self { toast.haptic?.play(in: self) }
+            UIAccessibility.post(notification: .announcement, argument: words)
+        }
+        // Its own kind replaces what it said, as the words on screen do.
+        guard Self.speaksUntil > .now, spokeUntil != Self.speaksUntil else {
+            say()
+            spokeUntil = Self.speaksUntil
+            return
+        }
+        speechTask = Task { [weak self] in
+            while Self.speaksUntil > .now {
+                try? await Task.sleep(until: Self.speaksUntil, clock: .continuous)
+                if Task.isCancelled { return }
+            }
+            say()
+            self?.spokeUntil = Self.speaksUntil
+        }
     }
 
     private func present(_ toast: Toast, animated: Bool = true) {
@@ -365,7 +415,7 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
         hideTask = Task { [weak self] in
             try? await Task.sleep(for: duration)
             guard !Task.isCancelled else { return }
-            self?.leave()
+            self?.go(animated: true, comesBack: true, next: true)
         }
     }
 
@@ -392,8 +442,8 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
         if toast?.id == id, phase == .up { leave() }
     }
 
-    /// It goes by itself or by a touch: what waited comes next.
-    private func leave() { go(animated: true, comesBack: true, next: true) }
+    /// Done with, for good: what waited comes next.
+    private func leave() { go(animated: true, comesBack: false, next: true) }
 
     private func go(animated: Bool, comesBack: Bool, next: Bool = false) {
         hideTask?.cancel()
@@ -411,6 +461,7 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
         phase = .leaving
         canComeBack = comesBack
         givesWay = next
+        pressed = nil
         Motion.animate(Motion.quick, crossfading: self, changes: {
             self.paper.alpha = 0
             if !Motion.prefersCrossfade { self.paper.transform = CGAffineTransform(translationX: 0, y: 8) }
@@ -432,16 +483,21 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
 
     // MARK: Touches
 
-    /// Only the paper: around it the page is under the finger. As it leaves by itself it still
-    /// holds its place, so a tap meant for it never lands on the page.
+    /// Only the paper: around it the page is under the finger. As it leaves it still holds its
+    /// place, so a tap meant for it never lands on the page.
     public override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        (phase == .up || (phase == .leaving && canComeBack)) && paper.frame.contains(point)
+        switch phase {
+        case .hidden: false
+        case .up: paper.frame.contains(point)
+        // Where it stood, and where it goes.
+        case .leaving: paper.frame.union(paper.frame.offsetBy(dx: -paper.transform.tx, dy: -paper.transform.ty)).contains(point)
+        }
     }
 
     public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard !isHidden, isUserInteractionEnabled, self.point(inside: point, with: event) else { return nil }
         // Asked by frame: a view on its way out has no opacity to be hit by.
-        let isOnButton = !button.isHidden && !isChangingWords && button.bounds.contains(button.convert(point, from: self))
+        let isOnButton = !button.isHidden && !isChangingWords && (phase == .up || canComeBack) && button.bounds.contains(button.convert(point, from: self))
         return isOnButton ? button : self
     }
 

@@ -541,6 +541,8 @@ final class ChatGalleryBridge: ChatGalleryHost {
         conversation?.hiddenState.coverRule ?? HiddenCoverRule(hidesMedia: true)
     }
 
+    func galleryShow(_ toast: Toast) { messages?.show(toast) }
+
     func galleryShowAll(_ loaded: Set<UUID>) { conversation?.showAllHidden(at: nil, alsoLoaded: loaded) }
 
     func galleryNoteFilter() -> ChatGalleryNoteFilter? {

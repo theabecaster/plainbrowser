@@ -1084,7 +1084,7 @@ public final class TabGalleryViewController: UIViewController {
         toast.show(Toast(
             String(localized: "\(count) tabs archived"),
             button: Toast.Button(String(localized: "Show"), accessibilityLabel: String(localized: "Show Archived Tabs"), identifier: "archiveNotice.show"),
-            swiped: { Signposts.signposter.emitEvent(Signposts.archiveNotice, "dismissed") }
+            id: "archive", swiped: { Signposts.signposter.emitEvent(Signposts.archiveNotice, "dismissed") }
         ) { [weak self] in self?.dataSource.showArchive() }, animated: animated)
     }
 
@@ -1628,6 +1628,7 @@ extension TabGalleryViewController: UIContextMenuInteractionDelegate {
     ) -> UIContextMenuConfiguration? {
         guard let (id, _) = card(for: interaction), let item = items[id] else { return nil }
         Signposts.signposter.emitEvent(Signposts.galleryMenu)
+        toast.remove("archive")
         revealForMenu(id)
         return UIContextMenuConfiguration(identifier: id as NSUUID, previewProvider: nil) { [weak self] _ in
             self?.cardMenu(for: item)

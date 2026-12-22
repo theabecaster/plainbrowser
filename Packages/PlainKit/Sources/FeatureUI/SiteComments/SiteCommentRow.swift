@@ -229,6 +229,9 @@ struct SiteCommentRow: View {
                 }
                 .menuStyle(.button)
                 .buttonStyle(SiteCommentActionStyle(alignment: .trailing))
+                // Made anew when the account's claim is known: a menu already made kept the items
+                // it had, without the owner's.
+                .id(model.canManage)
                 .accessibilityIdentifier("siteComment.more")
             }
         }

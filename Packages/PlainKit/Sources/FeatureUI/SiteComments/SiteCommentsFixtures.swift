@@ -271,11 +271,12 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
                     model.openClaim()
                 }
             case .claimEnded:
-                guard let claims = model.claims else { break }
-                model.claimSheet = SiteClaimSheet(
-                    model: SiteClaimModel(host: host, claims: SiteClaimFixtures.claims([SiteClaimFixtures.claim(.ended, host: host)]), startsNew: false),
-                    managed: claims.claim(for: host)?.canManage == true
-                )
+                // As the Passport's Sites opens it: one that ended shows as it is.
+                let ended = SiteClaimFixtures.claims([SiteClaimFixtures.claim(.ended, host: host)])
+                Task {
+                    await ended.refresh()
+                    model.claimSheet = SiteClaimSheet(model: SiteClaimModel(host: host, claims: ended, startsNew: false), managed: false)
+                }
             default: break
             }
         }

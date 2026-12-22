@@ -183,7 +183,9 @@ struct SiteClaimView: View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(label).font(.footnote).foregroundStyle(.secondary)
-                Text(value).font(.body.monospaced()).textSelection(.enabled)
+                // Wrapped with no hyphen, which would read as part of the value. Not selectable: a
+                // selection would take the invisible breaks along; Copy gives the value itself.
+                HostText(value).font(.body.monospaced())
             }
             Spacer()
             Button(SiteClaimWording.copy, systemImage: copied == id ? "checkmark" : "doc.on.doc") { copy(value, id: id) }

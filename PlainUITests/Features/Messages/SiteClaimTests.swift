@@ -75,7 +75,10 @@ final class SiteClaimTests: XCTestCase {
     func testTheRecordIsFound() {
         let app = launch("claim-found")
         XCTAssertTrue(app.staticTexts["nytimes.com is yours to manage."].waitFor(timeout: 20), "Plain looked, with the screen open")
-        XCTAssertTrue(app.buttons["Stop Managing"].firstMatch.exists)
+        // Under the record, so below the screen's end at the largest text sizes.
+        let stop = app.buttons["Stop Managing"].firstMatch
+        if !stop.waitFor(timeout: 5) { scrollUntilHittable(app, stop) }
+        XCTAssertTrue(stop.exists)
         XCTAssertFalse(app.buttons["siteClaim.send"].exists, "nothing left to send")
     }
 
@@ -99,7 +102,7 @@ final class SiteClaimTests: XCTestCase {
         // The thread under it may still be in the tree: the list is the last one.
         let first = list.element(boundBy: list.count - 1).buttons.matching(identifier: "siteComment.more").element(boundBy: 0)
         XCTAssertTrue(first.waitFor(timeout: 10), "the list, over the thread")
-        list.element(boundBy: list.count - 1).buttons.matching(identifier: "siteComment.more").element(boundBy: 0).tap()
+        first.tap()
         XCTAssertTrue(app.buttons["Unhide"].firstMatch.waitFor(timeout: 5))
         attachEveryScreen("owner-hidden-menu")
         app.buttons["Unhide"].firstMatch.tap()
@@ -133,8 +136,9 @@ final class SiteClaimTests: XCTestCase {
         app.launchArguments += ["-PlainPassport", "sites"]
         app.launch()
         let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Sites")).firstMatch
-        XCTAssertTrue(entry.waitFor(timeout: 20))
-        if !entry.isHittable { app.swipeUp() }
+        // On a short screen the row is not in the list until it is scrolled to.
+        if !entry.waitFor(timeout: 5) || !entry.isHittable { scrollUntilHittable(app, entry) }
+        XCTAssertTrue(entry.exists)
         attachEveryScreen("passport-sites")
         entry.tap()
         let rows = app.descendants(matching: .any).matching(identifier: "sites.row")

@@ -214,6 +214,8 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         let picture = CGRect(x: Spacing.l, y: max(Spacing.m, (height - text) / 2 + (beside - side) / 2), width: side, height: side)
         put(avatar, picture)
         put(glyph, picture)
+        // At the accessibility sizes the words have the whole width.
+        glyph.isHidden = side == 0 || content?.chat != nil
         var y = (height - text) / 2
         put(title, CGRect(x: left, y: y, width: room, height: titleHeight))
         y += titleHeight + (hasTitle ? 2 : 0)

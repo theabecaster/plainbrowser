@@ -49,7 +49,7 @@ nonisolated final class PassportReachability: Sendable {
 nonisolated enum PassportWords {
     /// What the account is for: the intro's account page, the sign-in sheet and Settings' first row.
     static let accountLine = String(localized: "Message friends and comment on any site.")
-    /// The same on the intro's phone page, where it never fits one line: two even ones.
+    /// The same on the intro's page where it doesn't fit one line: two even ones.
     static let accountLineInTwo = String(localized: "Message friends and\ncomment on any site.")
 }
 

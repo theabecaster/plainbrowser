@@ -1326,10 +1326,11 @@ public enum FixedChoices {
     /// it before Messages looked like a missing button (52 pt between the glyphs, against 35 between
     /// Back's and Forward's). 12 here leaves 20 there: 40 and 28 pt between the glyphs.
     public static let topBarPairGap: Double = 12
-    /// `topBarPillCenteredMinWidth` for the open field, which has the buttons' room: an address being typed, its clear
-    /// button and the microphone need more than the resting host. On its side the field stays in the
-    /// middle (about 547 pt); upright it grows toward the leading edge to 443 pt.
-    public static let topBarFieldCenteredMinWidth: Double = 440
+    /// `topBarPillCenteredMinWidth` for the open field: at least this wide before the sheet around
+    /// it and Cancel leaves the middle. Only the narrow page feels it (the Duo upright, where the
+    /// centered sheet is 405 pt, a phone's width, and the field 320); on its side the field has its
+    /// full 560. At 440 the upright field alone goes back to growing off the middle.
+    public static let topBarFieldCenteredMinWidth: Double = 280
     /// The top bar's address while reading, relative to its resting size: the pill's text
     /// (Body, 17 pt by default) shrinks into the collapsed band's host (13 pt, Footnote's size),
     /// about Safari's host on the Duo's inner screen (12 to 13 pt in the owner's recording). The

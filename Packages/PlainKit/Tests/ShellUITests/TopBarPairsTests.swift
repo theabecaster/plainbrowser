@@ -76,8 +76,7 @@ struct TopBarPairsTests {
         browser.updatePillRestConstraint()
         check("the field open", pillToo: false)
         let field = Self.frame(browser.pill)
-        #expect(field.width >= 400, "room to type: \(field)")
-        if size.width > 900 { #expect(abs(field.midX - size.width / 2) <= 0.5, "\(field)") }
+        #expect(field.width >= (size.width > 900 ? 559.5 : 300), "room to type: \(field)")
         browser.sheetUI.isLaidOutOpen = false
         browser.updatePillRestConstraint()
         check("the field closed")
@@ -227,6 +226,37 @@ struct TopBarPairsTests {
         #expect(pill.width >= 100 && browser.view.bounds.contains(pill), "pill \(pill)")
     }
 
+    /// The open field and Cancel stand in the middle as one, so the sheet around them is in the
+    /// middle of the screen, clear of the clock. Closed, the pill is back where it rested.
+    @Test(arguments: LoadCase.all.filter { $0.isWide && $0.tabs == .above })
+    func theOpenSheetStandsInTheMiddle(_ screen: LoadCase) throws {
+        let corner = screen.hasCorner ? Self.corner(screen.size) : nil
+        let (browser, window) = try Self.host(
+            screen.size, corner: corner, direction: screen.isRTL ? .forceRightToLeft : .unspecified
+        )
+        defer { Self.tearDown(browser, in: window) }
+        func layOut() {
+            browser.updatePillRestConstraint()
+            browser.view.setNeedsLayout()
+            browser.view.layoutIfNeeded()
+        }
+        let rest = Self.frame(browser.pill)
+        browser.sheetUI.isLaidOutOpen = true
+        layOut()
+        browser.layOutSearchSheet()
+        let placement = try #require(browser.sheet.placement)
+        let card = placement.card
+        #expect(placement.style == .dropdown && placement.showsCancel)
+        #expect(abs(card.midX - screen.size.width / 2) <= 0.5, "sheet \(card) in \(screen.size)")
+        #expect(card.minX >= 0 && card.maxX <= (corner?.minX ?? screen.size.width) + 0.5, "clear of the clock: \(card)")
+        let field = placement.field
+        #expect(field.width >= (screen.size.width > 700 ? 559.5 : 300), "room to type: \(field)")
+        #expect(abs((screen.isRTL ? card.maxX - field.maxX : field.minX - card.minX) - 8) <= 0.5)
+        browser.sheetUI.isLaidOutOpen = false
+        layOut()
+        #expect(Self.same(Self.frame(browser.pill), rest), "\(Self.frame(browser.pill)) was \(rest)")
+    }
+
     struct LoadCase: Sendable, CustomTestStringConvertible {
         let name: String
         let size: CGSize
@@ -243,6 +273,7 @@ struct TopBarPairsTests {
             LoadCase(name: "Duo, tabs at the left", size: landscape, isWide: true, hasCorner: true, tabs: .left),
             LoadCase(name: "Duo, tabs at the right", size: landscape, isWide: true, hasCorner: true, tabs: .right),
             LoadCase(name: "Duo, right to left", size: landscape, isWide: true, hasCorner: true, isRTL: true),
+            LoadCase(name: "Duo upright, right to left", size: portrait, isWide: true, hasCorner: true, isRTL: true),
             LoadCase(name: "iPad mini", size: CGSize(width: 744, height: 1133), isWide: true, hasCorner: false),
             LoadCase(name: "iPad Pro on its side", size: CGSize(width: 1376, height: 1032), isWide: true, hasCorner: false),
         ]

@@ -309,10 +309,13 @@ extension BrowserViewController {
         let arriving = wanted.filter { !$0.isActive }
         if !arriving.isEmpty { NSLayoutConstraint.activate(arriving) }
 
-        let priority: UILayoutPriority = cornered ? .defaultHigh + 1 : .defaultHigh - 1
+        // The open field gives up width, not the middle, on every top bar.
+        let open = sheetUI.isLaidOutOpen
+        let priority: UILayoutPriority = cornered || open ? .defaultHigh + 1 : .defaultHigh - 1
         if top.pillCentered.priority != priority { top.pillCentered.priority = priority }
+        if !open { Self.set(top.pillCentered, 0) } else { setPillOpenRoom() }
         Self.set(top.pillLeastWidth, CGFloat(
-            sheetUI.isLaidOutOpen ? FixedChoices.topBarFieldCenteredMinWidth : FixedChoices.topBarPillCenteredMinWidth
+            open ? FixedChoices.topBarFieldCenteredMinWidth : FixedChoices.topBarPillCenteredMinWidth
         ))
         if top.pillLeastWidth.isActive != cornered {
             top.pillLeastWidth.isActive = cornered
@@ -451,10 +454,14 @@ extension BrowserViewController {
         let top = duo.top
         guard top.pillOpen.count == 2 else { return }
         let clearance = given ?? duo.topGeometry?.rowClearance ?? (leading: 0, trailing: 0)
-        let room = sheet.cancelWidth + SearchSheet.dropdownMargin
+        let cancel = sheet.cancelWidth
+        let room = cancel + SearchSheet.dropdownMargin
         let isRTL = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
         Self.set(top.pillOpen[0], -(Spacing.m + room))
         Self.set(top.pillOpen[1], -((isRTL ? clearance.leading : clearance.trailing) + room))
+        // The field and Cancel stand in the middle as one, so the sheet around them does. In screen
+        // x, as a center's constant is.
+        if sheetUI.isLaidOutOpen { Self.set(top.pillCentered, (isRTL ? cancel : -cancel) / 2) }
     }
 
     /// The rail's first row sits on the top bar's row where the status zone beside it is empty

@@ -21033,9 +21033,12 @@ and to decide on data. The lead chose B2 (docs/research/duo-bar-composition.md h
   and Tabs staying with no tabs ("New Tab with no tabs", above) every place in the row holds a button.
 - **One place.** Beside the pair every button keeps its slot, shown or not. The pair hangs on where
   the pill rests (`TopBarLayout.pillRest`), not on the pill, so the open field moves no button.
-- **The open field is the exception to "in the middle".** On its side it stays there. Upright the
-  middle would leave 165 pt on an empty tab, too little to type in, so it grows toward the leading edge as
-  before, its far end nearly still (`FixedChoices.topBarFieldCenteredMinWidth`).
+- **The open field and Cancel stand in the middle as one,** so the search sheet around them does, on
+  every top bar (iPad too; its bar at rest is as it was). Centering the field alone put the sheet 34 pt
+  to the right, half of Cancel. On the Duo on its side the sheet is 153 to 798 of 951 pt with the
+  field at its full 560; upright 132 to 537 of 669, where the clock's room starts, and the field is 320
+  (it was 448, with the sheet 65 pt off the middle). The upright width can go back alone:
+  `FixedChoices.topBarFieldCenteredMinWidth` at 440.
 - **Beside the side pane:** in the middle of the page on its side (the page is what the bar acts on).
   Upright the page is 419 pt and six buttons take 264 of it: the pill gets the same 119 pt as before,
   between the same pairs. Moving Messages and Tabs back across the pill while the pane slides was

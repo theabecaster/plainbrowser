@@ -453,7 +453,10 @@ import Testing
             let recorder = Recorder()
             let run = page(model, budgets: budgets, recorder: recorder)
             run.start()
-            await run.finished()
+            // Its own limit: without the run's, this would wait on the model for ten minutes.
+            let ended: Void? = try await abandoning(after: .seconds(10)) { await run.finished() }
+            #expect(ended != nil, "still writing")
+            run.cancel()
             #expect(model.requests.count == 2)
             #expect(recorder.reports.last?.stage == stage)
         }

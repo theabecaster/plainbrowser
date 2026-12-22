@@ -184,11 +184,17 @@ extension MessagesEngine {
                     ? .code(key: list.list.accountKey, list: list, shown: nil, isKept: false, evidence: .init()) : .add(list, evidence: .init())
             )
         case .contact:
-            // The seal is for the key that was scanned: a key or list that changed since the check
-            // ends the attempt, and the screen checks again.
+            // The seal is for the key that was checked: a key that changed since ends the attempt,
+            // and the screen checks again.
             if stagedCheck.verified {
                 guard let key = stagedCheck.matched else { throw MessagesError.notAllowed }
-                try await decide(.code(key: key, list: nil, shown: nil, isKept: false, evidence: .init()))
+                if stagedCheck.scanned, stagedCheck.k != nil {
+                    try await decide(.code(key: key, list: nil, shown: nil, isKept: false, evidence: .init()))
+                } else if await pin(of: account).map({ $0.state == .changed || $0.pinnedKey != key }) ?? true {
+                    // Verified before, and no code was matched now: nothing new to write.
+                    staged[check.token] = nil
+                    throw MessagesError.notAllowed
+                }
             }
         case .identityChanged:
             // Accept takes exactly the candidate the code matched, never a later one.

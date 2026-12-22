@@ -70,13 +70,15 @@ public enum FetchedLists: Sendable, Equatable {
 }
 
 public struct TrustEvidence: Sendable, Equatable {
-    /// The lists after the version the rule named.
+    /// The lists after the version the rule named, `after`.
     public var between: FetchedLists
+    public var after: UInt64
     /// The whole chain from version 1.
     public var full: FetchedLists
 
-    public init(between: FetchedLists = .notAsked, full: FetchedLists = .notAsked) {
+    public init(between: FetchedLists = .notAsked, after: UInt64 = 0, full: FetchedLists = .notAsked) {
         self.between = between
+        self.after = after
         self.full = full
     }
 }
@@ -238,8 +240,9 @@ public enum TrustRule {
             case .refused: break
             case .lists(let between):
                 outcome = t.offer(with(list, between), places: places, signed: context.signed)
-                // The pin moved while they were fetched: asked again from where it is now.
-                if case .refused(.missingVersions(let again)) = outcome { return needing(.lists(after: again), before, outcome) }
+                // The pin moved back while they were fetched: asked again from where it is now. Else
+                // the server left a gap in its answer, and would again.
+                if case .refused(.missingVersions(let again)) = outcome, again < evidence.after { return needing(.lists(after: again), before, outcome) }
             }
         }
         if case .refused(.fork) = outcome {
@@ -376,6 +379,7 @@ public enum TrustRule {
         let source = ListSource.outOfBand(nowMs: context.nowMs)
         func held(at key: Bytes32, _ chain: [SignedDeviceList]) -> TrustDecision {
             guard var held = ContactTrust.held(at: key, chain: chain, source: source, signed: context.signed) else { return review("R5") }
+            held.keepPlaces(of: pin)
             if pin.deleted { held.markDeleted() }
             return waits("R5", held)
         }
@@ -492,6 +496,10 @@ public enum TrustRule {
         // have left on the record.
         var out: TrustDecision
         if t.state == .changed {
+            // As R6: the person checked a later key since, and that one waits here with its change.
+            if t.candidate?.pinWasVerified == true, t.pinnedKey != key, t.retiredKeys.contains(key) || t.history.contains(where: { $0.list.accountKey == key }) {
+                return TrustDecision("P16", t)
+            }
             if t.pinnedKey == key { t.noteHold(friendChecked: true, pinChecked: true) } else { t.noteHold(friendChecked: true, pinChecked: false) }
             out = TrustDecision("P16", t)
         } else {

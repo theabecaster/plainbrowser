@@ -408,7 +408,6 @@ extension MessagesEngine {
                                             self.current.cachedAccountKey = nil
                                             self.current.prekeyCache = [:]
                                             self.current.trust = savedTrust.owed()
-                                            self.current.seenSettings = nil
                                             self.current.lastSettings = nil
                                             self.current.profilePhoto = nil
                                             self.current.profilePhotoLoaded = false
@@ -423,7 +422,7 @@ extension MessagesEngine {
                                                     self.current.dataKeys = savedDataKeys
                                                     self.current.cachedAccountKey = savedAccountKey
                                                     self.current.prekeyCache = savedPrekeyCache
-                                                    self.current.trust = savedTrust
+                                                    self.current.trust = self.current.trust.owed()
                                                     self.current.seenSettings = savedSeen
                                                     self.current.lastSettings = savedLastSettings
                                                     self.current.profilePhoto = savedProfilePhoto
@@ -2804,7 +2803,8 @@ extension MessagesEngine {
         var left = SignOutLeftovers(account: account.uuidString)
         left.accountKey = key.publicKey.raw
         left.listVersion = trust[account]?.head.list.version
-        left.settings = try await readPendingSettings()
+        // With what a full disk still refuses of the person's checks and Accepts.
+        left.settings = try await readPendingSettings() + trust.owedChoices()
         if !left.settings.isEmpty, let known = try await readKnownSettings() {
             left.settingsKnown = try JSONSerialization.data(withJSONObject: known, options: [.sortedKeys, .withoutEscapingSlashes])
         }

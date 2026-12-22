@@ -485,6 +485,18 @@ public struct ContactTrust: Equatable, Sendable {
         return t
     }
 
+    /// Removals whose place in the queue `pin` knows keep it when the pin goes back to an earlier
+    /// key: their rows are done and never come again.
+    mutating func keepPlaces(of pin: ContactTrust) {
+        guard let waiting = candidate?.chain else { return }
+        for (before, list) in zip(waiting, waiting.dropFirst()) {
+            let left = Set(list.list.devices.map(\.deviceID))
+            for d in before.list.devices where !left.contains(d.deviceID) {
+                if case .atQueue(let q) = pin.removed[d.deviceID] { candidate?.positions[list.list.version] = .queueRow(q: q) }
+            }
+        }
+    }
+
     /// A chain the server showed (`GET .../devices/history`) that may be read at all: this
     /// account's lists from version 1, each linked to the one before and signed by its own key
     /// (§5 "Forks"). Anything else is no chain.

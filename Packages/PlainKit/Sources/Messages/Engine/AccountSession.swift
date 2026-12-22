@@ -361,7 +361,8 @@ final class AccountSession {
     var isDecidingTrust = false
     var trustTurns: [CheckedContinuation<Void, Never>] = []
     /// The newest settings record from the server, until the store has it.
-    var seenSettings: SeenSettings?
+    let seenBox = SeenSettingsBox()
+    var seenSettings: SeenSettings? { get { seenBox.value } set { seenBox.value = newValue } }
     var chains: [ID16: MembershipChain] = [:]
 
     // Writes the disk refused, tried again later (`MessagesEngine+OwedWrites`).

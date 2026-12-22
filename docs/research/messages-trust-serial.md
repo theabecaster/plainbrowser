@@ -609,3 +609,13 @@ None changes an outcome a person sees, except the third.
   sync, whose record replaces it.
 - **3.3:** a record entry whose chain got no answer is judged as if the server had refused: a checked
   friend's pin waits for the person, never for the network.
+- **2.1:** a turn decides all its events before it writes any, so a write that fails for one friend still
+  leaves every hold of the turn in memory.
+- **2.3:** a kept act of a person carries the entry it was first made against, so a retry never replaces a
+  mark that came later. The hold of a refused queue row ends when a queue row or a person decides it, or
+  when a change is stored; a look that changes nothing does not end it.
+- **2.3, Sign Out:** what the disk still refuses of a person's acts goes with the leftovers. An Accept that
+  was never decided, because the stored record cannot be read, is the one that is lost.
+- **R5:** when the pin goes back to an earlier key, removals keep the place in the queue they have.
+- **P16:** a kept check of an earlier key gives way also while a later checked key waits with a change.
+- **L8:** a gap in the server's own answer is final when the pin has not moved back since.

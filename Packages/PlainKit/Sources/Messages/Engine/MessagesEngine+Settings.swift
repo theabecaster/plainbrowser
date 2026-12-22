@@ -814,7 +814,7 @@ extension MessagesEngine {
                     // (Codex rounds 2-4 on B2). The next sync writes on top of it.
                     if scope === s {
                         s.lastSettings = nil
-                        if stored == false { s.seenSettings = nil }
+                        if stored == false { s.seenSettings = nil } else { s.seenSettings?.isRefused = true }
                     }
                     return false
                 }
@@ -864,9 +864,12 @@ extension MessagesEngine {
         do { read = try await api.call("GET", "/v1/account/settings", token: token) } catch { return .failed(error) }
         var record: [String: Any] = [:]
         var pending = persisted
+        var isServers = false
         if let blob = read.blob {
             switch keys.openSettings(blob.data) {
-            case .plaintext(let json): record = Self.settingsJSON(json)
+            case .plaintext(let json):
+                record = Self.settingsJSON(json)
+                isServers = true
             case .newerVersion:
                 // A newer Plain wrote it: left alone; this device keeps its own choices.
                 return .skipped
@@ -888,6 +891,9 @@ extension MessagesEngine {
             Self.log.error("settings record older than the one applied here")
             guard !pending.isEmpty || !uses.isEmpty, let last else { return .skipped }
             record = last
+        } else if isServers, mayEvictPins, let s = scope, s.live, s.token == token {
+            // A friend's key that comes while this pass writes or stores is decided with it.
+            noteSeenSettings(Self.settingsData(record), generation: Self.generation(record), in: s)
         }
         if record["read_receipts"] == nil, receiptsOff, !pending.contains(where: { if case .readReceipts = $0 { true } else { false } }) {
             pending.append(.readReceipts(false))
@@ -985,8 +991,9 @@ extension MessagesEngine {
     /// A record from the server is on its way to the store: until it is there, decisions about a
     /// friend's key already read it (`trustRecord`).
     private func noteSeenSettings(_ data: Data, generation: UInt64, in s: AccountSession) {
-        if let seen = s.seenSettings, seen.generation > generation { return }
-        s.seenSettings = SeenSettings(data: data, generation: generation)
+        let seen = s.seenSettings
+        if let seen, seen.generation > generation { return }
+        s.seenSettings = SeenSettings(data: data, generation: generation, isRefused: seen?.isRefused ?? false)
     }
 
     /// The record as this device last applied it, throwing on store read or JSON decode failure
@@ -1017,7 +1024,7 @@ extension MessagesEngine {
     }
 
     /// The newest record from the server, while the store refuses it.
-    private func seenRecord() -> [String: Any]? { scope?.seenSettings.map { Self.settingsJSON($0.data) } }
+    private func seenRecord() -> [String: Any]? { scope?.seenSettings.flatMap { $0.isRefused ? Self.settingsJSON($0.data) : nil } }
 
     /// A record read from the store across an await: it fills the session's cache only while the
     /// session is still this one and nothing filled it meanwhile (a sync's adoption is newer than
@@ -1050,6 +1057,8 @@ extension MessagesEngine {
         if stored != nil {
             if generation >= Self.generation(s.lastSettings ?? [:]) { s.lastSettings = shown }
             if s.seenSettings?.generation == generation { s.seenSettings = nil }
+        } else if s.seenSettings?.generation == generation {
+            s.seenSettings?.isRefused = true
         }
         let applied = await applySettings(shown, pendingSeen: pending)
         return stored != nil && applied

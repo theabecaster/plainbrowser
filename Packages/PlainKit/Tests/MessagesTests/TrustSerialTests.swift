@@ -49,6 +49,36 @@ import Testing
 
     private func isVerified(_ f: Friends) async -> Bool { await f.engine.accountTrust(f.ben).map { $0.verified && $0.key == f.firstKey } ?? false }
 
+    /// The account's record as the server has it.
+    private func accountsRecord(_ f: Friends) async throws -> [String: Any] {
+        guard let blob = await f.pair.server.settings["ana"]?.blob else { return [:] }
+        guard case .plaintext(let json) = try #require(await f.engine.accountDataKeys()).openSettings(blob) else {
+            Issue.record("the record does not open")
+            return [:]
+        }
+        return MessagesEngine.settingsJSON(json)
+    }
+
+    private func accountsMark(_ f: Friends) async throws -> TrustEntry? {
+        MessagesEngine.trustEntries(in: try await accountsRecord(f))[f.ben]
+    }
+
+    /// Another phone of Ana's writes the account's record, with a check of `key` for Ben, or with
+    /// some other change only.
+    private func otherPhone(_ f: Friends, marks key: String?) async throws {
+        var record = try await accountsRecord(f)
+        record["gen"] = max(MessagesEngine.generation(record), await f.engine.appliedGeneration()) + 1
+        if let key {
+            var trust = (record["trust"] as? [String: Any]) ?? [:]
+            trust[f.ben.uuidString] = ["key": key, "verified": true]
+            record["trust"] = trust
+        } else {
+            record["hide_media"] = [ID16.random().uuidString]
+        }
+        let keys = try #require(await f.engine.accountDataKeys())
+        await f.pair.server.writeSettings("ana", try keys.sealSettings(MessagesEngine.settingsData(record)))
+    }
+
     // MARK: Between the read and the save
 
     /// A hold that lands while the pin is read from disk stays: what the disk had is older.
@@ -265,6 +295,54 @@ import Testing
         await stop(f, ben2)
     }
 
+    /// The hold of a queue row the disk refused stays until the row comes again: a look that changes
+    /// nothing, and so needs no disk, does not end it.
+    @Test func aRefusedRowHoldsUntilItComesAgain() async throws {
+        let (f, gate) = try await heldFriends()
+        let engine = f.engine, ben = f.ben
+        await engine.matchCode(of: ben, key: f.first)
+        let before = try #require(await engine.pin(of: ben)).head
+        let ben2 = try await newKey(f)
+        let next = try #require(await ben2.engine.pin(of: ben)).head
+        try await f.pair.ana.failWrites(.update, on: "contact")
+        let row = TrustItem(account: ben, event: .list(next, source: .queueRow(q: 1 << 40), evidence: .init()))
+        guard case .notStored = await engine.settleTrust([row], also: { _ in })[0] else {
+            Issue.record("the row says it was stored")
+            return
+        }
+        #expect(await engine.pin(of: ben)?.state == .changed)
+        try await engine.offerList(before, of: ben, source: .outOfBand(nowMs: 1))
+        #expect(await engine.pin(of: ben)?.state == .changed, "a look ended the hold")
+        try await f.pair.ana.healWrites(.update, on: "contact")
+        _ = await engine.settleTrust([row], also: { _ in })
+        #expect(await f.pair.ana.storedKeyState(of: ben) == 2)
+        await gate.open()
+        await stop(f, ben2)
+    }
+
+    /// Several friends in one turn: the write that fails for the first does not hide the hold of
+    /// the second.
+    @Test func aFailedTurnStillHoldsEveryFriend() async throws {
+        let (f, gate) = try await heldFriends()
+        let engine = f.engine, ben = f.ben, zoe = ID16.random(), key = AccountKey()
+        await engine.matchCode(of: ben, key: f.first)
+        await engine.noteHandle("zoe", of: zoe)
+        let list = try SignedDeviceList(
+            signing: DeviceListBuilder.first(account: zoe, accountKey: key.publicKey, device: (.random(), DeviceKey().publicKey), nowMs: 1), with: key
+        )
+        let ben2 = try await newKey(f)
+        let next = try #require(await ben2.engine.pin(of: ben)).head
+        try await f.pair.ana.failWrites(.update, on: "contact")
+        _ = await engine.settleTrust([(zoe, list), (ben, next)].map {
+            TrustItem(account: $0.0, event: .list($0.1, source: .outOfBand(nowMs: 1), evidence: .init()))
+        })
+        #expect(await engine.pin(of: ben)?.state == .changed)
+        try await f.pair.ana.healWrites(.update, on: "contact")
+        await gate.open()
+        try await eventually("the hold is stored") { await f.pair.ana.storedKeyState(of: ben) == 2 }
+        await stop(f, ben2)
+    }
+
     /// A check still owed when the session ends lands in the next one.
     @Test func aRefusedCheckOutlivesTheSession() async throws {
         let (f, gate) = try await heldFriends()
@@ -279,6 +357,84 @@ import Testing
         try await engine.signInForDevelopment(name: "ana")
         try await eventually("the check is stored") { await f.pair.ana.storedKeyState(of: ben) == 1 }
         try await eventually("the account has it") { await isVerified(f) }
+        await stop(f)
+    }
+
+    /// An Accept the disk refused, tried again after another phone's check of another key came:
+    /// the Accept was not made against that check, so the check stays.
+    @Test func aRetriedAcceptNeverReplacesALaterCheck() async throws {
+        let (f, gate) = try await heldFriends()
+        let engine = f.engine, ben = f.ben
+        try await otherPhone(f, marks: "none")
+        await engine.syncSettings()
+        #expect(await engine.pin(of: ben)?.state == .changed)
+        try await f.pair.ana.failWrites(.update, on: "contact")
+        await engine.acceptCandidate(ben, verified: false)
+        #expect(await engine.trust.owedChoices().count == 1, "a Sign Out now would lose the Accept")
+        try await otherPhone(f, marks: "later")
+        await engine.syncSettings()
+        try await f.pair.ana.healWrites(.update, on: "contact")
+        await gate.open()
+        try await eventually("nothing is owed") { await !engine.trust.owes }
+        await engine.syncSettings()
+        #expect(try await accountsMark(f)?.key == "later")
+        #expect(await engine.accountTrust(ben)?.key == "later")
+        #expect(await engine.accountTrust(ben)?.verified == true)
+        await stop(f)
+    }
+
+    /// A check made here and not sent yet outlives every copy of the record without it: one another
+    /// phone wrote while this one was sending, and an older one the server shows again later.
+    @Test func anUnsentCheckOutlivesOtherCopiesOfTheRecord() async throws {
+        let f = try await friends(), engine = f.engine, ben = f.ben, server = f.pair.server
+        await engine.syncSettings()
+        await server.hold("PUT /v1/account/settings", of: "ana")
+        await engine.matchCode(of: ben, key: f.first)
+        try await eventually("the check is on its way") { await server.waitingCount("PUT /v1/account/settings") == 1 }
+        try await otherPhone(f, marks: nil)
+        await server.release("PUT /v1/account/settings")
+        await engine.syncSettings()
+        #expect(await isVerified(f))
+        #expect(try await accountsMark(f) == TrustEntry(f.first, .checked), "the account lost the check")
+        #expect(await engine.pendingChoices(of: ben).isEmpty)
+        await server.rollBackSettings("ana")
+        #expect(try await accountsMark(f) == nil, "the older copy is not one without the check")
+        await engine.syncSettings()
+        #expect(await isVerified(f))
+        #expect(await engine.pin(of: ben)?.state == .verified)
+        await stop(f)
+    }
+
+    /// Opening the link of a friend verified before is no new check: nothing goes to the account.
+    @Test func aLinkWithoutAScanWritesNoCheck() async throws {
+        let f = try await friends(), engine = f.engine, ben = f.ben
+        await engine.matchCode(of: ben, key: f.first)
+        try await eventually("the account has the check") { await engine.pendingChoices(of: ben).isEmpty }
+        let store = try #require(await engine.store)
+        try await store.write { db in try db.execute(sql: "UPDATE contact SET verified_at = 7 WHERE account_id = ?", arguments: [ben.uuidString]) }
+        let check = try await engine.check(handle: "ben", k: SafetyNumber.codeFingerprint(accountKey: f.first), scanned: false)
+        #expect(check.verified)
+        _ = try await engine.add(check, n: nil)
+        #expect(try await store.read { db in try db.int("SELECT verified_at FROM contact WHERE account_id = ?", [ben.uuidString]) } == 7)
+        #expect(await engine.pendingChoices(of: ben).isEmpty)
+        await stop(f)
+    }
+
+    /// Someone whose account was deleted before this phone had their list stays deleted.
+    @Test func aDeletionBeforeTheFirstListStays() async throws {
+        let f = try await friends(), engine = f.engine
+        let zoe = ID16.random(), key = AccountKey()
+        let list = try SignedDeviceList(
+            signing: DeviceListBuilder.first(account: zoe, accountKey: key.publicKey, device: (.random(), DeviceKey().publicKey), nowMs: 1), with: key
+        )
+        await engine.noteHandle("zoe", of: zoe)
+        _ = await engine.settleTrust([TrustItem(account: zoe, event: .deleted(nil))]) { db in
+            try db.execute(sql: "UPDATE contact SET state = 3 WHERE account_id = ?", arguments: [zoe.uuidString])
+        }
+        try await engine.offerList(list, of: zoe, source: .outOfBand(nowMs: 1))
+        #expect(await engine.pin(of: zoe)?.deleted == true)
+        await engine.forgetPins()
+        #expect(await engine.pin(of: zoe)?.deleted == true)
         await stop(f)
     }
 
@@ -358,6 +514,8 @@ import Testing
 }
 
 extension MessagesEngine {
+    fileprivate func appliedGeneration() async -> UInt64 { Self.generation(await knownSettings() ?? [:]) }
+
     fileprivate func forgetPins() { scope?.trust = TrustCache() }
 
     fileprivate func breakRecord() async {

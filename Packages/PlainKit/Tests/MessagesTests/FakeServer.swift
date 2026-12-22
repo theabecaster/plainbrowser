@@ -240,6 +240,12 @@ actor FakeServer: MessagesTransport {
         settings[name] = (current.revision + 1, old)
     }
 
+    /// Another phone of the account wrote its settings record.
+    func writeSettings(_ name: String, _ blob: Data) {
+        if let old = settings[name] { settingsHistory[name, default: []].append(old.blob) }
+        settings[name] = ((settings[name]?.revision ?? 0) + 1, blob)
+    }
+
     // Scripting.
     /// Requests whose path contains the key fail in transport, this many times.
     var failures: [String: Int] = [:]

@@ -402,7 +402,8 @@ extension MessagesEngine {
     /// device has not seen yet). False: an actor waits on an identity change the user has not
     /// accepted, and whatever needs these commits waits with it.
     func prepareOutOfBandActors(_ commits: [SignedCommit]) async -> Bool {
-        await loadPins(commits.map(\.commit.actorAccount))
+        // A pin the store did not take: its device is not "unknown", so what needs these commits waits.
+        guard await loadPins(commits.map(\.commit.actorAccount)) else { return false }
         var looked = Set<ID16>()
         var toRefresh: [ID16] = []
         for c in commits {
@@ -415,23 +416,23 @@ extension MessagesEngine {
         if !toRefresh.isEmpty {
             let fetched = await fetchDevicesBatch(toRefresh)
             guard scope != nil else { return false }
-            // A pin the store did not take: its device is not "unknown", so what needs these
-            // commits waits.
             guard await applyDevicesResponses(Self.answered(fetched)).isEmpty else { return false }
         }
         return !commits.contains { trust[$0.commit.actorAccount]?.state == .changed }
     }
 
-    /// Makes sure a pin exists for each account, fetching the list of the ones never seen.
-    func loadPins(_ accounts: some Sequence<ID16>) async {
+    /// Makes sure a pin exists for each account, fetching the list of the ones never seen. False
+    /// when the store did not take one.
+    @discardableResult
+    func loadPins(_ accounts: some Sequence<ID16>) async -> Bool {
         var missing: [ID16] = []
         for account in Set(accounts).sorted() where await pin(of: account) == nil {
             missing.append(account)
         }
-        guard !missing.isEmpty else { return }
+        guard !missing.isEmpty else { return true }
         let fetched = await fetchDevicesBatch(missing)
-        guard scope != nil else { return }
-        _ = await applyDevicesResponses(Self.answered(fetched))
+        guard scope != nil else { return true }
+        return await applyDevicesResponses(Self.answered(fetched)).isEmpty
     }
 
     nonisolated static func answered(

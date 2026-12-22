@@ -498,6 +498,8 @@ extension MessagesEngine {
             return .storeMismatch
         }
 
+        // The decisions under way finish on the store they began with.
+        await settleTrustTurns()
         let flushKey = current.key
         let savedStore = current.store
         let savedToken = current.token
@@ -520,8 +522,9 @@ extension MessagesEngine {
         current.cachedAccountKey = nil
         current.prekeyCache = [:]
         // What this account's session still owes its store; never another account's.
-        current.trust = (session.flatMap { ID16(uuidString: $0.accountID) }) == account ? savedTrust.owed() : TrustCache()
-        current.seenSettings = nil
+        let isSameAccount = session.flatMap { ID16(uuidString: $0.accountID) } == account
+        current.trust = isSameAccount ? savedTrust.owed() : TrustCache()
+        if !isSameAccount { current.seenSettings = nil }
         current.lastSettings = nil
         current.profilePhoto = nil
         current.profilePhotoLoaded = false
@@ -540,7 +543,8 @@ extension MessagesEngine {
                 current.dataKeys = savedDataKeys
                 current.cachedAccountKey = savedAccountKey
                 current.prekeyCache = savedPrekeyCache
-                current.trust = savedTrust
+                // What this settled is not owed again; the pins are read from the store.
+                current.trust = isSameAccount ? current.trust.owed() : savedTrust
                 current.seenSettings = savedSeen
                 current.lastSettings = savedLastSettings
                 current.profilePhoto = savedProfilePhoto

@@ -1,4 +1,5 @@
 #if os(iOS)
+import BrowserCore
 import os
 import PerfSignposts
 import UIKit
@@ -15,14 +16,41 @@ extension DefaultBrowserPrompts {
 
     /// Opens the system's Default Apps settings, where Plain would be picked as the browser, and
     /// asks the system again when Plain comes back (`DefaultBrowserStatus`), so the card goes on
-    /// its own once Plain is the default.
+    /// its own once Plain is the default. The ask is kept before Settings opens, since iOS may
+    /// say it opened only once Plain is back, and taken away again if it did not.
     @MainActor
     public static func openSettings() {
+        let asked = Date.now
+        DefaultBrowserStatus.markAskOnReturn(now: asked)
+        openDefaultApps { opened in
+            if !opened { DefaultBrowserStatus.cancelAskOnReturn(asked) }
+        }
+    }
+
+    /// Opens the Default Apps list and says whether it opened.
+    @MainActor
+    static func openDefaultApps(opened: @escaping @MainActor (Bool) -> Void) {
         Signposts.signposter.emitEvent(Signposts.defaultBrowserPrompt)
-        DefaultBrowserStatus.markAskOnReturn()
+        #if DEBUG
+        // The test stands in for Settings: it leaves Plain and comes back.
+        if DefaultBrowserScript.isOn { return opened(true) }
+        #endif
         guard let url = URL(string: UIApplication.openDefaultApplicationsSettingsURLString)
-            ?? URL(string: UIApplication.openSettingsURLString) else { return }
-        UIApplication.shared.open(url)
+            ?? URL(string: UIApplication.openSettingsURLString) else { return opened(false) }
+        UIApplication.shared.open(url, options: [:]) { success in opened(success) }
+    }
+
+    /// The system's answer to a trip from the intro, once Plain is back.
+    @MainActor
+    static func answer(to trip: DefaultBrowserStatus.Trip) async -> DefaultBrowserStatus.TripAnswer {
+        #if DEBUG
+        if DefaultBrowserScript.isOn {
+            let reading = DefaultBrowserScript.next()
+            return await DefaultBrowserStatus.answer(to: trip, asking: true) { reading }
+        }
+        #endif
+        let app = UIApplication.shared
+        return await DefaultBrowserStatus.answer(to: trip, asking: asksSystem()) { DefaultBrowserStatus.systemReading(app) }
     }
 
     /// Asks the system whether Plain is the default when an answer is due and an offer can still
@@ -35,6 +63,33 @@ extension DefaultBrowserPrompts {
         await DefaultBrowserStatus.refreshIfDue(asking: asksSystem()) { DefaultBrowserStatus.systemReading(app) }
     }
 }
+
+#if DEBUG
+/// `-PlainDefaultBrowserAnswer not,default` (Debug, isolated runs only): what the system says after
+/// each trip to Settings from the intro (`default`, `not` or `limited`; the last one stays), with
+/// Settings never opened. With `-PlainForceDefaultBrowserPrompts`.
+enum DefaultBrowserScript {
+    private static var readings: [DefaultBrowserStatus.Reading] = parse(ProcessInfo.processInfo.arguments)
+
+    static var isOn: Bool { !readings.isEmpty }
+
+    static func next() -> DefaultBrowserStatus.Reading {
+        readings.count > 1 ? readings.removeFirst() : readings.first ?? .unavailable
+    }
+
+    static func parse(_ arguments: [String]) -> [DefaultBrowserStatus.Reading] {
+        guard TestIsolation.mode(for: arguments) != .off, let index = arguments.firstIndex(of: "-PlainDefaultBrowserAnswer"),
+              index + 1 < arguments.count else { return [] }
+        return arguments[index + 1].split(separator: ",").map {
+            switch $0 {
+            case "default": .isDefault
+            case "not": .notDefault
+            default: .rateLimited(retry: nil)
+            }
+        }
+    }
+}
+#endif
 
 extension DefaultBrowserStatus {
     /// `UIApplication.isDefault(.webBrowser)`, as a `Reading`. Nonisolated in the SDK: called off

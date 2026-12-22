@@ -86,6 +86,74 @@ final class IntroCaptureTests: XCTestCase {
         shot("9-search", app)
     }
 
+    /// The tour's last look at Skip Tour, the setup pages (the default page asking and answered, the
+    /// account page) and Settings' row. `matrix.sh --record` shows the answer arriving.
+    func testCaptureSetupPages() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainInMemoryStore", "-PlainShowIntro", "-PlainForceDefaultBrowserPrompts", "-PlainIntroMessages",
+                                "-PlainDefaultBrowserAnswer", "default", "-PlainSoundtrack", "silent", "-PlainIntroHaptics", "fake"]
+        app.launch()
+        let skip = app.buttons["introSkip"]
+        XCTAssertTrue(skip.waitFor(timeout: 10))
+        pause(1.8)
+        shot("setup-0-tour", app)
+        skip.tap()
+        let set = app.buttons["introSetDefault"]
+        XCTAssertTrue(set.waitFor(timeout: 5))
+        pause(4)
+        shot("setup-1-default-asking", app)
+        set.tap()
+        app.leaveForSettingsAndReturn()
+        XCTAssertTrue(app.buttons["introNext"].waitFor(timeout: 8), "the return did not reach the page")
+        XCTAssertEqual(app.descendants(matching: .any)["introDefaultHeadline"].firstMatch.label, "Plain is your default")
+        pause(2)
+        shot("setup-2-default-done", app)
+        app.buttons["introNext"].tap()
+        XCTAssertTrue(app.buttons["introMessagesApple"].waitFor(timeout: 5))
+        pause(2)
+        shot("setup-3-account", app)
+        app.buttons["introMessagesEmail"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 5))
+        pause(2)
+        shot("setup-3b-account-email", app)
+        let top = app.buttons["introTopNotNow"]
+        let way = top.exists ? top : app.buttons["introNotNow"]
+        XCTAssertTrue(way.isHittable, "no way on with the email field open")
+        way.tap()
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 8))
+        app.terminate()
+
+        // The largest plain text size, where "Skip Tour" is widest beside the music's glyph.
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"]
+        app.launch()
+        XCTAssertTrue(skip.waitFor(timeout: 10))
+        pause(1.8)
+        shot("setup-5-tour-xxxl", app)
+        let music = app.descendants(matching: .any)["introMusicToggle"].firstMatch
+        XCTAssertLessThanOrEqual(music.frame.maxX, skip.frame.minX + 1, "the glyph runs into Skip Tour")
+        XCTAssertLessThanOrEqual(skip.frame.maxX, app.windows.firstMatch.frame.maxX, "Skip Tour runs off the screen")
+        skip.tap()
+        XCTAssertTrue(set.waitFor(timeout: 5))
+        pause(3)
+        shot("setup-6-default-xxxl", app)
+        app.terminate()
+
+        let settings = XCUIApplication.isolated()
+        settings.launchArguments += ["-PlainInMemoryStore", "-PlainForceDefaultBrowserPrompts"]
+        settings.launch()
+        XCTAssertTrue(settings.textFields["searchField"].waitFor(timeout: 8))
+        openSettings(settings)
+        // At the largest sizes the row is made only once scrolled to.
+        let sheet = settings.otherElements["settingsSheet"]
+        XCTAssertTrue(sheet.collectionViews.firstMatch.waitFor(timeout: 5))
+        let row = settings.buttons["settings.defaultBrowser"]
+        for _ in 0..<4 where !row.exists { settings.scroll(sheet) }
+        XCTAssertTrue(row.exists)
+        pause(1)
+        shot("setup-4-settings", settings)
+    }
+
     /// Settings > About > Intro Music: the music's credits as rows (never captured before).
     func testCaptureAboutCredits() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
@@ -233,6 +301,37 @@ final class IntroCaptureTests: XCTestCase {
             pause(1.2)
             shot("start-card-4-private", app)
         }
+    }
+}
+
+/// The launch after a kill on a setup page that no longer applies: splash, then the browser. Proof is
+/// the recording (`scripts/matrix.sh --record`).
+final class IntroResumeCaptureTests: XCTestCase {
+    @MainActor func testCaptureResumeWithNothingLeft() {
+        continueAfterFailure = false
+        var app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainTestStore", "-PlainResetStore", "-PlainRespectIntroSeen", "-PlainForceDefaultBrowserPrompts"]
+        app.launch()
+        XCTAssertTrue(app.buttons["introSkip"].waitFor(timeout: 10))
+        app.buttons["introSkip"].tap()
+        XCTAssertTrue(app.buttons["introSetDefault"].waitFor(timeout: 5))
+        app.terminate()
+
+        app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainTestStore", "-PlainRespectIntroSeen", "-PlainSplash"]
+        app.launch()
+        XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 15))
+        XCTAssertFalse(app.buttons["introSkip"].exists, "the tour does not come back")
+    }
+}
+
+extension XCUIApplication {
+    /// To the system's Settings and back, as the default page's trip goes.
+    @MainActor func leaveForSettingsAndReturn() {
+        XCUIApplication.leaveForAnotherApp()
+        XCTAssertTrue(wait(for: .runningBackground, timeout: 10) || state == .runningBackgroundSuspended, "Plain did not leave")
+        activate()
+        XCTAssertTrue(wait(for: .runningForeground, timeout: 15), "Plain did not come back")
     }
 }
 

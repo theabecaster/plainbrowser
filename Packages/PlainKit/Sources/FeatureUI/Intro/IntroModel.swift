@@ -12,9 +12,13 @@ import UIKit
 @Observable
 final class IntroModel {
     enum Step: String, CaseIterable {
-        case promise, inside, icon, blocking, browseForMe, messages, defaultBrowser
+        case promise, inside, icon, blocking, browseForMe, defaultBrowser, messages
         /// Packages (an update intro's slide, never onboarding's): packages-update-intro.md §2.
         case packages
+
+        /// The pages after the tour that set something up: Plain as the default browser, then the
+        /// account. Skip Tour leads to them, and Not Now is each one's own way on.
+        var isSetup: Bool { self == .defaultBrowser || self == .messages }
     }
 
     /// The first-run intro, or an update intro (docs/research/update-intro.md §4.1): the same
@@ -77,11 +81,35 @@ final class IntroModel {
     /// Runs on every step change, for the view controller's mark, field and VoiceOver.
     @ObservationIgnored var onStepChange: ((Step?) -> Void)?
     /// Runs once when the user finishes or skips; true for a completion (Let's Go), false for
-    /// Skip, Not Now and Set as Default.
+    /// Skip and Not Now.
     @ObservationIgnored var onFinish: ((Bool) -> Void)?
     @ObservationIgnored private var didFinish = false
     /// How an update intro was left, for its close (`onFinish` reports a completion only).
     private(set) var exitReason = UpdateIntroCloseReason.done
+
+    // MARK: Default browser (DefaultBrowserStep)
+
+    /// What the default-browser page shows. `away` (in Settings) looks as `asking` does.
+    enum DefaultPage {
+        case asking, away
+        /// The system said Plain is the default (or Plain Dev's rehearsal).
+        case done
+        /// The system was not asked or gave no answer: the page claims nothing, and goes on.
+        case unknown
+    }
+
+    private(set) var defaultPage = DefaultPage.asking
+    /// The trip to Settings whose return is awaited.
+    private(set) var defaultTrip: DefaultBrowserStatus.Trip?
+    /// Plain Dev can't be the default: its button plays the answered page, for the owner to judge.
+    @ObservationIgnored let rehearsesDefault: Bool
+    /// Opens the system's Default Apps list and says whether it opened (tests count the calls).
+    @ObservationIgnored var openDefaultApps: (@escaping @MainActor (Bool) -> Void) -> Void = {
+        DefaultBrowserPrompts.openDefaultApps(opened: $0)
+    }
+    @ObservationIgnored private let defaults: UserDefaults
+    /// The setup page an earlier launch was killed on.
+    @ObservationIgnored private let resumeStep: Step?
 
     // MARK: Messages (IntroMessagesStep)
 
@@ -101,19 +129,38 @@ final class IntroModel {
     /// keyboard (`IntroLayout.windowHeight`).
     var typingOnPhone: Bool { mode == .phone && step == .messages && messagesEngaged }
 
+    /// The sign-in's own Not Now is out of sight: a field is open and it doesn't fit over the
+    /// keyboard. The top row has it meanwhile, where there is no Skip: there is always a way on.
+    var formHidesNotNow = false {
+        didSet { if formHidesNotNow != oldValue { onTypingChange?() } }
+    }
+    var showsTopNotNow: Bool { step == .messages && formHidesNotNow && !showsSkip }
+
     /// The view controller moves the dawn window when `typingOnPhone` changes (the steps' SwiftUI
     /// reports it: the flow lives in the step).
     @ObservationIgnored var onTypingChange: (() -> Void)?
 
-    init(defaultBrowserStep: Bool, iconStep: Bool, icon: AppIconChoice, messagesStep: Bool = IntroModel.offersMessagesStep()) {
+    init(
+        defaultBrowserStep: Bool, iconStep: Bool, icon: AppIconChoice, messagesStep: Bool = IntroModel.offersMessagesStep(),
+        resumeStep: Step? = nil, rehearsesDefault: Bool = false, defaults: UserDefaults = TestIsolation.defaults
+    ) {
         flavor = .firstRun
+        self.resumeStep = resumeStep
+        self.rehearsesDefault = rehearsesDefault
+        self.defaults = defaults
         steps = Self.initialSteps(defaultBrowserStep: defaultBrowserStep, iconStep: iconStep, messagesStep: messagesStep)
         self.icon = icon
     }
 
     /// An update intro: its slides, fixed. No icon step, so the icon is only the mark's colors.
-    init(update intro: UpdateIntro, slides: [Step], icon: AppIconChoice) {
+    init(
+        update intro: UpdateIntro, slides: [Step], icon: AppIconChoice, rehearsesDefault: Bool = false,
+        defaults: UserDefaults = TestIsolation.defaults
+    ) {
         flavor = .update(intro)
+        resumeStep = nil
+        self.rehearsesDefault = rehearsesDefault
+        self.defaults = defaults
         steps = slides
         self.icon = icon
     }
@@ -147,15 +194,32 @@ final class IntroModel {
         }
     }
 
-    /// Skip shows on every onboarding step, and on every update slide but the last (whose own
-    /// exit is the way out; one slide has none).
-    var showsSkip: Bool { !isUpdate || (steps.count > 1 && !isLastStep) }
+    /// Skip shows on the tour's steps, never on a setup page (Not Now is the way on there), and on
+    /// every update slide but the last (whose own exit is the way out; one slide has none).
+    var showsSkip: Bool {
+        if let step, isSetupPage(step) { return false }
+        return !isUpdate || (steps.count > 1 && !isLastStep)
+    }
+
+    /// The step is one of the setup pages, in the intro or in the update intro made of them: its top
+    /// row says "Setup". Messages' own update intro shows the same account page as news.
+    func isSetupPage(_ step: Step) -> Bool {
+        guard step.isSetup else { return false }
+        if case .update(let intro) = flavor { return intro.id == UpdateIntro.setup.id }
+        return true
+    }
+
+    /// The steps `step`'s rings count: onboarding's tour and its setup pages are counted apart, so
+    /// nobody who skipped the tour takes the setup for more of it.
+    func rings(for step: Step) -> [Step] {
+        isUpdate ? steps : steps.filter { $0.isSetup == step.isSetup }
+    }
 
     /// What the Browse for Me step asks of the user now; nil when the step is left out.
     var browseForMe: IntroSetup.BrowseForMe? { aiAvailability.flatMap(IntroSetup.browseForMe) }
 
     /// A new answer from the model. Before the first step it decides whether the Browse for Me
-    /// step is in the intro (after the blocking demo, before the default-browser step); later it
+    /// step is in the intro (after the blocking demo, before the setup pages); later it
     /// only changes what the step shows, so the steps never change under the user.
     func setAIAvailability(_ answer: AIAvailability) {
         guard answer != aiAvailability, !isUpdate else { return }
@@ -181,8 +245,10 @@ final class IntroModel {
     /// The system said Plain already is the default browser: the default-browser step leaves the
     /// intro, unless it is on screen (a step never goes from under the user).
     func dropDefaultBrowserStep() {
-        guard step != .defaultBrowser, !didFinish else { return }
-        steps.removeAll { $0 == .defaultBrowser }
+        // Once it was reached it stays, so the pages after it keep their count.
+        guard !didFinish, let page = steps.firstIndex(of: .defaultBrowser) else { return }
+        if let step, let here = steps.firstIndex(of: step), here >= page { return }
+        steps.remove(at: page)
     }
 
     var isLastStep: Bool { step == steps.last }
@@ -202,7 +268,26 @@ final class IntroModel {
     /// The splash ended: show the first step.
     func start() {
         guard step == nil, !didFinish else { return }
-        go(to: Self.debugStart(in: steps) ?? steps.first)
+        if let start = Self.debugStart(in: steps) { return go(to: start) }
+        guard let resumeStep else { return go(to: steps.first) }
+        if let next = Self.resumed(at: resumeStep, in: steps) {
+            // Killed while the person was in Settings: the page still waits for that answer.
+            if next == .defaultBrowser, let trip = DefaultBrowserStatus.pendingTrip(defaults: defaults) {
+                defaultTrip = trip
+                defaultPage = .away
+            }
+            go(to: next)
+        } else {
+            finish(completed: false)
+        }
+    }
+
+    /// Where an intro cut short on `step` goes on: there, or at the next setup page if that one no
+    /// longer applies; nil when none is left.
+    static func resumed(at step: Step, in steps: [Step]) -> Step? {
+        let order = Step.allCases
+        guard let from = order.firstIndex(of: step) else { return nil }
+        return steps.first { candidate in candidate.isSetup && order.firstIndex(of: candidate).map { $0 >= from } == true }
     }
 
     /// Debug, isolated runs only: `-PlainIntroStart <step>` opens the intro on that step, for
@@ -228,9 +313,85 @@ final class IntroModel {
         }
     }
 
+    /// This launch goes on at the setup page an earlier one was killed on: no tour page comes.
+    var resumes: Bool { resumeStep != nil }
+
+    /// Onboarding's Skip Tour goes to the first setup page, and with none ends the intro, as an
+    /// update intro's Skip does.
     func skip() {
         Signposts.signposter.emitEvent(Signposts.introSkip, "\(self.step?.rawValue ?? "splash", privacy: .public)")
-        finish(completed: false, reason: .skip)
+        if !isUpdate, step?.isSetup != true, let setup = steps.first(where: \.isSetup) {
+            go(to: setup)
+        } else {
+            finish(completed: false, reason: .skip)
+        }
+    }
+
+    // MARK: Default browser
+
+    /// The default page's main button, by what the page says as the tap lands: a trip to Settings
+    /// while it asks, the way on after.
+    func defaultMainTapped() {
+        guard step == .defaultBrowser else { return }
+        switch defaultPage {
+        case .done, .unknown:
+            next()
+        case .asking, .away:
+            if rehearsesDefault { return defaultProven() }
+            let trip = DefaultBrowserStatus.beginIntroTrip(defaults: defaults)
+            // Tapped twice, it is one trip: the first tap's.
+            if trip.asked == nil || defaultTrip?.asked != trip.asked { defaultTrip = trip }
+            defaultPage = .away
+            openDefaultApps { [weak self, defaults] opened in
+                guard !opened else { return }
+                DefaultBrowserStatus.cancelIntroTrip(trip, defaults: defaults)
+                guard let self, !trip.isRepeat, defaultTrip == trip, defaultPage == .away else { return }
+                defaultTrip = nil
+                defaultPage = .asking
+            }
+        }
+    }
+
+    /// Back from Settings with `trip`'s answer. One for an earlier trip, or after the page was
+    /// left, draws nothing.
+    func returnedFromSettings(_ answer: DefaultBrowserStatus.TripAnswer, trip: DefaultBrowserStatus.Trip) {
+        guard step == .defaultBrowser, defaultPage == .away, defaultTrip == trip else { return }
+        switch answer {
+        case .isDefault: defaultProven()
+        case .notDefault:
+            defaultTrip = nil
+            defaultPage = .asking
+        // The trip is kept: another window may still prove it.
+        case .unknown: defaultPage = .unknown
+        }
+    }
+
+    /// A read this page did not ask for says Plain is the default. During or after a trip, only one
+    /// from after it began: the person may have been choosing another browser.
+    func defaultFoundProven() {
+        switch defaultPage {
+        case .asking: defaultProven()
+        case .away, .unknown:
+            if let defaultTrip, DefaultBrowserStatus.proves(defaultTrip, defaults: defaults) { defaultProven() }
+        case .done: break
+        }
+    }
+
+    /// Plain is the default: the page says so. The one way into `done`.
+    private func defaultProven() {
+        guard step == .defaultBrowser, defaultPage != .done else { return }
+        defaultTrip = nil
+        defaultPage = .done
+        Haptic.success.play()
+    }
+
+    /// The default page's Not Now: only while it asks (it fades with the answer).
+    func defaultNotNow() {
+        guard step == .defaultBrowser, defaultPage == .asking || defaultPage == .away else { return }
+        // Nobody waits for the trip's answer any more: the system isn't asked for it.
+        if let asked = defaultTrip?.asked { DefaultBrowserStatus.cancelAskOnReturn(asked, defaults: defaults) }
+        defaultTrip = nil
+        notNow()
     }
 
     // MARK: Messages
@@ -279,13 +440,19 @@ final class IntroModel {
             skip()
         } else if step == .messages {
             notNow()
+        } else if step == .defaultBrowser {
+            switch defaultPage {
+            case .asking, .away: defaultNotNow()
+            case .done: next()
+            case .unknown: notNow()
+            }
         } else {
             finish(completed: false, reason: .escape)
         }
     }
 
     /// Ends the intro. Let's Go plays the one success that marks a completion, as the dissolve
-    /// starts; Skip, Not Now and Set as Default (which leaves for Settings) end it silently.
+    /// starts; Skip and Not Now end it silently.
     func finish(completed: Bool = true, reason: UpdateIntroCloseReason? = nil) {
         guard !didFinish else { return }
         didFinish = true
@@ -300,6 +467,7 @@ final class IntroModel {
         if next != step {
             slideGeneration += 1
             messagesLine = nil
+            formHidesNotNow = false
         }
         withAnimation(Motion.prefersCrossfade ? IntroMotion.crossfade : IntroMotion.exit) { step = next }
         onStepChange?(next)
@@ -333,6 +501,13 @@ final class IntroModel {
         }
     }
 
+    /// The Home Screen icon in the default page's route line, where no icon step decoded it.
+    func loadRouteIcon() async {
+        guard steps.contains(.defaultBrowser), iconPreviews[icon] == nil else { return }
+        let choice = icon
+        iconPreviews[choice] = await AppIcons.preview(choice)
+    }
+
     func loadPreviews() async {
         guard steps.contains(.icon) else { return }
         for choice in AppIconChoice.allCases where iconPreviews[choice] == nil {
@@ -346,6 +521,7 @@ extension UpdateIntroSlide {
     var step: IntroModel.Step {
         switch self {
         case .messages: .messages
+        case .defaultBrowser: .defaultBrowser
         case .inside: .inside
         case .packages: .packages
         }

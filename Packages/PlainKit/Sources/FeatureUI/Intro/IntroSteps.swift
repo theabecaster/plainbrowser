@@ -31,6 +31,7 @@ struct StepView: View {
     /// The regular layouts' headline, for VoiceOver after a layout change (`IntroWideSteps`).
     @AccessibilityFocusState var headingFocused: Bool
     @Environment(\.introPartsShowAtOnce) var rebuiltByLayoutChange
+    @Environment(\.dynamicTypeSize) var typeSize
 
     /// A regular-by-regular window (an iPad) is taller than the step needs: the step keeps to the
     /// top, capped, so the window, the headline and the button stay together.
@@ -75,7 +76,8 @@ struct StepView: View {
         .onChange(of: model.typingOnPhone) { model.onTypingChange?() }
     }
 
-    /// The step rings, the music's glyph and Skip, in white on the dawn window's sky. An
+    /// The step rings, the music's glyph and Skip Tour, in white on the dawn window's sky. A setup
+    /// page has "Setup" and its own rings in their place, and no Skip: the tour is over. An
     /// update intro has "New in Plain" in the rings' place (the rings after it with two or more
     /// slides) and Skip only between slides (docs/research/update-intro.md §4.1).
     var topRow: some View {
@@ -89,6 +91,9 @@ struct StepView: View {
             MusicToggle(on: .sky)
             if model.showsSkip {
                 skipButton(on: .sky)
+                    .padding(.trailing, IntroLayout.rowInset)
+            } else if model.showsTopNotNow {
+                topNotNow(on: .sky)
                     .padding(.trailing, IntroLayout.rowInset)
             } else {
                 // The glyphs keep Skip's inset from the window's edge.
@@ -109,34 +114,59 @@ struct StepView: View {
     /// a 35 x 20 pt target).
     func skipButton(on ground: MusicToggle.Ground) -> some View {
         Button { model.skip() } label: {
-            Text("Skip")
+            // In onboarding it says what it skips: the setup pages still come. The accessibility
+            // sizes have room for the one word.
+            Text(model.isUpdate || typeSize.isAccessibilitySize ? "Skip" : "Skip Tour")
                 .font(.body.weight(.semibold))
+                // Past this the word leaves the window's top on a small screen.
+                .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+                .lineLimit(1)
                 .foregroundStyle(ground == .sky ? Color.white : IntroStyle.text)
                 .padding(.horizontal, IntroLayout.controlPadding)
                 .frame(minHeight: 44)
                 .contentShape(.rect.inset(by: -IntroLayout.targetOutset))
         }
         .accessibilityIdentifier("introSkip")
-        .accessibilityHint("Ends the introduction")
+        .accessibilityLabel(model.isUpdate ? "Skip" : "Skip Tour")
+        .accessibilityHint(model.isUpdate ? "Ends the introduction" : "")
     }
 
-    /// The rings, or for an update intro the words that say why it is here.
+    /// The account page's Not Now while the form has no room for its own (`formHidesNotNow`), as Skip
+    /// looks.
+    func topNotNow(on ground: MusicToggle.Ground) -> some View {
+        Button { model.messagesNotNow() } label: {
+            Text("Not Now")
+                .font(.body.weight(.semibold))
+                .lineLimit(1)
+                .foregroundStyle(ground == .sky ? Color.white : IntroStyle.text)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+                .padding(.horizontal, IntroLayout.controlPadding)
+                .frame(minHeight: 44)
+                .contentShape(.rect.inset(by: -IntroLayout.targetOutset))
+        }
+        .accessibilityIdentifier("introTopNotNow")
+        .transition(.opacity.animation(Motion.quick))
+    }
+
+    /// The tour's rings; for a setup page or an update intro, the words that say why it is here,
+    /// then rings where there is more than one page.
     @ViewBuilder var topRowLeading: some View {
-        if model.isUpdate {
-            HStack(spacing: 10) {
-                Text("New in Plain")
+        let rings = model.rings(for: step)
+        let label: (words: String, id: String)? = model.isSetupPage(step) ? ("Setup", "introSetup")
+            : model.isUpdate ? ("New in Plain", "updateIntroNewInPlain") : nil
+        HStack(spacing: 10) {
+            if let label {
+                Text(label.words)
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     // The row is 44 pt, as Skip's: past the largest plain size the row keeps it.
                     .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                    .accessibilityIdentifier("updateIntroNewInPlain")
-                if model.steps.count > 1 {
-                    StepRings(count: model.steps.count, current: model.steps.firstIndex(of: step) ?? 0)
-                }
+                    .accessibilityIdentifier(label.id)
             }
-        } else {
-            StepRings(count: model.steps.count, current: model.steps.firstIndex(of: step) ?? 0)
+            if label == nil || rings.count > 1 {
+                StepRings(count: rings.count, current: rings.firstIndex(of: step) ?? 0)
+            }
         }
     }
 
@@ -148,7 +178,7 @@ struct StepView: View {
         case .blocking: BlockingStep(model: model)
         case .browseForMe: BrowseForMeStep(model: model)
         case .messages: MessagesPage(model: model)
-        case .defaultBrowser: DefaultBrowserStep(icon: model.icon)
+        case .defaultBrowser: DefaultBrowserStep(model: model)
         case .packages: PackagesStep(model: model)
         }
     }
@@ -159,22 +189,8 @@ struct StepView: View {
             MessagesForm(model: model, scroll: nil)
                 .entrance(4)
         case .defaultBrowser:
-            VStack(spacing: 4) {
-                Button {
-                    DefaultBrowserPrompts.openSettings()
-                    model.finish(completed: false)
-                } label: {
-                    IntroButtonLabel(title: "Set as Default Browser")
-                }
-                .introPrimaryButton()
-                .accessibilityIdentifier("introSetDefault")
-                Button("Not Now") { model.finish(completed: false) }
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(IntroStyle.text.opacity(0.7))
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .accessibilityIdentifier("introNotNow")
-            }
-            .entrance(6)
+            DefaultBrowserButtons(model: model)
+                .entrance(6)
         case .browseForMe:
             BrowseForMeButtons(model: model)
                 .entrance(6)
@@ -273,6 +289,8 @@ private struct PromiseStep: View {
                 .font(.title3)
                 .opacity(0.75)
                 .multilineTextAlignment(.center)
+                // At the largest sizes on a small screen it shrinks, never cut short.
+                .minimumScaleFactor(0.4)
                 .padding(.top, 14)
                 .entrance(2)
             Spacer(minLength: 20)
@@ -592,36 +610,6 @@ struct BrowseForMeLines: View {
         }
         .fontWeight(.semibold)
         .accessibilityElement(children: .combine)
-    }
-}
-
-private struct DefaultBrowserStep: View {
-    /// The icon picked on the icon step: the mark wears its colors.
-    let icon: AppIconChoice
-
-    var body: some View {
-        VStack(spacing: 0) {
-            // The mark rests on the window's sill, like the promise step's.
-            StemMark(icon: icon)
-                .frame(width: IntroLayout.markSize, height: IntroLayout.markSize)
-                .padding(.top, -(IntroLayout.markSize / 2 + IntroLayout.markLift))
-                .entrance(1)
-            Spacer(minLength: 16)
-            DisplayText(lead: "Make Plain your ", emphasis: "default", trail: "")
-                .entrance(2)
-            // Shown, not told: a link from another app opening in Plain, already blocked.
-            LinkHandoffDemo()
-                .padding(.top, 18)
-                .entrance(3)
-            Text("Links from every app open here, with blocking on.")
-                .font(.subheadline)
-                .opacity(0.72)
-                .multilineTextAlignment(.center)
-                .padding(.top, 12)
-                .entrance(4)
-            Spacer(minLength: 12)
-            Spacer(minLength: 0)
-        }
     }
 }
 

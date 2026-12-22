@@ -20124,3 +20124,39 @@ On a phone with the 1.0 code, after Not Now, "How do I open a private tab?" got 
   codes under it; never its text, which can quote the question. Category `dictation` says when the
   recogniser never reported its end.
 - **An empty last result** no longer clears the words already heard.
+
+## The intro ends in setup (2026-12-21)
+
+The owner asked that new people set Plain as their default browser and make an account, and that
+every button do what its words say. The intro is now a tour, then up to two setup pages: the
+default browser, then the account.
+
+- **Skip Tour ends the tour, not the setup.** One tap on Skip used to lose both asks. "Skip" alone
+  read as "leave this", so the button names what it skips. A setup page has no Skip and none of the
+  tour's rings: it says "Setup" and counts its own pages.
+- **Not Now means "not this one, go on"** on every page that has it. No account is ever needed (App
+  Review 5.1.1(v)).
+- **The default page waits for the answer.** The intro used to end at the tap that opened iOS
+  Settings, so nobody learned whether it worked. The page now stays, names the two taps in Settings
+  ("In Settings: Browser App › Plain"), and on the return says "Plain is your default" only when the system says
+  so (`UIApplication.isDefault`). Not chosen: the page still asks, with no comment. No answer
+  (rate-limited, failed): it claims nothing and offers the way on.
+- **The system answers four times a year,** so the intro asks after at most two trips
+  (`FixedChoices.defaultBrowserIntroTrips`), and only while fewer than three answers came in the
+  last year; any other trip opens Settings and offers the way on.
+- **Plain Dev rehearses.** It has no entitlement, so its button plays the answered page without
+  opening Settings, for judging the design. The rule is that build's exact bundle id, never "not
+  entitled": no other build can show a false success (`IntroSetupPagesTests`).
+- **The account page speaks for the account,** not Messages alone: "Your Plain account", "Message
+  friends and comment on any site.", and Plain Team's own hello, which is true for a person with no
+  friends on Plain.
+- **Settings has a Set as Default Browser row** while Plain is not the default, so an ask that was
+  passed over can be found again.
+- **How far "no nags" is loosened:** someone who skips the tour still meets the two setup pages,
+  once; reaching the browser then takes Skip Tour, Not Now, Not Now. Still never: an alert, sheet,
+  badge or notification for either, anything over a page, anything once Plain was ever the default,
+  or an unprompted account ask after the intro.
+- **Existing testers see the pages they lack, once** (`UpdateIntro.setup`,
+  docs/research/update-intro.md, "Setup").
+- `IntroGate.finishedAtKey` keeps when the intro ended, for the later asks planned in the search
+  sheet.

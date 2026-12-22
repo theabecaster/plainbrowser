@@ -45,6 +45,14 @@ nonisolated final class PassportReachability: Sendable {
     var isOnline: Bool { online.get() }
 }
 
+/// Words more than one screen of the account says, or a screen compares with.
+nonisolated enum PassportWords {
+    /// What the account is for: the intro's account page, the sign-in sheet and Settings' first row.
+    static let accountLine = String(localized: "Message friends and comment on any site.")
+    /// The same on the intro's page where it doesn't fit one line: two even ones.
+    static let accountLineInTwo = String(localized: "Message friends and\ncomment on any site.")
+}
+
 /// A lock around one value.
 nonisolated final class OSAllocatedUnfairLockBox<Value: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
@@ -486,14 +494,14 @@ public final class PassportFlow {
         case (.signInAgain, .removed?): "This device was removed from your account. Sign in again to use Messages here."
         case (.signInAgain, _): "Sign in again to use Messages."
         case (.signedOut, .accountDeleted?): "Your account was deleted from another device."
-        default: "Message friends who use Plain."
+        default: PassportWords.accountLine
         }
     }
 
     /// Only the lines that say why a session ended (shown over the email step too).
     public var endLine: String? {
         let line = offerLine
-        return line == "Message friends who use Plain." || line == "Sign in again to use Messages." ? nil : line
+        return line == PassportWords.accountLine || line == "Sign in again to use Messages." ? nil : line
     }
 
     /// "Sign in again" found no account for that sign-in, and the person wants a new one: this

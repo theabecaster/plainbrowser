@@ -1,5 +1,6 @@
 import BrowserCore
 import Foundation
+import os
 import Storage
 import Testing
 @testable import FeatureUI
@@ -75,6 +76,8 @@ private func intro(_ id: String = "test-2026-12", sequence: Int = 1, ships: Bool
         UpdateIntroGate.markSeen(.messages, defaults: defaults)
         #expect(UpdateIntros.current(defaults: defaults)?.id == UpdateIntro.packages.id)
         UpdateIntroGate.markSeen(.packages, defaults: defaults)
+        #expect(UpdateIntros.current(defaults: defaults)?.id == UpdateIntro.setup.id)
+        UpdateIntroGate.markSeen(.setup, defaults: defaults)
         #expect(UpdateIntros.current(defaults: defaults) == nil)
     }
 }
@@ -101,6 +104,13 @@ private func intro(_ id: String = "test-2026-12", sequence: Int = 1, ships: Bool
         #expect(UpdateIntro.packages.id == "packages-2026-12")
         #expect(UpdateIntro.packages.sequence == 2)
         #expect(UpdateIntro.packages.slides == [.packages])
+    }
+
+    @Test func setupIsTheThird() {
+        #expect(UpdateIntro.setup.id == "setup-2026-12")
+        #expect(UpdateIntro.setup.sequence == 3)
+        #expect(UpdateIntro.setup.slides == [.defaultBrowser, .messages])
+        #expect(UpdateIntro.setup.ships)
     }
 
     /// No off switch (owner, 2026-12-11): every build ships it.
@@ -157,11 +167,11 @@ private func intro(_ id: String = "test-2026-12", sequence: Int = 1, ships: Bool
 
     @Test func fixtures() {
         let isolated = ["-PlainInMemoryStore", "-PlainUpdateIntroFixture"]
-        #expect(UpdateIntros.presentedSlides(of: .messages, arguments: isolated + ["one"]) == [.inside])
-        #expect(UpdateIntros.presentedSlides(of: .messages, arguments: isolated + ["two"]) == [.inside, .messages])
-        #expect(UpdateIntros.presentedSlides(of: .messages, arguments: ["-PlainUpdateIntroFixture", "two"]) == [.messages])
-        #expect(UpdateIntros.presentedSlides(of: .messages, arguments: isolated + ["packages"]) == [.packages])
-        #expect(UpdateIntros.presentedSlides(of: .packages, arguments: isolated + ["messages"]) == [.messages])
+        #expect(UpdateIntros.presentedSlides([.messages], arguments: isolated + ["one"]) == [.inside])
+        #expect(UpdateIntros.presentedSlides([.messages], arguments: isolated + ["two"]) == [.inside, .messages])
+        #expect(UpdateIntros.presentedSlides([.messages], arguments: ["-PlainUpdateIntroFixture", "two"]) == [.messages])
+        #expect(UpdateIntros.presentedSlides([.messages], arguments: isolated + ["packages"]) == [.packages])
+        #expect(UpdateIntros.presentedSlides([.packages], arguments: isolated + ["messages"]) == [.messages])
     }
     #endif
 }
@@ -263,13 +273,17 @@ private final class FakeHost: UpdateIntroHost {
     var searchUnchanged = true
     var releases: [Bool] = []
     var presented: [Int] = []
+    var slides: [UpdateIntroSlide] = []
     var dismissed: [(UpdateIntroCloseReason, Bool)] = []
 
     func updateIntroBlocker() -> String? { blocker }
     func claimUpdateIntroTipSlot() -> Bool { slot }
     var updateIntroSearchUnchanged: Bool { searchUnchanged }
     func releaseUpdateIntroHold(reload: Bool) { releases.append(reload) }
-    func presentUpdateIntro(_ intro: UpdateIntro, generation: Int) { presented.append(generation) }
+    func presentUpdateIntro(_ intro: UpdateIntro, slides: [UpdateIntroSlide], generation: Int) {
+        presented.append(generation)
+        self.slides = slides
+    }
     func dismissUpdateIntro(_ reason: UpdateIntroCloseReason, restoreFocus: Bool, generation: Int) {
         dismissed.append((reason, restoreFocus))
     }
@@ -922,6 +936,110 @@ private nonisolated struct Answers: UpdateIntroEligibility {
         // Someone who already saw Packages' intro: never again.
         let saw = updaterFrom2612190416()
         UpdateIntroGate.markSeen(.packages, defaults: saw)
-        #expect(due(saw, declared: UpdateIntros.declared) == nil)
+        #expect(due(saw, declared: [.messages, .packages]) == nil)
     }
+}
+
+/// The setup intro (docs/research/update-intro.md, "Setup"): each person sees the pages they lack.
+@MainActor
+@Suite struct SetupUpdateIntroTests {
+    private func setup(
+        _ session: MessagesPresence = .absent, key: MessagesPresence = .absent, online: Bool = true, offersDefault: Bool,
+        signsInDuringTheSplash: Bool = false
+    ) -> UpdateIntro {
+        let probe = MessagesUpdateProbe(
+            session: { session }, accountKey: { key }, hasSession: { signsInDuringTheSplash }, networkSatisfied: { online })
+        return UpdateIntro(
+            id: UpdateIntro.setup.id, sequence: UpdateIntro.setup.sequence, slides: UpdateIntro.setup.slides, ships: true,
+            eligibility: SetupUpdateEligibility(probe: probe, offersDefault: { offersDefault }))
+    }
+
+    private func launch(_ intro: UpdateIntro) async -> (slides: [UpdateIntroSlide], seen: Bool) {
+        let defaults = freshDefaults()
+        let host = FakeHost()
+        let attempt = UpdateIntroAttempt(defaults: defaults)
+        #expect(attempt.begin(intro, override: .none, host: host))
+        attempt.startCheck()
+        await attempt.checksSettled()
+        attempt.splashEnded("metal", checkWait: .seconds(60))
+        return (host.slides, UpdateIntroGate.isSeen(intro, defaults: defaults))
+    }
+
+    @Test func eachPersonSeesThePagesTheyLack() async {
+        #expect(await launch(setup(offersDefault: true)) == ([.defaultBrowser, .messages], true))
+        #expect(await launch(setup(offersDefault: false)) == ([.messages], true))
+        #expect(await launch(setup(.present, offersDefault: true)) == ([.defaultBrowser], true))
+        #expect(await launch(setup(key: .present, offersDefault: true)) == ([.defaultBrowser], true))
+        #expect(await launch(setup(.present, online: false, offersDefault: true)) == ([.defaultBrowser], true))
+        #expect(await launch(setup(.present, offersDefault: false)) == ([], true), "nothing lacks: spent, never shown")
+    }
+
+    /// Neither can be told now: nothing shows and nothing is spent.
+    @Test func itWaitsWhenItCannotTell() async {
+        #expect(await launch(setup(.unavailable, offersDefault: true)) == ([], false))
+        #expect(await launch(setup(key: .unavailable, offersDefault: true)) == ([], false))
+        #expect(await launch(setup(online: false, offersDefault: true)) == ([], false))
+    }
+
+    /// Plain becomes the default just as the page is chosen: never an intro with no page.
+    @Test func itNeverShowsWithNoPage() async {
+        let offers = OSAllocatedUnfairLock(initialState: [true, true])
+        let probe = MessagesUpdateProbe(
+            session: { .present }, accountKey: { .present }, hasSession: { true }, networkSatisfied: { true })
+        let intro = UpdateIntro(
+            id: UpdateIntro.setup.id, sequence: UpdateIntro.setup.sequence, slides: UpdateIntro.setup.slides, ships: true,
+            eligibility: SetupUpdateEligibility(
+                probe: probe, offersDefault: { offers.withLock { $0.isEmpty ? false : $0.removeFirst() } }))
+        // One yes for the check, one for the choice, then no.
+        let host = FakeHost()
+        let attempt = UpdateIntroAttempt(defaults: freshDefaults())
+        #expect(attempt.begin(intro, override: .none, host: host))
+        attempt.startCheck()
+        await attempt.checksSettled()
+        attempt.splashEnded("metal", checkWait: .seconds(60))
+        #expect(attempt.phase == .abandoned || !host.slides.isEmpty)
+    }
+
+    /// An abandoned attempt's slow check ends after the next one's: its word is not kept.
+    @Test func aLateCheckChangesNothing() async {
+        let sessions = OSAllocatedUnfairLock(initialState: [MessagesPresence.present, .absent])
+        let (checking, started) = AsyncStream<Void>.makeStream()
+        let goOn = DispatchSemaphore(value: 0)
+        let probe = MessagesUpdateProbe(
+            session: {
+                let mine = sessions.withLock { $0.removeFirst() }
+                if mine == .present {
+                    started.yield()
+                    goOn.wait()
+                }
+                return mine
+            },
+            accountKey: { .absent }, hasSession: { false }, networkSatisfied: { true })
+        let eligibility = SetupUpdateEligibility(probe: probe, offersDefault: { true })
+        async let old = Task.detached { await eligibility.check() }.value
+        for await _ in checking { break }
+        _ = await Task.detached { await eligibility.check() }.value
+        goOn.signal()
+        _ = await old
+        #expect(eligibility.dueSlides(of: .setup) == [.defaultBrowser, .messages])
+    }
+
+    /// An account made in another window during the splash: its page goes, the other stays.
+    @Test func anAccountMadeDuringTheSplashDropsItsPage() async {
+        #expect(await launch(setup(offersDefault: true, signsInDuringTheSplash: true)) == ([.defaultBrowser], true))
+        #expect(await launch(setup(offersDefault: false, signsInDuringTheSplash: true)) == ([], true))
+    }
+
+    #if os(iOS)
+    /// It looks as the intro's setup does; Messages' own update intro stays news.
+    @Test func itsPagesAreSetup() {
+        let both = IntroModel(update: .setup, slides: [.defaultBrowser, .messages], icon: .dawn)
+        both.start()
+        #expect(both.isSetupPage(.defaultBrowser))
+        #expect(!both.showsSkip)
+        #expect(both.rings(for: .defaultBrowser).count == 2)
+        let news = IntroModel(update: .messages, slides: [.messages], icon: .dawn)
+        #expect(!news.isSetupPage(.messages))
+    }
+    #endif
 }

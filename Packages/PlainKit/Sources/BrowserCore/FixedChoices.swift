@@ -411,6 +411,13 @@ public enum FixedChoices {
     /// (`UIApplication.isDefault(_:)`), so at least two stay for the return from Settings after
     /// the card's button (the ask that matters most).
     public static let defaultBrowserScheduledAnswers = 2
+    /// The intro's default page asks the system after at most 2 trips to Settings. With the ask
+    /// after the splash that is three of the year's four answers, so one is left for later. A third
+    /// trip still opens Settings; its return only offers the way on.
+    public static let defaultBrowserIntroTrips = 2
+    /// And only while fewer than 3 answers came in the last year: someone who used Plain before the
+    /// page existed may have spent some, and one of the four still stays for later.
+    public static let defaultBrowserIntroAnswers = 3
     /// After a rate-limit error without a retry date, or any other failure, Plain waits a day
     /// before asking again (meanwhile the last answer, or else the card, stands): failures don't
     /// repeat on every return to the app.

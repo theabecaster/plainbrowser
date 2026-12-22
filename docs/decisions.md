@@ -20115,6 +20115,6 @@ about y 40 (38 went either way, 40 to 50 always reached the sheet).
   microphone and speech permissions on and iOS's Dictation switch on in Settings, Dictate still
   failed with `kLSRErrorDomain` 201 (19:02 and 19:05). After the keyboard's own microphone was
   tapped and Dictation turned on there, it listened to its quiet end, twice. So the note says
-  "Dictation is off. Tap the mic on the keyboard to turn it on.", above the keyboard, for 8 s. With
+  "Dictation is off. Tap the mic on the keyboard to turn it on.", clear of the keyboard, for 8 s. With
   no on-screen keyboard it still names Settings. This replaces the wording in "Dictate answers every
   tap".

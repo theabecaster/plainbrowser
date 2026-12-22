@@ -72,6 +72,8 @@ final class FieldDictation {
         }
         /// What it hears, in order; a recogniser that ended leaves the rest to the next one.
         var steps = [Step.heard("plain browser")]
+        /// The next step to play; every run starts from the first.
+        var next = 0
         /// It hears the phrase and keeps listening, until something stops it.
         var keepsListening = false
         /// How long the recogniser takes to let go once stopped (nil: it never says so).
@@ -126,6 +128,9 @@ final class FieldDictation {
         part = 0
         shortParts = 0
         nudged = false
+        #if DEBUG
+        script?.next = 0
+        #endif
         onChange()
         Task { [weak self] in
             guard let self, await self.mayListen(run), self.generation == run, self.isListening else { return }
@@ -197,14 +202,14 @@ final class FieldDictation {
             if let code = script.failureCode {
                 return recogniserEnded(run, error: NSError(domain: DictationFailure.speechDomain, code: code))
             }
-            while self.script?.steps.isEmpty == false, let step = self.script?.steps.removeFirst() {
-                switch step {
+            while let next = self.script?.next, script.steps.indices.contains(next) {
+                self.script?.next += 1
+                switch script.steps[next] {
                 case .heard(let text, let endsUtterance): heard(text, endsUtterance: endsUtterance, run: run)
                 case .ended(let error): return recogniserEnded(run, error: error)
                 case .lost: return finish(run, byItself: true)
                 }
             }
-            self.script?.steps = [.heard("plain browser")]
             if !script.keepsListening { stop() }
         }
     }

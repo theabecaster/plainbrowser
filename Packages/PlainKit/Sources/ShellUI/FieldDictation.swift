@@ -537,12 +537,12 @@ final class FieldDictation {
         /// iOS mutes haptics while the microphone is open: they are let through for `play` alone.
         func lettingHapticsThrough(_ play: @escaping @MainActor @Sendable () -> Void) {
             queue.async { [self] in
-                guard engine != nil else { return }
+                guard let engine else { return }
                 let session = AVAudioSession.sharedInstance()
                 try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
                 DispatchQueue.main.async { play() }
-                queue.asyncAfter(deadline: .now() + FixedChoices.dictationHapticWindow / .seconds(1)) { [weak self, weak engine] in
-                    guard let engine, self?.engine === engine else { return }
+                queue.asyncAfter(deadline: .now() + FixedChoices.dictationHapticWindow / .seconds(1)) { [self] in
+                    guard self.engine === engine else { return }
                     try? session.setAllowHapticsAndSystemSoundsDuringRecording(false)
                 }
             }

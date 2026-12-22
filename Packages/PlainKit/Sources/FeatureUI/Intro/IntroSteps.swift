@@ -118,6 +118,8 @@ struct StepView: View {
             // sizes have room for the one word.
             Text(model.isUpdate || typeSize.isAccessibilitySize ? "Skip" : "Skip Tour")
                 .font(.body.weight(.semibold))
+                // Past this the word leaves the window's top on a small screen.
+                .dynamicTypeSize(...DynamicTypeSize.accessibility2)
                 .lineLimit(1)
                 .foregroundStyle(ground == .sky ? Color.white : IntroStyle.text)
                 .padding(.horizontal, IntroLayout.controlPadding)

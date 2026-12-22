@@ -144,7 +144,12 @@ final class IntroCaptureTests: XCTestCase {
         settings.launch()
         XCTAssertTrue(settings.textFields["searchField"].waitFor(timeout: 8))
         openSettings(settings)
-        XCTAssertTrue(settings.buttons["settings.defaultBrowser"].waitFor(timeout: 5))
+        // At the largest sizes the row is made only once scrolled to.
+        let sheet = settings.otherElements["settingsSheet"]
+        XCTAssertTrue(sheet.collectionViews.firstMatch.waitFor(timeout: 5))
+        let row = settings.buttons["settings.defaultBrowser"]
+        for _ in 0..<4 where !row.exists { settings.scroll(sheet) }
+        XCTAssertTrue(row.exists)
         pause(1)
         shot("setup-4-settings", settings)
     }

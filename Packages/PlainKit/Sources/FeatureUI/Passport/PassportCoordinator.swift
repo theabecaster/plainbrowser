@@ -48,13 +48,6 @@ extension PassportEntry {
     }
 }
 
-/// A short line over the Passport with at most one button: the camera is off, or restricted.
-struct PassportToast: Equatable, Identifiable {
-    var message: String
-    var opensSettings = false
-    var id: String { message }
-}
-
 /// What iOS lets the scanner do (docs/research/messages-share-profile.md §7.1).
 enum PassportCamera {
     /// Debug's `-PlainScanFixture <code>`: the scanner runs with no camera and reads this string
@@ -215,7 +208,7 @@ public final class PassportCoordinator {
     /// Scan Again was tapped: the scanner opens once the question's sheet has gone.
     @ObservationIgnored private var scansAfterJoinAllow = false
     var entry: PassportEntry?
-    var toast: PassportToast?
+    var toast: Toast?
     var notifications = PassportNotifications.State.on
     /// People Nearby's drop-down on the home (docs/research/nearby.md); nil where the host has no
     /// radio for it.
@@ -272,7 +265,6 @@ public final class PassportCoordinator {
     @ObservationIgnored private var pendingAdd: PassportCode?
     /// A route asked for while signed out: shown once the sign-in finishes.
     @ObservationIgnored private var pendingRoute: PassportRoute?
-    @ObservationIgnored private var toastTask: Task<Void, Never>?
 
     public init(
         service: any PassportService, authorizer: any PassportAuthorizing, environment: PassportEnvironment = .current(),
@@ -476,25 +468,19 @@ public final class PassportCoordinator {
         case .allowed, .notDetermined:
             showsScanner = true
         case .restricted:
-            show(PassportToast(message: String(localized: "Camera is restricted")))
+            toast = Toast(String(localized: "Camera is restricted"))
         case .denied, .servicesOff:
-            show(PassportToast(message: String(localized: "Camera is off for Plain"), opensSettings: true))
+            showCameraOff()
         }
     }
 
-    func show(_ toast: PassportToast) {
-        self.toast = toast
-        UIAccessibility.post(notification: .announcement, argument: toast.message)
-        toastTask?.cancel()
-        toastTask = Task { [weak self] in
-            try? await Task.sleep(for: FixedChoices.toastDuration)
-            guard !Task.isCancelled else { return }
-            self?.toast = nil
+    func showCameraOff() {
+        toast = Toast(String(localized: "Camera is off for Plain"), button: Toast.Button(FixedChoices.switchedOffToastButton)) { [weak self] in
+            self?.openSettings()
         }
     }
 
     func openSettings() {
-        toast = nil
         guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
         UIApplication.shared.open(url)
     }

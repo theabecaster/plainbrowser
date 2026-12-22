@@ -239,6 +239,8 @@ extension BrowserViewController {
         sheet.setProgress(0)
         sheet.endFades()
         sheet.isHidden = true
+        // One that stays (a closed account) comes back over the page.
+        showPendingToast()
         // The next open starts from an empty list: its rows are there on its first frame, with
         // nothing of this search to crossfade from.
         sheet.clear()

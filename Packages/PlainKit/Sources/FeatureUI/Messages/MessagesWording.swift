@@ -261,7 +261,7 @@ nonisolated enum MessagesWording {
     static let loading = String(localized: "Loading")
     static let save = String(localized: "Save")
     static let saved = String(localized: "Saved to Photos.")
-    static let couldNotSave = String(localized: "Couldn't save. Allow Plain to add photos in Settings.")
+    static let couldNotSave = String(localized: "Couldn't save.")
     static let share = String(localized: "Share")
     static let close = String(localized: "Close")
     static let showAll = String(localized: "Show All")

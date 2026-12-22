@@ -57,7 +57,7 @@ extension BrowserViewController {
                 let isDictationOff = notice == DictationFailure.dictationOff.notice(keyboardIsUp: true)
                 tabsUI.toast.show(
                     notice.message, haptic: haptic,
-                    duration: isDictationOff ? FixedChoices.dictationOffToastDuration : FixedChoices.toastDuration
+                    duration: isDictationOff ? FixedChoices.toastInstructionDuration : FixedChoices.toastDuration
                 )
             }
         }

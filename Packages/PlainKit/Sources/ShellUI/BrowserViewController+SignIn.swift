@@ -18,7 +18,7 @@ extension BrowserViewController {
         guard !isShowingGallery, root.presentedViewController == nil,
               tab === currentTab || isShownInOtherPane(tab.id) else { return false }
         // The soft refusal bump, with the toast: the sign-in the user just tried did not happen.
-        tabsUI.toast.show(Self.passkeysUnavailableMessage, haptic: .nothingThere)
+        tabsUI.toast.show(Self.passkeysUnavailableMessage, haptic: .nothingThere, duration: FixedChoices.toastInstructionDuration)
         return true
     }
 

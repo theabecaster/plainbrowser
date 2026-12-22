@@ -664,7 +664,7 @@ extension BrowserViewController {
                 offerReopen(batch)
             } else {
                 // An earlier offer must not read as this close's undo.
-                tabsUI.toast.hide(animated: true)
+                tabsUI.toast.hideOffer()
             }
         case .undoOnly:
             break
@@ -756,7 +756,7 @@ extension BrowserViewController {
                 )
             } else {
                 // An earlier offer must not read as this close's undo.
-                tabsUI.toast.hide(animated: true)
+                tabsUI.toast.hideOffer()
             }
         case .undoOnly:
             break

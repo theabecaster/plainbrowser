@@ -61,7 +61,7 @@ final class TabsUIState: Observable {
     /// there yet (`showsPrivateMode`). Set only inside a close, in one turn; nil at every other
     /// time (`endClosingMode`).
     var closingMode: Bool?
-    let toast = ShellToast()
+    let toast = ToastView()
     /// The center whose toast this window offers; set by `attachNotices`.
     weak var noticesCenter: NoticesCenter?
     /// Calls the app's shared toast-offer path when a blocked offer's page comes free.
@@ -85,9 +85,9 @@ final class TabsUIState: Observable {
     var startMessagesBadge = MessagesUnread.none
     /// The private start screen is on screen: drawn dark, it wants the light status bar.
     var prefersLightStatusBar = false
-    /// A toast that waits while the gallery or a sheet is up (it could not act from there); the
-    /// newest one shows when they close.
-    var pendingToast: (() -> Void)?
+    /// Toasts that wait while the gallery or a sheet is up (they could not act from there); they
+    /// show one after another when it closes.
+    var waitingToasts = WaitingToasts<() -> Void>()
     /// The one-time hint for the tabs slot's long press.
     let tip = TabsTipPresenter()
     /// The drag-to-split tip over the strip or the sidebar (`FeatureTips`).
@@ -810,18 +810,27 @@ extension BrowserViewController: GalleryHost {
     // MARK: Toasts that wait
 
     /// Shows a toast now, or when the gallery or a sheet closes (a toast over them could not act).
-    func showToastWhenFree(_ show: @escaping () -> Void) {
+    /// - Parameter id: what it is about: a later one about the same thing takes its place.
+    func showToastWhenFree(id: String? = nil, isFailure: Bool = false, _ show: @escaping () -> Void) {
         if isShowingGallery || presentedViewController != nil {
-            tabsUI.pendingToast = show
+            tabsUI.waitingToasts.add(show, id: id, isFailure: isFailure)
         } else {
             show()
         }
     }
 
+    /// The next toast that waited: when what covered the page closes, and when the one before it is
+    /// gone. One whose page has gone shows nothing, so the one after it comes.
     func showPendingToast() {
-        guard !isShowingGallery, presentedViewController == nil, let show = tabsUI.pendingToast else { return }
-        tabsUI.pendingToast = nil
-        show()
+        guard !isShowingGallery, presentedViewController == nil else { return }
+        while !tabsUI.toast.isBusy, let show = tabsUI.waitingToasts.next() { show() }
+        tabsUI.toast.resume()
+    }
+
+    /// What `id` tells is over: its toast goes, shown or waiting.
+    func removeToast(_ id: String) {
+        tabsUI.waitingToasts.remove(id)
+        tabsUI.toast.remove(id)
     }
 
     // MARK: The start screen

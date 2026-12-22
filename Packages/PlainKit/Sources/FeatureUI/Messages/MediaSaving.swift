@@ -23,5 +23,22 @@ nonisolated enum MediaSaving {
             return false
         }
     }
+
+    /// Save's outcome. Off or restricted for Plain, it says so as the page's Save Image does, with
+    /// the way to Settings.
+    @MainActor static func toast(saved: Bool) -> Toast {
+        if saved { return Toast(MessagesWording.saved) }
+        let access: SystemAccess = switch PHPhotoLibrary.authorizationStatus(for: .addOnly) {
+        case .denied: .denied
+        case .restricted: .restricted
+        default: .allowed
+        }
+        guard let notice = SystemAccessRules.photosNotice(access) else { return Toast(MessagesWording.couldNotSave) }
+        guard notice.opensSettings else { return Toast(notice.message) }
+        return Toast(notice.message, button: Toast.Button(FixedChoices.switchedOffToastButton)) {
+            guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+            UIApplication.shared.open(url)
+        }
+    }
 }
 #endif

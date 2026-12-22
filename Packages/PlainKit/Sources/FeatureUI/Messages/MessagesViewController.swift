@@ -135,19 +135,6 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         // the hidden bar's, off).
         SwipeBack.keep(navigation)
 
-        notice.font = MessagesDesign.font(.footnote, weight: .medium)
-        notice.adjustsFontForContentSizeCategory = true
-        notice.textColor = Palette.messageOwnText
-        notice.backgroundColor = Palette.messageOwnBubble
-        notice.textAlignment = .center
-        notice.numberOfLines = 0
-        notice.layer.cornerRadius = 14
-        notice.layer.cornerCurve = .continuous
-        notice.clipsToBounds = true
-        notice.alpha = 0
-        notice.accessibilityIdentifier = "messages.notice"
-        notice.translatesAutoresizingMaskIntoConstraints = false
-        place(notice, in: view)
         // An action that did not happen is said once, on whichever screen shows.
         MessagesObservation.track(self) { [weak self] in
             guard let self, let failure = self.model.failure, self.isShown else { return }
@@ -157,39 +144,21 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         }
     }
 
-    private let notice = NoticeLabel()
-    private var noticeToken = 0
+    private lazy var toast = ToastView()
 
-    /// The line near the bottom of `container`, over its keyboard.
-    private func place(_ notice: UIView, in container: UIView) {
-        notice.removeFromSuperview()
-        container.addSubview(notice)
-        NSLayoutConstraint.activate([
-            notice.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-            notice.leadingAnchor.constraint(greaterThanOrEqualTo: container.safeAreaLayoutGuide.leadingAnchor, constant: Spacing.xl),
-            notice.bottomAnchor.constraint(equalTo: container.keyboardLayoutGuide.topAnchor, constant: -76),
-        ])
-    }
+    /// One quiet line for a moment, on whatever is on top: over the composer in a chat; a failure
+    /// in a sheet (a rename in Info, a group being made) shows on that sheet, not behind it.
+    public func say(_ text: String) { show(Toast(text)) }
 
-    /// One quiet line near the bottom for a moment, on whatever is on top: a failure in a sheet
-    /// (a rename in Info, a group being made) shows on that sheet, not behind it.
-    public func say(_ text: String) {
-        noticeToken += 1
-        let token = noticeToken
-        notice.text = text
+    func show(_ toast: Toast) {
         var top: UIViewController = self
         while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
-        if notice.superview !== top.view {
-            notice.alpha = 0
-            place(notice, in: top.view)
+        if top === self, let conversation {
+            self.toast.place(in: conversation.view, above: conversation.composer.topAnchor)
+        } else {
+            self.toast.place(in: top.view, above: top.view.keyboardLayoutGuide.topAnchor)
         }
-        top.view.bringSubviewToFront(notice)
-        UIAccessibility.post(notification: .announcement, argument: text)
-        Motion.animate(Motion.quick) { self.notice.alpha = 1 }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-            guard let self, token == self.noticeToken else { return }
-            Motion.animate(Motion.quick) { self.notice.alpha = 0 }
-        }
+        self.toast.show(toast)
     }
 
     /// Whether Messages is on screen. The shell sets it when it hides Messages under a page or a
@@ -228,7 +197,7 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     #if DEBUG
     /// Tests: the conversation controller on top of the stack, and the last notice toast shown.
     var openConversationControllerForTests: ConversationViewController? { conversation }
-    var lastNoticeTextForTests: String? { notice.text }
+    var lastNoticeTextForTests: String? { toast.message }
     #endif
 
     /// Shows a conversation: the one on screen stays, another replaces it. When `message` is given,
@@ -402,6 +371,7 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
     }
 
     func conversation(_ conversation: ConversationViewController, say text: String) { say(text) }
+    func conversation(_ conversation: ConversationViewController, show toast: Toast) { show(toast) }
 
     var conversationCanCheckCode: Bool { onCheckCode != nil }
 
@@ -646,13 +616,6 @@ final class ChatGalleryBridge: ChatGalleryHost {
     }
 }
 
-/// The notice's capsule: text with room around it.
-private final class NoticeLabel: UILabel {
-    override var intrinsicContentSize: CGSize {
-        let size = super.intrinsicContentSize
-        return CGSize(width: size.width + 28, height: size.height + 14)
-    }
-}
 /// Info's first height: the end of the gallery's first row of tiles (it was Mute's section until
 /// the gallery came, 2026-12-10), measured as the sheet first lays out, plus a margin, never more
 /// than the screen allows; `InfoSheetHeight.foldBefore` until it is known.

@@ -5108,16 +5108,6 @@
         }
       }
     },
-    "Couldn't save. Allow Plain to add photos in Settings." : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No se pudo guardar. Permite que Plain agregue fotos en Configuración."
-          }
-        }
-      }
-    },
     "Couldn't send" : {
       "localizations" : {
         "es" : {

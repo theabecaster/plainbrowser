@@ -18,8 +18,8 @@ final class TopBarLayout {
     /// Low on the page at the safe area's bottom: the toast's place at rest and while the AutoFill
     /// bar holds the place over the keyboard (the bar says its own lines there).
     var toastLowRest: NSLayoutConstraint!
-    /// Where what floats over the page and belongs to no button centers (the toast, the Page
-    /// Appearance card): the pill over the bottom row, the chrome's lane under a top bar. There the
+    /// Where the Page Appearance card centers (it belongs to no button; the toast is always on
+    /// the lane): the pill over the bottom row, the chrome's lane under a top bar. There the
     /// pill stands left of the middle, between unequal buttons and beside the status items, and
     /// what hung on its center stood left with it (owner, iPhone Duo, 2026-12-22).
     let overlayCenter = UILayoutGuide()

@@ -211,6 +211,8 @@ extension BrowserViewController {
         }
     }
 
+    private static let pdfToast = "pdf"
+
     /// A paginated PDF of the page in the share sheet (Save to Files, AirDrop, Mail). The file
     /// lives in a temporary folder until the sheet closes.
     func saveAsPDF() {
@@ -227,7 +229,9 @@ extension BrowserViewController {
             }
             let title = tab.title
             let data = await PageExport.pdf(of: webView, title: title) { [weak self] in
-                self?.tabsUI.toast.show(String(localized: "Saving as PDF…"))
+                self?.showToastWhenFree(id: Self.pdfToast) { [weak self] in
+                    self?.tabsUI.toast.show(Toast(String(localized: "Saving as PDF…"), stay: .whileWorking, id: Self.pdfToast))
+                }
             }
             let name = PageExport.fileName(title: title, url: tab.url)
             let file = await Task.detached(priority: .userInitiated) {
@@ -236,13 +240,16 @@ extension BrowserViewController {
             Signposts.signposter.endInterval(Signposts.exportPDF, interval)
             let same = await PageExport.isSameDocument(webView, token: token)
             guard same, self.isStillExporting(tab, webView, document: document) else {
+                self.removeToast(Self.pdfToast)
                 if let file { Task.detached { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) } }
                 return
             }
             guard let file, !data.isEmpty else {
                 // The user waited for it: the warning, with the sentence that says so.
-                return self.tabsUI.toast.show(String(localized: "This page couldn't be saved as a PDF"), haptic: .failed)
+                self.tabsUI.waitingToasts.remove(Self.pdfToast)
+                return self.tabsUI.toast.show(Toast(String(localized: "This page couldn't be saved as a PDF"), haptic: .failed, id: Self.pdfToast))
             }
+            self.removeToast(Self.pdfToast)
             let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
             sheet.completionWithItemsHandler = { _, _, _, _ in
                 Task.detached { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
@@ -287,36 +294,24 @@ extension BrowserViewController {
     }
 
     /// A short toast instead of an alert: the file is in Downloads, one tap away. While the
-    /// gallery or a sheet is up the newest one waits, since Show could not open Downloads there.
+    /// gallery or a sheet is up it waits, since Show could not open Downloads there.
     public func downloadDidEnd(_ download: Download) {
+        let name = download.filename
+        let sentence: String
         switch download.state {
-        case .finished where download.isUnreadablePass:
-            // A pass Wallet couldn't read: the file is all the person has, so the toast says where.
-            let name = download.filename
-            showToastWhenFree { [weak self] in
-                self?.tabsUI.toast.show(
-                    name: name, in: String(localized: "\(name) is in Downloads. Wallet couldn't read it."),
-                    button: String(localized: "Show"), haptic: .failed
-                ) { [weak self] in self?.showDownloads() }
-            }
-        case .finished:
-            let name = download.filename
-            // The outcome plays with its toast, not when the file lands: behind a sheet or the
-            // gallery the toast waits, and so does the haptic (docs/ui-reference.md, "Haptics").
-            showToastWhenFree { [weak self] in
-                self?.tabsUI.toast.show(
-                    name: name, in: String(localized: "\(name) downloaded"), button: String(localized: "Show"), haptic: .success
-                ) { [weak self] in self?.showDownloads() }
-            }
-        case .failed:
-            let name = download.filename
-            showToastWhenFree { [weak self] in
-                self?.tabsUI.toast.show(
-                    name: name, in: String(localized: "\(name) didn't download"), button: String(localized: "Show"), haptic: .failed
-                ) { [weak self] in self?.showDownloads() }
-            }
-        case .inProgress, .cancelled, .inWallet, .handedOff:
-            break
+        // A pass Wallet couldn't read: the file is all the person has, so the toast says where.
+        case .finished where download.isUnreadablePass: sentence = String(localized: "\(name) is in Downloads. Wallet couldn't read it.")
+        case .finished: sentence = String(localized: "\(name) downloaded")
+        case .failed: sentence = String(localized: "\(name) didn't download")
+        case .inProgress, .cancelled, .inWallet, .handedOff: return
+        }
+        let isFailure = download.state == .failed || download.isUnreadablePass
+        // The outcome plays with its toast, not when the file lands: behind a sheet or the
+        // gallery the toast waits, and so does the haptic (docs/ui-reference.md, "Haptics").
+        showToastWhenFree(id: "download \(ObjectIdentifier(download))", isFailure: isFailure) { [weak self] in
+            self?.tabsUI.toast.show(Toast(
+                sentence, name: name, button: Toast.Button(String(localized: "Show")), haptic: isFailure ? .failed : .success
+            ) { [weak self] in self?.showDownloads() })
         }
     }
 }

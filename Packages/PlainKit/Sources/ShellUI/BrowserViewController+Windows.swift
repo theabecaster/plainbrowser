@@ -20,7 +20,7 @@ extension BrowserViewController {
         guard canOpenNewWindow else { return Haptic.nothingThere.play() }
         Windows.openNew(url: url, isPrivate: isPrivate) { [weak self] in
             // The bump plays with the toast that says why, when it shows.
-            self?.showToastWhenFree { [weak self] in self?.tabsUI.toast.show(String(localized: "A new window can't open here"), haptic: .nothingThere) }
+            self?.showToastWhenFree(isFailure: true) { [weak self] in self?.tabsUI.toast.show(String(localized: "A new window can't open here"), haptic: .nothingThere) }
         }
     }
 

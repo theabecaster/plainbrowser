@@ -163,12 +163,12 @@ extension BrowserViewController {
     /// The quiet note over the bar that says what Plain did instead (a toast: gone by itself, or
     /// at once with any other). Only for the tab on screen.
     /// `shorter` where the message would take more than two lines (the narrowest phones): never
-    /// cut (`ShellToast.show(_:orShorter:)`).
+    /// cut (`Toast.shorter`).
     private func showCorrectionNote(_ message: String, shorter: String, in tab: Tab) {
         guard tab === currentTab else { return }
         showToastWhenFree { [weak self, weak tab] in
             guard let self, let tab, tab === self.currentTab else { return }
-            tabsUI.toast.show(message, orShorter: shorter)
+            tabsUI.toast.show(Toast(message, shorter: shorter))
         }
     }
 

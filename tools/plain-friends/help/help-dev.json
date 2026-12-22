@@ -15425,20 +15425,22 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2612221338,
+   "order": 2612221338,
    "version": "1.0.1",
    "lines": [
     {
      "kind": "New",
      "article": "about-plain",
      "text": "Plain now speaks Spanish. It follows your iPhone's language."
-    },
-    {
-     "kind": "Fixed",
-     "article": "reopen-tab",
-     "text": "On an unfolded iPhone Duo and on iPad, the Tab closed message stands in the middle of the page."
-    },
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.0.1",
+   "lines": [
     {
      "kind": "Changed",
      "article": "address-suggestions",

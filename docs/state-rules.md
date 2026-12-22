@@ -560,7 +560,7 @@ intro, in a private tab, over a page, or where the start screen names a profile.
 |---|---|
 | The row arrives | Only with the sheet's first frame (at launch: while the splash still covers it). A later answer, link or day waits for the next opening: nothing arrives under a finger |
 | Something typed (a space too), pasted or dictated; another window made a second profile; the last ask's copied link gone | The row is gone, and stays gone in that opening |
-| The accessibility text sizes | The row's title alone, so its close button stays above the keyboard |
+| The accessibility text sizes | The row's title alone: with its sentence it would fill the sheet (under favorites and Open Copied Link the largest sizes still scroll to its close button) |
 | Its close button | Ends the ask in every window. The field and the keyboard stay; the rows under it move up |
 | A tap | Opens iOS Settings; the row waits. Settings did not open: nothing changed. Back as the default: "Plain is your default", with a check, until the field is used or closed. Back without it, or no answer: the row leaves, with no words |
 | Plain was ever the default | No ask again: the system said so, or another app's web link opened in Plain |

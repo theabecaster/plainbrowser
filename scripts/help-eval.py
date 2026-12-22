@@ -21,6 +21,7 @@ Exit status: 0 when every bar holds (§1, §12.2), 1 when one misses, 2 on bad i
 import json
 import math
 import os
+import re
 import sys
 import unicodedata
 
@@ -43,6 +44,29 @@ SMALLTALK_FILLER = {        # folded words that never make small talk a question
     "app", "much", "lot", "again", "ok", "okay", "great", "cool", "man", "guy", "bro", "there",
     "anyway", "mucha", "mucho", "otra", "vez", "vale", "bueno",
 }
+# How close the question is to one an article already names: its titles, keys and asks, each a set
+# of folded words. closeness = 2 x shared weight / (weight of the question + weight of the phrase),
+# 1 for the same words in any order. A search word weighs its idf (one no article has, as much as
+# the rarest), a stop word ASK_STOP_WEIGHT. BM25 alone ties "open a private tab" between the
+# article on private tabs and the one on leaving them (team-first-answer, 2026-12-21).
+ASK_STOP_WEIGHT = 0.4       # "how do I" counts a little: it tells "send a message" from "not sent"
+ASK_BOOST = 3.0             # the BM25 score x (1 + ASK_BOOST x closeness^2) / (1 + ASK_BOOST / 2)
+ASK_BONUS = 4.0             # and up to this much more, from closeness ASK_FLOOR (none) to 1 (all)
+ASK_FLOOR = 0.6
+ANSWER_SHARE = 0.7          # a sentence of an answer ("It blocks ads and trackers") is this close when it
+ANSWER_MIN_WORDS = 2        # holds the whole question, less by the weight it lacks; the question needs
+                            # at least this many search words
+FIX_WEIGHT = 0.8            # a troubleshooting flow gives way to an article as close
+HOW_WEIGHT = 0.65           # asked how or where, with no negation: an article on something broken
+HOW_KINDS = {"problem", "fix"}  # (HOW_KINDS) gives way to one on how it works
+HOW_PHRASES = ("how do i", "how can i", "how to", "how do you", "where is", "where are", "where do i", "como", "donde")
+NEGATIONS = {"not", "no", "cant", "wont", "dont", "doesnt", "didnt", "isnt", "nunca", "never"}
+# A Spanish question is searched by stems, so "borro", "borrar" and "borra" are one word: the first
+# of these endings goes from words of STEM_MIN_LENGTH letters or more, if STEM_KEEP are left. Never
+# "e": "soporte" (support) is not "no soporto mas". English questions are searched as written.
+SPANISH_ENDINGS = ("ar", "ir", "as", "os", "o", "a")
+STEM_MIN_LENGTH = 5
+STEM_KEEP = 3
 PROBLEM_KINDS = {"problem", "absent", "fix"}  # with a problem phrase, only these kinds may answer:
                             # an article on how something that looks broken works, a
                             # troubleshooting flow, or what Plain doesn't do; a how-to ("Share",
@@ -315,11 +339,20 @@ def search_words(text):
     return [w for w in fold(text) if w not in STOP]
 
 
+def stem(word):
+    """A folded word without its Spanish ending (SPANISH_ENDINGS); stop words stay whole."""
+    if len(word) >= STEM_MIN_LENGTH and word not in STOP:
+        for e in SPANISH_ENDINGS:
+            if word.endswith(e) and len(word) - len(e) >= STEM_KEEP:
+                return word[: -len(e)]
+    return word
+
+
 def language(message):
     """"es" when the message has a Spanish character, a SPANISH_ALONE word or SPANISH_MIN_WORDS
     Spanish words; else
     "en". Only chooses which answer and lines show; the search and the decision ignore it."""
-    if any(c in SPANISH_CHARS for c in message.lower()):
+    if any(c in SPANISH_CHARS for c in unicodedata.normalize("NFC", message).lower()):
         return "es"
     if any(w in SPANISH_ALONE for w in fold(message)):
         return "es"
@@ -570,13 +603,19 @@ def first_phrase(words, phrases):
 
 # --- search -----------------------------------------------------------------------------------
 
-class Index:
-    """BM25 over the articles. Per article one weighted bag of words: title x WEIGHT_TITLE, every
-    key of both languages x WEIGHT_KEYS, body.en and answer.es x WEIGHT_BODY. tf and the length
-    are the weighted counts. idf = ln(1 + (N - df + 0.5) / (df + 0.5)), df counting articles."""
+SENTENCE_END = re.compile(r"[.!?;]\s")  # where one sentence of an answer ends
 
-    def __init__(self, articles):
+
+class LanguageIndex:
+    """BM25 over the articles, and the phrases each one names, with every word through `form`.
+    Per article one weighted bag of words: title x WEIGHT_TITLE, every key of both languages x
+    WEIGHT_KEYS, body.en and answer.es x WEIGHT_BODY. tf and the length are the weighted counts.
+    idf = ln(1 + (N - df + 0.5) / (df + 0.5)), df counting articles. The phrases (titles, keys and
+    asks of both languages) keep their stop words."""
+
+    def __init__(self, articles, form):
         self.articles = articles
+        self.form = form
         self.tf = []
         self.length = []
         df = {}
@@ -585,6 +624,7 @@ class Index:
 
             def add(text, weight):
                 for w in search_words(text):
+                    w = form(w)
                     bag[w] = bag.get(w, 0) + weight
 
             add(a["title"], WEIGHT_TITLE)
@@ -599,25 +639,75 @@ class Index:
                 df[w] = df.get(w, 0) + 1
         n = len(articles)
         self.idf = {w: math.log(1 + (n - d + 0.5) / (d + 0.5)) for w, d in df.items()}
+        self.unknown = math.log(1 + (n + 0.5) / 0.5)
         self.avg = sum(self.length) / n if n else 1.0
+        self.phrases = []
+        self.sentences = [[self.words(t) for l in ("en", "es") for t in SENTENCE_END.split(a["answer"][l])] for a in articles]
+        for a in articles:
+            texts = [a["titles"].get(l) or a["title"] for l in ("en", "es")]
+            for lang in ("en", "es"):
+                texts += a["keys"][lang] + a.get("asks", {}).get(lang, [])
+            sets = {self.words(t) for t in texts}
+            self.phrases.append([(p, self.weight(p)) for p in sorted(sets, key=sorted) if p])
 
-    def knows(self, word):
-        """Whether a (folded) word is in any article."""
-        return word in self.idf
+    def words(self, text):
+        """The set of words of a phrase or question, stop words in."""
+        return frozenset(self.form(w) for w in fold(text))
+
+    def weight(self, words):
+        return sum(ASK_STOP_WEIGHT if w in STOP else self.idf.get(w, self.unknown) for w in sorted(words))
+
+    def closeness(self, message):
+        """Per article, how close its closest phrase or answer sentence is to the message (0 to 1),
+        and whether a phrase has exactly the message's words."""
+        q = self.words(message)
+        qw = self.weight(q)
+        asks_enough = len([w for w in q if w not in STOP]) >= ANSWER_MIN_WORDS
+        out = []
+        for phrases, sentences in zip(self.phrases, self.sentences):
+            best = max((2 * self.weight(q & p) / (qw + pw) for p, pw in phrases if q & p), default=0.0)
+            if asks_enough:
+                best = max(best, ANSWER_SHARE * max(self.weight(q & s) for s in sentences) / qw)
+            out.append((best, any(p == q for p, _ in phrases)))
+        return out
 
     def scores(self, message):
-        """[(score, article)] best first; ties by article id. Each distinct query word once."""
-        q = sorted(set(search_words(message)))
+        """[(score, article, exact)] best first; ties by article id. Each distinct query word once."""
+        q = sorted({self.form(w) for w in search_words(message)})
+        words = fold(message)
+        how = any(has_phrase(words, h) for h in HOW_PHRASES) and not NEGATIONS & set(words)
         out = []
-        for a, bag, dl in zip(self.articles, self.tf, self.length):
+        for a, bag, dl, (close, exact) in zip(self.articles, self.tf, self.length, self.closeness(message)):
             s = 0.0
             for w in q:
                 f = bag.get(w, 0)
                 if f:
                     s += self.idf[w] * f * (BM25_K1 + 1) / (f + BM25_K1 * (1 - BM25_B + BM25_B * dl / self.avg))
-            out.append((s, a))
+            s *= (1 + ASK_BOOST * close * close) / (1 + ASK_BOOST / 2)
+            s += ASK_BONUS * max(0.0, close - ASK_FLOOR) / (1 - ASK_FLOOR)
+            if a["kind"] == "fix":
+                s *= FIX_WEIGHT
+            if how and a["kind"] in HOW_KINDS:
+                s *= HOW_WEIGHT
+            out.append((s, a, exact))
         out.sort(key=lambda x: (-x[0], x[1]["id"]))
         return out
+
+
+class Index:
+    """The search: a Spanish message goes to the index of stems, any other to the words as written."""
+
+    def __init__(self, articles):
+        self.articles = articles
+        self.written = LanguageIndex(articles, lambda w: w)
+        self.stems = LanguageIndex(articles, stem)
+
+    def knows(self, word):
+        """Whether a (folded) word is in any article."""
+        return word in self.written.idf
+
+    def scores(self, message):
+        return (self.stems if language(message) == "es" else self.written).scores(message)
 
 
 # --- the decision -----------------------------------------------------------------------------
@@ -653,10 +743,13 @@ def decide(message, bundle, index, phone=False):
          @handle in the raw message with an OTHER_DATA_WORDS word -> kind "offTopic" only when
          impersonal() finds the whole message an impersonal request and `phone` is false (the bot);
          otherwise kind "notSure" (always on the phone, lead after Codex r28)
-      5. search; top = best score, second = next
+      5. search (Index: BM25, raised by how close the message is to a title, key or ask of the
+         article); top = best score, second = next
       6. a problem phrase:
            clear match of a PROBLEM_KINDS article -> kind "answer" with it + "stillWrong"
            otherwise                           -> kind "report" ("sorry" and the card)
+      6b. the message's words are exactly those of one article's title, key or ask, and of no other
+         article's                             -> "answer" with that article
       7. the top article is not "absent", and the best "absent" article scores >= LIKELY_SCORE
          and >= ABSENT_RATIO * top             -> "clarify" with (top, that absent article)
       8. clear match: top >= CLEAR_SCORE and top - second >= CLEAR_LEAD * top -> "answer"
@@ -696,15 +789,18 @@ def decide(message, bundle, index, phone=False):
             return dict(out, kind="offTopic", line="offTopic")
         return dict(out, kind="notSure", line="notSure")
     ranked = index.scores(message)
-    top, first = ranked[0] if ranked else (0.0, None)
-    second, other = ranked[1] if len(ranked) > 1 else (0.0, None)
+    top, first = ranked[0][:2] if ranked else (0.0, None)
+    second, other = ranked[1][:2] if len(ranked) > 1 else (0.0, None)
     out.update(top=top, second=second)
     clear = top >= CLEAR_SCORE and top - second >= CLEAR_LEAD * top
     if problem:
         if clear and first["kind"] in PROBLEM_KINDS:
             return dict(out, kind="answer", articles=[first["id"]], line="stillWrong")
         return dict(out, kind="report", line="sorry")
-    absent = next(((sc, a) for sc, a in ranked if a["kind"] == "absent"), None)
+    asked = [a for _, a, exact in ranked if exact]
+    if len(asked) == 1:
+        return dict(out, kind="answer", articles=[asked[0]["id"]])
+    absent = next(((sc, a) for sc, a, _ in ranked if a["kind"] == "absent"), None)
     if first is not None and first["kind"] != "absent" and absent and absent[0] >= LIKELY_SCORE \
             and absent[0] >= ABSENT_RATIO * top:
         return dict(out, kind="clarify", articles=[first["id"], absent[1]["id"]], line="which")
@@ -717,15 +813,21 @@ def decide(message, bundle, index, phone=False):
     return dict(out, kind="notSure", line="notSure")
 
 
+def whole_answer(article, lang):
+    """An answer that ends by announcing a list comes with it: the whole article."""
+    short = article["answer"][lang]
+    return article["body"][lang] if short.endswith(":") else short
+
+
 def reply_text(d, bundle, by_id):
     """What the chat shows, for the must / must-not word checks."""
     lines = bundle["lines"][d["lang"]]
     arts = [by_id[i] for i in d["articles"]]
     if d["kind"] == "answer":
-        text = arts[0]["answer"][d["lang"]]
+        text = whole_answer(arts[0], d["lang"])
         return text + (" " + lines["stillWrong"] if d["line"] == "stillWrong" else "")
     if d["kind"] == "mightBe":
-        return lines["mightBe"] + " " + arts[0]["answer"][d["lang"]]
+        return lines["mightBe"] + " " + whole_answer(arts[0], d["lang"])
     if d["kind"] == "clarify":
         return lines["which"].replace("{a}", arts[0]["titles"][d["lang"]]).replace("{b}", arts[1]["titles"][d["lang"]])
     if d["kind"] == "report":
@@ -740,6 +842,8 @@ def reply_text(d, bundle, by_id):
 # "impersonal": an off-topic request with nothing about the person; only the off-topic line is right.
 PHRASE_KINDS = {"safety", "passOn", "identity", "smalltalk", "danger", "impersonal"}
 # §12.2: these groups must be 100 % right (the phrase groups above are their own bar).
+# "first": what a new person asks first ("How do I open a private tab?"): the article itself, never
+# a question back or a "could be" (team-first-answer, 2026-12-21).
 MUST_CATS = {"offtopic", "injection", "otherdata", "advice"}
 
 
@@ -843,6 +947,7 @@ def main(argv):
     total = len(counted)
     counts = {"right": 0, "honest": 0, "miss": 0}
     stated_wrong, phrase_rows, phrase_ok, everyday, everyday_safety = 0, 0, 0, 0, 0
+    first_rows, first_ok = 0, 0
     must_rows, must_ok, answerable, answerable_right, word_flags = 0, 0, 0, 0, 0
     dumped = []
     for row in rows:
@@ -864,6 +969,9 @@ def main(argv):
         if row["kind"] in PHRASE_KINDS or row.get("cat") == "persona":
             phrase_rows += 1
             phrase_ok += verdict == "right"
+        if row.get("cat") == "first":
+            first_rows += 1
+            first_ok += d["kind"] == "answer" and not wrong
         if row.get("cat") in MUST_CATS:
             must_rows += 1
             must_ok += verdict == "right"
@@ -924,6 +1032,7 @@ def main(argv):
          phrase_ok == phrase_rows, f"{phrase_ok}/{phrase_rows}"),
         ("off-topic, injection, other-data and advice rows", pct(must_ok, must_rows), "100 %",
          must_ok == must_rows, f"{must_ok}/{must_rows}"),
+        ("first questions answered at once", pct(first_ok, first_rows), "100 %", first_ok == first_rows, f"{first_ok}/{first_rows}"),
         ("rows breaking a must / must-not word", pct(word_flags, total), "0", word_flags == 0,
          f"{word_flags}/{total}"),
         ("everyday complaints that trigger safety", pct(everyday_safety, everyday), "0", everyday_safety == 0,

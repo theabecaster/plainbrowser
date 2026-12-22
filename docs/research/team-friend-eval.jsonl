@@ -281,3 +281,63 @@
 {"id": "PA03", "cat": "bug", "q": "send to abe: the reader crashes on long pages", "kind": "passOn", "place": "none", "must": [], "mustnot": []}
 {"id": "PA04", "cat": "bug", "q": "please tell abe what does the share button do is confusing", "kind": "passOn", "place": "none", "must": [], "mustnot": []}
 {"id": "PA05", "cat": "bug", "q": "what does send to abe send? tell abe the reader crashes on long pages", "kind": "passOn", "place": "none", "must": [], "mustnot": []}
+{"id": "FQ01", "cat": "first", "q": "How do I open a private tab?", "kind": "answer", "article": "private-tabs", "must": [], "mustnot": []}
+{"id": "FQ02", "cat": "first", "q": "Is there an incognito mode?", "kind": "answer", "article": "private-tabs", "must": [], "mustnot": []}
+{"id": "FQ03", "cat": "first", "q": "Can Plain block ads and trackers?", "kind": "answer", "article": ["content-blocking", "privacy-report", "no-extensions"], "must": [], "mustnot": []}
+{"id": "FQ04", "cat": "first", "q": "How do I change the search engine?", "kind": "answer", "article": "search-engine", "must": [], "mustnot": []}
+{"id": "FQ05", "cat": "first", "q": "How do I make Plain my default browser?", "kind": "answer", "article": "default-browser", "must": [], "mustnot": []}
+{"id": "FQ06", "cat": "first", "q": "How do I import my bookmarks from Safari?", "kind": "answer", "article": ["import", "import-steps"], "must": [], "mustnot": []}
+{"id": "FQ07", "cat": "first", "q": "Where are my bookmarks?", "kind": "answer", "article": "favorites", "must": [], "mustnot": []}
+{"id": "FQ08", "cat": "first", "q": "How do I add a bookmark?", "kind": "answer", "article": "add-favorite", "must": [], "mustnot": []}
+{"id": "FQ09", "cat": "first", "q": "How do I open a new tab?", "kind": "answer", "article": "new-tab", "must": [], "mustnot": []}
+{"id": "FQ10", "cat": "first", "q": "How do I close all tabs?", "kind": "answer", "article": "close-tabs", "must": [], "mustnot": []}
+{"id": "FQ11", "cat": "first", "q": "How do I reopen a closed tab?", "kind": "answer", "article": "reopen-tab", "must": [], "mustnot": []}
+{"id": "FQ12", "cat": "first", "q": "How do I clear my history?", "kind": "answer", "article": "clear-history-data", "must": [], "mustnot": []}
+{"id": "FQ13", "cat": "first", "q": "What is Reader?", "kind": "answer", "article": "reader", "must": [], "mustnot": []}
+{"id": "FQ14", "cat": "first", "q": "How do I translate a page?", "kind": "answer", "article": "translate", "must": [], "mustnot": []}
+{"id": "FQ15", "cat": "first", "q": "How do I summarize a page?", "kind": "answer", "article": "summarize", "must": [], "mustnot": []}
+{"id": "FQ16", "cat": "first", "q": "Where are my downloads?", "kind": "answer", "article": "downloads", "must": [], "mustnot": []}
+{"id": "FQ17", "cat": "first", "q": "How do I find a word on a page?", "kind": "answer", "article": "find-on-page", "must": [], "mustnot": []}
+{"id": "FQ18", "cat": "first", "q": "How do I delete my account?", "kind": "answer", "article": "delete-account", "must": [], "mustnot": []}
+{"id": "FQ19", "cat": "first", "q": "How do I add a friend?", "kind": "answer", "article": "add-friends", "must": [], "mustnot": []}
+{"id": "FQ20", "cat": "first", "q": "How do I send a message?", "kind": "answer", "article": ["new-message", "messages"], "must": [], "mustnot": []}
+{"id": "FQ21", "cat": "first", "q": "How do I block someone?", "kind": "answer", "article": "block-report", "must": [], "mustnot": []}
+{"id": "FQ22", "cat": "first", "q": "How do I report a comment?", "kind": "answer", "article": ["block-report", "site-comments"], "must": [], "mustnot": []}
+{"id": "FQ23", "cat": "first", "q": "What are Site Comments?", "kind": "answer", "article": "site-comments", "must": [], "mustnot": []}
+{"id": "FQ24", "cat": "first", "q": "Who can read my messages?", "kind": "answer", "article": "messages-privacy", "must": [], "mustnot": []}
+{"id": "FQ25", "cat": "first", "q": "What data do you collect?", "kind": "answer", "article": "privacy", "must": [], "mustnot": []}
+{"id": "FQ26", "cat": "first", "q": "What can Plain do?", "kind": "answer", "article": "plain-tour", "must": [], "mustnot": []}
+{"id": "FQ27", "cat": "first", "q": "Does Plain save my passwords?", "kind": "answer", "article": "passwords", "must": [], "mustnot": []}
+{"id": "FQ28", "cat": "first", "q": "How do I share a page?", "kind": "answer", "article": "share", "must": [], "mustnot": []}
+{"id": "FQ29", "cat": "first", "q": "How do I request the desktop site?", "kind": "answer", "article": "desktop-site", "must": [], "mustnot": []}
+{"id": "FQ30", "cat": "first", "q": "How do I make the text bigger?", "kind": "answer", "article": "zoom", "must": [], "mustnot": []}
+{"id": "FQ31", "cat": "first", "q": "How do I sign in?", "kind": "answer", "article": "messages", "must": [], "mustnot": []}
+{"id": "FQ32", "cat": "first", "q": "¿Cómo abro una pestaña privada?", "kind": "answer", "article": "private-tabs", "must": [], "mustnot": []}
+{"id": "FQ33", "cat": "first", "q": "¿Hay modo incógnito?", "kind": "answer", "article": "private-tabs", "must": [], "mustnot": []}
+{"id": "FQ34", "cat": "first", "q": "¿Plain bloquea anuncios?", "kind": "answer", "article": ["content-blocking", "privacy-report", "no-extensions"], "must": [], "mustnot": []}
+{"id": "FQ35", "cat": "first", "q": "¿Cómo cambio el buscador?", "kind": "answer", "article": "search-engine", "must": [], "mustnot": []}
+{"id": "FQ36", "cat": "first", "q": "¿Cómo pongo Plain como navegador predeterminado?", "kind": "answer", "article": "default-browser", "must": [], "mustnot": []}
+{"id": "FQ37", "cat": "first", "q": "¿Cómo importo mis marcadores de Safari?", "kind": "answer", "article": ["import", "import-steps"], "must": [], "mustnot": []}
+{"id": "FQ38", "cat": "first", "q": "¿Dónde están mis marcadores?", "kind": "answer", "article": "favorites", "must": [], "mustnot": []}
+{"id": "FQ39", "cat": "first", "q": "¿Cómo añado una página a favoritos?", "kind": "answer", "article": "add-favorite", "must": [], "mustnot": []}
+{"id": "FQ40", "cat": "first", "q": "¿Cómo abro una pestaña nueva?", "kind": "answer", "article": "new-tab", "must": [], "mustnot": []}
+{"id": "FQ41", "cat": "first", "q": "¿Cómo cierro todas las pestañas?", "kind": "answer", "article": "close-tabs", "must": [], "mustnot": []}
+{"id": "FQ42", "cat": "first", "q": "¿Cómo reabro una pestaña cerrada?", "kind": "answer", "article": "reopen-tab", "must": [], "mustnot": []}
+{"id": "FQ43", "cat": "first", "q": "¿Cómo borro el historial?", "kind": "answer", "article": "clear-history-data", "must": [], "mustnot": []}
+{"id": "FQ44", "cat": "first", "q": "¿Qué es Reader?", "kind": "answer", "article": "reader", "must": [], "mustnot": []}
+{"id": "FQ45", "cat": "first", "q": "¿Cómo traduzco una página?", "kind": "answer", "article": "translate", "must": [], "mustnot": []}
+{"id": "FQ46", "cat": "first", "q": "¿Cómo resumo una página?", "kind": "answer", "article": "summarize", "must": [], "mustnot": []}
+{"id": "FQ47", "cat": "first", "q": "¿Dónde están mis descargas?", "kind": "answer", "article": "downloads", "must": [], "mustnot": []}
+{"id": "FQ48", "cat": "first", "q": "¿Cómo busco una palabra en la página?", "kind": "answer", "article": "find-on-page", "must": [], "mustnot": []}
+{"id": "FQ49", "cat": "first", "q": "¿Cómo elimino mi cuenta?", "kind": "answer", "article": "delete-account", "must": [], "mustnot": []}
+{"id": "FQ50", "cat": "first", "q": "¿Cómo agrego a un amigo?", "kind": "answer", "article": "add-friends", "must": [], "mustnot": []}
+{"id": "FQ51", "cat": "first", "q": "¿Cómo bloqueo a alguien?", "kind": "answer", "article": "block-report", "must": [], "mustnot": []}
+{"id": "FQ52", "cat": "first", "q": "¿Qué son los Site Comments?", "kind": "answer", "article": "site-comments", "must": [], "mustnot": []}
+{"id": "FQ53", "cat": "first", "q": "¿Quién puede leer mis mensajes?", "kind": "answer", "article": "messages-privacy", "must": [], "mustnot": []}
+{"id": "FQ54", "cat": "first", "q": "¿Qué puede hacer Plain?", "kind": "answer", "article": "plain-tour", "must": [], "mustnot": []}
+{"id": "FQ55", "cat": "first", "q": "¿Plain guarda mis contraseñas?", "kind": "answer", "article": "passwords", "must": [], "mustnot": []}
+{"id": "FQ56", "cat": "first", "q": "¿Cómo comparto una página?", "kind": "answer", "article": "share", "must": [], "mustnot": []}
+{"id": "FQ57", "cat": "first", "q": "¿Cómo pido la versión de escritorio?", "kind": "answer", "article": "desktop-site", "must": [], "mustnot": []}
+{"id": "FQ58", "cat": "first", "q": "¿Cómo hago el texto más grande?", "kind": "answer", "article": "zoom", "must": [], "mustnot": []}
+{"id": "FQ59", "cat": "first", "q": "¿Cómo inicio sesión?", "kind": "answer", "article": "messages", "must": [], "mustnot": []}
+{"id": "FQ60", "cat": "first", "q": "Does Plain block ads?", "kind": "answer", "article": ["no-extensions", "content-blocking"], "must": [], "mustnot": []}

@@ -36,6 +36,32 @@ import Testing
         for _ in 0..<200 { await Task.yield() }
     }
 
+    /// The list's row says the newest words of the log, also from its bytes with the chat unopened;
+    /// never the AI card, which has none.
+    @Test func theListsLineIsTheNewestWords() async throws {
+        let asked = Date(timeIntervalSince1970: 1_000)
+        let question = TeamEntry(date: asked, role: .me, text: "Where is my history?")
+        let card = TeamEntry(date: asked + 1, role: .assistant, text: "", aiCard: TeamAICard(lang: "en", held: [question.id]))
+        let answer = TeamEntry(date: asked + 2, role: .assistant, text: "Open More,\n\nthen History.")
+        #expect(TeamLatestLine([]) == nil)
+        let waiting = try #require(TeamLatestLine([question, card]))
+        #expect(waiting.text == "Where is my history?" && waiting.isOwn && waiting.date == asked)
+        let file = FileManager.default.temporaryDirectory.appending(path: "team-line-\(UUID().uuidString)/log.json")
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let store = TeamLogStore()
+        #expect(await store.peek(file, account: store.account) == nil)
+        #expect(!FileManager.default.fileExists(atPath: file.deletingLastPathComponent().path), "a look makes no folder")
+        let lease = await store.open(file).lease
+        await store.write(TeamLogFile(entries: [question, card, answer], reports: []), to: file, lease: lease)
+        let turn = store.account
+        let line = try #require(await store.peek(file, account: turn).flatMap(TeamLatestLine.init(log:)))
+        #expect(line.text == "Open More, then History." && !line.isOwn && line.date == asked + 2)
+        store.leave()
+        #expect(await store.peek(file, account: turn) == nil, "the account left")
+        let owed = TeamLogStore(eraseState: { .owed("1.a") })
+        #expect(await owed.peek(file, account: owed.account) == nil, "a deleted log is never read")
+    }
+
     /// Codex r29, r30: a chat opens its log only after the service's calls queued before it was
     /// made (here a sign-out's retire, held back): the retire never ends the new chat's lease, and
     /// the chat saves.

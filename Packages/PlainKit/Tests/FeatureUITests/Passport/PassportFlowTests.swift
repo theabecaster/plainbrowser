@@ -65,7 +65,7 @@ final class RecordedMusic: PassportMusic {
     @Test func newAccountWithApple_handleThenPrint() async {
         let flow = flow()
         #expect(flow.stage == .offer)
-        #expect(flow.offerLine == "Message friends who use Plain.")
+        #expect(flow.offerLine == "Message friends and comment on any site.")
         await flow.continueWithApple()
         // Sign-up is open: one Apple sheet, then the handle.
         #expect(flow.stage == .handle)

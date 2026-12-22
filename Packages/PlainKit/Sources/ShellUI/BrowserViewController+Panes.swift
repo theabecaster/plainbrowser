@@ -622,7 +622,7 @@ extension BrowserViewController {
         duo.sidebar?.reloadTabs()
         duo.strip?.reloadTabs()
         view.setNeedsLayout()
-        Motion.animate(Motion.urlFocus) { self.view.layoutIfNeeded() }
+        Motion.animate(Motion.even(Motion.urlFocusSpring), changes: { self.view.layoutIfNeeded() })
         expandChrome(animated: true)
         session.pool.defaultPaneSize = webContainer.bounds.size
     }

@@ -192,7 +192,7 @@ public final class SystemAccessMonitor {
         return result
     }
 
-    nonisolated static func map(_ status: AVAuthorizationStatus) -> SystemAccess {
+    nonisolated public static func map(_ status: AVAuthorizationStatus) -> SystemAccess {
         switch status {
         case .authorized: .allowed
         case .denied: .denied

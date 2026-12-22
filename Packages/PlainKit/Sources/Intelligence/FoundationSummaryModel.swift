@@ -81,7 +81,7 @@ public final class FoundationSummaryModel: SummaryModel {
             let body = try await model.tokenCount(for: Prompt(prompt))
             return instructions + body
         } catch {
-            logger.error("token count failed: \(String(describing: type(of: error)), privacy: .public)")
+            logger.error("token count failed: \(Self.codes(error), privacy: .public)")
             return nil
         }
     }
@@ -124,7 +124,7 @@ public final class FoundationSummaryModel: SummaryModel {
                     continuation.finish(throwing: CancellationError())
                 } catch {
                     let mapped = Self.map(error)
-                    logger.error("summary failed: \(String(describing: mapped), privacy: .public)")
+                    logger.error("summary failed: \(String(describing: mapped), privacy: .public) \(Self.codes(error), privacy: .public)")
                     continuation.finish(throwing: mapped)
                 }
             }
@@ -140,14 +140,24 @@ public final class FoundationSummaryModel: SummaryModel {
             case .contextSizeExceeded: return .contextExceeded
             case .rateLimited: return .busy
             case .timeout: return .timedOut
-            // Capability, transcript and guide errors are Plain's own mistakes: the generic line.
-            default: return .failed
+            // Plain's own mistakes: the generic line.
+            case .unsupportedCapability, .unsupportedTranscriptContent, .unsupportedGenerationGuide: return .failed
+            // A failure of the model service that the framework has no case for.
+            default: return .interrupted
             }
         }
         // A fresh session per request makes this rare (a prewarmed session reused too soon).
-        if let error = error as? LanguageModelSession.Error, error == .concurrentRequests { return .busy }
+        if let error = error as? LanguageModelSession.Error { return error == .concurrentRequests ? .busy : .failed }
         if error is SystemLanguageModel.Error { return .unavailable }
-        return .failed
+        return .interrupted
+    }
+
+    /// The error's domain and code, and those of the errors under it, for the log. Never its
+    /// description, which can quote the request.
+    nonisolated static func codes(_ error: any Error) -> String {
+        let error = error as NSError
+        let own = "\(error.domain) \(error.code)"
+        return ([own] + error.underlyingErrors.map { codes($0) }).joined(separator: " < ")
     }
 }
 #endif

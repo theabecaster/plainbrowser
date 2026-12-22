@@ -944,10 +944,17 @@ extension BrowserViewController {
         let fromPane = (view.effectiveUserInterfaceLayoutDirection == .rightToLeft ? -1 : 1) * CGFloat(FixedChoices.messagesPageArrivalTravel)
         page.alpha = CGFloat(FixedChoices.messagesPageArrivalDim)
         if !Motion.prefersCrossfade { page.transform = CGAffineTransform(translationX: fromPane, y: 0) }
-        UIView.animate(Motion.surfaceArrive) {
+        let arrive = {
             page.alpha = 1
             page.transform = .identity
         }
+        // Reduce Motion: only the dim lifts.
+        guard !Motion.prefersCrossfade else {
+            return UIView.animate(
+                withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: arrive
+            )
+        }
+        Motion.animate(Motion.even(Motion.surfaceArriveSpring), changes: arrive)
     }
 
     /// A link in the pane's Reader or a History row: it opens in the page, which comes back

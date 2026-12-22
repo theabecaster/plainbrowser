@@ -411,6 +411,13 @@ public enum FixedChoices {
     /// (`UIApplication.isDefault(_:)`), so at least two stay for the return from Settings after
     /// the card's button (the ask that matters most).
     public static let defaultBrowserScheduledAnswers = 2
+    /// The intro's default page asks the system after at most 2 trips to Settings. With the ask
+    /// after the splash that is three of the year's four answers, so one is left for later. A third
+    /// trip still opens Settings; its return only offers the way on.
+    public static let defaultBrowserIntroTrips = 2
+    /// And only while fewer than 3 answers came in the last year: someone who used Plain before the
+    /// page existed may have spent some, and one of the four still stays for later.
+    public static let defaultBrowserIntroAnswers = 3
     /// After a rate-limit error without a retry date, or any other failure, Plain waits a day
     /// before asking again (meanwhile the last answer, or else the card, stands): failures don't
     /// repeat on every return to the app.
@@ -830,10 +837,29 @@ public enum FixedChoices {
     /// A flick down this fast (points per second) collapses the search sheet from anywhere, and a
     /// flick up this fast keeps it: the tab cards' flick, so one hand speed means "throw" everywhere.
     public static let searchSheetFlickVelocity = 500.0
-    /// Dictation in the search field stops after this long without a new word, as the keyboard's
-    /// own dictation does: long enough for a breath, short enough that the field is not left
-    /// listening.
-    public static let dictationQuietEnd = Duration.seconds(2)
+    /// Dictation in the search field stops after this long without a new word, before or after
+    /// speech: the limit Apple documents for the keyboard's own dictation. A pause to think never
+    /// ends it, and a forgotten microphone does not stay open. Was 2 s (until 2026-12-21).
+    public static let dictationQuietEnd = Duration.seconds(30)
+    /// Nothing heard at all for this long after the tap: the microphone swells once, to say that it
+    /// still listens. About when people expect something to happen (Chrome's voice search gives up
+    /// at 8 s), and over twice the slowest pause Apple measured in people who stutter (3.84 s).
+    public static let dictationNudge = Duration.seconds(8)
+    /// A result this long after the one before it can start a new utterance; a correction of the
+    /// words on screen comes sooner.
+    public static let dictationPause = Duration.seconds(1)
+    /// A recogniser that ends by itself is followed by a new one on the same microphone; two in a
+    /// row that lasted less than this mean it cannot run.
+    public static let dictationShortRun = Duration.seconds(1)
+    /// How long haptics are let through the open microphone for the nudge's one.
+    public static let dictationHapticWindow = Duration.milliseconds(400)
+    /// "Dictation is off. Tap the mic on the keyboard to turn it on." stays this long: two lines to
+    /// read and a key to find.
+    public static let dictationOffToastDuration = Duration.seconds(8)
+    /// Dictation that was stopped says when its recogniser and microphone are free; a summary loads
+    /// its model then. Without word from the system Plain goes on after this long: the pages are
+    /// still being read, so nobody waits for it.
+    public static let dictationReleaseLimit = Duration.seconds(1)
     /// A web address on the pasteboard is offered ("Open Copied Link") only this long after Plain
     /// first sees it, as Chrome does: an old copy is no longer an intention.
     public static let copiedLinkFreshness: TimeInterval = 10 * 60
@@ -1253,6 +1279,10 @@ public enum FixedChoices {
     /// On a phone with a Dynamic Island a full sheet's handle clears it anyway (top at y 62); one
     /// rule for all is simpler.
     public static let fittedSheetTopGap: Double = 28
+    /// How far above the window's bottom edge UIKit floats a bottom sheet (measured on the Duo's
+    /// outer screen, 2026-12-21: a 461 pt detent over a 34 pt safe area has its top at y 175 of
+    /// 678). A sheet that must start below the system's clock and battery ring counts it.
+    public static let floatingSheetInset: Double = 8
     /// The top bar's address pill at its widest: about Safari's address field there. Wider, an
     /// address reads as a sentence across the screen and the buttons drift from it.
     public static let topBarPillMaxWidth: Double = 560
@@ -1786,6 +1816,11 @@ public enum FixedChoices {
     /// writing a point: Plain waits this long and asks once more, before saying so. A second
     /// is enough for a concurrent request to end and short enough to stay inside "Writing…".
     public static let summaryRetryBackoff = Duration.seconds(1)
+    /// A model that sends nothing for this long is stuck: the run counts it as out of time (asked
+    /// once more, then its line with Try Again) instead of leaving "Writing…" up for good. Over
+    /// twice the slowest start expected: about 5 s to read a full 8,192-token context, at Apple's
+    /// published 0.6 ms a token.
+    public static let summaryModelSilence = Duration.seconds(12)
     /// The one retry starts only within this time from the run's start: past it, the user has
     /// waited long enough and the line shows, with Try Again.
     public static let summaryRecoveryWindow = Duration.seconds(20)

@@ -36,7 +36,7 @@ import Testing
 
     @Test func signedOutIsTheWayInWithTheSignInPagesWords() {
         let row = SettingsPassportContent(account: .signedOut, name: "")
-        #expect(row == SettingsPassportContent(showsAvatar: false, title: "Messages", subtitle: "Message friends who use Plain."))
+        #expect(row == SettingsPassportContent(showsAvatar: false, title: "Messages", subtitle: "Message friends and comment on any site."))
     }
 
     @Test func everyStateWithoutAnAccountSaysWhatItNeeds() {

@@ -1,8 +1,9 @@
 import Foundation
 
-// Layer 1's search (design §4.3, §18): BM25 over the build's articles, on the phone, in a few
-// milliseconds. One index for every language (each language's keys and the Spanish answers are
-// in it); the message's language only picks which answer shows. A port of the reference,
+// Layer 1's search (design §4.3, §18): BM25 over the build's articles, raised by how close the
+// question is to one an article already names (its titles, keys and asks), on the phone, in a few
+// milliseconds. Each index holds every language; the message's language picks which answer shows,
+// and whether words are read by their Spanish stems. A port of the reference,
 // scripts/help-eval.py, constant for constant; HelpEvalParityTests checks both agree on every
 // eval row.
 
@@ -55,6 +56,24 @@ public enum HelpText {
     /// The search terms of `s`: its words, stop words out. Mirrors `search_words`.
     public static func terms(_ s: String) -> [String] {
         words(s).filter { !stopWords.contains($0) }
+    }
+
+    /// `s` cut after each ".", "!", "?" or ";" that a space follows. Mirrors `SENTENCE_END`.
+    static func sentences(_ s: String) -> [String] {
+        var out = [""]
+        for c in s {
+            if c.isWhitespace, let last = out.last?.last, ".!?;".contains(last) { out.append("") } else { out[out.count - 1].append(c) }
+        }
+        return out
+    }
+
+    /// A folded word without its Spanish ending; stop words stay whole. Mirrors `stem`.
+    @Sendable static func stem(_ word: String) -> String {
+        guard word.count >= FixedChoices.helpStemMinLength, !stopWords.contains(word) else { return word }
+        for ending in FixedChoices.helpSpanishEndings where word.hasSuffix(ending) && word.count - ending.count >= FixedChoices.helpStemKeep {
+            return String(word.dropLast(ending.count))
+        }
+        return word
     }
 
     /// Folded words that mark a message as Spanish on their own ("Hola", "Gracias"). Mirrors
@@ -116,54 +135,164 @@ public enum HelpText {
     }
 }
 
-/// The index of one bundle. Built once (off the main thread), then read-only. Mirrors `Index`.
+/// The index of one bundle. Built once (off the main thread), then read-only. A Spanish message is
+/// searched by stems, any other by the words as written. Mirrors `Index`.
 public struct HelpIndex: Sendable {
     public struct Hit: Sendable, Equatable {
         public var article: Int
         public var score: Double
+        /// One of the article's titles, keys or asks has exactly the message's words.
+        public var isAsked = false
     }
 
-    private let bags: [[String: Int]]
-    private let lengths: [Double]
-    private let ids: [String]
-    private let idf: [String: Double]
-    private let averageLength: Double
+    private let written: LanguageIndex
+    private let stems: LanguageIndex
 
     public init(_ bundle: HelpBundle) {
-        var bags: [[String: Int]] = []
-        var lengths: [Double] = []
-        var df: [String: Int] = [:]
-        for article in bundle.articles {
-            var bag: [String: Int] = [:]
-            func add(_ text: String, _ weight: Int) {
-                for w in HelpText.terms(text) { bag[w, default: 0] += weight }
-            }
-            add(article.title, FixedChoices.helpTitleWeight)
-            for lang in ["en", "es"] {
-                for key in article.keys[lang] ?? [] { add(key, FixedChoices.helpKeysWeight) }
-            }
-            add(article.body["en"] ?? "", FixedChoices.helpBodyWeight)
-            add(article.answer["es"] ?? "", FixedChoices.helpBodyWeight)
-            bags.append(bag)
-            lengths.append(Double(bag.values.reduce(0, +)))
-            for w in bag.keys { df[w, default: 0] += 1 }
-        }
-        let n = Double(bundle.articles.count)
-        self.bags = bags
-        self.lengths = lengths
-        ids = bundle.articles.map(\.id)
-        idf = df.mapValues { log(1 + (n - Double($0) + 0.5) / (Double($0) + 0.5)) }
-        averageLength = lengths.isEmpty ? 1 : lengths.reduce(0, +) / Double(lengths.count)
+        let texts = bundle.articles.map(LanguageIndex.Texts.init)
+        written = LanguageIndex(texts) { $0 }
+        stems = LanguageIndex(texts, form: HelpText.stem)
     }
 
     /// Whether some article has this (folded) word. Mirrors `Index.knows`.
-    public func knows(_ word: String) -> Bool { idf[word] != nil }
+    public func knows(_ word: String) -> Bool { written.knows(word) }
 
     /// Every article by score, best first; ties by article id. Mirrors `Index.scores`.
     public func scores(_ query: String) -> [Hit] {
-        let terms = Set(HelpText.terms(query)).sorted()
+        (HelpText.language(of: query) == "es" ? stems : written).scores(HelpText.words(query))
+    }
+}
+
+/// BM25 over the articles and the phrases each one names, with every word through `form`. Mirrors
+/// `LanguageIndex`.
+private struct LanguageIndex: Sendable {
+    /// One article's words, folded once for both indexes.
+    struct Texts {
+        var id: String
+        var kind: HelpArticle.Kind
+        /// The searched fields and their weights.
+        var fields: [(words: [String], weight: Int)]
+        /// Titles, keys and asks, stop words in.
+        var phrases: [[String]]
+        /// The sentences of its answers, stop words in.
+        var sentences: [[String]]
+
+        init(_ article: HelpArticle) {
+            id = article.id
+            kind = article.kind
+            let keys = ["en", "es"].map { (article.keys[$0] ?? []).map(HelpText.words) }
+            fields = [(HelpText.words(article.title), FixedChoices.helpTitleWeight)]
+            fields += keys.joined().map { ($0, FixedChoices.helpKeysWeight) }
+            fields.append((HelpText.words(article.body["en"] ?? ""), FixedChoices.helpBodyWeight))
+            fields.append((HelpText.words(article.answer["es"] ?? ""), FixedChoices.helpBodyWeight))
+            phrases = ["en", "es"].map { HelpText.words(article.title(in: $0)) }
+            sentences = ["en", "es"].flatMap { HelpText.sentences(article.answer[$0] ?? "").map(HelpText.words) }
+            for (lang, keys) in zip(["en", "es"], keys) { phrases += keys + (article.asks[lang] ?? []).map(HelpText.words) }
+        }
+    }
+
+    private struct Phrase {
+        var article: Int
+        var weight: Double
+        var count: Int
+    }
+
+    private let form: @Sendable (String) -> String
+    private let bags: [[String: Int]]
+    private let lengths: [Double]
+    private let ids: [String]
+    private let kinds: [HelpArticle.Kind]
+    private let idf: [String: Double]
+    private let unknown: Double
+    private let averageLength: Double
+    private let phrases: [Phrase]
+    /// The phrases each word is in, so a question reads only those that share a word with it.
+    private let phrasesByWord: [String: [Int]]
+    /// Per article, the words of each sentence of its answers.
+    private let sentences: [[Set<String>]]
+
+    init(_ texts: [Texts], form: @escaping @Sendable (String) -> String) {
+        self.form = form
+        var bags: [[String: Int]] = []
+        var df: [String: Int] = [:]
+        for article in texts {
+            var bag: [String: Int] = [:]
+            for (words, weight) in article.fields {
+                for w in words where !HelpText.stopWords.contains(w) { bag[form(w), default: 0] += weight }
+            }
+            bags.append(bag)
+            for w in bag.keys { df[w, default: 0] += 1 }
+        }
+        let n = Double(texts.count)
+        let idf = df.mapValues { log(1 + (n - Double($0) + 0.5) / (Double($0) + 0.5)) }
+        let unknown = log(1 + (n + 0.5) / 0.5)
+        let lengths = bags.map { Double($0.values.reduce(0, +)) }
+        var phrases: [Phrase] = []
+        var byWord: [String: [Int]] = [:]
+        for (i, article) in texts.enumerated() {
+            for words in Set(article.phrases.map { Set($0.map(form)) }) where !words.isEmpty {
+                for w in words { byWord[w, default: []].append(phrases.count) }
+                phrases.append(Phrase(article: i, weight: Self.weight(words, idf: idf, unknown: unknown), count: words.count))
+            }
+        }
+        self.bags = bags
+        self.lengths = lengths
+        ids = texts.map(\.id)
+        kinds = texts.map(\.kind)
+        self.idf = idf
+        self.unknown = unknown
+        averageLength = lengths.isEmpty ? 1 : lengths.reduce(0, +) / n
+        self.phrases = phrases
+        phrasesByWord = byWord
+        sentences = texts.map { $0.sentences.map { Set($0.map(form)) } }
+    }
+
+    func knows(_ word: String) -> Bool { idf[word] != nil }
+
+    /// Added in the words' order, as the script does, so both round alike.
+    private static func weight(_ words: Set<String>, idf: [String: Double], unknown: Double) -> Double {
+        words.sorted().reduce(0) { $0 + weight(of: $1, idf: idf, unknown: unknown) }
+    }
+
+    private static func weight(of word: String, idf: [String: Double], unknown: Double) -> Double {
+        HelpText.stopWords.contains(word) ? FixedChoices.helpAskStopWeight : idf[word] ?? unknown
+    }
+
+    /// Per article, how close its closest phrase or answer sentence is to the question (0 to 1), and
+    /// whether a phrase has exactly its words. Mirrors `closeness`.
+    private func closeness(_ question: Set<String>) -> [(close: Double, isAsked: Bool)] {
+        var shared: [Int: (weight: Double, count: Int)] = [:]
+        let weights = question.sorted().map { (word: $0, weight: Self.weight(of: $0, idf: idf, unknown: unknown)) }
+        for (w, weight) in weights {
+            for p in phrasesByWord[w] ?? [] {
+                let before = shared[p] ?? (0, 0)
+                shared[p] = (before.weight + weight, before.count + 1)
+            }
+        }
+        let questionWeight = weights.reduce(0) { $0 + $1.weight }
+        var out = [(close: Double, isAsked: Bool)](repeating: (0, false), count: bags.count)
+        for (p, common) in shared {
+            let phrase = phrases[p]
+            out[phrase.article].close = max(out[phrase.article].close, 2 * common.weight / (questionWeight + phrase.weight))
+            if common.count == phrase.count, common.count == question.count { out[phrase.article].isAsked = true }
+        }
+        guard question.count(where: { !HelpText.stopWords.contains($0) }) >= FixedChoices.helpAnswerMinWords else { return out }
+        for (i, sentences) in sentences.enumerated() {
+            let held = sentences.map { s in weights.reduce(0) { s.contains($1.word) ? $0 + $1.weight : $0 } }.max() ?? 0
+            out[i].close = max(out[i].close, FixedChoices.helpAnswerShare * held / questionWeight)
+        }
+        return out
+    }
+
+    /// - Parameter words: the question's folded words (`HelpText.words`).
+    func scores(_ words: [String]) -> [HelpIndex.Hit] {
+        let terms = Set(words.filter { !HelpText.stopWords.contains($0) }.map(form)).sorted()
+        let isHow = FixedChoices.helpNegations.isDisjoint(with: words)
+            && FixedChoices.helpHowPhrases.contains { HelpText.contains(words, phrase: HelpText.words($0)) }
+        let near = closeness(Set(words.map(form)))
         let k1 = FixedChoices.helpBM25K1, b = FixedChoices.helpBM25B
-        var hits: [Hit] = []
+        let boost = FixedChoices.helpAskBoost, floor = FixedChoices.helpAskFloor
+        var hits: [HelpIndex.Hit] = []
         hits.reserveCapacity(bags.count)
         for (i, bag) in bags.enumerated() {
             var score = 0.0
@@ -171,7 +300,12 @@ public struct HelpIndex: Sendable {
                 guard let f = bag[t].map(Double.init), f > 0 else { continue }
                 score += (idf[t] ?? 0) * f * (k1 + 1) / (f + k1 * (1 - b + b * lengths[i] / averageLength))
             }
-            hits.append(Hit(article: i, score: score))
+            let close = near[i].close
+            score *= (1 + boost * close * close) / (1 + boost / 2)
+            score += FixedChoices.helpAskBonus * max(0, close - floor) / (1 - floor)
+            if kinds[i] == .fix { score *= FixedChoices.helpFixWeight }
+            if isHow, FixedChoices.helpHowKinds.contains(kinds[i]) { score *= FixedChoices.helpHowWeight }
+            hits.append(HelpIndex.Hit(article: i, score: score, isAsked: near[i].isAsked))
         }
         hits.sort { $0.score != $1.score ? $0.score > $1.score : ids[$0.article] < ids[$1.article] }
         return hits

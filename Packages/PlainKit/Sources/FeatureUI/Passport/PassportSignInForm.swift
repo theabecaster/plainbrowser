@@ -105,6 +105,9 @@ struct PassportSignInForm: View {
     /// The scroll view's visible height (with the keyboard up, what is left over it): where the
     /// whole form fits, all of it is kept in view, else the active field and what follows it.
     var room: CGFloat = 0
+    /// The intro's Not Now went out of sight, or came back (`hidesNotNow`): the intro shows one in its
+    /// top row meanwhile.
+    var notNowHidden: ((Bool) -> Void)?
     /// The sheet's page as it shows it (`PassportSignUpView.page`): the form follows it, not the
     /// flow, while the page leaves for another screen. Nil (the intro): the flow.
     var pinned: PassportPage?
@@ -124,7 +127,7 @@ struct PassportSignInForm: View {
     @State private var slack: CGFloat = 0
     /// Not Now steps out of sight while a field is open and it can't be whole over the keyboard
     /// (the accessibility sizes): it is never half under the keys. Its room stays, so nothing
-    /// moves; Skip is the way out meanwhile, and it is back with the keyboard down.
+    /// moves; the intro's top row has the way out meanwhile, and it is back with the keyboard down.
     @State private var hidesNotNow = false
     /// Continue with Apple steps out of sight while a field is open and the whole form can't be in
     /// view over the keyboard: the field goes to the top and Apple is never left half under the
@@ -304,6 +307,7 @@ struct PassportSignInForm: View {
             // typo check, Resend, the spam line when the wait ends) is kept in view too.
             if grew, focus != nil { keepInView(focus, after: 0.1) }
         }
+        .onChange(of: hidesNotNow) { _, hidden in notNowHidden?(hidden) }
         // Outside the measured height: the form's own size never counts it.
         .padding(.bottom, slack)
         .onChange(of: room, initial: true) { _, room in
@@ -440,7 +444,7 @@ struct PassportSignInForm: View {
         default:
             // The heading over the form says what Messages is, on the sheet and the intro alike:
             // the line speaks only after a session ended.
-            if flow.offerLine == "Message friends who use Plain." { return nil }
+            if flow.offerLine == PassportWords.accountLine { return nil }
             return flow.offerLine
         }
     }

@@ -68,6 +68,31 @@ final class PlainTeamStatesCaptureTests: XCTestCase {
         shot("team-spanish-answer")
     }
 
+    /// App Review's phone, 2026-12-21: after Not Now, a first question gets its article at once,
+    /// with one card, never "Did you mean" and the same card twice; "What can Plain do?" gets the
+    /// tour with its list.
+    func testCaptureTheFirstQuestionAfterNotNow() throws {
+        let app = launch("team-ai")
+        XCTAssertTrue(openPlainTeam(app), "Plain Team opens")
+        ask("How do I open a private tab?", in: app)
+        let notNow = app.buttons["team.ai.notNow"].firstMatch
+        XCTAssertTrue(notNow.waitFor(timeout: 8), "the AI card")
+        _ = app.keyboards.firstMatch.waitFor(timeout: 2)
+        XCTAssertTrue(notNow.waitForStableFrame(), "it comes to rest")
+        notNow.tap()
+        let answer = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "then New Private Tab")).firstMatch
+        XCTAssertTrue(answer.waitFor(timeout: 8), "the Private tabs article")
+        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Did you mean")).firstMatch.exists)
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "team.place").matching(NSPredicate(format: "label BEGINSWITH 'Private'")).count, 1)
+        pause(1)
+        shot("team-first-question")
+        ask("What can Plain do?", in: app)
+        let tour = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "ads and trackers are blocked by default")).firstMatch
+        XCTAssertTrue(tour.waitFor(timeout: 8), "the tour with its list")
+        pause(1)
+        shot("team-tour")
+    }
+
     // MARK: Helpers
 
     private func launch(_ scenario: String, extra: [String] = []) -> XCUIApplication {

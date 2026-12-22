@@ -10,12 +10,16 @@ import UIKit
 /// All Core Animation: frames move in one UIKit spring and the sky's colors in a matching layer
 /// animation, so the render server runs them at up to 120 Hz and the main thread only starts them.
 final class DawnView: UIView {
+    /// The sun's radius in the lowest band.
+    static let smallestSun: CGFloat = 10
+
     /// One arrangement of the dawn.
     struct Scene: Equatable {
         /// The window, in this view's coordinates.
         var frame: CGRect
         var cornerRadius: CGFloat
-        /// How far the sun is up: 0 just peeking over the planet, 1 well up in a morning sky.
+        /// How far the sun is up: 0 just peeking over the planet, 1 well up in a morning sky, -1
+        /// under the horizon.
         var rise: CGFloat
         /// The horizon, as a share of the window's height from its top.
         var horizon: CGFloat = 0.72
@@ -113,7 +117,7 @@ final class DawnView: UIView {
         rim.frame = planet.frame.insetBy(dx: -2.5, dy: -2.5)
         rim.layer.cornerRadius = radius + 2.5
         // The sun: small in a narrow band, larger in a tall window; it climbs with `rise`.
-        let sunRadius = min(max(min(size.height, size.width) * 0.09, 10), 34)
+        let sunRadius = min(max(min(size.height, size.width) * 0.09, Self.smallestSun), 34)
         let climb = -0.3 * sunRadius + (horizonY * 0.5 + 0.3 * sunRadius) * scene.rise
         let sunCenter = CGPoint(x: min(size.width * 0.7, scene.sunMaxX - sunRadius), y: horizonY - climb)
         sun.frame = SunArt.sunRect(center: sunCenter, radius: sunRadius)

@@ -474,7 +474,7 @@ extension XCUIApplication {
         XCTAssertTrue(buttons["more"].firstMatch.waitFor(timeout: 3), file: file, line: line)
         let item: XCUIElement
         if barHasNewTab {
-            buttons["newTab"].firstMatch.press(forDuration: 1)
+            buttons["newTab"].firstMatch.press(forDuration: barMenuHold())
             item = buttons[toPrivate ? "newTabMenu.private" : "newTabMenu.regular"]
         } else {
             openTabsMenu()

@@ -23,6 +23,10 @@ public struct SettingsView: View {
     private let autoFill: AutoFillSettingsModel?
     /// The account behind Messages, for the first row; nil (no Messages here) leaves it out.
     private let passport: SettingsPassport?
+    /// Plain can be the default browser and is not known to be it (`DefaultBrowserPrompts`).
+    @State private var offersDefaultBrowser = DefaultBrowserPrompts.showsSettingsRow()
+    /// This window is the active one (`readsSceneFront`).
+    @State private var isFront = false
     /// A Plain Team card's mark: the row it names scrolls into view and pulses once.
     private let mark: PlaceMarkRequest?
 
@@ -86,6 +90,16 @@ public struct SettingsView: View {
         .task { await model.load() }
         .task { await privacyReport?.load() }
         .task { await autoFill?.load() }
+        // Back from the system's Settings, which an iPad can show beside Plain (the browser asks only
+        // on a return to the foreground). Only this window's return: another one's says nothing of
+        // a choice still being made. As the default browser, the row leaves.
+        .readsSceneFront($isFront)
+        .onChange(of: isFront) { _, front in
+            if front, offersDefaultBrowser { Task { await DefaultBrowserPrompts.refreshStatusIfDue() } }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: DefaultBrowserPrompts.changed)) { _ in
+            withAnimation(Motion.orCrossfade(Motion.content)) { offersDefaultBrowser = DefaultBrowserPrompts.showsSettingsRow() }
+        }
         // Clear History and Data empties the report too.
         .onChange(of: model.isClearing) { _, clearing in
             if !clearing { Task { await privacyReport?.load() } }
@@ -96,6 +110,15 @@ public struct SettingsView: View {
     /// a tab list fits.
     private var browsingSection: some View {
         Section {
+            // A door to the system's Settings, where the choice is made; Plain stores nothing.
+            if offersDefaultBrowser {
+                Button { DefaultBrowserPrompts.openSettings() } label: {
+                    SettingsLabel(DefaultBrowserPrompts.cardButtonTitle, glyph: Glyph.open.rawValue)
+                }
+                .accessibilityIdentifier("settings.defaultBrowser")
+                .placeMarkRow("settings.defaultBrowser")
+            }
+
             NavigationLink {
                 SearchEngineView(model: model)
             } label: {

@@ -168,7 +168,7 @@ kind fits, add one here with a reason, and a test in `MotionKindsTests` for the 
 | Popover from a button | `Motion.popoverOpen` / `popoverClose` | 0.28 / 0.18 s | The existing pair |
 | Shared element: a bubble into the viewer, a card into its tab, a row into its card | `Motion.zoomSpring` (a tap: Core Animation; a swipe's release: sampled each frame from the finger's pace) | spring 0.3 s, bounce 0.1 | The tab gallery's zoom: every zoom in Plain lands the same way |
 | A swipe to dismiss that did not commit | `Motion.zoomReturn` (= `cardReturn`) | spring 0.32 s, bounce 0.12 | The finger's momentum earns the slight give |
-| A finger moving something 1:1 | no token: set the values in the gesture's update, with no animation | none | Nothing runs between the finger and the thing. The release then starts its springs at the finger's pace and sets them frame by frame (`SpringDriver`, `SwitcherSettle`). An animation per update (the old `Motion.tracking`) trailed the finger by 30-40 ms at an uneven pace (docs/research/tab-gallery-feel.md) |
+| A finger moving something 1:1 | no token: set the values in the gesture's update, with no animation | none | Nothing runs between the finger and the thing. The release then starts its springs at the finger's pace: frame by frame where a finger catches it often (`SpringDriver`, `SwitcherSettle`), else `Motion.even(_:velocity:)` with `Motion.releaseVelocity` (the swipe back to the opener, Reader's, a chat's swipes). An animation per update (the old `Motion.tracking`) trailed the finger by 30-40 ms at an uneven pace (docs/research/tab-gallery-feel.md) |
 | The tab strip coming back on a move up mid-page (top bar) | no token under the finger: the band's bottom set to the page's travel since the join (`TopChromeGeometry.strip(forBandBottom:reading:)`), after 8 pt up (`FixedChoices.stripRevealDragTravel`); on release the bar's snap (`Motion.toolbarSnap`) or the strip's own (`Motion.stripRelease`), pushing the page by the band's growth | none, then the snap | Motion the finger starts follows the finger; the band never runs ahead of the page under it, so no line slides under the bar; the release finishes from where it is drawn (2026-12-18) |
 | The swipe up's first points on the phone bar, before the pan begins | no token: the swipe's own pose (`SwitcherPreview`, `SwitcherSwipe.pose`) set as the finger moves, from 3 pt up (`FixedChoices.barPreLiftStart`); back on `cardReturn` if it was not a swipe | none | The page answers the first movement, and the swipe takes it from the same place (2026-12-11) |
 | The taught swipe up (§4.6) | the swipe's own transition with no finger: to `switcherHintProgress` (0.16 of the way to the card) over `switcherHintRise` (0.32 s, ease out), back on the swipe's own return | about 0.65 s in all | A finger's pace up, a missed swipe's return down |
@@ -184,7 +184,8 @@ kind fits, add one here with a reason, and a test in `MotionKindsTests` for the 
 | Crossfading two contents in one place (a photo over an initial, a new text) | `Motion.crossfadeDuration` or `suggestionFade` | 0.2 s / 0.12 s linear | Opacities add to one; nothing dims to empty |
 | Reduce Motion, any move | `Motion.animate(_:crossfading:)`, SwiftUI `Motion.orCrossfade(_:)` | 0.2 s crossfade | One fallback everywhere |
 
-`IntroMotion` keeps its own choreography (the dawn, the steps); its `crossfade` is the same 0.2 s
+`IntroMotion` keeps its own choreography (the dawn, the steps); a headline that changes in place
+(the default page, the account page) crossfades with its next words in the same room; its `crossfade` is the same 0.2 s
 crossfade and should point at `Motion.crossfadeAnimation`.
 
 ## 4. Transition patterns
@@ -343,10 +344,16 @@ Design so it passes:
    `snapshotView(afterScreenUpdates: false)`.
 4. **Core Animation for taps, `SpringDriver` for fingers.** A tap's move runs in the render server
    from its commit. A frame-by-frame driver asks for `CAFrameRateRange(80, 120, 120)`.
+   Where UIKit steps the spring itself (`Motion.animate(_:)`), anything that crosses the screen
+   takes `Motion.even(<spring>)`: a plain `Animation.spring` moves in uneven steps on a 120 Hz
+   phone, the same curve as an interpolating spring does not (iPhone 14 Pro, 2026-12-21;
+   docs/perf-log.md, "Motion audit").
 5. **The first frame is the tap's.** The work in the tap's turn fits one 120 Hz frame (8 ms);
    anything heavier starts after the first frame.
 6. **Loops only on screen.** A repeating effect stops when its view leaves the window or the
-   wait ends.
+   wait ends. At rest nothing asks for frames. What moves for minutes (a countdown's ring) runs
+   at a clock's rate, `CAFrameRateRange(8, 15, 0)`: nobody can see it move, and the screen may
+   rest (heat, battery).
 7. **Signpost every user-visible transition**: an interval from the input to rest
    (`Signposts.signposter.beginInterval` / `endInterval` in the completion), an event for an
    instant change. Name it in the screen's signpost file and its state-rules row.

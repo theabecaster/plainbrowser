@@ -109,6 +109,7 @@ extension MessagesEngine {
             emit(.messagesChanged(conversationID: conversationID))
             return .cancelled
         }
+        let draftsBefore = s.draftWrites
         let draftRevision: Int64?
         do {
             draftRevision = try await startStore.read { db in
@@ -168,6 +169,8 @@ extension MessagesEngine {
         enum Stored: Sendable { case unknownConversation, declined, exists, cancelled, new(Int64) }
         // Not stored: `.failed`, and the composer keeps the picks.
         admissionWriteSubmittedForTest?()
+        holdDraftRetry(conversationID, by: 1)
+        defer { holdDraftRetry(conversationID, by: -1) }
         let stored: Stored
         do {
             stored = try await writeStore.write { db -> Stored in
@@ -274,6 +277,8 @@ extension MessagesEngine {
             emit(.messagesChanged(conversationID: conversationID))
             return .cancelled
         case .new:
+            // Its caption was the draft: one the disk refused goes with it too.
+            dropUnsavedDraft(conversationID: conversationID, through: draftsBefore)
             // Leave pending admission atomically right after commit, before any post-commit
             // suspension, so later Undo Send / Delete take the normal committed-message path.
             // Never return `.cancelled` once a row was committed (C1/A1).

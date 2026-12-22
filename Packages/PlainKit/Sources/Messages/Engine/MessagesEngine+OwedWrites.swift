@@ -9,7 +9,7 @@ import Synchronization
 // kept in memory by the write that failed; one retry for all of them tries again, waiting longer
 // each time (`FixedChoices.messagesOwedWriteBackoff`). A write that lands costs nothing here.
 extension MessagesEngine {
-    /// A pin whose write failed, with what that write would have settled beside it.
+    /// A pin the store does not have yet, with what its write settles beside it.
     struct OwedTrust: Sendable {
         var pin: ContactTrust
         /// The store still holds a change this pin ended: its rows and held commits wait.
@@ -17,12 +17,18 @@ extension MessagesEngine {
         /// The pin moved: history records parked for the sender are tried again.
         var moved: Bool
         var notice: KeyNotice?
+        /// Its write (`AccountSession.trustWrites`); under way until `failed`.
+        var write: Int
+        var failed = false
     }
 
+    /// A choice as it was made: a change that comes before it is stored does not undo it.
     struct OwedTrustChoice: Sendable, Equatable {
-        /// The key the choice was about.
         var key: Bytes32
+        var verified: Bool
         var automatic: Bool
+        /// Its place in `AccountSession.trustWrites`.
+        var write: Int
     }
 
     struct UnsavedDraft: Sendable {
@@ -30,14 +36,6 @@ extension MessagesEngine {
         var mentions: [MentionRange]
         /// Its place in `AccountSession.draftWrites`.
         var write: Int
-        /// The draft the store held when the write failed (what changed it since came later);
-        /// nil when that could not be read.
-        var over: StoredDraft??
-    }
-
-    struct StoredDraft: Sendable, Equatable {
-        var body: String
-        var updatedAt: Int64
     }
 
     /// Asks for a retry of everything owed; one waits at a time.
@@ -63,7 +61,7 @@ extension MessagesEngine {
     }
 
     private func owesWrites(_ s: AccountSession) -> Bool {
-        !s.trustOwed.isEmpty || !s.trustChoicesOwed.isEmpty || !s.unsavedDrafts.isEmpty || s.stored?.profileAnnounceOwed != nil
+        s.trustOwed.values.contains(where: \.failed) || !s.trustChoicesOwed.isEmpty || !s.unsavedDrafts.isEmpty || s.stored?.profileAnnounceOwed != nil
     }
 
     private func retryOwedWrites(_ key: SessionKey) async {
@@ -73,11 +71,18 @@ extension MessagesEngine {
         await inSession(key) {
             // Each keeps what still fails, and asks for the next try itself.
             await self.retryOwedTrust()
-            await self.flushReceipts()
+            await self.retryReceipts()
             await self.retryUnsavedDrafts()
             await self.resumeProfileAnnounce()
             await self.endOwedWritesPass()
         }
+    }
+
+    /// No queue batch publishes the list after this flush: the unread counts it moved show now.
+    private func retryReceipts() async {
+        let read = !pendingRead.isEmpty
+        await flushReceipts()
+        if read, pendingRead.isEmpty { await publishAll() }
     }
 
     private func endOwedWritesPass() {
@@ -94,44 +99,36 @@ extension MessagesEngine {
         for account in Array(s.trustOwed.keys) {
             // The pin as it is now. One that moves while this write runs has a write of its own,
             // which may land first: then the newest goes once more.
-            while s.live, let owed = s.trustOwed[account] {
+            while s.live, let owed = s.trustOwed[account], owed.failed {
                 let pin = s.trust[account] ?? owed.pin
                 await saveTrust(pin)
-                guard s.live, s.trustOwed[account] == nil else { break }
+                guard s.live, s.trustOwed[account]?.failed != true else { break }
                 stored = true
                 guard let now = s.trust[account], now != pin else { break }
-                s.trustOwed[account] = OwedTrust(pin: now, wasChanged: false, moved: false, notice: nil)
+                s.trustWrites += 1
+                s.trustOwed[account] = OwedTrust(pin: now, wasChanged: false, moved: false, notice: nil, write: s.trustWrites, failed: true)
             }
         }
-        for (account, choice) in s.trustChoicesOwed where s.live && s.trustChoicesOwed[account] == choice {
-            // Another key since: that change noted its own choice.
-            if await pin(of: account)?.pinnedKey == choice.key {
-                await noteTrustChoice(account, automatic: choice.automatic)
-            } else {
-                s.trustChoicesOwed[account] = nil
-            }
-        }
+        for (account, choice) in s.trustChoicesOwed where s.live { await writeTrustChoice(choice, of: account) }
         if stored, s.live { await publishAll() }
     }
 
     // MARK: Drafts
 
-    /// A draft write failed: kept for the next try unless a newer draft, a send or a delete came
-    /// meanwhile.
-    func keepUnsavedDraft(_ text: String, mentions: [MentionRange], write: Int, conversationID: String) async {
-        guard let s = scope, let store = s.store else { return }
-        let over: StoredDraft??
-        do { over = .some(try await store.read { db in try Self.storedDraft(in: conversationID, db) }) } catch { over = .none }
-        guard s.live, s.newestDraftWrite[conversationID] == write else { return }
-        s.unsavedDrafts[conversationID] = UnsavedDraft(text: text, mentions: mentions, write: write, over: over)
-        retryOwedWritesLater()
-    }
-
-    /// A send or a delete took the conversation's draft: no draft written up to `write` comes back.
+    /// A send, a delete or a notification reply took the conversation's draft: none written up to
+    /// `write` comes back.
     func dropUnsavedDraft(conversationID: String, through write: Int) {
         guard let s = scope, let newest = s.newestDraftWrite[conversationID], newest <= write else { return }
         s.newestDraftWrite[conversationID] = nil
         s.unsavedDrafts[conversationID] = nil
+    }
+
+    /// A write that takes a conversation's draft starts (`by` 1) or ends (-1): a retry of the draft
+    /// landing just after it would bring the draft back.
+    func holdDraftRetry(_ conversationID: String, by change: Int) {
+        guard let s = scope else { return }
+        let count = (s.draftsTaken[conversationID] ?? 0) + change
+        s.draftsTaken[conversationID] = count > 0 ? count : nil
     }
 
     private func retryUnsavedDrafts() async {
@@ -139,27 +136,16 @@ extension MessagesEngine {
         var stored = false
         for (conversation, draft) in s.unsavedDrafts {
             guard s.live else { return }
-            // Replaced since this pass began.
-            guard s.unsavedDrafts[conversation]?.write == draft.write else { continue }
+            // Replaced since this pass began, or something is taking it now: if that fails, the
+            // next pass writes it.
+            guard s.unsavedDrafts[conversation]?.write == draft.write, s.draftsTaken[conversation] == nil else { continue }
             let now = nowMs, newest = s.newestDraftWrite
             let done = await store.attempt("messages.draftAgain") { db -> Bool in
                 // A newer one given since this was asked for, which may be stored already.
-                guard newest[conversation] == draft.write else { return false }
-                guard try db.int("SELECT 1 FROM conversation WHERE server_id = ? AND state != ?", [conversation, StoredConversationState.deleted.rawValue]) != nil
+                guard newest[conversation] == draft.write,
+                      try db.int("SELECT 1 FROM conversation WHERE server_id = ? AND state != ?", [conversation, StoredConversationState.deleted.rawValue]) != nil
                 else { return false }
-                let held = try Self.storedDraft(in: conversation, db)
-                var text = draft.text
-                if let over = draft.over, held != over {
-                    // Gone: sent or deleted since. Longer: a notification's reply was kept after
-                    // it (`appendDraft`), and joins this one the same way.
-                    guard let held else { return false }
-                    let before = over?.body ?? ""
-                    let lead = before.isEmpty ? "" : before + "\n"
-                    guard held.body.hasPrefix(lead) else { return false }
-                    let added = String(held.body.dropFirst(lead.count))
-                    text = text.isEmpty ? added : text + "\n" + added
-                }
-                try Self.writeDraft(text, mentions: draft.mentions, conversationID: conversation, nowMs: now, in: db)
+                try Self.writeDraft(draft.text, mentions: draft.mentions, conversationID: conversation, nowMs: now, in: db)
                 return true
             }
             guard s.live else { return }
@@ -171,13 +157,6 @@ extension MessagesEngine {
             if s.unsavedDrafts[conversation]?.write == draft.write { s.unsavedDrafts[conversation] = nil }
         }
         if stored { await publishAll() }
-    }
-
-    private nonisolated static func storedDraft(in conversationID: String, _ db: Database) throws -> StoredDraft? {
-        try Row.fetchOne(
-            db, sql: "SELECT d.body, d.updated_at FROM draft d JOIN conversation c ON c.id = d.conversation_id WHERE c.server_id = ?",
-            arguments: [conversationID]
-        ).map { StoredDraft(body: $0["body"], updatedAt: $0["updated_at"]) }
     }
 
     /// Makes `text` the conversation's draft; none for no text.
@@ -197,13 +176,13 @@ extension MessagesEngine {
     }
 }
 
-/// The newest draft write of each conversation, readable inside a write: a retry that lands after
-/// a newer draft leaves it alone.
-final class NewestDraftWrites: Sendable {
-    private let writes = Mutex<[String: Int]>([:])
+/// The newest write of each kind of thing, readable inside a write: a retry that lands after a
+/// newer one leaves it alone.
+final class NewestWrites<Key: Hashable & Sendable>: Sendable {
+    private let writes = Mutex<[Key: Int]>([:])
 
-    subscript(conversation: String) -> Int? {
-        get { writes.withLock { $0[conversation] } }
-        set { writes.withLock { $0[conversation] = newValue } }
+    subscript(key: Key) -> Int? {
+        get { writes.withLock { $0[key] } }
+        set { writes.withLock { $0[key] = newValue } }
     }
 }

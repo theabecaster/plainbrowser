@@ -591,6 +591,8 @@ extension MessagesEngine {
         // leave a bubble that never goes.
         // Not stored: false, and the caller keeps the words (the composer, a notification's
         // reply as the draft, the Share extension's record).
+        if !keepsDraft { holdDraftRetry(conversationID, by: 1) }
+        defer { if !keepsDraft { holdDraftRetry(conversationID, by: -1) } }
         let stored: Stored
         do {
             stored = try await writeStore.write { db -> Stored in
@@ -1296,6 +1298,16 @@ extension MessagesEngine {
     struct ReadTarget: Sendable {
         let client: ID16
         let seq: UInt64
+        /// Read Receipts was turned off since: it moves the read position here and tells nobody.
+        var silent = false
+    }
+
+    /// Read Receipts turned off: the `read` receipts still waiting in memory never go, as those in
+    /// the outbox do not (`dropReadReceipts`).
+    func silencePendingReads() {
+        guard let s = scope else { return }
+        s.readsSilenced += 1
+        s.pendingRead = s.pendingRead.mapValues { $0.mapValues { $0.map { ReadTarget(client: $0.client, seq: $0.seq, silent: true) } } }
     }
 
     /// One `delivered` receipt per sender for what a queue batch stored, and, for what landed in
@@ -1307,13 +1319,13 @@ extension MessagesEngine {
         let delivered = pendingDelivered, read = pendingRead
         pendingDelivered = [:]
         pendingRead = [:]
-        let now = nowMs
+        let now = nowMs, silenced = s.readsSilenced
         // Not stored, they go with the next batch's or the next retry, whichever is first; the
         // messages themselves are stored.
         let flushed: Void? = await store.attempt("messages.flushReceipts") { db -> Void in
             let receiptsOn = try Self.readReceiptsOn(db)
             for conversation in Set(delivered.keys).union(read.keys) {
-                guard let row = try Row.fetchOne(db, sql: "SELECT id, state, kind FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString])
+                guard let row = try Row.fetchOne(db, sql: "SELECT id, state, kind, read_seq FROM conversation WHERE server_id = ?", arguments: [conversation.uuidString])
                 else { continue }
                 let id: Int64 = row["id"]
                 if let targets = read[conversation]?.values.joined(), let seq = targets.map(\.seq).max() {
@@ -1323,7 +1335,7 @@ extension MessagesEngine {
                 // A request tells its sender nothing until it is accepted.
                 guard (row["state"] as Int64) == StoredConversationState.active.rawValue else { continue }
                 let group = (row["kind"] as Int64) == 1
-                var readNow = receiptsOn ? (read[conversation] ?? [:]).mapValues { $0.map(\.client) } : [:]
+                var readNow = receiptsOn ? (read[conversation] ?? [:]).mapValues { $0.filter { !$0.silent }.map(\.client) } : [:]
                 if group {
                     // A group: one `read` for the batch, to every other member, with the
                     // position it reached (group-seen). What it does not name (behind a position
@@ -1331,7 +1343,7 @@ extension MessagesEngine {
                     var named = Set<ID16>()
                     if receiptsOn, let reads = read[conversation] {
                         named = try Self.enqueueGroupRead(
-                            id, read: reads.values.joined().map { (client: $0.client, seq: Int64($0.seq)) }, nowMs: now, in: db
+                            id, read: reads.values.joined().filter { !$0.silent }.map { (client: $0.client, seq: Int64($0.seq)) }, nowMs: now, in: db
                         )
                     }
                     readNow = readNow.mapValues { $0.filter { named.contains($0) } }
@@ -1342,7 +1354,10 @@ extension MessagesEngine {
                     receipts.append((.delivered, sender, clients.filter { !alsoRead.contains($0) }))
                 }
                 if !group {
-                    for (sender, clients) in readNow { receipts.append((.read, sender, clients)) }
+                    // Opened again while these waited (`markRead`): that read went already.
+                    let told = UInt64(max(0, row["read_seq"] as Int64))
+                    let before = Set((read[conversation] ?? [:]).values.joined().filter { $0.seq <= told }.map(\.client))
+                    for (sender, clients) in readNow { receipts.append((.read, sender, clients.filter { !before.contains($0) })) }
                 }
                 for (state, sender, clients) in receipts {
                     for chunk in stride(from: 0, to: clients.count, by: 100).map({ Array(clients[$0..<min($0 + 100, clients.count)]) }) {
@@ -1367,6 +1382,7 @@ extension MessagesEngine {
             for (conversation, senders) in read {
                 for (sender, targets) in senders { s.pendingRead[conversation, default: [:]][sender, default: []].insert(contentsOf: targets, at: 0) }
             }
+            if s.readsSilenced != silenced { silencePendingReads() }
             return retryOwedWritesLater()
         }
         // The batch publishes the list after this; a held message's release publishes its own.
@@ -1597,20 +1613,22 @@ extension MessagesEngine {
     func setDraft(_ text: String, mentions: [OutgoingMention] = [], conversationID: String) async {
         await withSession(orElse: ()) {
             guard let s = scope, let store = s.store else { return }
-            // The newest draft: one still waiting for a retry is over.
-            s.draftWrites += 1
-            let write = s.draftWrites
-            s.newestDraftWrite[conversationID] = write
-            s.unsavedDrafts[conversationID] = nil
             let now = nowMs
             // The draft's names, bound to its text as a message's are (design §3.3, "Drafts").
             let ranges = MessageMentions.valid(mentions.compactMap { m in
                 ID16(uuidString: m.accountID.lowercased()).map { MentionRange(account: $0, start: m.range.location, length: m.range.length) }
             }, in: text)
+            // The newest draft: one still waiting for a retry is over. Kept until the store has it.
+            s.draftWrites += 1
+            let write = s.draftWrites
+            s.newestDraftWrite[conversationID] = write
+            s.unsavedDrafts[conversationID] = UnsavedDraft(text: text, mentions: ranges, write: write)
             let stored: Void? = await store.attempt("messages.setDraft") { db -> Void in
                 try Self.writeDraft(text, mentions: ranges, conversationID: conversationID, nowMs: now, in: db)
             }
-            if stored == nil, s.live { await keepUnsavedDraft(text, mentions: ranges, write: write, conversationID: conversationID) }
+            if s.unsavedDrafts[conversationID]?.write == write {
+                if stored != nil { s.unsavedDrafts[conversationID] = nil } else if s.live { retryOwedWritesLater() }
+            }
             await publishAll()
         }
     }
@@ -1751,6 +1769,7 @@ extension MessagesEngine {
             // switch stays as it was and the person is told.
             guard await noteSettings([.readReceipts(on)]) else { throw surfaced(StoreWriteFailed()) }
             if !on {
+                silencePendingReads()
                 // Off: this account neither sends nor shows typing.
                 clearTypingIn()
             }

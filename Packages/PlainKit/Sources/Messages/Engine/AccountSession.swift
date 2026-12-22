@@ -364,12 +364,20 @@ final class AccountSession {
     var trustOwed: [ID16: MessagesEngine.OwedTrust] = [:]
     /// Trust choices the account's settings record does not have yet (`noteTrustChoice`).
     var trustChoicesOwed: [ID16: MessagesEngine.OwedTrustChoice] = [:]
-    /// The last draft of a conversation, when its write failed.
+    /// Counts pin and choice writes, and names each account's newest choice: an older one never
+    /// lands after it.
+    var trustWrites = 0
+    var newestTrustChoice = NewestWrites<ID16>()
+    /// The last draft of a conversation, until the store has it.
     var unsavedDrafts: [String: MessagesEngine.UnsavedDraft] = [:]
     /// Counts draft writes, and names each conversation's newest: a failed one is kept only while
     /// nothing newer came.
     var draftWrites = 0
-    var newestDraftWrite = NewestDraftWrites()
+    var newestDraftWrite = NewestWrites<String>()
+    /// Sends and replies under way that take a conversation's draft: no retry writes it meanwhile.
+    var draftsTaken: [String: Int] = [:]
+    /// Counts the times Read Receipts was turned off (`silencePendingReads`).
+    var readsSilenced = 0
     /// Announcements running, and how many times one came to be owed: one that ends well clears
     /// the debt only when none was added while it ran.
     var profileAnnouncing = 0
@@ -674,11 +682,16 @@ final class AccountSession {
     /// The same account goes on with the same store: what that store does not have yet goes with
     /// it, and is written again at the next connect.
     func carryOwedWrites(from old: AccountSession) {
-        trustOwed = old.trustOwed
+        // A write under way in the old session answers nobody now: it goes again here.
+        trustOwed = old.trustOwed.mapValues { var owed = $0; owed.failed = true; return owed }
         trustChoicesOwed = old.trustChoicesOwed
+        trustWrites = old.trustWrites
+        newestTrustChoice = old.newestTrustChoice
         unsavedDrafts = old.unsavedDrafts
         draftWrites = old.draftWrites
         newestDraftWrite = old.newestDraftWrite
+        pendingDelivered = old.pendingDelivered
+        pendingRead = old.pendingRead
     }
 
     /// Throws `.notSignedIn` when this session has been retired.

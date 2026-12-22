@@ -181,7 +181,11 @@ extension MessagesEngine {
         }
         guard s.live else { return }
         guard marked != nil else { return oweProfileAnnounce(removed: removed, marked: false) }
-        s.stored?.profileAnnounceOwed?.marked = true
+        if s.stored?.profileAnnounceOwed != nil {
+            // Saved before any goes: the next run does not mark, and send, them all again.
+            s.stored?.profileAnnounceOwed?.marked = true
+            saveSession()
+        }
         await queueProfileAnnounce(removed: removed)
     }
 

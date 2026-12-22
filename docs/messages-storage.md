@@ -1136,6 +1136,8 @@ Accepted limits:
 - **S6.23** A draft is written 1 s after the last keystroke, when the conversation is left, and
   when the app goes to the background; an empty draft deletes the row. Drafts are never written
   per keystroke.
+  One the disk refuses is kept in memory and written later (`MessagesEngine+OwedWrites.swift`),
+  never over a newer draft or after a send or a delete took it.
 
 ## 7. Migrations
 

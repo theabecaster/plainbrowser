@@ -123,6 +123,7 @@ extension BrowserViewController {
             ui.isLaidOutOpen = true
             ui.driver.jump(to: 0)
             updatePillRestConstraint()
+            placeLowToast()
             view.setNeedsLayout()
             // Before the first frame of the motion: the field, the card and the rows in place.
             if view.window != nil {
@@ -167,6 +168,7 @@ extension BrowserViewController {
         // Where the pill will rest now: the page, the bar's shape or the screen may have changed
         // while the sheet was open.
         measureRestingPill()
+        placeLowToast()
         let velocity = ui.releaseVelocity
         ui.releaseVelocity = nil
         driveSearchSheet(to: 0, animated: true, velocity: velocity)
@@ -251,6 +253,7 @@ extension BrowserViewController {
         buttonBar.transform = .identity
         // The resting layout as measured, so nothing moves in this frame.
         updatePillRestConstraint()
+        placeLowToast()
         view.setNeedsLayout()
         UIView.performWithoutAnimation {
             view.layoutIfNeeded()

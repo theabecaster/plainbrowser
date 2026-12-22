@@ -135,6 +135,8 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
     public var didLeave: (() -> Void)?
 
     public var isShowing: Bool { phase == .up }
+    /// Until it is gone, its fade included.
+    public var isOnScreen: Bool { phase != .hidden }
     /// What it says now (nil once hidden).
     public var message: String? { isShowing ? toast?.text : nil }
     /// It shows one that goes by itself: another that waited lets it finish.
@@ -590,7 +592,7 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
     /// lines, or the lines around a name.
     private func wrap(_ toast: Toast, room: CGFloat) -> CGSize {
         let font = font(.regular)
-        func size(_ text: String, _ width: CGFloat = room) -> CGSize {
+        func size(_ text: String, _ width: CGFloat) -> CGSize {
             (text as NSString).boundingRect(
                 with: CGSize(width: width, height: .greatestFiniteMagnitude), options: .usesLineFragmentOrigin,
                 attributes: [.font: font], context: nil
@@ -599,12 +601,12 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
         var text = toast.text
         if let name = toast.name {
             text = Toast.lines(name: name, sentence: text, room: room) { ceil(size($0, .greatestFiniteMagnitude).width) }.joined(separator: "\n")
-        } else if let shorter = toast.shorter, size(text).height > font.lineHeight * 2 + 1 {
+        } else if let shorter = toast.shorter, size(text, room).height > font.lineHeight * 2 + 1 {
             text = shorter
         }
         if label.text != text { label.text = text }
         // A hair over, so the label never breaks a line this measured whole.
-        let shown = size(text)
+        let shown = size(text, room)
         return CGSize(width: shown.width + 1, height: shown.height)
     }
 }

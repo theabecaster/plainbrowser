@@ -1480,6 +1480,9 @@ public enum FixedChoices {
     /// long: two lines to read and a thing to find. A question has its own time
     /// (`autoFillSaveOfferDuration`).
     public static let toastInstructionDuration = Duration.seconds(8)
+    /// "3 tabs archived" stays twice a toast's time too: Plain did it unasked and it took things out
+    /// of view, and this is the only word of it, once per pass. The same for anything like it.
+    public static let toastUnaskedDuration = Duration.seconds(8)
     /// The widest toast: a line longer than this is slower to read than two shorter ones.
     public static let toastWidth: Double = 420
     /// Good news that waited behind a sheet or the switcher longer than this is not said any more:

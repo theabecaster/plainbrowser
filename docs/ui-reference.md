@@ -375,10 +375,11 @@ Site Comments and Messages. Never a second one.
 - **Look:** a paper capsule with a hairline and a soft shadow; private tabs use the private paper. With
   Increase Contrast the hairline is a full point.
 - **Place:** at the bottom, in the middle of what it belongs to (the page, the pane, the sheet), 8 pt
-  above the lowest control there, else above the safe area. The top belongs to incoming messages.
+  above the lowest control there, else above the safe area. Over the open search, above the keyboard. The top belongs to incoming messages.
 - **Width:** its words, at most the room less 16 pt a side, and 420 pt. Words are never cut, except a
   long file name, in its middle, so its ending shows.
-- **Time:** 4 s; 8 s when it asks for a decision or says what to do. A closed account stays until
+- **Time:** 4 s; 8 s when it asks for a decision, says what to do, or tells of something Plain did
+  unasked that took things out of view (archived tabs). A closed account stays until
   touched; "Saving as PDF…" stays while it saves. A finger on it, or its menu, holds it.
 - **One button at most.** At the accessibility sizes it stands under the words.
 - **Motion:** it rises 12 pt and leaves 8 pt down. When another takes its place the old words go, the

@@ -18,6 +18,10 @@ final class TopBarLayout {
     /// Low on the page at the safe area's bottom: the toast's place at rest and while the AutoFill
     /// bar holds the place over the keyboard (the bar says its own lines there).
     var toastLowRest: NSLayoutConstraint!
+    /// While the search is open over the bottom row the field stands high, and a toast above it was
+    /// far from the hand: it sits over the keyboard, never lower than above the resting pill, so
+    /// nothing moves as the search closes under it. Made on first need, as `toastLow`.
+    var toastOverRestingPill: NSLayoutConstraint?
     /// Where the Page Appearance card centers (it belongs to no button; the toast is always on
     /// the lane): the pill over the bottom row, the chrome's lane under a top bar. There the
     /// pill stands left of the middle, between unequal buttons and beside the status items, and
@@ -480,8 +484,25 @@ extension BrowserViewController {
         // bottom sat under the keyboard, unseen (an iPad, the Duo open). The guide's top is the
         // safe area's bottom without a keyboard.
         let constraint = tabsUI.toast.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -Spacing.s)
+        constraint.priority = .required - 1
         duo.top.toastLow = constraint
         return constraint
+    }
+
+    private func placeToastOverSearch() {
+        let top = duo.top
+        let isOver = !top.isPillOnTop && sheetUI.isLaidOutOpen && tabsUI.toast.isOnScreen
+        guard isOver else {
+            guard top.toastOverRestingPill?.isActive == true else { return }
+            NSLayoutConstraint.deactivate([top.toastOverRestingPill, top.toastLow].compactMap { $0 })
+            if !top.isPillOnTop { top.toastOverPill.isActive = true }
+            return
+        }
+        let limit = top.toastOverRestingPill ?? tabsUI.toast.bottomAnchor.constraint(lessThanOrEqualTo: view.topAnchor)
+        top.toastOverRestingPill = limit
+        limit.constant = (sheetUI.rest?.minY ?? view.bounds.maxY - view.safeAreaInsets.bottom) - Spacing.s
+        top.toastOverPill.isActive = false
+        NSLayoutConstraint.activate([limit, lowToastOverKeyboard()])
     }
 
     /// Under a top bar the toast rides the keyboard only while it shows and the AutoFill bar is
@@ -489,6 +510,7 @@ extension BrowserViewController {
     /// to keyboard animations, so when hidden (or while the AutoFill bar holds that place, in
     /// front) it rests at the safe area's bottom without making or keeping the keyboard tie.
     func placeLowToast() {
+        placeToastOverSearch()
         let top = duo.top
         guard top.isPillOnTop, let rest = top.toastLowRest else { return }
         let overKeyboard = tabsUI.toast.isShowing && autoFillUI.shown == nil
@@ -511,6 +533,7 @@ extension BrowserViewController {
         let top = duo.top
         if top.isPillOnTop != pillOnTop {
             top.isPillOnTop = pillOnTop
+            top.toastOverRestingPill?.isActive = false
             if pillOnTop {
                 NSLayoutConstraint.deactivate([top.toastOverPill, top.overlayOnPill])
                 NSLayoutConstraint.activate(top.pill + [top.overlayOnLane])

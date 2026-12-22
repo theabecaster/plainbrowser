@@ -20355,5 +20355,7 @@ place and time.
 - **A toast that stays** (a closed account, "Saving as PDF…") gives way to a passing one and comes back.
 - **Waiting toasts are a queue** (`WaitingToasts`). Only the newest used to be kept, so a failed download
   behind a sheet was lost when another finished.
-- **The archive notice has a toast's time, 4 s**, no longer 8 s: it asks for nothing.
+- **The archive notice keeps its 8 s**: Plain did it unasked, and it took tabs out of view (lead).
+- **Over the open search a toast sits above the keyboard**, not above the field near the top of the
+  screen: there it was far from the hand, and the first suggestions stay clear of it, on an SE too.
 - Tests: `ToastTests`, `WaitingToastsTests`, `OverlayCenteringTests`, `ToastKeyboardTieTests`.

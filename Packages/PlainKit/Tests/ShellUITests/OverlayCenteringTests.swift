@@ -1,5 +1,6 @@
 #if os(iOS)
 import BrowserCore
+import DesignSystem
 import Foundation
 @testable import ShellUI
 import Storage
@@ -7,7 +8,7 @@ import Testing
 import UIKit
 
 /// The toast and the Page Appearance card stand in the middle of the page under a top bar, whose
-/// pill does not (owner, iPhone Duo's inner screen, 2026-12-22), and over the pill on a phone.
+/// pill does not (owner, iPhone Duo's inner screen, 2026-12-22), and on a phone.
 @MainActor
 @Suite(.serialized)
 struct OverlayCenteringTests {
@@ -86,9 +87,29 @@ struct OverlayCenteringTests {
             #expect(browser.duo.top.overlayOnLane.isActive == wide)
             let (toast, card) = Self.showBoth(browser)
             let middle = wide ? 951 / 2 : browser.pill.center.x
-            #expect(abs(toast.midX - middle) <= 0.5)
+            #expect(abs(toast.midX - browser.view.bounds.midX) <= 0.5, "the page's middle, on every screen")
             #expect(abs(card.midX - middle) <= 0.5)
         }
+    }
+
+    /// Over the open search a toast is low, clear of the field and the first rows under it, and
+    /// back above the pill once the search closes.
+    @Test func lowOverTheOpenSearchOnAPhone() throws {
+        let (browser, window) = try Self.host(CGSize(width: 375, height: 667), wide: false)
+        defer { Self.tearDown(browser, in: window) }
+        let rest = browser.pill.frame
+        browser.openSearchSheet(animated: false)
+        let toast = browser.tabsUI.toast
+        toast.show("Tab closed", button: "Reopen")
+        browser.view.layoutIfNeeded()
+        #expect(browser.pill.frame.maxY < rest.minY - 200, "the field stands high, or this proves nothing")
+        #expect(abs(toast.frame.maxY - (rest.minY - Spacing.s)) <= 0.5, "no keyboard here: above the resting pill")
+        browser.closeSearchSheet(animated: false)
+        browser.view.layoutIfNeeded()
+        #expect(abs(toast.frame.maxY - (browser.pill.frame.minY - Spacing.s)) <= 0.5)
+        toast.hide(animated: false)
+        #expect(browser.duo.top.toastOverPill.isActive)
+        #expect(browser.duo.top.toastLow?.isActive != true, "nothing is tied to the keyboard at rest")
     }
 
     private static func showBoth(_ browser: BrowserViewController) -> (toast: CGRect, card: CGRect) {

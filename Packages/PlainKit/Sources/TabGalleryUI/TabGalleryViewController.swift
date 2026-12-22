@@ -1084,7 +1084,7 @@ public final class TabGalleryViewController: UIViewController {
         toast.show(Toast(
             String(localized: "\(count) tabs archived"),
             button: Toast.Button(String(localized: "Show"), accessibilityLabel: String(localized: "Show Archived Tabs"), identifier: "archiveNotice.show"),
-            id: "archive", swiped: { Signposts.signposter.emitEvent(Signposts.archiveNotice, "dismissed") }
+            stay: .timed(FixedChoices.toastUnaskedDuration), id: "archive", swiped: { Signposts.signposter.emitEvent(Signposts.archiveNotice, "dismissed") }
         ) { [weak self] in self?.dataSource.showArchive() }, animated: animated)
     }
 

@@ -72,6 +72,77 @@ struct OverlayCenteringTests {
         #expect(abs(mark.convert(mark.bounds, to: browser.view).midX - toast.center.x) <= 0.5)
     }
 
+    /// The card follows the pill and the pill never the card: the pill and the open field are as wide
+    /// before the card, with it and after it, and a card that has gone holds no constraint. The
+    /// empty field shows its microphone each time, whole and inside the field.
+    @Test(.timeLimit(.minutes(1)), arguments: [
+        CGSize(width: 951, height: 669), CGSize(width: 669, height: 951),
+        CGSize(width: 744, height: 1133), CGSize(width: 1376, height: 1032),
+    ])
+    func theCardNeverSizesThePill(_ size: CGSize) async throws {
+        let (browser, window) = try Self.host(size, wide: true)
+        defer { Self.tearDown(browser, in: window) }
+        func width(open: Bool) -> CGFloat {
+            browser.sheetUI.isLaidOutOpen = open
+            browser.updatePillRestConstraint()
+            browser.view.setNeedsLayout()
+            browser.view.layoutIfNeeded()
+            return browser.pill.bounds.width
+        }
+        browser.closeSearchSheet(animated: false)
+        browser.sheetUI.driver.stop()
+        let field = width(open: true), rest = width(open: false)
+        /// Opens the field as the app does, looks for its microphone, and closes it again.
+        func expectMicrophone(_ when: String) throws {
+            browser.applyEditingLayout(true, animated: false)
+            browser.updateFieldAccessory()
+            browser.view.layoutIfNeeded()
+            let text = browser.pill.textField
+            text.layoutIfNeeded()
+            #expect(abs(browser.pill.bounds.width - field) <= 0.5, "the open field \(when)")
+            let options = try #require(text.rightView, "the field's options \(when)")
+            let mic = try #require(options.subviews.first { $0.accessibilityIdentifier == "field.mic" }, "the microphone \(when)")
+            let frame = mic.convert(mic.bounds, to: text)
+            #expect(!mic.isHidden && mic.alpha == 1 && options.superview != nil && frame.width >= 44, "\(when)")
+            #expect(text.bounds.insetBy(dx: -0.5, dy: -0.5).contains(CGPoint(x: frame.minX, y: frame.midY)), "\(frame) \(when)")
+            #expect(text.bounds.insetBy(dx: -0.5, dy: -0.5).contains(CGPoint(x: frame.maxX, y: frame.midY)), "\(frame) \(when)")
+            browser.applyEditingLayout(false, animated: false)
+            browser.sheetUI.driver.stop()
+        }
+        try expectMicrophone("before the card")
+        let card = DarkPagesSuggestionView()
+        card.translatesAutoresizingMaskIntoConstraints = false
+        browser.view.addSubview(card)
+        defer { card.removeFromSuperview() }
+        for _ in 0..<2 {
+            browser.placeDarkPagesSuggestion(card)
+            card.show()
+            let link = try #require(browser.darkPagesUI.placement.first {
+                $0.relation == .equal && $0.firstAttribute == .width && $0.secondItem === browser.pill
+            })
+            for held in browser.duo.top.pill where held.priority < .required { #expect(link.priority < held.priority, "\(held)") }
+            #expect(abs(width(open: false) - rest) <= 0.5, "with the card")
+            #expect(abs(card.bounds.width - min(420, rest)) <= 0.5, "the card \(card.bounds.width), the pill \(rest)")
+            #expect(abs(width(open: true) - field) <= 0.5, "the field with the card")
+            #expect(abs(width(open: false) - rest) <= 0.5)
+            try expectMicrophone("with the card")
+            await withCheckedContinuation { gone in
+                let clear = card.onHidden
+                card.onHidden = { [weak card] in
+                    clear()
+                    card?.onHidden = {}
+                    gone.resume()
+                }
+                card.hide()
+                #expect(abs(width(open: false) - rest) <= 0.5, "as the card goes")
+            }
+            #expect(card.isHidden && browser.darkPagesUI.placement.isEmpty)
+            #expect(abs(width(open: true) - field) <= 0.5, "the field after it")
+            #expect(abs(width(open: false) - rest) <= 0.5, "after it")
+            try expectMicrophone("after the card")
+        }
+    }
+
     /// A phone, and the Duo folded, opened and folded again: over the pill, as before.
     @Test func overThePillOnThePhonesBar() throws {
         let phone = CGSize(width: 402, height: 874)
@@ -132,6 +203,9 @@ struct OverlayCenteringTests {
         let browser = BrowserViewController(
             session: session, data: data, sheets: FeatureSheets(addressBar: data), launch: .search, onLaunchReady: {}
         )
+        // Whether a simulator can recognise speech is its own affair: here the microphone can run.
+        browser.focusUI.dictation.script = FieldDictation.Script()
+        browser.focusUI.dictation.prepare()
         // Another test's side pane, remembered for the scene, is not this one's.
         browser.sidePaneUI.didRestore = true
         let window = UIWindow(frame: CGRect(origin: .zero, size: size))

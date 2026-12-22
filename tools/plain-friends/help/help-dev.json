@@ -15461,19 +15461,31 @@
    ]
   },
   {
+   "build": 2612221630,
+   "order": 2612221630,
+   "version": "1.0.1",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "passport",
+     "text": "The rows in your Passport line up, with one arrow at the edge."
+    }
+   ]
+  },
+  {
    "build": 0,
    "order": 0,
    "version": "1.0.1",
    "lines": [
     {
      "kind": "Fixed",
-     "article": "dictate",
-     "text": "If the microphone is missing from the search field, it comes back without restarting Plain."
+     "article": "page-appearance",
+     "text": "On iPad and the unfolded iPhone Duo, the address bar keeps its width after the Page Appearance card has shown."
     },
     {
-     "kind": "Changed",
-     "article": "passport",
-     "text": "The rows in your Passport line up, with one arrow at the edge."
+     "kind": "Fixed",
+     "article": "dictate",
+     "text": "The microphone in the search field comes back without restarting Plain."
     }
    ]
   }

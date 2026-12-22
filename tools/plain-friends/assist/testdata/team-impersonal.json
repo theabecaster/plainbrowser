@@ -144273,5 +144273,10 @@
 "q": "¿Cómo inicio sesión?",
 "distress": false,
 "impersonal": false
+},
+{
+"q": "Does Plain block ads?",
+"distress": false,
+"impersonal": false
 }
 ]

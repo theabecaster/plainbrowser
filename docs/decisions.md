@@ -20062,3 +20062,16 @@ about y 40 (38 went either way, 40 to 50 always reached the sheet).
   (`-PlainTestDictationAsks`).
 - **"Made for iPhone Duo" needs the phone idiom.** "Both size classes regular" was written when
   Plain ran on iPhones only; every full-screen iPad matches it.
+
+## Plain Team's phone answers the question an article names (2026-12-21, team-first-answer)
+
+On a phone with the 1.0 code, after Not Now, "How do I open a private tab?" got "Did you mean Private tabs or Leave private browsing?" with the same card twice. The automatic answers are made in the app (`BrowserCore/TeamHelp`), from its own `help.json`; the server is not asked.
+
+- **Cause.** BM25 counts words, and "open", "private" and "tab" are in both articles about as often (6.4 against 6.0; a clear answer needs a lead of 15 %). The articles' `asks`, the questions they answer, were in the bundle and not read.
+- **Fix.** Each article's score is raised by how close the question is to one of its titles, keys or asks, or to a sentence of its answer ("It blocks ads and trackers"; `helpAsk…` and `helpAnswer…` in `FixedChoices+PlainTeam.swift`). A question with exactly the words of one, and of no other article's, gets that article. Troubleshooting articles give way when the question asks how or where with no negation. A Spanish question is searched by stems ("borro" is "borrar").
+- **Measured** on the questions of `tools/plain-friends/eval/cases`, which the articles never list: of 972 with one right article, 648 get it at once (497 before), 119 get it as one of two (276), 87 get a wrong one (95). help-eval has a new bar: its `first` rows, what a new person asks first in English and Spanish, must all get their article at once.
+- **Not an ending: "e".** With it, "No soporto más" (I can't take any more) found "soporte" (support). It stays not sure.
+- **Cards.** A bubble never shows two cards that read the same (`HelpPlace.distinctCards`), also for answers already in the log.
+- **An answer that ends with a colon** (What Plain can do) comes with its list: the whole article (`wholeAnswer`).
+- **The help's own words did not change.** A changed article shuts production's AI until the paid evals are recorded, so the questions only new keys can fix ("Is Plain free?", "¿Cómo envío un mensaje?") wait for the next help change.
+- **The list's row.** The help chat's questions and answers live in its log on the phone, not among the messages, so the engine's row kept the welcome. The model lays the log's newest words and time over the row. A chat not opened in this run has its log read once, off the main thread, when the Messages list first shows; nothing is read at launch.

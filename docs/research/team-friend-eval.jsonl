@@ -340,3 +340,4 @@
 {"id": "FQ57", "cat": "first", "q": "¿Cómo pido la versión de escritorio?", "kind": "answer", "article": "desktop-site", "must": [], "mustnot": []}
 {"id": "FQ58", "cat": "first", "q": "¿Cómo hago el texto más grande?", "kind": "answer", "article": "zoom", "must": [], "mustnot": []}
 {"id": "FQ59", "cat": "first", "q": "¿Cómo inicio sesión?", "kind": "answer", "article": "messages", "must": [], "mustnot": []}
+{"id": "FQ60", "cat": "first", "q": "Does Plain block ads?", "kind": "answer", "article": ["no-extensions", "content-blocking"], "must": [], "mustnot": []}

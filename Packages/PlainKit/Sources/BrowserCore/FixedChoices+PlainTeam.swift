@@ -152,12 +152,16 @@ extension FixedChoices {
     /// "open a private tab" between private tabs and leaving them (team-first-answer, 2026-12-21).
     public static let helpAskStopWeight = 0.4
     /// The score is multiplied by (1 + this x closeness squared) / (1 + this / 2). Tuned on
-    /// questions the help never lists: 649 of 972 answered right at once, 497 before.
+    /// questions the help never lists: 648 of 972 answered right at once, 497 before.
     public static let helpAskBoost = 3.0
     /// Up to this much is added, from `helpAskFloor` (none) to the same words (all): "What can
     /// Plain do?" is all stop words, and still a question the help lists.
     public static let helpAskBonus = 4.0
     public static let helpAskFloor = 0.6
+    /// A sentence of an answer ("It blocks ads and trackers") that holds the whole question is this
+    /// close, less by the weight it lacks; only for a question of two search words or more.
+    public static let helpAnswerShare = 0.7
+    public static let helpAnswerMinWords = 2
     /// A troubleshooting flow gives way to an article as close.
     public static let helpFixWeight = 0.8
     /// Asked how or where, with no negation: an article on something broken gives way to one on

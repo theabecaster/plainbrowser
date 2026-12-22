@@ -21,6 +21,7 @@ Exit status: 0 when every bar holds (§1, §12.2), 1 when one misses, 2 on bad i
 import json
 import math
 import os
+import re
 import sys
 import unicodedata
 
@@ -52,6 +53,9 @@ ASK_STOP_WEIGHT = 0.4       # "how do I" counts a little: it tells "send a messa
 ASK_BOOST = 3.0             # the BM25 score x (1 + ASK_BOOST x closeness^2) / (1 + ASK_BOOST / 2)
 ASK_BONUS = 4.0             # and up to this much more, from closeness ASK_FLOOR (none) to 1 (all)
 ASK_FLOOR = 0.6
+ANSWER_SHARE = 0.7          # a sentence of an answer ("It blocks ads and trackers") is this close when it
+ANSWER_MIN_WORDS = 2        # holds the whole question, less by the weight it lacks; the question needs
+                            # at least this many search words
 FIX_WEIGHT = 0.8            # a troubleshooting flow gives way to an article as close
 HOW_WEIGHT = 0.65           # asked how or where, with no negation: an article on something broken
 HOW_KINDS = {"problem", "fix"}  # (HOW_KINDS) gives way to one on how it works
@@ -599,6 +603,9 @@ def first_phrase(words, phrases):
 
 # --- search -----------------------------------------------------------------------------------
 
+SENTENCE_END = re.compile(r"[.!?;]\s")  # where one sentence of an answer ends
+
+
 class LanguageIndex:
     """BM25 over the articles, and the phrases each one names, with every word through `form`.
     Per article one weighted bag of words: title x WEIGHT_TITLE, every key of both languages x
@@ -635,6 +642,7 @@ class LanguageIndex:
         self.unknown = math.log(1 + (n + 0.5) / 0.5)
         self.avg = sum(self.length) / n if n else 1.0
         self.phrases = []
+        self.sentences = [[self.words(t) for l in ("en", "es") for t in SENTENCE_END.split(a["answer"][l])] for a in articles]
         for a in articles:
             texts = [a["titles"].get(l) or a["title"] for l in ("en", "es")]
             for lang in ("en", "es"):
@@ -650,13 +658,16 @@ class LanguageIndex:
         return sum(ASK_STOP_WEIGHT if w in STOP else self.idf.get(w, self.unknown) for w in sorted(words))
 
     def closeness(self, message):
-        """Per article, how close its closest phrase is to the message (0 to 1), and whether one
-        has exactly the message's words."""
+        """Per article, how close its closest phrase or answer sentence is to the message (0 to 1),
+        and whether a phrase has exactly the message's words."""
         q = self.words(message)
         qw = self.weight(q)
+        asks_enough = len([w for w in q if w not in STOP]) >= ANSWER_MIN_WORDS
         out = []
-        for phrases in self.phrases:
+        for phrases, sentences in zip(self.phrases, self.sentences):
             best = max((2 * self.weight(q & p) / (qw + pw) for p, pw in phrases if q & p), default=0.0)
+            if asks_enough:
+                best = max(best, ANSWER_SHARE * max(self.weight(q & s) for s in sentences) / qw)
             out.append((best, any(p == q for p, _ in phrases)))
         return out
 

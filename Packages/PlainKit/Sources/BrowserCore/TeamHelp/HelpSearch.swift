@@ -58,6 +58,15 @@ public enum HelpText {
         words(s).filter { !stopWords.contains($0) }
     }
 
+    /// `s` cut after each ".", "!", "?" or ";" that a space follows. Mirrors `SENTENCE_END`.
+    static func sentences(_ s: String) -> [String] {
+        var out = [""]
+        for c in s {
+            if c.isWhitespace, let last = out.last?.last, ".!?;".contains(last) { out.append("") } else { out[out.count - 1].append(c) }
+        }
+        return out
+    }
+
     /// A folded word without its Spanish ending; stop words stay whole. Mirrors `stem`.
     @Sendable static func stem(_ word: String) -> String {
         guard word.count >= FixedChoices.helpStemMinLength, !stopWords.contains(word) else { return word }
@@ -165,6 +174,8 @@ private struct LanguageIndex: Sendable {
         var fields: [(words: [String], weight: Int)]
         /// Titles, keys and asks, stop words in.
         var phrases: [[String]]
+        /// The sentences of its answers, stop words in.
+        var sentences: [[String]]
 
         init(_ article: HelpArticle) {
             id = article.id
@@ -175,6 +186,7 @@ private struct LanguageIndex: Sendable {
             fields.append((HelpText.words(article.body["en"] ?? ""), FixedChoices.helpBodyWeight))
             fields.append((HelpText.words(article.answer["es"] ?? ""), FixedChoices.helpBodyWeight))
             phrases = ["en", "es"].map { HelpText.words(article.title(in: $0)) }
+            sentences = ["en", "es"].flatMap { HelpText.sentences(article.answer[$0] ?? "").map(HelpText.words) }
             for (lang, keys) in zip(["en", "es"], keys) { phrases += keys + (article.asks[lang] ?? []).map(HelpText.words) }
         }
     }
@@ -196,6 +208,8 @@ private struct LanguageIndex: Sendable {
     private let phrases: [Phrase]
     /// The phrases each word is in, so a question reads only those that share a word with it.
     private let phrasesByWord: [String: [Int]]
+    /// Per article, the words of each sentence of its answers.
+    private let sentences: [[Set<String>]]
 
     init(_ texts: [Texts], form: @escaping @Sendable (String) -> String) {
         self.form = form
@@ -230,6 +244,7 @@ private struct LanguageIndex: Sendable {
         averageLength = lengths.isEmpty ? 1 : lengths.reduce(0, +) / n
         self.phrases = phrases
         phrasesByWord = byWord
+        sentences = texts.map { $0.sentences.map { Set($0.map(form)) } }
     }
 
     func knows(_ word: String) -> Bool { idf[word] != nil }
@@ -243,23 +258,28 @@ private struct LanguageIndex: Sendable {
         HelpText.stopWords.contains(word) ? FixedChoices.helpAskStopWeight : idf[word] ?? unknown
     }
 
-    /// Per article, how close its closest phrase is to the question (0 to 1), and whether one has
-    /// exactly its words. Mirrors `closeness`.
+    /// Per article, how close its closest phrase or answer sentence is to the question (0 to 1), and
+    /// whether a phrase has exactly its words. Mirrors `closeness`.
     private func closeness(_ question: Set<String>) -> [(close: Double, isAsked: Bool)] {
         var shared: [Int: (weight: Double, count: Int)] = [:]
-        for w in question.sorted() {
-            let weight = Self.weight(of: w, idf: idf, unknown: unknown)
+        let weights = question.sorted().map { (word: $0, weight: Self.weight(of: $0, idf: idf, unknown: unknown)) }
+        for (w, weight) in weights {
             for p in phrasesByWord[w] ?? [] {
                 let before = shared[p] ?? (0, 0)
                 shared[p] = (before.weight + weight, before.count + 1)
             }
         }
-        let questionWeight = Self.weight(question, idf: idf, unknown: unknown)
+        let questionWeight = weights.reduce(0) { $0 + $1.weight }
         var out = [(close: Double, isAsked: Bool)](repeating: (0, false), count: bags.count)
         for (p, common) in shared {
             let phrase = phrases[p]
             out[phrase.article].close = max(out[phrase.article].close, 2 * common.weight / (questionWeight + phrase.weight))
             if common.count == phrase.count, common.count == question.count { out[phrase.article].isAsked = true }
+        }
+        guard question.count(where: { !HelpText.stopWords.contains($0) }) >= FixedChoices.helpAnswerMinWords else { return out }
+        for (i, sentences) in sentences.enumerated() {
+            let held = sentences.map { s in weights.reduce(0) { s.contains($1.word) ? $0 + $1.weight : $0 } }.max() ?? 0
+            out[i].close = max(out[i].close, FixedChoices.helpAnswerShare * held / questionWeight)
         }
         return out
     }

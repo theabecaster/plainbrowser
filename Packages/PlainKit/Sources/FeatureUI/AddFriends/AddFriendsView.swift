@@ -716,7 +716,9 @@ private struct RequestRow: View {
             }
             if let card = request.card, !isAccepted {
                 // A link's card: its words, then the card with its picture (owner, 2026-12-07).
-                VStack(alignment: .leading, spacing: Spacing.xs) {
+                // Between them, what shows between the name and the words: the room the buttons'
+                // height leaves under the name.
+                VStack(alignment: .leading, spacing: Spacing.l) {
                     if let text = request.text, !text.isEmpty {
                         Text(text).font(.subheadline).foregroundStyle(Style.inkSecondary)
                             .lineLimit(isExpanded || typeSize.isAccessibilitySize ? nil : 2)

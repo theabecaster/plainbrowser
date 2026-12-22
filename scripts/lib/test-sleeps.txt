@@ -134,6 +134,7 @@
 39 PlainTests/ShareSheetTests.swift
 14 PlainUITests/Capture/CaptureTests.swift
 2 PlainUITests/Features/Launch/IntroTests.swift
+1 PlainUITests/Features/Messages/InAppNoticeCaptureTests.swift
 3 PlainUITests/Features/Messages/MessagesEntryCaptureTests.swift
 1 PlainUITests/Features/Messages/MessagesTypingCaptureTests.swift
 3 PlainUITests/Features/Pages/BlockedPageCaptureTests.swift

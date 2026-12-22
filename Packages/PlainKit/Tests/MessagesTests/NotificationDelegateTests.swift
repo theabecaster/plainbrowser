@@ -223,25 +223,28 @@ import UserNotifications
     /// gets the row's words. With Plain's notifications off, or no chat unread, nobody hears of it.
     @Test func aPushInFrontGoesToTheAppsCardAndNeverToBoth() async throws {
         let service = MessagesService.preview()
-        let deadline = ContinuousClock.now + .seconds(10)
-        while !service.account.isReady || service.conversations.isEmpty, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        try await eventually("the list") { await MainActor.run { service.account.isReady && !service.conversations.isEmpty } }
         let chat = try #require(service.conversations.first { ($0.mutedUntil ?? .distantPast) < Date() })
         let delegate = MessagesNotifications(
             service: service, secrets: nil, environment: nil, outbox: nil, registerForRemote: {}, keepAlive: { {} }, open: { _ in }
         )
         var off = false
-        var shown: [InAppNotice] = []
+        let card = Shown()
         delegate.alertSettings = { (off, false) }
-        delegate.showInApp = { shown.append($0) }
-        let push = try Self.notification(category: NotificationChoices.category, conversation: chat.id, title: "Ana", body: "See you at 7")
-        #expect(await Self.willPresent(delegate, push).map(\.options) == [0], "iOS shows nothing")
-        while shown.isEmpty, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
-        #expect(shown.map(\.body) == ["See you at 7"])
-        #expect(shown.first?.title == chat.title, "the name the app knows the chat by")
+        delegate.showInApp = { card.notices.append($0) }
+        func push(_ body: String) throws -> UNNotification {
+            try Self.notification(category: NotificationChoices.category, conversation: chat.id, title: "Ana", body: body)
+        }
+        #expect(await Self.willPresent(delegate, try push("See you at 7")).map(\.options) == [0], "iOS shows nothing")
+        try await eventually("the card") { await MainActor.run { !card.notices.isEmpty } }
+        #expect(card.notices.first?.title == chat.title, "the name the app knows the chat by")
+        // Off is off: the next one through is the one after.
         off = true
-        #expect(await Self.willPresent(delegate, push).map(\.options) == [0])
-        try await Task.sleep(for: .milliseconds(300))
-        #expect(shown.count == 1, "off is off")
+        #expect(await Self.willPresent(delegate, try push("While off")).map(\.options) == [0])
+        off = false
+        #expect(await Self.willPresent(delegate, try push("On again")).map(\.options) == [0])
+        try await eventually("the card again") { await MainActor.run { card.notices.count > 1 } }
+        #expect(card.notices.map(\.body) == ["See you at 7", "On again"])
     }
 
     // MARK: Calling as the system does
@@ -273,6 +276,9 @@ import UserNotifications
         function(delegate, selector, nil, notification) { calls.add((Thread.isMainThread, $0)) }
         return await calls.settled()
     }
+
+    /// What the app's card was given.
+    @MainActor private final class Shown { var notices: [InAppNotice] = [] }
 
     /// What a completion handler was called with, from any thread.
     private final class Calls<Value: Sendable>: @unchecked Sendable {

@@ -387,7 +387,7 @@ extension BrowserViewController {
     #if DEBUG
     /// `-PlainStatusCorner x,y,width,height` (Debug builds): a status corner for the simulator,
     /// whose status bar spans the width.
-    static let debugStatusCorner: CGRect? = debugRect("-PlainStatusCorner")
+    static var debugStatusCorner: CGRect? = debugRect("-PlainStatusCorner")
 
     /// `-PlainStatusRegion x,y,width,height` (Debug builds): the status items' occlusion region,
     /// as Device Hub's unfolded Duo reports it (landscape `807,0,144,82`), in place of the

@@ -48,6 +48,32 @@ struct OverlayCenteringTests {
         #expect(card.minX >= lane.minX && card.maxX <= lane.maxX)
     }
 
+    /// The owner's picture: the last tab closed on the Duo's inner screen, upright, beside the status
+    /// items. The start screen's "Tab closed  Reopen" is under the mark, not under the pill.
+    @Test(arguments: [CGSize(width: 669, height: 951), CGSize(width: 951, height: 669)])
+    func theLastTabClosed(_ size: CGSize) async throws {
+        BrowserViewController.debugStatusCorner = CGRect(x: size.width - 124, y: 26, width: 124, height: 44)
+        defer { BrowserViewController.debugStatusCorner = nil }
+        let (browser, window) = try Self.host(size, wide: true)
+        defer { Self.tearDown(browser, in: window) }
+        _ = await browser.session.tabs.restoreSession()
+        browser.tabsUI.isLaunchDone = true
+        let tab = browser.session.tabs.newTab(url: try #require(URL(string: "https://example.invalid/")), isPrivate: false)
+        browser.show(tab)
+        browser.view.layoutIfNeeded()
+        browser.closeTab(tab, offer: .toast)
+        browser.view.setNeedsLayout()
+        browser.view.layoutIfNeeded()
+        let toast = browser.tabsUI.toast
+        let mark = browser.tabsUI.start.mark
+        #expect(!toast.isHidden && toast.bounds.width > 100, "the offer shows")
+        #expect(!browser.tabsUI.start.isHidden)
+        #expect(!browser.isEditingAddress, "it rests, with the field closed")
+        #expect(abs(browser.pill.center.x - size.width / 2) > 20, "the pill is off the middle, or this proves nothing")
+        #expect(abs(toast.center.x - size.width / 2) <= 0.5, "toast \(toast.center.x) in \(size)")
+        #expect(abs(mark.convert(mark.bounds, to: browser.view).midX - toast.center.x) <= 0.5)
+    }
+
     /// A phone, and the Duo folded, opened and folded again: over the pill, as before.
     @Test func overThePillOnThePhonesBar() throws {
         let phone = CGSize(width: 402, height: 874)

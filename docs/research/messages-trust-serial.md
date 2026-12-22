@@ -1,7 +1,7 @@
 # Messages: one serialized path for trust decisions
 
-Design only, 2026-12-22. No code is written yet. Codex and Neon reviewed the first draft; this version has
-their findings in it and was not reviewed again.
+Built 2026-12-22 on `messages-trust-serial`: the rule is `MessagesCore/TrustRule.swift`, the path
+`MessagesEngine+TrustDecide.swift` (`settleTrust`). Section 11 lists where the code differs from the text.
 
 Line numbers are for the files on branch `messages-write-gaps`, where `MessagesEngine+Trust.swift`
 is the same as before that lane (`a12f39ba1`) and the same as in 1.0. Short names: `Trust`,
@@ -590,3 +590,22 @@ added. 6 to 9 wait for this design. Nothing goes to `release/1.0.0` until 1.0 is
 
 Out of scope: a message checked against the pin in memory just before a hold commits is stored as
 from before the hold, as today. The same holds for a send already on its way.
+
+## 11. Where the code differs
+
+None changes an outcome a person sees, except the third.
+
+- **R7 and R10** take the later lists from the server's whole chain, already fetched to find the place of
+  the named key, not from a fetch of their own.
+- **L17:** a change of key that waits, followed by a fork back on the pinned key, becomes a device change
+  (Hd). A review hold whose candidate leaves the pin's chain is settled only by Accept.
+- **P8:** Check Code on a review hold answers "identity changed" when the code fits, so it can be settled
+  there. Before, it was read as a device change, which no code settles. Missing in 3.6.
+- **L6, L17:** a queue row's place is kept for the row's own list also when that list first waits as a
+  fork, and is applied when it is accepted. The exhaustive test found it.
+- **2.3:** a further list is its own kept event instead of joining the one before. The cap of eight is
+  reached sooner. An Add without a code is not kept: the person sees the error and tries again.
+- **2.5:** a stored record that does not decode is not deleted. Decisions that need it fail and ask for a
+  sync, whose record replaces it.
+- **3.3:** a record entry whose chain got no answer is judged as if the server had refused: a checked
+  friend's pin waits for the person, never for the network.

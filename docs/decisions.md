@@ -10219,7 +10219,7 @@ apart. Design detail in `docs/messages-account-data.md` §4.4, wire in protocol 
   longer marked seen and dropped. Once per pass per sender the phone fetches the sender's current
   list, then every earlier list page by page (was: the first 100 only, and only lists older than
   the pin). A record whose sender's new key or list waits for Accept is parked in `history_wait`
-  and tried again when that sender's pin changes (`saveTrust` marks it ready: a list, Accept).
+  and tried again when that sender's pin changes (`writePin` marks it ready: a list, Accept).
 - **Final refusals (N8):** 404 (an account deleted more than 90 days ago, keys removed) or a device
   no list of the chain names skips the record and the log reads on. Only an unknown outcome (no
   answer, 5xx, 401, 429) stops the pass. Before, the first record of a purged account stopped the
@@ -20457,3 +20457,29 @@ Owner: "the circle clips the icon", again on the next build "still too small"; w
   brings the text back.
 - **A longer text keeps the room it has** until it is edited or the field changes width: more room
   would move all of it in one frame.
+
+## Messages: one path for a friend's key (2026-12-22, messages-trust-serial lane)
+
+About 20 places read a friend's pin, waited for the network or the disk, and saved it whole, so what
+changed meanwhile was lost. Guards added one by one did not close it. Design, rule tables and the ten
+faults it ends: `research/messages-trust-serial.md`.
+
+- **One path.** `settleTrust` (`MessagesEngine+TrustDecide.swift`) takes events, never pins. Calls run
+  one at a time. One transaction reads the pin, the account's record and the pending changes, asks
+  `TrustRule` (pure, `MessagesCore`), and writes the pin, its rows and its choice. Memory follows the
+  commit. Only that file can change a pin: the compiler checks it.
+- **Network first.** The rule names the lists it lacks; the caller fetches and asks again, and all is
+  read again.
+- **A full disk loses nothing and trusts nothing.** A check or an Accept is kept and tried again with
+  the drafts; until then the old state stands and the card waits. A refused hold holds in memory. A
+  queue row is done in the same write as what it decided, else it comes again. An unreadable record is
+  never "nobody checked".
+- **Four changes a person can notice** (approved with the design):
+  1. A key taken by itself on another phone never takes a checked friend's new key here.
+  2. A later checked key stays when the record still names an earlier one, and goes back to the record.
+  3. Accept of a device change keeps a checked friend checked: the key is the same.
+  4. Accept takes only the change its card showed. A later one asks again.
+- **A choice carries the entry it was made against** (`TrustBasis`), so one that reaches the record late
+  never replaces another phone's check. No format change: 1.0 ignores it, and still replaces the old way
+  until it is updated.
+- **No migration, no new wording, no layout change.**

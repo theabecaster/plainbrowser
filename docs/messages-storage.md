@@ -1166,7 +1166,9 @@ Accepted limits:
   VALUES('secure-delete', 1)` (FTS5 keeps it as a persistent setting).
 - **S7.7** The engine's own migrations, beside the spec's (docs/decisions.md): `m2.engine`,
   `m3.groups`, and `m4.trust` (2026-12-05): `contact.trust_record` (the whole pin as the engine
-  stores it, read back without replaying the list rules); `held_commit` (a `commit` row whose
+  stores it, read back without replaying the list rules; since 2026-12-22 one transaction reads it
+  with the settings record and the pending changes, decides, and writes it with its rows and its
+  choice, `MessagesEngine+TrustDecide.swift`); `held_commit` (a `commit` row whose
   actor device is not trusted at its queue place waits there, acknowledged, until the actor's list
   or an Accept; later rows of its conversation wait behind it); `message_exclusion` (the accounts
   a sent message left out, with what was sent, for "Not delivered to Ana" and the copy after

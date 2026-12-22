@@ -1343,20 +1343,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   (`MessagesEngine+OwedWrites.swift`), and at the next connect: the announcement of a new name or
   photo, noted in the session file so it outlives the run where that file could be saved; drafts, never over a newer draft, a
   send, a delete or a notification reply; receipts, never `read` ones once Read Receipts was turned
-  off. The same account signing in again carries drafts and receipts. Still open: **trust holds and
-  trust choices** (a failed pin write keeps the pin in memory; a hold, an Accept or a verified code
-  whose write fails is only logged, is gone at the next launch, and may not reach the account's
-  other phones): a retry was built and taken out again before any release, because the trust code
-  reads a pin, waits, and saves it, and a retry made its races lasting; one serialized
-  read-decide-write comes first. Drafts and receipts are lost if Plain ends before the disk takes
+  off. The same account signing in again carries drafts and receipts. Trust holds and
+  trust choices followed the same day (branch `messages-trust-serial`, decisions.md "Messages: one
+  path for a friend's key"). Still open: Drafts and receipts are lost if Plain ends before the disk takes
   them, and receipts being written when the session is replaced are lost if that write fails; `resendProfile` and `resendAccountData` (a friend's new
   device) still only log a mark that fails; a snapshot key the Keychain cannot read leaves the old
   trust snapshot in place (`writeTrustSnapshot`, `messages.snapshotKey`). A background refresh that iOS cancels no
   longer deletes the extensions' trust snapshot (same branch).
   Also open from round 7: Downloads logs a failed save or
-  Clear List and goes on, so the entry or the clear is lost at the next launch. A queue row whose
-  pin write failed is still acknowledged, as before: making it wait needs the failed pin dropped
-  from memory, which is safe only with the serialized path above. Left open by the last review of
+  Clear List and goes on, so the entry or the clear is lost at the next launch. Left open by the last review of
   `write-errors-core` (round 3): a downloaded attachment whose install write fails three times
   is deleted and may then fall past its expiry (dev deletes it at the first failure); and a
   history flush asked for again while a failed `history_out` delete waits can upload the same

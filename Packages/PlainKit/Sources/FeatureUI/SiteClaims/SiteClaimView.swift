@@ -252,7 +252,7 @@ private struct SiteRow: View {
     var body: some View {
         let status = SiteClaimStatus(claim, now: Date())
         VStack(alignment: .leading, spacing: Spacing.xxs) {
-            Text(claim.host).font(.headline).foregroundStyle(Style.ink)
+            HostText(claim.host).font(.headline).foregroundStyle(Style.ink)
             Text(SiteClaimWording.line(status, host: claim.host))
                 .font(.footnote)
                 .foregroundStyle(Style.inkSecondary)

@@ -609,11 +609,12 @@ public final class PassportHost {
                 )]
             }
         }
-        // Sites, scripted: one site, or three in their different states.
+        // Sites, scripted: one site, or four in their different states.
         if name.hasPrefix("sites") {
             let one = SiteClaimFixtures.claim(.active, host: "nytimes.com")
             let claims = SiteClaimFixtures.claims(name == "sites-one" ? [one] : [
                 one, SiteClaimFixtures.claim(.pending, host: "abuela-recipes.example"), SiteClaimFixtures.claim(.missing, host: "theverge.com"),
+                SiteClaimFixtures.claim(.ended, host: "old-recipes.example"),
             ])
             entries = {
                 let entry = MessagesSafety.sitesEntry(claims: claims)

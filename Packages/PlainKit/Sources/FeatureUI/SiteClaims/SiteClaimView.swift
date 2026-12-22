@@ -17,7 +17,9 @@ struct SiteClaimView: View {
     @State private var asksStop = false
     @State private var copied: String?
     @State private var anchor = PassportShareAnchor()
-    @Environment(\.scenePhase) private var scenePhase
+    /// This window is the active one.
+    @State private var isFront = false
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -42,7 +44,8 @@ struct SiteClaimView: View {
             .crossfadesUnderReduceMotion(structure)
             .task { await model.open() }
             // On screen and in front: the only time the app looks for the record.
-            .task(id: watchKey) { if scenePhase == .active { await model.watch() } }
+            .task(id: watchKey) { if isFront { await model.watch() } }
+            .readsSceneFront($isFront)
             .onDisappear { model.closed() }
             .onChange(of: line) { _, line in
                 if let line { AccessibilityNotification.Announcement(line).post() }
@@ -56,13 +59,17 @@ struct SiteClaimView: View {
 
     /// A new claim, Plain back in front, or a push that says the record is missing starts the
     /// looks again.
-    private var watchKey: String { "\(model.claim?.id.uuidString ?? "") \(scenePhase == .active) \(model.status?.isLooking == true)" }
+    private var watchKey: String { "\(model.claim?.id.uuidString ?? "") \(isFront) \(model.status?.isLooking == true)" }
 
     private var line: String? {
         guard let status = model.status else { return nil }
         if model.isOffline, status.isLooking { return SiteClaimWording.line(.offline) }
         return SiteClaimWording.line(status, host: model.host)
     }
+
+    /// A filled button's label, as Site Comments' Try Again: white by day, the paper's deep tone
+    /// on the night's pale accent.
+    private var onAccent: Color { colorScheme == .dark ? Color(uiColor: Palette.background) : .white }
 
     private var structure: String { "\(line ?? "") \(String(describing: model.refusal)) \(copied ?? "")" }
 
@@ -92,6 +99,7 @@ struct SiteClaimView: View {
                             Text(SiteClaimWording.startAgain).frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
+                        .foregroundStyle(onAccent)
                         .controlSize(.large)
                         .disabled(model.isStarting)
                         .listRowSeparator(.hidden)
@@ -118,6 +126,7 @@ struct SiteClaimView: View {
                                 Label(SiteClaimWording.send, systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.borderedProminent)
+                            .foregroundStyle(onAccent)
                             .controlSize(.large)
                             .listRowSeparator(.hidden)
                             .background { PassportShareAnchorView(anchor: anchor) }
@@ -151,6 +160,8 @@ struct SiteClaimView: View {
                 switch status {
                 case _ where model.isOffline && status.isLooking: Image(systemName: "wifi.slash").foregroundStyle(Style.inkSecondary)
                 case .waiting, .stillWaiting: ProgressView().controlSize(.small)
+                    // Level with the first line: a spinner has no baseline of its own.
+                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
                 case .yours: Image(systemName: "checkmark.circle.fill").foregroundStyle(Style.accent)
                 default: Image(systemName: "exclamationmark.circle").foregroundStyle(Style.inkSecondary)
                 }

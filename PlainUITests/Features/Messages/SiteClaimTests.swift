@@ -34,6 +34,7 @@ final class SiteClaimTests: XCTestCase {
         for state in states {
             let app = launch(state)
             XCTAssertTrue(any(app, shown).waitFor(timeout: 15), "\(state): \(shown)")
+            if name == "list" { XCTAssertTrue(app.staticTexts["Hidden by nytimes.com"].waitFor(timeout: 15), state) }
             _ = any(app, shown).waitForStableFrame(timeout: 5)
             attachEveryScreen("\(name)-\(state)")
             app.terminate()
@@ -62,6 +63,7 @@ final class SiteClaimTests: XCTestCase {
         remove.tap()
         let confirm = app.buttons.matching(NSPredicate(format: "label == %@", "Remove Site"))
         XCTAssertTrue(waitUntil(timeout: 5) { confirm.count > 1 }, "one question first")
+        _ = confirm.element(boundBy: confirm.count - 1).waitForStableFrame(timeout: 5)
         attachEveryScreen("claim-remove")
         confirm.element(boundBy: confirm.count - 1).tap()
         XCTAssertTrue(any(app, "siteClaim").waitForNonExistence(timeout: 10), "put away, the screen closes")
@@ -72,7 +74,7 @@ final class SiteClaimTests: XCTestCase {
     /// The record is found while the screen is open.
     func testTheRecordIsFound() {
         let app = launch("claim-found")
-        XCTAssertTrue(app.staticTexts["nytimes.com is yours to manage."].waitFor(timeout: 20))
+        XCTAssertTrue(app.staticTexts["nytimes.com is yours to manage."].waitFor(timeout: 20), "Plain looked, with the screen open")
         XCTAssertTrue(app.buttons["Stop Managing"].firstMatch.exists)
         XCTAssertFalse(app.buttons["siteClaim.send"].exists, "nothing left to send")
     }
@@ -83,6 +85,7 @@ final class SiteClaimTests: XCTestCase {
         let hidden = app.buttons["siteComments.hidden"].firstMatch
         XCTAssertTrue(hidden.waitFor(timeout: 10))
         XCTAssertEqual(hidden.label, "3 comments hidden by nytimes.com")
+        _ = hidden.waitForStableFrame(timeout: 5)
         attachEveryScreen("owner-thread")
         app.buttons.matching(identifier: "siteComment.more").element(boundBy: 0).tap()
         XCTAssertTrue(app.buttons["Hide"].firstMatch.waitFor(timeout: 5))
@@ -93,7 +96,9 @@ final class SiteClaimTests: XCTestCase {
         hidden.tap()
         XCTAssertTrue(app.staticTexts["Hidden by nytimes.com"].waitFor(timeout: 10))
         let list = app.scrollViews.matching(identifier: "siteComments.list")
-        XCTAssertTrue(waitUntil(timeout: 5) { list.count == 2 }, "the list, over the thread")
+        // The thread under it may still be in the tree: the list is the last one.
+        let first = list.element(boundBy: list.count - 1).buttons.matching(identifier: "siteComment.more").element(boundBy: 0)
+        XCTAssertTrue(first.waitFor(timeout: 10), "the list, over the thread")
         list.element(boundBy: list.count - 1).buttons.matching(identifier: "siteComment.more").element(boundBy: 0).tap()
         XCTAssertTrue(app.buttons["Unhide"].firstMatch.waitFor(timeout: 5))
         attachEveryScreen("owner-hidden-menu")
@@ -131,13 +136,18 @@ final class SiteClaimTests: XCTestCase {
         attachEveryScreen("passport-sites")
         entry.tap()
         let rows = app.descendants(matching: .any).matching(identifier: "sites.row")
-        XCTAssertTrue(waitUntil(timeout: 10) { rows.count == 3 })
+        XCTAssertTrue(waitUntil(timeout: 10) { rows.count == 4 })
         attachEveryScreen("sites-list")
         rows.element(boundBy: 0).tap()
         XCTAssertTrue(app.staticTexts["Waiting for the record."].waitFor(timeout: 10))
         attachEveryScreen("sites-claim")
         app.buttons["BackButton"].firstMatch.tap()
-        XCTAssertTrue(waitUntil(timeout: 10) { rows.count == 3 && rows.element(boundBy: 0).isHittable })
+        XCTAssertTrue(waitUntil(timeout: 10) { rows.count == 4 && rows.element(boundBy: 0).isHittable })
+        // One that ended is not begun again by looking at it.
+        rows.element(boundBy: 3).tap()
+        XCTAssertTrue(any(app, "siteClaim.startAgain").waitFor(timeout: 10))
+        _ = any(app, "siteClaim.startAgain").waitForStableFrame(timeout: 5)
+        attachEveryScreen("sites-ended")
     }
 
     /// Every state of the claim screen and the managed thread, for the design review.

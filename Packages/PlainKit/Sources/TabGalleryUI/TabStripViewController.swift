@@ -1361,7 +1361,7 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
             for: .normal
         )
         closeButton.tintColor = Palette.textSecondary
-        closeButton.accessibilityLabel = String(localized: "Close Tab")
+        closeButton.accessibilityLabel = TabCellWords.closeTab
         closeButton.addAction(UIAction { [weak self] _ in self?.onClose?() }, for: .primaryActionTriggered)
         Pointer.highlight(closeButton, .circle)
         contentView.addSubview(closeButton)
@@ -1428,10 +1428,10 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
         // No hand on each tab: the row lists one mode, the band says which (design review,
         // round 2: the marks cost the titles their room).
         accessibilityLabel = item.isPrivate ? String(localized: "Private, \(item.displayTitle)") : item.displayTitle
-        accessibilityValue = isFocused ? String(localized: "Selected") : (isInOtherPane ? String(localized: "In other pane") : nil)
+        accessibilityValue = isFocused ? TabCellWords.selected : (isInOtherPane ? TabCellWords.inOtherPane : nil)
         accessibilityTraits = isFocused ? [.button, .selected] : .button
         accessibilityCustomActions = [
-            UIAccessibilityCustomAction(name: String(localized: "Close Tab")) { [weak self] _ in
+            UIAccessibilityCustomAction(name: TabCellWords.closeTab) { [weak self] _ in
                 self?.onClose?()
                 return true
             },

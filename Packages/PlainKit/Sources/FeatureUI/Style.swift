@@ -476,6 +476,50 @@ struct GlyphRow<Content: View>: View {
     }
 }
 
+/// A row that picks one of a few values from a menu: `ValueLabel`'s row with the value in the
+/// accent. The whole row opens the menu, its symbol too. Not a menu-style `Picker`: with the symbol
+/// inside its label a wrapped value went back under the symbol, with the symbol beside it a tap
+/// there did nothing, and the system's own button set the wrapped value in from the name.
+struct ChoiceRow<Choice: Hashable>: View {
+    let name: String
+    let glyph: String
+    let choices: [Choice]
+    let title: KeyPath<Choice, String>
+    @Binding var selection: Choice
+
+    init(_ name: String, glyph: String, choices: [Choice], title: KeyPath<Choice, String>, selection: Binding<Choice>) {
+        self.name = name
+        self.glyph = glyph
+        self.choices = choices
+        self.title = title
+        _selection = selection
+    }
+
+    var body: some View {
+        Menu {
+            Picker(name, selection: $selection) {
+                ForEach(choices, id: \.self) { Text($0[keyPath: title]).tag($0) }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            GlyphRow(glyph: glyph) {
+                LabeledContent {
+                    HStack(spacing: Spacing.xs) {
+                        Text(selection[keyPath: title])
+                        Image(systemName: "chevron.up.chevron.down").imageScale(.small).accessibilityHidden(true)
+                    }
+                    .foregroundStyle(Style.accent)
+                } label: {
+                    Text(name).foregroundStyle(Style.ink)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+    }
+}
+
 /// A Settings row's name with its leading symbol: the row glyph of docs/ui-motion.md §2.2 (body
 /// size, regular, in the accent), as the Passport's rows draw theirs. The symbol only marks the
 /// row; VoiceOver reads the name.

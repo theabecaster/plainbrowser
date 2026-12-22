@@ -127,35 +127,27 @@ public struct SettingsView: View {
             .accessibilityIdentifier("settings.searchEngine")
             .placeMarkRow("settings.searchEngine")
 
-            GlyphRow(glyph: "archivebox") {
-                Picker(selection: Binding(
+            ChoiceRow(
+                String(localized: "Archive Tabs"), glyph: "archivebox", choices: ArchiveAfter.allCases, title: \.title,
+                selection: Binding(
                     get: { model.settings.archiveAfter }, set: { model.setArchiveAfter($0) }
-                )) {
-                    ForEach(ArchiveAfter.allCases, id: \.self) { Text($0.title).tag($0) }
-                } label: {
-                    Text(String(localized: "Archive Tabs")).foregroundStyle(Style.ink)
-                }
-                .pickerStyle(.menu)
-                .disabled(!model.isLoaded)
-                .accessibilityIdentifier("settings.archiveTabs")
-            }
+                )
+            )
+            .disabled(!model.isLoaded)
+            .accessibilityIdentifier("settings.archiveTabs")
             .placeMarkRow("settings.archiveTabs")
 
             // Only where a tab list fits: on a screen too narrow for one the row is left out,
             // never dimmed with a line saying why (docs/state-rules.md).
             if model.isTabLayoutAvailable {
-                GlyphRow(glyph: "sidebar.left") {
-                    Picker(selection: Binding(
+                ChoiceRow(
+                    String(localized: "Tab Layout"), glyph: "sidebar.left", choices: TabLayout.allCases, title: \.title,
+                    selection: Binding(
                         get: { model.settings.tabLayout }, set: { model.setTabLayout($0) }
-                    )) {
-                        ForEach(TabLayout.allCases, id: \.self) { Text($0.title).tag($0) }
-                    } label: {
-                        Text(String(localized: "Tab Layout")).foregroundStyle(Style.ink)
-                    }
-                    .pickerStyle(.menu)
-                    .disabled(!model.isLoaded)
-                    .accessibilityIdentifier("settings.tabLayout")
-                }
+                    )
+                )
+                .disabled(!model.isLoaded)
+                .accessibilityIdentifier("settings.tabLayout")
                 .placeMarkRow("settings.tabLayout")
             }
         }
@@ -165,33 +157,25 @@ public struct SettingsView: View {
     /// right under it with its own name, is websites' (docs/decisions.md, "Page appearance").
     private var lookSection: some View {
         Section {
-            GlyphRow(glyph: "paintpalette") {
-                Picker(selection: Binding(
+            ChoiceRow(
+                String(localized: "Appearance"), glyph: "paintpalette", choices: Appearance.allCases, title: \.title,
+                selection: Binding(
                     get: { model.settings.appearance }, set: { model.setAppearance($0) }
-                )) {
-                    ForEach(Appearance.allCases, id: \.self) { Text($0.title).tag($0) }
-                } label: {
-                    Text(String(localized: "Appearance")).foregroundStyle(Style.ink)
-                }
-                .pickerStyle(.menu)
-                .disabled(!model.isLoaded)
-                .accessibilityIdentifier("settings.appearance")
-            }
+                )
+            )
+            .disabled(!model.isLoaded)
+            .accessibilityIdentifier("settings.appearance")
             .placeMarkRow("settings.appearance")
 
             // The Page Appearance suggestion's own symbol.
-            GlyphRow(glyph: "circle.lefthalf.filled") {
-                Picker(selection: Binding(
+            ChoiceRow(
+                String(localized: "Page Appearance"), glyph: "circle.lefthalf.filled", choices: PageAppearance.allCases, title: \.settingsTitle,
+                selection: Binding(
                     get: { model.settings.pageAppearance ?? .off }, set: { model.setPageAppearance($0) }
-                )) {
-                    ForEach(PageAppearance.allCases, id: \.self) { Text($0.settingsTitle).tag($0) }
-                } label: {
-                    Text(String(localized: "Page Appearance")).foregroundStyle(Style.ink)
-                }
-                .pickerStyle(.menu)
-                .disabled(!model.isLoaded)
-                .accessibilityIdentifier("settings.pageAppearance")
-            }
+                )
+            )
+            .disabled(!model.isLoaded)
+            .accessibilityIdentifier("settings.pageAppearance")
             .placeMarkRow("settings.pageAppearance")
 
             if showsAppIcon {

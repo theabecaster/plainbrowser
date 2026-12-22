@@ -154,7 +154,9 @@ private struct AutoFillCardRow: View {
                 } else {
                     Image(systemName: Glyph.disclosure.rawValue)
                         .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.tertiary)
+                        // The system's own chevron color (Add Card, under it): the row's tint
+                        // made it darker.
+                        .foregroundStyle(Color(uiColor: .tertiaryLabel))
                         .accessibilityHidden(true)
                 }
             }

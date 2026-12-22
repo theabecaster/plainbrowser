@@ -20439,3 +20439,6 @@ hidden, its constraints still on.
 - **A row's symbol is outside the words it leads** (`GlyphRow`), so a value that wraps under its
   name (large text, Spanish on the closed Duo) starts at the name's edge. The Passport's rows use
   the same `ValueLabel` as Settings; a chevron or arrow stays at the row's edge at every size.
+- **Settings' four menu rows are `ChoiceRow`**, a `Menu` whose label is the whole row, not a
+  menu-style `Picker`: the picker needed the symbol inside its label (the value wrapped back under
+  it) or beside it (a tap on the symbol did nothing), and its button set the wrapped value in.

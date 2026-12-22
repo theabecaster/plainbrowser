@@ -163,6 +163,21 @@ func TestCheckConfigNeedsTheTeamProvider(t *testing.T) {
 	}
 }
 
+// team status prints the provider the service runs with, as the app's
+// account status does, never "articles" while Plain Team has one, and never
+// the processor's name.
+func TestTeamStatusNamesTheProvider(t *testing.T) {
+	key := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	env := map[string]string{"PLAIN_ENV": "dev", "DATABASE_URL": testpg.URL(t), "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key,
+		"PLAIN_TEAM_ACCOUNT": "0b6c3f9e-5c1e-4b8e-9a5e-6f1d2c3b4a59", "PLAIN_TEAM_AI_PROVIDER": "anthropic",
+		"PLAIN_TEAM_AI_PROCESSOR_ANTHROPIC": "Example Co.", "PLAIN_TEAM_AI_RETENTION_DAYS": "30"}
+	var out, errOut bytes.Buffer
+	code := command([]string{"team", "status"}, func(k string) string { return env[k] }, &out, &errOut)
+	if code != 0 || !strings.Contains(out.String(), "assist    on (anthropic)\n") || strings.Contains(out.String(), "Example Co.") {
+		t.Fatalf("team status: %d %q %q", code, out.String(), errOut.String())
+	}
+}
+
 // check-config knows the agents' sign-in: off with neither variable, on
 // with both, refused (exit 2, naming the variables) with one; never a value.
 func TestCheckConfigAgentSignIn(t *testing.T) {

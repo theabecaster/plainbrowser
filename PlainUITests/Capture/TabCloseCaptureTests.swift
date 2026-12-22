@@ -132,23 +132,24 @@ final class TabCloseCaptureTests: XCTestCase {
             recordMissing("3-card-missing", detail: "tabs button did not appear for gallery")
         }
 
-        // Path 4: closing a row in the expanded sidebar (wide windows only).
+        // Path 4: closing the focused row in the expanded sidebar (wide windows only): the last
+        // page opened, so the page on screen leaves with its row.
         if hasStrip {
             app.terminate()
             app = launch(baseArguments + ["-PlainTabLayout", "left", "-PlainSidebar", "expanded"])
             // Let the pages and expanded sidebar settle.
             pause(settling)
             let sidebarCloses = app.buttons.matching(identifier: "sideTab.close")
-            if sidebarCloses.firstMatch.waitFor(timeout: 3), let closeRow = firstTappable(in: sidebarCloses, of: app) {
+            if sidebarCloses.firstMatch.waitFor(timeout: 3), let closeRow = lastTappable(in: sidebarCloses, of: app) {
                 shot("4-sidebar-before")
                 tapThenWaitForClose { tap(closeRow, in: app) }
                 for f in 0..<10 { shot(String(format: "4-sidebar-%02d", f), every: 0.6) }
             } else {
                 // SideTabCell is an accessibility element, so XCUITest may not expose sideTab.close
-                // separately; fall back to the first visible row's trailing close button.
+                // separately; fall back to the last visible row's trailing close button.
                 let sideRows = app.otherElements["sideTabs"].descendants(matching: .any).matching(identifier: "sideTab")
-                if sideRows.firstMatch.waitFor(timeout: 3), let row = firstTappable(in: sideRows, of: app) {
-                    XCTContext.runActivity(named: "sideTab.close not exposed; tapping first sideTab trailing close") { _ in }
+                if sideRows.firstMatch.waitFor(timeout: 3), let row = lastTappable(in: sideRows, of: app) {
+                    XCTContext.runActivity(named: "sideTab.close not exposed; tapping last sideTab trailing close") { _ in }
                     shot("4-sidebar-before")
                     tapThenWaitForClose { tapTrailingClose(of: row, insetFromRight: 26, in: app) }
                     for f in 0..<10 { shot(String(format: "4-sidebar-%02d", f), every: 0.6) }
@@ -205,6 +206,11 @@ final class TabCloseCaptureTests: XCTestCase {
             return hittable
         }
         return elements.first(where: { app.showsInWindow($0) })
+    }
+
+    private func lastTappable(in query: XCUIElementQuery, of app: XCUIApplication) -> XCUIElement? {
+        let elements = query.allElementsBoundByIndex
+        return elements.last { $0.exists && $0.isHittable } ?? elements.last { app.showsInWindow($0) }
     }
 
     private func tapThenWaitForClose(_ action: () -> Void) {

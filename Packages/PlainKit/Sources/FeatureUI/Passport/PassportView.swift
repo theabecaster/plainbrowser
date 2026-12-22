@@ -385,30 +385,39 @@ struct PassportHomeView: View {
 
                 Section {
                     NavigationLink(value: PassportCoordinator.Route.profile) {
-                        HStack(spacing: Spacing.m) {
-                            PassportAvatar(photo: profile.photoJPEG, name: displayName, size: 44)
-                            VStack(alignment: .leading, spacing: Spacing.xs) {
-                                Text(profile.name.isEmpty ? ProfileEditView.title : profile.name)
-                                Text("Friends see this.").font(.footnote).foregroundStyle(Style.inkSecondary)
+                        disclosing {
+                            HStack(spacing: Spacing.m) {
+                                PassportAvatar(photo: profile.photoJPEG, name: displayName, size: 44)
+                                VStack(alignment: .leading, spacing: Spacing.xs) {
+                                    Text(profile.name.isEmpty ? ProfileEditView.title : profile.name)
+                                    Text("Friends see this.").font(.footnote).foregroundStyle(Style.inkSecondary)
+                                }
                             }
                         }
                     }
+                    .navigationLinkIndicatorVisibility(.hidden)
                     .accessibilityIdentifier("passportProfile")
                 }
                 .paperRows()
 
                 // Every way to add someone is one screen (docs/research/add-friends-redesign.md); it
-                // needs this phone's keys, so it waits for the setup above.
-                if home.setup == nil {
+                // needs this phone's keys, so it waits for the setup above. Sites shares its card.
+                if home.setup == nil || !sites.isEmpty {
                     Section {
-                        NavigationLink(value: PassportCoordinator.Route.addFriends) {
-                            let requests = home.incomingRequests.count
-                            ValueLabel(
-                                AddFriendsWording.title, value: requests == 0 ? nil : "\(requests)",
-                                spokenValue: AddFriendsWording.requestCount(requests), glyph: Glyph.addFriend.rawValue
-                            )
+                        if home.setup == nil {
+                            NavigationLink(value: PassportCoordinator.Route.addFriends) {
+                                let requests = home.incomingRequests.count
+                                disclosing {
+                                    ValueLabel(
+                                        AddFriendsWording.title, value: requests == 0 ? nil : "\(requests)",
+                                        spokenValue: AddFriendsWording.requestCount(requests), glyph: Glyph.addFriend.rawValue
+                                    )
+                                }
+                            }
+                            .navigationLinkIndicatorVisibility(.hidden)
+                            .accessibilityIdentifier("passportAddFriends")
                         }
-                        .accessibilityIdentifier("passportAddFriends")
+                        ForEach(sites, id: \.placeMarkID) { entryRow($0) }
                     }
                     .paperRows()
                 }
@@ -418,33 +427,21 @@ struct PassportHomeView: View {
                 if let notices = coordinator.notices, notices.showsRow {
                     Section {
                         NavigationLink(value: PassportCoordinator.Route.notices) {
-                            row(NoticeWording.title, Glyph.notices.rawValue)
+                            disclosing { row(NoticeWording.title, Glyph.notices.rawValue) }
                         }
+                        .navigationLinkIndicatorVisibility(.hidden)
                         .accessibilityIdentifier("passportNotices")
                     }
                     .paperRows()
                     .transition(.opacity)
                 }
 
-                if !coordinator.entries.isEmpty || notificationsValue != nil {
+                if !privacyEntries.isEmpty || notificationsValue != nil {
                     Section {
                         // Each row's identity in the list is its place id, the id `placeMarkRow`
                         // gives it: a scroll to a row the list has not made yet (below the fold)
                         // finds it by that id.
-                        ForEach(coordinator.entries.filter { $0.isShown?() ?? true }, id: \.placeMarkID) { entry in
-                            Button { coordinator.entry = entry } label: {
-                                // The value and chevron stand as a pushed row's do (Add Friends): the
-                                // chevron at the row's edge, wherever the value went.
-                                HStack(spacing: Spacing.s) {
-                                    ValueLabel(entry.title, value: entry.value?(), glyph: entry.systemImage)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                    Image(glyph: .disclosure).font(.footnote.weight(.semibold)).foregroundStyle(Color(uiColor: .tertiaryLabel))
-                                }
-                            }
-                            .accessibilityIdentifier("passportEntry." + entry.id)
-                            .placeMarkRow(entry.placeMarkID)
-                            .paperRows()
-                        }
+                        ForEach(privacyEntries, id: \.placeMarkID) { entryRow($0) }
                         // Only when notifications can't arrive as asked: the row is the way back. Not
                         // asked yet, it asks; after a no, Plain's notification settings.
                         if let value = notificationsValue {
@@ -786,6 +783,32 @@ struct PassportHomeView: View {
         case .waitingForKey: "passportSetupWaiting"
         case .keyMissing: "passportSetupMissing"
         case .tooManyDevices: "passportSetupTooMany"
+        }
+    }
+
+    /// The entries that show now: the account's sites, beside Add Friends, and the rest.
+    private var sites: [PassportEntry] { shownEntries.filter { $0.id == PassportEntry.sitesID } }
+    private var privacyEntries: [PassportEntry] { shownEntries.filter { $0.id != PassportEntry.sitesID } }
+    private var shownEntries: [PassportEntry] { coordinator.entries.filter { $0.isShown?() ?? true } }
+
+    private func entryRow(_ entry: PassportEntry) -> some View {
+        Button { coordinator.entry = entry } label: {
+            disclosing {
+                ValueLabel(entry.title, value: entry.value?(), glyph: entry.systemImage)
+            }
+        }
+        .accessibilityIdentifier("passportEntry." + entry.id)
+        .placeMarkRow(entry.placeMarkID)
+        .paperRows()
+    }
+
+    /// A row that opens something, with the chevron at its edge. Pushed or over the Passport, it
+    /// is one drawing: the system's own chevron stood a few points off the one drawn here.
+    private func disclosing(@ViewBuilder _ content: () -> some View) -> some View {
+        HStack(spacing: Spacing.s) {
+            content().frame(maxWidth: .infinity, alignment: .leading)
+            Image(glyph: .disclosure).font(.footnote.weight(.semibold)).foregroundStyle(Color(uiColor: .tertiaryLabel))
+                .accessibilityHidden(true)
         }
     }
 

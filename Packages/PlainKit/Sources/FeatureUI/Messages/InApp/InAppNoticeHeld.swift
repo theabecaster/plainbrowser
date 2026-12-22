@@ -197,7 +197,7 @@ public final class InAppNoticeHeld: UIViewController {
         // The same sheet of paper, opaque from the first frame and as tall as its card: the chat's
         // picture and name are where the card had them.
         UIView.performWithoutAnimation {
-            panel.frame = CGRect(x: target.minX, y: from.minY, width: target.width, height: from.height)
+            panel.frame = from
             messages.view.alpha = 0
             bar.transform = CGAffineTransform(translationX: 0, y: from.maxY - target.maxY)
         }

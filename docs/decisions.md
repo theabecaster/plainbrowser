@@ -20337,3 +20337,23 @@ Messages, while buttons worked, until a restart.
   line names it, so the next report says which one it was.
 - **The bar watcher was not the cause**: the freeze came with it, without it, and with it failing. It
   now fails once its last touch is over all the same, as the other watchers do.
+
+## A message while Plain is in front shows as a paper card (2026-12-22, in-app-notices)
+
+Owner: "when the app is open and people receive messages [...] we can have those notifications still
+show to the user within the app".
+
+- **Plain's own card, not the system's banner.** The system's would cover the chrome, open nothing in
+  place and say Plain's name. The push path still decides: iOS asks Plain first (`willPresent`), the
+  answer stays "show nothing", and the card takes the row's words. `InAppNoticeRules` can only take away.
+- **It is the chat's header.** Same paper and grain, picture, serif name and edges as the chat, so a hold
+  grows it into the chat (`MessagesViewController`, `Style.held`) without anything changing place.
+  Telegram does the same with its own; a menu with a copy of the message would have been a second chat.
+- **Two lines at most.** The row's "4 new" and "Ana and 3 more" are left out: the unread mark counts.
+- **Depth belongs to the hand.** It comes down on a hinge, tilts under the finger and leaves with the
+  throw, all in Core Animation. `PaperMetal` would draw the same light on a flat card, and cost a
+  renderer.
+- **The held chat is a child of the window's root**, presented only over a sheet: presenting made iOS
+  lay out the Duo's status items again, and the top band moved.
+- **No setting.** Mute, Show Previews, Focus and Plain's own notifications switch already say it.
+- Research, sources and every state: docs/research/in-app-notices.md.

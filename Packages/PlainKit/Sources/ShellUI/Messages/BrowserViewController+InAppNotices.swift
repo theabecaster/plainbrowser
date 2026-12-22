@@ -90,7 +90,7 @@ extension BrowserViewController {
         screen.showsList = list?.isListShownAlone == true
         // An address or a search being typed has the screen to itself; any other field keeps its
         // caret clear.
-        if pill.isEditing {
+        if isEditingAddress {
             screen.isTypingUnderCard = true
         } else if let cardFrame, let caret = Self.caret(in: window) {
             screen.isTypingUnderCard = caret.intersects(cardFrame.insetBy(dx: 0, dy: -Spacing.s))
@@ -110,11 +110,12 @@ extension BrowserViewController {
     /// it never covers a control, the Dynamic Island or the Duo's clock corner.
     private func placeInAppNotice(_ card: InAppNoticeCard, in window: UIWindow) -> CGRect {
         var safe = window.bounds.inset(by: window.safeAreaInsets)
-        // Over the page, not over the seam: beside a side pane, a sidebar or the Duo's side bar it
-        // is centred on what is left for the page.
-        if !isMessagesSurfaceOpen, let pages = panes.view, pages.window != nil {
-            let area = pages.convert(pages.bounds, to: window).intersection(safe)
-            if area.width >= CGFloat(FixedChoices.inAppNoticeLeastPage) { (safe.origin.x, safe.size.width) = (area.minX, area.width) }
+        // In the middle of the page, as all that floats over it (`TopBarLayout.overlayCenter`):
+        // beside a side pane, a sidebar or the Duo's side bar, of what is left for the page.
+        if !isMessagesSurfaceOpen {
+            let page = chromeOnTop ? view.convert(duo.chromeLane.layoutFrame, to: window) : panes.view.convert(panes.view.bounds, to: window)
+            let area = page.intersection(safe)
+            if area.width > 0 { (safe.origin.x, safe.size.width) = (area.minX, area.width) }
         }
         var top = safe.minY + Spacing.xs
         if chromeOnTop, !isMessagesSurfaceOpen { top = max(top, view.convert(CGPoint(x: 0, y: duo.top.bandHeight.constant), to: window).y + Spacing.s) }

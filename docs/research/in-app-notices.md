@@ -53,11 +53,12 @@ The push path decides, once. The card reads the notification iOS hands the app a
 | Show Previews is Never | The same neutral words |
 | Private tabs locked, the update intro, first run | No: that screen is the whole task. The unread mark has it |
 | Video or page in full screen | No: it is the one place people ask not to be interrupted |
-| Typing | Yes, unless the caret is where the card would be: then it waits up to 20 s, and goes if the caret comes to it |
+| Typing an address or a search | It waits, up to 20 s |
+| Typing in a page or a chat | Yes, unless the caret is where the card would be: then it waits up to 20 s, and goes if the caret comes to it |
 | Notifications off for Plain, or Deliver Quietly | No: same answer the person gave the push |
 | Several windows | Only the active one with the keys |
 
-**Behaviour.** Under the clock, or under the top band where the controls are on top (iPad, unfolded Duo). At most 420 pt wide. 4 s, 6 s for a second line, 12 s with VoiceOver or Switch Control; the time stops under a finger or VoiceOver's focus. A chat's next message changes its card in place. Another chat's card follows after 2.5 s; two wait at most, and the unread mark has the rest. Anything delivered before the person came back to Plain is the unread mark's.
+**Behaviour.** Under the clock, or under the top band where the controls are on top (iPad, unfolded Duo), in the middle of the page: beside a side pane or a sidebar, of what is left for it. At most 420 pt wide. 4 s, 6 s for a second line, 12 s with VoiceOver or Switch Control; the time stops under a finger or VoiceOver's focus. A chat's next message changes its card in place. Another chat's card follows after 2.5 s; two wait at most, and the unread mark has the rest. Anything delivered before the person came back to Plain is the unread mark's.
 
 | Hand | Result |
 |---|---|

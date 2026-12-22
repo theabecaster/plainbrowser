@@ -23,7 +23,4 @@ extension FixedChoices {
     public static let inAppNoticeMessageWait: TimeInterval = 2
     /// The widest the card gets: a phone's width, so it reads the same on an iPad.
     public static let inAppNoticeMaxWidth: Double = 420
-    /// The narrowest page the card is centred on; under it, the window (a page squeezed by a pane
-    /// would leave no room for a name).
-    public static let inAppNoticeLeastPage: Double = 300
 }

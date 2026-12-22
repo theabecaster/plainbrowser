@@ -109,3 +109,9 @@ two-hit pattern. A *bump* is a faint soft impact, at most one a second.
 - [ ] Open a photo, page the carousel, swipe it down: no haptic at any point.
 
 - [ ] Dictate and say nothing: one light tap at 8 s as the microphone swells, one soft tap at 30 s as it fades. Say something and pause: nothing until the soft tap 30 s after the last word.
+
+## In-app notices (in-app-notices lane, 2026-12-22)
+
+- [ ] A message arrives while you read a page: one light tap as the card comes. Three more from the same chat: nothing.
+- [ ] Push the card up slowly: one firm tap at the point, a tick if you come back, silence when it leaves. A quick flick: one firm tap.
+- [ ] Hold the card: one firm tap as the chat opens, nothing more when you let go.

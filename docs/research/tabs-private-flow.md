@@ -11,8 +11,8 @@ add another; review the whole flow against Safari, and change little.
 
 | State | Phone bar | Closed Duo (vertical bar) | Unfolded Duo, iPad (top bar) | Sidebar shown |
 |---|---|---|---|---|
-| No tabs, other list empty | Start; New Tab in More | Start; "+" | Start; "+"; empty tab row | Start; New Tab in the sidebar |
-| No tabs, other list has tabs | as above, and the grabber and Show All Tabs | as above, and Tabs | as above, and Tabs | as above |
+| No tabs, other list empty | Start; New Tab in More | Start; "+" | Start; Tabs, "+"; no tab row | Start; New Tab in the sidebar |
+| No tabs, other list has tabs | as above, and the grabber and Show All Tabs | as above, and Tabs | as above | as above |
 | One empty tab of the user's | Start; grabber; New Tab in More | Start; Tabs, "+" | the same, one tab in the row | one row |
 | One page, several, pinned only | the page's controls; New Tab in More | Tabs, "+" | the same, every tab in the row | every row |
 | Split | (none) | (none) | the focused pane's controls | the pair as one row |
@@ -40,7 +40,10 @@ Tab, Archive, Import as they apply). That holds in every row above, in both mode
 | Fold, unfold, rotation | the same state in the new layout |
 | Cold launch | regular always; private tabs come back locked |
 
-## 3. Where the code does not match
+## 3. Where the code did not match
+
+The code before this lane (`843cd1118`); all five are fixed, and the state table above has moved with
+them: with nothing open the wide top bar keeps Tabs and "+", and has no tab row.
 
 Read from the code; "probe" marks what a simulator run must still confirm.
 
@@ -64,13 +67,16 @@ peek at the app switcher.
 
 ## 4. Safari and Chrome
 
+Two cells are open: a UI test may not launch Safari (`scripts/lib/check-isolation.zsh`), so nobody
+watched it do them.
+
 | Question | Safari | Plain |
 |---|---|---|
 | What locks private | leaving Safari, leaving Private Browsing, the device lock (Apple's guide) | the same, a page only |
 | In and out of private | the tab overview, a swipe between lists | the switcher's switch, and one tap from Start, More or "+" held |
-| "+" on iPad and unfolded | always in the toolbar | gone with no tabs (2) |
-| New Tab beside an empty tab | not documented; to observe | adds one, once the first is the user's |
-| Last private tab closed | not documented; to observe | stays private, no tabs |
+| "+" on iPad and unfolded | always in the toolbar | always, too, since this lane (2) |
+| New Tab beside an empty tab | not documented, not observed | adds one, once the first is the user's |
+| Last private tab closed | not documented, not observed | stays private, no tabs |
 
 Chrome: its private lock is a setting, and it asks before Close All. Its empty private list was not
 seen: it does not run in the simulator.

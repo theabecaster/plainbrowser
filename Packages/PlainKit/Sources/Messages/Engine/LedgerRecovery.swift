@@ -506,7 +506,8 @@ extension MessagesEngine {
         let savedDataKeys = current.dataKeys
         let savedAccountKey = current.cachedAccountKey
         let savedPrekeyCache = current.prekeyCache
-        let savedTrust = current.trust
+        let savedTrust = current.trust.interrupted()
+        let savedSeen = current.seenSettings
         let savedLastSettings = current.lastSettings
         let savedProfilePhoto = current.profilePhoto
         let savedProfilePhotoLoaded = current.profilePhotoLoaded
@@ -518,7 +519,9 @@ extension MessagesEngine {
         current.dataKeys = nil
         current.cachedAccountKey = nil
         current.prekeyCache = [:]
-        current.trust = [:]
+        // What this account's session still owes its store; never another account's.
+        current.trust = (session.flatMap { ID16(uuidString: $0.accountID) }) == account ? savedTrust.owed() : TrustCache()
+        current.seenSettings = nil
         current.lastSettings = nil
         current.profilePhoto = nil
         current.profilePhotoLoaded = false
@@ -538,6 +541,7 @@ extension MessagesEngine {
                 current.cachedAccountKey = savedAccountKey
                 current.prekeyCache = savedPrekeyCache
                 current.trust = savedTrust
+                current.seenSettings = savedSeen
                 current.lastSettings = savedLastSettings
                 current.profilePhoto = savedProfilePhoto
                 current.profilePhotoLoaded = savedProfilePhotoLoaded
@@ -662,14 +666,14 @@ extension MessagesEngine {
         // Clear in-memory cached state derived from the erased local store and photo.
         current.own = nil
         current.deviceKey = nil
-        current.trust = [:]
+        current.trust = TrustCache()
+        current.seenSettings = nil
         current.chains = [:]
         current.offered = [:]
         current.dataKeys = nil
         current.cachedAccountKey = nil
         current.prekeyCache = [:]
         current.lastSettings = nil
-        current.trustReconciled = []
         current.profilePhoto = nil
         current.profilePhotoLoaded = false
         current.photosPublished = nil

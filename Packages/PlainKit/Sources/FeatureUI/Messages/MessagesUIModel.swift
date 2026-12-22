@@ -624,12 +624,15 @@ nonisolated public struct ChatKeyChange: Hashable, Sendable {
     /// The quiet notice's second line in place of the usual reason, with no Check Code: a key
     /// no code can settle (Plain Team's, when it is not the one the app ships).
     public var reason: String?
+    /// Which change waits, for Accept: a later one is another change, and asks again.
+    public var changeID: String?
 
-    public init(isPending: Bool, isDevicesOnly: Bool = false, isQuiet: Bool = false, reason: String? = nil) {
+    public init(isPending: Bool, isDevicesOnly: Bool = false, isQuiet: Bool = false, reason: String? = nil, changeID: String? = nil) {
         self.isPending = isPending
         self.isDevicesOnly = isDevicesOnly
         self.isQuiet = isQuiet
         self.reason = reason
+        self.changeID = changeID
     }
 }
 

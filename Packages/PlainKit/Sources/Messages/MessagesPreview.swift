@@ -555,7 +555,7 @@ actor PreviewBackend: MessagesBackend {
         publishLists()
     }
 
-    func acceptKeyChange(accountID: String, devicesOnly: Bool) {
+    func acceptKeyChange(accountID: String, changeID: String) {
         for id in order {
             guard var entry = byID[id], entry.summary.keyChanged.contains(where: { $0.id == accountID }) else { continue }
             entry.summary.keyChanged.removeAll { $0.id == accountID }

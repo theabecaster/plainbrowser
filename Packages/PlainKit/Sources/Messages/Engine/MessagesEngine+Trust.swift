@@ -16,108 +16,6 @@ extension MessagesEngine {
         var devicesOnly: Bool
     }
 
-    /// Writes a contact's pin: the whole pin as one record (read back as it is), and beside it the
-    /// accepted chain, its devices and the key state that the snapshot and the lists read.
-    /// `notice`: the row of a change settled without waiting (`KeyNotice`).
-    ///
-    /// A failed write is logged (`WriteFailures`); the pin stays in memory, as before. Dropping
-    /// it there would also drop a hold the store does not have yet.
-    func saveTrust(_ t: ContactTrust, notice: KeyNotice? = nil) async {
-        guard let s = scope else { return }
-        let wasChanged = s.trust[t.accountID]?.state == .changed
-        // History records parked for this sender (a device not learned yet, a key change not
-        // accepted yet) are tried again once its pin moves (review N7).
-        let moved = s.trust[t.accountID] != t
-        s.trust[t.accountID] = t
-        if t.accountID == s.own?.account,
-           let cached = s.cachedAccountKey, cached.key.publicKey != t.head.list.accountKey {
-            s.cachedAccountKey = nil
-            s.dataKeys = nil
-        }
-        guard let store = s.store else { return }
-        let now = nowMs
-        let account = t.accountID
-        // A change that starts or ends here is a line in every conversation shared with the
-        // account ("Ana's identity changed." / "You accepted Ana's new key.").
-        let isChanged = t.state == .changed
-        let devicesOnly = t.candidate?.prompt == .devicesChanged
-        let head = t.head
-        let chain = t.chain
-        let keyState: Int64 = switch t.state { case .tofu: 0; case .verified: 1; case .changed: 2 }
-        let candidate = t.candidate.map { SignedBlob.encode($0.head.dl, $0.head.sig) }
-        let deleted = t.deleted
-        let devices = t.knownDevices
-        let removed = t.removed
-        let record = t.record()
-        let live = Set(head.list.devices.map(\.deviceID))
-        let saved = await store.attempt("messages.saveTrust") { db -> (noted: [String], retry: Bool) in
-            let contact = try db.contactID(account, nowMs: now)
-            try db.execute(
-                sql: """
-                    UPDATE contact SET account_key = ?, key_state = ?, device_list_version = ?, device_list = ?, candidate_list = ?,
-                      trust_record = ?, state = CASE WHEN ? THEN 3 ELSE state END, updated_at = ?,
-                      verified_at = CASE WHEN ? = 1 THEN verified_at END, verified_method = CASE WHEN ? = 1 THEN verified_method END
-                    WHERE id = ?
-                    """,
-                arguments: [
-                    t.pinnedKey.raw, keyState, Int64(head.list.version), SignedBlob.encode(head.dl, head.sig), candidate, record, deleted,
-                    Int64(now), keyState, keyState, contact,
-                ]
-            )
-            try db.execute(sql: "DELETE FROM contact_list WHERE contact_id = ?", arguments: [contact])
-            for list in chain {
-                try db.execute(
-                    sql: "INSERT OR REPLACE INTO contact_list (contact_id, list_hash, version, list, current_chain) VALUES (?, ?, ?, ?, 1)",
-                    arguments: [contact, list.listHash.raw, Int64(list.list.version), SignedBlob.encode(list.dl, list.sig)]
-                )
-            }
-            for (device, key) in devices {
-                var removedAt: Int64?, learnedAt: Int64?
-                switch removed[device] {
-                case .atQueue(let q): removedAt = Int64(q)
-                case .pending(let at): learnedAt = Int64(at)
-                case nil: break
-                }
-                try db.execute(
-                    sql: """
-                        INSERT INTO contact_device (contact_id, device_id, signing_key, added_in, removed, removed_at_q, removal_learned_at)
-                        VALUES (?, ?, ?, 0, ?, ?, ?)
-                        ON CONFLICT(contact_id, device_id) DO UPDATE SET signing_key = excluded.signing_key, removed = excluded.removed,
-                          removed_at_q = excluded.removed_at_q, removal_learned_at = excluded.removal_learned_at
-                        """,
-                    arguments: [contact, device.uuidString, key.raw, live.contains(device) ? 0 : 2, removedAt, learnedAt]
-                )
-            }
-            var retry = false
-            if moved {
-                try db.execute(sql: "UPDATE history_wait SET ready = 1 WHERE sender_account = ? AND ready = 0", arguments: [account.uuidString])
-                retry = db.changesCount > 0
-            }
-            if isChanged {
-                return (try Self.noteKeyChange(contact: contact, devicesOnly: devicesOnly, nowMs: now, in: db), retry)
-            } else if wasChanged, !isChanged {
-                // Commits that waited on this change wait no longer than any other from now on
-                // (review N12): their age counts from the Accept, not from their arrival.
-                // Every held change of a conversation that waited on it, whoever made it (one
-                // waits behind another), counts from now.
-                try db.execute(
-                    sql: """
-                        UPDATE held_commit SET received_at = ? WHERE actor_account = ? OR conversation_server_id IN (
-                          SELECT c.server_id FROM conversation c JOIN member m ON m.conversation_id = c.id WHERE m.contact_id = ?)
-                        """,
-                    arguments: [Int64(now), account.uuidString, contact]
-                )
-                return (try Self.settleKeyChange(contact: contact, quiet: notice?.quiet ?? false, nowMs: now, in: db), retry)
-            } else if let notice {
-                return (try Self.noteSettledKeyChange(contact: contact, notice: notice, nowMs: now, in: db), retry)
-            }
-            return ([], retry)
-        }
-        guard s.live else { return }
-        for conversation in saved?.noted ?? [] { emit(.messagesChanged(conversationID: conversation)) }
-        if saved?.retry == true { Task { await self.readHistory() } }
-    }
-
     /// "Ana's identity changed.": one row in each conversation shared with the account, where
     /// this device stands in it now (after the last message it has, before its own that wait).
     /// Idempotent: a conversation that already has a waiting row keeps it, its words following
@@ -233,89 +131,46 @@ extension MessagesEngine {
         return conversations
     }
 
-    /// The pin of an account: from the cache, else read back from its stored record exactly as it
-    /// was saved. Nothing is replayed through the list rules, so an accepted key change stays
-    /// accepted across a relaunch (review B4). A pin saved before the record existed is rebuilt
-    /// from its stored chain, taken as accepted.
-    func pin(of account: ID16) async -> ContactTrust? {
-        if let t = trust[account] { return t }
-        guard let store else { return nil }
-        struct Loaded: Sendable {
-            var record: Data?
-            var lists: [Data]
-            var keyState: Int64
-            var deleted: Bool
-            var candidate: Data?
-            var removed: Set<String>
-        }
-        let loaded = try? await store.read { db -> Loaded? in
-            guard let row = try Row.fetchOne(
-                db, sql: "SELECT id, key_state, state, candidate_list, trust_record FROM contact WHERE account_id = ?", arguments: [account.uuidString]
-            )
-            else { return nil }
-            let id: Int64 = row["id"]
-            let lists = try Data.fetchAll(db, sql: "SELECT list FROM contact_list WHERE contact_id = ? AND current_chain = 1 ORDER BY version", arguments: [id])
-            let removed = try String.fetchSet(db, sql: "SELECT device_id FROM contact_device WHERE contact_id = ? AND removed != 0", arguments: [id])
-            return Loaded(record: row["trust_record"], lists: lists, keyState: row["key_state"], deleted: (row["state"] as Int64) == 3,
-                          candidate: row["candidate_list"], removed: removed)
-        }
-        guard let loaded = loaded ?? nil else { return nil }
-        if let record = loaded.record, let t = try? ContactTrust(record: record), t.accountID == account {
-            trust[account] = t
-            return t
-        }
-        let chain = loaded.lists.compactMap { blob -> SignedDeviceList? in
-            guard let (dl, sig) = SignedBlob.decode(blob) else { return nil }
-            return try? SignedDeviceList(dl: dl, sig: sig)
-        }
-        let state: KeyState = switch loaded.keyState { case 1: .verified; case 2: .changed; default: .tofu }
-        guard chain.first?.list.accountID == account,
-              var t = try? ContactTrust(storedChain: chain, state: state == .changed ? .tofu : state, removed: Set(loaded.removed.compactMap(ID16.init(uuidString:))))
-        else { return nil }
-        if state == .changed {
-            // An identity change the user has not accepted stays a change across a relaunch:
-            // the candidate is offered again, and without it the pin is held until a list is.
-            if let blob = loaded.candidate, let (dl, sig) = SignedBlob.decode(blob), let list = try? SignedDeviceList(dl: dl, sig: sig) {
-                _ = t.offer([list], source: .outOfBand(nowMs: 0))
-            }
-            if t.state != .changed { t.holdAsChanged() }
-        }
-        if loaded.deleted { t.markDeleted() }
-        trust[account] = t
-        return t
-    }
-
     /// Fetches an account's current list and prekeys, and runs the list through the pin's rules
     /// (first contact pins it `tofu`; a later list must extend the accepted one, protocol §5).
-    /// Returns the server's answer; the pin and the offered prekeys are updated.
+    /// Returns the server's answer; the pin and the offered prekeys are updated. Throws
+    /// `.notStored` when the store did not take what the list says: as a fetch that failed.
     @discardableResult
-    func refreshDevices(_ account: ID16, source: ListSource? = nil) async throws(APIError) -> Wire.DevicesResponse {
+    func refreshDevices(_ account: ID16) async throws(APIError) -> Wire.DevicesResponse {
         let answer: Wire.DevicesResponse = try await authed { token throws(APIError) in
             try await self.api.call("GET", "/v1/accounts/\(account.uuidString)/devices", token: token)
         }
-        await applyDevicesResponse(answer, of: account, source: source)
+        guard await applyDevicesResponses([(account, answer)]).isEmpty else { throw .notStored }
         return answer
     }
 
-    /// Applies one fetched `/v1/accounts/{id}/devices` response sequentially to trust and prekey caches.
-    func applyDevicesResponse(_ answer: Wire.DevicesResponse, of account: ID16, source: ListSource? = nil) async {
-        await noteHandle(answer.handle, of: account)
-        if answer.deleted {
-            var pinned = await pin(of: account)
-            // A deleted account's last list stays readable (protocol §10): a conversation that
-            // still holds its commits can verify them.
-            if pinned == nil, let list = try? answer.list?.parsed(), list.list.accountID == account {
-                pinned = try? ContactTrust(firstContact: list)
+    /// Applies fetched `/v1/accounts/{id}/devices` answers to the pins, in one write, and to the
+    /// prekey cache. Returns the accounts whose pin could not be brought up to them (a store that
+    /// refused, a chain the server did not answer for): nothing may be taken as final from these.
+    func applyDevicesResponses(_ answers: [(account: ID16, answer: Wire.DevicesResponse)]) async -> Set<ID16> {
+        var items = [TrustItem]()
+        for (account, answer) in answers {
+            await noteHandle(answer.handle, of: account)
+            let list = (try? answer.list?.parsed()).flatMap { $0.list.accountID == account ? $0 : nil }
+            if answer.deleted {
+                // A deleted account's last list stays readable (protocol §10): a conversation that
+                // still holds its commits can verify them.
+                let pinned = await pin(of: account)
+                if pinned.map({ !$0.deleted }) ?? (list != nil) { items.append(TrustItem(account: account, event: .deleted(list))) }
+            } else if let list, !holdsList(list, of: account) {
+                items.append(TrustItem(account: account, event: .list(list, source: .outOfBand(nowMs: nowMs), evidence: .init())))
             }
-            if var t = pinned {
-                t.markDeleted()
-                await saveTrust(t)
-            }
-            return
         }
-        guard let list = try? answer.list?.parsed(), list.list.accountID == account else { return }
-        await offerList(list, of: account, source: source ?? .outOfBand(nowMs: nowMs))
-        noteOffered(account, answer.devices ?? [])
+        var failed = Set<ID16>()
+        if !items.isEmpty {
+            let settled = await settleTrust(items)
+            await followTrust(settled, of: items.map(\.account))
+            for (item, answer) in zip(items, settled) { if case .decided = answer {} else { failed.insert(item.account) } }
+        }
+        for (account, answer) in answers where !answer.deleted && !failed.contains(account) {
+            if (try? answer.list?.parsed())?.list.accountID == account { noteOffered(account, answer.devices ?? []) }
+        }
+        return failed
     }
 
     /// Fetches `/v1/accounts/{id}/devices` for each unique account in `accounts` concurrently
@@ -407,68 +262,22 @@ extension MessagesEngine {
         offered[account] = (nowMs, map)
     }
 
-    /// One list offered to an account's pin, fetching what the pin says is missing. Any change to
-    /// the pin is saved, also when the outcome is `unchanged`: a `device_list` row for a list first
-    /// learned out of band settles its removals at the row's place in the queue.
+    /// One list offered to an account's pin, fetching what the pin says is missing. A `device_list`
+    /// row for a list first learned out of band settles its removals at the row's place in the
+    /// queue. `also`: what lands in the same transaction (the row's commit); it never runs when this
+    /// throws, so the row comes again.
     @discardableResult
-    func offerList(_ list: SignedDeviceList, of account: ID16, source: ListSource) async -> ListOutcome {
-        guard var t = await pin(of: account) else {
-            guard let first = try? ContactTrust(firstContact: list) else { return .refused(.badSignature) }
-            // A new phone or a reinstall: the account may have verified or accepted another key
-            // for them (review N13). Where someone verified another key, the pin is decided
-            // before it is saved: this key is never usable, not even for a moment.
-            let entry = account == own?.account ? nil : await accountTrust(account)
-            if let entry, entry.verified, entry.key != Base64URL.encode(first.pinnedKey.raw), let key = Base64URL.decode(entry.key).flatMap(Bytes32.init) {
-                if trust[account] == nil {
-                    let held = await heldForVerified(account, pin: first, key: key)
-                    trustReconciled.insert(Self.reconcilePair(account, key: entry.key, pinned: first.pinnedKey, verified: true))
-                    await saveTrust(held)
-                    await publishAll()
-                }
-                return .changed(trust[account]?.candidate?.prompt ?? .identityChanged)
-            }
-            guard trust[account] == nil else { return .unchanged }
-            await saveTrust(first)
-            if let entry, entry.key != Base64URL.encode(first.pinnedKey.raw) {
-                await reconcileTrust(account, key: entry.key, verified: entry.verified, auto: entry.auto)
-            }
-            return .accepted(added: first.head.list.devices.map(\.deviceID), removed: [])
-        }
-        let before = t
-        var outcome = t.offer([list], source: source)
-        if case .refused(.missingVersions(let after)) = outcome, let history = await listHistory(account, after: after) {
-            outcome = t.offer(history, source: source)
-        }
-        if case .refused(.fork) = outcome, let full = await listHistory(account, after: 0) {
-            outcome = t.offerServerChain(full, source: source)
-        }
-        if case .refused(let refusal) = outcome {
+    func offerList(
+        _ list: SignedDeviceList, of account: ID16, source: ListSource, also: (@Sendable (Database) throws -> Void)? = nil
+    ) async throws(APIError) -> ListOutcome {
+        if also == nil, case .outOfBand = source, holdsList(list, of: account) { return .unchanged }
+        let answers = await settleTrust([TrustItem(account: account, event: .list(list, source: source, evidence: .init()))], also: also)
+        let decision = try answers[0].get()
+        if case .refused(let refusal) = decision.outcome {
             Self.log.error("device list refused: \(String(describing: refusal), privacy: .public)")
         }
-        // "Hold only verified friends": a new key or device list of a friend nobody on the
-        // account verified is taken at once, with a quiet notice; a verified friend's waits.
-        if case .changed = outcome, before.state != .changed, account != own?.account, let candidate = t.candidate,
-           let take = await keyPolicy(account, before: before, candidate: candidate) {
-            let old = Set(before.head.list.devices.map(\.deviceID))
-            t.accept(verified: take.verified)
-            let new = Set(t.head.list.devices.map(\.deviceID))
-            await saveTrust(t, notice: take.notice)
-            followAccept(account, automatic: take.notice.quiet)
-            return .accepted(added: new.subtracting(old).sorted(), removed: old.subtracting(new).sorted())
-        }
-        if t != before { await saveTrust(t) }
-        switch outcome {
-        case .changed: await publishAll()
-        case .accepted:
-            // An account left out of sends while the server showed an older list published again.
-            if t.state != .changed { await resendExcluded(to: account) }
-        default: break
-        }
-        return outcome
-    }
-
-    private func listHistory(_ account: ID16, after: UInt64) async -> [SignedDeviceList]? {
-        try? await fetchListHistory(account, after: after)
+        await followTrust(answers, of: [account])
+        return decision.outcome
     }
 
     /// Every list of an account above `after`, page by page (api §4). Throws what the server
@@ -498,228 +307,81 @@ extension MessagesEngine {
         }
     }
 
-    /// The Accept of protocol §6: the candidate key or list becomes the pin. What waited on the
-    /// change follows at once: held messages are checked again at their own place in the queue,
-    /// commits that waited for the actor's key are applied, and messages sent while the account was
-    /// left out go to it now (review M1, M2, M3).
-    func acceptCandidate(_ account: ID16, verified: Bool) async {
-        guard var t = await pin(of: account), t.candidate != nil else { return }
-        t.accept(verified: verified)
-        await saveTrust(t)
-        await afterAccept(account, automatic: false)
+    /// The Accept of protocol §6: the change whose newest list is `shown` becomes the pin, never a
+    /// later one. What waited on it follows at once: held messages are checked again at their own
+    /// place in the queue, commits that waited for the actor's key are applied, and messages sent
+    /// while the account was left out go to it now (review M1, M2, M3).
+    @discardableResult
+    func acceptChange(_ account: ID16, shown: Bytes32) async -> TrustAnswer {
+        let answer = await settleTrust([TrustItem(account: account, event: .accept(shown: shown))])[0]
+        if case .decided(let decision) = answer, decision.tookChange { await afterAccept(account) }
+        return answer
     }
 
-    /// What follows an Accept: held messages and commits, what the account was left out of, the
-    /// account's trust choice, and this account's name to the friend's new devices.
-    private func afterAccept(_ account: ID16, automatic: Bool) async {
+    /// What follows an Accept: held messages and commits, what the account was left out of, and
+    /// this account's name to the friend's new devices. (The account's trust choice landed with it.)
+    func afterAccept(_ account: ID16) async {
         offered[account] = nil
         await resumeHeld(from: account)
         await resendExcluded(to: account)
-        // The account's other devices accept the same key; the friend hears this account's name
-        // and group names again (docs/messages-account-data.md §3, §6).
-        await noteTrustChoice(account, automatic: automatic)
+        // The friend hears this account's name and group names again
+        // (docs/messages-account-data.md §3, §6).
         await resendAccountData(to: account)
         await publishAll()
         wakeOutbox()
     }
 
-    /// `afterAccept` for a change the policy took, which may happen inside queue processing:
+    /// `afterAccept` for a change taken by itself, which may happen inside queue processing:
     /// the pin is already saved, so the rest of the queue is checked against it, and what waited
     /// follows in line once the queue is done (`resumeHeld` waits for it).
-    private func followAccept(_ account: ID16, automatic: Bool) {
+    func followAccept(_ account: ID16) {
         offered[account] = nil
-        Task { await self.afterAccept(account, automatic: automatic) }
+        Task { await self.afterAccept(account) }
     }
 
     // MARK: Key-change policy
 
-    private func sharesActiveConversation(_ account: ID16) async -> Bool {
-        ((try? await store?.read { db in
-            try db.int(
-                """
-                SELECT 1 FROM conversation c JOIN contact p ON p.account_id = ?
-                WHERE c.state = ? AND (c.peer_contact_id = p.id
-                  OR EXISTS (SELECT 1 FROM member m WHERE m.conversation_id = c.id AND m.contact_id = p.id AND m.left_version IS NULL))
-                LIMIT 1
-                """,
-                [account.uuidString, StoredConversationState.active.rawValue]
-            )
-        }) ?? nil) != nil
-    }
-
-    /// "Hold only verified friends" (owner, 2026-12-06; docs/decisions.md "Messages: key
-    /// changes"). Nil: the change waits for Accept or Check Code, as protocol §6 has it. Else it
-    /// is taken now: a key the account already accepted on another device, with that choice;
-    /// otherwise, for a friend nobody on the account verified, unverified, with the quiet
-    /// notice. The verified mark is this device's (`verified`) or the account's settings record
-    /// (any key of theirs: a mark for an earlier key still counts, so a device that missed a
-    /// step never lets a later key through).
-    func keyPolicy(_ account: ID16, before: ContactTrust, candidate: ContactTrust.Candidate) async -> (verified: Bool, notice: KeyNotice)? {
-        let entry = await accountTrust(account)
-        let devicesOnly = candidate.prompt == .devicesChanged
-        if let entry, !devicesOnly, entry.key == Base64URL.encode(candidate.head.list.accountKey.raw) {
-            return (entry.verified, KeyNotice(quiet: entry.auto, devicesOnly: false))
-        }
-        if before.state == .verified || before.candidate?.wasVerified == true || entry?.verified == true { return nil }
-        return (false, KeyNotice(quiet: true, devicesOnly: devicesOnly))
-    }
-
-    /// At start: a change held before this policy existed, or held while the account's record
-    /// said the friend was verified, is looked at again with what the record says now. The state
-    /// before a held change is not kept, so the record is the verified mark here.
+    /// At start: a change held before "hold only verified friends" existed, or held while the
+    /// account's record said the friend was verified, is looked at again with what the record says
+    /// now. One write for all of them, and none when nothing would change.
     func applyKeyPolicyToHeld() async {
         guard let store, let own else { return }
         let accounts = (try? await store.read { db in
             try String.fetchAll(db, sql: "SELECT account_id FROM contact WHERE key_state = 2 AND account_id != ?", arguments: [own.account.uuidString])
         }) ?? []
+        guard !accounts.isEmpty, let entries = try? await trustEntries() else { return }
+        var items = [TrustItem]()
         for account in accounts.compactMap(ID16.init(uuidString:)) {
-            guard var t = await pin(of: account), t.state == .changed, let candidate = t.candidate,
-                  let take = await keyPolicy(account, before: t, candidate: candidate)
-            else { continue }
-            t.accept(verified: take.verified)
-            await saveTrust(t, notice: take.notice)
-            followAccept(account, automatic: take.notice.quiet)
+            guard let t = await pin(of: account), t.state == .changed else { continue }
+            let look = try? TrustRule.decide(pin: t, event: .look, context: TrustContext(nowMs: nowMs, entry: { entries[account] }))
+            if look?.tookChange == true { items.append(TrustItem(account: account, event: .look)) }
         }
+        guard !items.isEmpty else { return }
+        await followTrust(settleTrust(items), of: items.map(\.account))
     }
 
-    /// A contact's entry in the account's settings record against this device's pin: a key the
-    /// person verified or accepted on another device is taken here, and a key this device holds
-    /// that the account never accepted is looked at (review N13). Where someone on the account
-    /// verified an earlier key, the later one waits here too, for Accept or Check Code; for an
-    /// unverified friend it goes on, with the quiet notice.
-    func reconcileTrust(_ account: ID16, key: String, verified: Bool, auto: Bool) async {
-        guard account != own?.account, var t = await pin(of: account) else { return }
-        let pinned = Base64URL.encode(t.pinnedKey.raw)
-        if t.state == .changed {
-            // Only a new key the account accepted elsewhere is accepted here; a device change on
-            // the same key (a fork, protocol §5) stays this device's own question.
-            // (A pin held for review, `holdForReview`, asks about its own key as an identity.)
-            guard let candidate = t.candidate, candidate.prompt == .identityChanged,
-                  Base64URL.encode(candidate.head.list.accountKey.raw) == key
-            else { return }
-            t.accept(verified: verified)
-            await saveTrust(t, notice: auto ? KeyNotice(quiet: true, devicesOnly: false) : nil)
-            followAccept(account, automatic: auto)
-            return
+    /// The account's record against this device's pins: a key the person verified or accepted on
+    /// another device is taken here, and a key this device holds that the account never accepted is
+    /// looked at (review N13). `entries` only say which pins are worth a look: each decision reads
+    /// the record again in its own write.
+    func compareWithRecord(_ entries: [ID16: TrustEntry]) async {
+        var items = [TrustItem]()
+        for (account, entry) in entries.sorted(by: { $0.key < $1.key }) where account != own?.account {
+            if await needsComparison(account, entry) { items.append(TrustItem(account: account, event: .record(evidence: .init()))) }
         }
-        if key == pinned {
-            if verified, t.state == .tofu {
-                t.markVerified()
-                await saveTrust(t)
-            }
-            return
-        }
-        // The pin holds a key the record does not name. Each comparison is made once, so a
-        // record read again does not fetch again; a change in the verified mark is a new one.
-        let pair = Self.reconcilePair(account, key: key, pinned: t.pinnedKey, verified: verified)
-        guard !trustReconciled.contains(pair), let keyBytes = Base64URL.decode(key).flatMap(Bytes32.init) else { return }
-        trustReconciled.insert(pair)
-        let source = ListSource.outOfBand(nowMs: nowMs)
-        let local = t.history + t.chain
-        if local.dropLast().contains(where: { $0.list.accountKey == keyBytes }) {
-            // This device took a later key by itself while someone on the account verified this
-            // one (the mark had not reached it yet): the later key waits here too.
-            guard verified else { return }
-            await holdVerified(ContactTrust.held(at: keyBytes, chain: local, source: source), else: t, source: source)
-            return
-        }
-        // Not in this device's lists (a new phone, a reinstall): the server's chain, checked
-        // link by link from version 1, shows where the account's key stands against this pin.
-        let full = await verifiedServerChain(account)
-        let here = full?.firstIndex { $0.listHash == t.head.listHash }
-        let later = full.flatMap { f in here.map { f[($0 + 1)...].contains { $0.list.accountKey == keyBytes } } } ?? false
-        if verified {
-            if later {
-                // The account verified a key this device has not seen yet: the list brings it,
-                // and the record's choice takes it (`keyPolicy`). If it does not come, nothing
-                // from them is trusted meanwhile.
-                _ = try? await refreshDevices(account)
-                if let now = trust[account], now.pinnedKey != keyBytes, now.state != .changed {
-                    await holdVerified(nil, else: now, source: source)
-                }
-            } else {
-                // An earlier key someone verified (a new phone, review N13), a key none of their
-                // lists holds, or no chain to read: the pin waits for the person, never taken on
-                // the server's word.
-                await saveTrust(await heldForVerified(account, pin: t, key: keyBytes, chain: full))
-                await publishAll()
-            }
-            return
-        }
-        guard let full, let here else {
-            trustReconciled.remove(pair)
-            return
-        }
-        if full[..<here].contains(where: { $0.list.accountKey == keyBytes }) {
-            // Changed since the account last took their key, and nobody verified it: it goes
-            // on, and the conversations say so quietly. On a new phone the conversation may not
-            // be here yet: this waits for it (the record is applied again when one comes).
-            guard await sharesActiveConversation(account) else {
-                trustReconciled.remove(pair)
-                return
-            }
-            await saveTrust(t, notice: KeyNotice(quiet: true, devicesOnly: false))
-            await noteTrustChoice(account, automatic: true)
-        } else if later {
-            // The account took a key this device has not seen yet: the list brings it.
-            _ = try? await refreshDevices(account)
-        }
+        guard !items.isEmpty else { return }
+        await followTrust(settleTrust(items), of: items.map(\.account))
     }
 
-    nonisolated static func reconcilePair(_ account: ID16, key: String, pinned: Bytes32, verified: Bool) -> String {
-        "\(account.uuidString) \(key) \(Base64URL.encode(pinned.raw)) \(verified)"
-    }
-
-    /// The server's chain of an account from version 1, only when it verifies link by link.
-    private func verifiedServerChain(_ account: ID16) async -> [SignedDeviceList]? {
-        guard let full = await listHistory(account, after: 0), ContactTrust.verifiesFromFirst(full, account: account) else { return nil }
-        return full
-    }
-
-    /// `pin` as it must stand when someone on the account verified `key` and the pin holds
-    /// another: back at the last list `key` signed with the rest waiting (when the verified
-    /// chain shows `key` before this pin), else the pin itself held for review.
-    private func heldForVerified(_ account: ID16, pin: ContactTrust, key: Bytes32, chain: [SignedDeviceList]?? = nil) async -> ContactTrust {
-        let source = ListSource.outOfBand(nowMs: nowMs)
-        let full: [SignedDeviceList]? = if let chain { chain } else { await verifiedServerChain(account) }
-        var out: ContactTrust
-        if let full, let here = full.firstIndex(where: { $0.listHash == pin.head.listHash }),
-           full[..<here].contains(where: { $0.list.accountKey == key }),
-           let held = ContactTrust.held(at: key, chain: Array(full[...here]), source: source) {
-            out = held
-        } else {
-            out = pin
-            out.holdForReview(source: source)
-        }
-        if pin.deleted { out.markDeleted() }
-        return out
-    }
-
-    /// A verified friend's later key waits: from the last list of the verified key when `held`
-    /// could be built, else the whole pin as it stands. Never left trusted for want of a chain.
-    private func holdVerified(_ held: ContactTrust?, else pin: ContactTrust, source: ListSource) async {
-        var out: ContactTrust
-        if let held {
-            out = held
-        } else {
-            out = pin
-            out.holdForReview(source: source)
-        }
-        if pin.deleted { out.markDeleted() }
-        await saveTrust(out)
-        await publishAll()
-    }
-
-    /// The row's Accept (`MessagesBackend`): the plain Accept of protocol §6, unverified. A
-    /// change that settled meanwhile (another device accepted, a code was checked) is left alone,
-    /// and so is one whose kind moved since the row was shown (a device change that became a
-    /// new key): its row is reworded and asks again.
-    func acceptKeyChange(accountID: String, devicesOnly: Bool) async {
+    /// The row's Accept (`MessagesBackend`): the plain Accept of protocol §6, unverified, of the
+    /// change the row showed. One that settled meanwhile (another device accepted, a code was
+    /// checked) is left alone, and so is a later one: its row is there and asks again.
+    func acceptKeyChange(accountID: String, changeID: String) async {
         await withSession(orElse: ()) {
-            guard let account = ID16(uuidString: accountID), account != own?.account, let t = await pin(of: account),
-                  let candidate = t.candidate, (candidate.prompt == .devicesChanged) == devicesOnly
+            guard let account = ID16(uuidString: accountID), account != own?.account,
+                  let shown = Base64URL.decode(changeID).flatMap(Bytes32.init)
             else { return }
-            await acceptCandidate(account, verified: false)
+            await acceptChange(account, shown: shown)
         }
     }
 
@@ -753,11 +415,9 @@ extension MessagesEngine {
         if !toRefresh.isEmpty {
             let fetched = await fetchDevicesBatch(toRefresh)
             guard scope != nil else { return false }
-            for (account, result) in fetched {
-                if case .success(let answer) = result {
-                    await applyDevicesResponse(answer, of: account, source: nil)
-                }
-            }
+            // A pin the store did not take: its device is not "unknown", so what needs these
+            // commits waits.
+            guard await applyDevicesResponses(Self.answered(fetched)).isEmpty else { return false }
         }
         return !commits.contains { trust[$0.commit.actorAccount]?.state == .changed }
     }
@@ -771,11 +431,13 @@ extension MessagesEngine {
         guard !missing.isEmpty else { return }
         let fetched = await fetchDevicesBatch(missing)
         guard scope != nil else { return }
-        for (account, result) in fetched {
-            if case .success(let answer) = result {
-                await applyDevicesResponse(answer, of: account, source: nil)
-            }
-        }
+        _ = await applyDevicesResponses(Self.answered(fetched))
+    }
+
+    nonisolated static func answered(
+        _ fetched: [(account: ID16, result: Result<Wire.DevicesResponse, APIError>)]
+    ) -> [(account: ID16, answer: Wire.DevicesResponse)] {
+        fetched.compactMap { account, result in (try? result.get()).map { (account, $0) } }
     }
 
     /// `loadPins` for a row that must not be decided without them (a new conversation's
@@ -789,16 +451,13 @@ extension MessagesEngine {
         guard !missing.isEmpty else { return }
         let fetched = await fetchDevicesBatch(missing)
         guard scope != nil else { return }
-        for (account, result) in fetched {
-            switch result {
-            case .success(let answer):
-                await applyDevicesResponse(answer, of: account, source: nil)
-            case .failure(let error):
-                // No answer, a server error, a rate limit or a session to renew: wait. A refusal
-                // about the account itself is final.
-                if error.isUnknownOutcome || error.status == 401 || error.status == 429 { throw error }
-            }
+        let isStored = await applyDevicesResponses(Self.answered(fetched)).isEmpty
+        for (_, result) in fetched {
+            // No answer, a server error, a rate limit or a session to renew: wait. A refusal
+            // about the account itself is final.
+            if case .failure(let error) = result, error.mustWait { throw error }
         }
+        guard isStored else { throw .notStored }
     }
 
     /// The conversation's chain: cached, else rebuilt from the stored commits.
@@ -873,9 +532,16 @@ extension MessagesEngine {
     /// False when the server did not answer.
     private func keepEarlierLists(of account: ID16) async -> Bool {
         guard let lists = try? await fetchListHistory(account, after: 0) else { return false }
-        // The pin as it is after the fetch: it may have moved meanwhile.
-        if var t = trust[account], t.addHistory(lists) { await saveTrust(t) }
-        return true
+        return (try? await addEarlierLists(lists, to: account)) != nil
+    }
+
+    /// Lists before the first one the pin holds. False when they do not link to it. Throws when the
+    /// store did not take them: never "no such device".
+    func addEarlierLists(_ lists: [SignedDeviceList], to account: ID16) async throws(APIError) -> Bool {
+        guard let t = await pin(of: account) else { return false }
+        let first = (t.history.first ?? t.chain[0]).list.version
+        guard lists.contains(where: { $0.list.version < first }) else { return true }
+        return try await !settleTrust([TrustItem(account: account, event: .earlierLists(lists))])[0].get().isStale
     }
 
     /// Persists the chain's receive state after a commit was applied: the commit, the members,

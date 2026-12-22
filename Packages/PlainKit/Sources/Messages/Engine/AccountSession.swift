@@ -355,7 +355,13 @@ final class AccountSession {
     var sharedGeneration: UInt64?
 
     // Protocol state, cached from the store.
-    var trust: [ID16: ContactTrust] = [:]
+    /// The pins. Read anywhere; only `MessagesEngine+TrustDecide.swift` changes one.
+    var trust = TrustCache()
+    /// A decision about pins is under way, and the ones waiting for their turn.
+    var isDecidingTrust = false
+    var trustTurns: [CheckedContinuation<Void, Never>] = []
+    /// The newest settings record from the server, until the store has it.
+    var seenSettings: SeenSettings?
     var chains: [ID16: MembershipChain] = [:]
 
     // Writes the disk refused, tried again later (`MessagesEngine+OwedWrites`).
@@ -518,9 +524,6 @@ final class AccountSession {
     var quickReactionsRevision: UInt64 = 0
     /// The newest gallery pin time this session gave (`MessagesEngine.nextGalleryPinMs`).
     var lastGalleryPinMs: UInt64 = 0
-    /// Settings trust entries already compared with this device's pin (`reconcileTrust`), by
-    /// account, key and pinned key.
-    var trustReconciled: Set<String> = []
     var settingsSyncing = false
     var settingsAgain = false
     /// Settings passes started, and the calls waiting for a pass that began after them
@@ -678,6 +681,8 @@ final class AccountSession {
         newestDraftWrite = old.newestDraftWrite
         pendingDelivered = old.pendingDelivered
         pendingRead = old.pendingRead
+        trust = old.trust.owed()
+        seenSettings = old.seenSettings
     }
 
     /// Throws `.notSignedIn` when this session has been retired.

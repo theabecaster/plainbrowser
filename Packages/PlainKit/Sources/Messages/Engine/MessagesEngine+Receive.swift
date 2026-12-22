@@ -933,11 +933,13 @@ extension MessagesEngine {
         case .deviceList(let r):
             let before = Set(s.trust[r.accountID]?.head.list.devices.map(\.deviceID) ?? [])
             if let list = try? r.list.parsed(), list.list.accountID == r.accountID {
-                await offerList(list, of: r.accountID, source: .queueRow(q: r.q))
+                // The row is done in the same write as what it decided, or it comes again.
+                try await offerList(list, of: r.accountID, source: .queueRow(q: r.q)) { db in try Self.commitQueue(r.q, in: db) }
                 if s.live { s.offered[r.accountID] = nil }
+            } else {
+                try await startStore.write { db in try self.commitQueue(r.q, in: db) }
             }
-            guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return nil }
-            try await writeStore.write { db in try self.commitQueue(r.q, in: db) }
+            guard s.live, startStore.sameLease(s.store) else { return nil }
             await resumeHeldNow(from: r.accountID)
             guard s.live else { return nil }
             // A friend's new device learns this account's name and its groups' names (M25).
@@ -949,15 +951,11 @@ extension MessagesEngine {
             if s.live, r.accountID == own.account, !before.isEmpty, !after.subtracting(before).isEmpty { Task { await self.repeatGroupPhotosToOwnPhones() } }
             return nil
         case .accountDeleted(let r):
-            if var t = await pin(of: r.accountID) {
-                t.markDeleted()
-                await saveTrust(t)
-            }
-            guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return nil }
-            try await writeStore.write { db in
+            _ = try await settleTrust([TrustItem(account: r.accountID, event: .deleted(nil))]) { db in
                 try db.execute(sql: "UPDATE contact SET state = 3 WHERE account_id = ?", arguments: [r.accountID.uuidString])
-                try self.commitQueue(r.q, in: db)
-            }
+                try Self.commitQueue(r.q, in: db)
+            }[0].get()
+            guard s.live, startStore.sameLease(s.store) else { return nil }
             return r.accountID
         case .conversationState(let r):
             let state: StoredConversationState = switch r.state { case .accepted: .active; case .request: .request; case .deleted: .deleted }
@@ -1336,10 +1334,8 @@ extension MessagesEngine {
             guard s.live else { return nil }
             // Kept: the chain is rebuilt from these after Plain starts again (owner 2026-12-07: a
             // reinstalled phone could not send into a DM its old phone had made).
-            // The pin as it is after the fetch: it may have moved meanwhile.
-            var current = s.trust[account] ?? t
             // A history that does not link to the pin (out of order, a gap) adds nothing.
-            if current.addHistory(lists) { await saveTrust(current) } else { historyIncomplete = true }
+            if try await !addEarlierLists(lists, to: account) { historyIncomplete = true }
         }
         guard s.live else { return nil }
         var chainToBuild = fetched

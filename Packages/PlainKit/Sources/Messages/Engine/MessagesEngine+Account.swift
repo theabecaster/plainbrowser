@@ -397,7 +397,8 @@ extension MessagesEngine {
                                             let savedDataKeys = self.current.dataKeys
                                             let savedAccountKey = self.current.cachedAccountKey
                                             let savedPrekeyCache = self.current.prekeyCache
-                                            let savedTrust = self.current.trust
+                                            let savedTrust = self.current.trust.interrupted()
+                                            let savedSeen = self.current.seenSettings
                                             let savedLastSettings = self.current.lastSettings
                                             let savedProfilePhoto = self.current.profilePhoto
                                             let savedProfilePhotoLoaded = self.current.profilePhotoLoaded
@@ -406,7 +407,8 @@ extension MessagesEngine {
                                             self.current.dataKeys = nil
                                             self.current.cachedAccountKey = nil
                                             self.current.prekeyCache = [:]
-                                            self.current.trust = [:]
+                                            self.current.trust = savedTrust.owed()
+                                            self.current.seenSettings = nil
                                             self.current.lastSettings = nil
                                             self.current.profilePhoto = nil
                                             self.current.profilePhotoLoaded = false
@@ -422,6 +424,7 @@ extension MessagesEngine {
                                                     self.current.cachedAccountKey = savedAccountKey
                                                     self.current.prekeyCache = savedPrekeyCache
                                                     self.current.trust = savedTrust
+                                                    self.current.seenSettings = savedSeen
                                                     self.current.lastSettings = savedLastSettings
                                                     self.current.profilePhoto = savedProfilePhoto
                                                     self.current.profilePhotoLoaded = savedProfilePhotoLoaded
@@ -1408,17 +1411,18 @@ extension MessagesEngine {
         s.store = store
         s.deviceKey = key
         s.own = OwnIdentity(account: account, device: device, handle: session.handle)
-        s.trust = [:]
+        s.trust = s.trust.owed()
         resetTyping()
         s.chains = [:]
         s.offered = [:]
         s.dataKeys = nil
         s.lastSettings = nil
+        s.seenSettings = nil
         s.lastGalleryPinMs = 0
         // The own account's pin: the list this device just signed or found.
-        if let pin = try? ContactTrust(firstContact: chain[0]) {
-            s.trust[account] = pin
-            await saveTrust(pin)
+        guard case .decided = await settleTrust([TrustItem(account: account, event: .enrolled(chain[0]))])[0] else {
+            try s.checkLive()
+            throw StoreWriteFailed()
         }
         // The account's profile before the account shows as ready (protocol §9A): the name and
         // photo are there before anything asks for them.
@@ -2735,6 +2739,8 @@ extension MessagesEngine {
         guard let store else {
             return nil
         }
+        // A check or an Accept the store refused is tried once more: its choice goes with these.
+        await settleKeptTrust(fetches: false)
         let account: ID16
         if let own {
             account = own.account
@@ -6069,7 +6075,7 @@ extension MessagesEngine {
             let inconclusive: Bool
             let retryAfter: TimeInterval?
             switch error {
-            case .transport:
+            case .transport, .notStored:
                 inconclusive = true
                 retryAfter = nil
             case .http(let status, let code, _, let wait):

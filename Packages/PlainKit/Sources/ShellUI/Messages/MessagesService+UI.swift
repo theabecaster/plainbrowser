@@ -1300,7 +1300,8 @@ final class MessagesServiceModel: MessagesUIModel {
     }
 
     func acceptKeyChange(of person: UUID, change: ChatKeyChange, in conversation: UUID) {
-        service.acceptKeyChange(of: Self.string(person), devicesOnly: change.isDevicesOnly)
+        guard let changeID = change.changeID else { return }
+        service.acceptKeyChange(of: Self.string(person), changeID: changeID)
     }
 
     /// The engine's own message and person, for safety's sheets (Report, Block).
@@ -1444,7 +1445,9 @@ final class MessagesServiceModel: MessagesUIModel {
         case .notice(.keyChanged(let change)):
             message.kind = .keyChange
             message.delivery = nil
-            message.keyChange = ChatKeyChange(isPending: change.isPending, isDevicesOnly: change.isDevicesOnly, isQuiet: change.isQuiet)
+            message.keyChange = ChatKeyChange(
+                isPending: change.isPending, isDevicesOnly: change.isDevicesOnly, isQuiet: change.isQuiet, changeID: change.changeID
+            )
         case .notice(let notice):
             message.kind = .notice
             message.delivery = nil

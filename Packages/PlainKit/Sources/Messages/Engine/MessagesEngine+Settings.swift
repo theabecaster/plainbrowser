@@ -24,8 +24,10 @@ extension MessagesEngine {
         case clear(String, UInt64)
         /// The id of the conversation's latest delete (`cleared_by`, review r28).
         case clearedBy(String, String)
-        /// An account's key as accepted here, and whether it was verified by its code.
-        case trust(String, key: String, verified: Bool)
+        /// An account's key as accepted here, and whether it was verified by its code. `basis`:
+        /// what the record said when it was chosen; nil from an older build, whose choice
+        /// replaces whatever is there.
+        case trust(String, key: String, verified: Bool, basis: TrustBasis? = nil)
         /// An unverified friend's new key, taken by itself ("hold only verified friends"). It
         /// never replaces a key someone on the account verified: that stays the record, and the
         /// device that took the new key holds it again when it reads the record.
@@ -41,6 +43,15 @@ extension MessagesEngine {
         /// A one-time moment the account has had (`taught`, owner 2026-12-16): the record keeps
         /// every topic any device of the account had; one is never taken back.
         case taught(String)
+    }
+
+    /// The entry a trust choice was made against, so a choice that reaches the record late never
+    /// replaces a mark another phone made meanwhile (docs/research/messages-trust-serial.md §4).
+    struct TrustBasis: Codable, Sendable, Equatable {
+        /// Nil: there was no entry.
+        var entry: TrustEntry?
+        /// A mark this phone holds that the record lost.
+        var isRepair: Bool?
     }
 
     enum SettingsWire {
@@ -129,8 +140,13 @@ extension MessagesEngine {
             var by = (record["cleared_by"] as? [String: Any]) ?? [:]
             by[conversation] = deleteID
             record["cleared_by"] = by
-        case .trust(let account, let key, let verified):
+        case .trust(let account, let key, let verified, let basis):
             var trust = (record["trust"] as? [String: Any]) ?? [:]
+            if let basis {
+                let now = trustEntry(trust[account])
+                let choice = TrustChoice(key: key, mark: verified ? .checked : .accepted, basis: basis.entry, isRepair: basis.isRepair ?? false)
+                guard choice.applied(to: now) != now else { break }
+            }
             trust[account] = ["key": key, "verified": verified]
             record["trust"] = trust
         case .trustAuto(let account, let key):
@@ -177,6 +193,21 @@ extension MessagesEngine {
                 record["gallery_pin_at"] = pinAt.isEmpty ? nil : pinAt
             }
         }
+    }
+
+    /// A friend's entry in the record's `trust`; nil for none, or for one that names no key.
+    nonisolated static func trustEntry(_ json: Any?) -> TrustEntry? {
+        guard let entry = json as? [String: Any], let key = entry["key"] as? String else { return nil }
+        return TrustEntry(key: key, mark: entry["verified"] as? Bool == true ? .checked : entry["auto"] as? Bool == true ? .auto : .accepted)
+    }
+
+    /// The operation that takes a choice to the account's record.
+    nonisolated static func trustOp(_ choice: TrustChoice, of account: ID16) -> SettingsOp {
+        guard choice.mark != .auto else { return .trustAuto(account.uuidString, key: choice.key) }
+        return .trust(
+            account.uuidString, key: choice.key, verified: choice.mark == .checked,
+            basis: TrustBasis(entry: choice.basis, isRepair: choice.isRepair ? true : nil)
+        )
     }
 
     /// `pins` with the chats `order` names in `order`'s order, in the places they hold in `pins`;
@@ -647,27 +678,29 @@ extension MessagesEngine {
         }
     }
 
-    /// The account's choice about a contact's key, after the person verified it or accepted a
-    /// change: the account's other devices follow. `automatic`: an unverified friend's new key
-    /// taken by itself, which never overwrites a verified mark (`trustAuto`).
-    func noteTrustChoice(_ account: ID16, automatic: Bool = false) async {
-        guard let t = await pin(of: account), t.state != .changed else { return }
-        let key = Base64URL.encode(t.pinnedKey.raw)
-        let verified = t.state == .verified
-        if let stored = await accountTrust(account), stored.key == key, stored.verified == verified, automatic || !stored.auto { return }
-        // Lost, it is logged (`WriteFailures`) and the account's record stays as it was.
-        await noteSettings([automatic && !verified ? .trustAuto(account.uuidString, key: key) : .trust(account.uuidString, key: key, verified: verified)])
-    }
-
     /// What the account's settings record says about a contact's key, with this device's changes
     /// that have not reached the server yet on top: the key the account accepted, whether someone
-    /// on the account verified it, and whether it was taken by itself.
+    /// on the account verified it, and whether it was taken by itself. For a look only: a decision
+    /// reads it in its own write (`trustRecord`).
     func accountTrust(_ account: ID16) async -> (key: String, verified: Bool, auto: Bool)? {
-        var record = await knownSettings() ?? [:]
-        for op in await pendingSettings() { Self.apply(op, to: &record) }
-        guard let entry = (record["trust"] as? [String: Any])?[account.uuidString] as? [String: Any], let key = entry["key"] as? String
-        else { return nil }
-        return (key, entry["verified"] as? Bool ?? false, entry["auto"] as? Bool ?? false)
+        guard let entry = try? await trustEntries()[account] else { return nil }
+        return (entry.key, entry.mark == .checked, entry.mark == .auto)
+    }
+
+    /// Every entry of `accountTrust`. Throws when the record cannot be read: that is never "nobody
+    /// chose".
+    func trustEntries() async throws -> [ID16: TrustEntry] {
+        guard let s = scope, let store = s.store else { return [:] }
+        let seen = s.seenSettings
+        return try await store.read { db in Self.trustEntries(in: try Self.trustRecord(seen: seen, in: db)) }
+    }
+
+    nonisolated static func trustEntries(in record: [String: Any]) -> [ID16: TrustEntry] {
+        var out = [ID16: TrustEntry]()
+        for (account, value) in (record["trust"] as? [String: Any]) ?? [:] {
+            if let id = ID16(uuidString: account), let entry = trustEntry(value) { out[id] = entry }
+        }
+        return out
     }
 
     // MARK: With the server
@@ -761,6 +794,7 @@ extension MessagesEngine {
                 // reapply) never reads the older record with the written operations already gone
                 // from the list (an unhide undone; Codex on ci-green-2 slice B).
                 let written = Self.settingsData(record), writtenGeneration = Self.generation(record)
+                noteSeenSettings(written, generation: writtenGeneration, in: s)
                 let stored = await pendingStore.attempt("messages.settingsWritten") { db -> Bool in
                     // A newer record stored here (this sync built on an older one): nothing written
                     // leaves the list and nothing is adopted; the next sync writes on top of it.
@@ -778,9 +812,13 @@ extension MessagesEngine {
                     // A newer stored record, or the transaction failed: nothing is adopted, what was
                     // written stays pending, and the cache is read again from the stored record
                     // (Codex rounds 2-4 on B2). The next sync writes on top of it.
-                    if scope === s { s.lastSettings = nil }
+                    if scope === s {
+                        s.lastSettings = nil
+                        if stored == false { s.seenSettings = nil }
+                    }
                     return false
                 }
+                if s.seenSettings?.generation == writtenGeneration { s.seenSettings = nil }
                 if scope === s, Self.generation(s.lastSettings ?? [:]) <= writtenGeneration { s.lastSettings = record }
                 #if DEBUG
                 await afterSettingsWrittenForTests?()
@@ -944,11 +982,18 @@ extension MessagesEngine {
         return Self.generation(last)
     }
 
+    /// A record from the server is on its way to the store: until it is there, decisions about a
+    /// friend's key already read it (`trustRecord`).
+    private func noteSeenSettings(_ data: Data, generation: UInt64, in s: AccountSession) {
+        if let seen = s.seenSettings, seen.generation > generation { return }
+        s.seenSettings = SeenSettings(data: data, generation: generation)
+    }
+
     /// The record as this device last applied it, throwing on store read or JSON decode failure
     /// so destructive callers (such as Sign Out leftovers capture) never treat an unreadable record
     /// as absent.
     func readKnownSettings() async throws -> [String: Any]? {
-        if let lastSettings { return lastSettings }
+        if let seen = seenRecord() ?? lastSettings { return seen }
         guard let s = scope, let store = s.store else { return nil }
         guard let data = try await store.read({ db in try db.engineValue("settings.record") }) else { return nil }
         guard let record = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -959,15 +1004,20 @@ extension MessagesEngine {
 
     /// The record as this device last applied it.
     func knownSettings() async -> [String: Any]? {
-        if let lastSettings { return lastSettings }
+        if let seen = seenRecord() ?? lastSettings { return seen }
         guard let s = scope, let store = s.store else { return nil }
         let data = try? await store.read { db in try db.engineValue("settings.record") }
         guard let data = data ?? nil else { return nil }
         #if DEBUG
         await knownSettingsReadForTests?()
         #endif
-        return cacheKnown(Self.settingsJSON(data), in: s)
+        // One that is not JSON is never cached as "nothing chosen".
+        guard let record = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+        return cacheKnown(record, in: s)
     }
+
+    /// The newest record from the server, while the store refuses it.
+    private func seenRecord() -> [String: Any]? { scope?.seenSettings.map { Self.settingsJSON($0.data) } }
 
     /// A record read from the store across an await: it fills the session's cache only while the
     /// session is still this one and nothing filled it meanwhile (a sync's adoption is newer than
@@ -983,19 +1033,23 @@ extension MessagesEngine {
     /// True only when the record was stored and applied; false when it was left alone (older
     /// than the one applied here, its overflow not kept) or a write failed.
     private func adoptSettings(_ record: [String: Any], revision: UInt64) async -> Bool {
-        guard let store else { return false }
+        guard let s = scope, let store = s.store else { return false }
         if Self.generation(record) < (await knownGeneration()) { return false }
         var shown = record
         let pending = await pendingSettings()
         for op in pending { Self.apply(op, to: &shown) }
         // Not kept: the record is not applied, so mirroring it never drops a mark it lacks.
         guard await keepOverflow(pending, missingFrom: shown) else { return false }
-        lastSettings = shown
-        let data = Self.settingsData(shown)
+        let data = Self.settingsData(shown), generation = Self.generation(shown)
+        noteSeenSettings(data, generation: generation, in: s)
         // Lost, the record is read again at the next settings sync.
         let stored = await store.attempt("messages.settingsRecord") { db -> Void in
             try db.setEngineValue("settings.record", data)
             try db.setEngineValue("settings.restored", Data([1]))
+        }
+        if stored != nil {
+            if generation >= Self.generation(s.lastSettings ?? [:]) { s.lastSettings = shown }
+            if s.seenSettings?.generation == generation { s.seenSettings = nil }
         }
         let applied = await applySettings(shown, pendingSeen: pending)
         return stored != nil && applied
@@ -1162,12 +1216,7 @@ extension MessagesEngine {
         // Keys the person verified or accepted on another device, and keys this device holds that
         // the account never accepted (review N13; "hold only verified friends").
         // The trust as applied, with the choices still pending on top.
-        let trust = applied.map { Self.settingsJSON($0.trust)["trust"] as? [String: Any] ?? [:] } ?? (record["trust"] as? [String: Any]) ?? [:]
-        for (account, value) in trust {
-            guard let a = ID16(uuidString: account), a != own?.account, let entry = value as? [String: Any], let key = entry["key"] as? String
-            else { continue }
-            await reconcileTrust(a, key: key, verified: entry["verified"] as? Bool ?? false, auto: entry["auto"] as? Bool ?? false)
-        }
+        await compareWithRecord(Self.trustEntries(in: applied.map { Self.settingsJSON($0.trust) } ?? record))
         await publishAll()
         return applied != nil
     }

@@ -16,8 +16,7 @@ extension MessagesEngine {
     func holdPinForReview(_ account: ID16) async {
         guard var t = trust[account] else { return }
         t.holdForReview(source: .outOfBand(nowMs: nowMs))
-        trust[account] = t
-        await saveTrust(t)
+        await storePin(t)
     }
 }
 

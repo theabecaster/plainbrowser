@@ -441,11 +441,15 @@ public struct MessageItem: Identifiable, Hashable, Sendable {
         /// Taken by itself, a friend nobody on the account verified ("hold only verified
         /// friends"): the quiet notice, "Leo's key changed." with Check Code, never Accept.
         public var isQuiet: Bool
+        /// Which change waits (its list's hash): Accept takes this one and never a later one. Nil
+        /// when none does.
+        public var changeID: String?
 
-        public init(isPending: Bool, isDevicesOnly: Bool = false, isQuiet: Bool = false) {
+        public init(isPending: Bool, isDevicesOnly: Bool = false, isQuiet: Bool = false, changeID: String? = nil) {
             self.isPending = isPending
             self.isDevicesOnly = isDevicesOnly
             self.isQuiet = isQuiet
+            self.changeID = changeID
         }
     }
 

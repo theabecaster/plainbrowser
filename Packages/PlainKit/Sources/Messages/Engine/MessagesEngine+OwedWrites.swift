@@ -7,8 +7,8 @@ import Synchronization
 // Writes the disk refused (full, an I/O error, a lock held too long) and that may not be lost:
 // drafts, receipts and the announcement of a new name or photo. Each is kept in memory by the
 // write that failed; one retry for all of them tries again, waiting longer each time
-// (`FixedChoices.messagesOwedWriteBackoff`). A write that lands costs nothing here. Pins and trust
-// choices are not among them: a failed one is only logged (`saveTrust`, `noteTrustChoice`).
+// (`FixedChoices.messagesOwedWriteBackoff`). A write that lands costs nothing here. Checks, Accepts
+// and holds of a friend's key wait here too (`TrustCache.kept`).
 extension MessagesEngine {
     struct UnsavedDraft: Sendable {
         var text: String
@@ -46,7 +46,7 @@ extension MessagesEngine {
 
     private func owesWrites(_ s: AccountSession) -> Bool {
         !s.unsavedDrafts.isEmpty || s.stored?.profileAnnounceOwed != nil
-            || !s.pendingDelivered.isEmpty || !s.pendingRead.isEmpty
+            || !s.pendingDelivered.isEmpty || !s.pendingRead.isEmpty || s.trust.owes
     }
 
     private func retryOwedWrites(_ key: SessionKey) async {
@@ -55,6 +55,7 @@ extension MessagesEngine {
         current.owedWritesRetry = nil
         await inSession(key) {
             // Each keeps what still fails, and asks for the next try itself.
+            await self.settleKeptTrust()
             await self.retryReceipts()
             await self.retryUnsavedDrafts()
             await self.resumeProfileAnnounce()

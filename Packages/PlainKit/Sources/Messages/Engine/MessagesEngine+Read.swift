@@ -912,6 +912,7 @@ extension MessagesEngine {
             db,
             sql: """
                 SELECT k.id, k.sort_key, k.at, k.devices, k.quiet, k.accepted_at, c.account_id, c.handle, c.display_name, c.key_state,
+                  CASE WHEN k.accepted_at IS NULL AND c.key_state = 2 THEN coalesce(c.candidate_list, c.device_list) END AS change,
                   (SELECT max(n.id) FROM key_notice n WHERE n.conversation_id = k.conversation_id AND n.contact_id = k.contact_id) AS newest
                 FROM key_notice k JOIN contact c ON c.id = k.contact_id
                 WHERE k.conversation_id = ? AND k.sort_key >= ? ORDER BY k.sort_key, k.id
@@ -925,11 +926,17 @@ extension MessagesEngine {
                 id: keyNoticeID(id), conversationID: conversationID,
                 sender: .init(accountID: r["account_id"], handle: r["handle"], name: r["display_name"], isMe: false),
                 sentAt: date(r["at"]), content: .notice(.keyChanged(.init(
-                    isPending: pending, isDevicesOnly: (r["devices"] as Int64) == 1, isQuiet: !pending && (r["quiet"] as Int64) == 1
+                    isPending: pending, isDevicesOnly: (r["devices"] as Int64) == 1, isQuiet: !pending && (r["quiet"] as Int64) == 1,
+                    changeID: pending ? changeID(r["change"]) : nil
                 )))
             )
             return (r["sort_key"], item)
         }
+    }
+
+    /// The hash of a waiting change's newest list, as the row carries it to Accept.
+    nonisolated static func changeID(_ list: Data?) -> String? {
+        list.flatMap(SignedBlob.decode).map { Base64URL.encode(Crypto.sha256($0.0 + $0.1).raw) }
     }
 
     /// A key change row's id: stable, and never a client id (those carry their time in the first

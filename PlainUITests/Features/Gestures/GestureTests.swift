@@ -39,8 +39,10 @@ final class GestureTests: XCTestCase {
     /// A hardware key typed right after a bar swipe lands on the page now on screen, never on the
     /// page that left (perf pass 2026-12-18; docs/decisions.md, "Safari's gestures and keys"), as
     /// the app sees the key's holder when UIKit dispatches it (`ev:keyToPageOnScreen`).
+    /// The keyboard is a stand-in (`-PlainTestHardwareKeyboard`), here and in the next test: they
+    /// prove where the keys go with a keyboard attached, not that the app sees a real one in time.
     func testAKeyRightAfterABarSwipeReachesThePageOnScreen() throws {
-        let app = try launch()
+        let app = try launch(["-PlainTestHardwareKeyboard"])
         try keyRightAfterABarSwipe(app)
     }
 
@@ -48,13 +50,15 @@ final class GestureTests: XCTestCase {
     /// `-PlainTestSlowKeyHandoff`): the key itself runs the hand-off before UIKit dispatches it
     /// (`ev:keyHandoffBeforeKey`), so it goes to the page on screen, not the one that left.
     func testAKeyWhileTheKeyHandOffWaitsReachesThePageOnScreen() throws {
-        let app = try launch(["-PlainTestSlowKeyHandoff"])
+        let app = try launch(["-PlainTestHardwareKeyboard", "-PlainTestSlowKeyHandoff"])
         try keyRightAfterABarSwipe(app, handOffWaits: true)
     }
 
     private func keyRightAfterABarSwipe(_ app: XCUIApplication, handOffWaits: Bool = false) throws {
         // Not a path /key-count starts: the field would complete that address to the one visited.
         app.go(to: server.address("/tally"), heading: "Key Count Two")
+        // Without one the browser keeps the keys, by design, and the rest would say nothing.
+        XCTAssertTrue(app.waitForNote("hardwareKeyboard", after: 0, timeout: 5), "no hardware keyboard stands in: the test's setup, not the hand-off")
         app.openTabsMenu()
         let newTab = app.buttons["menu.newTab"]
         XCTAssertTrue(newTab.waitFor(timeout: 3))

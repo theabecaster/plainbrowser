@@ -369,8 +369,18 @@ extension BrowserViewController {
         return holder.isDescendant(of: page)
     }
 
-    /// A hardware keyboard is attached (GameController's, read only here). Tests stand one in.
-    static var hardwareKeyboardAttached: () -> Bool = { GCKeyboard.coalesced != nil }
+    /// A hardware keyboard is attached (GameController's, read only here). UI tests stand one in.
+    static func hardwareKeyboardAttached() -> Bool {
+        #if DEBUG
+        if KeyboardStandIn.isAttached {
+            // The test fails without it (GestureTests), rather than take a missing keyboard for a
+            // wrong hand-off.
+            TestIsolation.note("hardwareKeyboard")
+            return true
+        }
+        #endif
+        return GCKeyboard.coalesced != nil
+    }
 
     /// Nothing over the focused page: the one test of whether a key may reach it
     /// (`claimKeyFocusIfFree`). Over it can be the switcher, Messages (its surface, Back's zoom
@@ -581,5 +591,15 @@ private extension KeyShortcut {
         }
     }
     #endif
+}
+#endif
+
+#if DEBUG
+/// Isolated test runs only (`-PlainTestHardwareKeyboard`): a hardware keyboard that is attached
+/// whatever GameController says. XCTest's own keyboard comes and goes around each typed text, so
+/// the app often sees none at the moment a test needs one.
+@MainActor enum KeyboardStandIn {
+    static let isAttached =
+        TestIsolation.isActive && ProcessInfo.processInfo.arguments.contains("-PlainTestHardwareKeyboard")
 }
 #endif

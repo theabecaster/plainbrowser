@@ -201,6 +201,34 @@ final class SearchSheetTests: XCTestCase {
         XCTAssertTrue(field.hasKeyboardFocus)
     }
 
+    /// Browse for Me while the microphone still listens, from the row and from the armed binoculars
+    /// with Return: dictation ends, the words heard are the question, and the summary is written.
+    func testBrowseForMeWhileDictating() throws {
+        executionTimeAllowance = 300
+        for armed in [false, true] {
+            let name = armed ? "armed" : "row"
+            let app = try launch(["-PlainTestDictation", "-PlainTestDictationKeepsListening", "-PlainTestSummaries"])
+            let field = focus(app)
+            field.typeText(XCUIKeyboardKey.delete.rawValue)
+            let mic = app.buttons["field.mic"]
+            XCTAssertTrue(mic.waitFor(timeout: 2))
+            if armed { app.buttons["field.browse"].tap() }
+            mic.tap()
+            let row = app.buttons["browseForMe"]
+            XCTAssertTrue(row.waitFor(timeout: 3), name)
+            XCTAssertEqual(row.value as? String, "plain browser", name)
+            XCTAssertEqual(mic.label, "Stop Dictation", "\(name): still listening")
+            dictateShot("browse-\(name)-listening")
+            if armed { field.typeText("\n") } else { row.tap() }
+            XCTAssertTrue(app.staticTexts["field-notes.example"].waitFor(timeout: 5), "\(name): the sites being read are named")
+            XCTAssertTrue(app.staticTexts["plain browser"].exists, "\(name): the words heard are the question")
+            dictateShot("browse-\(name)-reading")
+            XCTAssertTrue(app.buttons["summarySource.1"].waitFor(timeout: 25), "\(name): the summary is finished")
+            dictateShot("browse-\(name)-done")
+            app.terminate()
+        }
+    }
+
     /// Dictate with a switch off, or with a recogniser that gives up at once: one line says why,
     /// at every tap, and the field stays open.
     func testMicrophoneSaysWhyItCannotListen() throws {

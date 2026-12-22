@@ -77,6 +77,40 @@ struct FieldDictationTests {
         #expect(run.notices.isEmpty)
     }
 
+    /// What Browse for Me waits for: the recogniser's own end after a stop, not a fixed time.
+    @Test func aStopIsReleasedWhenTheRecogniserSaysSo() async throws {
+        let run = Run([:])
+        run.dictation.script?.keepsListening = true
+        run.dictation.script?.release = .milliseconds(100)
+        #expect(run.dictation.released == nil, "nothing to wait for before a run")
+        await withCheckedContinuation { continuation in
+            run.dictation.onText = {
+                run.texts.append($0)
+                continuation.resume()
+            }
+            run.dictation.start()
+        }
+        #expect(run.dictation.isListening)
+        run.dictation.stop()
+        #expect(!run.dictation.isListening)
+        let released = try #require(run.dictation.released)
+        await released()
+        await Task.yield()
+        #expect(run.dictation.released == nil)
+        #expect(run.texts == ["plain browser"], "nothing is heard after the stop")
+    }
+
+    /// The system never says the recogniser ended: the wait has a limit.
+    @Test func theWaitForTheRecogniserIsBounded() async throws {
+        let run = Run([:])
+        run.dictation.script?.release = nil
+        await run.tap()
+        let released = try #require(run.dictation.released)
+        let start = ContinuousClock.now
+        await released()
+        #expect(ContinuousClock.now - start < FixedChoices.dictationReleaseLimit * 5)
+    }
+
     @Test func aRecogniserThatCannotStartSaysSo() async {
         let off = Run([:], failureCode: 201)
         await off.tap()

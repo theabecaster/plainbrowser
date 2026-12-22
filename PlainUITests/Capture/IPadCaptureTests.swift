@@ -90,9 +90,8 @@ final class IPadCaptureTests: XCTestCase {
             dismiss(app)
         }
 
-        let tabs = app.buttons["tabs"].firstMatch
-        if tabs.exists, tabs.isHittable {
-            tabs.tap()
+        if app.hasPhoneBar(timeout: 0) || app.tabsButton.isHittable {
+            app.openSwitcher()
             pause(1.5)
             shot("07-tab-switcher")
             let done = app.buttons["galleryDone"]

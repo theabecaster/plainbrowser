@@ -2,6 +2,7 @@
 import Foundation
 import Testing
 import UIKit
+import BrowserCore
 import DesignSystem
 @testable import FeatureUI
 
@@ -105,6 +106,32 @@ import DesignSystem
         #expect(composer.mentions.isEmpty, "Sam left: his name is words")
     }
 
+    /// Codex round 6, item 5, in the chat (the same controller): the members change while the
+    /// suggestions show and the text does not. They follow at once: someone who left or was
+    /// blocked leaves them, nobody left closes them, someone back opens them, as the strip
+    /// arrives it says how many it offers.
+    @Test func theSuggestionsFollowTheMembersWithTheTextUnchanged() {
+        let (composer, window) = composer()
+        defer { window.isHidden = true }
+        var said: [String] = []
+        composer.mentionField.announce = { said.append($0) }
+        type("hi @", in: composer)
+        #expect(!composer.mentionList.isHidden)
+        #expect(composer.mentionList.people == [Self.sam, Self.noor])
+        #expect(said == [MessagesWording.mentionPeople(2)])
+
+        composer.mentionPeople = [Self.noor]
+        #expect(composer.text == "hi @")
+        #expect(!composer.mentionList.isHidden)
+        #expect(composer.mentionList.people == [Self.noor], "Sam left the open suggestions without a keystroke")
+        composer.mentionPeople = []
+        #expect(composer.mentionList.isHidden, "nobody left: they close")
+        composer.mentionPeople = [Self.sam]
+        #expect(!composer.mentionList.isHidden, "Sam is back: they open for the same @")
+        #expect(composer.mentionList.people == [Self.sam])
+        #expect(said == [MessagesWording.mentionPeople(2), MessagesWording.mentionPeople(1)])
+    }
+
     @Test func pastedWordsBesideANameArePlainWords() async throws {
         let (composer, window) = composer()
         defer { window.isHidden = true }
@@ -194,6 +221,119 @@ import DesignSystem
         #expect(composer.mentions.first?.person == highlighted.id, "Tab picks the highlighted person")
         #expect(composer.mentionList.isHidden)
         #expect(command(view, UIKeyCommand.inputDownArrow) == nil, "the list's keys go with it")
+    }
+
+    /// Independent round 45, item 4: reopening `ComposerMentionList` from hidden resets its
+    /// highlight to row 0 and scrolls to the top even when the candidate rows did not change.
+    /// `@` with hundreds of friends builds the rows on screen only; the arrows, wrap-around to
+    /// the last person included, bring that person's row into view without building the rest.
+    @Test func manyPeopleBuildOnlyTheRowsOnScreen() {
+        let people = (0 ..< 500).map { ChatPerson(id: UUID(), name: "Friend \($0)", handle: "f\($0)") }
+        let list = ComposerMentionList()
+        list.maxHeight = 200
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
+        window.addSubview(list)
+        list.frame = CGRect(x: 0, y: 0, width: 320, height: 200)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        #expect(list.show(people))
+        list.layoutIfNeeded()
+        let onScreen = list.builtRowCountForTest
+        #expect(onScreen > 0 && onScreen < 12, "a screenful of rows, not 500: \(onScreen)")
+        #expect(list.fittedHeight(width: 320) <= 200)
+
+        // Up from the first row wraps to the last person: in view, and still a screenful.
+        list.move(by: -1)
+        list.move(by: -1)
+        list.layoutIfNeeded()
+        #expect(list.highlightedPerson == people[499])
+        #expect(list.highlightedRowIsVisibleForTest)
+        #expect(list.builtRowCountForTest < 12)
+
+        // Down again wraps to the first, in view.
+        list.move(by: 1)
+        list.layoutIfNeeded()
+        #expect(list.highlightedPerson == people[0])
+        #expect(list.highlightedRowIsVisibleForTest)
+
+        // Narrowing shows only the people left.
+        #expect(list.show(Array(people.prefix(3))))
+        list.layoutIfNeeded()
+        #expect(list.builtRowCountForTest == 3)
+    }
+
+    /// A finger scrolling to the end reaches the last person.
+    @Test func scrollingToTheEndReachesTheLastPerson() throws {
+        let people = (0 ..< 200).map { ChatPerson(id: UUID(), name: "Friend \($0)", handle: "f\($0)") }
+        let list = ComposerMentionList()
+        list.maxHeight = 200
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
+        window.addSubview(list)
+        list.frame = CGRect(x: 0, y: 0, width: 320, height: 200)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        #expect(list.show(people))
+        list.layoutIfNeeded()
+        let scroll = try #require(list.subviews.compactMap { $0 as? UIScrollView }.first)
+        scroll.layoutIfNeeded()
+        let bottom = scroll.contentSize.height - scroll.bounds.height
+        #expect(bottom > 0)
+        scroll.contentOffset = CGPoint(x: 0, y: bottom)
+        scroll.layoutIfNeeded()
+        let last = list.visibleRowsForTest.last?.accessibilityLabel
+        #expect(last?.hasPrefix("Friend 199") == true, "the last row on screen: \(last ?? "none")")
+    }
+
+    @Test func reopeningWithUnchangedCandidatesResetsHighlightAndScroll() {
+        let people = [
+            ChatPerson(id: UUID(), name: "Ada One", handle: "ada"),
+            ChatPerson(id: UUID(), name: "Ben Two", handle: "ben"),
+            ChatPerson(id: UUID(), name: "Cam Three", handle: "cam"),
+            ChatPerson(id: UUID(), name: "Dev Four", handle: "dev"),
+            ChatPerson(id: UUID(), name: "Eli Five", handle: "eli"),
+        ]
+        let list = ComposerMentionList()
+        list.maxHeight = 120
+        let directWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
+        directWindow.addSubview(list)
+        list.frame = CGRect(x: 0, y: 0, width: 320, height: 120)
+        directWindow.makeKeyAndVisible()
+        defer { directWindow.isHidden = true }
+
+        #expect(list.show(people))
+        list.layoutIfNeeded()
+        // First arrow enables keyboard highlight at row 0; three more move to row 3.
+        for _ in 0 ..< 4 { list.move(by: 1) }
+        #expect(list.highlighted == 3)
+        #expect(list.highlightedPerson == people[3])
+        #expect(list.arrowsUsed)
+
+        list.isHidden = true
+        #expect(!list.show(people), "unchanged rows need no rebuild")
+        list.isHidden = false
+        #expect(list.highlighted == 0, "reopening resets highlight to row 0")
+        #expect(list.highlightedPerson == people[0])
+        #expect(!list.arrowsUsed)
+        #expect(list.scrollOffset == .zero, "scroll resets to the top")
+
+        // Reopening through the composer's mention controller with the same candidates.
+        let (composer, window) = composer()
+        defer { window.isHidden = true }
+        composer.mentionPeople = people
+        type("@", in: composer)
+        #expect(!composer.mentionList.isHidden)
+        for _ in 0 ..< 4 { composer.mentionList.move(by: 1) }
+        #expect(composer.mentionList.highlighted == 3)
+        type(" ", in: composer)
+        #expect(composer.mentionList.isHidden)
+        type("@", in: composer)
+        #expect(!composer.mentionList.isHidden)
+        #expect(composer.mentionList.highlighted == 0, "reopening via the field resets highlight to row 0")
+        #expect(composer.mentionList.highlightedPerson == people[0])
+        #expect(!composer.mentionList.arrowsUsed)
+        #expect(composer.mentionList.scrollOffset == .zero)
     }
 }
 #endif

@@ -89,19 +89,93 @@ final class StripCollapseTests: XCTestCase {
         pill.waitForStableFrame()
     }
 
-    /// Reading collapses the strip with the field; a move up mid-page brings the row back without
-    /// it (it would cover a header); the page's top brings it back.
-    func testStripCollapsesWithTheFieldAndComesBackAtThePageTop() throws {
+    /// Reading collapses the strip with the field; a move up mid-page brings the bar back with the
+    /// strip, as Safari's tab bar comes back with its toolbar (owner, 2026-12-18); reading on
+    /// takes both away again; the page's top keeps them out.
+    func testStripCollapsesWithTheFieldAndComesBackOnAMoveUp() throws {
         let app = try launch()
         XCTAssertGreaterThan(visibleStripTabs(app), 0, "the strip shows at the page's top")
+        drag(app, from: 0.7, to: 0.35)
         drag(app, from: 0.7, to: 0.35)
         waitForBar(app, collapsed: true, "reading: the field collapsed into the band")
         XCTAssertEqual(visibleStripTabs(app), 0, "reading: the strip collapsed with it")
         drag(app, from: 0.4, to: 0.6)
         waitForBar(app, collapsed: false, "a move up brings the bar back")
-        XCTAssertEqual(visibleStripTabs(app), 0, "mid-page the strip stays under the band")
+        XCTAssertTrue(waitUntil(timeout: 2) { visibleStripTabs(app) > 0 }, "mid-page the strip comes back with the bar")
+        drag(app, from: 0.7, to: 0.4)
+        waitForBar(app, collapsed: true, "reading on collapses the bar again")
+        XCTAssertTrue(waitUntil(timeout: 2) { visibleStripTabs(app) == 0 }, "and the strip with it")
         backToTop(app)
         XCTAssertTrue(waitUntil(timeout: 3) { visibleStripTabs(app) > 0 }, "the page's top brings the strip back")
+    }
+
+    /// A finger's jitter up the page (under the join's 8 pt after the drag's slop) moves the
+    /// address a hair and lets it fall back: the tabs never come out over the page.
+    func testAJitterUpKeepsTheStripTucked() throws {
+        let app = try launch()
+        drag(app, from: 0.7, to: 0.35)
+        drag(app, from: 0.7, to: 0.35)
+        waitForBar(app, collapsed: true, "reading")
+        let page = app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        // XCUITest's drag spends about 10 pt on the scroll view's slop: 14 pt scrolls about 4. At
+        // 80 pt/s it stays a slow move even when a busy host bunches the synthesized touches, so
+        // neither the row's quick-reveal speed nor the strip's flick release is reached.
+        page.press(forDuration: 0.05, thenDragTo: page.withOffset(CGVector(dx: 0, dy: 14)), withVelocity: XCUIGestureVelocity(80), thenHoldForDuration: 0.3)
+        pause(0.8)
+        waitForBar(app, collapsed: true, "a jitter leaves the bar collapsed")
+        XCTAssertEqual(visibleStripTabs(app), 0, "a jitter never brings the tabs out")
+    }
+
+    /// At the page's end the bar is out; a move up from there keeps the strip coming with it. A
+    /// page too short to scroll never collapses: the strip stays through drags both ways.
+    func testPageEndAndShortPageKeepTheStripInReach() throws {
+        let app = try launch()
+        let page = app.webViews.firstMatch
+        // Flicks until the last paragraph shows and the page rests at its end.
+        let last = page.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Paragraph 80.'")).firstMatch
+        for _ in 0..<16 {
+            if last.exists, last.frame.maxY > 0, last.frame.maxY <= app.frame.maxY { break }
+            page.swipeUp(velocity: .fast)
+            pause(0.6)
+        }
+        page.swipeUp(velocity: .fast)
+        pause(2)
+        waitForBar(app, collapsed: false, "the page's end brings the bar back")
+        drag(app, from: 0.4, to: 0.65)
+        waitForBar(app, collapsed: false, "a move up from the end keeps the bar")
+        XCTAssertTrue(waitUntil(timeout: 2) { visibleStripTabs(app) > 0 }, "and brings the strip with it")
+        // The short page (B): nothing collapses.
+        app.typeKey("2", modifierFlags: .command)
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitFor(timeout: 5))
+        drag(app, from: 0.7, to: 0.3)
+        pause(0.8)
+        waitForBar(app, collapsed: false, "a short page keeps its bar")
+        XCTAssertGreaterThan(visibleStripTabs(app), 0, "and its strip")
+        drag(app, from: 0.3, to: 0.7)
+        pause(0.8)
+        XCTAssertGreaterThan(visibleStripTabs(app), 0, "a pull on a short page keeps the strip")
+    }
+
+    /// Find on Page (the side pane's Find, its keyboard up) mid-page: a move up on the page brings
+    /// the strip back with the bar, and the Find field keeps the keyboard.
+    func testAMoveUpWithFindAndTheKeyboardBringsTheStripBack() throws {
+        let app = try launch()
+        drag(app, from: 0.7, to: 0.35)
+        drag(app, from: 0.7, to: 0.35)
+        waitForBar(app, collapsed: true, "reading")
+        app.typeKey("f", modifierFlags: .command)
+        let field = app.descendants(matching: .any)["sidePane.findField"]
+        guard field.waitFor(timeout: 4) else {
+            throw XCTSkip("Find on Page opens no side pane here")
+        }
+        field.tap()
+        field.typeText("Paragraph")
+        // Find brings the bar back; the strip follows the reader's move up.
+        let page = app.webViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.35))
+        page.press(forDuration: 0.05, thenDragTo: page.withOffset(CGVector(dx: 0, dy: 140)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        waitForBar(app, collapsed: false, "the bar is out with Find")
+        XCTAssertTrue(waitUntil(timeout: 2) { visibleStripTabs(app) > 0 }, "a move up brings the strip back with Find open")
+        XCTAssertTrue(field.exists, "Find stays open")
     }
 
     /// A tap on the collapsed band brings the bar and the strip back, mid-page too.
@@ -164,8 +238,8 @@ final class StripCollapseTests: XCTestCase {
         app.buttons["addressPill"].firstMatch.frame.maxY
     }
 
-    /// The bar comes back mid-page (the strip latched under it): the lines that showed under the
-    /// slim band still show under the grown band. None of them goes under it, and none jumps up.
+    /// The bar comes back mid-page, the strip with it: the lines that showed under the slim band
+    /// still show under the grown band and strip. None of them goes under it, and none jumps up.
     func testRegrowMidPageKeepsTheFirstVisibleLine() throws {
         let app = try launch()
         drag(app, from: 0.7, to: 0.35)
@@ -187,11 +261,12 @@ final class StripCollapseTests: XCTestCase {
             if waitUntil(timeout: 1.2, { pill.frame.height > 42 }) { break }
         }
         waitForBar(app, collapsed: false, "a move up brings the bar back")
-        // The bar's spring ends; the strip must stay under the band (a negative) and the lines are read at rest.
+        // The bar's spring ends; the strip came back with it (owner, 2026-12-18), and the lines
+        // are read at rest.
         pause(1)
-        XCTAssertEqual(visibleStripTabs(app), 0, "mid-page the strip stays under the band")
+        XCTAssertGreaterThan(visibleStripTabs(app), 0, "mid-page the strip comes back with the bar")
         let after = paragraphTops(app)
-        let bottom = barBottom(app)
+        let bottom = max(barBottom(app), app.otherElements["tabStrip"].frame.maxY)
         print("regrow: \(first.key) \(first.value) -> \(after[first.key] ?? -1), band \(collapsedBottom) -> bar \(bottom)")
         let top = try XCTUnwrap(after[first.key], "the first line is still on screen")
         XCTAssertGreaterThanOrEqual(top, first.value - 1, "the first line never moves up as the bar comes back")

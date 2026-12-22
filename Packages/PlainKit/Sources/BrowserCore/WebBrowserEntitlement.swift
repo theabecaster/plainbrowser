@@ -15,4 +15,11 @@ public nonisolated enum WebBrowserEntitlement {
     public static let isPresent = isGranted(bundleID: Bundle.main.bundleIdentifier)
 
     public static func isGranted(bundleID: String?) -> Bool { bundleID == grantedBundleID }
+
+    /// True in Plain Dev only: it can't be the default browser, so the intro's default page plays
+    /// its answered state there without opening Settings, for the owner to judge. The exact id,
+    /// never "not entitled": a wrongly signed build must never say Plain is the default.
+    public static let isRehearsal = isRehearsal(bundleID: Bundle.main.bundleIdentifier)
+
+    public static func isRehearsal(bundleID: String?) -> Bool { bundleID == grantedBundleID + ".dev" }
 }

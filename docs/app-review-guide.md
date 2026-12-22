@@ -15,8 +15,8 @@ Lead or Gap. They fall into four groups:
 2. **Operations.** Production must run the server with the review variables. Before submitting,
    the lead checks that production has a moderator (else a report pushes nobody); reports need
    an answer within 24 hours, during review and after.
-3. **Owner items.** Web-UI items only. The notification filtering entitlement no longer gates
-   1.0 (owner, 2026-12-09): 1.0 ships without it and the first update after the grant adds it.
+3. **Owner items.** Web-UI items only. Apple refused the notification filtering entitlement
+   (owner, 2026-12-16). It did not gate 1.0 (owner, 2026-12-09): Plain ships without it.
 4. **Review aids.** A sign-in video helps a reviewer who misreads the fixed code (risk 1).
 
 ## Top risks, in order
@@ -39,10 +39,10 @@ Lead or Gap. They fall into four groups:
    are the request gate, send limits and report-based moderation. Apple has approved encrypted
    messengers that work this way, but no rule exempts them (Watch).
 3. **The backend is off or closed during review.** 2.1(a) says "turn on your back-end service!"
-   Production needs this branch deployed, sign-ups open and under `max_accounts`, the away switch
+   Production needs the current `dev` server deployed, sign-ups open and under `max_accounts`, the away switch
    off, and the review variables set.
-4. **Notifications look stale.** The notification filtering entitlement (N86APMPNY9) is not
-   granted yet, so an unsent or edited message's notification stays in Notification Center. 1.0
+4. **Notifications look stale.** Apple refused the notification filtering entitlement
+   (N86APMPNY9, 2026-12-16), so an unsent or edited message's notification stays in Notification Center. 1.0
    ships this way (owner, 2026-12-09), and the review notes say so ("Notifications", below). No
    guideline asks for more; a reviewer sees it only with two devices.
 5. **The privacy label doesn't match the app** (5.1.1, 5.1.2). The table in the submission doc
@@ -57,7 +57,17 @@ Lead or Gap. They fall into four groups:
 8. **Found by the independent risk audit of 2026-12-09** (`build/store-1-0-proof/review-risk-audit.md`,
    with prepared answers to twelve reviewer questions): the CloudKit production schema, the
    background-audio steps, the AI line. Each is in the notes or in "Lead-only checks".
-9. **Queue time.** Apple says 90 % of submissions are reviewed within 48 hours. Developers
+9. **5.1.2(i), the consent card names no processor (owner, 2026-12-10; lead, 2026-12-15; card
+   back in the app 2026-12-20).** Plain Team's card asks "Answer with Plain's AI?" with Allow and
+   Not Now and a Privacy Policy link, and no "Processed by" line. Nothing goes to the AI before
+   Allow; with Not Now the answers are automatic, from the help pages. The notes say so (AI
+   block). Some 2025-2026 reports say
+   review asked for the third party on the consent screen itself. Plain's answer: the card asks
+   before anything leaves the phone, and its link opens the policy, which names the company that
+   processes the questions and how long it keeps them (filled on the server from
+   `PLAIN_TEAM_AI_PROCESSOR_<PROVIDER>` and `PLAIN_TEAM_AI_RETENTION_DAYS`). If review still asks,
+   a name on the card is the owner's call.
+10. **Queue time.** Apple says 90 % of submissions are reviewed within 48 hours. Developers
    reported 10 to 15 day queues in October 2026. Plan for a week.
 
 ## Checklist
@@ -72,12 +82,12 @@ Status words:
 
 | They look for | How Plain meets it | Status |
 |---|---|---|
-| A working demo account that "must not expire", in Review Information. Details of extra accounts go in the notes | `@plain.review`: the address in User Name, the fixed code in Password. The code never expires; only a rotation changes it. Plain Team is the second account and is named in the notes | Lead |
+| A working demo account that "must not expire", in Review Information. Details of extra accounts go in the notes | `@plain.review`: the address in User Name, the fixed code in Password. The code never expires; only a rotation changes it. Plain Team (`@plain.team`, Plain's help chat) is the reviewer's friend and says hello at the first sign-in; the notes name it | Lead |
 | No email or SMS step the reviewer can't complete | The review address gets no email; its code is fixed (`auth/review.go`) | Done |
 | The backend is live during review | Deploy this branch to production. Sign-ups open, under `max_accounts`, away switch off (readiness B6) | Lead |
 | Every feature reachable, nothing hidden (2.5.19) | The notes give the path to each feature (checked against the code again on 2026-12-09, after the page sheet was simplified: Site Comments is the comment bubble in the address field or More, then Comments). People Nearby needs two phones on one Wi-Fi network; the notes say so and name the other two ways to add someone | Done |
 | Specific notes for new features (2.3.1(a): "generic descriptions will be rejected") | Notes in `docs/app-store-submission.md`, one block per feature | Done |
-| A demo video for setups that are hard to reproduce | `build/review-video/plain-review-demo-v3.mp4` (103 s, 2026-12-08): sign-in, Plain Team, Post View and a link card, Site Comments, AutoFill. Not yet attached (Gap 3) | Lead |
+| A demo video for setups that are hard to reproduce | `build/review-video/plain-review-demo-v3.mp4` (103 s, 2026-12-08): sign-in, Plain Team's hello and reply (from the old review bot, so it no longer matches production), Post View and a link card, Site Comments, AutoFill. Not attached; re-record it or leave it out (Gap 3) | Lead |
 
 ### Browser and default browser (2.5.6; the default-browser requirements)
 
@@ -115,7 +125,7 @@ one line on it, so the reviewer knows what to expect.
 | Sign in with Apple tokens revoked on deletion | `auth/revocation.go` calls Apple's `/auth/revoke` | Done |
 | Sign in with Apple server notifications | Endpoint built. The URL must be set on the production App ID | **Owner** (readiness to-do 7) |
 | 4.8: a privacy-preserving login beside any third-party login | Plain has no third-party login: its own email sign-in plus Sign in with Apple | Done |
-| The app usable without an account where it can be | Browsing needs none. The intro's Messages step has Not Now | Done |
+| The app usable without an account where it can be | Browsing needs none. The intro's account page has Not Now | Done |
 
 ### Privacy (5.1.1, 5.1.2)
 
@@ -153,189 +163,131 @@ NOTIFICATIONS block says the same):
 - Plain Team never unsends or edits, so a reviewer only sees this if they test unsend or edit
   across two devices.
 
-**With the entitlement** (`com.apple.developer.usernotifications.filtering`, request N86APMPNY9):
+**What the entitlement would have added** (`com.apple.developer.usernotifications.filtering`,
+request N86APMPNY9, refused by Apple, 2026-12-16):
 - The extension can return empty content.
 - An unsend removes the earlier notification, and an edit or reaction to a shown message adds
   none.
 - A blocked sender's or a muted chat's pushes are dropped.
 - Reading on one device clears the notifications on the others.
-- Not in 1.0. It was the owner's blocker for 1.0 until 2026-12-09; now it goes into the first
-  update after Apple grants it, with the checklist in `docs/research/messages-notifications.md`
-  §13.
+- Not in Plain. If a new request is ever granted, the checklist is in
+  `docs/research/messages-notifications.md` §13.
+
+## Countdowns on the Lock Screen (tier B): why it is not spam (4.5.3)
+
+Guideline 4.5.3: "Do not use Apple Services to spam, phish, or send unsolicited messages to
+customers, including ... Push Notifications, Live Activities". A countdown ("on in 20 minutes")
+started by a friend shows as a Live Activity on the recipients' Lock Screens, started by Plain's
+server with push-to-start (plan `docs/research/chat-timer-plan.md` §5.3). It is always on. For the
+review notes:
+
+- **Only from people you accepted, in chats you did not mute.** The server starts a card only on
+  devices the message itself was sent to, of members who accepted the chat (never a request from
+  someone they have not accepted), who did not mute it, and with no block either way. Never the
+  sender's own devices, never someone who joined after.
+- **One alert, not two.** The card's start is the only alert: the message's own notification on
+  those phones arrives passive (list only, no sound), as the HIG asks ("don't use push
+  notifications alongside Live Activities for the same updates"). No sound is requested on the
+  start; +5, cancel, zero and the end carry no alert at all.
+- **Hard quotas on the server**, whatever a modified app sends: one running countdown per chat
+  (a sender's new one replaces their own), 2 running at once per sender, at most 6 starts an hour
+  on any one phone, durations 1 minute to 4 hours, 3 extensions of 5 minutes. Every card ends 15 minutes
+  after zero, or at once when the sender cancels or unsends; all are gone within 8 hours.
+- **The person stays in control.** Every card has Can't, which ends it on that phone; the chat
+  can be muted (no further cards) and the sender blocked or reported, as for any message. iOS
+  itself asks "Allow Live Activities from Plain?" under the first card, and Plain never adds words
+  to that prompt or asks again; Don't Allow, or Live Activities off in Settings, stops every card
+  (the app then tells the server to forget its token).
+- **Content-free pushes.** The pushes carry only a random-looking key and the end time; the words
+  and the sender's name are filled in on the phone from the encrypted message. No ads, no
+  promotions, nothing Plain itself sends.
+- **For the reviewer:** a countdown from Plain Team shows the card on the review phone; it needs
+  the Broadcast capability on the App ID (a lead step).
 
 ## The review accounts
+
+State of 2026-12-20. Production's `@plain.team` is Plain's help chat, answered by Plain's AI. The
+old `-review` bot on test Mac 2 does not greet anyone any more and is not part of review.
 
 | Account | Handle | Who signs in | Credentials |
 |---|---|---|---|
 | Reviewer | `@plain.review` | App Review, on their phone | Keychain `plain-review-account`: the address is the account, the code is the password |
-| Plain Team | `@plain.team` | The bot, `tools/plain-friends -review`, a LaunchAgent on test Mac 2 | Keychain `plain-review-team` |
+| Plain Team | `@plain.team` | Nobody by code. Plain's help bot signs in with its own secret | Keychain `plain-review-team` holds only the address and the setup code that `review setup` needs; the address takes no code on production |
 
 How it works:
 
 1. `plain-server review setup` makes both accounts on the server, with their reserved handles and
-   `accepted` both ways. Only these two `email_identities` rows are marked `review`, the only rows
-   a review code signs in to.
+   `accepted` both ways. So `@plain.team` is the reviewer's friend from the start, and its chat is a
+   conversation, not a request. Only these two `email_identities` rows are marked `review`, the
+   only rows a review code signs in to.
 2. The reviewer signs in with Continue with Email, the address and the code. No email is sent.
    Their phone publishes the account's first keys, as any new account does.
-3. Within about 15 seconds the bot sees the keys and opens the DM. It says one hello line, with
-   its profile name "Plain Team": "Hi, this is Plain Team, an automatic account for trying
-   Messages. Send anything: text, a photo, a link." The reviewer sees a normal conversation, not a
-   request.
-4. The bot answers only `@plain.review`, with a read receipt, typing and one short line that fits
-   the kind of message (no AI, no random words; the table is `reviewWords` in
-   `tools/plain-friends/reviewreplies.go`):
-   - text: "Got your message." and the next tip, in a fixed order that repeats: send a photo; send
-     a link to see its card; touch and hold a message to react or reply; try an edit or an
-     unsend;
-   - a photo or video: "Got your photo or video."; a file: "Got your file.";
-   - a link in a text: "Got the link."; a link card: "Got the link. Its card shows on both sides.";
-   - a text that replies to a message: "Got your reply.", sent as a reply to it;
-   - the first reaction to one of its messages in a chat: it reacts back once to the
-     reviewer's last message; later reactions get nothing;
-   - a text edit: "Saw your edit."; an unsend: "Saw that you unsent a message.";
-   - any other message kind: "Got it.".
+3. That first identity queues Plain Team's hello, as for any account (`server/internal/devices/team.go`).
+   About 15 seconds later the chat shows it. Only a first identity is greeted: Start Fresh and a new
+   device never greet again, and a reviewer whose keys were published before `@plain.team` existed
+   is never greeted (reset it, below). A block between the reviewer and Plain Team ends the greeting
+   for good, so the lead never blocks Plain Team on this account.
+4. When the reviewer writes to Plain Team, a card asks "Answer with Plain's AI?". Allow: Plain's AI
+   answers. Not Now: the answers come from Plain's help pages, automatically. Nothing is sent to the
+   AI before Allow. The notes say the same.
+5. Site Comments: a tap on `@plain.team` on its comment on plainbrowser.com opens its person card.
+   They are friends, so the button is Message. A commenter the reviewer doesn't know shows Add.
+   The old bot's seed comments may be gone; the lead checks a `@plain.team` comment exists
+   (step 6 of "Prove the reviewer path" in `docs/app-store-submission.md`).
+6. If the reviewer deletes the account, or its keys are older than Plain Team:
+   `scripts/review-account.sh reset` (only if it still exists), then `review setup`. That gives a
+   fresh, key-less account with the same handle and the same code. Run both last, right before
+   Submit, with no sign-in after them, so the reviewer's first sign-in gets the hello.
 
-   It sends no card, edit, unsend or group of its own. It never accepts a request and ignores
-   everyone else.
-5. Once, the bot posts two comments and one reply on plainbrowser.com's Site Comments. They have
-   no links, because a new account can't post links for 7 days. A tap on "@plain.team" there opens
-   Plain Team's person card; they are friends, so its button is Message, which opens the chat (the
-   notes' SITE COMMENTS step). A commenter the reviewer doesn't know shows Add.
-6. If the reviewer deletes the account: `scripts/review-account.sh reset` (only if it still
-   exists), then `review setup`. That gives a fresh, key-less account with the same handle and
-   the same code. Run both before every submission, so a new reviewer never meets an old
-   reviewer's key.
+`plain-server review status` prints both accounts, `friends`, and a `greeting` line:
+- `greeting none yet`: right for a fresh account. The hello comes at the first sign-in.
+- `greeting none, and never will be`: the reviewer's keys are older than Plain Team. Reset.
+- `greeting done` (or `pending`): the hello was made (or is queued).
+- A `plain team  PLAIN_TEAM_ACCOUNT ...` line means nobody greets, or the reviewer's friend is not
+  the bot. Stop and fix that first.
 
-### Steps for the lead (in order)
+### The lead's order
 
-**Checks before submitting (read-only):** steps 1 to 4 are done when production runs the
-current server with the four `PLAIN_REVIEW_*` variables; `./plain-server review status` shows
-`@plain.review` and `@plain.team`, friends, with keys published; the bot's LaunchAgent on the
-test Mac is running; sign-ups are open and under the `max_accounts` cap, the away
-switch is not set, comments mode is `on`, and plainbrowser.com's thread has Plain Team's comments. Run the
-reset and `review setup` of step 5 last, after the 1.0 build is attached and nobody will sign in
-to the reviewer account again; then step 6. Also confirm a moderator exists
-(`docs/app-store-submission.md`, item 8); if none does, no report pushes anyone. `railway ssh` needs `./plain-server`, not
-`plain-server` (the binary is not on the container's PATH).
+The lead's checklist is "Prove the reviewer path (before Submit)" in
+`docs/app-store-submission.md`, "Lead-only checks before Submit". Its steps run against production.
+The rest of this section is the setup behind it. The codes are already generated:
+`scripts/review-account.sh generate` stored `plain-review-account` and `plain-review-team` in this
+Mac's login Keychain on 2026-12-07. `railway ssh` needs `./plain-server`, not `plain-server`.
 
-The codes are already generated: `scripts/review-account.sh generate` stored
-`plain-review-account` and `plain-review-team` in this Mac's login Keychain on 2026-12-07.
-
-1. **Deploy the server** from this branch to production, after review and merge (migration 0024
-   is additive). Check `/readyz` answers 200.
+1. **Deploy the server** from `dev` to production, after review (`docs/messages-prod-deploy.md`
+   section 9). Check `/readyz` answers 200. Check the `greeting` line exists in `review status`.
 2. **Set the variables without a deploy**, only once step 1's build is live everywhere. No old
-   build may ever see a fixed code: it would skip the review checks. In a directory linked to `plainbrowser-prod`
-   (`railway link`), run `scripts/review-account.sh railway`. It sets `PLAIN_REVIEW_EMAIL`,
-   `PLAIN_REVIEW_CODE`, `PLAIN_REVIEW_TEAM_EMAIL` and `PLAIN_REVIEW_TEAM_CODE` from stdin, with
-   `--skip-deploys`. Then redeploy once, so the running service reads them.
+   build may ever see a fixed code: it would skip the review checks. In a directory linked to
+   `plainbrowser-prod` (`railway link`), run `scripts/review-account.sh railway`. It sets
+   `PLAIN_REVIEW_EMAIL`, `PLAIN_REVIEW_CODE`, `PLAIN_REVIEW_TEAM_EMAIL` and `PLAIN_REVIEW_TEAM_CODE`
+   from stdin, with `--skip-deploys`. Then redeploy once, so the running service reads them.
    `railway ssh -- ./plain-server check-config` must pass.
 3. **Create both accounts and make them friends:** `railway ssh -- ./plain-server review setup`.
-   It prints `@plain.team … created`, `@plain.review … created`, `friends yes`.
-4. **Start Plain Team on test Mac 2** (`<mac2>` below is its ssh host name: `mac2` in
-   `PLAIN_BUILD_HOSTS`, in the gitignored `scripts/local.env`):
-   - Build: `(cd tools/plain-friends && GOOS=darwin GOARCH=arm64 go build -o /tmp/plain-friends .)`
-   - Copy the build to test Mac 2: `scp /tmp/plain-friends <mac2>:/tmp/`
-   - Copy the bot's code to test Mac 2: `scripts/review-account.sh bot-keychain mac2`
-   - Install it: `ssh <mac2> 'sh -s -- --review install /tmp/plain-friends' < tools/plain-friends/launchagent.sh`
-   - Remove the copied binary: `ssh <mac2> rm /tmp/plain-friends`; also delete the local
-     `/tmp/plain-friends`.
-   - `ssh <mac2> 'sh -s -- --review logs' < tools/plain-friends/launchagent.sh` must show
-     "ready as @plain.team", "event stream connected" and "seeded 3 comments on
-     plainbrowser.com".
-   - `scripts/review-bot-status.sh` must end with `OK` (see "Keeping Plain Team up").
-5. **Check from a phone:**
-   - Sign in to the reviewer account with the code.
-   - The hello must arrive and a reply must come.
-   - plainbrowser.com's Site Comments must show Plain Team's comments.
-   - Then run `scripts/review-account.sh reset` and `railway ssh -- ./plain-server review setup`,
-     so the reviewer starts with no keys.
-6. **App Store Connect > App Review Information:**
+   It is safe to run again: an existing account it made is kept, and one it did not make is
+   refused, never adopted.
+4. **App Store Connect > App Review Information:**
    - Sign-in required: Yes.
    - User Name: `scripts/review-account.sh address`.
    - Password: `scripts/review-account.sh code` copies it to the clipboard.
    - Notes: from `docs/app-store-submission.md`, with the code pasted on its "Sign-in code" line
      (Apple asks for authentication codes in the notes).
-7. **During review:**
-   - Keep the bot running: `scripts/review-bot-status.sh` must say `OK` (see "Keeping Plain Team
-     up"). `plain-server review status` shows both accounts.
+5. **During review:**
+   - Production's Plain Team must stay up: `railway ssh --service plain-server -- ./plain-server
+     team status` shows the account, assist `on`, a device signed in and no watchdog problem.
+     A reviewer who writes and gets no answer sees a broken feature. `plain-server review status`
+     shows both accounts.
    - The logs show `kind: review_sign_in` lines: each sign-in, wrong code and lockout.
    - A lockout ("review sign-in locked for the day") means someone guessed codes. Run
-     `scripts/review-account.sh rotate` (new codes, same addresses), then step 2,
-     `bot-keychain mac2`, `launchagent.sh --review install` again (it restarts), and
+     `scripts/review-account.sh rotate` (new codes, same addresses), then step 2, then
      `railway ssh -- ./plain-server review unlock`. Update the Password and the notes' code in
      App Store Connect.
-8. **After approval:** leave everything in place for the next version's review. To turn the
-   review sign-in off, delete the four variables and stop the bot
-   (`launchagent.sh --review uninstall`).
+6. **After approval:** leave everything in place for the next version's review. To turn the
+   review sign-in off, delete the four variables.
 
-### Keeping Plain Team up
-
-App Review depends on Plain Team: a reviewer who writes and gets no answer sees a broken feature.
-The bot must run for the whole review, and test Mac 2 must never sleep (`sudo pmset -a sleep 0`;
-a sleeping Mac drops the bot off the network).
-
-**How it gets messages.** Like the app: on start it reads the queue to its end, then holds one
-event stream (`GET /v1/events`, `docs/messages-api.md` §6) and handles each message as it arrives.
-It reconnects with the documented backoff (0.5 s up to 30 s, ±20 %) and at once after the
-server's 14-minute rollover. It reads the queue again only after a `resync`, and once every 5
-minutes while no stream can be opened. Requests per hour, idle: about 4 stream connects and 30
-handle lookups; while `@plain.review` has no keys yet, also 240 key checks (one every 15 s, so
-the hello comes within 15 s of the reviewer's sign-in). Each message adds one acknowledgement.
-Before 2026-12-09 it polled the queue every 1.5 s: about 2,300 requests an hour.
-
-**Check it** from this Mac: `scripts/review-bot-status.sh` (default host `mac2`). It prints:
-
-- `agent: loaded`: the LaunchAgent `com.plainbrowser.plain-review-friend` is loaded;
-- `process: alive, pid …`;
-- `heartbeat: fresh, … s old`: the bot rewrites
-  `~/Library/Application Support/plain-review-friend/team.heartbeat.json` every minute. The file
-  shows the state (`connected`, `connecting`, `reconnecting`, `catching up`, `fallback poll`,
-  `signing in`), when the stream connected, when the last message came, the last error and the
-  requests in the last hour. It holds no message, key, code or token;
-- `sleep: never`;
-- then `OK` (exit 0), or `NOT OK` (exit 1) with the line that failed.
-
-**Roll out a new build of the bot** (the old binary stays as `.prev`; `<mac2>` as in step 4):
-
-1. Build: `(cd tools/plain-friends && GOOS=darwin GOARCH=arm64 go build -o /tmp/plain-friends .)`
-2. Copy: `scp /tmp/plain-friends <mac2>:/tmp/`
-3. Keep the old binary:
-   `ssh <mac2> 'cp ~/.local/bin/plain-review-friend ~/.local/bin/plain-review-friend.prev'`
-4. Install (this restarts the agent; the state is kept, so nothing is greeted twice):
-   `ssh <mac2> 'sh -s -- --review install /tmp/plain-friends' < tools/plain-friends/launchagent.sh`
-5. Health: `scripts/review-bot-status.sh` must end with `OK`; `ssh <mac2> 'sh -s -- --review logs 50'
-   < tools/plain-friends/launchagent.sh` must show "ready as @plain.team" and "event stream connected".
-6. Remove the copies: `ssh <mac2> rm /tmp/plain-friends`, and the local `/tmp/plain-friends`.
-7. **Roll back** if step 5 fails: run
-   `ssh <mac2> 'sh -s -- --review install ~/.local/bin/plain-review-friend.prev' < tools/plain-friends/launchagent.sh`
-   and check step 5 again. Once the new build has run well, remove the `.prev` file.
-
-**Restart it:** `ssh <mac2> 'sh -s -- --review restart' < tools/plain-friends/launchagent.sh`,
-or install again (step 4), which also restarts it. Logs: `ssh <mac2> 'sh -s -- --review logs 100'
-< tools/plain-friends/launchagent.sh`.
-
-**What the failures mean:**
-
-- `process: NOT running` and the heartbeat's state `stopped: replaced by another instance`:
-  another copy of the bot opened the stream with the same state (a manual run, or the state
-  copied to another Mac). The LaunchAgent restarts the bot only after a failure, so the two never
-  take turns. Stop the other copy, then restart this one.
-- State `signing in` with an error: the session ended. The bot signs in again by itself, as a new
-  device, waiting up to 5 minutes between tries. A wrong code (after `rotate`) needs
-  `bot-keychain mac2` and a restart.
-- State `reconnecting` or `fallback poll` for more than a few minutes: the server's stream is
-  down; messages still arrive, up to 5 minutes late. Check `/readyz` and the server logs.
-- `heartbeat: STALE` with the process alive: the bot is stuck. Restart it.
-- The agent line says it started many times, and the logs show `FATAL: cannot save the state`:
-  the disk can't be written. The bot stops rather than run ahead of its saved state (which
-  could answer a message twice), after sending the replies already due, and the LaunchAgent
-  starts it again every 30 s. Free the disk.
-- After a **server database restore**, the bot's queue position can be above the server's
-  queue: the state says `halted: restore, run new-device` and the last error `ack_ahead`. It
-  stops reading and acknowledging (an acknowledgement could delete renumbered messages unread),
-  and the halt is saved: each restart exits at once without a request, and `health` says NOT
-  OK, until you run new-device. Move it to a new device (keys kept, a new queue from row 1):
-  `ssh <mac2> 'sh -s -- --review new-device' < tools/plain-friends/launchagent.sh`.
+The old `-review` bot (`tools/plain-friends -review`, a LaunchAgent on test Mac 2, with
+`scripts/review-bot-status.sh`) is not used for review. It still runs against a dev server for
+tests. Do not start it against production: it would sign in as `@plain.team` there and fight the
+help bot.
 
 ### Testing the review accounts
 
@@ -355,9 +307,11 @@ or install again (step 4), which also restarts it. Logs: `ssh <mac2> 'sh -s -- -
   - no code or address in the logs.
 
   Config: `go test ./internal/config -run TestReviewSignIns`.
-- **End to end against a local server** (Postgres, `plain-server` with `PLAIN_ENV=dev` and the
-  four variables, then `plain-server review setup`): `tools/plain-friends`
-  `TestReviewE2E` with `PLAIN_FRIENDS_REVIEW_E2E=<url>`. It checks:
+- **The old review bot, against a local dev server only** (Postgres, `plain-server` with
+  `PLAIN_ENV=dev` and the four variables, then `plain-server review setup`): `tools/plain-friends`
+  `TestReviewE2E` with `PLAIN_FRIENDS_REVIEW_E2E=<url>`. It tests the `-review` bot, which production
+  no longer uses; it does not prove what a reviewer meets on production (that is the lead's
+  "Prove the reviewer path"). It checks:
   - the reviewer signs in, publishes keys and gets the hello;
   - the DM's state is `accepted`;
   - its own message gets a receipt and the first tip as a reply (the answer to a text);
@@ -370,14 +324,14 @@ or install again (step 4), which also restarts it. Logs: `ssh <mac2> 'sh -s -- -
 
 ## Gaps (still missing for approval)
 
-1. **The notification filtering entitlement** (N86APMPNY9): not a gap for 1.0 any more (owner,
-   2026-12-09). 1.0 ships without it; the notes describe what a reviewer sees. Recommendation:
-   apply it the day it's granted (`docs/research/messages-notifications.md` §13) and ship it as
-   the first update.
+1. **The notification filtering entitlement** (N86APMPNY9): refused by Apple (2026-12-16), and not
+   a gap for 1.0 (owner, 2026-12-09). 1.0 ships without it; the notes describe what a reviewer
+   sees. What can be done without it: `docs/messages-followups.md` §1.
 2. **Production must run the server**: the review sign-in, the word filter and `/terms` live.
-   The lead's remaining steps: the reset and `review setup` (step 5) right before submitting,
-   and step 6.
-3. **The sign-in video: recorded, not attached.** One 2026 report shows a fixed code can still be
+   The lead's remaining steps: "Prove the reviewer path" in `docs/app-store-submission.md`,
+   ending with the reset and `review setup` right before Submit, and step 4 above.
+3. **The sign-in video: recorded, not attached; out of date.** Its Plain Team part shows the old
+   review bot (not Plain's AI card), so re-record it on production's flow or attach nothing. One 2026 report shows a fixed code can still be
    misread as "can't receive the code". The demo is
    `~/plainbrowser/build/review-video/plain-review-demo-v3.mp4` on the owner's Mac (gitignored, so
    it stays outside the repo): 103 seconds, recorded on 2026-12-08 from a Release simulator build
@@ -413,10 +367,12 @@ or install again (step 4), which also restarts it. Logs: `ssh <mac2> 'sh -s -- -
    Messages key, which sits in their iCloud Keychain. A second reviewer's phone waits 10 seconds,
    then shows "Looking for your messages" with Start Fresh, which replaces the key (protocol §6;
    docs/research/new-device-keys.md). The notes tell them to tap it: "If Messages says 'Looking
-   for your messages', tap Start Fresh." Plain Team takes the review account's new key by itself
-   and says hello again under each new key (`tools/plain-friends`, `reviewTick`). Not tested end
-   to end: that hello after a key change on the dev server (`PLAIN_FRIENDS_REVIEW_E2E`). Recommendations: run the reset before each submission; test a key replacement
-   against the bot on the dev server once; if a rejection names it, add a second review account.
+   for your messages', tap Start Fresh." A review account never sees Use Another Device (the
+   server answers `can_join` "none" for it, wire §4D), and its Start Freshes are not limited
+   per day and send no email. Plain Team greets only a first identity, so Start Fresh does not
+   bring a second hello (`server/internal/devices/team.go`): the second reviewer's chat keeps
+   what is there. Recommendations: run the reset and setup last, before each submission; if a
+   rejection names this, add a second review account.
 
 ## Sources
 

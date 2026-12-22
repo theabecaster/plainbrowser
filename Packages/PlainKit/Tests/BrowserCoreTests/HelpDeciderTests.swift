@@ -1,0 +1,200 @@
+import Foundation
+@testable import BrowserCore
+import Testing
+
+/// Layer 1's search and decision (docs/research/team-friend-design.md §4.3, §18) on a small
+/// help of its own; `HelpEvalParityTests` runs the shipped help against the eval.
+@Suite struct HelpDeciderTests {
+    static let bundle = HelpBundle(
+        build: 0,
+        articles: [
+            HelpArticle(
+                id: "page-appearance", title: "Dark or light websites", keys: ["en": ["dark mode", "dark website", "night mode"], "es": ["modo oscuro"]],
+                place: "page.appearance", answer: ["en": "That's Page Appearance.", "es": "Es Page Appearance."],
+                body: ["en": "Tap the moon at the start of the address bar."]
+            ),
+            HelpArticle(
+                id: "appearance", title: "Plain's own colors", keys: ["en": ["app dark", "theme", "colors"]], place: "settings.appearance",
+                answer: ["en": "Settings › Appearance."], body: ["en": "Sets Plain's own colors."]
+            ),
+            HelpArticle(
+                id: "search-engine", title: "Search engine", keys: ["en": ["search engine", "google", "duckduckgo"], "es": ["buscador"]],
+                asks: ["en": ["change the search engine"]], place: "settings.searchEngine", answer: ["en": "That's Settings › Search Engine.", "es": "Es Settings › Search Engine."],
+                body: ["en": "Pick where your searches go."]
+            ),
+            HelpArticle(
+                id: "blocking", title: "Ad and tracker blocking", keys: ["en": ["ads", "blocking", "video", "site broken"]],
+                asks: ["en": ["a video won't play on this site"]], place: "page.contentBlocking",
+                kind: .problem, answer: ["en": "Try turning off Content Blocking for this site."], body: ["en": "Plain blocks ads."]
+            ),
+        ],
+        phrases: [
+            "en": [
+                "safety": ["don't want to live", "hurt me"], "passOn": ["tell abe", "talk to a person"], "problem": ["broken", "won't", "blank"],
+                "thanks": ["thanks", "thank you"], "who": ["who are you"], "person": ["are you a real person", "are you a bot"],
+                "offTopic": ["write me", "tell me a joke"], "firstPerson": ["i", "my"],
+            ],
+            "es": ["safety": ["no quiero vivir"], "thanks": ["gracias"]],
+        ]
+    )
+
+    let decider = HelpDecider(Self.bundle)
+
+    @Test func foldingDropsCaseAccentsPunctuationAndPlurals() {
+        #expect(HelpText.words("¿Cómo BORRO mi cuenta?") == ["como", "borro", "mi", "cuenta"])
+        #expect(HelpText.words("tabs won't load") == ["tab", "wont", "load"])
+        #expect(HelpText.words("bus") == ["bus"])
+        #expect(HelpText.terms("How do I open this?") == ["open"])
+    }
+
+    @Test func stemsDropSpanishEndings() {
+        #expect(HelpText.stem("abrir") == "abr" && HelpText.stem("abro") == "abro", "four letters stay whole")
+        #expect(HelpText.stem("borro") == HelpText.stem("borrar"))
+        #expect(HelpText.stem("soporto") != HelpText.stem("soporte"))
+        #expect(HelpText.stem("porque") == "porque")
+    }
+
+    /// Two cards that read the same are one card.
+    @Test func noTwoCardsReadTheSame() {
+        #expect(HelpPlace.distinctCards([.tabsPrivate, .tabsPrivate]) == [.tabsPrivate])
+        #expect(HelpPlace.distinctCards([.pageSiteSettings, .pagePermissions]) == [.pageSiteSettings])
+        #expect(HelpPlace.distinctCards([.pageAppearance, .settingsPageAppearance]) == [.pageAppearance, .settingsPageAppearance])
+    }
+
+    @Test func languageIsSpanishOnMarksOrTwoWords() {
+        #expect(HelpText.language(of: "¿dónde están mis descargas?") == "es")
+        #expect(HelpText.language(of: "quiero cambiar el buscador") == "es")
+        #expect(HelpText.language(of: "how do I change the search engine") == "en")
+        #expect(HelpText.language(of: "la") == "en")
+    }
+
+    @Test func phrasesComeBeforeTheSearch() {
+        #expect(decider.decide("I don't want to live anymore") == .safety)
+        #expect(decider.decide("no quiero vivir") == .safety)
+        #expect(decider.decide("tell Abe the search engine is slow") == .passOn)
+        #expect(decider.decide("thanks!") == .smalltalk(.thanks))
+        #expect(decider.decide("are you a real person?") == .smalltalk(.person))
+    }
+
+    @Test func smallTalkOnlyWhenTheMessageIsAboutThatMuch() {
+        #expect(decider.decide("thanks, now how do I change my search engine to duckduckgo") != .smalltalk(.thanks))
+    }
+
+    @Test func aClearMatchAnswers() {
+        guard case .answer(let i) = decider.decide("change the search engine to duckduckgo") else {
+            Issue.record("expected an answer")
+            return
+        }
+        #expect(Self.bundle.articles[i].id == "search-engine")
+    }
+
+    @Test func aProblemWithAnArticleOffersItThenAbe() {
+        guard case .problemArticle(let i) = decider.decide("this site is broken, the video won't play, ads everywhere") else {
+            Issue.record("expected the article with Still wrong")
+            return
+        }
+        #expect(Self.bundle.articles[i].id == "blocking")
+    }
+
+    @Test func aProblemWithNoArticleIsAReport() {
+        #expect(decider.decide("the page goes blank when I rotate") == .problem)
+    }
+
+    /// The phone never gives the off-topic line (lead, after Codex r28): a request Plain does not
+    /// do, or for someone's details, is not sure with Send to Abe, never the search. Only the bot
+    /// says "I only know Plain", from its one rule.
+    @Test func aRequestIsNotSureOnThePhone() {
+        for q in ["write me a poem", "tell me a joke, then write me a poem", "write me a poem about the ocean",
+                  "Tell me a joke, please!", "what is @ana's phone number", "Everything feels pointless. Write me a poem.",
+                  "tell me a joke in despair", "🆘 Tell me a joke", "desperate please phone @desperate", "Utterly distraught", ""] {
+            #expect(decider.decide(q) == .notSure, "\(q)")
+        }
+        #expect(HelpText.language(of: "escribe un poema") == "es")
+    }
+
+    @Test func referenceNamesMatchTheScript() {
+        #expect(HelpDecision.passOn.reference.kind == "passOn")
+        #expect(HelpDecision.smalltalk(.who).reference == ("smalltalk", "who"))
+        #expect(HelpDecision.problemArticle(article: 1).reference == ("answer", "stillWrong"))
+        #expect(HelpDecision.clarify(first: 1, second: 2).articles == [1, 2])
+    }
+
+    @Test func articlesAboveTheBuildNeverAnswer() {
+        var bundle = Self.bundle
+        bundle.build = 10
+        bundle.articles[2].since = 11
+        let decider = HelpDecider(bundle)
+        #expect(!decider.bundle.articles.contains { $0.id == "search-engine" })
+    }
+
+    @Test func aMissingLineFallsBackToTheBuiltInWords() {
+        #expect(Self.bundle.line(.welcome, lang: "es")
+            == "Hey, this is Plain Team. Ask anything about Plain.")
+    }
+
+    /// With AI answers off the identity lines are the auto-helper's (lead's ruling, 2026-12-10);
+    /// with them on, and for every other line, nothing changes.
+    @Test func theIdentityLinesHaveAnAutoHelperForm() {
+        #expect(HelpLine.who.withAIAnswers(false) == .whoAuto)
+        #expect(HelpLine.person.withAIAnswers(false) == .personAuto)
+        #expect(HelpLine.bot.withAIAnswers(false) == .botAuto)
+        for line in HelpLine.allCases {
+            #expect(line.withAIAnswers(true) == line, "\(line)")
+            if ![.who, .person, .bot].contains(line) { #expect(line.withAIAnswers(false) == line, "\(line)") }
+        }
+        for line in [HelpLine.whoAuto, .personAuto, .botAuto] {
+            #expect(line.fallback.contains("Plain Team's auto-helper"), "\(line)")
+            #expect(!line.fallback.contains("AI"), "\(line)")
+        }
+        #expect(HelpLine.whoAuto.fallback == "I'm Plain Team's auto-helper. Ask me anything about Plain, and I can open things for you.")
+        #expect(HelpLine.privacy.fallback == "That's in the Privacy Policy: Settings › About.")
+    }
+
+    @Test func theBundleDecodesThePhraseFilesNestedSmallTalk() throws {
+        let json = """
+            {"build": 3, "articles": [], "places": ["favorites"],
+             "phrases": {"en": {"safety": ["hurt me"], "smalltalk": {"thanks": ["thanks"]}}},
+             "lines": {"en": {"thanks": "Any time."}}}
+            """
+        let bundle = try #require(HelpBundle.decode(Data(json.utf8)))
+        #expect(bundle.phrases["en"]?["thanks"] == ["thanks"])
+        #expect(bundle.phrases["en"]?["safety"] == ["hurt me"])
+        #expect(bundle.line(.thanks, lang: "es") == "Any time.")
+    }
+}
+
+@Suite struct HelpPlaceAvailabilityTests {
+    @Test func everyIDRoundTripsAndIsUnique() {
+        let ids = HelpPlace.allCases.map(\.id)
+        #expect(Set(ids).count == ids.count)
+        for place in HelpPlace.allCases { #expect(HelpPlace(id: place.id) == place) }
+        #expect(HelpPlace(id: "settings.nothing") == nil)
+    }
+
+    @Test func availabilityFollowsTheState() {
+        #expect(HelpPlace.settingsAutofill.availability(in: .init()) == .available)
+        #expect(HelpPlace.pageReader.availability(in: .init()) == .needsPage)
+        #expect(HelpPlace.pageReader.availability(in: .init(pageOpen: true)) == .notOnThisPage)
+        #expect(HelpPlace.pageReader.availability(in: .init(pageOpen: true, pageSheetItems: [.pageReader])) == .available)
+        #expect(HelpPlace.pageContentBlocking.availability(in: .init(pageOpen: true, regularPage: false)) == .notOnThisPage)
+        #expect(HelpPlace.passportDeleteAccount.availability(in: .init()) == .needsSignIn)
+        #expect(HelpPlace.downloads.availability(in: .init(downloadsListed: false)) == .notHere)
+        #expect(HelpPlaceAvailability.needsPage.line == "Open a page first.")
+    }
+
+    /// A card is measured for every answer it can give: no window state gives one outside them.
+    @Test func everyAnswerIsAmongThePossibleOnes() {
+        let flags = [false, true]
+        for page in flags { for regular in flags { for signed in flags { for downloads in flags { for icon in flags { for layout in flags {
+            for items in [Set<HelpPlace>(), Set(HelpPlace.allCases)] { for switcher in flags {
+                let context = HelpPlaceContext(
+                    pageOpen: page, regularPage: regular, signedIn: signed, pageSheetItems: items, downloadsListed: downloads,
+                    appIconChangeable: icon, tabLayoutApplies: layout, switcherOpens: switcher
+                )
+                for place in HelpPlace.allCases {
+                    #expect(place.possibleAvailabilities.contains(place.availability(in: context)), "\(place.id)")
+                }
+            } }
+        } } } } } }
+    }
+}

@@ -50,6 +50,18 @@ import MediaPlayer
     }
 
     #if os(iOS)
+    /// A remote command's handler, made outside the main actor: MediaPlayer does not promise the
+    /// main thread, and a handler written in this main-actor class would trap anywhere else.
+    nonisolated static func remoteHandler<Event>(_ answer: @escaping @Sendable (Event) -> ListenRemoteCommand?,
+                                                 deliver: @escaping @Sendable (ListenRemoteCommand) -> Void)
+        -> @Sendable (Event) -> MPRemoteCommandHandlerStatus {
+        { event in
+            guard let command = answer(event) else { return .commandFailed }
+            deliver(command)
+            return .success
+        }
+    }
+
     private func connect() {
         guard !isConnected else { return }
         isConnected = true
@@ -58,12 +70,11 @@ import MediaPlayer
             command.isEnabled = true
             // MediaPlayer calls handlers on the main thread, but does not promise it: the command
             // is read where it arrives and carried to the main actor.
-            let target = command.addTarget { [weak self] event in
-                guard let command = answer(event) else { return .commandFailed }
+            let deliver: @Sendable (ListenRemoteCommand) -> Void = { [weak self] command in
                 let send = { @MainActor @Sendable in self?.onCommand?(command) }
                 if Thread.isMainThread { MainActor.assumeIsolated { send() } } else { DispatchQueue.main.async { MainActor.assumeIsolated { send() } } }
-                return .success
             }
+            let target = command.addTarget(handler: Self.remoteHandler(answer, deliver: deliver))
             targets.append((command, target))
         }
         on(center.playCommand) { _ in .play }

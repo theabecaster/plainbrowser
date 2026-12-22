@@ -1,4 +1,6 @@
+import BrowserCore
 import Messages
+import PlainShared
 import ShellUI
 import UIKit
 
@@ -15,7 +17,29 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         MessagesEntry.isOffered = true
         MessagesEntry.makeService = { _ = AppServices.shared.startMessages() }
         MessagesBackgroundRefresh.register()
+        // A countdown card's button can launch Plain in the background: its intent starts
+        // Messages if nothing has (chat-timer-plan §5.2).
+        // The card shows the answer waiting first (countdown-answer-pending).
+        CountdownActivityActions.answer = { key, answer, accountTag in
+            await CountdownActivities.answer(key: key, raw: answer, accountTag: accountTag)
+        }
+        CountdownActivityActions.tappedDuringWait = { key, accountTag in
+            await CountdownActivities.tappedDuringWait(key: key, accountTag: accountTag)
+        }
+        // Woken in the background with a countdown card up (its push-to-start): Messages starts
+        // now, so the card gets its words and photo without waiting for Plain to be opened.
+        if application.applicationState == .background, !TestIsolation.isActive {
+            if CountdownActivities.cardsAreLive {
+                _ = AppServices.shared.startMessages()
+            } else {
+                CountdownActivities.startMessagesWhenACardAppears { _ = AppServices.shared.startMessages() }
+            }
+        }
         #if DEBUG
+        AppServices.shared.startTestCommentMentionTapIfRequested()
+        // Fallback if the pre-launch install in `main.swift` missed (idempotent when already
+        // installed); a late install suppresses synthetic stops for the whole run.
+        TestAnimationIdle.balanceFreedStatesIfTesting()
         IdleProbe.startIfRequested()
         TestKeyboard.keepSoftwareKeyboardIfTesting()
         #endif

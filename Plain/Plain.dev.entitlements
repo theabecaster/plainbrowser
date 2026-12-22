@@ -44,6 +44,12 @@
 	     (the Messages push lane's intents donation). -->
 	<key>com.apple.developer.usernotifications.communication</key>
 	<true/>
+	<!-- The reminder at zero of a countdown the person answered In or Late (owner, 2026-12-09,
+	     D4; docs/research/chat-timer-plan.md §2.2): Time Sensitive. The App ID needs the Time
+	     Sensitive Notifications capability (Xcode, signed in to the team: App Store Connect's API
+	     cannot switch it on). -->
+	<key>com.apple.developer.usernotifications.time-sensitive</key>
+	<true/>
 	<key>keychain-access-groups</key>
 	<array>
 		<string>$(AppIdentifierPrefix)$(PLAIN_KEYCHAIN_GROUP)</string>

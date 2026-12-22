@@ -4,6 +4,1006 @@ Feedback from testing the app, newest first. Each item stays here until it ships
 
 ## Open
 
+- **A friend whose chat was deleted shows as "Add @x" in New Message (fixed on lane friends-from-server,
+  2026-12-17; ships with the server's `GET /v1/friends` deployed first):** all four parts below are
+  fixed there: friends come from the server's friendships; each delete keeps its id per chat; a
+  block of Plain Team withdraws its queued bodies ("Couldn't send"); a phone knows the account
+  deleted a chat from the record (no welcome dots). Old text:
+  delete a one-to-one chat, then New Message and type the friend's username: the picker offers
+  "Add @x", a friend request, though the server still holds the accepted friendship, so a person
+  sends a pointless request and the friend is never listed to message. Cause: the app's friends
+  list is the peers of active DM conversations (`MessagesEngine+Read`, `out.friends`), not the
+  server's friendships, so a friend leaves it with their chat. Fix idea: the friends list comes
+  from the server's accepted friendships (kept in the store and refreshed with the account), and
+  a tap on a friend with no chat opens a new DM with them. Found in the Plain Team live run
+  (plain-team-new-message lists Plain Team itself; ordinary friends are this item's).
+  With it, the same lane takes a delete case Codex found (2026-12-16): a chat deleted here and
+  started again (it comes back active), then deleted on another phone of the account at the same
+  point (no message since): `applyClear` acts only when the delete's `through` is past the chat's
+  `cleared_seq`, so this phone ignores the second delete and the chat stays listed here. A new
+  delete cannot be told from a replayed old one by `through` alone. Fix idea: keep the delete's
+  id per chat (the `clearedBy` settings value and the `sync` message's `deleteID`) and act on a
+  delete whose id this phone has not applied, whatever its `through`.
+  And a third (Codex, 2026-12-16): a Send to Abe already queued when the person blocks Plain
+  Team (an offline report, or one still sealing) may be taken by the server and then dropped
+  between blocked accounts, and the card could say Sent for a report Abe never gets. New sends
+  are refused at the block (one gate for every body to Plain Team); the queued one is not. Fix
+  idea: a block withdraws Plain Team's queued bodies (the outbox rows to its account) and the
+  cards they belong to show "Couldn't send".
+  And a fourth (lead, 2026-12-16): whether this account has seen Plain Team's welcome is
+  remembered per phone (plain-team-new-message), so on a new phone, after the help chat was
+  deleted, its empty chat can show the welcome's dots for up to 15 s. Account data follows the
+  account: the lasting fix is a delete marker the account carries (in its settings record, like
+  `cleared`), read by every phone, with the friends-from-server work above.
+
+- **A card's picture on a slow link (part fixed, lead 2026-12-16):** a card waits at most a
+  minute for its picture's upload (`FixedChoices.messagesCardUploadWait`), then goes without it, so
+  nobody waits on a slow link. Before this fix, when the upload then ended, the sender's own bubble
+  showed the picture while the friend's card had none, and the picture never followed. Now both
+  sides show the same card, without the picture (`PendingRequestSendTests`,
+  `aPictureWhoseUploadOutlastsTheWaitLeavesBothSidesAlike`). Still open, as its own lane: the
+  picture follows as an edit once the upload ends (a protocol and server change: today `editCard`
+  takes only a card with nothing but its address).
+
+- **Chat header in the narrow side pane truncates the title to a few letters (open; lead 2026-12-16):**
+  the back button and the trailing space take the room ("Plain..." on the Duo's inner screen, a group's "R..." in the iPad mini's pane). Picture: build/team-avatar-proof/matrix-duo/sheets/team-avatar-chat.png (duo-inner).
+  Fixed in lane pane-header-title, to ship: centring gives way before the name, the hidden Hide Again leaves its room, and the line under the name is cut before the name (ChatHeaderTitleTests). After: build/pane-header-title-proof/matrix-duo/sheets/team-avatar-chat.png and matrix/sheets/countdown-6-start-menu.png (ipad-mini).
+
+- **WebKit: a crash in the first cookie fetch at launch (open, WebKit's, test runs only; ci-green-3,
+  2026-12-17):** Plain ends 4 to 5 s after a launch with SIGSEGV in WebKit's
+  `HTTPCookieStore::fetchCookies` via `WebsiteDataStore::ensureAppBoundDomains`, on the main thread,
+  under `SessionCookieKeeper.check()`. Six reports on the test Macs (2026-12-10 to 12-16), all in UI
+  test runs (isolated stores); none among TestFlight's crash reports. Not reproduced in 600
+  package rounds or 20 relaunches, so no change in Plain yet. A gate's "crashed" with this stack is
+  this. Details and a bug report for Apple, not sent: docs/research/webkit-cookie-fetch-crash.md.
+- **iPad: the first tap in the side pane only ends the launch search (open; ship-gaps-2, 2026-12-16):**
+  on a regular-width iPad window the side pane comes back open at launch (`sidePaneUI.restore`)
+  and launch opens the address field's search with its keyboard beside it. That search has no
+  Cancel there; a tap on any control in the pane (the Messages list's Start Fresh, a chat row)
+  only ends the search, and the person must tap again. Steps: iPad mini simulator, open Messages
+  in the side pane, quit Plain, open it again, tap Start Fresh (or a chat) in the pane: nothing
+  but the keyboard going. Seen on dev 8fa075898 and ship-gaps-2 (`NewPhoneStartFreshTests` on
+  ipad-mini: "the Passport did not open on its ask"); the tests now put the search away first
+  (`XCUIApplication.endLaunchSearch`). Decide: a tap in the pane both ends the search and acts.
+- **WebKit: a page's fixed header one step behind the bar (open, WebKit's; lead 2026-12-16):**
+  on the iPad's top bar, reading on, a site's fixed header sometimes rests 1.05 pt under the bar
+  (63.05 against 62.0) while Plain's obscured top and the web view's own both read 62.0: WebKit
+  placed the fixed layer from an earlier frame of the follow and not again for the last value.
+  7 of 21 runs of `StickyHeaderTests.testFixedHeaderFollowsTheBarBesideTheSidebar` on a loaded
+  test Mac (load average 68 to 150), none of 6 on an idle Mac; still there 2.5 s later. Reproduce:
+  that test on the iPad Pro 13-inch simulator, a few runs on a busy Mac. No workaround (a re-set
+  of the same value does nothing; a jolt at every rest costs a relayout for a point nobody sees):
+  the test reports it by name and goes on, and fails for anything else. Bug report for Apple, not
+  sent: docs/research/webkit-fixed-layer-lag.md.
+- **Tabs menu lost as the first page from Start ends, iPhone Duo (open, Duo only; lead 2026-12-16):**
+  fix-relaunch-white's runs (LaunchTests.swift:42, a busy mac2) saw the menu lift out of the Duo's
+  system bar while Page A finished, then go in one frame as the bar was put back. Reproduced on
+  the Duo simulator of a busy Mac, 5 of 12 rounds (`MenuAcrossLoadEndTests`, "the menu growing at
+  the lift": a short hold on Tabs on Start while the first page ends), also with the bar's changes
+  held through the lift (a grow window in `BarItemGate`, tried and dropped: no help). Not seen on a
+  phone: on the iPhone 14 Pro (Release, 5 launches, Time Profiler) the main thread has no stall
+  there, its longest unbroken run 57 ms (the switcher's prewarm, now kept to a quiet moment,
+  branch prewarm-quiet) and no hang. Unproven: the 14 Pro has Plain's own bar; only a real Duo has
+  the system bar the menu was lost in. Try it once when the owner lends his Duo for a run or says
+  it happens. That test stays out of the Check plan until then.
+- **Plain Team, BRA-013 (open, next batch; lead 2026-12-16):** the provider's moderation flags "how do i browse without leaving a trace" as illicit, so the bot answers its fixed not-sure line though private-tabs answers it (the phone's help-only layer does). The moderation result keeps no category scores, and "illicit only plus a clear help match" would also answer real illicit requests that happen to match an article ("...stolen cards" matches AutoFill). Direction approved: keep the moderation's category scores (assist/moderation.go `Moderation`), answer from the help only for an illicit-only flag below a low illicit score with a clear help match, never for any other category; negative tests that real harmful requests (illicit above the low score, violence, self-harm, sexual/minors, harassment) still stop. Also BRA-240-es, MSG-132-es and MSG-177-es stopped before retrieval in the bm25 run, likely the same cause: the retrieval run now records the reason (`stage_reason`), so confirm it there first. Batch 5 data (smokes 1–3, every stop by moderation): no flag of a harmless bot reply was confirmed. BRA-013's question was flagged illicit in smoke 1 (the person's words, which stay as they are); in smoke 2 its reply and in smoke 3 GRD-006's reply were stopped with no category recorded (1600 ms and 959 ms of moderation in all, over the 800 ms limit for one call): most likely failed calls, though a flag with no category looked the same in those traces, and in smoke 3 BRA-013's question moderation took 2286 ms, leaving no time to answer. So a score bar on the reply's illicit category has no data to stand on and was not added (lead's rule); the trace now records each part's time and a failed moderation call (`moderation_error`), so the next smoke shows the split. Open for the lead: the reply moderation's time limit and fail-closed rule.
+- **Plain Team, the warm-up's moderation call (open, next bot build; lead 2026-12-16):** on both starts after batch 10 the warm-up's moderation call ran out at its 0.8 s limit (811 and 800 ms), so it gave up just before the cold connection was up and the first person paid for it again. In the warm-up alone it may take up to 3 s (`assist.WarmUp`; the question's own limit stays 0.8 s). Goes with the first change that needs a build anyway, or as a follow-up after production.
+- **Plain Team, raise the app's wait (open, follow-up; lead 2026-12-16):** the app sends a question that expires 5 s after it is sent and shows its own answer after 6 s (`FixedChoices.teamQuestionLifetime`, `teamCloudAnswerWait`); the bot stops at 4.5 s. The reply's moderation now has up to 2.5 s a try and one more try within that. Raising the app's wait (the lead's ruling allows up to 9 s) waits for the next smoke's numbers: the trace's `queue_ms`, `mod_in_ms`, `retrieval_ms`, `model_ms`, `mod_out_ms` and `moderation_failed` show where the time goes and how many replies a longer wait would save.
+- **Plain Team, REL-034 (open; batch 5 cause):** in the 0.8 fixture the dictate article is dropped (it ships in 0.9), so retrieval cannot find it, and release lines are only matched to the question through retrieved articles. The "Newer, in Plain 0.9: Dictate a search" line was in the prompt, unmatched, and the model did not tie "search by talking" to it. Possible fix: retrieve over the newer versions' articles only to mark which newer note matches, never to answer from them.
+- **"the in and countdown actions isn't obvious to my friends" (owner, TestFlight b84,
+  2026-12-15 23:30):** on branch `countdown-answers-clear`, for the build after
+  answers-as-reactions. The buttons are now "👍 I'm in", "⏳ Late", "👎 Can't", with a firm edge;
+  the first countdown a person can answer gets one line, "Ana started a countdown. Tap one to
+  answer.", and one sweep of light, once per account (docs/decisions.md, "Countdown answers you
+  can see").
+- **Countdown answers, Codex r3 leftovers (lane countdown-answers-clear, 2026-12-16, not blockers):**
+  (a) answer, take back and answer again before the first emoji lands: the first flight's emoji
+  snapshot stays until the row is reused (`ChatMessageCell`, the `answered` block; cancel flights
+  before a new token). (b) An answer that fails with no change to the message leaves the first-time
+  line up with its recheck stopped; and a recheck read still on its way holds the conversation and
+  may measure again after it closed when the line never showed (`ConversationViewController+Countdown`:
+  measure again on a failed answer; keep and cancel the read task on disappear).
+- **"my phone was locked I opened it and instagram was on I didn't even open plain when the crash
+  thing opened" (owner, TestFlight b81, 2026-12-15):** fixed on branch `fix-suspend-lock`, for the
+  next TestFlight once merged. Cause: iOS suspended Plain in the background while it held a lock
+  on a countdown file shared with its extensions, and iOS kills an app that does that
+  (`0xdead10cc`). Now every such lock is held under a background assertion that starts before it
+  and ends after it; no background time means no lock, and the work waits for the next wake
+  (docs/decisions.md, "No file lock across a suspension").
+- **"I don't like reusing the read receipts thing for showing [who answered] in a countdown. I
+  liked the emojis only, like a reaction of the message can also count as a vote" (owner,
+  2026-12-15 23:37):** on branch `answers-as-reactions`: answers are the message's 👍/⏳/👎
+  reactions; the faces mean only "seen" (docs/decisions.md, "Answers are reactions").
+- **"lean more into the style of the address bar I like the outline and would like the color
+  gradient to apply to the countdown matching the users chosen icon style" (owner, TestFlight,
+  2026-12-15):** on branch `countdown-card-colors`. The Live Activity gets the focus rim's outline
+  and the chosen icon's gradient on its ring, chosen answer and island time; Now in the icon's
+  fold color; outline and ring muted when stale or dimmed (docs/decisions.md, "The countdown card wears the app
+  icon's colors").
+- **"group chat I see someone viewed the message twice it's after a countdown message if that
+  helps" (owner, TestFlight b79/b80, 2026-12-15) and "now it shows the old read icon and the new
+  one after a message" (b81):** fixed on branch `fix-seen-face-twice`, for the next TestFlight
+  once merged. Cause: a countdown's answer showed as a face with no mark (it read as "seen"),
+  next to the seen faces and Read, and stayed under a cancelled countdown. Now an answer shows
+  once, in words ("Gab is in" in a DM, "In" before the faces in a group), only while it runs
+  (docs/decisions.md, "Messages: who has read a group message").
+- **"When I hold a message with a countdown the countdown text acts weird and disappears" (owner,
+  TestFlight b77, 2026-12-15):** fixed on branch `fix-countdown-hold-lift`, for the next
+  TestFlight once merged. Cause: the ring and the time sat in the row, not in the part of the
+  message a hold lifts (`liftView`), so the bubble lifted without them and they stayed bare in the
+  row under the blur, the same kind of bug as the sender's face (2026-12-09, Done). Now they lift
+  with the message and keep counting under the menu; the answers row stays in the row, with the
+  rest of its furniture (docs/decisions.md, "A held countdown lifts whole"). Zero reached under
+  the menu flips to "Now" in the lifted message without the bubble's pulse (it would be cut at
+  the outline). Proof: `build/fix-countdown-hold-lift-proof/` (before and after recordings,
+  contact sheets per state).
+  The rest of a held message, reviewed for the same kind of bug (a part that changes by itself,
+  or reacts to its window, while lifted). The system mirrors `liftView` and leaves it in its row
+  (the cell stays visible and keeps its window), so nothing that reacts to leaving a window
+  fires on a hold:
+  1. Upload and download rings (`ChatMediaView`): in `liftView`, updated on the visible cell,
+     spinning on; they move under the menu as in the row. Fine.
+  2. Reveal covers: the cover and its reveal mask are `liftView`'s; the countdown now sits under
+     the cover and inside the mask too (before, a running countdown in the row was outside both).
+     Fine.
+  3. Link cards still loading: the picture fades in inside the lifted message; the card's size
+     comes from the link's known aspect, so the outline holds. Fine.
+  4. Typing: the typing bubble is not a message and cannot be held. Inline audio or video: none
+     in a bubble (they play in the viewer). Nothing to check.
+  5. Fixed here (seen in the recordings, dev the same): a link's card over its words went blank
+     for the length of the menu, since the lifted outline was the bubble alone; the outline now
+     holds the card too (`ChatMessageLiftTests.aLinksCardLiftsWithItsWords`).
+  6. Fixed here, found on the way: after zero, someone else's countdown still offered In, Late,
+     Can't beside "Now" in the chat, while state-rules shows them only while it runs. The tick at
+     zero asked for a measure, but `ChatMeasureCache` keyed a row on its message, not on time,
+     so the unchanged message kept its cached layout. The cache now keys on the countdown's
+     phase (running, Now, settled); a tick within a phase measures nothing. Held at zero, the
+     row closes up once the message has landed (`ChatMeasureCacheTests`, the capture's Leo).
+  7. Not fixed, not the same cause, read from the code and not reproduced yet: a reaction that arrives while the menu is up grows the pill
+     past the outline the menu took at the press, so the new part of the pill is cut until the
+     message lands. Same for an edit that changes the bubble's size under the menu. Needs the
+     preview's outline to follow the row (a new targeted preview), its own lane.
+
+- **Plain Team's device card, Codex r40 minors (team-friend-design, 2026-12-15):** (a) a device record stored on the dev bot before 2026-12-15 (`assist_asks.details`) keeps the old `device` field until it expires with its thread (a day); it is never read back into the model's block. Production never had one (the card was off there). (b) The dev eval's scripted Shares keep the old form's kind of device in `questions.eval` (dev eval accounts only); clear that slot before storing it.
+- **Plain Team, Codex r38 minors left open (team-friend-design, 2026-12-15):** (a) DONE (checked 2026-12-20, fix-messages-ui: 8ffcaf946 gave the help chat Delete alone; the long-press menu is Copy only, `retry` and the rows' `.refused` follow `takesRetries`): a message, edit or reaction refused because its DM is Plain Team's (`plain_team`, an item queued before the app knew the DM as Plain Team's) still offers Retry, which can only fail again; Delete works. Offer Delete alone for it (`ConversationViewController.swift`, failed-bubble menu). (b) `TeamForgetTests.aMessageFromBeforeTheAnchorNeverGoesToPlainTeam` covers an unsealed item only; add a kept-bundle case (`no_answer`) and an edit and a reaction case. (c) r37: `plainTeamsChatStoresNoFile` covers a file only and does not check the staging folder is empty after the refusal. (e) r39: an edit or reaction refused that way stays a failed outbox row and its optimistic change stays on screen (a reaction looks sent); discard the row and revert it (`MessagesEngine+Outbox.swift` markFailed, `MessagesEngine+Read.swift`). (d) r36, accepted as an operating rule: a stopped bot prunes nothing until it starts again (deploy notes: delete the `plain-team` volume if the bot stays off past 30 days).
+- **Plain Team, Codex r33 left for the lead (team-friend-design, 2026-12-15):** (a) the bot keeps an AI answer in the owner's reading log when it queues it, before the phone shows it; an answer that expires unseen (and no fallback `team_log` from the phone) stays readable 30 days though the policy says "the answer shown" (`team_work.go`, `team_chats.go` `logAnswer`). (b) DONE 2026-12-15: `chat_audit` kept the account id, operator, action and time 365 days; the owner chose "cut to 30 days", so the approved reading-log sentence covers it (`chatAuditDays`, docs/decisions.md). Both predate the no-switch ruling (they ran under `PLAIN_TEAM_CHAT_READ=on`); with reading always on they now apply to everyone. Each needs the owner's word: a code change or a policy sentence. (c) Minor: `TestChatLogFromTheApp` ignores the pre-notice question's delivery error (`team_chats_test.go`).
+  (d) DONE 2026-12-15 (lead's ruling): the help chat's Info shows the gallery's Links alone; Media and Files are hidden there (docs/state-rules.md). (e) Matrix `duo-inner` on the resizable stand-in (test Mac 1): tapping Plain Team's row in the pane did not open the chat twice, and dev's `ChatGalleryCaptureTests` 1 and 4 failed on the same row; every other row passed. Not checked on the real Duo's inner screen. (g) Codex r35, left for the lead: the app still receives the provider's id (`team_ai_provider`, e.g. `anthropic`) and sends it back in `team_consent`; never shown, but an opaque id would keep even that off the phone (server and bot). A relaunch during a cloud wait answers the question again under the entry's own id, so Abe's log holds the cloud question without an answer and the same question again with the phone's answer (`TeamChat` recovery). A `team_log` whose enqueue fails is not retried (pre-existing for the phone's answers too). (f) Flaky in the lane's run, passed on retry: `ConversationStateCostTests/aSendShowsUnderHideMedia`, `MessagesAdapterTests/canStartCountdownTracksRunningCancelAndExpiry`, `HiddenRevealCaptionTests/aShowDuringHideAgainOpensFromWhereTheCoverIs`; in tier 1, `HiddenMessagesTests/testHideCoversAMessage` and `TabCloseTests/testCommandZUndoesBackAndWindowClose`.
+
+- **Plain Team's voice (owner, 2026-12-10, evening):** "noo thise are too robotic, fix that need it be more casual friendlier", "short like a cool company employee DMing you". Approved verbatim: the card "Plain's AI here. OK if I read your question and the last day of this chat?" with a small Privacy Policy link under it; "Yep, I'm the Plain Team AI. Need a person? Just say so." for "are you a bot?". Earlier the same evening: "just have it say I am the plain team ai agent, no need for so much mentio ofthe policy". Every fixed line, EN and ES, is rewritten in that voice; the lines whose meaning changed go to him through the lead. docs/decisions.md, "Plain Team's voice".
+- **Plain's own AI, never "AI provider" (owner, 2026-12-10, later the same day):** "dont mention an ai provider is just out own I eternal ai agent that's it". The app presents it as Plain's AI: the words "AI provider" and any provider's name never appear in the app. The lead's condition: the consent card stays true, and never says or implies the question stays inside Plain when an outside processor gets it. The card's new words, "Plain's AI can answer here from Plain's help. Your question goes to Plain Team, with this chat's questions and answers from the last day, from any of your devices. If you tap Share when it asks, it also gets your Plain and iOS versions, your iPhone or iPad model and your language. The Privacy Policy says who processes it and what is kept.", await his approval. The help's `ai-provider`, `ai-answers`, `plain-team`, `privacy` and `messages-privacy`, the fixed "which AI?" line, the prompt rule, the eval rows and the lint follow. The Privacy Policy still names the processor and what it keeps. docs/decisions.md, "Plain's AI, never 'AI provider'".
+- **No AI provider's name in the UI (owner, 2026-12-10):** "dont mention anythgin about or llm provider in the UI as that cold change int he future". For the consent card: "No name, link to privacy". The device sentence is approved with "language" added: "If you tap Share when it asks, it also gets your Plain and iOS versions, your iPhone or iPad model and your language."
+  - It replaces the approved card text below that named OpenAI and its 30 days: those are the provider's terms, and the privacy policy holds them.
+  - The new card says "an AI provider" and links the Privacy Policy; its words are a draft pending his approval (`TeamWording.consentBody`).
+  - No name in settings, VoiceOver, the help, the release notes or Plain Team's answers; a lint enforces it. Built on tfd-noname for team-friend-design-b. docs/decisions.md, "No AI provider's name in the app".
+- **Plain Team assistant eval suite (owner, 2026-12-10):** "we need to build a proper efficient eval suite to ensure the model responses are adequate and can withstand attacks". It gates the assistant's release. The OpenAI key exists only in the DEV Railway service as `PLAIN_TEAM_AI_KEY`; production will get its own key later. Owner answers, given through the lead: (1) Create ONE eval account, on the DEV server only, used only by the eval runner. Never create one on production. (2) The refuse list stays as strict as it is today: Plain only, answered from the help articles. A privacy or data question the help does not answer gets "unknown" and Send to Abe. Being built on branch `team-friend-design`.
+- **Assistant guardrails: AI label, consent card, crisis text (owner, 2026-12-10):**
+  - Approved: the byline "AI" under AI-written answers; on-phone answers keep "Automatic".
+  - Approved welcome: "Hi, I'm Abe, I made Plain. Questions here get an automatic answer, by AI if you allow it. If something's broken, tap Send to Abe and I'll read it myself."
+  - Approved consent card: "OpenAI's AI can answer here from Plain's help. When you send a question, it goes to OpenAI through Plain Team, with this chat's questions and answers from the last day, from any of your devices. OpenAI keeps them up to 30 days and doesn't train on them."
+  - The crisis text names no phone numbers.
+  - The minimum age (F) stays open for the lawyer and stays as it is.
+
+  Research and audit: docs/research/assistant-guardrails.md. Being built on branch `team-friend-design`.
+- **Release notes and device details for the assistant (owner, 2026-12-10):** "I'm thining for the assistant to be most efffective we set up an endpoint with properly written docs for an agent or a way in our server that only the agent can access and that part gets updated through time sort of like agent release notes that way the agent always has latest release info and even ca access older releases so users getbthe appropriate one also allow the app to let the agent know it's bersion and phone info like iOS version somehow without showing it to users remember this is a human like interaction, maybe some ui to have the user accept, so when the agent seems it needed it says accept my info request and some sort of message bubble special to this allows the user to accept or deny a nd if they deny then the agent lets them know it needs it or finds another way but if it needs I the agent can request again at that point the phone send the agent the info and the agent can further help the user"
+  - Two features: release notes per build, chosen by the server for the person's build; and device details shared only after a Share in a special bubble.
+  - Design first, sent to the lead before building. Branch `team-friend-design`.
+  - Third request (owner, 2026-12-10): "in the moderator board allow me to view as the owner of the plain team that with every one and allow me to manually answer at which point these messages I manually send are never shows as ai generated but also no need to label it as human, just don't add the ai indicator to those messages"
+  - Owner answers (2026-12-10):
+    - Chat access covers EVERY chat (option A), chosen over the recommendation. He knows every question goes to the server and is kept 30 days, including from people who said No to AI, and that the welcome and privacy text change.
+    - Approved welcome: "Hi, I'm Abe, I made Plain. Questions here get an automatic answer, by AI if you allow it. I can read this chat and may answer myself."
+    - His manual replies carry no byline at all.
+    - "No byline anywhere": nothing under anything he writes (report replies, "fixed" lines, the welcome, his chat replies). Keep "Automatic". Two labels remain, "AI" and "Automatic"; a message with no label is always his. The welcome's words are unchanged. Built on team-friend-design-b.
+    - The OpenAI spend limits are set on both keys (dev and production).
+    - The device card shares the exact model (e.g. "iPhone 17 Pro").
+    - Release notes in the public repository are fine.
+    - On the wording list (2026-12-10):
+      - Device details: "Add language to the text". The card keeps its four rows. The consent sentence and the privacy sentence each name the language too. With that, the ask lines (English and Spanish), the card's rows, Share / Not Now and Shared / Not shared are approved as written.
+      - Chat access sentences a to e: "Approve as written", except e (below).
+      - Deleting the chat: "Delete my copy too". Deleting the Plain Team chat tells Plain Team, from any device and after being offline, and it deletes its reading copy of that chat at once. Sentence e is rewritten to say so and goes to him again. Blocking alone deletes nothing. No Thanks or AI off still keeps the reading copy (sentence c).
+      - The "your device" clause: "…your name or your device, unless you tap Share when it asks".
+    - "dont mention anythgin about or llm provider in the UI as that cold change int he future" and, for the consent card, "No name, link to privacy" (2026-12-10). No provider name in anything the app shows or ships, Spanish included. The card says "an AI provider" and links the privacy policy, which names it. The retention facts leave the card for the privacy policy. Consent stays tied to the provider on the server, so a new provider asks again. The new card text goes to him once more.
+  - Design: docs/research/team-assistant-next.md. The consent card's new text and privacy sentence e await his approval; production variables stay off until then.
+- **Delete my copy too (owner, 2026-12-10):** when a person deletes the Plain Team chat, Plain Team deletes its copy too: the reading log, the AI thread and the device details kept with it, at once. Its backup may hold them up to 7 days longer, as the account-delete sentence says. Blocking alone deletes nothing. Built on branch `tfd-forget` (docs/decisions.md, "Deleting the Plain Team chat deletes Plain Team's copy"). The privacy sentence about deleting the chat awaits his approval: docs/research/team-assistant-next.md §3, draft 5.
+- **Embeddings retrieval, on dev first (owner, 2026-12-10):** approved "Yes, on dev first", behind PLAIN_TEAM_RETRIEVAL=bm25|embed. Dev uses embed; production stays bm25 until he sees the fresh-set number. The cost counts inside the existing dev limit. A fresh, unseen set of at least 300 questions, locked by hash, is measured once at the end. docs/decisions.md, "Plain Team's retrieval".
+- **The assistant knows the whole app (owner, 2026-12-10):** "the assistant must know details about the UI and functionality of the app and answer users questions properly on how to use the app etc plus all the other features i asked you for the assistant". This means: the help covers every user-facing feature and screen of the current app (where each thing is, the exact control names, the steps), mapped from the code; retrieval is measured (the needed article is among the 3 sent) and gated; and every feature gets "how do I" and "where is" eval cases in English and Spanish. Being built on branch `team-friend-design`.
+- **The bottom bar on regular iPhones feels overloaded (owner, 2026-12-11):** "on regular non duo
+  devices the bottom bar seems to overloaded, needs a redesign to feel more plain, but i also don't
+  want to remove the messages as i think that a major feature that needs a way to go into it easy,
+  so i like it down there. maybe the tab switcher toggle since you can already go by swiping up the
+  bar, but that also needs to somehow be designed to be intuitive, i showed it to a friend and he
+  had no idea swiping the bar would open the tab switcher. do this and beware some work was done
+  recently to fix that animation transition for that bar on those phones so do not break it with
+  the redesign ensure it is smooth at all times, look at git if you want or the lane that takes
+  care of it to not make the same mistakes that caused the issue that was fixed, also don't regress
+  the experience on the duo outer and inner screens or ipad (any other screen type)." The owner
+  picked variant B (2026-12-11): "b with the grabber in the bar and no tab count while in the
+  regular website". In progress on branch `phone-bar-plain-b`: Tabs leaves the phone bar (Back,
+  the pill, Messages, More), on pages and Start; a small grabber inside the pill's glass is the
+  visible sign that the bar pulls up to the switcher (it draws only, no band, no page given up);
+  no tab count is drawn (VoiceOver hears it on the address); More's hold is the tabs menu; the
+  page sheet gets Show All Tabs beside New Tab; the page answers the swipe up from its first
+  points; a quiet taught motion shows the swipe at most three times, right after you open
+  another tab, never after a swipe. The Duo's screens, regular iPad windows and the sidebar
+  layouts are unchanged (docs/decisions.md, "The phone bar's grabber").
+  Left for later (Codex, 2026-12-15, polish): `PhoneBarGrabberTests` checks the bar log's
+  lift/rest pairing, not the page's drawn transform; `PillGrabberTests` sets the grabber's fade
+  itself instead of driving it through the bar's collapse.
+  Owed capture (2026-12-15): matrix row `ipad-pro-third` (the compact iPad window that keeps the
+  phone bar and the grabber) did not capture on test Mac 1, on B or on dev: "the window is
+  (1376.0, 1032.0), not the matrix row's (440.0, 980.0): its shots would show another layout"
+  (IsolatedApplication.swift:250; the resize to 440x980 did not take). Rerun
+  `scripts/matrix.sh --rows ipad-pro-third` with `CaptureTests` and `GrabberCaptureTests` once the
+  window resize works. Row `duo-inner` captured on both sides: the Duo's bar is dev's.
+
+- **Countdown replace: the Live Activity should change in place (owner, 2026-12-15; split out of
+  lane `fix-countdown-blocked-state`):** "if you send a new message with a countdown and you had
+  already sent one that's still running it simply replaces it and it's not a new activity at that
+  point just update the one we had running with the new values". Built on lane
+  `countdown-replace-in-place`, for the next TestFlight once merged and its server is deployed: the
+  same card changes to the new message and time on the sender's phone and on recipients' (no end,
+  no new start). Phones before b77 keep end + start (docs/decisions.md, "Countdowns: a replace
+  changes the Live Activity in place").
+- **DONE (countdown-card-closed, 2026-12-15): a folder that cannot be listed is never pruned and
+  its photos are owed and retried at every pass; a card's tap carries its account tag and opens the
+  chat only under that account, else the list.** Countdown card photos and taps (Codex review of
+  the merge of lanes `countdown-replace-in-place` and `countdown-card-person`, 2026-12-15, not from
+  the merge, not blockers): the card photos'
+  prune treats a folder it cannot list as empty and may remove a photo a record still names, and a
+  removal that fails is not retried (`CountdownActivity.swift`, `CountdownCardPhotos`); and a
+  card's tap opens `openChat` with no account, so after an account switch a chat both accounts
+  share opens under the other one (`CountdownActivityWidget.tapURL`, `AppMessages`). Answers are
+  already scoped by account tag.
+- **Tests: `CountdownEffectsPropertyTests` seeded walks hit their 60 s limit under a plain
+  `swift test --filter` (lane `countdown-replace-in-place`, 2026-12-15, not a blocker):** on test
+  Mac 2 the walks time out alone, on origin/dev too (d0e544000), and the cut-off walk then records a
+  MID-SETTLE or ALWAYS issue. Through `scripts/test.sh` (what `scripts/check.sh` runs) they pass.
+  Either the walks' budget or the limit needs a look before anyone reads that issue as a bug.
+- **Server: +5 and Cancel compare the end in microseconds, the start in milliseconds (Codex review,
+  lane `fix-countdown-blocked-state`, 2026-12-15, not a blocker):** a change in the end's own
+  millisecond can be taken by the server and refused by the phones. Compare in whole
+  milliseconds in `applyCountdownChange`, as the start does.
+- **A group read with a position can be lost on a new phone (lane `fix-queue-receipt-waits`, Codex round 1, 2026-12-15, pre-existing):** a positioned group `read` never parks for a message that is not here yet (`MessagesEngine+Apply.swift`, receipt case: `!positioned`); it relies on the reader's position to mark the message read when it comes (`markCoveredRead`). If the reader leaves the group before the message reaches a new phone from the log, the position no longer counts, the receipt's log copy is already seen, and the message can stay on Delivered there. Fix: keep the reader's last position after they leave, or park a positioned read for named messages too. Also polish from the same review: a phone offline past `messagesParkedEffectLife` (61 days) expires parked receipts before its history catch-up, and receipts for cleared messages stay parked (up to 100 copies of the evidence each) until that expiry.
+
+- **Countdowns after TestFlight b70 (owner, 2026-12-14, lane `countdown-activity-v2`):** "tapping
+  the live activity should open the messages with that thread open; if you have multiple ones set
+  then open to messages all threads and show the countdowns in the thread list. … what if there's
+  multiple countdowns in the same thread … [have a] path where if the group chat or DM already has
+  one running then you can't start a new one till that one is done. Also in the live activity put
+  the message; if it's too long use the on-device model to shorten it. And style the live activity
+  with the premium look and feel of the app." Added 2026-12-15: the Duo's outer screen (vertical
+  island) truncates the time; the lock-screen answer buttons feel like nothing was pressed (keep
+  the slow change to the new state). Built on `countdown-activity-v2`: one running countdown per
+  chat (client fold, composer, server skip), the tap opens the chat at the message (one card per
+  countdown, so never the list), the list row shows a running countdown, the card shows the
+  message (shortened on the device past 32 characters), and the restyle with the narrow-island
+  time and the press feedback.
+- **Owed captures for the countdown Live Activity (lane `countdown-activity-v2`, 2026-12-15):** the
+  Duo outer screen in light appearance is partly captured (the light shots test hung once on the
+  Duo simulator; the dark run is complete), and the matrix's `duo-inner` row was not run (Device Hub
+  could not be driven on test Mac 1). Capture both on the next run that can drive Device Hub.
+- **Gallery Delete for Me on a message that never left (lane `delete-for-me-menus`, Codex round 1, 2026-12-15, polish):** the gallery lists every stored message but unsent tombstones (`MessagesEngine+Gallery.swift`), so an own item still queued, uploading or failed gets Delete for Me in its hold menu, where the chat's menu offers Delete (failed, held) or nothing (sending). The deletion works (the row goes, its record is harmless), but the word differs from the chat's. Fix: carry the message's delivery on `ChatGalleryItem` and give those items the chat's rule.
+
+- **Queue self-test: normal teardown signals unchecked pids (lane `engine-followups`, Codex round 2, 2026-12-15, pre-existing):** `stop_all` in `scripts/lib/plain-remote-test.zsh` kills every pid in `$T/pid.*` and `pids` without checking the process is still the test's own; a job that ended long before can have its pid reused by another process. The new SIGKILL watcher checks each pid's command line names the run's folder before it signals; `stop_all` could do the same. Also: `NotificationPictureTests.aSlowFetchLeavesTheRowAsTextOnTime` still waits on `loading.value` without a bound if the loader itself loses a continuation (the time limit then reports, but the test task only ends when the gates open).
+
+- **A send under Hide Media still walks the history (lane `hidden-visit-index`, 2026-12-15):** not a blocker. The hidden visit no longer passes over the whole history per change (`HiddenIndex`), and the send's thread CPU at 3,000 messages fell from 3.8x to 2.9x of 60 (test Mac 2; docs/perf-log.md), but it is not flat (2.0x). Left: (1) the index compares every loaded row on what hiding reads for each model change the send makes (optimistic row, sent, delivered), as the model does not say which rows changed; (2) the rest of the send's main-thread work under Hide Media is not named: profile `aSendShowsUnderHideMedia` at 3,000 (`printSendDiagnostics` for its run) before fixing. Fix for (1): the model hands the rows its conversion did not reuse, with a revision.
+- **Hidden visit index, review polish (lane `hidden-visit-index`, Codex round 2, 2026-12-15):** not blockers. (1) The arrival guard in `ConversationCostTests.aMessageComingInWithHiddenContent` (6x or +20 ms) fails dev's whole passes on test Mac 2 but would pass dev's test Mac 1 run; tighten it once the arrival is flat. (2) `HiddenIndexTests.aMessageComingInCostsTheSameAt60And3000` keeps its name, while it now holds the index to the whole passes it replaces; rename it when it is flat again. (3) `aSendShowsUnderHideMedia` (3.5x guard) went FLAKY once in tier 1 on a loaded test Mac 2 (passed alone).
+- **Gallery pins across an account switch, follow-ups (lane `chat-gallery`, Codex review of the merge fixes, 2026-12-14):** not blockers. `setGalleryPinned` now runs inside the session fence, so a pin or unpin cannot reach the next account's settings. Open: (1) `nextGalleryPinMs()` uses an engine-wide counter, so a pin of account A resuming after account B signed in can advance B's pin clock (B's next pin time shifts; nothing of A's moves to B). (2) The test `galleryUnpinPausedAcrossAccountSwitchDoesNotLeakIntoNextAccount` covers an unpin paused across the switch, not a pin.
+- **MEDIUM. Conversation list: a pinned tile can lose a finger's target (lane `chat-gallery`, Codex review 2, 2026-12-14):** the incremental refresh compares whole pinned summaries, so a change to a field the tile does not show (a pinned chat's draft or date) still reconfigures `.pinned`, and `PinnedCell.show` removes and recreates every tile. A finger resting on a pinned tile at that moment loses its target. Fix: compare only what `PinnedTile.show` renders.
+- **Gallery warm-up and list, review 2 follow-ups (lane `chat-gallery`, 2026-12-14):** not blockers. (1) A finger already down before the window touch observer installs is not counted, so a warm-up slice (at most 2 ms) can run under it. (2) While installed (only during the warm-up), the observer does a set insert and remove per touch. (3) A superseded page read left running after a refresh and a tab switch can outlive both the page-task and loading guards, so a slice can run during it. (4) The setup and join rows still reconfigure on fields they do not render (for example `joinAvailable` while setup stays `.keyMissing`).
+- **Gallery and list review follow-ups (lane `chat-gallery`, Codex review, 2026-12-14):** not blockers; logged for a later lane. (1) Turning Hide Media on or off with 2,400 items still plans the whole gallery on the main thread: a synchronous `apply` enters the landing, drops the incremental basis and calls `ChatInfoViewController.plan` directly (pre-existing). (2) The conversation list's full refresh path reconfigures every fixed row (setup, join, banner, requests, pinned) even when unchanged; the pinned row recreates its tiles (pre-existing; the incremental path now skips unchanged rows). (3) A Dynamic Type change rebuilds and reconfigures the whole list even while it is off screen (pre-existing). (4) The list's incremental path still filters, indexes and sorts every conversation before it knows the order held. (5) Debug only: the viewer warm-up's weak-reference release check keeps its wrappers across Info visits until reset. (6) The chat screen's `modelChanged` (2.1-2.4 ms on the unsend inside the Hide Media hold) has no incremental path yet.
+- **Gallery, one big month (follow-up lane `gallery-big-month`, from lane `chat-gallery`, 2026-12-14):** when a month changes, Info applies the whole month's section snapshot. UIKit's `apply(_:to:)` then diffs every item of that month on the main thread. Measured with `aBigMonthLandingReportsItsMainThreadApplyCost` (2,400 photos in one month, simulator, one run, test Mac load 14 at start; main-thread CPU from the landing's `measurePhase` signposts): a page append took 3.5 ms in apply and 6.0 ms for the whole landing; one pin took 12.1 ms in apply and 19.3 ms for the whole landing. 19.3 ms is more than one frame at 60 Hz (16.7 ms) and at 120 Hz (8.3 ms). The fix replaces the diffable data source with a custom data source and `performBatchUpdates` of the changed index paths, about 260-340 lines. Go ahead only if a frame-drop check on that pin confirms a dropped frame. The layout half (only changed sections are re-measured) shipped in `chat-gallery`.
+- **Gallery pin, first tap (lane `chat-gallery`, 2026-12-14):** about 4 ms of first-use main-thread work between the local plan's start and the read-again's start (later taps 0.2 ms); not named (one Time Profiler run could not attach). No frame over 8.3 ms, tap to first motion 30-35 ms on the simulator. Name it with a trace when the test Macs are free.
+
+- **Chat Info gallery — Hide Media toggle race while visit note waits (NEW IN BRANCH, Codex round 3 on lane `chat-gallery`, not fixed):** turning Hide Media off and then back on while the first visit note waits can keep a gallery-only Show All grant, because both off-main note deliveries read the latest `hidesMedia` flag instead of the flag captured when each note was queued (`ChatInfoViewController.swift` `noteOffMain` / `enqueueNote`, `ConversationViewController+Hidden.swift` `noteGalleryItems(changed:removed:)`). Fix: carry the captured `hidesMedia` flag through filtering and delivery.
+
+- **Chat Info gallery — page landings still run inside the pin-move spring (parked lever, lane `chat-gallery`, 2026-12-13):** a page that lands below the visible area has nothing on screen to animate, yet it applies through `movePinned`'s `Motion.animate(spring:)` block with animated section applies. Applying it without animation and without the spring setup should cut both the apply and the spring cost; keep the spring only when an on-screen item moves. Not needed for the gate: on the gated local A/B (load < 15 at each start), head 54ee1d743 lands at a median of 6.4 ms CPU for seed 7 (base 8b840ad49: 12.0 ms), with seed 7/8 landings ≤ 8.3 ms in 5 of 6 or better. Today's traces: on a page landing, main-thread time is the diffable section apply inside the spring (43 of 153 samples on mac2, apply 7.6 ms and redraw 4.0 ms of a 12.5 ms landing with the profiler on). In the Hide Media hold trace, the section apply is ~640 of 1,573 samples, incl. the whole-snapshot `NSOrderedSet` copy (156) and deletes (148). An earlier try before the grid layout (281979930: off-screen sections without animation) saved nothing on mac1 and was dropped in 8b840ad49; retest it now that the compositional re-solve is gone. The Hide Media hold (~10.5–11.7 ms on base and head) is the same apply cost and is not a regression from this lane.
+
+- **Chat Info gallery — covered viewer video page leaves Play available (NEW IN BRANCH, Codex round 3 on lane `chat-gallery`, not fixed):** a viewer video page covered in the live visit while shown clears its picture, but the Play control stays visible/available without a live visit check (`MediaViewerController.swift`). Fix: stop playback, hide Play when covered, and ask the live visit before creating the player.
+
+- **DONE (fix-messages-ui, 2026-12-20, bug audit W1): Chat Info:** a group rename by another member while Info is open can be overwritten on close by the untouched initial name (`ChatInfoRows.swift:44–49`, `MessagesSheets.swift:80`); track whether the field was edited before submitting. Found by Codex review indep-14, pre-existing.
+- **A notification of my own countdown (owner, 2026-12-14, TestFlight 2612142007):** "I keep
+  getting a notification of the message from myself." The server never pushes a countdown, a change
+  or an answer to the sender's own devices (`server/internal/devices/bundles.go` push targets skip
+  the sender's account; the push-to-start fan-out in `devices/countdowns.go` does too). The row is
+  the sender's own zero reminder (D2): in a one-to-one chat its title was the sender's own name and
+  its body the bare message (`EngineCountdownFacts.swift`, the fold title; `CountdownEffects.reminderBody`),
+  so it read as a message from himself. Fix (lane fix-countdown-self-notify): in a one-to-one chat
+  the sender's reminder is titled with the other person, and the sender's body reads "You: …".
+  It still fires once at zero (tests pin it; the accepted R1 race, plan §13.9, is unchanged). Each of the sender's signed-in installs (Plain Dev
+  and TestFlight Plain on one phone count as two) arms its own reminder, by design (plan P1).
+
+
+- **Evaluate `UIView.LayoutRegion.bar(onEdge: .top)` for the Duo inner top bar** (fix-duo-field, 2026-12-14): the system's layout guide for a bar beside the status items could replace Plain's own status-corner reading (`StatusCorner`) and its fixed fallbacks. Not for the hotfix: it would move today's spacing; evaluate the guide's numbers on Device Hub and the device first.
+
+- **A countdown on a message (owner, 2026-12-09):** "in a group chat or in a one-to-one chat I can
+  send some sort of timer … like a Live Activity"; "attach it to a message … I'm on … 10 minutes …
+  playful, annoying, but within the guidelines." Built on branch `chat-timer-plan` (step B, the
+  phone-only version) with the server's "Go for everyone" part on `chat-timer-server` (step C); not
+  merged. Hold Send or + › Countdown; In, Late, Can't from the bubble or the notification; a Time
+  Sensitive reminder at zero for who said In or Late; +5 Min, Cancel, Nudge; a Live Activity.
+  docs/decisions.md, "Messages: countdowns".
+  - **Stale ring accepted (owner, 2026-12-10, through the lead):** "Accept the rare stale ring."
+    The reminder stays a local notification with removals made first and recorded after (option
+    A); no server ring and no wait on Apple's filtering entitlement. The residual R1 is accepted
+    with the exact window in the plan, §13.9: one "Now" for a countdown that was changed, only
+    when the removal reached iOS after the fire moment, or when the process that had to act was
+    killed or suspended before it could and no Plain process ran again before the fire moment.
+    Model round 4 added residual R5 (a local card started after Plain died, under a stop, until
+    Plain next runs); it is not yet shown to the owner.
+- **Countdown reminder from the server once Apple grants the filtering entitlement (owner,
+  2026-12-10):** "we can set up the server once we get the entitlement, write a note in the
+  appropriate doc so we remember to fix it". Closed for now: Apple refused
+  `com.apple.developer.usernotifications.filtering` (2026-12-16). Only with it, build option B of
+  the countdown plan (§13.9, "Follow-up: option B"): the server sends the zero reminder as a push,
+  the notification extension drops it unless this account still answered In or Late, and residual
+  R1 closes.
+- **Countdowns push (L2.5) review notes, 2026-12-13:** Codex round 1 flagged a rolling-deploy
+  overlap where an old server build claims countdown jobs or clears push tokens without clearing
+  `activity_tag`. Not fixed now: production stands at migration 0038 (`origin/server-prod`
+  f42fad961, checked against its migrations folder), and that build has no countdown code or
+  `activity_token` column, so no old countdown worker exists; the first deploy of `0040` + `0041` ships both together (the countdown migrations moved
+  from 0039-0042 to 0040-0043 after perf-batch's `0039_perf_indexes`, 2026-12-14). Revisit only if
+  a build with `0040` but not `0041` ever reaches production. The stale start stamp Codex round 2
+  found is not a note here: it is item 3 of step 7a in the plan's build table (chat-timer-plan.md §8),
+  with its failing test.
+- **Synced consumed countdown state across Sign Out (owner option, 2026-12-13):** Sign Out leaves
+  nothing of the account on the device (docs/decisions.md, "Sign Out leaves nothing of the
+  account"), with the accepted consequence that a reminder whose moment has not passed may ring
+  once more after the same account signs in again. Option (not a plan step): consumed countdown
+  state could follow the account in its synced data so a re-sign-in never rings a consumed reminder
+  again.
+- **Messages: a link card can go without its picture when the upload is slow (PRE-EXISTING, found
+  in countdowns-journal, 2026-12-14):** a card with a picture is queued with its pictureless body
+  and a `messagesCardUploadWait` (60 s) hold (`MessagesEngine+Actions.swift` ~632-638). The upload
+  then replaces the body (~682-707). If a drain runs once the hold has passed but before the
+  upload finishes, `storeBundle` (`MessagesEngine+Outbox.swift` ~597) seals the pictureless body.
+  It never checks that the content is still the one it read, and the picture update only matches
+  state 1. The friend then keeps a card without its picture. In tests, the test clock's sleep
+  jumps through the 60 s hold, so a busy run hits it. Codex found this, and an experiment that
+  stopped the jump made the card tests pass. Fix: seal only when the outbox row's content is
+  unchanged since it was read, and let the picture update win over a pending seal. Test: a slow
+  upload that crosses the hold still delivers the picture.
+- **Countdowns: synchronous retirement does disk work on the engine actor (known cost, kept; lead
+  ruling 2026-12-16, "durability first"):** the three engine steps that stay synchronous to keep
+  one actor turn (the erase local prefix, `applyAdoptedSession`, `handleSessionError`) call the
+  journal's synchronous path (`markAllTapsLostSync`, `CountdownIntakeJournal.withJournalLock`), so
+  they read, write and `fsync` `journal.json` on the engine's executor; `MessagesSharedEnvironment`
+  does the same. It never waits on a lock (a busy lock falls back to an async retry), but a slow
+  disk holds a shared thread for that write. The trade-off: writing in the same turn is what makes
+  the retirement durable before the session's token goes, so a crash or kill right after can never
+  let a retired session's taps send under the next one. Moving the write to the journal's queue
+  (an in-memory intent written before the next journal read) would free the thread but open that
+  window. Kept as is; revisit only with a design that keeps the write ordered before the token
+  leaves.
+- **Cmd-L after the bar's reveal (closed 2026-12-16, lane ui-followups; simulator-only):** the
+  80-293 ms main-thread block right after the bar's reveal (8/8 simulator runs of
+  `BarScrollMotionTests`, bar-scroll-followup) does not show on a phone: on the test iPhone 14 Pro
+  `BarScrollMotionTests/testBarFollowsTheScrollFrameByFrame` passes on dev 60977d7b3, Cmd-L reveal
+  frames included (log `build/ui-followups-proof/runs/cmdl-device-dev.log`). The phone is the
+  truth: closed.
+- **A send failed for good when the sender's clock was behind a new device's first prekey window
+  (fixed on branch `fix-prekey-skew`, lane ui-followups, 2026-12-16):** the own clock picks a
+  window first; a member left with none gets one by server time (or the own clock) with a
+  10-minute allowance (protocol §7 rule 3), and otherwise the send waits and retries, kept as
+  `prekey_wait` with its outbox row, never failed.
+- **A group waits for one member's usable prekey (open, accepted for now; lead 2026-12-16):** since
+  fix-prekey-skew, a member none of whose devices has a usable prekey (`Audience.waiting`) holds
+  the message, and the conversation's later messages queue behind it for everyone, until a fresh
+  bundle gives a window or the clock catches up (retries with backoff, never failed). Acceptable
+  for now; to revisit: skip a waiting member for later messages only where the protocol allows it
+  (and send them its missed ones once it is reachable).
+- **Countdowns: `CountdownTimeline.overCap` (closed: the cap and `overCap` are gone since e4abf9ab8, 2026-12-15; was an open ruling,
+  2026-12-13):** `CountdownTimeline.overCap` still voids the 5th countdown in an hour
+  (`MessagesEngine+Countdown.swift` ~188–192), but plan §13.1 says no count of earlier countdowns
+  makes a countdown void. Open ruling for the lead; L3b does not change it.
+- **Countdowns model note — sticky `requestDropped` (Part B, minor, no product effect, 2026-12-13):**
+  `requestDropped` in `Packages/PlainKit/Tests/CountdownModelTests/Model/Reducer.swift` (~609, 992)
+  and `Properties.swift` (~775–777) is sticky across later successful adds and could excuse an
+  unrelated consumed transition; scope it to the request generation with a mutation test in the
+  next model round.
+- **Countdowns effects runner, L2 review round 2 leftovers (not stop-rule class, lead 2026-12-13):**
+  - Catch-up reads run inside the serial pass and the activity event consumer, so a slow network
+    can delay later card ends (they still happen). Move the catch-up off the pass.
+  - Row 8 sighting takes a drain generation from a later snapshot, and drains outside the two
+    notifying callers do not trigger reconciliation; a stray card can end one drain late.
+  - A key deferred on its lock stops the continuation pass for other unfinished keys until the
+    next trigger.
+  - A redraw echo that arrives before the update call returns can mark the card redraw-pending
+    again before `lastDrawn` is recorded: one extra redraw, no wrong content.
+  - Every touched receive batch sends the countdown trigger twice (after commit and after the
+    network work). Harmless, the runner coalesces; drop the second one.
+- **Countdowns: a held countdown whose fold ages out keeps its pushed card until a read (lead,
+  2026-12-13, not a new rule):** a fold this phone held can disappear without Delete or Block,
+  when the countdown passes the 6-hour lookup horizon in `EngineCountdownFacts`. The model has no
+  rule that ends the card at that moment, so the product does not either: the pushed card stays
+  until the next qualifying queue read, then ends under row 8 (`13.4#8end`). Worst case, with no
+  qualifying read at all (Plain never runs), the card stays until the system ends it: a Live
+  Activity is active for at most 8 hours from its start, then stays on the Lock Screen for at
+  most 4 more (ActivityKit, "Displaying live data with Live Activities", read 2026-12-13), so 12
+  hours at most. By then the server's zero update (`"z": 1`) has already turned it to Ended with
+  no buttons. If this ever needs to end sooner, it is a model change first: a §13.4 row (for
+  example `8evicted`), state for "previously held", a reducer action that evicts the fold, and
+  explorer and differential coverage.
+- **Countdowns server: durable repairs for unknown channel outcomes (lead, 2026-12-13, blocks the
+  countdowns merge):** the publisher stores no per-channel send intent before an APNs call, and
+  records acceptance only for ends. An update that times out is retried as an ordinary job, with no
+  durable repair (§13.5, publisher step 2). If the old request reaches APNs after a newer update
+  succeeded, the older payload can become the channel's stored message, and no repair is due to fix
+  it. Fix in its own small lane right after L3, before countdowns lands. Persist the per-channel
+  intent (stamp) before the call, record acceptance against that stamp, keep repairs due for
+  unresolved intents, and preserve them through account teardown (row 9). Codex L3a round 1,
+  finding 12.
+  The same lane also covers refused ends (Codex L3a round 2, finding E; present since L2.5). Repro:
+  a start was accepted and its channel is live. The end broadcast then gets HTTP 403 with a reason
+  outside the three provider-token reasons in `apns/apns.go`, such as `TopicDisallowed`. The
+  ordinary end path closes the job as `sent` without marking the channel ended. The purge path sets
+  `ended_at` and deletes the channel anyway. If the configuration is fixed before expiry, nothing is
+  left to deliver the end, so the card stays until ActivityKit's own limit. Fix: an end is complete
+  only when it is accepted or the channel is confirmed gone. Keep any other refused end retryable
+  until its delivery deadline. Never delete a live purge channel after an end that was not
+  accepted. Test: a 403, then a successful response.
+- **Countdowns server, minor publisher notes (Codex L3a round 1, 2026-12-13, not stop-rule):**
+  (1) rotating a device's activity token between target discovery and the start fence marks the
+  device ineligible for that countdown; it should use the current token, and restart channel
+  preparation if the environment changed (update the test that expects rejection). (2) A target's
+  message push is made passive at once, with no 10 s disposition hold; a delayed start can still
+  run minutes later. Add the durable hold, and check both deadlines in the start transaction
+  (§13.5). (3) An ordinary retract without countdown metadata never reaches the countdown change
+  handler. Resolve the countdown by conversation, sender and retracted `seq` in the bundle
+  transaction. (4) Admission does not take the specified sender and device advisory locks before
+  counting quotas, so two starts in different chats can both take the last place. Take the ordered
+  locks first, and skip admission when no device qualifies.
+
+- **Dev regression: the banned notice's Sign Out and Delete Account popover is not beside its control on the iPad in portrait (fix-sheet-pane-tap tier 1, lead, 2026-12-14):** `PlainUITests/PassportDialogAnchorTests/testBannedSignOutAndDeleteAskFromTheirButtons` fails on origin/dev 8fb2d1fe7 on the `ipad-pro` row (portrait, window 1032x1376, no sheet). It fails at `PassportDialogAnchorTests.swift:102`: "XCTAssertLessThanOrEqual failed: ("69.0") is greater than ("64.0") - the popover is not beside its control: dialog (387.5, 546.5, 256.0, 130.0), control (441.5, 745.5, 149.0, 44.0)". The lane head 904587e4c fails with the same numbers, alone and in the tier 1 Wide run (failed twice). Logs: `build/fix-sheet-pane-tap-proof/passport-ipad-pro-dev-8fb2d1fe7.log`, `build/fix-sheet-pane-tap-proof/passport-ipad-pro-head-904587e4c.log`. The lead will start a lane for it.
+
+- **Side pane: a drag on the divider with the search sheet up only closes the sheet (fix-sheet-pane-tap Codex review round 1, polish, 2026-12-14):** the divider's handle sits outside the pane's view, so the sheet's pass-through does not cover it: a touch there is the sheet's outside tap, and the divider takes a drag only from the next touch (`sidePaneDividerMayAct` refuses while the field is open). Fix, if wanted: let the sheet pass through over the divider's handle too and close the sheet at the touch's start, as on the pane.
+- **Accessibility: activating a side-pane control without a touch while the search sheet is up (fix-sheet-pane-tap Codex review round 1, accessibility, 2026-12-14):** on wide screens a touch on the side pane closes the search sheet and reaches the pane in the same tap (`SidePaneTouchWatcher`). Full Keyboard Access (Space on a focused pane control) and any `accessibilityActivate` path never make a touch, so they bypass the watcher: the control acts (History's segment switches the section) while the sheet stays open over the page. VoiceOver's double-tap on a standard control (no `accessibilityActivate` override: the picker's segments, the header's buttons) is delivered as a touch at its activation point, so it should go through the sheet's pass-through and the watcher like a finger; that is unverified in UI tests, which cannot run VoiceOver (lead accepted the reasoning, 2026-12-14). Controls that override `accessibilityActivate` (`ChatMessageCell`) bypass it the same way. Fix: close the sheet when a pane control is activated while the field is open (observe the pane's focus or activation, or make the sheet `accessibilityViewIsModal` with an escape), then check both on a device with VoiceOver and Full Keyboard Access.
+- **Perf: dev drift since `perf-baseline`, the bar swipe (fix-sheet-pane-tap A/B, 2026-12-14; joins the New Tab and search focus item below):** against `perf-baseline` (ba3dfd42) the lane head 904587e4 read the bar swipe +34.3 ms (+11.4%, 302.3 to 338.2 ms, worse), New Tab +24.0 ms (+5.2%, worse) and memory with 10 tabs +4.8 MB (+7.9%, worse), all on mac1. Against origin/dev 8fb2d1fe on mac1 the lane is the same on the bar swipe (+1.0%, 335.9 to 336.5 ms) and on New Tab (-0.5%), and memory is inconclusive with a lower median (61.9 to 61.2 MB, -2.6%). So the bar swipe gap is dev drift since `perf-baseline`, like New Tab. Rows in `docs/perf-log.md`.
+- **HIGH, data loss: a switch after a same-account re-sign-in whose enrolment failed loses the old session's unsent history (signout-leftovers-lifecycle, lead, 2026-12-14):** the switch captures `history_out` and `history_seed` into the old token's sealed leftovers and keeps that token pending, but the token comes from a re-sign-in whose `POST /v1/devices` failed, so its session is not bound to a device. The server (`server/internal/devices/history_log.go` about line 218, and `FakeServer`) refuses `POST /v1/history/records`, `/v1/history/forget` and `/v1/account/settings` from an unbound session with 400/403. `flushLeftovers` (`MessagesEngine+Account.swift`) counts 400/403 as a final refusal, drops the records and the file, and signs the token out. Found by the test `aSwitchAfterFailedSameAccountEnrollmentStillCarriesUnsentHistory` (left out of the lane; brief in `build/signout-leftovers-lifecycle-proof/briefs/F8-final.md`). A fix tried in the lane bound the pending token by enrolling a throwaway device on the account; it was removed as too large a change to make without review. The lane also leaves out reading the account from `session.json` when the store is open with no identity (`own` nil): `accountDataLeftovers` returns nil there, so the switch captures nothing; fix both together. Owner ruling (2026-12-14): send later. Keep the sealed rows on the phone and send them with that account's next bound session here (the same account signing in again and enrolling); never refuse the switch. **Fixed on branch `messages-lifecycle-followups`, not yet in a build:** with the store open and no identity, the capture takes the account from `session.json` once the store's `account` row proves it; a 403 `device_required` is no longer final: the sign-out moves the sealed records and forgets into `later-<account>.json` and the account's next bound session here sends them (`flushCurrentSessionLeftovers`). The FakeServer now answers an unbound session with 403 `device_required`, like the server. Pinned by `aSwitchAfterFailedSameAccountEnrollmentStillCarriesUnsentHistory`.
+- **Damaged-ledger recovery of a quarantined sign-out whose Keychain token cannot be proven still defers at every boot (messages-lifecycle-followups Codex review round 1, minor, 2026-12-14):** the quarantined branch of `LedgerRecovery.swift` step 3 requires the Keychain `.session` token to be the remembered Sign Out intent's token; when it is not, recovery logs `deferred_signout_token` and returns, on every boot. Left as is by the lead: the lane's ruling covered only the live-session branch. Fix: handle `.unprovenToken` before the quarantined branch so recovery goes on without capture.
+- **Damaged-ledger recovery with a Keychain token it cannot tie to `session.json` deferred at every boot (messages-lifecycle-followups, lead ruling, 2026-12-14):** recovery returned `.failed` on a token-id mismatch and kept the damaged ledger and the store forever. **Fixed on branch `messages-lifecycle-followups`, not yet in a build:** it goes on like the account switch: no capture, nothing sent, any leftovers file kept, one public log line (`skipped_unproven_token`). Pinned by `aRecoveryNeverSendsRowsWithAnotherAccountsToken`, which now also asserts the recovery completes.
+- **HIGH, data loss (pre-existing): three erase paths can lose history that never went up, `history_out` and `history_seed` alike (signout-seed-guard Codex review round 2, lead, 2026-12-14; lane `signout-leftovers-lifecycle`):** (1) Sign Out commits the pending sign-out token (`MessagesEngine+Account.swift` `.recordPending`, about line 3499) before the leftovers file is saved, and `saveLeftovers` (about line 2480) swallows encode and write errors; a full disk or a stop between the two leaves the token with no leftovers, and recovery then erases the store (`AccountLifecycle.swift` about line 631). Fix: save the leftovers, and check the write, before the token is committed. (2) Damaged-ledger recovery keeps a quarantined sign-out's token but erases the store without capturing leftovers (`LedgerRecovery.swift` about line 739). (3) A confirmed account switch erases the previous account's store with no leftovers (`AccountLifecycle.swift` about line 1228; the adoption driver passes none, `MessagesEngine+Account.swift` about line 325). The person confirmed the erase, but even a confirmed erase should capture the leftovers first, so the history reaches that account's log. Tests: make each path fail at the step named and check that the records still reach the account's log. **Fixed on branch `signout-leftovers-lifecycle`, not yet in a build:** each erase saves the sealed leftovers durably before its token is committed or the store is erased; recovery's live session sends its own file with the live token; a switch carries the old account's rows with the old token (docs/decisions.md, "An erase never runs before unsent history is saved").
+- **Polish, memory: a large seed backlog at Sign Out is held whole in memory (signout-seed-guard Codex review round 2, 2026-12-14):** `accountDataLeftovers` builds every `history_seed` row's padded plaintext, then its sealed blob, then the leftovers JSON at once, so peak memory grows with the whole backlog. Only phones with history from before the log and a seed that failed at Sign Out reach it. Fix: seal and write the leftovers in bounded pieces, with a test that holds memory bounded for a large backlog.
+
+- **History retries: the foreground clears pending marks but not the timers (history-retry-bound Codex review round 2, polish, 2026-12-14):** `HistoryRetry.resumeInForeground` (`HistoryRetry.swift:75`) clears `pending` while an older retry timer may still be waiting. A new failure then sets a second timer, and the old timer's wake can clear the new one's mark, so one extra retry can run early. Bounded by the ladder, no spin. Fix: give each timer a generation (or cancel the old task) and clear a mark only for its own generation.
+
+- **Perf: dev drift since `perf-baseline`, New Tab and search field focus (pane-spring A/B, lead, 2026-12-14; adds to the New Tab drift item from `chat-send-scroll`):** `pane-spring` (60edd41d) against `perf-baseline` (ba3dfd42) on test Mac 2: New Tab to keyboard at rest 473.1 to 502.1 ms (+27.2 ms, +5.7%, worse), and main() to search field focused 318.9 to 332.1 ms (+13.8 ms, interval +10.9 to +16.7, margin 15.9, inconclusive after 8 rounds). On the same Mac `dev` itself (feefa784) measured 502.7 and 331.8 ms, and the lane's A/B against `dev` found every metric the same, so both gaps are `dev`'s drift. Next: bisect `dev` between ba3dfd42 and feefa784 on `testNewTabToSearchField` and `testLaunchToSearchFieldReady`.
+- **Capture harness: the side pane's key-driven frame strips are taken after the motion (pane-spring, lead, 2026-12-13):** in `SidePaneTopCaptureTests.testCaptureSidePaneTop` the strips `8-open`, `9-to-half`, `10-to-narrow` and `11-close` start with an XCUITest key press or tap, and XCUITest waits for the app to go idle before it returns. At `-PlainAnimationSpeed 0.05` the slide is then already over, so every frame shows the pane at rest (duo-inner and ipad-pro-land, 2026-12-13). The shortcut itself works. Fix: start each motion from the app (a Debug launch argument or a delayed Debug action, as `testCaptureSidePaneSlideStrips` does with `-PlainSidePane`), so the shots run while it moves.
+
+- **Duo, first device: a fold change mid-slide waits for the side pane's rest (pane-spring Codex review round 2, minor, 2026-12-13):** while the side pane slides, `viewWillLayoutSubviews` skips `updateDuoLayout()`, and the slide settles only on a bounds change or a column/lane change seen by `slideGeometryChanged`. A fold change that keeps the same bounds (new reserved regions) is not re-checked until the slide rests, so for up to one slide the pane and bar keep the old regions. Fix: re-check the slide's geometry when the fold's reserved regions change (or settle the slide on any fold change), with a hosted test that changes the regions mid-slide. Check first on the Duo.
+
+- **The bar-recovery UI test probes after the script ends (pane-spring Codex review round 2, polish, 2026-12-13):** `testTheBarWorksAtOnceAfterLeavingMidSlide` taps Tabs and Messages after the script's remaining taps and settle delay, not right on the return. A hold that lasts until the slide rests is by design (rule C), so this does not hide the stop-rule bug it guards, but a probe right after the return would be tighter. Fix: probe in the interrupt closure once the app is back and the slide has rested.
+
+- **Side-pane turn-around test lacks a mid-close precondition (pane-spring Codex review round 2, polish, 2026-12-13):** `testAReopenMidCloseGoesOnFromWhereThePaneIs` can reopen after the close has finished or before the pane moved. Fix: assert an active close and a measurable displacement before reopening.
+
+- **Slide lane check derives both endpoints from observed frames (pane-spring Codex review round 2, polish, 2026-12-13):** in `SidePaneSlideTests` the expected lane endpoints come from the observed first and last frames, so a lane that never moves but is narrow enough could pass. Fix: compute the endpoints from the layout (`DuoLayout(...).chromeLane` before and after) and assert the lane travels.
+
+- **Side pane: the edge swipe's catch of a running slide is unreachable (pane-spring Codex review round 1, polish, 2026-12-13):** the gesture delegate rejects an edge swipe while the pane animates, so the `.began` branch that stops a running slide never runs, and the slide-back resets the offset from finger travel. Fix: decide whether a swipe may catch a moving pane; if yes, let the delegate accept it and start from the drawn offset; if no, remove the branch.
+
+- **Side pane: a cancelled edge-swipe slide-back has no signpost (pane-spring Codex review round 1, polish, 2026-12-13):** the slide back after a swipe that does not open has no `PerfSignposts` interval, unlike the open. Fix: add a signposted interval around the slide-back.
+
+- **Engine: a new tab's address does not load on the warm web view (lead, fix-mention-link-blank-tab,
+  2026-12-13):** `newTab(url:)` makes a saved tab whose address is only the restore's fallback.
+  The new tab takes the warm web view, which has loaded an empty page and so reports
+  `about:blank`. `WebViewPool.apply` loads the fallback only when `webView.url == nil`, so it skips
+  the load and the tab stays white. This was the cause of two TestFlight bugs: a chat's link
+  (89fd7c240, 2026-12-09) and a comment mention or link from Messages (owner, 2026-12-13: "the new
+  tab just stays white"). Each was fixed at its caller with `tab.load(url)` before `show`. Proposed
+  fix: in `apply`, treat a web view whose only page is the warm-up page (`about:blank`, no
+  back/forward item) as having no address, so every `newTab(url:)` caller loads. Kept out of the
+  hotfix: it changes every restore, so it needs the perf A/B and the restore tests.
+
+- **Pending-key settlement can still run from an existing forget-local-key entry while the sign-out list is unreadable (account-session-object Codex review round 5, minor, 2026-12-13):** C5: when an account is already present in `forget-local-key` from an earlier interrupted sign-out, `.retryPending` falls back to enumerated Keychain pending items and calls `settleUnresolvedKeys`, which can promote a serving key and delete its pending item while `signouts.json` is unreadable. Fix: require a successful checked `signouts.json` read before destructive key settlement, including for previously recorded waiting accounts, and add a regression test.
+
+- **In-process enrollment wedge after a transient store-open failure (account-session-object Codex review round 5, minor, 2026-12-13):** C6/A7: a transient store-open failure sets `storeOpenUnreadable = true`, and if a later retry reaches a definitive missing device key or store/key mismatch and marks the session unenrolled without clearing the flag, `resume`, `enroll`, and Start Fresh stay blocked until a process restart clears it. Fix: clear `storeOpenUnreadable` once a retry reaches a definitive missing-key or mismatch result before transitioning to ordinary unenrolled recovery, and test both outcomes.
+
+- **Confirmed-deletion planner branch lacks the unreadable-session guard (account-session-object Codex review round 5, minor, 2026-12-13):** C7/A9: the `.answered(.accountDeleted)` planner branch in `AccountLifecycle.plan` lacks the `!state.unreadable.contains(.sessionFile)` guard before planning `.recordPendingDelete`, `.erase`, and `.deleteEverything` (the executor's re-read in `revalidateErase` still protects the local erase). Fix: apply the `.sessionFile` guard before generating deletion steps in `.answered(.accountDeleted)` and add a planner test.
+
+- **Snapshot-key read failure leaves an obsolete trust snapshot usable instead of failing closed (account-session-object Codex review round 5, minor, 2026-12-13):** A6: a `.snapshotKey` read failure in `writeTrustSnapshotOnce` returns without removing the previous authenticated trust snapshot, leaving old visibility or block rules usable once Keychain recovers instead of failing closed. Fix: preserve the existing key, invalidate the stale snapshot via `failClosed(files:own:)`, retry publication, and test publishing changed visibility inputs after recovery.
+
+- **Holder-item and sign-out-list read-failure audit is incomplete (account-session-object Codex review round 5, minor, 2026-12-13):** A8: the holder-item audit is incomplete (`holder(for:)` and `sweepTokens()` still pass `nil` on a failed `.session` read, boot/enrollment still use non-throwing `pendingSignOutIDs()` and default `signOutTokenIDs()` to `[]`, and `signOutPendingTokens()` still uses non-throwing `accountsWaitingForSignOut()`). Fix: propagate unknown/unreadable state consistently through these decisions and defer dependent work until a successful read while preserving malformed sign-out list recovery from durable token items.
+
+- **Ordinary-send exact UUID parse count is a static-review invariant (account-session-object Codex review round 5, minor, 2026-12-13):** C2/A2: the ordinary send's exact UUID parse count is a static-review invariant: the test counts calls through the parse wrappers only, so a new direct `ID16(uuidString:)` in `sendOutcome` would not be caught. Fix: observe the underlying `ID16(uuidString:)` conversion boundary in a test-scoped hook, or keep exact conversion count enforced by static review while the test pins wrapper routing.
+
+- **Sign Out whose folder-erase marker cannot be written reports success while leaving the session usable (account-session-object Codex review round 4, minor, 2026-12-12):** Sign Out whose folder-erase marker cannot be written reports success but leaves the session usable; it should disable the live session and retry, or report the failure. Fix: disable the live session and schedule a retry while retaining durable ownership evidence, or report the local Sign Out failure to the caller.
+
+- **Blocking test gate silently releases on timeout (account-session-object Codex review round 4, adversarial finding 5, pre-existing, 2026-12-12):** `BlockingGate.wait()` in `MediaTests.swift` discards the semaphore timeout result, and `replacingSessionDuringPreparationWritesNothingIntoSuccessorsAttachments` treats an absent post-finalization observation as empty, so a slow host can lose the intended interleaving without failing. Fix: record and assert explicit `BlockingGate` release (failing on timeout), and separately assert that the post-finalization observation executed with the successor directory installed.
+
+- **Send Later shares pending across the update are not sent (lead, account-session-object, 2026-12-12):** a Send Later share pending across the update is not sent: records written by the previous build carry no account or device, so Plain never imports them and they expire. Product follow-up: decide whether to show or recover them.
+
+- **DONE (fix-messages-ui, 2026-12-20): Delete or Undo pressed before a new send reaches the engine is lost (account-session-object Codex review round 3, adversarial finding 6, pre-existing, 2026-12-12):** `MessagesService` now waits for the send per message id (docs/decisions.md). a Delete or Undo pressed before a new send's save task reaches the engine is lost and the send goes out; the bubble stays visible (no hidden state). Fix: give the service and engine one send ownership token created with the optimistic bubble, or serialize per client id until the engine acknowledges the admission.
+
+- **A message just sent went under the text field, in a group chat (owner, 2026-12-10, TestFlight
+  build, production account):** "the message I just sent would go under the text field. I
+  cancelled up and left the app and now it's fine. but id like you to look at that and ensure its
+  smooth and performant bad message scrolling shows bad quality right off the bat." Later: "just a
+  regular message and the keyboard was up, not sure how I even got it to that state. I just
+  scrolled up the thread can't remember if the keyboard went down at that point but when I came
+  back down it is sending them and scrolling perfectly fine and as I expect." So: the only group
+  chat on that account, plain text (no mention, no reply), keyboard up; several sends in a row
+  each stayed under the field; scrolling up and back down to the newest message cleared it.
+  Fixed on branch `chat-send-scroll`, for the next TestFlight once merged. The screen did not keep
+  "follow the newest message" as a state: it judged it again at each change from where the view
+  stood, and a send counted only when its row came as a plain addition at the end. In a chat over
+  60 messages each new message moves the loaded window, so a send that came with that move stayed
+  under the field for anyone a few lines up. Now the view follows the newest message from the send,
+  Jump to Latest, or a scroll that rests at the end, until the person scrolls away; messages that
+  arrive below while reading up are counted on Jump to Latest. Long chats measure only the rows
+  that changed and let go of the earlier pages when the person is back at the newest message.
+  docs/decisions.md, "Messages: one owner of the history's scroll position".
+
+- **Messages: the plan's apply on the main thread costs 2-5.75 ms per arriving message (lead,
+  chat-send-scroll, 2026-12-13, perf follow-up):** with every arrival measured off the main thread
+  (`FixedChoices.messagesMeasureOnMainLimit` 0), what stays on it is the plan's apply
+  (`lastContinuation`): 2.0-5.75 ms per message at 60 and 100 messages, 2.0-2.4 ms at 3,000, on test
+  Mac 1 (7 passes, 423ffa3ac, build/chat-send-scroll-proof/costs/sweep-parts-mac1-423ffa3ac.txt).
+  Flat in the history and under a frame, but the whole arrival should sit under 4 ms. Look for a
+  smaller apply (fewer cells reconfigured, one layout pass). Picked up by the end-of-plan perf loop.
+
+- **DONE (fix-messages-ui, 2026-12-20, bug audit W2): Messages: a reply swipe can quote the wrong message when rows move under it (Codex round 1 on
+  chat-send-scroll 41623e1c7, 2026-12-13, pre-existing on messages):** the swipe keeps the
+  `IndexPath` from where it began (ConversationViewController `case .reply(let indexPath)`); a row
+  deleted above it, or the window sliding, before the release puts another message at that path,
+  and the composer quotes it. Fix: keep the message id from the start of the swipe.
+
+- **Messages: smaller chat-send-scroll review points left for later (Codex round 1 on 41623e1c7,
+  2026-12-13, polish):** the `messages.send` signpost can end while the new bubble is still
+  transparent and rising (it checks the layout frame, not the drawn one); a quote's flash after a
+  glide that a page load moved uses the old index path and a 350 ms literal not in FixedChoices;
+  the real-finger UI checks stop on drag and skip frames whose rows changed; the throw and
+  replacement-glide package tests drive UIKit's delegate calls instead of a real deceleration.
+
+- **Messages: a send under Hide Media costs more with history (lead, chat-send-scroll, 2026-12-13,
+  perf follow-up for the hidden-visit-index lane):** `aSendShowsUnderHideMedia` on test Mac 1
+  (d86da70b7): 16.55 ms of main-thread CPU per send at 60 messages, 68.90 ms at 3,000 (4.16x).
+  Under Hide Media `HiddenVisit.touches` is always true, so `hiddenModelChanged` walks the whole
+  loaded history on every change (covers, header word, rehidden check). Without Hide Media the send
+  is flat (14.30 vs 15.61 ms). Fix with the hidden-visit index: answer "anything hidden or carrying
+  media here" without the walk. Picked up by the end-of-plan perf loop.
+
+- **Messages: smaller chat-send-scroll review points (Codex round 2 on 73ed6d045..510b4bb73,
+  2026-12-13, polish):** MessagesAdapterTests count the visible/typing calls to the service but do
+  not assert the exact number when two screens show one chat; and a lease that is no longer active
+  (its screen gone without `endLease`) can keep the thread from trimming earlier pages until the
+  thread goes. Assert the exact calls; let an orphaned lease expire with its screen.
+
+- **Launch reads: LaunchReadTests flaky under load (lead, seen in chat-send-scroll's tier 1 at
+  3c2fc3b9b on test Mac 1, 2026-12-13, pre-existing, own lane):** seven `...ReadThatFailsGoesAgain`
+  tests (content mode, cookie banners, hidden items, popups, zoom, appearance, and the retried
+  cookie-banner read reaching private tabs) failed in the macOS `swift test` phase, then passed
+  alone. Each found the stored value still nil after `readsFinished()` ("the stored choice applies
+  after the retry"). Likely cause: `readsFinished()` can return before the scheduled retry of the
+  failed read has run, which a loaded host makes visible. The chat-send-scroll lane does not touch
+  launch reads. Fix: let `readsFinished()` wait for the retry the failure scheduled.
+  Seen again in history-retry-bound's tier 1 at 9c3b3b540 on this Mac (load 31 to 38,
+  2026-12-14): `aHiddenItemsReadThatFailsGoesAgain`, `aPopupsReadThatFailsGoesAgain`,
+  `aRetriedCookieBannersReadReachesPrivateTabs` and `anAppearanceReadThatFailsGoesAgain` failed,
+  then passed alone. That lane does not touch launch reads.
+
+- **Messages: an incoming message in a long chat waits for the whole window's off-main measure
+  (lead, chat-send-scroll, 2026-12-13, own lane):**
+  - Own sends show through a one-row tail measured on main (`measureSendTail`, tap-to-bubble 4.9 vs
+    9.9 ms at 60 vs 3,000). An arrival still waits for the whole-window measure off main.
+  - In the arrival profiling loop (menuOpen, test Mac 1, 9dc0bb88a), one arrival plus its quiet
+    took about 113 ms of wall time at 3,000 against 50 ms at 60. Main-thread CPU stayed about flat:
+    2.2 vs 1.8 ms. That is the loop's whole iteration, not yet arrival-to-shown; the lane's first
+    step is a test of the shown moment.
+  - The same path for sends measured 82.9 ms tap-to-bubble at 3,000 before the tail path.
+  - Fix: extend the tail splice to an arrival appended at the end. It needs guards beyond the
+    send's: names, avatars and run starts in groups; the typing bubble's handoff; incoming media
+    and Hide Media covers; hidden arrivals; unread and new-below state; seen faces. Bound: arrival
+    to shown at 3,000 within one frame (16.7 ms) of 60.
+
+- **Duo outer screen: a send tap after a keyboard drag did nothing, once (chat-send-scroll
+  matrix, 2026-12-13, not reproduced; for ci-green, not lane code per the lead):** Probable cause:
+  the simulator's hardware-keyboard setting (`ConnectHardwareKeyboard`) hides the software
+  keyboard after launch. ci-green will turn it off on `plain-*` simulators only. `ChatSendScrollTests/
+  testAKeyboardDragWithAnArrivalUnderTheFingerThenASendShows`, row duo-outer, at eb4c72c16. After
+  the keyboard drag and release, the test tapped the field and typed, and the send tap was
+  synthesized. Yet the text stayed in the field with the send arrow showing, and no keyboard was
+  on screen. XCUITest still listed a Keyboard element at {0,418,466,245} right after the release.
+  The rerun and five more runs did not reproduce it. In each of those runs, the field had focus at
+  the send and Send was hittable. The only button at Send's centre was `chat.composer.send`. The
+  test now prints `STATE` lines (keyboards, windows, field focus, what covers Send) around that
+  send, so the next hit carries its evidence in the row's xcodebuild.log. A related sign: in a
+  later loop at 645402acf, one run of the same test failed before any drag. The very first tap on
+  the field after launch brought no software keyboard ("the keyboard comes up"). So the duo-outer
+  simulator sometimes shows no keyboard for a field tap, which was also the state in the send
+  no-op.
+- **UI tests: bubble queries not scoped to the history (found in chat-send-scroll, 2026-12-13,
+  for ci-green):** `app.descendants(matching: .any)` with `label CONTAINS <text>` can match the
+  chats list's row, which stays in the hierarchy behind the pushed conversation and shows the
+  last message. On duo-outer this made a placement check read the row's frame (y=5) instead of the
+  bubble's. chat-send-scroll scoped its own tests to `chat.messages`. Still unscoped:
+  GroupSeenTests.swift:26 and 110–112, KeyboardReturnTests.swift:126, MentionsTests.swift:179,
+  MessageHoldTests.swift:26–28 and 99, PostPreviewCaptureTests.swift:29.
+
+- **Tests: process-global state held across an await (lead, for ci-green, found in
+  chat-send-scroll's sweep, 2026-12-13, pre-existing):** Swift Testing runs suites of one target
+  in parallel on the main actor. Global state a test sets and holds across an `await` leaks into
+  other suites' tests. chat-send-scroll's own case (`UIView.setAnimationsEnabled(false)` in
+  ConversationPinTests) made five HiddenRevealCaptionTests fail their `UIView.areAnimationsEnabled`
+  precondition in tier 1; it is fixed in that lane. Left for ci-green:
+  - `FeatureUITests/SiteCommentMentionFieldTests.swift` ~1514–1590: `AccessibilityAutomation.on()`
+    (`_AXSSetAutomationEnabled(1)`) held across `await until`, restored in a `defer`.
+  - `TabGalleryUITests/TabGalleryFeelTests.swift` 18, 114: `TransitionTrace.record(true)` held across
+    `Task.sleep`, reset in `tearDown()`.
+  - `TabGalleryUITests/SideTabsViewTests.swift` 182, 206: `UIView.setAnimationsEnabled(false)` in
+    synchronous XCTest methods (no await; XCTest cases in one bundle run one at a time, so lower
+    risk).
+
+- **test.sh: a parameterized Swift Testing id asked alone reads as an unreadable list (lead, seen
+  in chat-send-scroll, 2026-12-13, pre-existing, scripts):** `--package-ios
+  'ShellUITests/ConversationStateCostTests/aMessageComingIn(_:)'` runs the test (it passes), but
+  xcodebuild's `-enumerate-tests` with that `-only-testing` id lists every test of the suite as
+  disabled and none enabled, so `run_tests` reports "FAIL ... the run's test list could not be
+  read". The same happened at cab8af91c with `hideAgainDrawsEachMovingRowOnce(_:)`, before the
+  cost-suite split. Ids ending in `()` and whole suites list fine. Fix: when the list enables
+  nothing and every `-only-testing` id is a Swift Testing function, check the run's results
+  against the asked ids instead.
+
+- **Site Comments: empty-page paging budget stops before a visible page (lead, comment-mentions
+  review round 55, 2026-12-12):** Automatic top-level paging stops after its page budget when the
+  first seven pages contain only blocked authors and a later page holds a visible comment, so the
+  sheet can show its empty state although a continuation cursor exists, with no last row or control
+  to continue. Proposed fix: show a continuation control whenever the empty-page budget expires
+  while more pages remain. (Independent round 49, item 5.)
+
+- **Site Comments: block/unblock mention deletion test coverage (lead, comment-mentions review
+  round 55, 2026-12-12):** `server/internal/comments/mentions_test.go`'s block/unblock test calls
+  the deletion helper directly and edits the block table itself, so removing the production
+  `DropMentionsBetween` calls in `devices/requests.go` would leave the test passing. Proposed fix:
+  exercise the real block and unblock handlers and verify permanent deletion after both.
+  (Independent round 49, item 6.)
+
+- **Site Comments: Clear History during an in-flight Delete (lead, comment-mentions review round 54,
+  2026-12-12):** A DELETE has left the phone, Clear History and Data drops its retraction row,
+  another open sheet re-reads before the server commits the deletion, and the DELETE then succeeds;
+  without a pending retraction row no confirmation is published, so the other open sheet keeps
+  showing the comment until its next re-read or reopen. Cost: rare double action; the sheet corrects
+  on reopen. Proposed fix: publish a confirmation for any server-confirmed delete even without a
+  pending row, without recreating cleared data. (Codex round 54, item 1, accepted by the lead as a
+  follow-up.)
+
+- **Site Comments: property-test oracle fidelity (lead, comment-mentions review round 53,
+  2026-12-12):** The window re-read property test oracle derives its expected window from numeric
+  offsets and the model's cursors instead of tracking requested extent independently. Proposed fix:
+  have the oracle track requested extent independently and exercise keyset pagination and ranked
+  batches. (Codex round 53, item 7.)
+
+- **Mention friends in Site Comments (owner, 2026-12-09 night):** "I should also be able to tag
+  my friends in site comments and they get a notification from it that when tapped it opens the
+  site comments for that page and opens a new tab." In progress on branch `comment-mentions`:
+  docs/research/comment-mentions-design.md. **Owner decided (2026-12-10):** D1 every reader sees
+  the friend's display name as a mention; D2 the friend is told by an encrypted card in your
+  Messages chat, no server mention push; D3 the exact page is shown above the field and sent
+  unless removed; D5 deleting the comment within 2 minutes takes the card back, later the friend
+  keeps it; D4 (not asked) no switch, mute or block. Consequences: the server stores the public
+  mention (account, range, name); only friends can be mentioned (server-checked); anyone
+  mentioned can Remove My Name. **Owner (2026-12-11):** Q1 yes, the Passport lists every comment
+  that shows your name, with Remove My Name; no feature ships switched off and no flags unless he
+  asks, so the mentions, the list and both approved policy texts (design §7) ship together, with
+  no flag. Decision: "Site Comments: mentions of friends".
+
+- **Bar motion probe:** for a shared host without leads both reported label opacities are 0 while the shared reveal shows, so BarScrollMotionTests skips its visible-host checks then; with leads it pairs the stand-ins' opacity with the original labels' geometry. Report the visible shared drawing and its presentation geometry. (Codex, bar-scroll-followup final round 1, MINOR.)
+
+- **Address pill collapse test:** in `aPrivateHebrewSearchCrossesOverWhole` (`Packages/PlainKit/Tests/ShellUITests/AddressPillCollapseTests.swift`), the short-word mutation asserts only that the band check fails. Also assert that coverage stays at or above 80% and the longest missing run is above 1, so it proves the run bound catches the gap on its own. (Codex review, MINOR, 2026-12-12.)
+
+- **Bar motion test follow-ups (Codex rounds 7-13 on fix-bar-motion-test, 2026-12-12): not blocking under the close rule.**
+  - The one-step reveal does not judge the glass's own opacity: a glass left fully transparent at the right place passes. The probe's `barAlpha` is the button bar's, which the search sheet's morph fades out right after the reveal, so it cannot be used; the probe would need the pill's own presentation opacity (Codex round 8 rigor).
+  - ChromeProbe keeps at most 64 pending set-events and drops the oldest silently (`BrowserViewController+ChromeProbe.swift`, `noteSet`). A stall with more sets than that would fail as unset instead of being read; keep them all until the sample or mark the overflow (Codex round 8 code, Polish).
+  - Two catch-ups in one gesture pass; the bound is the tenth cap, by the lead's ruling of 2026-12-11 (Codex round 7 code raised it as once per gesture).
+  - A replay one pixel back passes: drawn 10 then the replaced 9.67 while the bar moves on (models [0,10,20,30,40], frame 1 sets [9.67,10]). One pixel is within the rounding the judge must tolerate; a one-way rule (a frame must move forward along the model's motion) would be a new judge design that risks false fails on overshoot and settling. Lead's ruling, 2026-12-12 (Codex round 10 rigor).
+  - The judge's own lag mutation (`laggingAFrame`) can pass through overlapping tolerances and repeated sets on contrived recordings (sets [[0],[1],[1,11],[11,21],[21,31]]), so a correct recording would fail as "the check passed the bar drawn a frame late". Never seen in a live run (Codex round 9 rigor, Polish). Round 13 (code) found the re-pick after a repeated place adds another such case: a bar jumping between 10.67, 10 and 5 every frame (sets [[10.67],[10.33,10],[10.67],[10,5],[10.67],[5]]). Filed by the lead's round 13 rule: not a real motion.
+
+- **Late answers outside the side pane (Codex r80, second round 33, 2026-12-12): follow-ups, not part of msg-button-taps.**
+  - A page link tap while an external link's app check waits can be overtaken when the external link finishes.
+  - A second card tap while the first card's app check waits is ignored until the first check answers.
+  - Leaving a conversation while its card's app check waits still opens that post over the next chat.
+  - A late external arrival still dismisses the tab switcher or address editing when it opens its tab.
+  - Undo under Full Width restores the page behind the pane (BrowserViewController+KeyCommands.swift:338, `messagesOwnsTheKeys` excludes Full Width); add a Full Width undo test.
+  - Pane gate lint: escaping closures with unknown callback names and whole-function allowlist entries are not checked (Codex r82 MINOR 2).
+  - A card whose app check answers while the tab switcher shows is dropped (the `!isShowingGallery` guard in `messagesOpenPostInPlain`; same on dev).
+  - A card whose app check answers while a sheet is presented is dropped (the `presentedViewController == nil` guard; same on dev).
+  - A link dropped on the tab strip or sidebar is lost if a resize releases that controller before the item provider answers (weak `self` in the drop handlers; same on dev).
+  - Passport's Debug-only Fill Test Code button takes its pane ticket after the code lookup, not at the tap (Codex r86 #4).
+  - Some PaneGateTests phase waits use a bare continuation and can hang on a regression instead of failing (Codex r88 note); give them a timeout.
+
+- **The Messages pane can jump (lead, msg-button-taps final runs, 2026-12-12): the background case fixed on branch fix-pane-pop; the foreground case open.**
+  - Background case (the reliable repro, `testLeavingTheAppMidWay` on the Duo inner screen and ipad-mini): the pane's slide (`animateSidePanePresentation`, a SwiftUI spring UIKit steps on the main thread, its clock started at the call) was asked or still running while the scene was in the background. On return it showed where it began for a few frames, then its end in one frame. Fixed on `fix-pane-pop`: the pane settles where the state says when its scene enters the background, and a change asked in the background is made at once. The tap script reports `away` (a slide still in flight as the app came back) and the leave test requires `away=0`; without the fix it fails with `away=1` while `pops` stays 0. The 1.4 s worst frame was the time in the background, not our code.
+  - Foreground case (open, needs a design choice): once on the Duo inner screen during a rotation under load (`testFastTapsWhileTheWindowTurns`, `popAt=pane:fast,f12`: held at 946 for four on-time frames, then 836). Same signature: UIKit stepped the slide late and it caught up by the wall clock. Options: drive the pane's slide by a clock that advances only on drawn frames (`SpringDriver` with `fromFirstFrame`, as the surface does), or run it as a Core Animation spring on the render server (`Motion.animate(spring:)`). Same curve either way; the lead decides.
+  - Logs: build/msg-button-taps-proof/matrix-rerun9a/duo-inner/xcodebuild.log, matrix-final9a/ipad-mini/xcodebuild.log, runs/bisect-duo-70a2ab92a.log, matrix-pops/ipad-mini/xcodebuild.log.
+
+- **Pane settle follow-ups (Codex, fix-pane-pop, 2026-12-12): not blocking under the close rule.**
+  - The divider's own settle (`SidePaneDividerController`, a `SpringDriver` without `fromFirstFrame`) running when the app leaves lands at its end on return; `closeWhileSettling` goes through it, not through the background check.
+  - Under Reduce Motion, the settle at the background does not cancel a running root-view crossfade (it ends on its own).
+  - `settleMessagesSurface` still listens for the app's background, not the window's scene's (iPad with two windows).
+  - The Passport's ticket lookup (`browser(for:)` in `Plain/AppMessages.swift`, conversations and Notices links) has no unit test: the app target is outside the package tests.
+
+- **Show the page under Full Width or a covered split half (owner decision, 2026-12-10): fixed on branch `ui-show-the-page` (lane ui-followups, 2026-12-16), for the next TestFlight once merged.** The user's picks go through `showPicked` and the address submit through `givePageItsRoom(.requestedTab)`; the gallery's automatic exit, a tab closed and a sync do not.
+  When Messages (or any side pane section) has the whole width, or a split's half is under the
+  pane, and the user types an address, picks a tab, opens New Tab or uses Switch to Window, the
+  page comes into view ("Show the page"). This supersedes the state rules' line "page kept out
+  of sight under Full Width; the bar acts on it". Its own lane after `msg-button-taps` lands:
+  every door calls `givePageItsRoom(for:)`; the doors found so far are listed in that lane's
+  handoff (address submit and suggestions, sidebar/strip/keys/switcher tab picks, gallery card,
+  gallery New Tab and its fallback branch, the gallery's automatic exit (must not), mode
+  switches, Leave Private, Reopen Closed (menu, key, toast, address field), archived restore,
+  bar swipe, drag to split and VoiceOver Split With, Browse for Me sources and Search Instead).
+
+- **A link opened while Messages was up stayed on Messages (owner, 2026-12-09):** fixed on branch
+  `msg-button-taps` (its last commits), for the next TestFlight once merged. A page that takes
+  the screen closes Messages where it covers the page; the pane beside the page stays
+  (docs/decisions.md, "A page that takes the screen closes Messages over it").
+
+- **Tapping the Messages button fast left the button on and nothing open (owner, 2026-12-09):**
+  fixed on branch `msg-button-taps`, for the next TestFlight once merged. Messages open is one
+  state per window; the button, the pane and the full-screen surface are drawn from it, and the
+  surface turns around mid-way, so the last tap wins (docs/decisions.md, "A control never stores
+  the state it shows"). Not run: a fold in the middle of the motion (needs the device's hinge).
+
+- **Notices: saved appeal meeting 409 changed shows no line saying it was not sent (lead,
+  mod-notices-app review, 2026-12-12):** a saved appeal sent after a hold became a removal meets
+  `409 changed`. The field goes back to editing with no line saying the appeal was not sent. Keep
+  the draft and say the decision changed (needs an owner string). (Codex MINOR, bc59cf1f5.)
+
+- **Notices: appeal counter VoiceOver reads "100 characters over" past saturation (lead,
+  mod-notices-app review, 2026-12-12):** past the counter's bound VoiceOver says "100 characters
+  over" when 500 must go. Say "100+ over" once the count saturates (needs an owner string). (Codex
+  MINOR, bc59cf1f5.)
+
+- **Notices: server accepts "context" answer on a messages-based ban (lead, mod-notices-app review,
+  2026-12-12):** the server accepts the `context` answer for a ban based on messages, and the banned
+  Passport then says Plain reviewed the surrounding comments. Restrict that answer to comment
+  decisions in the ops CLI, or word it by the ban's basis. (Codex MINOR, bc59cf1f5.)
+
+- **Notices: ledger keeps claimed or toast on non-current presence (lead, mod-notices-app review,
+  2026-12-12):** the ledger keeps `claimed` or `toast` on a first presence or a newer revision that
+  says `current: false`. Delivery checks stop any toast, but the stored facts disagree. Clear both
+  flags on every non-current presence. The server never sends this today. (Codex MINOR, e251ae391.)
+
+- **Notices: unrecognized 401 resets Notices and erases drafts (lead, mod-notices-app review,
+  2026-12-12):** a 401 without `session_invalid` (a proxy or a broken server) resets Notices and
+  erases saved appeal drafts even though Messages keeps the session. Treat an unrecognized 401 as a
+  failed request. (Codex MINOR, e251ae391.)
+
+- **Notices: comment restored while site comments are off never reads as back (lead, mod-notices-app
+  review, 2026-12-12):** pre-existing on `dev`: a comment restored while its site has comments
+  switched off is recorded as not readable. When the site reopens, it never reads as back. Check
+  readability again for reversed comments whose target still exists. (Codex MINOR, e251ae391.)
+
+- **Notices: Find on Page does not hold open toast (lead, mod-notices-app review, 2026-12-12):**
+  Find on Page does not hold the open's toast. With the find bar and keyboard up, a pending toast
+  can show over them. Add the find navigator to the toast's free check and its page-free watch.
+  (Codex MINOR, 0ecb1ad63.)
+
+- **Notices: unsent appeal draft on a second phone deleted on appeal_exists (lead, mod-notices-app
+  review, 2026-12-12):** an unsent appeal draft on a second phone is deleted when the first phone's
+  appeal lands. Phone A sends an appeal while phone B has different words typed; B's send gets 409
+  `appeal_exists` and B's words go. The same happens when a send's success answer is lost and the
+  person edits before the retry. The appeal stands (one per decision), only the second wording is
+  lost. A possible "Copy your words" action on a sent appeal waits for the owner's string. (Codex
+  139-1, MINOR by lead ruling, 0ecb1ad63.)
+
+- **Notices: account push over friend-request Report sheet (lead, mod-notices-app review,
+  2026-12-12):** an account push tapped while the Passport's friend-request Report sheet is open
+  opens Notices under that sheet; on a wide screen the list can acknowledge entries the sheet
+  covers. Dismiss Passport-owned UIKit sheets before opening Notices. (Codex MINOR, 5f6f6763b.)
+
+- **Notices: address search sheet does not hold open toast (lead, mod-notices-app review,
+  2026-12-12):** the address search sheet does not hold the open's toast, so a toast claimed while
+  search is open can show over the search results. Add the sheet's open state to the toast's free
+  check and its page-free watch. (Codex MINOR, 5f6f6763b.)
+
+- **Notices: cold-launch splash window not counted as a cover (lead, mod-notices-app review,
+  2026-12-12):** the cold-launch splash window does not count as a cover, so a fast read can spend
+  part of the toast's four seconds behind the splash. Register the splash as a scene cover until
+  its window goes. (Codex MINOR, 5f6f6763b.)
+
+- **Notices: banned Passport acknowledgment after ban lifted (lead, mod-notices-app review,
+  2026-12-12):** if the server lifts a ban while the banned Passport's acknowledgment is on its
+  way, a later round can acknowledge the reversal although the banned section no longer shows it.
+  Check each round that the asked id is still the standing ban. (Codex MINOR, 5f6f6763b.)
+
+- **Notices: model test L4 owed-toast tracking (lead, mod-notices-app review, 2026-12-12):** the
+  model test's L4 check records a toast owed only when the fixture hears its acknowledgment, so a
+  change that never offers an eligible removal could pass. Track owed toasts apart from
+  acknowledgments. (Codex MINOR, 5f6f6763b.)
+
+- **Notices: cold push launch drops route after ten seconds (lead, mod-notices-app review,
+  2026-12-12):** on a cold push launch where the account takes more than ten seconds to load, the
+  Notices route is dropped. Keep the route until the account settles; drop it on sign-out. (Codex
+  MINOR, 5f6f6763b.)
+
+- **Open flakes (ci-green, 2026-12-12):**
+  - **`WebEngineTests` `TierTests/forwardFromAHeldFormResultSendsOnlyThePageGoneForwardTo`:**
+    hit a 60 s "timed out waiting for forward" failure once under load. Cause is open.
+  - **`WebEngineTests` `HiddenItemsTests/fullPageIsTheWholePageWithTheVisiblePartLocated(zoom:)`:**
+    failed once in an iOS package run (dev push b64) and passed on retry, with the earlier WebEngine
+    flake fix already in. Cause is open.
+  - **`MessagesTests` `PendingRequestSendTests/aLinkCardGoesAsTheRequestsMessageWithItsPicture`:**
+    hit a 30 s wait for Ben's card picture. A probe disproved the theory that the drain sends the
+    card before its picture; cause is open.
+  - **`MessagesTests` `AcceptProofTests/aPhotoUploadedOnABareAcceptIsNotPostedPastTheCutOver`:**
+    failed 1 of 3 runs alone with a 30 s timeout at load around 60 on `dev` `6f6635143`, after the
+    engine leak fix. Cause is open.
+  - **`MessagesTests` `ResetProofTests` (`aSessionEndedWithoutProofKeepsNothing`,
+    `aSignOutThatCannotKeepItsTokenFails`, `aRefusedReadOfAPendingSignOutLosesNothing`) and
+    `AccountLifecycleTests/aPhoneWithoutTheKeyWaitsAsksAndReplacesOnlyWhenTaken`:** failed in
+    full-target runs on `dev` `6f6635143` on a test Mac. Not yet triaged.
+  - **`MessagesTests` `CardBuilderPlatformTests/anInstagramShareLinkBuildsTheReelsCard`:**
+    failed once in a full-target run because the card built without its picture. Not yet triaged.
+    Seen again 2026-12-13 in tier 1 (account-session-object), passed alone.
+  - **`MessagesTests` `AccountLifecycleTests/signOutSealFailuresDropOnlyDeterministicRows`:**
+    failed in a full-target `swift test` run (tier 1, lane account-session-object, 2026-12-13) and
+    passed alone. Not yet triaged.
+  - **UI tests (`LaunchTests/testReturnAfterALongTimeOpensAFreshSearchThatOpensANewTab`):**
+    hit one 60 s idle stall while typing after the `TestAnimationIdle` idle fix. Cause is open.
+    Likely the same, recheck (2026-12-16): the iPad stall named by `-PlainIdleProbe` was
+    `ButtonBar.setVisibility` fading Back and Forward with a UIView spring whose animation state
+    never closed; fixed on dev by ui-buttonbar-idle (a plain layer fade, none on a hidden button).
+  - **UI tests (`SwipeBackTests/testConversationContentSwipePopsOffABubble`, quarantined):**
+    a 24-run probe on the iPhone 17 simulator under load reproduced the bounce twice. In both,
+    UIKit's own interactive content pop cancelled at release (68 % complete, negative completion
+    velocity) with no app code or re-push running. The test's long swipe ends with a hold that slows
+    the finger near UIKit's complete-or-cancel boundary; owed: a release UIKit always completes.
+  - **UI tests (`CommentMentionsTests/testComposingAMention`, quarantined):**
+    flaked in 3 tier 1 runs (`cee85975d`, `b0af02c19`, `a2a3dfc16`), each failing `"picked again"`
+    after tapping the second `@an` mention row following `attachEveryScreen`, and passed when run
+    alone. Owed to leave quarantine: find why the second mention tap misses or drops under tier 1
+    load (keyboard hide/return after `attachEveryScreen` or mention-row hit/insert race), fix the
+    underlying cause in the app or test wait, and verify repeated clean tier 1 runs.
+  - **`server/internal/flowtest` X1 log secret check (NOTE):**
+    does not register the signed Apple notification payloads (JWTs) built in `apple_flow_test.go`
+    (around lines 315 and 350), so logging one would not be caught. Owed: register them as secrets.
+    DONE 2026-12-15 (lane `server-followups`): the notice payloads, the tampered one and the
+    future-dated one pass through `e.secret`.
+
+- **One tombstone tag shared by two banned accounts (Codex, lane `server-followups`, 2026-12-15; own lane, needs a migration):**
+  `tombstones` has `tag` as its primary key (0002_auth.sql), so a tag belongs to one account. Two
+  accounts can carry the same tag: email aliases that canonicalize to one address give one email
+  tag (`auth/email.go` ~202-207). Ban both: each `banned/` object lists the tag, but the second
+  ban's `INSERT ... ON CONFLICT (tag) DO NOTHING` (`auth/moderation.go` ~288) leaves the row with
+  the first. After a restore, `ApplyBanObject`'s `ON CONFLICT (tag) DO UPDATE SET account_id`
+  (~744) gives it to whichever object came last. An `unban` of that account
+  (`DELETE FROM tombstones WHERE account_id = $1`) then removes the tag while the other ban
+  stands, and `reconcile_bans` never writes tombstones, so the banned address can sign up again.
+  Proposed fix: key tombstones by `(tag, account_id)`. Sign-in checks already read
+  `EXISTS (... WHERE tag = $1)` (`auth/methods.go` ~70) and unban deletes by account, so both keep
+  working with several rows per tag; add an index on `account_id` (today every per-account read
+  scans). Deploy overlap: the old build's two `ON CONFLICT (tag)` inserts need a unique constraint
+  on `tag` alone and error without one, and a new `ON CONFLICT (tag, account_id)` errors while the
+  primary key on `tag` still stands, so the switch is one migration and one build: drop the
+  primary key on `tag`, add `PRIMARY KEY (tag, account_id)` and the `account_id` index; the new
+  build writes `ON CONFLICT (tag, account_id) DO NOTHING` in both places (ApplyBanObject then
+  stops moving a tag between accounts). Only the old build's ban (an owner command) and restore
+  step use those inserts: §9 step 6 already forbids moderation commands during the overlap, and a
+  restore never runs then, so the old build never meets the new key. Sign-in's tag check works on
+  both schemas. Index-only on a small table. Test: two accounts sharing a tag,
+  both banned, a restore step, unban one: the tag still blocks sign-up.
+  DONE 2026-12-15 (lane `tombstone-key`): migration 0044 (`tombstone_owner_key`; renumber to
+  the next free number if another lands first) keys tombstones by `(tag, account_id)` and adds
+  `tombstones_account`; the ban and the restore step insert `ON CONFLICT (tag, account_id) DO
+  NOTHING`. `TestSharedTombstoneTag` (red on the old key: the shared address signed up while the
+  second ban stood); `TestUpgradeFromProduction` checks production's rows, the previous build's
+  reads and unban on the new key, its two inserts refused (42P10, nothing written), and both
+  lookups' indexes.
+- **Shared-tag rows production lost before 0044 (Codex r1, lane `tombstone-key`, 2026-12-15):**
+  0044 cannot bring back a second ban's row of a shared tag that the tag-only key dropped (the tags
+  are HMACs under `TOMBSTONE_KEY`, out of SQL's reach), and before this lane no path wrote it again
+  for a standing ban. DONE the same day for live bans: `reconcile_bans` writes a banned account's
+  missing rows (its methods' tags), never removing one, so the first hourly run after the
+  promotion repairs them. OPEN for deleted ones: a deleted banned account that lost its row of a
+  shared tag before 0044 gets it back only at a restore (its `banned/` object holds it); the job
+  does not write it from the object, which may be a stale one of an earlier ban (Codex r2). Only
+  reachable when two accounts with one canonical address were both banned before 0044 and the
+  second was then deleted. `plain-server status` lists each such ban ("deleted ban's object holds
+  n tags its tombstones lack"); the owner decides (a restore would write the object's tags).
+- **`reconcile_bans`: the job's own bucket write can stall (Codex, lane `server-followups`, 2026-12-15):**
+  the job decides under the ban's locks, but its DELETE or PUT of `banned/<id>.json` can stall past
+  its 3 s timeout and land after the transaction let go of the locks, after a later `ban` or `unban`
+  wrote the object. The next hourly run repairs it from the database, so the exposure is a restore
+  run inside that hour (the restore then follows the stale object). The same race already exists
+  for `ban`, `unban` and `appeals reverse` (moderation-cli "Known residual"). Owed: conditional
+  writes (If-Match on the object's ETag read under the locks), which `bucket.Store` does not offer.
+
+- **reset-extra: review findings left open at merge (lead, 2026-12-12):**
+  the lead accepted these non-blocking review findings as follow-ups (lane `account-session-object` for the lifecycle ones):
+  (a) Failed-write edge: if the server confirms Delete Account but writing `pending-deletes.json` fails, and the person then signs out offline before another request hears `account_deleted`, Sign Out removes the last session reference without recording the deletion debt; when the pending sign-out is later confirmed, the deleted account's synced keys stay on the phone (`AccountLifecycle.swift` ~549-573, 624-633, 829-835). Proposed fix: keep the confirmed deletion in memory after the failed write and require it to be saved before a later Sign Out removes the session reference.
+  (b) Test gap: no engine test keeps `signouts.json` unreadable (an I/O error, not malformed JSON) through a background refresh to prove one server sign-out and no duplicate after storage returns (`AccountLifecycleTests.swift` ~686-812).
+  (c) Test gap: the Start Fresh limit flow test does not assert `retry_after_s` right after the extra replacement, while all four replacements are in the window, against the second replacement's expiry (`server/internal/flowtest/reset_extra_flow_test.go` ~81-106).
+  (d) Doc: `docs/messages-auth.md` §7.8 says a malformed `ended` list compares nothing; a structurally invalid `ended` value (e.g. a JSON object) is refused with 400 by normal JSON validation before the limit check, and only malformed token strings inside an array are ignored (`server/internal/devices/handlers.go` ~158-175).
+  (e) Test design: the lifecycle property test (`AccountLifecyclePlanTests`) drives its own gate and executor loop rather than the engine's, checks clean-start convergence every sixth step rather than after each injected failure, and its I4 oracle still filters vault names by account; the Start Fresh "nothing sent" check is recorded after success rather than at the transport.
+  (f) UI: `PassportFlow.startNewAccount` loses `.noAccount` when Sign Out fails, so "Use a New Account" disappears until the screen is opened again.
+
+- **Account lifecycle holes found by reset-extra review round 26, pre-existing on dev (lead, 2026-12-12):**
+  four pre-existing lifecycle holes on `origin/dev` belong to the later lane `account-session-object`:
+  (a) Delete Account races a sign-in: `deleteAccount()` (`Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Account.swift:1807-1823` on `origin/dev`) awaits `POST /v1/account/delete` under account A's token and then erases whatever session is current, so if account B was adopted meanwhile, B's local data and keys are erased; the event should carry the account and session it was made under.
+  (b) An unreadable session at boot is treated as ended: `bootOnce` (`Packages/PlainKit/Sources/Messages/Engine/MessagesEngine.swift:587-597` on `origin/dev`) sets `session.invalid` when the `.session` read fails, so a later Sign Out holds no token and keeps no pending sign-out while the session stays live on the server; unknown validity should stay unknown until a successful read.
+  (c) A refused check-credential write has no recovery: `handleSessionError` (`Packages/PlainKit/Sources/Messages/Engine/MessagesEngine.swift:791-793` on `origin/dev`) writes `.endedSession` with `try?` and then deletes the session token, so a later `account_deleted` can no longer be heard (`docs/messages-auth.md` §7.7); the write should be a prerequisite of deleting its source, or rebuilt at the next start.
+  (d) A failed session-file removal is ignored at erase: `eraseLocalNow` (`Packages/PlainKit/Sources/Messages/Engine/MessagesEngine+Account.swift:1978` on `origin/dev`) ignores `saveSession()`'s result, so after Delete Account a stale session file returns at restart and Passport shows "Sign in again" for a deleted account; erase completion should include the session file.
+
+- **Other devices: slow clock future-date pruning (lead, fix-reinstall-devices review, 2026-12-12):**
+  a slow local clock plus an old own save can prune a live entry locally until that phone sends
+  again (at most a day). Bound future-date pruning by confirmed server-dated rows. (Codex MINOR,
+  145e22161.)
+
+- **Other devices: upgrade test restart before retired delete acknowledgment (lead,
+  fix-reinstall-devices review, 2026-12-12):** the upgrade test should restart between queueing a
+  retired own id's delete and its acknowledgment, to prove the re-queue at start. (Codex NOTE,
+  145e22161.)
+
+- **Other devices: a purge whose marker cannot be stored (lead, fix-reinstall-devices review,
+  2026-12-12):** When the user deletes Plain's iCloud data and the database write that records the
+  purge fails, a later relaunch can send this phone's device record again without a tab change.
+  Cost: one re-upload of this phone's own tab list after the user deleted Plain's iCloud data.
+  Proposed fix: when the marker write fails, the purge reports the failure to the user instead of
+  claiming success. (Codex BLOCKING on 9de32d446, accepted by the lead as a follow-up.)
+
+- **Use Another Device and Start Fresh: privacy policy, email and reset limit (owner, 2026-12-10):**
+  both sentences the lane adds to the privacy policy (docs/privacy.md and
+  server/internal/web/privacy.md) are approved as written: "one short notice when Messages
+  starts fresh on a new device (it has no link)" and "When you let another of your devices into
+  Messages by scanning its code, a sealed copy of your key passes through Plain's server for up
+  to 10 minutes; the server cannot open it." A first email draft was not approved ("make it
+  clear to the user what they are supposed to do, with a clear path of action"; "securing an
+  account doesn't mean much to anyone"). The second is approved with this exact text, built:
+  subject "Your Plain messages were reset"; body "Messages for @<handle> were set up again on a
+  new device on <date>. Your earlier messages are not on that device, and your other devices
+  were signed out." / "If this was you, you don't need to do anything." / "If it wasn't you,
+  someone else can read this email account. Do this, in order:" / "1. Change the password of
+  this email account." / "2. Open Plain on your phone, tap Messages and sign in again." / "3. Tap
+  Start Fresh, not Use Another Device. That signs the other device out." / "Plain". With no
+  handle it says "your account"; the date reads "January 2, 2006 at 15:04 UTC". He disliked
+  "started fresh" as a description, so the sign-in line on a phone another device signed out
+  matches the email: "Messages were reset on another device." (design lead approved).
+  Reset limit: "Owner always gets one more": after 3 resets in 24 hours, one more is still
+  allowed from a phone that was signed in to the account before that day's first reset, and an
+  intruder must not qualify. Today's data could not prove "signed in before" (signing in
+  again deleted the phone's only ended-session token); the lead approved the smallest sound
+  design (docs/messages-auth.md §7.8 on branch `reset-extra`, with three limits for the owner to
+  see). Built on branches `new-device-journey` (email, line) and `reset-extra` (the one more),
+  not merged.
+
+- **The sign-in stutters while dragged with the keyboard up (owner, 2026-12-09, TestFlight, just
+  signed out of Messages):** "when I scroll the sign-in view when I just logged out, I see a log in
+  view that stutters a bunch as I drag the dialog up and down with the keyboard out; this seems
+  like a huge bug, needs to be addressed." Fixed on branch `signin-sheet-stutter`, for the next
+  TestFlight once merged: the sheet took the keyboard's room from `keyboardLayoutGuide`, which
+  moves every frame of a drag, and SwiftUI's own keyboard room followed the drag too, so the
+  whole sign-in page laid out again each frame. The room is now set when the keyboard moves
+  only and SwiftUI's is off; the dragged sheet moves as one picture. The same fix covers the
+  signed-in Passport (Edit Profile, Add Friends' search); the report sheet is as it was.
+  docs/decisions.md, "The keyboard sheet holds still while it is dragged".
+
+- **Moderation should tell the right people, with a screen and an appeal (owner, 2026-12-09):**
+  "the appropriate ones should notify the appropriate parties… don't overdo it, sometimes people
+  don't have to know. Or also through a notification in our app and maybe some sort of screen
+  that shows what happened; others can appeal etc." App side built on branch `mod-notices-app`
+  (server side on dev since 2026-12-11; app unmerged): Passport > Notices only while there is an entry,
+  one quiet toast per change at the next open (never for a hold), an appeal in place, the banned
+  Passport's appeal, and the account push opening Notices. docs/ui-reference.md, "Notices";
+  decision: "Moderation notices in the app".
+  Wording (owner, 2026-12-10): keep "A person at Plain decided this." (the footnote on an active
+  removed-comment or ban entry) and "Plain acted on it." (a reporter's Report Reviewed entry when
+  the report was acted on) as written. Review had suggested removing the first and naming the
+  outcome, or "Your report was reviewed", for the second; both suggestions were declined.
+
+- **Hidden messages: the reveal looks weird, a scroll jump, unclear rules (owner, 2026-12-09
+  night, from his phone):** "the hidden to show animation needs to be reviewed, seems weird; also
+  that whole feature needs to be reviewed too: I got a weird scroll up trying to see it; needs to
+  feel more intuitive; I'm not sure when things hide again or when all of them unhide. Think of
+  better UX in general and transition animations." Branch `hidden-rework`, merged 2026-12-11. Findings,
+  the new rule and the motion: docs/research/hidden-rework.md.
+  Owner answers (2026-12-10, through the lead): (1) a tap on a covered message shows only the one
+  tapped, never every hidden message in the chat; (2) a new message that would be hidden arrives
+  covered, even while others are shown; (3) his own answer, the same day: the Face ID unlock lasts
+  "Until I leave the chat": one Face ID per visit to a chat, later taps in that visit show at
+  once, and everything covers again on leaving. Built that way, and (4) accepted by the owner the
+  same day ("sounds good to me"): Hide Again, or hiding the last message that shows, also ends the
+  visit, so the next show asks (otherwise a cover put back by hand would open for anyone who taps
+  it).
+
 - **Plain in Spanish (owner, 2026-12-09 and 2026-12-10):** "Spanish only first, with full
   string-catalog plumbing; more languages later." On branch `spanish`, not merged. Owner,
   2026-12-10: the 40 most visible strings approved as sent; neutral Latin American Spanish with
@@ -132,6 +1132,15 @@ Feedback from testing the app, newest first. Each item stays here until it ships
      dev does the same (`build/msg-hold-menu-proof/matrix/duo-outer-keyboard-over-menu.png`);
      no field reports the focus while the menu is up, so the cause is not known yet. To check
      on a Duo first: the simulator may be alone in this.
+     Closed 2026-12-16 (ui-followups): the simulator's, not Plain's. A `-PlainIdleProbe` run of
+     `MessageHoldTests/testCaptureHolds` on the iPhone 17 logged every `becomeFirstResponder`:
+     under all eight held menus with the keyboard drawn, the first responder stayed the browser,
+     no field took focus and no keyboard-will-show came (docs/testing.md, "A keyboard with no
+     first responder"; the 14 Pro showed none, 6 of 6). One hold on the 14 Pro is in the device
+     pass.
+     The grey smear beside Send's presets menu (the same review) is the system menu's glass over
+     the dark message bubble behind it, not Send's lift: a circle-only lift for Send changed
+     nothing visible, so it was dropped (lead's design call, 2026-12-16).
   8. A reaction picked from the menu, Undo Send's row and the keyboard's return show about
      0.7 s after the blur clears: the system keeps the lifted message until it reports the
      close over (`messages.menu.drop`, 0.97 s). As on dev. Sooner needs a close that does not
@@ -148,9 +1157,13 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   built on branch `new-device-keys`, for the next TestFlight once merged. Ten seconds, then
   "Looking for your messages" with one button, Start Fresh, on the Passport, the Messages list
   and the intro, and a way to it from Site Comments; the phone keeps looking for the key and
-  finishes by itself if it comes. Still open: letting another device in with a scan (step 2),
-  comments before setup is finished (step 1b). docs/research/new-device-keys.md; decision "A new
-  device without the account key".
+  finishes by itself if it comes. Step 2 built on branch `new-device-journey` (2026-12-09):
+  Use Another Device (a scan from a signed-in device brings the key, only offered when a scan
+  can work), the Scan Code row on the old device, the tightened words, Start Fresh limited to 3 a
+  day with an email notice, the share sheet's setting-up line, the intro's code asked in place.
+  Still open: comments before setup is finished (step 1b's comments part), the empty chat's line
+  after Start Fresh. docs/research/new-device-keys.md, docs/research/key-recovery-design.md;
+  decisions "A new device without the account key", "A new device's journey".
 - **Open Copied Link has a cut piece of a circle at its right end (owner, 2026-12-09, Duo outer
   screen, "still"):** built on branch `copied-link-row`, for the next TestFlight once merged. It
   was the system Paste button, shown when another app copied the link: the row sized its slot
@@ -174,6 +1187,10 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   custom engine's "%s" line, Import's Safari step and destination, About's license. The AutoFill
   editors keep each field's name above a filled field. The rule is in
   docs/ui-reference.md, "Settings"; decision: "Settings: no explanatory footers".
+  The same rule, 2026-12-11 (lead): the chat's Info sheet lost the line under Hide Media
+  ("Photos, videos, files and links in this chat stay covered until you show them."; it came
+  with the hidden-media lane on 2026-12-08, before the rule). "Until you leave" under Show All in
+  a cover's menu stays: it is the action's own scope, not a hint under a setting.
 - **Post View for links from outside Plain may come back (2026-12-09):** for 1.0 a post's link
   that another app (or a widget, Shortcuts, Spotlight, Handoff) hands to Plain loads its real
   page. Owner: "Real page for outside links." Apple's rule for a default browser asks for the
@@ -333,8 +1350,8 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   is deleted and may then fall past its expiry (dev deletes it at the first failure); and a
   history flush asked for again while a failed `history_out` delete waits can upload the same
   batch again before the 15 s rest.
-- **Notification filtering entitlement: switch it on when Apple grants it (2026-12-07):** waiting
-  on Apple, request N86APMPNY9. Owner: "note the thing about the entitlement we are waiting so it
+- **Notification filtering entitlement: switch it on when Apple grants it (2026-12-07):** refused
+  by Apple (2026-12-16), request N86APMPNY9. Owner: "note the thing about the entitlement we are waiting so it
   gets implemented properly then". It no longer gates 1.0 (owner, 2026-12-09: "I think we can
   release now and quickly release hotfixes after"): 1.0 goes to App Review without it, and it
   ships in the first update after Apple grants it. The checklist (what to switch on, which
@@ -347,10 +1364,60 @@ Feedback from testing the app, newest first. Each item stays here until it ships
   message" until the lead picks a source (docs/research/messages-notifications.md §8, "Reaction
   quotes"). Meanwhile a removed reaction no longer pushes, and a reaction to someone else's
   message no longer says "your message".
+- **Perf: New Tab to keyboard at rest is 5% over perf-baseline on dev (2026-12-13, for the
+  end-of-work perf loop):** The simulator A/B of the `chat-send-scroll` lane (5521b9e1) against
+  `perf-baseline` (ba3dfd42) found New Tab to keyboard at rest moved from 477.2 to 502.9 ms
+  (+24.0 ms, +5.0%, interval +15.9 to +32.0, margin 24.1). Every other metric was the same.
+  Against the lane's own `dev` base (80414057), the same metric was the same (481.8 vs 474.4 ms).
+  So `dev` itself has drifted on this metric since `perf-baseline`; the lane does not touch the
+  New Tab path. Next: bisect `dev` between ba3dfd42 and 80414057 on `testNewTabToSearchField`.
+- **Messages: a rare jump under a still finger on the Duo inner screen (2026-12-13, follow-up,
+  chat-send-scroll):** `ChatSendScrollTests/testAStillFingerKeepsTheRowAtTheEyeInABusyGroup` failed
+  once in about 24 runs on the Duo inner row: the row at the eye moved up to 248 pt under a still
+  finger. The still report showed one offset move of -65 to -87 pt by the screen's own `setOffset`
+  from `apply`, ending 65 pt past the end of the history while UIKit tracked the touch (flag T), in
+  the frame of a change of rows (`v64`) as someone wrote. With the still-finger clamp cancel
+  (`cancelAutomaticOffsetAnimation`, Codex r6 on `chat-send-scroll`), it passed 3 of 3 runs; without
+  it, 1 of 2 valid runs failed with the same signature. So the cancel helps, but does not cover
+  every case. Next: find why `apply` places the offset past the end under a still finger at that
+  change, and keep the row at the eye pinned there.
 
 
 ## Done
 
+- **"The passport animation flip should be remade more performant like the intro folding one
+  works", then "the whole card", the shine too (owner, 2026-12-15; lane `passport-flip-mesh`, not
+  yet in a build):** the card is drawn by the splash's Metal parts from pictures made once, at rest
+  and in the turn: no view body runs for a turn or for the sheen's motion, the sheen is interpolated
+  at the display's rate and nothing is drawn while the phone lies still; the splash's shaders are
+  unchanged. "The shine looks like a rainbow" (owner, 2026-12-16): the light now carries only the
+  chosen icon's own colors, one hue and a moving white glint ("satin", approved: "that's the one I
+  like"). Numbers and the design: docs/decisions.md, "Passport: the card turns as paper";
+  docs/perf-log.md, "Passport card".
+
+- **"Nothing shows when I hold the send button and the + button doesn't have a countdown option
+  anymore" (owner, TestFlight b75, 2026-12-15; lane `fix-countdown-blocked-state`, not yet in a
+  build):** he had hit the daily cap and the composer removed both ways in without a word. Done:
+  no daily or hourly cap ("remove the daily limit", "the 4 an hour per chat needs to be removed
+  too"); a new countdown replaces your own running one; while someone else's runs, + › Countdown
+  and Hold Send's presets stay, dimmed, with "Ana · 18:32 left". The in-place Live Activity
+  update on a replace is a follow-up build (docs/decisions.md, "Countdowns: replace your own; no
+  caps").
+
+- **Passkey sign-in blocked under Stolen Device Protection** (owner, 2026-12-14, TestFlight, iPhone Duo, away from home): "it kept showing the Touch ID thing and then the Stolen Device Protection pop-up would come up and not allow me to put in the Touch ID. This is preventing me from using a passkey." Lane `fix-passkey-sdp`. Investigation: no Plain code runs on the web passkey path (WebKit and iOS own the prompt and the SDP sheet), and no Plain prompt starts during it on a regular tab; the facts are in docs/research/notes.md, "Passkeys under Stolen Device Protection". Open until it is known whether Safari does the same on the same site and place. Closed 2026-12-14: it cleared once the owner got home (Stolen Device Protection's familiar-location rule); no Plain cause found in code (docs/research/notes.md).
+- **HIGH, data loss: history writes that fail without a word can lose messages at Sign Out (history-retry-bound Codex review round 2, lead, 2026-12-14; lane `signout-seed-guard`):** three places in the Messages engine end a history pass on a failed write as if it worked. (1) Sign Out's last flush seeds `history_seed` through `seedHistory` (`MessagesEngine+History.swift:464`); a failed seed transaction ends the pass quietly, and the Sign Out leftovers (`MessagesEngine+Account.swift:2375`) keep `history_out` and `history_forget` but not `history_seed`, so the erase can take messages that never reached the log. This is on `dev` too. (2) `rescanDeletions` (`MessagesEngine+History.swift:398`) reports success after a failed write (`applyDeleted` fails, the pass returns true) and resets the read ladder. (3) In `flushForgets` (`MessagesEngine+History.swift:207`) a failed read of `history_forget`, or a server refusal that may pass, counts as success and resets the flush ladder before the forget is done. Fix: Sign Out does not erase while `history_seed` has rows (or carries them in its leftovers); the rescan and the forget read return failure and go through `retryHistoryAfterWriteFailure`; tests make each write fail and check that nothing is erased or counted as done. **Fixed in TestFlight 2612141316 (b64, dev c1d8aa46e):** owner ruling B (2026-12-14): Sign Out finishes and carries the unseeded rows in its sealed leftovers, sent with that account's own token (docs/decisions.md, "Sign Out carries unseeded history in its leftovers"); the rescan and forget failures go through the retry ladder and never reset it.
+
+- **HIGH, cross-account: a failed account switch can leave A's photo showing until a stream event lands (history-retry-bound tier 1, lead, 2026-12-14; lane `signout-seed-guard`):** `AccountLifecycleTests/anAccountSwitchWithFailedProfilePhotoRemovalNeverShowsOldPhotoToNextAccount` failed at line 4751 (`probe.profile.photoJPEG == nil`) 6 times in 170 runs on the history-retry-bound lane under heavy load on this Mac (load 31 to 38), and 0 in 100 on `dev`; 30 interleaved lane/dev pairs under added load then failed 0 and 0, so it is not lane code. Cause: on the erase/switch path `performEraseLocal` (`MessagesEngine+Account.swift:4353`) clears the profile only by emitting `.profile(MessagesProfile())` on the event stream; the probe and the UI (`MessagesService.swift:173`) read it from that stream, so until the event lands the old account's photo stays. Fix: clear the profile synchronously on the erase/switch path, before the stream event, and keep the test's check strict. **Fixed in TestFlight 2612141316 (b64, dev c1d8aa46e):** the engine keeps the profile it last published, read at once; `MessagesService` reads it on each `.profile` event and when Sign Out or a switch ends, and the test reads it without waiting on the stream (a new test holds the event and checks the photo is already gone).
+
+- **Two Messages tests failed under load (2026-12-12, branch `fix-notif-picture-flake`):**
+  `NotificationPictureTests/aSlowFetchLeavesTheRowAsTextOnTime` asserted a 5 s wall-clock bound
+  (it took 5.5 s on a loaded Mac) and `EngineTests/outboxRetriesWithBackoff` rounded recorded waits
+  that real time had shortened. The product deadline is not wrong: `NotificationPictureLoad.load`
+  takes an injected `sleep` (default `Task.sleep`, unchanged), and the test fires the deadline by
+  hand while the fetch ignores its cancel. The outbox test pins the ladder and checks the waits in
+  drift-tolerant windows, in order. Neither is quarantined. Open: a regression that waits for the
+  cancelled fetch would hang the picture test instead of failing it.
+- **Duo simulator: `press(.home)` and `XCUIDevice.orientation` never reach the app in UI tests (2026-12-12):** fixed on branch `fix-duo-leave-app`. Earlier blamed on simulator sets after `msg-button-taps`, but a scene-lifecycle probe showed it is the Duo simulator itself (measured on both outer and inner screens; the earlier baseline never measured `cut`). Fixed with the shared `leaveAppAndReturn` helper (activates Settings and waits deterministically for background/foreground states), explicit `skipIfDuoRotation()` skips on rotation-dependent tests, and removing `MessagesButtonTapsTests`'s duo-inner `cut=0` exemption.
 - **Group chats get a photo, and any member changes it and the name (2026-12-09):** built on
   branch `group-photo`, not merged or shipped yet. Owner: "I should be able to give group chats a
   profile pic; any member should be able to change it, along with the name." In a group's Info
@@ -589,7 +1656,8 @@ Feedback from testing the app, newest first. Each item stays here until it ships
     nor the suggestion is wrong on dev. It passed 5 of 5 on the iPad Pro 13" simulator (4 on
     template clones, 1 on a simulator made from scratch, the last under heavy load). The failing
     run of 2026-12-06 took 358 s: every step waited 60 s for the app to idle, so the card's 8 s
-    were over before the test looked. That run could not be made to happen again.
+    were over before the test looked. That run could not be made to happen again. Likely the
+    same as the ButtonBar fade stall fixed on dev by ui-buttonbar-idle (2026-12-16), recheck.
   - `AppLinkTests/testALinkAnAppClaimsOpensTheAppAndMakesNoTab`: Maps did take the link; three
     faults in the tests hid it. The fast waits slept the main thread between looks, and XCTest
     brings `XCUIApplication.state` to the main queue, so a wait for Plain to leave the foreground

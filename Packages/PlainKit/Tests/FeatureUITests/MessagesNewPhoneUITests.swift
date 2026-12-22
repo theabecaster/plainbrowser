@@ -1,5 +1,6 @@
 #if os(iOS)
 import BrowserCore
+import DesignSystem
 import Foundation
 import Testing
 import UIKit
@@ -12,6 +13,30 @@ import UIKit
     private let ana = MessagesFixtureModel.id(1)
     private let leo = MessagesFixtureModel.id(2)
     private let mia = MessagesFixtureModel.id(3)
+
+    // MARK: The setup card
+
+    /// The setup card scrolls when its words and buttons outgrow the space (accessibility sizes
+    /// on a short screen): nothing is squeezed. While it fits, it does not scroll.
+    @Test func theSetupCardScrollsOnlyWhenItDoesNotFit() {
+        let short = ListEmptyView(frame: CGRect(x: 0, y: 0, width: 320, height: 160))
+        short.show(setup: .keyMissing, joinAvailable: true)
+        short.layoutIfNeeded()
+        #expect(short.scroll.contentSize.height > short.scroll.bounds.height, "the card is squeezed into the space")
+        let tall = ListEmptyView(frame: CGRect(x: 0, y: 0, width: 320, height: 900))
+        tall.show(setup: .keyMissing, joinAvailable: true)
+        tall.layoutIfNeeded()
+        #expect(tall.scroll.contentSize.height <= tall.scroll.bounds.height + 0.5, "a card that fits scrolls")
+        let startFresh = Self.subview(of: tall, id: "messages.setup.startFresh")
+        #expect(startFresh != nil)
+        #expect((startFresh?.bounds.height ?? 0) >= Metrics.tapTarget, "Start Fresh is smaller than a tap target")
+    }
+
+    private static func subview(of view: UIView, id: String) -> UIView? {
+        if view.accessibilityIdentifier == id { return view }
+        for child in view.subviews { if let found = subview(of: child, id: id) { return found } }
+        return nil
+    }
 
     // MARK: New Message (owner, 2026-12-06)
 
@@ -106,8 +131,10 @@ import UIKit
     @Test func everySetupStateHasItsWords() {
         for setup in [ChatSetup.publishing, .waitingForKey, .keyMissing, .tooManyDevices] {
             #expect(!MessagesWording.setupTitle(setup).isEmpty)
-            #expect(MessagesWording.setupDetail(setup).hasSuffix("."))
         }
+        // While setup works the title says it all; otherwise one line says what decides.
+        for setup in [ChatSetup.publishing, .waitingForKey] { #expect(MessagesWording.setupDetail(setup) == nil) }
+        for setup in [ChatSetup.keyMissing, .tooManyDevices] { #expect(MessagesWording.setupDetail(setup)?.hasSuffix(".") == true) }
         #expect(ChatSetup(.waitingForKey).waits)
         #expect(!ChatSetup(.keyMissing).waits)
     }

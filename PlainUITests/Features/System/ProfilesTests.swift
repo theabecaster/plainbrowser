@@ -24,7 +24,7 @@ final class ProfilesTests: XCTestCase {
 
 
     private func openGallery(_ app: XCUIApplication) -> XCUIElement {
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitFor(timeout: 3))
         return gallery
@@ -182,7 +182,7 @@ final class ProfilesTests: XCTestCase {
     }()
 
     private func tabsValue(_ app: XCUIApplication) -> String {
-        app.buttons["tabs"].firstMatch.value as? String ?? ""
+        app.barTabCount()
     }
 
     private func card(_ gallery: XCUIElement, _ title: String) -> XCUIElement {
@@ -262,7 +262,8 @@ final class ProfilesTests: XCTestCase {
         card(gallery, "Plain Test A").tap()
         app.waitForPage("Page A", timeout: 25)
         XCTAssertEqual(tabsValue(app), "1 tab, Personal")
-        app.typeKey("z", modifierFlags: .command)
+        // A key the simulator never delivered would pass this vacuously: it skips instead.
+        try app.typeKeyReachingPlain("z", modifierFlags: .command)
         // Proves nothing comes back.
         pause(1.0)
         XCTAssertFalse(app.webViews.staticTexts["Page B"].exists, "⌘Z does not bring Work's close here")

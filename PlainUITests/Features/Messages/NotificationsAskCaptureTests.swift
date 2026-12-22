@@ -34,8 +34,9 @@ final class NotificationsAskCaptureTests: XCTestCase {
         app.launchArguments += ["-PlainPassport", "home", "-PlainSystemAccess", "notifications=denied"]
         app.launch()
         pause(4)
-        app.swipeUp()
-        pause(1)
+        // The privacy rows' own Notifications; the Passport's ("passportNotifications") shows only without them.
+        let row = app.descendants(matching: .any)["passportEntry.messages.notifications"].firstMatch
+        XCTAssertTrue(app.scroll(app.descendants(matching: .any)["passport"].firstMatch, until: row), "the Notifications row is on screen")
         shot("notifications-row-off")
         app.terminate()
     }

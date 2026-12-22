@@ -27,19 +27,20 @@ type aiReport struct {
 	Received time.Time
 	State    string
 	Outcome  *string
+	Rev      int
 }
 
 var aiReasons = map[int]string{1: "wrong", 2: "offensive", 3: "harmful", 4: "other"}
 
 func (e *Env) aiReports(ctx context.Context, where string, args ...any) ([]*aiReport, error) {
-	rows, err := e.Pool.Query(ctx, `SELECT report_id, feature, reason, answer, page_url, query, sources, model, platform, received_at, state, outcome
+	rows, err := e.Pool.Query(ctx, `SELECT report_id, feature, reason, answer, page_url, query, sources, model, platform, received_at, state, outcome, rev
 		FROM ai_reports WHERE `+where, args...)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (*aiReport, error) {
 		var r aiReport
-		err := row.Scan(&r.ID, &r.Feature, &r.Reason, &r.Answer, &r.PageURL, &r.Query, &r.Sources, &r.Model, &r.Platform, &r.Received, &r.State, &r.Outcome)
+		err := row.Scan(&r.ID, &r.Feature, &r.Reason, &r.Answer, &r.PageURL, &r.Query, &r.Sources, &r.Model, &r.Platform, &r.Received, &r.State, &r.Outcome, &r.Rev)
 		return &r, err
 	})
 }
@@ -91,7 +92,7 @@ func (e *Env) aiReportShow(ctx context.Context, r *aiReport) error {
 	if r.Outcome != nil {
 		status += " (" + *r.Outcome + ")"
 	}
-	e.printf("AI summary report %s  %s  %s  reason %s  received %s ago\n", r.ID, status, r.Feature, aiReasons[r.Reason], age(e.Clock.Now(), r.Received))
+	e.printf("AI summary report %s  %s  rev %d  %s  reason %s  received %s ago\n", r.ID, status, r.Rev, r.Feature, aiReasons[r.Reason], age(e.Clock.Now(), r.Received))
 	e.printf("Model: %s  Platform: %s\n", devices.Safe(r.Model), r.Platform)
 	if r.Query != nil {
 		e.printf("Search: %s\n", devices.Safe(*r.Query))
@@ -115,14 +116,9 @@ func (e *Env) aiReportShow(ctx context.Context, r *aiReport) error {
 // aiReportClose is `reports close` for an AI report: no_action only,
 // since an AI report names no account to ban. A prompt or filter change
 // goes in the next build; the note says which.
-func (e *Env) aiReportClose(ctx context.Context, r *aiReport, outcome, text string) error {
+func (e *Env) aiReportClose(ctx context.Context, r *aiReport, outcome, text string, rev *int) error {
 	if outcome != "no_action" {
 		return errors.New("refused: an AI summary report names no account; close it with --outcome no_action and a --note")
 	}
-	if _, err := e.Pool.Exec(ctx, `UPDATE ai_reports SET state = 'closed', outcome = $2, closed_at = $3 WHERE report_id = $1`,
-		r.ID, outcome, e.Clock.Now()); err != nil {
-		return err
-	}
-	e.printf("closed: %s\n", outcome)
-	return e.logRow(ctx, "reports close "+outcome, nil, &r.ID, nil, text)
+	return e.closeReport(ctx, closing{table: "ai_reports", idColumn: "report_id", id: r.ID}, outcome, text, rev)
 }

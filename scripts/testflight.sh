@@ -16,6 +16,14 @@
 #                  (docs/app-store-submission.md, "The 1.0 build")
 #   --dry-run      check the setup with read-only calls; builds, uploads and changes nothing
 #
+# The cut: docs/help/releases/next.md (Plain Team's release notes) becomes <build>.md and a fresh
+# next.md starts; refused when next.md has no lines. --dry-run only says it would.
+#
+# The phone check (scripts/phone-check.sh; docs/testing.md, "The phone check") runs on the test
+# iPhone beside every archive and is waited for before the upload (at most 10 minutes): a crash or
+# a failed check stops the upload; the phone away, locked or not paired is said loudly and the cut
+# goes on. An Xcode Cloud build uploads by itself, so the check is waited for before it starts.
+#
 # Settings come from the environment or scripts/local.env: ASC_KEY_ID, ASC_ISS, optional ASC_KEY,
 # TESTFLIGHT_APP_ID, TESTFLIGHT_GROUP_ID, and for --cloud and --auto XCODE_CLOUD_WORKFLOW_ID and
 # TESTFLIGHT_INTERNAL_GROUP_ID. See docs/development.md, TestFlight and Xcode Cloud.
@@ -58,6 +66,13 @@ BUILD=${BUILD:-$(date +%y%m%d%H%M)}
 NOTES=$(<$NOTES_FILE)
 [[ -n ${NOTES//[[:space:]]/} ]] || die "$NOTES_FILE is empty"
 (( ${#NOTES} <= 4000 )) || die "notes have ${#NOTES} characters; App Store Connect takes 4000"
+# Plain Team's release notes (docs/help/releases, docs/research/team-assistant-next.md §1): the cut
+# renames next.md to <build>.md and starts a fresh one. A build whose next.md has no lines is not
+# cut: every build's note says what it changed.
+HB="${0:A:h}/help-build.sh" CUT=0 NOTE_LINES=0
+if (( ! SKIP_UPLOAD )); then
+  NOTE_LINES=$("$HB" --cut-check) || die "docs/help/releases/next.md has no lines, or a bad one: add one per user-visible change (docs/help/releases/README.md)"
+fi
 # Cookie banner rules get fixes almost daily: say so when the bundled ones are behind. A warning
 # only; it never stops a release (docs/workflow.md, Land).
 "${0:A:h}/../tools/autoconsent/check.sh" || true
@@ -194,6 +209,24 @@ if [[ $WHERE == cloud ]]; then
   fi
 fi
 [[ $WHERE == cloud ]] || use_group $TESTFLIGHT_GROUP_ID
+# Plain Team's help ships only once the lead has read what changed in it since the last TestFlight
+# build (scripts/help-build.sh --diff, then --approve; docs/research/team-friend-design.md §5.2).
+# Checked once the build's place is known. Xcode Cloud archives the committed bundle unstamped, so
+# an article not out yet (exit 3) sends an --auto build here, where stamping leaves it out.
+if (( ! SKIP_UPLOAD )); then
+  help_rc=0
+  if [[ $WHERE == cloud ]]; then "${0:A:h}/help-build.sh" --gate --cloud || help_rc=$?
+  else "${0:A:h}/help-build.sh" --gate || help_rc=$?; fi
+  if (( help_rc == 3 && CLOUD_FALLBACK )); then
+    WHERE=local; use_group $TESTFLIGHT_GROUP_ID; say "help not out yet is in the bundle: archiving here, where the build leaves it out"
+  elif (( help_rc == 3 )); then
+    die "--cloud would ship help that is not out yet; archive here (no --cloud) to leave it out"
+  elif (( help_rc )); then
+    die "the help changed and is not approved: scripts/help-build.sh --diff, then --approve"
+  fi
+fi
+# Plain Team's eval numbers (smoke, retrieval) never block a TestFlight build: they gate turning
+# production's AI on (plain-team check-config; docs/messages-prod-deploy.md §11).
 if [[ $WHERE == cloud ]]; then say "Xcode Cloud build of $BRANCH $(git rev-parse --short HEAD) for $APP, group ${GROUP% *}"
 else say "build $BUILD of $BRANCH $(git rev-parse --short HEAD) for $APP, group ${GROUP% *}"; fi
 
@@ -201,6 +234,11 @@ else say "build $BUILD of $BRANCH $(git rev-parse --short HEAD) for $APP, group 
 if (( DRY )); then
   [[ -z $(git status --porcelain) ]] || say "note: uncommitted changes would ship"
   (( STORE )) && say "App Store version $STORE_VERSION has $STORE_NOW; this build would take its place (never submitted from here)"
+  if (( ! SKIP_UPLOAD )); then
+    say "would run the phone check on the test iPhone beside the archive and wait for it before the upload"
+    if [[ $WHERE == cloud ]]; then say "would rename docs/help/releases/next.md ($NOTE_LINES lines) to <Xcode Cloud's build>.md, start a fresh next.md and write the bot's help for that build"
+    else say "would rename docs/help/releases/next.md ($NOTE_LINES lines) to $BUILD.md, start a fresh next.md and write the bot's help-$BUILD.json"; fi
+  fi
   [[ $WHERE == cloud ]] || (( SKIP_UPLOAD )) || [[ -z $(build_state) ]] || die "build $BUILD already exists; pick a higher number"
   if [[ $WHERE == cloud ]] && ! node scripts/xcode-cloud.mjs start "$BRANCH" --dry-run; then
     (( CLOUD_FALLBACK )) || die "Xcode Cloud can't start"
@@ -211,8 +249,16 @@ if (( DRY )); then
 fi
 
 OUT=build/testflight
+# The phone check's own folder: $OUT is cleared again when Xcode Cloud can't start and this Mac archives.
+PHONE=build/testflight-phone
+source "${0:A:h}/lib/phone-gate.zsh"
 if [[ $WHERE == cloud ]]; then
   rm -rf $OUT; mkdir -p $OUT
+  phone_gate_start $PHONE ${PWD:t}
+  trap phone_gate_stop EXIT
+  say "waiting for the phone check before Xcode Cloud builds and uploads (at most 10 minutes; $PHONE)"
+  phone_gate_wait || die "$(phone_gate_words). Not built or uploaded ($PHONE)"
+  trap - EXIT
   if node scripts/xcode-cloud.mjs start "$BRANCH" > $OUT/cloud.log 2>&1; then
     cat $OUT/cloud.log; RUN=$(tail -1 $OUT/cloud.log)
   else
@@ -233,6 +279,9 @@ if [[ $WHERE == cloud ]]; then
   [[ $BUILT == $(git rev-parse HEAD) ]] \
     || die "run $RUN built ${BUILT/unknown/an unreported commit}, not HEAD; build $BUILD went to no group"
   say "Xcode Cloud uploaded build $BUILD"
+  "$HB" --cut $BUILD || say "note: could not cut the release notes for build $BUILD (scripts/help-build.sh --cut $BUILD)"
+  "$HB" --bot $BUILD && say "the bot's help for build $BUILD: tools/plain-friends/help/help-$BUILD.json, with docs/help/releases and help-dev.json (commit them)" \
+    || say "note: could not write the bot's help for build $BUILD (scripts/help-build.sh --bot $BUILD)"
   git tag "tf/$BUILD" HEAD && git push -q origin "tf/$BUILD" || say "note: could not tag tf/$BUILD"
   rm -rf $OUT
 elif (( ! SKIP_UPLOAD )); then
@@ -241,6 +290,11 @@ elif (( ! SKIP_UPLOAD )); then
   [[ -n $TEAM ]] || die "no DEVELOPMENT_TEAM in Config/Signing.local.xcconfig"
   AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$ASC_KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISS")
   rm -rf $OUT; mkdir -p $OUT
+  # The project once, before the phone check builds beside the archive (nothing regenerates it after).
+  xcodegen generate --quiet
+  # Once per cut: a fall back from Xcode Cloud already has its verdict.
+  phone_gate_start $PHONE ${PWD:t}
+  say "phone check on the test iPhone beside the archive ($PHONE)"
   cat > $OUT/ExportOptions.plist <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -252,19 +306,36 @@ elif (( ! SKIP_UPLOAD )); then
   <key>manageAppVersionAndBuildNumber</key><false/>
 </dict></plist>
 EOF
-  xcodegen generate --quiet
+  # The archive gets the help stamped with this build (articles not out yet left out), and the bot
+  # gets its copy with this build's release note; the committed dev bundle comes back after the
+  # archive, whatever happens, and the note goes back to next.md unless the upload succeeds.
+  HELP_JSON=Packages/PlainKit/Sources/FeatureUI/Resources/help.json
+  cp $HELP_JSON $OUT/help.json.dev
+  restore_help() { [[ -f $OUT/help.json.dev ]] && mv -f $OUT/help.json.dev $HELP_JSON; return 0; }
+  uncut_notes() { (( CUT )) && { "$HB" --uncut $BUILD; rm -f tools/plain-friends/help/help-$BUILD.json; }; CUT=0; return 0; }
+  trap 'phone_gate_stop; restore_help; uncut_notes' EXIT
+  trap 'phone_gate_stop; restore_help; uncut_notes; exit 130' INT TERM
+  "$HB" --cut $BUILD || die "could not cut the release notes for build $BUILD"
+  CUT=1
+  "$HB" --build $BUILD || die "could not stamp the help for build $BUILD"
   say "archiving (log: $OUT/archive.log)"
   xcodebuild -project Plain.xcodeproj -scheme Plain -configuration Release -destination 'generic/platform=iOS' \
       -archivePath $OUT/Plain.xcarchive -derivedDataPath build/device "${AUTH[@]}" \
       CURRENT_PROJECT_VERSION=$BUILD archive > $OUT/archive.log 2>&1 \
     || { grep -E 'error:' $OUT/archive.log | sort -u | head -20; die "archive failed"; }
+  restore_help; trap 'phone_gate_stop; uncut_notes' EXIT; trap 'phone_gate_stop; uncut_notes; exit 130' INT TERM
+  say "waiting for the phone check (at most 10 minutes from its start)"
+  phone_gate_wait || die "$(phone_gate_words). Not uploaded ($PHONE)"
+  trap uncut_notes EXIT; trap 'uncut_notes; exit 130' INT TERM
   say "uploading (log: $OUT/upload.log)"
   xcodebuild -exportArchive -archivePath $OUT/Plain.xcarchive -exportOptionsPlist $OUT/ExportOptions.plist \
       -exportPath $OUT/export "${AUTH[@]}" > $OUT/upload.log 2>&1 \
     || { grep -iE 'error' $OUT/upload.log | sort -u | head -20; die "upload failed"; }
+  CUT=0; trap - EXIT INT TERM
   rm -rf $OUT/Plain.xcarchive $OUT/export
   # The tag marks what each build contains, so the next build's notes start from it.
   git tag "tf/$BUILD" HEAD && git push -q origin "tf/$BUILD" || say "note: could not tag tf/$BUILD"
+  say "the bot's help for build $BUILD: tools/plain-friends/help/help-$BUILD.json, with docs/help/releases and help-dev.json (commit them)"
 fi
 
 ID="" ST=""

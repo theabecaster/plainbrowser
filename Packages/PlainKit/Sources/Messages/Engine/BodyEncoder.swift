@@ -18,11 +18,28 @@ enum BodyEncoder {
     /// `mentions` (the ids an older build pings by `@handle`) and `ranges` (`mention_ranges`,
     /// counted in `text` as given: pass text already cleaned when there are ranges,
     /// `MentionedText`).
-    static func text(_ text: String, mentions: [ID16] = [], ranges: [MentionRange] = []) -> Data {
+    static func text(_ text: String, mentions: [ID16] = [], ranges: [MentionRange] = [], countdown: CountdownBody.Countdown? = nil, change: CountdownBody.Change? = nil) -> Data {
         var o: [String: Any] = ["t": "text", "text": clean(text)]
-        if !mentions.isEmpty { o["mentions"] = mentions.map(\.uuidString) }
-        put(ranges, into: &o)
+        // A change carries no mentions (chat-timer-plan §13.1).
+        if !mentions.isEmpty, change == nil { o["mentions"] = mentions.map(\.uuidString) }
+        if change == nil { put(ranges, into: &o) }
+        if let countdown { o[CountdownBody.member] = countdownMember(countdown) }
+        if let change {
+            switch change {
+            case .extend(let target):
+                o[CountdownBody.changeMember] = ["target": target.uuidString.lowercased(), "add_s": NSNumber(value: MessagesRules.countdownExtendSeconds)]
+            case .cancel(let target):
+                o[CountdownBody.changeMember] = ["target": target.uuidString.lowercased(), "cancel": true]
+            }
+        }
         return json(o)
+    }
+
+    /// The `countdown` member (chat-timer-plan §5.1, §14 T25).
+    static func countdownMember(_ c: CountdownBody.Countdown) -> [String: Any] {
+        var o: [String: Any] = ["duration_s": NSNumber(value: c.durationS)]
+        if let line = c.line { o["line"] = NSNumber(value: line) }
+        return o
     }
 
     /// `mention_ranges` (design §4.1), only beside a text they count.
@@ -77,6 +94,8 @@ enum BodyEncoder {
         var durationMs: UInt64?
         /// The picture's attachment ref, as the JSON object of protocol §9 ("Attachment ref").
         var imageRef: Data?
+        /// A mention card (comment mentions, design §2.1): `mention` with its `page`, when kept.
+        var mention: CardMention?
     }
 
     private static func cardMembers(_ card: Card) -> [String: Any] {
@@ -93,13 +112,19 @@ enum BodyEncoder {
         if let video = card.video { o["video"] = video }
         if let d = card.durationMs { o["duration_ms"] = NSNumber(value: d) }
         if let ref = card.imageRef, let image = try? JSONSerialization.jsonObject(with: ref) { o["image"] = image }
+        if let mention = card.mention {
+            var m: [String: Any] = [:]
+            if let page = mention.page { m["page"] = page }
+            o[CardMention.member] = m
+        }
         return o
     }
 
-    static func card(_ card: Card, text: String?, ranges: [MentionRange] = []) -> Data {
+    static func card(_ card: Card, text: String?, ranges: [MentionRange] = [], countdown: CountdownBody.Countdown? = nil) -> Data {
         var o = cardMembers(card)
         o["t"] = "card"
         if let text, !text.isEmpty { o["text"] = clean(text) }
+        if let countdown { o[CountdownBody.member] = countdownMember(countdown) }
         put(ranges, into: &o)
         return json(o)
     }
@@ -134,8 +159,10 @@ enum BodyEncoder {
         return json(o)
     }
 
-    static func reaction(target: ID16, targetAuthor: ID16, emoji: String, remove: Bool) -> Data {
-        json(["t": "reaction", "target": target.uuidString, "target_author": targetAuthor.uuidString, "emoji": emoji, "remove": remove])
+    static func reaction(target: ID16, targetAuthor: ID16, emoji: String, remove: Bool, answer: CountdownAnswer? = nil) -> Data {
+        var o: [String: Any] = ["t": "reaction", "target": target.uuidString, "target_author": targetAuthor.uuidString, "emoji": emoji, "remove": remove]
+        if let answer, !remove { o[CountdownBody.answerMember] = answer.rawValue }
+        return json(o)
     }
 
     /// An edit carries the new text's ranges; none means the new text has none (design §4.1).
@@ -213,8 +240,11 @@ enum BodyEncoder {
         json(["t": "sync", "op": "prefs", "read_receipts": readReceipts])
     }
 
-    static func syncDeleteConversation(_ conversation: ID16, throughSeq: UInt64) -> Data {
-        json(["t": "sync", "op": "delete_conversation", "conversation_id": conversation.uuidString, "through_seq": NSNumber(value: throughSeq)])
+    static func syncDeleteConversation(_ conversation: ID16, throughSeq: UInt64, deleteID: ID16) -> Data {
+        json([
+            "t": "sync", "op": "delete_conversation", "conversation_id": conversation.uuidString, "through_seq": NSNumber(value: throughSeq),
+            "delete_id": deleteID.uuidString,
+        ])
     }
 
     /// "@ana scanned your code." (docs/research/messages-share-profile.md §5.4). A kind

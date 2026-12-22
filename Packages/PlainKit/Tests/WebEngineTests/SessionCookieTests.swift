@@ -315,5 +315,96 @@ struct SessionCookieTests {
         #expect(await vault.write([saved], epoch: epoch) == false)
         #expect(await vault.read() == .cookies([]))
     }
+
+    /// What the launch check's request for every cookie costs with a big cookie jar (opt-in:
+    /// `PLAIN_COOKIE_COST=<cookies>`, `TEST_RUNNER_PLAIN_COOKIE_COST` through xcodebuild). It
+    /// prints the wall time of `allCookies()` and of the old `cookies(for:)` marker request, and
+    /// the longest the main thread went without running a 1 ms tick meanwhile.
+    @Test(.enabled(if: (Int(ProcessInfo.processInfo.environment["PLAIN_COOKIE_COST"] ?? "") ?? 0) > 0))
+    func theLaunchCheckCostWithABigCookieJar() async throws {
+        let count = Int(ProcessInfo.processInfo.environment["PLAIN_COOKIE_COST"] ?? "") ?? 0
+        let setup = try await Setup()
+        let store = setup.makeStore()
+        let cookies = store.httpCookieStore
+        for index in 0..<count {
+            let cookie = try #require(HTTPCookie(properties: [
+                .name: "c\(index % 20)", .value: String(repeating: "v", count: 40),
+                .domain: "site\(index / 20).example", .path: "/", .maximumAge: "3600",
+            ]))
+            await cookies.setCookie(cookie)
+        }
+        #expect(await cookies.allCookies().count == count)
+
+        /// The main thread's ticks: the longest gap between two is how long it was held.
+        @MainActor final class Ticks {
+            var last = ContinuousClock.now, gap = Duration.zero, running = true
+        }
+        func ms(_ d: Duration) -> Double { Double(d.components.seconds) * 1000 + Double(d.components.attoseconds) / 1e15 }
+        func measure(_ call: @escaping @MainActor () async -> Int) async -> (ms: Double, mainGapMs: Double) {
+            let ticks = Ticks()
+            let ticker = Task { @MainActor in
+                while ticks.running {
+                    let now = ContinuousClock.now
+                    ticks.gap = max(ticks.gap, now - ticks.last)
+                    ticks.last = now
+                    try? await Task.sleep(for: .milliseconds(1))
+                }
+            }
+            let start = ContinuousClock.now
+            _ = await call()
+            let took = ContinuousClock.now - start
+            // The stretch since the last tick counts too: a stall at the end would hide there.
+            ticks.gap = max(ticks.gap, ContinuousClock.now - ticks.last)
+            ticks.running = false
+            await ticker.value
+            return (ms(took), ms(ticks.gap))
+        }
+        for round in 1...3 {
+            // What the check and the restore do with the answer, not the request alone.
+            let all = await measure { await cookies.allCookies().filter { SavedCookie(keyOf: $0).isMarker }.count }
+            let keys = await measure { Set(await cookies.allCookies().map { SavedCookie(keyOf: $0).key }).count }
+            let one = await measure { await cookies.cookies(for: SessionCookieKeeper.markerURL).count }
+            print("cookie-cost round \(round), \(count) cookies: check \(all.ms) ms (main thread's longest gap \(all.mainGapMs) ms), restore's keys \(keys.ms) ms (gap \(keys.mainGapMs) ms), cookies(for:) \(one.ms) ms (gap \(one.mainGapMs) ms)")
+        }
+        await setup.cleanUp()
+    }
+
+    /// The launch crash (docs/decisions.md, "The launch cookie check asks for every cookie"), at
+    /// WebKit's level. Opt-in and run alone (`PLAIN_COOKIE_CRASH_PROOF=url` or `all`,
+    /// `TEST_RUNNER_PLAIN_COOKIE_CRASH_PROOF` through xcodebuild): the request must be the
+    /// process's first, made before WebKit has read the app-bound domains, as the keeper's launch
+    /// check is. Right after the request the main thread fills its stack with junk, where a
+    /// request that carries a URL left the URL WebKit's message points to. `url` asks for one
+    /// URL's cookies, as the old check did; `all` asks for every cookie, as the check does now.
+    @Test(.enabled(if: ["url", "all"].contains(ProcessInfo.processInfo.environment["PLAIN_COOKIE_CRASH_PROOF"] ?? "")))
+    func aFirstCookieRequestSurvivesTheStackBeingReusedWhileWebKitWaits() async throws {
+        let byURL = ProcessInfo.processInfo.environment["PLAIN_COOKIE_CRASH_PROOF"] == "url"
+        @MainActor final class Answer { var count: Int? }
+        let answer = Answer()
+        let setup = try await Setup()
+        let cookies = setup.makeStore().httpCookieStore
+        if byURL {
+            cookies.getCookies(for: SessionCookieKeeper.markerURL) { answer.count = $0.count }
+        } else {
+            cookies.getAllCookies { answer.count = $0.count }
+        }
+        Self.scribbleStack(depth: 96)
+        try await waitUntil("answered") { answer.count != nil }
+        #expect(answer.count == 0)
+        await setup.cleanUp()
+    }
+
+    /// Fills about 48 KB of the main thread's stack below the caller with 0x41.
+    @inline(never)
+    private static func scribbleStack(depth: Int) {
+        withUnsafeTemporaryAllocation(of: UInt64.self, capacity: 64) { buffer in
+            buffer.initialize(repeating: 0x4141_4141_4141_4141)
+            if depth > 0 { scribbleStack(depth: depth - 1) }
+            // Kept, so no optimizer drops the writes.
+            scribbleSum &+= buffer.reduce(0, &+)
+        }
+    }
+
+    nonisolated(unsafe) private static var scribbleSum: UInt64 = 0
 }
 #endif

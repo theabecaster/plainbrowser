@@ -94,6 +94,10 @@ struct TranslationTests {
                 <iframe id=frame src="/fr-frame" style="width:300px;height:120px"></iframe>
                 """
             return .html(Pages.page(title: "Cadres", body: body).replacingOccurrences(of: "<html>", with: "<html lang=fr>"))
+        case "/fr-hidden":
+            // The page's text is all in a part that is not shown (a menu, a closed panel).
+            let body = "<div style='display:none'><p id=hidden>Un long texte en français, caché dans un panneau fermé, avec beaucoup de mots.</p></div>"
+            return .html(Pages.page(title: "Caché", body: body).replacingOccurrences(of: "<html>", with: "<html lang=fr>"))
         case "/fr-frame":
             return .html(Pages.page(title: "Cadre", body: "<p id=inner>Un texte dans un cadre</p>"))
         case "/fr-huge":
@@ -223,6 +227,68 @@ struct TranslationTests {
         try await waitUntil("failed") { failed != nil }
         #expect(tab.translation == .original)
         #expect(try await text("title", in: harness, tab: tab) == "Bienvenue sur notre site")
+    }
+
+    /// W5: a page whose text is all hidden has nothing near the screen to translate: the first
+    /// pass ends at its first check, and the tab leaves Translating (Show Original works).
+    @Test func aPageWithOnlyHiddenTextLeavesTranslating() async throws {
+        let translator = FakeTranslator()
+        let (harness, tab) = try await makeHarness(translator)
+        defer { harness.cleanUp() }
+        try await harness.load("/fr-hidden", in: tab)
+        try await waitUntil("language") { tab.translationTarget != nil }
+        tab.translate()
+        try await waitUntil("first pass done") { tab.translation == .translated }
+        tab.showOriginal()
+        #expect(tab.translation == .original)
+    }
+
+    /// W5: a start script that throws never reports: the tab goes back to its original and the
+    /// shell hears of the failure, so a later Translate Page can run.
+    @Test func aStartThatThrowsFails() async throws {
+        let translator = FakeTranslator()
+        let (harness, tab) = try await makeHarness(translator)
+        defer { harness.cleanUp() }
+        var failed: Tab?
+        harness.pool.onTranslationFailed = { failed = $0 }
+        try await harness.load("/fr", in: tab)
+        try await waitUntil("language") { tab.translationTarget != nil }
+        let slot = try #require(harness.pool.slot(for: tab))
+        slot.translation.startSourceForTests = "throw new Error('start failed');"
+        tab.translate()
+        try await waitUntil("failed") { failed != nil }
+        #expect(tab.translation == .original)
+        #expect(tab.followsTranslation == nil)
+
+        slot.translation.startSourceForTests = nil
+        tab.translate()
+        try await waitUntil("translated") { tab.translation == .translated }
+    }
+
+    /// W5: a first pass that never reports (the start script runs, but neither `translated` nor
+    /// `failed` comes) times out: the tab is back on its original, says it failed, and a later
+    /// Translate Page works.
+    @Test func aFirstPassThatNeverReportsTimesOut() async throws {
+        let translator = FakeTranslator()
+        let (harness, tab) = try await makeHarness(translator)
+        defer { harness.cleanUp() }
+        var failed: Tab?
+        harness.pool.onTranslationFailed = { failed = $0 }
+        try await harness.load("/fr", in: tab)
+        try await waitUntil("language") { tab.translationTarget != nil }
+        let slot = try #require(harness.pool.slot(for: tab))
+        slot.translation.startSourceForTests = "void 0;"
+        slot.translation.firstPassTimeoutForTests = .milliseconds(300)
+        tab.translate()
+        #expect(tab.translation == .translating)
+        try await waitUntil("timed out") { failed != nil }
+        #expect(tab.translation == .original)
+        #expect(tab.followsTranslation == nil)
+
+        slot.translation.startSourceForTests = nil
+        slot.translation.firstPassTimeoutForTests = nil
+        tab.translate()
+        try await waitUntil("translated") { tab.translation == .translated }
     }
 
     /// A page a parent's Screen Time limit covers is never translated: nothing is asked of the

@@ -51,7 +51,7 @@ final class PostViewerCaptureTests: XCTestCase {
         shot("strip-close-5-closed")
 
         // Within the minute: the page was kept, so the post is there as the zoom lands.
-        card(in: app).tap()
+        app.tapMiddle(of: card(in: app))
         XCTAssertTrue(viewer.waitFor(timeout: 10))
         pause(0.8)
         logReady("instagram-post-warm", in: app)
@@ -156,8 +156,9 @@ final class PostViewerCaptureTests: XCTestCase {
     private func leavesForApp(_ app: XCUIApplication) -> Bool {
         XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitFor(timeout: 30))
         pause(2)
+        closeSearchField(app)
         guard card(in: app).waitFor(timeout: 5) else { return false }
-        card(in: app).tap()
+        app.tapMiddle(of: card(in: app))
         pause(3)
         guard app.state != .runningForeground else {
             // Still in Plain: back to the chat, for `openCard`.
@@ -167,6 +168,14 @@ final class PostViewerCaptureTests: XCTestCase {
         }
         app.terminate()
         return true
+    }
+
+    /// Beside a side pane the launch's new tab keeps its address field focused, and its search
+    /// sheet covers the pane: a tap on the card only closed the field (dev, 2026-12-10).
+    private func closeSearchField(_ app: XCUIApplication) {
+        guard app.keyboards.firstMatch.exists else { return }
+        app.closeSearchSheet()
+        pause(1)
     }
 
     /// The card's own button: the list under the conversation also names Ivy Tran.
@@ -180,10 +189,12 @@ final class PostViewerCaptureTests: XCTestCase {
         let conversation = app.descendants(matching: .any)["chat.conversation"].firstMatch
         XCTAssertTrue(conversation.waitFor(timeout: 30))
         pause(2)
+        closeSearchField(app)
         let card = card(in: app)
         XCTAssertTrue(card.waitFor(timeout: 5), "the card is on screen")
         if let strip { shot("\(strip)-1-card") }
-        card.tap()
+        // Through the window: on the Duo's inner screen the card's own hit point is not found.
+        app.tapMiddle(of: card)
         if let strip {
             pause(0.15)
             shot("\(strip)-2-zoom")

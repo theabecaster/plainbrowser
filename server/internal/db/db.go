@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -93,6 +94,10 @@ func Tx(ctx context.Context, pool Beginner, opts pgx.TxOptions, fn func(pgx.Tx) 
 		if err == nil || !Retryable(err) {
 			return err
 		}
+		var pg interface{ SQLState() string }
+		if errors.As(err, &pg) && pg.SQLState() == "40P01" {
+			deadlocks.Add(1)
+		}
 		if attempt >= MaxRetries {
 			return fmt.Errorf("%w: %w", ErrRetriesExhausted, err)
 		}
@@ -121,8 +126,38 @@ func runTx(ctx context.Context, pool Beginner, opts pgx.TxOptions, fn func(pgx.T
 	if err = fn(tx); err != nil {
 		return err
 	}
+	if f, ok := ctx.Value(finishKey{}).(Finish); ok {
+		rollback, err := f(ctx, tx)
+		if err != nil || rollback {
+			return err
+		}
+	}
 	return tx.Commit(ctx)
 }
+
+// Finish runs at the end of every transaction Tx runs with a context that
+// carries it (WithFinish), once fn succeeded and before the commit. An
+// error rolls the transaction back and is Tx's error; rollback rolls it
+// back and Tx returns nil, as if it committed: a command run this way (a
+// moderation write's dry run) goes through its whole path and keeps none
+// of it.
+type Finish func(ctx context.Context, tx pgx.Tx) (rollback bool, err error)
+
+type finishKey struct{}
+
+// WithFinish returns ctx carrying f for every transaction Tx runs with it.
+func WithFinish(ctx context.Context, f Finish) context.Context {
+	return context.WithValue(ctx, finishKey{}, f)
+}
+
+// deadlocks counts the transactions Tx ran again after Postgres broke a
+// deadlock: zero on paths that keep modevents' lock order.
+var deadlocks atomic.Int64
+
+// Deadlocks is how many transactions Tx ran again after a deadlock since
+// the process started. Tests read it before and after paths that must
+// never deadlock.
+func Deadlocks() int64 { return deadlocks.Load() }
 
 // Retryable reports a deadlock (40P01) or serialization failure (40001).
 func Retryable(err error) bool {

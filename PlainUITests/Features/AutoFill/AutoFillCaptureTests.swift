@@ -141,11 +141,12 @@ final class AutoFillCaptureTests: XCTestCase {
         XCTAssertTrue(app.buttons["menu.settings"].waitFor(timeout: 3))
         app.buttons["menu.settings"].tap()
         let row = app.buttons["settings.autoFill"]
-        // Further down the list than a short screen shows.
-        for _ in 0..<5 where !row.waitFor(timeout: 2) {
-            let list = app.collectionViews.firstMatch
-            (list.exists ? list : app).swipeUp()
-        }
+        // Further down the list than a short screen shows. The sheet is swiped, not the first
+        // collection view: on a wide screen that is the tab strip, and Settings never scrolled
+        // (matrix row duo-inner, 2026-12-11).
+        let sheet = app.otherElements["settingsSheet"]
+        XCTAssertTrue(sheet.waitFor(timeout: 3))
+        for _ in 0..<5 where !row.waitFor(timeout: 2) { sheet.swipeUp() }
         XCTAssertTrue(row.waitFor(timeout: 2))
         pause(0.6)
         attachEveryScreen("autofill-settings-row")
@@ -236,10 +237,8 @@ final class AutoFillCaptureTests: XCTestCase {
     func testCapturePrivate() throws {
         let app = try launch()
         open("/checkout", in: app)
-        let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitFor(timeout: 5))
-        tabs.press(forDuration: 1.0)
-        let action = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", L("New Private Tab"))).firstMatch
+        app.openTabsMenu()
+        let action = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Private Tab'")).firstMatch
         // The matrix's folded Duo row does not open the tabs button's menu on a press; the bar
         // in a private tab is the same view on every row, and the other rows capture it.
         guard action.waitFor(timeout: 3) else { throw XCTSkip("the tabs menu did not open on this row") }

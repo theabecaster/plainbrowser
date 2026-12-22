@@ -102,7 +102,8 @@ public enum Signposts {
     /// Interval: a finger dragging the search sheet down, from the drag's start to its release
     /// ("collapsed" or "kept").
     public static let searchSheetDrag: StaticString = "urlBar.sheetDrag"
-    /// Event: an option in the empty field was used ("mic", "micStop", "browseArm", "browseDisarm").
+    /// Event: an option in the empty field was used ("mic", "micStop", "browseArm", "browseDisarm"), or
+    /// the microphone acted by itself ("micNudge", "micEnd").
     public static let fieldOption: StaticString = "urlBar.fieldOption"
     /// Event: the address field's inline completion was used: "accept" (Right Arrow, End or Tab),
     /// "dismiss" (Escape or Forward Delete), "backspace" (taken away), "return" (Return opened it).
@@ -127,6 +128,8 @@ public enum Signposts {
     /// suggestions, laying them out, starting their animation). Main-thread work per update; a
     /// keystroke makes one or more updates (local pages, then the engine's suggestions).
     public static let suggestionsApply: StaticString = "search.suggestionsApply"
+    /// Event: the user began scrolling the search sheet's rows (one event per drag begin).
+    public static let suggestionsScroll: StaticString = "search.suggestionsScroll"
     /// Interval from the toolbar starting to collapse or expand to it settling.
     public static let toolbarCollapse: StaticString = "toolbar.collapse"
     /// Interval: one toolbar snap, from the finger lifting (or a tap or load expanding the bar) to
@@ -142,6 +145,10 @@ public enum Signposts {
     /// Event: the tab strip, part way under the top bar's band with the bar already out, comes the
     /// rest of the way out in its own spring (another tab shown, the reader asking for the tabs).
     public static let stripRelease: StaticString = "toolbar.stripRelease"
+    /// Event: a move up the page under the top bar brings the tucked tab strip back with the bar
+    /// (the reader's drag passed `FixedChoices.stripRevealDragTravel`, or an upward flick let go).
+    /// Message: "drag" or "flick".
+    public static let stripScrollReveal: StaticString = "toolbar.stripScrollReveal"
     /// Event: the status items fade out with the top bar's collapse, or back in as it expands
     /// ("hidden", "shown"; the Duo's inner screen).
     public static let statusItems: StaticString = "toolbar.statusItems"
@@ -185,7 +192,8 @@ public enum Signposts {
     public static let darkPagesSuggestion: StaticString = "page.darkPagesSuggestion"
     /// Event: the user turned cookie banner handling off ("off") or back on ("on") for a site.
     public static let cookieBannersToggle: StaticString = "page.cookieBanners"
-    /// Event: the cookie banner engine answered a banner ("rejected") or gave up ("failed").
+    /// Event: the cookie banner engine answered a banner ("rejected"), only hid it ("hidden") or
+    /// gave up ("failed").
     public static let cookieBannerAnswered: StaticString = "cookieBanners.answered"
     /// Event: the cookie banner engine went into a page, and why ("site rule", "host", "page").
     public static let cookieBannerEngine: StaticString = "cookieBanners.engine"
@@ -375,6 +383,9 @@ public enum Signposts {
     /// Interval: closing a tab (button, flick in the gallery, `window.close()`), until the next
     /// tab is on screen.
     public static let tabClose: StaticString = "tab.close"
+    /// Interval: a tab's close motion from the input to rest. The message names the surface:
+    /// strip, sidebar, page (the gallery's is galleryCardClose).
+    public static let tabCloseMotion: StaticString = "tab.closeMotion"
     /// Interval: choosing a tab (gallery, bar swipe, sidebar), until its page is on screen.
     public static let tabSelect: StaticString = "tab.select"
     /// Interval: the auto-archive check at launch or on returning to the foreground, until the
@@ -406,6 +417,10 @@ public enum Signposts {
     /// Event right after `tab.swipe` ends: where it landed, "switched" (the neighbour tab),
     /// "stayed", "newTab" (past the last tab) or "cancelled".
     public static let tabSwipeEnd: StaticString = "tab.swipeEnd"
+    /// Event: Previous Tab or Next Tab picked from the tabs menu ("previous" or "next").
+    public static let tabsMenuSwitch: StaticString = "tab.menuSwitch"
+    /// Event: Previous Tab or Next Tab run from the pill's accessibility actions ("previous" or "next").
+    public static let pillAccessibilitySwitch: StaticString = "tab.pillAccessibilitySwitch"
     /// Event: the tab gallery opened from the tabs button ("button") or a swipe up from the address
     /// bar ("swipe"); the page then zooms into its card under `gallery.show`.
     public static let galleryOpen: StaticString = "gallery.open"
@@ -489,7 +504,8 @@ public enum Signposts {
     public static let galleryShowFirstFrame: StaticString = "gallery.showFirstFrame"
     /// Interval: the same for `gallery.openTab`, from the card's tap to its first moved frame.
     public static let galleryOpenTabFirstFrame: StaticString = "gallery.openTabFirstFrame"
-    /// Interval: a card flicked away (or closed from its button or menu), until the cards reflow.
+    /// Interval: a card flicked away (or closed from its button or menu), until the card has left
+    /// and the cards reflow.
     public static let galleryCardClose: StaticString = "gallery.cardClose"
     /// Interval: one scroll of the gallery, from the finger down until it stops moving.
     public static let galleryScroll: StaticString = "gallery.scroll"
@@ -601,7 +617,9 @@ public enum Signposts {
     public static let appLinkReturn: StaticString = "appLink.return"
     /// Event: an app took a redirect hop and the tab Plain made for the link closed.
     public static let appLinkTabClosed: StaticString = "appLink.tabClosed"
-    /// Event: Shortcuts, Siri, a widget, a control or a Spotlight result asked for a command
+    /// Event: a deferred side-pane change finished after a newer pane request and was dropped (message: the door).
+    public static let staleIntentDropped: StaticString = "Stale intent dropped"
+    /// Event: Shortcuts, Siri, a widget, a control or a Spotlight action asked for a command
     /// (search, a tab, the tab switcher); the message names it. Its tab or gallery interval follows.
     public static let systemCommand: StaticString = "system.command"
 
@@ -621,6 +639,9 @@ public enum Signposts {
     /// Animation interval: the default-browser step's demo (a link opening in Plain), by itself
     /// on arrival or again from a tap on its message.
     public static let introLinkDemo: StaticString = "intro.linkDemo"
+    /// Interval: back from Settings on the default-browser step, from the scene's activation to the
+    /// turn that changes the page (on screen with the next frame); the message is the answer.
+    public static let introDefaultAnswer: StaticString = "intro.defaultAnswer"
     /// Event: Turn On Apple Intelligence was tapped on the intro's Browse for Me step.
     public static let introAISettings: StaticString = "intro.aiSettings"
     /// Event: the intro's Browse for Me step re-read the model's availability; the message names

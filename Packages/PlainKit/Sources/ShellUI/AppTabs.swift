@@ -274,6 +274,14 @@ public final class AppTabs {
     /// record stays right.
     private func performLoad(isRetry: Bool = false) async {
         guard let database = await database() else { return }
+        #if DEBUG
+        // `-PlainTestTabSessionReadFails` (Debug builds): the launch's first read fails, as a
+        // database that cannot be read does; a later read (back to the foreground) works.
+        if !isRetry, ProcessInfo.processInfo.arguments.contains("-PlainTestTabSessionReadFails") {
+            if FixedChoices.privateTabsSurviveRelaunch { privateTabs.load() }
+            return
+        }
+        #endif
         // A read that failed leaves the saved session alone: a write would replace it with what
         // the store holds, losing every saved tab it never got. The store keeps this launch's tabs
         // until the session is read again (`retryLoad`, `flush`): they join it then and are
@@ -501,6 +509,15 @@ public final class AppTabs {
         }
     }
 
+    /// `source` changed only the archive (a prune): the other windows count it again, and their
+    /// open archive lists follow (`EngineTabs.archiveChangedElsewhere`).
+    func archiveDidChange(from source: EngineTabs) {
+        for box in engines {
+            guard let engine = box.engine, engine !== source else { continue }
+            engine.archiveChangedElsewhere()
+        }
+    }
+
     /// "Switch to Tab" from another window's address bar: the window that holds `id` shows it,
     /// through its own guarded path (`EngineTabs.onShowRequest`). Without a live window for it (a
     /// scene the system disconnected) the store selects it, so the window opens on it when its
@@ -555,6 +572,12 @@ public final class AppTabs {
     private func wireStore() {
         store.isTabInUse = { [weak self] id in
             self?.engines.contains { $0.engine?.isBusy(id) == true } ?? false
+        }
+        store.isLoadWaiting = { [weak self] id in
+            self?.engines.contains { $0.engine?.isLoadWaiting(id) == true } ?? false
+        }
+        store.holdsContent = { [weak self] id in
+            self?.engines.contains { $0.engine?.holdsContent(id) == true } ?? false
         }
     }
 

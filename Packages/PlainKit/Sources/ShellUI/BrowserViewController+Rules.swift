@@ -27,8 +27,9 @@ extension BrowserViewController {
         state.hasArchived = tabs.hasArchivedTabs
         state.offersImport = offersImport
         state.offersMessages = offersMessages
-        state.isMessagesInPane = isMessagesInPane
-        state.isMessagesSurfaceOpen = messagesUI.isSurfaceShown
+        // Both from the one state (`isMessagesOpen`); which of the two is the layout's to say.
+        state.isMessagesInPane = isMessagesOpen && messagesShowsInPane
+        state.isMessagesSurfaceOpen = isMessagesSurfaceOpen
         state.usesAssistiveTech = UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
         state.isAIAvailable = session.summaries.isAvailable
         state.queryIsSearch = isEditingAddress && Self.isSearch(pill.textField.text ?? "")
@@ -52,7 +53,8 @@ extension BrowserViewController {
         } else if tab.loadError != nil, !tab.isLoading {
             state.condition = .failed
         } else {
-            state.condition = tab.isLoading ? .loading : .loaded
+            // A load still waiting to start (`Tab.askedURL`) is loading: Stop drops it.
+            state.condition = tab.isLoading || tab.askedURL != nil ? .loading : .loaded
         }
         state.canGoBack = canGoBack
         state.canGoForward = tab.canGoForward
@@ -76,6 +78,7 @@ extension BrowserViewController {
         let neighbours = tabs.neighbours(of: tab.id)
         state.hasPrevious = neighbours.previous != nil
         state.hasNext = neighbours.next != nil
+        state.isSwitchingTabs = tabsUI.swipe.isSwitchingTabs
         state.isPostFrame = tab.showsPostFrame
         if let url = pageAddress {
             let scheme = url.scheme?.lowercased()
@@ -143,19 +146,18 @@ extension BrowserViewController {
         chromeRulesChanged()
         // Under the gallery the page's own buttons rest; Tabs goes back to the page.
         let onPage = !isShowingGallery
-        let tabsSlot: ControlVisibility = rules.tabsSlot == .hidden ? .hidden : .shown
-        // Beside the Duo's vertical bar, Messages filling the window rests the page's buttons: dim
-        // in their places, so the Messages button, selected, stays where it was and is the way
-        // back to the page (design review: a lone button jumped to the bar's end).
-        let rests = rules.barRestsForMessages
-        func resting(_ rule: ControlVisibility) -> ControlVisibility { rests && rule.isVisible ? .dimmed : rule }
+        // The phone bar draws the tabs slot as its grabber, not a button (`applyGrabber`).
+        let tabsSlot = rules.tabsButton
+        // Beside the Duo's vertical bar, Messages filling the window rests nothing: each page
+        // button brings the page forward, then acts (`bringPageForwardForItsBar`; design lead,
+        // 2026-12-18, pending the owner). Until then they rested, dim.
         let visibility: [PageButton: ControlVisibility] = [
-            .back: resting(rules.back),
-            .forward: resting(rules.forward),
+            .back: rules.back,
+            .forward: rules.forward,
             .messages: rules.messagesButton,
-            .tabs: resting(tabsSlot),
-            .newTab: resting(rules.newTab),
-            .more: resting(rules.more),
+            .tabs: tabsSlot,
+            .newTab: rules.newTab,
+            .more: rules.more,
         ]
         let phoneBar = usesSingleRow
         var forwardInBar = ControlVisibility.hidden
@@ -166,17 +168,21 @@ extension BrowserViewController {
                 // phone's bar has no room for it (Back's long press and the page sheet have it).
                 forwardInBar = rules.forwardInPhoneBar ? applied : .hidden
             } else {
-                buttonBar.setVisibility(applied, for: kind)
+                barGate.apply(.buttonVisibility(kind)) { [buttonBar] in buttonBar.setVisibility(applied, for: kind) }
             }
             guard let item = barItems[kind] else { continue }
-            if item.isHidden == applied.isVisible { item.isHidden = !applied.isVisible }
-            if item.isEnabled != applied.isEnabled { item.isEnabled = applied.isEnabled }
+            // Set only when it changes, and never under a press or an open menu (`BarItemGate`).
+            barGate.update(.hidden(kind), current: { item.isHidden }, to: !applied.isVisible) { item.isHidden = $0 }
+            barGate.update(.enabled(kind), current: { item.isEnabled }, to: applied.isEnabled) { item.isEnabled = $0 }
         }
         if phoneBar {
+            // Not through the bars' gate: the phone bar's Forward has its own wait for the finger
+            // (`placeForward`, `barTouches`), and the phone bar must stay as it is.
             placeForward(forwardInBar)
             updateSingleRowPillInsets()
         }
         applyTabsFace()
+        applyGrabber(onPage: onPage)
         applySidebarToggle()
         updateGestureMenus()
         updateVerticalBarGround()
@@ -191,6 +197,8 @@ extension BrowserViewController {
         // Site Comments' glyph in the pill, then Messages' glyph beside it, More's dot and the
         // start screen's count.
         pill.setComments(onPage && rules.pillComments)
+        // The package glyph beside it, on a carrier's tracking page (`+PagePackage`).
+        applyPagePackage(onPage: onPage)
         applyMessagesEntry()
         // Listen's glyph while the voice reads; a tab it read that closed stops it (`+Listen`).
         applyListen()
@@ -248,8 +256,15 @@ extension BrowserViewController {
         // A card growing into its page brings the page's buttons back with it, not after it.
         let galleryUp = isShowingGallery && tabsUI.galleryTransition?.destination != .page
         let items = rules.barShown && !galleryUp ? PageButton.allCases.compactMap { barItems[$0] } : []
-        guard (toolbarItems ?? []) != items else { return }
-        setToolbarItems(items, animated: true)
+        barGate.update(.toolbarItems, current: { [weak self] in self?.toolbarItems ?? [] }, to: items) { [weak self] items in
+            guard let self else { return }
+            // The buttons coming back (editing ended: Return, Cancel, a suggestion picked) are
+            // ready at once, never gliding in: a press the moment the page shows lands on a
+            // button, not on one still being made (lead ruling, 2026-12-16: b86, b88 lost the
+            // tabs menu on the Duo; a rebuild 200 ms into a press took it). Going away still fades.
+            let returning = (self.toolbarItems ?? []).isEmpty && !items.isEmpty
+            self.setToolbarItems(items, animated: !returning)
+        }
     }
 
     /// The tabs slot's face: always Tabs where it shows; the long press is the tabs menu.
@@ -257,10 +272,17 @@ extension BrowserViewController {
     /// profile ("3 tabs, Work"; no badge).
     private func applyTabsFace() {
         let open = rules.state.others + (rules.state.hasTab ? 1 : 0)
-        let value = shownProfileName.map { String(localized: "\(open) tabs, \($0)", comment: "VoiceOver: the open tabs and the window's profile") }
-            ?? String(localized: "\(open) tabs")
-        buttonBar.setAccessibilityValue(value, for: .tabs)
-        barItems[.tabs]?.accessibilityValue = value
+        let count = open == 1 ? String(localized: "1 tab") : String(localized: "\(open) tabs")
+        let value = shownProfileName.map { "\(count), \($0)" } ?? count
+        // Set only when it changes (b88: set again on every update, under the finger too).
+        let tabs = buttonBar.button(.tabs)
+        barGate.update(.buttonValue(.tabs), current: { tabs.accessibilityValue }, to: value) { tabs.accessibilityValue = $0 }
+        if let item = barItems[.tabs] {
+            barGate.update(.value(.tabs), current: { item.accessibilityValue }, to: value) { item.accessibilityValue = $0 }
+        }
+        // The phone bar's grabber stands for Tabs: the address carries the count.
+        let onPhoneBar = rules.tabsSlotIsGrabber && rules.tabsSlot == .tabs && usesSingleRow
+        pill.tabCountValue = onPhoneBar ? value : nil
     }
 }
 #endif

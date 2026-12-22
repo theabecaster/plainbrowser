@@ -57,8 +57,40 @@ import Testing
         #expect(ControlRules(state).messagesButton == .hidden)
     }
 
+    /// The search sheet's Messages button (owner, 2026-12-13): shown only on an empty tab while
+    /// editing when the app offers Messages (the keyboard covers the bar there).
+    @Test func messagesInSearchOnlyOnEmptyTabWhileEditing() {
+        var emptyEditing = Self.start()
+        emptyEditing.isEditing = true
+        #expect(ControlRules(emptyEditing).messagesInSearch == .shown)
+
+        var privateEmptyEditing = Self.start(private: true)
+        privateEmptyEditing.isEditing = true
+        #expect(ControlRules(privateEmptyEditing).messagesInSearch == .shown, "a place, not a page: private empty tab too")
+
+        var topBarEmpty = emptyEditing
+        topBarEmpty.usesTopBar = true
+        #expect(ControlRules(topBarEmpty).messagesInSearch == .shown)
+
+        var pageEditing = Self.page()
+        pageEditing.isEditing = true
+        #expect(ControlRules(pageEditing).messagesInSearch == .hidden, "hidden when the tab has a page")
+
+        #expect(ControlRules(Self.start()).messagesInSearch == .hidden, "hidden when not editing")
+
+        var noTab = ChromeState()
+        noTab.offersMessages = true
+        noTab.isEditing = true
+        #expect(ControlRules(noTab).messagesInSearch == .hidden, "hidden without a tab")
+
+        var notOffered = emptyEditing
+        notOffered.offersMessages = false
+        #expect(ControlRules(notOffered).messagesInSearch == .hidden, "hidden when Messages is not offered")
+    }
+
     /// Selected while Messages is on screen: the side pane's section, or its full-screen surface.
-    /// Beside the Duo's vertical bar the page's buttons rest meanwhile.
+    /// The page's buttons never rest meanwhile: they bring the page forward, then act (design
+    /// lead, 2026-12-18): no rule of theirs reads Messages.
     @Test func theButtonIsSelectedWhileMessagesIsOnScreen() {
         var pane = Self.page()
         pane.usesTopBar = true
@@ -66,12 +98,10 @@ import Testing
         pane.isSidePaneOpen = true
         pane.isMessagesInPane = true
         #expect(ControlRules(pane).messagesButtonSelected)
-        #expect(!ControlRules(pane).barRestsForMessages, "the top bar's buttons still act on the page beside")
         var surface = Self.page()
         surface.usesVerticalBar = true
         surface.isMessagesSurfaceOpen = true
         #expect(ControlRules(surface).messagesButtonSelected)
-        #expect(ControlRules(surface).barRestsForMessages)
         #expect(!ControlRules(Self.page()).messagesButtonSelected)
     }
 

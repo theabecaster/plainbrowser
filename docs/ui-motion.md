@@ -19,7 +19,8 @@ Tests: `DesignSystemTests/GlyphTests.swift`, `DesignSystemTests/MotionKindsTests
 1. **One symbol, one meaning.** The same action shows the same symbol in a menu, a swipe, a
    button and a row. A symbol Plain already uses for something else is taken.
 2. **Motion says what happened.** Things move from where they were to where they now are. A move
-   that only decorates is cut.
+   that only decorates is cut. One named exception, capped: the taught swipe up (§4.6), which
+   shows what a gesture will do before it happened.
 3. **Nothing waits for motion.** Every animation can be interrupted and picked up from where it is
    drawn. Input is never blocked.
 4. **No bounce unless something earned it:** a finger's flick, or a celebration (§3.6).
@@ -69,6 +70,7 @@ only one screen uses may stay a literal; when a second screen needs it, it moves
 | Listen to Page (the page sheet's row; the pill's glyph while it reads) | `listen`, `listenPlaying` | `headphones`; while it speaks, `headphones.circle.fill` (state in shape as well as color; not `speaker.wave.2`: the intro's music) |
 | Pop-ups (the notice's Allow Pop-ups, Site Settings' Pop-ups) | `popups` | `rectangle.on.rectangle.angled` (a window over the page; `macwindow.on.rectangle` is Other Windows) |
 | AutoFill: a saved address, a saved card, Scan Card | `address`, `card`, `scanCard` | `person.text.rectangle`, `creditcard`, `creditcard.viewfinder` |
+| Notices (the Passport's row), a decision reversed | `notices`, `reversed` | `envelope.open`, `checkmark.circle` |
 | A mention of the user waiting (the list row's mark; a pinned avatar's corner) | `mention`, `mentioned` | `at`; `at.circle.fill` on the corner plate |
 
 Rules:
@@ -151,6 +153,10 @@ kind fits, add one here with a reason, and a test in `MotionKindsTests` for the 
 | Content changing size or place in a screen: a message arriving, a card folding to a line, a section opening | `Motion.content` | spring 0.32 s, bounce 0 | Nothing threw it; the length Messages already used three times |
 | A new message rising from the composer | `Motion.content` + `Motion.rowRise` | 18 pt | Reads as coming from the field |
 | A row leaving | `Motion.stepFadeOut`, then `Motion.content` | 0.08 s linear, then the gap closes | Its ink goes first, so the gap never shows a half-row |
+| A gallery item pinned or unpinned | `Motion.stepFadeOut`, then `Motion.contentSpring` with the ink back over `Motion.suggestionFade` | 0.08 s linear out; spring; 0.12 s linear in | Its ink goes first; the pin plate shows on the tap frame; the plan is made before the fade, so a held reload never leaves a blank tile |
+| A tab closing (strip tab, sidebar row, gallery card, the page on screen) | `Motion.closeScale` with the surface's spring (page cover: `Motion.surfaceLeaveSpring` + `Motion.rowRise`) | 0.9, fading (page cover fades only over the last ~28%) | One close language: the thing shrinks a little and goes; its neighbours close the gap on the same spring (strip: the closing tab's title, × and outline fade within the first ~35% of the move, so it is gone before its neighbour arrives). The page on screen leaves as an opaque card (snapshot on `Palette.surface`, `Radius.large` corners, card shadow) that shrinks to `closeScale` and drifts up `rowRise` on `surfaceLeaveSpring`, fading only over the last ~28% so two pages' text never overlap at mid-alpha |
+| A countdown answer being taken (chat buttons; countdown-answer-pending) | `Motion.answerWaitPeriod` (the typing dots' 1.2 s), emoji opacity 1 to `answerWaitRest` (0.35) and back; the others to `answerWaitCalm` (0.45) over `crossfadeDuration`; refused: the edge Coral fading over 2.5 s | until the bubble shows the answer, 8 s at most | A wait with no known end (§2.4), the conversation's one waiting rhythm. Core Animation, opacity only. Reduce Motion: the emoji still at `typingDotStill` |
+| A countdown answer being taken (Live Activity; countdown-answer-pending) | none of Plain's: the toggle's "on" look drawn by iOS at the tap, a date-relative `ProgressView(timerInterval:)` along the tapped capsule's foot, filling over 6 s by itself; the system's own transitions on each update | until Plain's next update | A Live Activity runs no animation between updates (docs/research/notes.md, "A countdown answer on a Live Activity"); only timer views move by themselves. Always On draws them still |
 | Someone typing: the bubble's dots | `Motion.typingDotPeriod`, `typingDotStagger`, `typingDotActive`, `typingDotLift`, `typingDotRest` | one wave every 1.2 s; each dot 0.16 s after the one before, up 3 pt and to full ink over 0.56 s, at 35% between | A wait with no known end (§2.4), slow enough to read as a person writing. Core Animation, 60 fps at most, only in a window. Reduce Motion: still, at 60% (`typingDotStill`) |
 | The typing bubble arriving / a message taking its place / leaving | `Motion.content` (grows from 0.6 at the avatar's corner, the history rises with it) / `Motion.content` crossfade in place, no `rowRise` / `stepFadeOut` with a fold to 0.6, then `Motion.content` | spring 0.32 s | It comes from the person's side; its message is the same thing in the same place; its ink goes first so the gap never shows a half-bubble |
 | A group member's seen face moving to the newer message they read / a face arriving or leaving | `Motion.content` (a copy glides from the old place to the new over the history, the real face waits hidden under it) / `Motion.crossfadeDuration` fade in place | spring 0.32 s; 0.2 s | The person moved on, so their face travels; one that comes from off screen or goes has no path to show. Reduce Motion: the history crossfades, nothing glides |
@@ -162,15 +168,24 @@ kind fits, add one here with a reason, and a test in `MotionKindsTests` for the 
 | Popover from a button | `Motion.popoverOpen` / `popoverClose` | 0.28 / 0.18 s | The existing pair |
 | Shared element: a bubble into the viewer, a card into its tab, a row into its card | `Motion.zoomSpring` (a tap: Core Animation; a swipe's release: sampled each frame from the finger's pace) | spring 0.3 s, bounce 0.1 | The tab gallery's zoom: every zoom in Plain lands the same way |
 | A swipe to dismiss that did not commit | `Motion.zoomReturn` (= `cardReturn`) | spring 0.32 s, bounce 0.12 | The finger's momentum earns the slight give |
-| A finger moving something 1:1 | no token: set the values in the gesture's update, with no animation | none | Nothing runs between the finger and the thing. The release then starts its springs at the finger's pace and sets them frame by frame (`SpringDriver`, `SwitcherSettle`). An animation per update (the old `Motion.tracking`) trailed the finger by 30-40 ms at an uneven pace (docs/research/tab-gallery-feel.md) |
+| A finger moving something 1:1 | no token: set the values in the gesture's update, with no animation | none | Nothing runs between the finger and the thing. The release then starts its springs at the finger's pace: frame by frame where a finger catches it often (`SpringDriver`, `SwitcherSettle`), else `Motion.even(_:velocity:)` with `Motion.releaseVelocity` (the swipe back to the opener, Reader's, a chat's swipes). An animation per update (the old `Motion.tracking`) trailed the finger by 30-40 ms at an uneven pace (docs/research/tab-gallery-feel.md) |
+| The tab strip coming back on a move up mid-page (top bar) | no token under the finger: the band's bottom set to the page's travel since the join (`TopChromeGeometry.strip(forBandBottom:reading:)`), after 8 pt up (`FixedChoices.stripRevealDragTravel`); on release the bar's snap (`Motion.toolbarSnap`) or the strip's own (`Motion.stripRelease`), pushing the page by the band's growth | none, then the snap | Motion the finger starts follows the finger; the band never runs ahead of the page under it, so no line slides under the bar; the release finishes from where it is drawn (2026-12-18) |
+| The swipe up's first points on the phone bar, before the pan begins | no token: the swipe's own pose (`SwitcherPreview`, `SwitcherSwipe.pose`) set as the finger moves, from 3 pt up (`FixedChoices.barPreLiftStart`); back on `cardReturn` if it was not a swipe | none | The page answers the first movement, and the swipe takes it from the same place (2026-12-11) |
+| The taught swipe up (§4.6) | the swipe's own transition with no finger: to `switcherHintProgress` (0.16 of the way to the card) over `switcherHintRise` (0.32 s, ease out), back on the swipe's own return | about 0.65 s in all | A finger's pace up, a missed swipe's return down |
+| A pinned chat carried (the finger moves off its menu's hold) | the face up `messagesPinCarryScale` on its shadow over `Motion.quickSpring`, then 1:1 under the finger; the others make room on `Motion.cardReflow`; on let-go the same tile springs into its place (or back home) on `cardReflow` | spring 0.15 s, bounce 0.15; spring 0.3 s, bounce 0.1 | The tile itself moves from hold to place; the system drag's picture is clear, so nothing fades and no place is empty at the let-go (fix-pinned-drop-fade, 2026-12-18) |
 | A press on something that answers on release | `Motion.pressScale` on `quick` | 0.97 | Feedback, not a bounce |
 | A pulse on the thing the screen jumped to | `Motion.pulseScale`, out on `quick`, back on `zoomReturn` | 1.04 | Once, never a loop |
+| A Plain Team report card after Send to the Team (`TeamReportCard`) | Edit and Send out and the "Sending…" capsule in over `crossfadeDuration`; the card and the rows below close up on `content` (`teamFolds`); "Sent" and its check replace "Sending…" in place | 0.2 s; the spring 0.32 s | The device card's fold, so a done card has one look; Reduce Motion: the chat crossfades it all |
+| Plain Team's picture in an empty chat | in over `crossfadeDuration`, out on `stepFadeOut` as the first message comes, in place | 0.2 s; 0.08 s | Nothing moved to make it; it marks whose chat this is until the first message |
+| A Plain Team device card after Share or Not Now (`TeamDeviceCardView`) | the rows and buttons out on `stepFadeOut`, then the capsule in over `crossfadeDuration`; the bubble and the rows below close up on `content` | 0.08 s, then 0.2 s; the spring 0.32 s | The card folds where it is, nothing slides; Reduce Motion: the chat crossfades it all (`Motion.crossfade`) |
+| A place a Plain Team card opened (the arrival mark, `PlaceMark`, `placeMarkRow`) | the target into view on `content`, then the pulse above with `Palette.pressed` in on `quick` and fading on `content`; a target over 60% of the window wide keeps the tint and does not scale; a menu item (UIKit draws menus) takes the accent on its glyph while the menu is open | 1.04; 0.45 s rest first (`FixedChoices.helpPlaceSettle`) | Once, after the screen has settled; Reduce Motion: the tint alone (docs/decisions.md, "Plain Team's places") |
 | A moment the user earned: an account made, the Passport printed, the first friend | `Motion.celebrate` | spring 0.5 s, bounce 0.15 | The one bounce no flick drives; at most one per flow |
 | A change of mode: into Private and out (Night ⇄ paper) | `Motion.modeChange` (`modeChangeDuration`) | 0.35 s ease in and out, a crossfade | The whole screen at once: the page area from its picture, the chrome's material, the tab lists. A touch over Appearance's 0.3 s, since content changes too; the field opening with it rises inside it (2026-12-07) |
 | Crossfading two contents in one place (a photo over an initial, a new text) | `Motion.crossfadeDuration` or `suggestionFade` | 0.2 s / 0.12 s linear | Opacities add to one; nothing dims to empty |
 | Reduce Motion, any move | `Motion.animate(_:crossfading:)`, SwiftUI `Motion.orCrossfade(_:)` | 0.2 s crossfade | One fallback everywhere |
 
-`IntroMotion` keeps its own choreography (the dawn, the steps); its `crossfade` is the same 0.2 s
+`IntroMotion` keeps its own choreography (the dawn, the steps); a headline that changes in place
+(the default page, the account page) crossfades with its next words in the same room; its `crossfade` is the same 0.2 s
 crossfade and should point at `Motion.crossfadeAnimation`.
 
 ## 4. Transition patterns
@@ -192,6 +207,12 @@ For a thing that becomes its full view: a photo bubble into the viewer, a post c
    over `suggestionFade` only if it differs.
 6. Back is the same motion reversed. If the source is gone (scrolled away, deleted), the view
    fades and shrinks to 0.9 about its center on `surfaceLeave`.
+   The tab switcher opened over something that covers the page (Messages filling the window:
+   the side pane at Full Width, or the surface beside the Duo's vertical bar) has no page on
+   screen to zoom from: it fades in over it on `Motion.quick` while the bar leaves on
+   `galleryChromeLeave`, and leaving without a choice fades it out the same way to what it
+   covered, the bar arriving on `galleryChromeArrive`. A card picked still zooms into its page,
+   the chat stepping back on the divider's spring underneath (design lead, 2026-12-18).
 7. Swipe down to dismiss: the view follows the finger 1:1, shrinking to at most 0.8 and fading
    the backdrop with distance. Release past 28% of the height or faster than 500 pt/s down
    commits, flying back into the source with the release velocity (`Motion.zoom`); else
@@ -219,6 +240,9 @@ For a thing that becomes its full view: a photo bubble into the viewer, a post c
 - A reverse mid-flight keeps the velocity it had (`UIView.animate(_:changes:)` with a SwiftUI
   spring, or `SpringDriver`), never restarts from rest.
 - Completion handlers check state before acting: a finished close never undoes a newer open.
+- A completion that does required work on a SwiftUI-bridged animation is `Motion.ensured(<spring>)`:
+  the bridge has lost completions (docs/decisions.md, "Bridged completions"). Cosmetic ones are
+  marked `// cosmetic completion: <reason>`; `scripts/lib/bridged_completion_lint.py` checks both.
 
 ### 4.4 Reduce Motion
 
@@ -257,10 +281,52 @@ The rules are `docs/ui-reference.md`, "Haptics". For motion, in short:
 | Something the user waited for failed | `failed`, with its one line |
 | Something went away (a conversation deleted, a tab closed) | `close` |
 | Nothing to do (Return refused, a swipe with nowhere to go) | `nothingThere` |
+| A held item dragged among others (tab gallery cards, pinned chats) | the system's lift; `selection` per new place; `drop` on landing in a new place, none back home |
 | A celebration | the outcome's haptic (`success`; a stamp pressed in is a `tap`), once, on the frame it lands |
 | System controls (menus, swipe actions, pickers, toggles) | theirs; never a second |
 
 Never decorative: no haptic for a crossfade, a scroll, a symbol effect or a list insert.
+
+### 4.6 The taught swipe up (the named exception to principle 2)
+
+The phone bar's swipe up has no button beside it any more (owner, 2026-12-11; docs/state-rules.md,
+"The phone bar"), and a friend shown the bar "had no idea swiping the bar would open the tab
+switcher". So the first times there is somewhere to switch to, Plain shows the gesture's own first
+points once: the page starts toward its card, 0.16 of the way (`switcherHintProgress`, about 56 pt
+of finger on an iPhone 17), the bar fading with it as under a finger, and settles back as a swipe
+let go early does (`SwitcherHint`). It is the swipe's own transition with no finger
+(`TabSwipe.playHint` drives `trackGallery` and `releaseGallery`), so the switcher is built behind
+the page and its ground and the cards' edges show as the page lifts: what the lift leads to is
+on screen (lead, 2026-12-11: a bare gap teaches nothing). It stays well short of the commit line
+(0.3), so it never arms and never plays the threshold haptic. Form and motion only, never words.
+
+- **Cap:** at most `FixedChoices.switcherHintMaxShows` (3) times in all, once per launch, and never
+  again once a swipe up has opened the switcher (`SwitcherHintRecord`).
+- **When (lead, 2026-12-11: never at a moment the person did not choose):** only right after the
+  person's own act, every way they make another tab in this launch: Open in Background, Open in
+  New Tab, New Tab (the sheet, the hold menu, the keyboard, the swipe past the last tab) and a link
+  their tap opens in a new tab (`target=_blank`). Tabs restored at launch, synced or opened by a
+  page by itself never arm it. Its one moment is `switcherHintSettle` (0.3 s) after the act is
+  over. A tab put behind: once the act's menu has gone (`switcherHintWindow`, 1.5 s, for it to
+  go). A tab brought to the front: once that tab's first page has loaded, however long the load
+  takes (a slow network must not cost the lesson; the quiet-screen check protects the person), and
+  once a New Tab's sheet has finished closing into the pill (its spring's last frames can run past
+  a fast load; the bar's gestures wait for them too, within `switcherHintWindow`); a failed load
+  skips it. The arming lasts through a New Tab's field,
+  typing and go, and the touches of the act (typing, a suggestion, a favourite) never skip it.
+  Leaving that tab, closing it or opening the switcher first skips it. It starts then only
+  on a quiet screen (`SwitcherHintMoment`): no finger anywhere on the screen, no scroll or glide,
+  no sheet, menu, keyboard or switcher, the bar expanded and still, the page loaded. Otherwise it
+  skips, and never waits to start later: the next tab the person opens is the next try. A touch
+  between the act and the moment skips it. The act's toast stays on screen over it.
+- **Never costs a touch:** a touch while it plays lands the page at rest, takes the switcher away
+  and brings the bar back whole in that frame, before UIKit picks the touch's view
+  (`BrowserRootView`, `TabSwipe.yieldHint`). The touch is the page's as if nothing had played: a
+  hold on a link opens the link's menu, from the motion's first frame to its last.
+- **Never:** under Reduce Motion or VoiceOver; in UI tests and perf runs unless `-PlainSwitcherHint`.
+- Signposts: `tab.switcherHint` (the run), `tab.switcherHintSkip` (why one did not run); the
+  switcher's own `gallery.show` and `gallery.showFirstFrame` (source `hint`) measure the hitch of
+  building it behind the page.
 
 ## 5. Performance
 
@@ -278,10 +344,16 @@ Design so it passes:
    `snapshotView(afterScreenUpdates: false)`.
 4. **Core Animation for taps, `SpringDriver` for fingers.** A tap's move runs in the render server
    from its commit. A frame-by-frame driver asks for `CAFrameRateRange(80, 120, 120)`.
+   Where UIKit steps the spring itself (`Motion.animate(_:)`), anything that crosses the screen
+   takes `Motion.even(<spring>)`: a plain `Animation.spring` moves in uneven steps on a 120 Hz
+   phone, the same curve as an interpolating spring does not (iPhone 14 Pro, 2026-12-21;
+   docs/perf-log.md, "Motion audit").
 5. **The first frame is the tap's.** The work in the tap's turn fits one 120 Hz frame (8 ms);
    anything heavier starts after the first frame.
 6. **Loops only on screen.** A repeating effect stops when its view leaves the window or the
-   wait ends.
+   wait ends. At rest nothing asks for frames. What moves for minutes (a countdown's ring) runs
+   at a clock's rate, `CAFrameRateRange(8, 15, 0)`: nobody can see it move, and the screen may
+   rest (heat, battery).
 7. **Signpost every user-visible transition**: an interval from the input to rest
    (`Signposts.signposter.beginInterval` / `endInterval` in the completion), an event for an
    instant change. Name it in the screen's signpost file and its state-rules row.

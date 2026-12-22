@@ -142,6 +142,22 @@ func (s *Service) blockedWord(body string) bool {
 	return f.Match(body)
 }
 
+// BlockedHandle reports whether a handle (normalized: lowercase ASCII,
+// digits, '.' and '_') holds a word of the word list, by the same
+// whole-word rule as a comment ('.' and '_' end a word, so "bad_word" is
+// two words and "b.a.d" is one). Trailing digits are dropped first and the
+// rest is checked too, since a handle often ends in a number that would
+// otherwise hide the word in front of it ("word123").
+func (s *Service) BlockedHandle(h string) bool {
+	if s.blockedWord(h) {
+		return true
+	}
+	if t := strings.TrimRight(h, "0123456789"); t != h && t != "" {
+		return s.blockedWord(t)
+	}
+	return false
+}
+
 // blockedLink reports whether the link's host, or a parent domain of it,
 // is in the link filter.
 func (s *Service) blockedLink(url string) bool {

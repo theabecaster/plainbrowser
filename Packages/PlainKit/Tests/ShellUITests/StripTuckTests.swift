@@ -1,3 +1,4 @@
+import BrowserCore
 import CoreGraphics
 @testable import ShellUI
 import Testing
@@ -364,6 +365,133 @@ struct StripTuckTests {
         #expect(bar.bandGrowth(from: 0, to: 1) == 0)
         #expect(TopChromeGeometry.pushedOffset(start + 5, start: start, growth: 20) == start)
         #expect(TopChromeGeometry.pushedOffset(start, start: start, growth: 20) == start)
+    }
+
+    /// A move up mid-page (owner, 2026-12-18), the shell's own sequence frame by frame
+    /// (`followUpwardDrag`): the field follows the finger 1:1 over 56 pt; after 8 pt up the strip
+    /// joins where it is drawn, and from there the band's bottom moves exactly with the page under
+    /// the finger (`strip(forBandBottom:reading:)`), never ahead of it, with no jump at the join. A
+    /// turn back down takes the strip back under with the finger, and the field arriving collapsed
+    /// latches it again; up again, the strip comes all the way out and stays out at the top end.
+    @Test(arguments: screens) func aMoveUpMidPageBringsTheStripWithTheFinger(_ screen: String) {
+        let bar = Self.geometry(screen)
+        let distance = CGFloat(FixedChoices.chromeCollapseDistance)
+        let join = CGFloat(FixedChoices.stripRevealDragTravel)
+        var tuck = StripTuck()
+        _ = tuck.update(collapse: 0.5, reveal: 0)
+        var strip = tuck.update(collapse: 1, reveal: 0)
+        #expect(tuck.isLatched)
+        var field: CGFloat = 1
+        var travel: CGFloat = 0
+        var target: CGFloat?
+        func drawn() -> CGFloat { bar.expandedBandBottom + bar.bandTranslation(reading: field, strip: strip) }
+        // One scroll callback: the field's step, then the strip's part, then one draw.
+        func step(_ delta: CGFloat) {
+            let before = drawn()
+            let underFinger = target != nil
+            field = min(max(field + delta / distance, 0), 1)
+            if let bottom = target {
+                if tuck.isLatched || tuck.fingerStrip == nil {
+                    target = nil
+                } else {
+                    let s = bar.strip(forBandBottom: bottom - delta, reading: field)
+                    target = bar.expandedBandBottom + bar.bandTranslation(reading: field, strip: s)
+                    tuck.follow(finger: s)
+                }
+            } else if delta < 0 {
+                let was = travel
+                travel -= delta
+                if was < join, travel >= join, tuck.isLatched {
+                    target = drawn()
+                    tuck.follow(finger: strip)
+                }
+            } else {
+                travel = 0
+            }
+            strip = tuck.update(collapse: field, reveal: 0)
+            // The band never runs ahead of the page under the finger and never grows on a move
+            // down. Under the finger it shrinks no faster than the collapse itself does (where the
+            // field passes the strip, the field leads, as in any collapse: that only uncovers).
+            let moved = drawn() - before
+            if delta < 0 {
+                #expect(moved <= -delta + 0.01 && moved >= -0.01, "band \(moved) for a \(-delta) pt move up")
+            } else {
+                #expect(moved <= 0.01, "band \(moved) for a \(delta) pt move down")
+                let collapseRate = (bar.expandedBandBottom - bar.collapsedBandBottom) / distance
+                if underFinger { #expect(moved >= -delta * collapseRate - 0.01, "band \(moved) under the finger for a \(delta) pt move down") }
+            }
+        }
+        // Up 6 pt: the field moves, the strip stays under.
+        for _ in 0..<4 { step(-1.5) }
+        #expect(strip == 1 && tuck.isLatched)
+        // On up: joined, then out with the finger.
+        for _ in 0..<80 { step(-1.5) }
+        #expect(field == 0 && strip == 0 && !tuck.isLatched)
+        // Further up past the end: nothing kept, so a turn answers at once.
+        for _ in 0..<20 { step(-1.5) }
+        step(1.5)
+        #expect(strip > 0, "the turn takes the strip back under at once")
+        // Down until the field is collapsed and the strip under (the band follows the finger, so
+        // the strip arrives after the field): it latches again.
+        for _ in 0..<80 { step(1.5) }
+        #expect(field == 1 && strip == 1 && tuck.isLatched)
+        // The lift with the strip part way out toward an expanded bar: release rides the field.
+        travel = 0
+        for _ in 0..<20 { step(-1.5) }
+        #expect(strip < 1 && strip > 0)
+        tuck.release(current: strip, collapse: field)
+        var last = strip
+        while field > 0 {
+            field = max(0, field - 0.05)
+            let s = tuck.update(collapse: field, reveal: 0)
+            #expect(s <= last + 0.0001)
+            last = s
+        }
+        #expect(last == 0)
+        strip = last
+        target = nil
+        // Up and joined again from collapsed, then lifted toward the collapsed bar: the strip's
+        // own spring (`tuckFingerStrip`) takes the finger's strip to 1 beside the field's snap,
+        // never jumping, and it latches once both are there.
+        for _ in 0..<60 { step(1.5) }
+        #expect(tuck.isLatched)
+        travel = 0
+        for _ in 0..<16 { step(-1.5) }
+        #expect(field < 1 && strip < 1 && !tuck.isLatched)
+        last = strip
+        var finger = tuck.fingerStrip ?? 1
+        while field < 1 || finger < 1 {
+            field = min(1, field + 0.05)
+            finger = min(1, finger + 0.04)
+            tuck.follow(finger: finger)
+            let s = tuck.update(collapse: field, reveal: 0)
+            #expect(s >= last - 0.0001 && s - last <= 0.06)
+            last = s
+        }
+        #expect(last == 1 && tuck.isLatched && tuck.fingerStrip == nil)
+    }
+
+    /// The strip coming out mid-page pushes the page by its part of the band, as the row does:
+    /// the pushes over a whole reveal add up to the strip's height and its gap, and going under
+    /// pulls nothing.
+    @Test(arguments: screens) func theStripComingBackPushesThePageByItsGrowth(_ screen: String) {
+        let bar = Self.geometry(screen)
+        let part = bar.expandedBandBottom - bar.rowBandBottom
+        #expect(part > 0)
+        var total: CGFloat = 0
+        var last: CGFloat = 1
+        for index in stride(from: 20, through: 0, by: -1) {
+            let step = CGFloat(index) / 20
+            total += bar.stripGrowth(from: last, to: step)
+            last = step
+        }
+        #expect(abs(total - part) < 0.001)
+        #expect(bar.stripGrowth(from: 0, to: 1) == 0)
+        // Row and strip together are the band's whole growth from the slim band to the expanded.
+        let whole = bar.bandGrowth(from: 1, to: 0) + bar.stripGrowth(from: 1, to: 0)
+        #expect(abs(whole - (bar.expandedBandBottom - bar.collapsedBandBottom)) < 0.001)
+        // No strip, nothing to push.
+        #expect(TopChromeGeometry(width: 1376, safeTop: 24, stripHeight: 0).stripGrowth(from: 1, to: 0) == 0)
     }
 
     /// The page's obscured top is the band's visible bottom at every step (owner, 2026-12-02): a

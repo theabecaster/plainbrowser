@@ -31,6 +31,7 @@ struct StepView: View {
     /// The regular layouts' headline, for VoiceOver after a layout change (`IntroWideSteps`).
     @AccessibilityFocusState var headingFocused: Bool
     @Environment(\.introPartsShowAtOnce) var rebuiltByLayoutChange
+    @Environment(\.dynamicTypeSize) var typeSize
 
     /// A regular-by-regular window (an iPad) is taller than the step needs: the step keeps to the
     /// top, capped, so the window, the headline and the button stay together.
@@ -75,7 +76,8 @@ struct StepView: View {
         .onChange(of: model.typingOnPhone) { model.onTypingChange?() }
     }
 
-    /// The step rings, the music's glyph and Skip, in white on the dawn window's sky. An
+    /// The step rings, the music's glyph and Skip, in white on the dawn window's sky. A setup
+    /// page has "Setup" and its own rings in their place, and no Skip: the tour is over. An
     /// update intro has "New in Plain" in the rings' place (the rings after it with two or more
     /// slides) and Skip only between slides (docs/research/update-intro.md §4.1).
     var topRow: some View {
@@ -89,6 +91,9 @@ struct StepView: View {
             MusicToggle(on: .sky)
             if model.showsSkip {
                 skipButton(on: .sky)
+                    .padding(.trailing, IntroLayout.rowInset)
+            } else if model.showsTopNotNow {
+                topNotNow(on: .sky)
                     .padding(.trailing, IntroLayout.rowInset)
             } else {
                 // The glyphs keep Skip's inset from the window's edge.
@@ -111,32 +116,55 @@ struct StepView: View {
         Button { model.skip() } label: {
             Text("Skip")
                 .font(.body.weight(.semibold))
+                // Past this the word leaves the window's top on a small screen.
+                .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+                .lineLimit(1)
                 .foregroundStyle(ground == .sky ? Color.white : IntroStyle.text)
                 .padding(.horizontal, IntroLayout.controlPadding)
                 .frame(minHeight: 44)
                 .contentShape(.rect.inset(by: -IntroLayout.targetOutset))
         }
         .accessibilityIdentifier("introSkip")
-        .accessibilityHint("Ends the introduction")
+        // In onboarding the setup pages still come.
+        .accessibilityHint(model.isUpdate ? String(localized: "Ends the introduction") : String(localized: "Skips the tour"))
     }
 
-    /// The rings, or for an update intro the words that say why it is here.
+    /// The account page's Not Now while the form has no room for its own (`formHidesNotNow`), as Skip
+    /// looks.
+    func topNotNow(on ground: MusicToggle.Ground) -> some View {
+        Button { model.messagesNotNow() } label: {
+            Text("Not Now")
+                .font(.body.weight(.semibold))
+                .lineLimit(1)
+                .foregroundStyle(ground == .sky ? Color.white : IntroStyle.text)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+                .padding(.horizontal, IntroLayout.controlPadding)
+                .frame(minHeight: 44)
+                .contentShape(.rect.inset(by: -IntroLayout.targetOutset))
+        }
+        .accessibilityIdentifier("introTopNotNow")
+        .transition(.opacity.animation(Motion.quick))
+    }
+
+    /// The tour's rings; for a setup page or an update intro, the words that say why it is here,
+    /// then rings where there is more than one page.
     @ViewBuilder var topRowLeading: some View {
-        if model.isUpdate {
-            HStack(spacing: 10) {
-                Text("New in Plain")
+        let rings = model.rings(for: step)
+        let label: (words: String, id: String)? = model.isSetupPage(step) ? (String(localized: "Setup"), "introSetup")
+            : model.isUpdate ? (String(localized: "New in Plain"), "updateIntroNewInPlain") : nil
+        HStack(spacing: 10) {
+            if let label {
+                Text(label.words)
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     // The row is 44 pt, as Skip's: past the largest plain size the row keeps it.
                     .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                    .accessibilityIdentifier("updateIntroNewInPlain")
-                if model.steps.count > 1 {
-                    StepRings(count: model.steps.count, current: model.steps.firstIndex(of: step) ?? 0)
-                }
+                    .accessibilityIdentifier(label.id)
             }
-        } else {
-            StepRings(count: model.steps.count, current: model.steps.firstIndex(of: step) ?? 0)
+            if label == nil || rings.count > 1 {
+                StepRings(count: rings.count, current: rings.firstIndex(of: step) ?? 0)
+            }
         }
     }
 
@@ -148,7 +176,8 @@ struct StepView: View {
         case .blocking: BlockingStep(model: model)
         case .browseForMe: BrowseForMeStep(model: model)
         case .messages: MessagesPage(model: model)
-        case .defaultBrowser: DefaultBrowserStep(icon: model.icon)
+        case .defaultBrowser: DefaultBrowserStep(model: model)
+        case .packages: PackagesStep(model: model)
         }
     }
 
@@ -158,57 +187,69 @@ struct StepView: View {
             MessagesForm(model: model, scroll: nil)
                 .entrance(4)
         case .defaultBrowser:
-            VStack(spacing: 4) {
-                Button {
-                    DefaultBrowserPrompts.openSettings()
-                    model.finish(completed: false)
-                } label: {
-                    IntroButtonLabel(title: String(localized: "Set as Default Browser"))
-                }
-                .introPrimaryButton()
-                .accessibilityIdentifier("introSetDefault")
-                Button("Not Now") { model.finish(completed: false) }
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(IntroStyle.text.opacity(0.7))
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .accessibilityIdentifier("introNotNow")
+            DefaultBrowserButtons(model: model)
+                .entrance(6)
+        case .browseForMe:
+            BrowseForMeButtons(model: model)
+                .entrance(6)
+        default:
+            Button { model.next() } label: {
+                IntroButtonLabel(title: model.onwardTitle)
             }
-            .entrance(6)
-        case .browseForMe where model.browseForMe == .turnOn:
-            // The one thing to set up: Settings, or on without it. Neither waits for the other.
-            VStack(spacing: 4) {
+            .introPrimaryButton()
+            .accessibilityIdentifier(model.onwardIdentifier)
+            .entrance(step == .promise ? 3 : 6)
+        }
+    }
+}
+
+/// Browse for Me's buttons. One main button stays in its place through the step: Turn On Apple
+/// Intelligence while it is off, then the way on (Next, Let’s Go) once it is on or getting ready,
+/// only its words changing. What a tap does is decided when it lands, so a tap as the step turns
+/// ready never opens Settings again. The line to the switch and Not Now fade out with Turn On;
+/// their room stays, so the button does not move.
+struct BrowseForMeButtons: View {
+    @Bindable var model: IntroModel
+    /// Apple Intelligence was off on this step: the line and Not Now keep their room after.
+    @State private var keepsRoom = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let turnOn = model.browseForMe == .turnOn
+        // At the accessibility sizes the room goes to the step above, which scrolls there.
+        let room = turnOn || (keepsRoom && !typeSize.isAccessibilitySize)
+        VStack(spacing: 4) {
+            if room {
                 // Where the switch is: with the button that goes there, so it is on screen at
                 // every text size (the step above it may scroll).
                 Text("Settings › Apple Intelligence & Siri")
                     .font(.subheadline)
-                    .opacity(0.72)
+                    .opacity(turnOn ? 0.72 : 0)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.bottom, 8)
-                    .accessibilityIdentifier("introAITurnOnLine")
-                Button { AppleIntelligenceSettings.open() } label: {
-                    IntroButtonLabel(title: String(localized: "Turn On Apple Intelligence"))
-                }
-                .introPrimaryButton()
-                .accessibilityIdentifier("introTurnOnAI")
-                Button("Not Now") { model.next() }
+                    .accessibilityHidden(!turnOn)
+                    .accessibilityIdentifier(turnOn ? "introAITurnOnLine" : "")
+            }
+            Button { model.browseForMeMainTapped() } label: {
+                IntroButtonLabel(title: turnOn ? "Turn On Apple Intelligence" : model.onwardTitle)
+                    .contentTransition(.opacity)
+            }
+            .introPrimaryButton()
+            .accessibilityIdentifier(turnOn ? "introTurnOnAI" : model.onwardIdentifier)
+            if room {
+                Button("Not Now") { if model.browseForMe == .turnOn { model.next() } }
                     .font(.body.weight(.semibold))
                     .foregroundStyle(IntroStyle.text.opacity(0.7))
                     .frame(maxWidth: .infinity, minHeight: 44)
-                    .accessibilityIdentifier("introAINotNow")
+                    .opacity(turnOn ? 1 : 0)
+                    .allowsHitTesting(turnOn)
+                    .accessibilityHidden(!turnOn)
+                    .accessibilityIdentifier(turnOn ? "introAINotNow" : "")
             }
-            .transition(.opacity)
-            .entrance(6)
-        default:
-            Button { model.next() } label: {
-                IntroButtonLabel(title: model.isLastStep
-                    ? (model.isUpdate ? String(localized: "Done") : String(localized: "Let’s Go"))
-                    : String(localized: "Next"))
-            }
-            .introPrimaryButton()
-            .accessibilityIdentifier(model.isLastStep ? (model.isUpdate ? "updateIntroDone" : "introLetsGo") : "introNext")
-            .entrance(step == .promise ? 3 : 6)
         }
+        .animation(IntroMotion.crossfade, value: turnOn)
+        .onChange(of: turnOn, initial: true) { if turnOn { keepsRoom = true } }
     }
 }
 
@@ -246,6 +287,8 @@ private struct PromiseStep: View {
                 .font(.title3)
                 .opacity(0.75)
                 .multilineTextAlignment(.center)
+                // At the largest sizes on a small screen it shrinks, never cut short.
+                .minimumScaleFactor(0.4)
                 .padding(.top, 14)
                 .entrance(2)
             Spacer(minLength: 20)
@@ -260,14 +303,11 @@ private struct InsideStep: View {
 
     private var rows: [(symbol: String, title: String, detail: String)] {
         [
-            ("shield.lefthalf.filled", String(localized: "Blocking Everywhere"),
-             String(localized: "Ads, trackers and cookie banners stay off every site.")),
-            ("archivebox.fill", String(localized: "Tabs Tidy Themselves"),
-             String(localized: "Tabs you leave for a day move to a searchable archive.")),
-            ("eye.slash.fill", String(localized: "Private Tabs"),
-             String(localized: "No history, and their site data goes when you close them.")),
-        ] + (canUnfold ? [("rectangle.split.2x1.fill", String(localized: "Made for iPhone Duo"),
-                           String(localized: "Unfold for two pages side by side."))] : [])
+            ("shield.lefthalf.filled", String(localized: "Blocking Everywhere"), String(localized: "Ads, trackers and cookie banners stay off every site.")),
+            ("archivebox.fill", String(localized: "Tabs Tidy Themselves"), String(localized: "Tabs you leave for a day move to a searchable archive.")),
+            ("eye.slash.fill", String(localized: "Private Tabs"), String(localized: "No history, and their site data goes when you close them.")),
+            ("shippingbox.fill", String(localized: "Packages, Tracked"), String(localized: "Tracking numbers in chats open the carrier's page.")),
+        ] + (canUnfold ? [("rectangle.split.2x1.fill", String(localized: "Made for iPhone Duo"), String(localized: "Unfold for two pages side by side."))] : [])
     }
 
     var body: some View {
@@ -485,95 +525,89 @@ struct BrowseForMeLines: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        status
-            .font(.subheadline)
-            .multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: 360, minHeight: 22)
-            .padding(.top, 12)
-            .entrance(3)
-        if model.browseForMe == .ready {
-            // Where summaries run now: the gesture that gets one from any article. The status
-            // line's type and quiet ink, one step after it; it fades in when the model gets ready.
-            HStack(spacing: 6) {
-                Image(systemName: "hand.pinch")
-                    .accessibilityHidden(true)
-                Text("Pinch in on a page to summarize it.")
+        let ready = model.browseForMe == .ready
+        // Both lines keep their room in every state, the longest status line's included: the
+        // step's height never changes as it turns ready, so nothing above it moves (and the
+        // step keeps the same one of its two layouts).
+        ZStack {
+            // Every status line, unseen: the tallest one's room, at any width and text size.
+            Group {
+                availableLine
+                gettingReadyLine
+                readyLine
             }
-            .font(.subheadline)
-            .opacity(0.72)
-            .multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: 360)
-            .padding(.top, 6)
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("introPinchHint")
-            .transition(.opacity)
-            .entrance(4)
-            .onAppear { IntroTaught.markPinch() }
+            .hidden()
+            .accessibilityHidden(true)
+            status
         }
+        .font(.subheadline)
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: 360, minHeight: 22)
+        .padding(.top, 12)
+        .entrance(3)
+        // Where summaries run now: the gesture that gets one from any article. The status line's
+        // type and quiet ink, one step after it; it fades in when the model gets ready.
+        HStack(spacing: 6) {
+            Image(systemName: "hand.pinch")
+                .accessibilityHidden(true)
+            Text("Pinch in on a page to summarize it.")
+        }
+        .font(.subheadline)
+        .opacity(ready ? 0.72 : 0)
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: 360)
+        .padding(.top, 6)
+        .accessibilityElement(children: .combine)
+        .accessibilityHidden(!ready)
+        .accessibilityIdentifier(ready ? "introPinchHint" : "")
+        .entrance(4)
+        .onChange(of: ready, initial: true) { if ready { IntroTaught.markPinch() } }
     }
 
     @ViewBuilder private var status: some View {
         switch model.browseForMe {
         case .gettingReady:
-            HStack(spacing: 8) {
-                // A still mark: the line itself is what changes, once the model is ready.
-                Image(systemName: "arrow.down.circle")
-                    .accessibilityHidden(true)
-                Text("Apple Intelligence is getting ready…")
-            }
-            .opacity(0.72)
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("introAIGettingReady")
+            gettingReadyLine
+                .accessibilityIdentifier("introAIGettingReady")
         case .ready where model.aiBecameReady:
-            HStack(spacing: 6) {
-                Image(systemName: "checkmark.circle.fill")
-                    .symbolRenderingMode(.palette)
-                    .foregroundStyle(.white, Color(uiColor: Palette.accentOnPaper))
-                    .accessibilityHidden(true)
-                Text("Apple Intelligence is ready.")
-            }
-            .fontWeight(.semibold)
-            .transition(reduceMotion ? .opacity : .scale(scale: 0.9).combined(with: .opacity))
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("introAIReady")
+            readyLine
+                .transition(reduceMotion ? .opacity : .scale(scale: 0.9).combined(with: .opacity))
+                .accessibilityIdentifier("introAIReady")
         case .ready, .turnOn, nil:
             // Off, the same line: the button below says what to do, and the route sits with it.
-            Text("Written on this device, with every source cited.")
-                .opacity(0.72)
+            availableLine
                 .accessibilityIdentifier("introAIAvailableLine")
         }
     }
-}
 
-private struct DefaultBrowserStep: View {
-    /// The icon picked on the icon step: the mark wears its colors.
-    let icon: AppIconChoice
+    private var availableLine: some View {
+        Text("Written on this device, with every source cited.")
+            .opacity(0.72)
+    }
 
-    var body: some View {
-        VStack(spacing: 0) {
-            // The mark rests on the window's sill, like the promise step's.
-            StemMark(icon: icon)
-                .frame(width: IntroLayout.markSize, height: IntroLayout.markSize)
-                .padding(.top, -(IntroLayout.markSize / 2 + IntroLayout.markLift))
-                .entrance(1)
-            Spacer(minLength: 16)
-            DisplayText("Make Plain your *default*")
-                .entrance(2)
-            // Shown, not told: a link from another app opening in Plain, already blocked.
-            LinkHandoffDemo()
-                .padding(.top, 18)
-                .entrance(3)
-            Text("Links from every app open here, with blocking on.")
-                .font(.subheadline)
-                .opacity(0.72)
-                .multilineTextAlignment(.center)
-                .padding(.top, 12)
-                .entrance(4)
-            Spacer(minLength: 12)
-            Spacer(minLength: 0)
+    private var gettingReadyLine: some View {
+        HStack(spacing: 8) {
+            // A still mark: the line itself is what changes, once the model is ready.
+            Image(systemName: "arrow.down.circle")
+                .accessibilityHidden(true)
+            Text("Apple Intelligence is getting ready…")
         }
+        .opacity(0.72)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var readyLine: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "checkmark.circle.fill")
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(.white, Color(uiColor: Palette.accentOnPaper))
+                .accessibilityHidden(true)
+            Text("Apple Intelligence is ready.")
+        }
+        .fontWeight(.semibold)
+        .accessibilityElement(children: .combine)
     }
 }
 

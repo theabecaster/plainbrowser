@@ -40,8 +40,15 @@ enum UserScripts {
     /// rather than in `FixedChoices`.
     static let syntheticPressesArgument = "-PlainSyntheticPresses"
 
-    /// Whether presses a page made itself count (`syntheticPressesArgument`). Off in every real launch.
-    static let allowsSyntheticPresses = ProcessInfo.processInfo.arguments.contains(syntheticPressesArgument)
+    /// Whether presses a page made itself count (`syntheticPressesArgument`). Off in every real
+    /// launch; Release never reads the argument (App Store audit A13).
+    static let allowsSyntheticPresses: Bool = {
+        #if DEBUG
+        ProcessInfo.processInfo.arguments.contains(syntheticPressesArgument)
+        #else
+        false
+        #endif
+    }()
 
     /// The first line of each press listener: a press a page dispatched itself (`isTrusted`
     /// false) is not a finger, so it can't move the pressed element (and hide a real press's image

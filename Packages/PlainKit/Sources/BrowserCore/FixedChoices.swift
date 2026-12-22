@@ -49,6 +49,12 @@ public enum FixedChoices {
     public static let motionFollowsReduceMotion = true
     /// Page zoom and desktop/mobile site are remembered per site, automatically.
     public static let perSiteChoicesRemembered = true
+    /// A seal error CryptoKit cannot explain when preparing Messages' `history_out` leftovers for
+    /// Sign Out is retried at the next activations in case it was passing, but a row that fails the
+    /// same way this many activations in a row will not seal, and Sign Out must not wait forever on
+    /// a row that can never be sent; it is then dropped like any unsendable row with a content-free
+    /// log line.
+    public static let unsendableHistoryRowSealAttempts = 3
 
     // MARK: Haptics (docs/ui-reference.md, "Haptics"; docs/research/haptics.md)
 
@@ -81,8 +87,12 @@ public enum FixedChoices {
     /// paper where the page should be reads as "empty"; 40 ms is under three frames, and the
     /// launch screen is still up meanwhile.
     public static let launchPictureWait: Duration = .milliseconds(40)
-    /// The live page takes over from the picture once it has finished loading, or after this long
-    /// at most, so a slow network never leaves a frozen picture on screen.
+    /// A remembered page's picture (the last tab at launch, a post opened from Messages or a
+    /// proof) gives way only once the live page has painted, failed or been left
+    /// (`LaunchHoldRules`). Past this long it eases back to about half strength over the page's
+    /// paper, so a slow page's picture reads as the remembered one, not a frozen live page, while
+    /// the bar shows the load. Until 2026-12-16 the picture simply went at this point, often to a
+    /// white page (fix-relaunch-white).
     public static let launchPictureMaxHold: Duration = .seconds(3)
     /// Content-rule compiles after the priority list (a first install, a format change) wait
     /// until no touch came for this long (`MainThreadQuiet`): WebKit parses each list on the main
@@ -277,8 +287,9 @@ public enum FixedChoices {
     // MARK: Intro haptic music (docs/research/intro-haptics.md)
 
     /// The intro's music is also felt: a haptic companion made from the soundtrack's own notes
-    /// (the owner's ask, 2026-12-04). It plays whenever the music's clock runs, and the music's
-    /// one glyph turns it off and on with the sound.
+    /// (the owner's ask, 2026-12-04). It plays while the music's clock runs and the music is
+    /// heard (`introHapticsSilentVolume`), and the music's one glyph turns it off and on with the
+    /// sound.
     public static let introHapticsEnabled = true
     /// The haptic music's strength and definition: owner, on the Duo, 2026-12-05: stronger,
     /// better felt and defined. Every hit is crisp, not mushy; the limits below (spacing, motor
@@ -357,6 +368,23 @@ public enum FixedChoices {
     public static let introHapticsEngineRestarts = 1
     /// The user asked the phone to save power: decorative haptics are the first thing to drop.
     public static let introHapticsOffInLowPower = true
+    /// The haptic music is felt only while the music is heard (owner, 2026-12-17: a TestFlight
+    /// tester with the volume all the way down felt "weird" vibration). With no sound the taps
+    /// follow nothing anyone can hear, so they read as a fault. It stops at once when the
+    /// device's volume reaches this level (or the sound is lost: headphones pulled, a failed
+    /// engine) and comes back on the music's fade-in when the volume comes up. The music session
+    /// is `.playback`, so the Silent switch never silences it and is not a condition. Zero, not a
+    /// step above: iOS's lowest step (1/16) is quiet but heard, and the taps still follow it.
+    /// Until the first reading of the volume, it counts as not heard.
+    /// Only the ongoing haptic music is gated: the splash's fold and dive, and the intro's and
+    /// update intro's opening tap as the mark lands, are one-off moments with their own meaning
+    /// and play whatever the volume (owner, 2026-12-17).
+    public static let introHapticsSilentVolume: Float = 0
+    /// Muted by the device's volume, the music glyph shows Off, and its tap opens the system's
+    /// own volume slider beside it (no API sets the volume; the slider is Apple's public way).
+    /// Once the volume is up, the slider stays this long after its last change, so it never
+    /// leaves from under a finger still sliding, then tucks away.
+    public static let introVolumeSliderLinger: Double = 1.2
     /// The same for a hot phone: off at `ProcessInfo.ThermalState.serious` and above.
     public static let introHapticsOffAtSeriousThermal = true
     /// iOS cannot tell an app the Silent switch's state (Apple QA1417), so the companion plays
@@ -373,20 +401,42 @@ public enum FixedChoices {
     /// pointed at a choice that was not there.
     public static let defaultBrowserPromptsEnabled = true
     /// How old the system's "is Plain the default?" answer ("not the default", since "is" retires
-    /// the card) gets before Plain asks again while the card can still show: 30 days. Someone who
-    /// picked Plain in Settings on their own, not through the card, stops seeing it within a month
+    /// the later asks) gets before Plain asks again while one can still show: 30 days. Someone who
+    /// picked Plain in Settings on their own, not through an ask, stops seeing them within a month
     /// (sooner when a link from another app opens Plain). The budget below keeps this from
     /// spending the system's answers.
     public static let defaultBrowserRecheckInterval: TimeInterval = 30 * 24 * 60 * 60
     /// The scheduled asks (the first, and the recheck above) run only while fewer than 2 answers
     /// came in the last year. The system answers an app at most four times a year
     /// (`UIApplication.isDefault(_:)`), so at least two stay for the return from Settings after
-    /// the card's button (the ask that matters most).
+    /// an offer's button (the ask that matters most).
     public static let defaultBrowserScheduledAnswers = 2
+    /// The intro's default page asks the system after at most 2 trips to Settings. With the ask
+    /// after the splash that is three of the year's four answers, so one is left for later. A third
+    /// trip still opens Settings; its return only offers the way on.
+    public static let defaultBrowserIntroTrips = 2
+    /// And only while fewer than 3 answers came in the last year: someone who used Plain before the
+    /// page existed may have spent some, and one of the four still stays for later.
+    public static let defaultBrowserIntroAnswers = 3
     /// After a rate-limit error without a retry date, or any other failure, Plain waits a day
     /// before asking again (meanwhile the last answer, or else the card, stands): failures don't
     /// repeat on every return to the app.
     public static let defaultBrowserRetryFallback: TimeInterval = 24 * 60 * 60
+    /// The system answers an app at most this many times a year (`UIApplication.isDefault(_:)`): a
+    /// later ask's trip past them opens Settings and asks nothing.
+    public static let defaultBrowserYearlyAnswers = 4
+    /// The first later ask waits for the calendar day after the intro ended: never twice on the
+    /// day someone met Plain, and soon enough that they still remember why it matters.
+    public static let defaultBrowserFirstAskDays = 1
+    /// The second and last waits 14 calendar days after the first ended: Chrome spaces its own at
+    /// least that far apart (docs/decisions.md, "Two later asks for the default browser"), and two
+    /// weeks of browsing is a new reason to say yes.
+    public static let defaultBrowserLastAskDays = 14
+    /// An ask nobody answers ends after 3 different days on screen: seen, and passed over.
+    public static let defaultBrowserAskDaysSeen = 3
+    /// A day counts once the ask has been in sight for a second, so one that flashes by on the way
+    /// to a page doesn't use up the days.
+    public static let defaultBrowserAskInSight: Duration = .seconds(1)
 
     // MARK: Sign-in (docs/research/sign-in.md)
 
@@ -572,6 +622,17 @@ public enum FixedChoices {
     /// scroll or touch, checked at most this many milliseconds apart (and once more after a
     /// burst): a few microseconds of work twice a second at most, back before a line is read.
     public static let darkPagesSheetCheckInterval = 500
+    /// Cached CSS value rewrites kept per page (`scanCache` for plain values and `varScanCache`
+    /// for values with `var()`, cleared when `kindsVersion` advances or the cap is reached). Sites
+    /// repeat the same few hundred colors and tokens across tens of thousands of rules; 20,000
+    /// covers large style sheets without letting dynamic pages grow memory without bound.
+    public static let darkPagesScanCacheLimit = 20_000
+    /// Longest CSS value (UTF-16 code units) and most unknown variable names a `var()` scan cache
+    /// entry may retain. Only outermost `var()` scans under both limits are cached, keeping
+    /// per-entry memory bounded and preventing deeply nested fallbacks from retaining quadratic
+    /// copies.
+    public static let darkPagesVarScanCacheMaxLength = 512
+    public static let darkPagesVarScanCacheMaxUnknowns = 16
 
     // MARK: Page appearance, toward light (docs/research/notes.md, "Page appearance, both ways")
 
@@ -664,6 +725,12 @@ public enum FixedChoices {
     /// Text is translated once it is within this distance of the screen (a CSS margin): one and a
     /// half screens ahead, so scrolling at reading speed never shows the original.
     public static let translateLookahead = "150%"
+    /// Translate Page gives up when the first screen of text has not come back this long after
+    /// the translator started (the language pair is ready by then): the page shows its own text
+    /// again and the tab says it couldn't translate, instead of staying on Translating with no
+    /// way out (bug audit W5). On-device translation answers a screenful in a second or two,
+    /// loading its model included, so only a page that will never report waits this long.
+    public static let translateFirstPassTimeout: Duration = .seconds(20)
 
     // MARK: Print and Save as PDF (docs/research/print-pdf.md)
 
@@ -699,6 +766,13 @@ public enum FixedChoices {
     /// How many times the engine looks for a banner on a page (autoconsent's default): banners
     /// that load late are still found, and a page without one stops costing anything after it.
     public static let cookieBannerDetectRetries = 20
+    /// How many generic rules the engine checks before it lets the page run. WebKit's pause between
+    /// batches costs a few milliseconds, and autoconsent's 25 makes about 40 of them: a page that
+    /// locks scrolling under its banner stayed locked for 797 ms against 547 ms in the version
+    /// without batches. 100 brings it back to 561 ms with no longer page block (13 ms against 15 ms;
+    /// everything at once 19 ms). Medians of 12 loads, iPhone 17 simulator, 2026-12-21
+    /// (docs/decisions.md, "Cookie banners").
+    public static let cookieBannerDetectionBatchSize = 100
     /// Known banners are hidden from the first frame while they are judged, so they never flash;
     /// after this many milliseconds a banner the engine could not answer shows again.
     public static let cookieBannerPrehideTimeout = 2_000
@@ -778,10 +852,29 @@ public enum FixedChoices {
     /// A flick down this fast (points per second) collapses the search sheet from anywhere, and a
     /// flick up this fast keeps it: the tab cards' flick, so one hand speed means "throw" everywhere.
     public static let searchSheetFlickVelocity = 500.0
-    /// Dictation in the search field stops after this long without a new word, as the keyboard's
-    /// own dictation does: long enough for a breath, short enough that the field is not left
-    /// listening.
-    public static let dictationQuietEnd = Duration.seconds(2)
+    /// Dictation in the search field stops after this long without a new word, before or after
+    /// speech: the limit Apple documents for the keyboard's own dictation. A pause to think never
+    /// ends it, and a forgotten microphone does not stay open. Was 2 s (until 2026-12-21).
+    public static let dictationQuietEnd = Duration.seconds(30)
+    /// Nothing heard at all for this long after the tap: the microphone swells once, to say that it
+    /// still listens. About when people expect something to happen (Chrome's voice search gives up
+    /// at 8 s), and over twice the slowest pause Apple measured in people who stutter (3.84 s).
+    public static let dictationNudge = Duration.seconds(8)
+    /// A result this long after the one before it can start a new utterance; a correction of the
+    /// words on screen comes sooner.
+    public static let dictationPause = Duration.seconds(1)
+    /// A recogniser that ends by itself is followed by a new one on the same microphone; two in a
+    /// row that lasted less than this mean it cannot run.
+    public static let dictationShortRun = Duration.seconds(1)
+    /// How long haptics are let through the open microphone for the nudge's one.
+    public static let dictationHapticWindow = Duration.milliseconds(400)
+    /// "Dictation is off. Tap the mic on the keyboard to turn it on." stays this long: two lines to
+    /// read and a key to find.
+    public static let dictationOffToastDuration = Duration.seconds(8)
+    /// Dictation that was stopped says when its recogniser and microphone are free; a summary loads
+    /// its model then. Without word from the system Plain goes on after this long: the pages are
+    /// still being read, so nobody waits for it.
+    public static let dictationReleaseLimit = Duration.seconds(1)
     /// A web address on the pasteboard is offered ("Open Copied Link") only this long after Plain
     /// first sees it, as Chrome does: an old copy is no longer an intention.
     public static let copiedLinkFreshness: TimeInterval = 10 * 60
@@ -905,6 +998,10 @@ public enum FixedChoices {
     public static let faviconMemoryBytes = 4 * 1024 * 1024
     /// Private tabs' icons live in memory only, for this many sites at most.
     public static let faviconPrivateSites = 64
+    /// Hosts bound per `IN (?, ...)` lookup when batch-reading cached favicons: well below
+    /// SQLite's parameter limit (999 on older builds, 32,766 on iOS) while reading thousands of
+    /// imported favorites' hosts in a handful of queries inside one read transaction.
+    public static let faviconHostQueryChunkSize = 500
     /// Daily maintenance (pruning, FTS and SQLite `optimize`) runs at most this often.
     public static let maintenanceInterval: TimeInterval = 24 * 3600
     /// After a clear, compaction (VACUUM) waits this long, so Clear History and Data (history,
@@ -982,6 +1079,11 @@ public enum FixedChoices {
     /// to spin while the disk stays full, short enough that a freed disk keeps it before most
     /// people quit.
     public static let storeWriteRetryDelay = Duration.seconds(15)
+    /// A launch read of what the person keeps (per-site choices, the settings, the Downloads list)
+    /// that failed goes again after this rest, until it works (`LaunchRead`): the store stays
+    /// unloaded meanwhile, never "nothing chosen". Shorter than a write's rest, since what was
+    /// chosen does not apply until the read works; long enough not to spin on a broken database.
+    public static let storeReadRetryDelay = Duration.seconds(5)
     /// How long a tab stays in the archive before it clears itself, with its state file; the page
     /// stays in History. One archive that tidies itself, not a second place for stale tabs to
     /// learn (docs/decisions.md, "The archive clears itself after 30 days"). With the day
@@ -1055,6 +1157,18 @@ public enum FixedChoices {
     /// inner screen's portrait would leave 409 pt, and the status corner takes more) the sidebar
     /// opens over the bar's leading end instead, as a drawer does, until a tab is picked.
     public static let topBarMinimumLane: Double = 520
+    /// The longest the bar's changes wait for a press on the bar or one of its menus to end
+    /// (`BarItemGate`): a press or a menu that never reports its end (a missed touch, a menu
+    /// the check cannot see) costs at most this, then the bar is as it would have been anyway.
+    /// Long enough for a menu read at leisure, short enough that a stale bar is never seen long.
+    public static let barChangeHoldLimit: TimeInterval = 8
+    /// How long the bar's changes stay held after the system cancels a press on a bar
+    /// (`BarItemGate`): a context menu's lift starts with that cancel, and the menu reports itself
+    /// visible only once its lift has ended, so the gate waits past the lift (about 0.3 s) before
+    /// it asks. Set at once, the bar rebuilt the lifting item and dissolved its menu (the Duo's
+    /// vertical bar, b100, investigate-flakes 2026-12-20). A cancel that starts no menu (a call,
+    /// Control Center) costs the bar at most this.
+    public static let barMenuLiftGrace: TimeInterval = 0.5
     /// The sidebar's rail: site tiles only, one 44 pt target plus a 4 pt margin each side, close
     /// to Safari's vertical-tab strip. It is forced while a split shows or the screen is partly
     /// folded, where a wider sidebar would squeeze the pages.
@@ -1163,6 +1277,27 @@ public enum FixedChoices {
     /// was cut at the window's edge and the card scrolled. Closer rows keep every item in view at
     /// once (a menu that scrolls hides what it holds); 4 pt still parts the cards.
     public static let pageSheetTightSpacing: (top: Double, bottom: Double, minimumRows: Double) = (16, 12, 4)
+    /// The most a content-sized sheet takes of its room on a phone on its side (compact height),
+    /// as a share of the most UIKit allows there: the page stays visible above the sheet, so it
+    /// reads as a sheet over the page, not a screen of its own, and a tap there closes it (lead,
+    /// 2026-12-11). The page sheet on a page is about as tall as the whole window then, so it
+    /// would otherwise fill it; its rows scroll inside the sheet instead. Upright it is not used.
+    public static let compactHeightSheetFraction: Double = 0.8
+    /// The room a content-sized sheet leaves free above it upright, when its content would fill the
+    /// screen (the largest text sizes). On an iPhone SE such a sheet's top is at y 20, and iOS takes
+    /// a drag that starts above about y 40 as its own pull-down (Notification Center; measured on
+    /// the simulator, 2026-12-21: 38 went either way, 40 to 50 always reached the sheet), so the
+    /// sheet's handle did not work. UIKit draws a sheet this near the top full width or, with a
+    /// larger gap, floating off the edges and a little smaller: with 12 its top was at y 32, full
+    /// width, and the handle still failed; with 28 it floats with its top at y 66, and full width
+    /// it would be at 48. The handle is clear of that line in either form.
+    /// On a phone with a Dynamic Island a full sheet's handle clears it anyway (top at y 62); one
+    /// rule for all is simpler.
+    public static let fittedSheetTopGap: Double = 28
+    /// How far above the window's bottom edge UIKit floats a bottom sheet (measured on the Duo's
+    /// outer screen, 2026-12-21: a 461 pt detent over a 34 pt safe area has its top at y 175 of
+    /// 678). A sheet that must start below the system's clock and battery ring counts it.
+    public static let floatingSheetInset: Double = 8
     /// The top bar's address pill at its widest: about Safari's address field there. Wider, an
     /// address reads as a sentence across the screen and the buttons drift from it.
     public static let topBarPillMaxWidth: Double = 560
@@ -1383,6 +1518,15 @@ public enum FixedChoices {
     /// `chromeRevealMinimumTravel` points: a flick up means "show me the bar".
     public static let chromeRevealVelocity: Double = 0.3
     public static let chromeRevealMinimumTravel: Double = 8
+    /// Upward travel in one drag, mid-page under the top bar (the Duo's inner screen, iPad), after
+    /// which the tucked tab strip joins the address coming back, as Safari's tab bar comes back
+    /// with its toolbar on a small move up (owner, 2026-12-18: "when I scroll up at some point I
+    /// expect to see the tabs"). The address already follows the finger from the first point; the
+    /// strip waits this long so a finger's jitter or a nudge to reread a line never pulls the tabs
+    /// over the page, then rides the address's own progress and arrives with it (no jump, no snap
+    /// of its own). The same 8 pt as `chromeRevealMinimumTravel`, the smallest move Plain reads
+    /// as intent; Chrome's dead zone is 10 pt, Firefox's commit 20 pt.
+    public static let stripRevealDragTravel: Double = 8
     /// The collapsed pill's size against the expanded one: Safari's compact bar, small enough to
     /// get out of the reading, large enough that its host still reads.
     public static let compactPillScale: Double = 0.75
@@ -1452,6 +1596,11 @@ public enum FixedChoices {
     /// burst instead of one per load, and time for a Content Security Policy report about the
     /// same load to arrive first (a load the page's own policy refused is not Plain's to count).
     public static let blockedLoadBatchDelay: Duration = .milliseconds(500)
+    /// Compiled path-rule regular expressions kept in memory by `TrackerIndex`. The bundled index
+    /// holds several thousand path rules, while a browsing session hits a small working set; 256
+    /// avoids recompiling hot rules without letting compiled expressions stay resident for every
+    /// rule in the index.
+    public static let trackerRuleRegexCacheLimit = 256
 
     // MARK: Search sheet, find bar and tips
 
@@ -1492,12 +1641,57 @@ public enum FixedChoices {
     /// ellipsis: about two characters, so the fade reads as the text going on, and what is left
     /// of the name stays sharp. Brave uses 20 pt, Firefox 40 pt on wider bars.
     public static let pillHostFadeWidth: Double = 18
+    /// The width of a strip of the small pill's host as its head is revealed at the glass's leading
+    /// edge through the widening (`HostReveal`, points): the fade above moves with the glass in
+    /// steps this wide, a thirty-sixth of it at most off a smooth ramp, well below what the eye
+    /// sees on moving text; a strip is a layer, and a point keeps a long host's head under 200.
+    public static let pillHostRevealStrip: Double = 1
     /// The phone bar keeps Forward in its row only from this window width (points): narrower (the
     /// SE and the mini, 375 pt), Back, the pill, Messages, Tabs and More already fill it, and with
     /// Forward too the pill was about 119 pt, a host cut to a few letters. There Forward is in
     /// Back's long press and the page sheet's address row (the lead's call, 2026-12-07, open to
     /// the owner's veto; docs/decisions.md, "The SE's phone bar").
     public static let phoneBarForwardMinWidth: Double = 390
+
+    // MARK: The phone bar's grabber (owner, 2026-12-11; docs/decisions.md, "The phone bar's grabber")
+
+    /// The grabber inside the pill's glass (lead, 2026-12-11, variant B): a sheet grabber's form,
+    /// a step smaller than the search sheet's (36 by 5) so it sits above the host without
+    /// crowding it.
+    public static let pillGrabberWidth: Double = 36
+    public static let pillGrabberHeight: Double = 4
+    /// From the glass's top edge to the grabber: inside the surface, as a sheet's grabber is, clear
+    /// of the glass's curved rim. 4 pt keeps it at every text size: the host's font stops growing at
+    /// XXXL, where its line's top is 2.3 pt below the grabber (4.5 pt left 1.8, and it hid; lead,
+    /// 2026-12-11: large-text users keep the sign).
+    public static let pillGrabberInset: Double = 4.0
+    /// The least room between the grabber and the top of the host's line. Tighter, the two read
+    /// as one crowded mark: the grabber hides instead. With the 4 pt inset and the host's font
+    /// capped at XXXL no size on the phone bar reaches it; it guards a taller font.
+    public static let pillGrabberClearance: Double = 2
+    /// A finger moving up from the bar starts the page toward its card after this much travel,
+    /// before the pan's own start (about 10 pt): enough to ignore a tap's jitter, small enough
+    /// that the first movement is answered.
+    public static let barPreLiftStart: Double = 3
+    /// The taught motion (the switcher's own first points, then back): at most this many times in
+    /// all, once per launch, never again once a swipe up has opened the switcher. Three: one
+    /// glimpse can be missed; more would be a nag.
+    public static let switcherHintMaxShows = 3
+    /// How far along toward its card the taught motion takes the page, as a share of the way: the
+    /// switcher's ground and the cards' edges show behind it (lead, 2026-12-11: a bare gap teaches
+    /// nothing), well short of the swipe's commit line (`gallerySwipeCommit`, 0.3), so it never
+    /// arms and never plays the threshold haptic. About 56 pt of finger on an iPhone 17 upright.
+    public static let switcherHintProgress: Double = 0.16
+    /// The lift's rise, from rest to the top, on an ease out: a finger's pace, not a jump.
+    public static let switcherHintRise: Double = 0.32
+    /// The taught motion's one moment: this long after the menu that carried the act (Open in
+    /// Background) has gone, or the tab the act brought to the front has settled, so the screen is
+    /// still for a beat first and the motion reads as the answer to that act (lead, 2026-12-11:
+    /// right after the act, never on a later timer).
+    public static let switcherHintSettle: Double = 0.3
+    /// The longest the act's menu may take to go before the moment is lost (its dismissal takes
+    /// about 0.4 s): later than this the motion would come from nowhere, so it skips.
+    public static let switcherHintWindow: Double = 1.5
     /// The top bar's collapse hands the address from the pill to the slim band's host, which sits
     /// under the pill at its place and size. The host is whole by this share of the collapse, and
     /// the pill fades over `addressHandoffPillFade` above it, so the pill always fades off an
@@ -1637,6 +1831,11 @@ public enum FixedChoices {
     /// writing a point: Plain waits this long and asks once more, before saying so. A second
     /// is enough for a concurrent request to end and short enough to stay inside "Writing…".
     public static let summaryRetryBackoff = Duration.seconds(1)
+    /// A model that sends nothing for this long is stuck: the run counts it as out of time (asked
+    /// once more, then its line with Try Again) instead of leaving "Writing…" up for good. Over
+    /// twice the slowest start expected: about 5 s to read a full 8,192-token context, at Apple's
+    /// published 0.6 ms a token.
+    public static let summaryModelSilence = Duration.seconds(12)
     /// The one retry starts only within this time from the run's start: past it, the user has
     /// waited long enough and the line shows, with Try Again.
     public static let summaryRecoveryWindow = Duration.seconds(20)
@@ -1651,11 +1850,14 @@ public enum FixedChoices {
 
     // MARK: System integration (docs/research/system-integration.md)
 
-    /// Spotlight gets favorites only. Favorites are pages the user chose to keep at hand, so
-    /// finding them from the Home Screen is expected; history is everything they read, which
-    /// nobody expects in system search (Safari keeps it out too), and Clear History would have
-    /// to chase it. Private tabs reach nothing outside the app.
-    public static let spotlightIndexesHistory = false
+    /// Plain puts no page in iPhone search (Spotlight) or Siri suggestions: no favorite, tab,
+    /// history entry or Reading List page, by title, address or text, and no App Shortcut phrase
+    /// that names one (owner, 2026-12-18: "Spotlight exclusion: yes"). What someone browses stays
+    /// in the browser; one look at Spotlight on a shared or borrowed phone should not show it.
+    /// Builds before this indexed favorites; the first launch after empties Spotlight once
+    /// (`SystemSync`). Spotlight still shows Plain's actions (Search, New Tab, Open Favorite...),
+    /// which carry no browsing data. Private tabs reach nothing outside the app.
+    public static let spotlightGetsNoPages = true
     /// The page on screen is offered to the user's other devices (Handoff), except in a private
     /// tab: a private page leaves no trace, on this phone or another.
     public static let handoffInPrivateTabs = false
@@ -1699,10 +1901,16 @@ public enum FixedChoices {
     /// Search from Shortcuts, Siri and the widget uses the engine chosen in Settings, with no
     /// per-shortcut engine: one choice, made once.
     public static let intentsUseSettingsEngine = true
-    /// The Spotlight and widget sync starts this long after launch, at background priority, so it
+    /// The widget sync (and the one-time Spotlight clear) starts this long after launch, at background priority, so it
     /// never competes with the first frame or the first page load. Favorites rarely change; a
     /// few seconds late costs nothing.
     public static let systemSyncLaunchDelay = Duration.seconds(5)
+    /// Simultaneous network icon fetches across `SystemSync` for never-visited favorites: six
+    /// keeps imports responsive without saturating the network or spawning unbounded task groups.
+    public static let favoriteIconFetchConcurrency = 6
+    /// Fetched favorite icons persisted per SQLite write and shared-file refresh: commits progress
+    /// incrementally and bounds in-memory PNG retention even for 5,000 imported favorites.
+    public static let favoriteIconSaveBatchSize = 16
 
     // MARK: Gestures and keys (docs/research/gestures.md)
 
@@ -1939,6 +2147,10 @@ public enum FixedChoices {
     /// with an import's thousands a one-letter input would otherwise read them all. Far above
     /// what the bar shows, so variants of one page collapsing in the merge never empty it.
     public static let favoriteMatchLimit = 64
+    /// Most typed ASCII words whose favorites-search SQL shape is kept in SQLite's statement
+    /// cache: almost every address-bar query is one to four words, so four covers normal typing
+    /// without letting rare multi-word queries grow the cache with one-off shapes.
+    public static let favoriteSearchCachedWordLimit = 4
     /// A page's visit count from another browser is held to this: past it, the number means
     /// nothing more (the weight is capped at `importVisitWeightCap` anyway) and sums stay safe.
     public static let importMaxVisitCount = 1_000_000
@@ -1966,9 +2178,44 @@ public enum FixedChoices {
     public static let deviceTabsPublishInterval: TimeInterval = 60
     /// The most recent regular tabs a device shares; more would never be read from a menu.
     public static let deviceTabsLimit = 100
-    /// A device that has not sent its tabs for this long is no longer shown (an old phone, a
-    /// device signed out): Chrome hides devices idle for two weeks too.
+    /// A device that has not sent its tabs for this long is hidden (an old phone, a device signed
+    /// out): Chrome hides devices idle for two weeks too. No phone deletes another phone's record
+    /// from iCloud; a record nothing refreshes stays there unseen (a few KB, never shown), and its
+    /// local cache row is pruned once it is past this lifetime.
     public static let otherDeviceLifetime: TimeInterval = 14 * 24 * 3600
+    /// A device in use sends its record at least this often, even with no tab changed, so
+    /// `otherDeviceLifetime` only ever hides a device that is gone (an install deleted from its
+    /// phone never sends again). Daily: one small save per day of use.
+    public static let otherDeviceRefreshInterval: TimeInterval = 24 * 3600
+    /// Caps how far past the last confirmed server time this phone's clock may count when hiding
+    /// other devices, so a fast clock hides nothing early. Two days covers a day of use between
+    /// refreshes plus clock drift.
+    public static let otherDeviceClockMargin: TimeInterval = 2 * 24 * 3600
+    /// A record from a build before each install kept its record across reinstalls (every
+    /// reinstall added a device) is hidden after this: those builds never refresh it, so most
+    /// such entries are deleted installs, and a device still on such a build shows again when it
+    /// next sends its tabs. No phone deletes another phone's record from iCloud; a record nothing
+    /// refreshes stays there unseen (a few KB, never shown). Two days: an old entry is gone from
+    /// the menu soon after the update, and a device used every day or two never blinks out.
+    ///
+    /// A pre-fix entry is recognised by `OtherDevice.isPreFixDeviceRecordName` (an uppercase
+    /// record name, as shipped builds made with `UUID().uuidString`; new installs use lowercase).
+    /// Record-name case is used instead of a new field because adding a field would require a
+    /// CloudKit Production schema change, and a TestFlight build must never depend on a console
+    /// step.
+    public static let legacyOtherDeviceLifetime: TimeInterval = 2 * 24 * 3600
     /// Records per batch sent to iCloud: CloudKit takes at most 400 per request.
     public static let syncBatchSize = 300
+
+    // MARK: Messages
+
+    /// Measured gallery header and status heights kept in memory: about 2 widths x 2 categories x 60 months, enough for one screen's life, small in memory.
+    public static let messagesGalleryHeightCacheLimit = 256
+    /// Idle main-run-loop slices that warm up `MediaViewerController`'s first-use UIKit caches
+    /// (glyphs, button configuration, fonts, paper backdrop, viewer collection view and page cell)
+    /// once per Info visit so the first viewer open stays under a frame.
+    public static let messagesViewerWarmUpSlices = 5
+    /// Main-thread CPU budget per idle viewer warm-up slice: a quarter of a 120 Hz frame (8.3 ms),
+    /// so running at most one slice per idle turn never contends with scrolling or taps.
+    public static let messagesViewerWarmUpSliceBudget: Duration = .milliseconds(2)
 }

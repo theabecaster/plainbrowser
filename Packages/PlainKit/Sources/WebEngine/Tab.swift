@@ -68,6 +68,15 @@ public final class Tab: Identifiable {
     public let profileID: ProfileID
 
     public internal(set) var url: URL?
+    /// The address of a load asked for in a tab with no address that has not reached its web view:
+    /// it waits for the saved session cookies (`WebViewPool.holdForCookies`, at most
+    /// `EngineChoices.sessionCookiesWait`) or a restore. The tab is not empty and is loading
+    /// meanwhile (`EngineTabs.isEmpty`), so nothing takes it for an untouched tab and drops it.
+    /// Nil once the load went out (the web view has its address from there) or was dropped (Stop,
+    /// a discard, a close), whatever address the tab showed meanwhile (a warm web view's own).
+    public internal(set) var askedURL: URL?
+    /// The token of the asked load still waiting to go out (`WebViewPool.performAskedLoad`).
+    @ObservationIgnored var askedLoad: UUID?
     /// Set while a main-frame navigation has not committed: the address of the page the tab still
     /// shows (`.some(nil)` for none). `url` is already the destination.
     var uncommittedFrom: URL??
@@ -90,8 +99,9 @@ public final class Tab: Identifiable {
     public internal(set) var loadFailures = 0
     /// Bumped when a new thumbnail is stored; read it with `WebViewPool.thumbnail(for:)`.
     public internal(set) var thumbnailRevision = 0
-    /// A restored form result is waiting: history is back but the page is not loaded. The shell
-    /// shows "Reload to send the form again"; `reload()` sends it.
+    /// A form result is waiting (restored with Don't Send, or its page's process ended): history
+    /// is back but the page is not loaded, and nothing sends the form on its own. The shell shows
+    /// "Reload to send the form again"; `reload()` sends it.
     public internal(set) var isAwaitingResubmit = false
     /// The page's zoom (1 is 100%), remembered per site. Change it with `zoomIn()`, `zoomOut()`
     /// and `resetZoom()`.
@@ -133,6 +143,12 @@ public final class Tab: Identifiable {
     /// What Translate Page would translate into: set only when the page is in a language the user
     /// doesn't read and the device can translate it. Nil leaves the page menu item out.
     public internal(set) var translationTarget: Locale.Language?
+    /// Package tracking codes on the page (strong forms only, tracking-codes §7.4), found in its
+    /// text when its language is checked; never in a private tab. The page menu's Save Package.
+    public internal(set) var pagePackageCodes: [PackageCode] = []
+    /// The document those codes were read from: the menu offers them only on that page, never
+    /// on an address a failed load left in the bar.
+    public internal(set) var pagePackageCodesURL: URL?
     /// Whether the page shows its own text, a translation on its way, or a translation.
     public internal(set) var translation = TranslationState.original
     /// The trackers Plain blocked on the page on screen (the Privacy Report's page section).
@@ -190,6 +206,9 @@ public final class Tab: Identifiable {
     @ObservationIgnored var restoration: TabRestorationState?
     /// The current page came from a form submission (POST).
     @ObservationIgnored var isFormResult = false
+    /// Loads that would have sent the form again while `isAwaitingResubmit`, held back: WebKit's
+    /// own load of the history item when the page's process comes up. Tests count them.
+    @ObservationIgnored var heldFormResends = 0
     /// The link this tab shows as its address, loading nothing, until a late app check answers
     /// (`holdForApp`).
     @ObservationIgnored var appLinkHold: URL?
@@ -241,12 +260,12 @@ public final class Tab: Identifiable {
         // Post View over the page its link was tapped on: that page, as it was.
         if postViewCoversPage { return pool?.leavePostView(in: self) ?? () }
         pool?.userNavigated(in: self)
-        pool?.perform(in: self) { $0.goBack() }
+        pool?.performUserLoad(in: self) { $0.goBack() != nil }
     }
 
     public func goForward() {
         pool?.userNavigated(in: self)
-        pool?.perform(in: self) { $0.goForward() }
+        pool?.performUserLoad(in: self) { $0.goForward() != nil }
     }
 
     /// The pages Back (or Forward) can reach, nearest first, at most `limit`: what a long press on
@@ -267,10 +286,10 @@ public final class Tab: Identifiable {
     /// different one must never open.
     public func go(to step: HistoryStep) {
         pool?.userNavigated(in: self)
-        pool?.perform(in: self) { webView in
+        pool?.performUserLoad(in: self) { webView in
             guard let item = webView.backForwardList.item(at: step.offset), ObjectIdentifier(item) == step.entry,
-                  item.url == step.url else { return }
-            webView.go(to: item)
+                  item.url == step.url else { return false }
+            return webView.go(to: item) != nil
         }
     }
 
@@ -315,10 +334,25 @@ public final class Tab: Identifiable {
         set(\.loadError, nil)
     }
 
+    /// How many times the person stopped this tab's load: a picture held over the page keeps
+    /// standing (eased) rather than give way to a page stopped before it painted.
+    @ObservationIgnored public private(set) var stopCount = 0
+
+    /// A load that never began, even when asked (fix-relaunch-white): the tab shows the error
+    /// page a timed-out load shows, with Reload, never a white page.
+    public func failToStart() {
+        let url = savedURL
+        set(\.loadError, LoadError(NSError(
+            domain: NSURLErrorDomain, code: NSURLErrorTimedOut, userInfo: url.map { [NSURLErrorFailingURLErrorKey: $0] } ?? [:]
+        )))
+    }
+
     public func stopLoading() {
+        stopCount &+= 1
         // The frame's embed is not the tab's load to stop: the bar stops waiting on it.
         if showsPostFrame { return postFrame?.stopWaiting() ?? () }
         pool?.endAppLinkWait(of: self)
+        pool?.dropAskedLoad(in: self)
         pool?.existingWebView(for: self)?.stopLoading()
     }
 

@@ -2,6 +2,7 @@
 import BrowserCore
 import DesignSystem
 import Messages
+import MessagesCore
 import SwiftUI
 
 /// Report: why, exactly which messages go to Plain, an optional note, and Block with it
@@ -85,6 +86,10 @@ struct ReportView: View {
             List {
                 Group {
                     Section {
+                        // A person from People Nearby: what their row showed always goes.
+                        if let profile = model.profile {
+                            ReportProfileRow(profile: profile)
+                        }
                         ForEach(showsContext ? model.sent : model.sent.filter { model.selection.isChosen($0.id) }) { message in
                             ReportMessageRow(message: message, isChosen: model.selection.isChosen(message.id)) {
                                 model.toggle(message.id)
@@ -115,8 +120,11 @@ struct ReportView: View {
                     } header: {
                         Text(String(localized: "What Plain gets"))
                     } footer: {
-                        // Said before Send: what leaves the conversation, in numbers.
-                        Text(sentLine).foregroundStyle(Style.inkSecondary)
+                        // Said before Send: what leaves the conversation, in numbers. A profile
+                        // alone needs no count: the row above is all that goes.
+                        if !model.selection.chosen.isEmpty {
+                            Text(sentLine).foregroundStyle(Style.inkSecondary)
+                        }
                     }
 
                     Section {
@@ -308,6 +316,34 @@ struct ReportView: View {
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("report.done")
         .transition(reduceMotion ? .opacity : .scale(scale: 0.96).combined(with: .opacity))
+    }
+}
+
+/// A person as their People Nearby row showed them: their username and name, always reported
+/// (report-gaps). Not a choice: it is what the report is about.
+private struct ReportProfileRow: View {
+    let profile: ReportedProfile
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Spacing.s) {
+            Image(glyph: .checked)
+                .foregroundStyle(Style.accent)
+                .font(.body)
+            VStack(alignment: .leading, spacing: Spacing.xxs) {
+                Text(verbatim: "@\(profile.handle)").font(.footnote.weight(.semibold)).foregroundStyle(Style.ink)
+                if !profile.name.isEmpty {
+                    Text(verbatim: profile.name)
+                        .font(.subheadline)
+                        .foregroundStyle(Style.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(String(localized: "Reported"))
+        .accessibilityAddTraits(.isSelected)
+        .accessibilityIdentifier("report.profile")
     }
 }
 

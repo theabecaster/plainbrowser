@@ -241,6 +241,34 @@ struct SteppedMigration {
         #expect(try await database.searchHistory("alp").isEmpty)
         #expect(try await database.recentVisits(limit: 10).isEmpty)
     }
+
+    @Test func rebuildPicksDeterministicTitleWhenVisitsShareATimestamp() async throws {
+        let database = try AppDatabase.inMemory()
+        let url = URL(string: "https://tie.example/page")!
+        try await database.apply([
+            .visit(HistoryVisit(url: url, title: "First Title", visitedAt: t0)),
+            .visit(HistoryVisit(url: url, title: "Second Title", visitedAt: t0)),
+            .visit(HistoryVisit(url: url, title: "Later Cleared", visitedAt: t0.addingTimeInterval(60))),
+        ])
+        // Clearing the newer visit triggers `HistoryPlace.rebuild`; the equal-timestamp tie-breaker
+        // matches the prior `ORDER BY visitedAt DESC LIMIT 1` (lowest id wins).
+        try await database.clearHistory(since: t0.addingTimeInterval(30))
+        let places = try await database.writer.read { db in try HistoryPlace.all(in: db) }
+        #expect(places.map(\.title) == ["First Title"])
+
+        // When the lowest-id tied visit has no title, the other tied visit's non-empty title still wins.
+        let untitledURL = URL(string: "https://tie-null.example/page")!
+        try await database.apply([
+            .visit(HistoryVisit(url: untitledURL, title: nil, visitedAt: t0)),
+            .visit(HistoryVisit(url: untitledURL, title: "Non-Empty Tied", visitedAt: t0)),
+            .visit(HistoryVisit(url: untitledURL, title: "Later Cleared", visitedAt: t0.addingTimeInterval(60))),
+        ])
+        try await database.clearHistory(since: t0.addingTimeInterval(30))
+        let place = try await database.writer.read { db in
+            try HistoryPlace.all(in: db).first { $0.url == untitledURL }
+        }
+        #expect(place?.title == "Non-Empty Tied")
+    }
 }
 
 @Suite struct HistoryRecorderTests {

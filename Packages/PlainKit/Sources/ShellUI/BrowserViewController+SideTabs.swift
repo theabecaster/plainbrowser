@@ -234,6 +234,8 @@ extension BrowserViewController {
         duo.sidebar = sidebar
         duo.sideTabs = source
         duo.sidebarWidth = width
+        // Restored open, it never settles: it rests once this layout pass is done.
+        DispatchQueue.main.async { [weak sidebar] in sidebar?.restShadow() }
         return sidebar
     }
 
@@ -281,7 +283,7 @@ extension BrowserViewController {
         if isEditingAddress { endAddressEditing() }
         let tab = session.tabs.tab(id)
         let focusBefore = session.tabs.focusedPane
-        show(tab)
+        showPicked(tab)
         if session.tabs.focusedPane != focusBefore { updatePaneLooks() }
         collapseFloatingSidebar()
     }
@@ -299,6 +301,12 @@ extension BrowserViewController {
     /// The tabs slot's face: the sidebar's toggle on the skinny bar, on the sidebar's side, named
     /// for what a tap does; the pill's clearance follows the groups it sits between.
     func applySidebarToggle() {
+        // The sidebar may be new: its presses hold the bars' changes too (`BarItemGate`).
+        installBarWatchers()
+        barGate.apply(.sidebarToggle) { [weak self] in self?.applySidebarToggleNow() }
+    }
+
+    private func applySidebarToggleNow() {
         let skinny = rules.usesSkinnyBar
         let side: ButtonBar.SidebarToggleSide? = skinny ? (duo.layout?.sidebarOnRight == true ? .trailing : .leading) : nil
         let shown = duo.layout.map { $0.sidebar != .hidden } ?? false
@@ -328,7 +336,7 @@ extension BrowserViewController {
         collapseFloatingSidebar()
         if isEditingAddress { endAddressEditing() }
         if let id = session.tabs.mostRecent(private: toPrivate) {
-            show(session.tabs.tab(id))
+            showPicked(session.tabs.tab(id))
         } else {
             openNewTab(private: toPrivate)
         }
@@ -352,7 +360,7 @@ extension BrowserViewController {
     var sidebarEdgeSwipeMayBegin: Bool {
         guard let layout = duo.layout, layout.showsSidebar, layout.sidebar == .hidden else { return false }
         guard !isEditingAddress, !isShowingGallery, presentedViewController == nil, !duo.isDraggingSidebar,
-              !sidePaneUI.isAnimating, !messagesUI.isSurfaceShown, !isShowingPostViewer else { return false }
+              !sidePaneUI.isAnimating, !isMessagesSurfaceOpen, !isShowingPostViewer else { return false }
         return !sidebarEdgeHasHistory(onRight: layout.sidebarOnRight)
     }
 
@@ -413,11 +421,12 @@ extension BrowserViewController {
             if let layout = self.duo.layout { self.applySidebarLayout(layout) }
             self.duo.sidebar?.view.isHidden = false
             self.view.layoutIfNeeded()
-        }, completion: { [weak self] in
+        }, completion: Motion.ensured(Motion.sidebarSettleSpring(flicked: flicked)) { [weak self] in
             guard let self, duo.sidebarInterval === interval else { return }
             duo.sidebarInterval = nil
             duo.sidebar?.view.isHidden = duo.layout?.sidebar == .hidden
             applySidebarToggle()
+            duo.sidebar?.restShadow()
             // At rest narrower than Expanded, it is back under the chrome.
             if duo.layout?.sidebarFloats != true { raiseSidebarOverChrome(false) }
             let rested = duo.layout?.sidebar.rawValue ?? "hidden"
@@ -611,6 +620,7 @@ extension BrowserViewController {
                 view.setNeedsLayout()
             }
             // A capture of a layout shows the page, not the search field a launch may open.
+            if PlaceMark.leavesProbe { Self.traceHelpPlace("setUp ends editing \(isEditingAddress)") }
             endAddressEditing()
             guard !pages.isEmpty || !privatePages.isEmpty else { return }
             let paced = pages.count + privatePages.count > 4
@@ -633,7 +643,7 @@ extension BrowserViewController {
             for _ in 0..<300 where !canSplit {
                 try? await Task.sleep(for: .milliseconds(100))
             }
-            if let current = currentTab { openInOtherPane(current) }
+            if let current = currentTab { openInOtherPane(current, cause: .late(sidePaneUI.ticket(), door: "debug.split")) }
         }
     }
 

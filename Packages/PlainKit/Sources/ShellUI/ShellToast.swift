@@ -24,8 +24,13 @@ final class ShellToast: UIView {
     private var shorter: (full: String, short: String)?
     private var hideTask: Task<Void, Never>?
     private(set) var isShowing = false
+    /// What it says now (nil once hidden).
+    var message: String? { isShowing ? label.text : nil }
     /// Runs as a toast starts to show (the Dark Pages suggestion gives way to it).
     var willShow: (() -> Void)?
+    /// Runs when the toast's layout visibility changes: before layout on show and once hidden (so
+    /// the host ties the low toast to the keyboard guide only while it shows).
+    var placementChanged: (() -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -249,6 +254,9 @@ final class ShellToast: UIView {
         Signposts.signposter.emitEvent(Signposts.toast)
         haptic?.play(in: self)
         willShow?()
+        let wasShowing = isShowing
+        isShowing = true
+        placementChanged?()
         label.text = message
         // VoiceOver reads a two-part message as one sentence, not as its two lines.
         label.accessibilityLabel = parts == nil && shorter == nil ? nil : message
@@ -267,8 +275,7 @@ final class ShellToast: UIView {
         superview?.layoutIfNeeded()
         scheduleHide()
         UIAccessibility.post(notification: .announcement, argument: message)
-        guard !isShowing else { return }
-        isShowing = true
+        guard !wasShowing else { return }
         isHidden = false
         if !Motion.prefersCrossfade { transform = CGAffineTransform(translationX: 0, y: 12) }
         Motion.animate(Motion.reflow) {
@@ -324,6 +331,7 @@ final class ShellToast: UIView {
         let finish = { [weak self] in
             guard let self, !isShowing else { return }
             isHidden = true
+            placementChanged?()
         }
         guard animated else {
             alpha = 0
@@ -333,7 +341,7 @@ final class ShellToast: UIView {
         Motion.animate(Motion.quick, changes: {
             self.alpha = 0
             if !Motion.prefersCrossfade { self.transform = CGAffineTransform(translationX: 0, y: 8) }
-        }, completion: finish)
+        }, completion: Motion.ensured(Motion.quickSpring, finish))
     }
 }
 

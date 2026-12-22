@@ -209,6 +209,99 @@ final class DarkPagesUITests: XCTestCase {
         XCTAssertFalse(suggestion(app).waitFor(timeout: 6), "once a session")
     }
 
+    /// A page's card never shows over Messages (team-chat-polish, 2026-12-18: the dark-pages card
+    /// showed over the Plain Team chat in dark colors). Messages open over the window while the
+    /// page's moment comes: nothing; Done, the page in front: its whole moment, the card shows.
+    /// Phones only: beside the page (a wide window) the page stays in front.
+    func testSuggestionWaitsWhileMessagesFillsTheWindow() throws {
+        var app = try launch(["-PlainTestStore", "-PlainResetStore"])
+        try XCTSkipIf(app.windows.firstMatch.frame.width >= 700, "Messages shows beside the page here")
+        chooseAppearance(app, "Dark")
+        app.terminate()
+        app = XCUIApplication.introSeen()
+        app.launchArguments += [
+            "-PlainTestStore", "-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list",
+            "-PlainOpen", "http://" + server.address("/light-site"),
+        ]
+        app.launch()
+        let done = app.buttons["messages.done"].firstMatch
+        XCTAssertTrue(done.waitFor(timeout: 30), "Messages is open over the page")
+        XCTAssertFalse(suggestion(app).waitFor(timeout: suggestionWait), "no page card over Messages")
+        done.tap()
+        XCTAssertTrue(suggestion(app).waitFor(timeout: suggestionWait), "the page in front: its moment comes")
+        attachEveryScreen("dp-after-messages")
+    }
+
+    /// A swipe that lands on the card is the page's: the card goes, the next swipes scroll, and the
+    /// bar is back at the page's end. At the accessibility sizes the card covers the page's middle
+    /// and kept every swipe there (2026-12-21).
+    func testASwipeOnTheCardGivesThePageBack() throws {
+        let app = try launchDarkWithLargeText()
+        app.textFields["searchField"].typeText(server.address("/footer") + "\n")
+        XCTAssertTrue(app.webViews.staticTexts["Footer Page"].waitFor(timeout: 10))
+        XCTAssertTrue(suggestion(app).waitFor(timeout: suggestionWait), "the card shows")
+        let shownAt = Date()
+        // Past its fade in, for the shot.
+        pause(1)
+        attachMainScreen("card-1-shown")
+        let card = suggestionFrame(app)
+        let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: card.midX, dy: card.midY))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -120)))
+        XCTAssertTrue(suggestion(app).waitForNonExistence(timeout: 2), "the swipe takes the card away")
+        XCTAssertLessThan(Date().timeIntervalSince(shownAt), 7.5, "before its own 8 s are up")
+        attachMainScreen("card-2-swiped")
+        for _ in 0..<12 { app.webViews.firstMatch.swipeUp(velocity: .fast) }
+        let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: app.buttons["addressPill"])
+        XCTAssertEqual(fastWait(for: [hittable], timeout: 5), .completed, "the bar is back at the page's end")
+        attachMainScreen("card-3-page-end")
+    }
+
+    /// Page Appearance at an accessibility text size: the card's answers take a tap, and Site
+    /// Settings and Settings both reach it, scrolled to where the larger rows push it down.
+    func testPageAppearanceIsReachedAtALargeTextSize() throws {
+        let app = try launchDarkWithLargeText()
+        app.textFields["searchField"].typeText(server.address("/light-site") + "\n")
+        XCTAssertTrue(app.webViews.staticTexts["Light Only"].waitFor(timeout: 15))
+        XCTAssertTrue(suggestion(app).waitFor(timeout: suggestionWait), "the card shows")
+        suggestion(app).waitForStableFrame()
+        XCTAssertTrue(app.buttons["darkPagesSuggestion.noThanks"].isHittable, "No Thanks takes a tap")
+        XCTAssertTrue(suggestion(app).isHittable, "Use Dark takes a tap")
+        suggestion(app).tap()
+        XCTAssertTrue(suggestion(app).waitForNonExistence(timeout: 3), "answered")
+
+        app.buttons["more"].tap()
+        let site = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Site Settings'")).firstMatch
+        XCTAssertTrue(site.waitFor(timeout: 3))
+        site.tap()
+        pause(1)
+        attachMainScreen("ax-1-site-settings")
+        let menu = app.buttons["menu.pageAppearance"].firstMatch
+        for _ in 0..<5 where !(menu.exists && menu.isHittable) { app.collectionViews.firstMatch.swipeUp(velocity: .slow) }
+        attachMainScreen("ax-2-page-appearance")
+        XCTAssertTrue(menu.exists && menu.isHittable, "Site Settings reaches Page Appearance")
+        menu.tap()
+        let off = app.buttons["pageAppearance.off"]
+        XCTAssertTrue(off.waitFor(timeout: 3) && off.isHittable, "its choices take a tap")
+        off.tap()
+        pause(1)
+
+        openSettings(app)
+        pause(1)
+        let row = pageAppearanceRow(app)
+        for _ in 0..<6 where !(row.exists && row.isHittable) { app.swipeUp(velocity: .slow) }
+        attachMainScreen("ax-3-settings")
+        XCTAssertTrue(row.exists && row.isHittable, "Settings reaches Page Appearance")
+        XCTAssertTrue(row.label.contains("Dark"), "Use Dark is the default in Settings: \(row.label)")
+    }
+
+    /// Plain in dark colors at the third accessibility text size, whatever the simulator is on.
+    private func launchDarkWithLargeText() throws -> XCUIApplication {
+        let before = XCUIDevice.shared.appearance
+        addTeardownBlock { @MainActor in XCUIDevice.shared.appearance = before }
+        XCUIDevice.shared.appearance = .dark
+        return try launch(["-PlainInMemoryStore", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
+    }
+
     func testLightColorsSuggestNothing() throws {
         let app = try launch()
         // Appearance starts on System, so on a dark simulator Plain is dark and the suggestion is
@@ -501,9 +594,7 @@ final class DarkPagesUITests: XCTestCase {
         // The page paints; brightness comes from a screenshot, with no state to wait on.
         pause(2.5)
         // A second tab, a dark page of its own.
-        let tabs = app.buttons["tabs"].firstMatch
-        XCTAssertTrue(tabs.waitFor(timeout: 2))
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu()
         let newTab = app.buttons["menu.newTab"]
         XCTAssertTrue(newTab.waitFor(timeout: 3))
         newTab.tap()

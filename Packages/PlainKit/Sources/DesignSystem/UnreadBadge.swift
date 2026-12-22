@@ -39,13 +39,13 @@ public final class UnreadDot: UIView {
             isHidden = false
             if !Motion.prefersCrossfade { transform = CGAffineTransform(scaleX: 0.2, y: 0.2) }
         }
-        UIView.animate(Motion.quick) {
+        UIView.animate(Motion.quick, changes: {
             self.alpha = shown ? 1 : 0
             self.transform = .identity
-        } completion: { [weak self] in
+        }, completion: Motion.ensured(Motion.quickSpring) { [weak self] in
             guard let self, !self.isOn else { return }
             self.isHidden = true
-        }
+        })
     }
 
     /// Whether the dot is wanted (it may still be fading).

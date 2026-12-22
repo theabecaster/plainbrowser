@@ -67,7 +67,8 @@ extension StepView {
         VStack(spacing: 0) {
             heading
             // With a field open the conversation steps aside for it.
-            if !(step == .messages && model.messagesEngaged) {
+            // At the accessibility sizes the default page's example leaves, as on the phone.
+            if !(step == .messages && model.messagesEngaged), !(step == .defaultBrowser && typeSize.isAccessibilitySize) {
                 IntroStepPicture(step: step, model: model)
                     .padding(.top, step == .promise ? 0 : 22)
                     .accessibilitySortPriority(2)
@@ -130,6 +131,8 @@ extension StepView {
             MusicToggle(on: .paper)
             if model.showsSkip {
                 skipButton(on: .paper)
+            } else if model.showsTopNotNow {
+                topNotNow(on: .paper)
                     .padding(.trailing, -IntroLayout.controlPadding)
             }
         }
@@ -139,7 +142,7 @@ extension StepView {
         .accessibilitySortPriority(4)
     }
 
-    /// The top row's leading half: the rings (or "New in Plain"), white on the window's sky, inset
+    /// The top row's leading half: the rings (or "Setup", "New in Plain"), white on the window's sky, inset
     /// from its edge as on the phone.
     private var pictureRow: some View {
         HStack(spacing: 0) {
@@ -245,10 +248,7 @@ extension StepView {
     /// the view controller's, which moves).
     @ViewBuilder private var mark: some View {
         if step == .defaultBrowser {
-            StemMark(icon: model.icon)
-                .frame(width: IntroLayout.markSize, height: IntroLayout.markSize)
-                .padding(.top, -(IntroLayout.markSize / 2 + IntroLayout.markLift))
-                .entrance(1)
+            DefaultBrowserMark(model: model)
         }
     }
 
@@ -292,9 +292,12 @@ extension StepView {
                 MessagesHeading(model: model)
                     .accessibilityFocused($headingFocused)
             case .defaultBrowser:
-                DisplayText("Make Plain your *default*")
-                    .accessibilityFocused($headingFocused)
+                DefaultBrowserHeadline(model: model, focused: $headingFocused)
                     .entrance(2)
+            case .packages:
+                PackagesHeading()
+                    .accessibilityFocused($headingFocused)
+                    .entrance(1)
             }
         }
         .accessibilitySortPriority(3)
@@ -307,17 +310,16 @@ extension StepView {
             case .browseForMe:
                 BrowseForMeLines(model: model)
             case .defaultBrowser:
-                Text("Links from every app open here, with blocking on.")
-                    .font(.subheadline)
-                    .opacity(0.72)
-                    .multilineTextAlignment(.center)
-                    .padding(.top, 12)
-                    .entrance(4)
+                DefaultBrowserLine()
+            case .packages:
+                PackagesLine()
+                    .entrance(3)
             default:
                 EmptyView()
             }
         }
-        .accessibilitySortPriority(3)
+        // The default page's line comes after its example, as on the phone.
+        .accessibilitySortPriority(step == .defaultBrowser ? 1.5 : 3)
     }
 
     /// The buttons, no wider than `FixedChoices.introButtonMaxWidth`, last for VoiceOver.
@@ -373,6 +375,9 @@ struct IntroStepPicture: View {
             // Shown, not told: a link from another app opening in Plain, already blocked.
             LinkHandoffDemo()
                 .entrance(3)
+        case .packages:
+            PackagesDemo(model: model)
+                .entrance(2)
         }
     }
 }
@@ -383,14 +388,11 @@ private struct IntroFeatureRows: View {
 
     private var rows: [(symbol: String, title: String, detail: String)] {
         [
-            ("shield.lefthalf.filled", String(localized: "Blocking Everywhere"),
-             String(localized: "Ads, trackers and cookie banners stay off every site.")),
-            ("archivebox.fill", String(localized: "Tabs Tidy Themselves"),
-             String(localized: "Tabs you leave for a day move to a searchable archive.")),
-            ("eye.slash.fill", String(localized: "Private Tabs"),
-             String(localized: "No history, and their site data goes when you close them.")),
-        ] + (canUnfold ? [("rectangle.split.2x1.fill", String(localized: "Made for iPhone Duo"),
-                           String(localized: "Unfold for two pages side by side."))] : [])
+            ("shield.lefthalf.filled", String(localized: "Blocking Everywhere"), String(localized: "Ads, trackers and cookie banners stay off every site.")),
+            ("archivebox.fill", String(localized: "Tabs Tidy Themselves"), String(localized: "Tabs you leave for a day move to a searchable archive.")),
+            ("eye.slash.fill", String(localized: "Private Tabs"), String(localized: "No history, and their site data goes when you close them.")),
+            ("shippingbox.fill", String(localized: "Packages, Tracked"), String(localized: "Tracking numbers in chats open the carrier's page.")),
+        ] + (canUnfold ? [("rectangle.split.2x1.fill", String(localized: "Made for iPhone Duo"), String(localized: "Unfold for two pages side by side."))] : [])
     }
 
     var body: some View {

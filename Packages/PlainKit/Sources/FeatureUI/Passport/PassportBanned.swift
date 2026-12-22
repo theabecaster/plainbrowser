@@ -16,17 +16,27 @@ struct PassportBannedView: View {
     var body: some View {
         BannedNoticeView(
             rule: coordinator.service.bannedRule, supportURL: coordinator.environment.supportURL,
-            leaving: leaving, line: home.leaveLine,
+            leaving: leaving, line: home.leaveLine, notices: coordinator.notices, environment: coordinator.environment,
             // Each asks from its own button (on a wide screen, a popover pointing at it).
             questions: .init(signOut: home.signOutMessage(device: deviceName), deleteAccount: PassportHomeModel.deleteMessage),
+            names: names,
+            onOpenNotices: { coordinator.path = [.notices] },
             onSignOut: { Task { await home.signOut() } },
             onDeleteAccount: { Task { await home.deleteAccount() } }
         )
+        // The support page and the rules in a tab, the Passport closing (a server with Notices).
+        .environment(\.openURL, coordinator.notices == nil ? OpenURLAction { _ in .systemAction } : coordinator.noticesOpenURL)
         .sheetTitle(String(localized: "Passport"), onDone: onDone)
         // The rule by name: a ban met on a call may not have said which yet.
         .task { await coordinator.service.refreshBan() }
         // An email account confirms with a fresh code (docs/messages-auth.md §4A).
         .modifier(PassportEmailCodeAlert(home: home, deviceName: deviceName))
+    }
+
+    /// Your Name in Comments, the same row the signed-in Passport lists (its entry).
+    private var names: BannedNoticeView.NamesRow? {
+        guard let entry = coordinator.entries.first(where: { $0.id == "messages.names" }), entry.isShown?() ?? true else { return nil }
+        return BannedNoticeView.NamesRow(value: entry.value?()) { coordinator.entry = entry }
     }
 
     private var leaving: BannedNoticeView.Leaving? {

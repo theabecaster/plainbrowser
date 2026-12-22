@@ -4,6 +4,7 @@ import (
 	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/rand"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
@@ -44,6 +45,7 @@ type ConvState struct {
 	LastSeq  int64
 	Mine     []SentMessage // our recent messages, newest last
 	Names    map[string]string
+	Smoke    *SmokeConv `json:",omitempty"` // the phone smoke's sender (smoke.go)
 }
 
 // SentMessage is one of our messages, for an edit or an unsend.
@@ -110,6 +112,13 @@ type State struct {
 	GroupMade bool     `json:",omitempty"`
 
 	path string
+	// db, when set, holds the state in SQLite (store.go, team mode) in
+	// place of the JSON file; dirty names what changed since the last save.
+	db    *sql.DB
+	dirty dirtySet
+	// sink, when set, takes the whole state as JSON in place of the file
+	// (the plain-dev CLI keeps it in the Keychain, agent_store.go).
+	sink func([]byte) error
 }
 
 func (s *State) accountKey() ed25519.PrivateKey { return ed25519.NewKeyFromSeed(s.AccountKeySeed) }
@@ -138,6 +147,12 @@ func loadState(dir, name string) (*State, error) {
 		return nil, err
 	}
 	s.path = p
+	return s, s.loaded()
+}
+
+// loaded finishes a state read from JSON: maps made, older forms moved
+// on, pins checked.
+func (s *State) loaded() error {
 	s.init()
 	if s.GroupMade && !s.Owner.IsZero() {
 		s.GroupWith[s.Owner.String()] = true
@@ -155,10 +170,10 @@ func loadState(dir, name string) (*State, error) {
 	}
 	for _, pin := range s.Pins {
 		if err := pin.Load(); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return s, nil
+	return nil
 }
 
 func (s *State) init() {
@@ -179,11 +194,17 @@ func (s *State) init() {
 	}
 }
 
-// save writes the state by durable rename.
+// save writes the state by durable rename (or, in SQLite, what changed).
 func (s *State) save() error {
+	if s.db != nil {
+		return s.saveDB()
+	}
 	b, err := json.Marshal(s)
 	if err != nil {
 		return err
+	}
+	if s.sink != nil {
+		return s.sink(b)
 	}
 	tmp := s.path + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)

@@ -17,13 +17,20 @@ func (a *App) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", httpx.NotFound)
 	// app wraps an endpoint the Plain app calls: it needs Plain-Client.
-	app := func(pattern string, h httpx.Handler) { mux.Handle(pattern, httpx.RequireClient(h)) }
+	a.Patterns = nil
+	app := func(pattern string, h httpx.Handler) {
+		a.Patterns = append(a.Patterns, pattern)
+		mux.Handle(pattern, httpx.RequireClient(h))
+	}
 	au := a.Auth
 	app("POST /v1/auth/apple/nonce", au.HandleAppleNonce)
 	app("POST /v1/auth/apple", au.HandleApple)
 	app("POST /v1/auth/signup", au.HandleSignup)
 	app("POST /v1/auth/email/start", au.HandleEmailStart)
 	app("POST /v1/auth/email/finish", au.HandleEmailFinish)
+	app("POST /v1/auth/team", au.HandleTeamSignIn)
+	app("GET /v1/team/provider", au.HandleTeamProvider)
+	app("POST /v1/auth/agent", au.HandleAgentSignIn)
 	app("POST /v1/auth/passkey/sign-in/begin", au.HandlePasskeySignInBegin)
 	app("POST /v1/auth/passkey/sign-in/finish", au.HandlePasskeySignInFinish)
 	app("POST /v1/auth/passkey/register/begin", au.HandlePasskeyRegisterBegin)
@@ -39,6 +46,12 @@ func (a *App) routes() http.Handler {
 	app("POST /v1/account/delete", au.HandleDelete)
 	app("GET /v1/account/profile", au.HandleProfileGet)
 	app("PUT /v1/account/profile", au.HandleProfilePut)
+	// Moderation notices (docs/messages-api.md "Moderation notices"): a banned session reaches them.
+	nt := a.Notes
+	app("GET /v1/account/notices", nt.HandleList)
+	app("POST /v1/account/notices/seen", nt.HandleSeen)
+	app("GET /v1/account/notices/{id}", nt.HandleOne)
+	app("POST /v1/account/notices/{id}/appeal", nt.HandleAppeal)
 	app("POST /v1/invites/preview", au.HandleInvitePreview)
 	// Dev sign-in: the dev environment with its secret set, never prod.
 	if au.DevAuthEnabled() {
@@ -53,6 +66,15 @@ func (a *App) routes() http.Handler {
 	dv := a.Devs
 	app("POST /v1/account/identity", dv.HandleIdentity)
 	app("POST /v1/account/identity/replace", dv.HandleReplace)
+	// Use Another Device (docs/research/key-recovery-design.md §4.5).
+	app("GET /v1/account/joins/status", dv.HandleJoinStatus)
+	app("GET /v1/account/joins/live", dv.HandleJoinLive)
+	app("GET /v1/account/joins/mine/blob", dv.HandleJoinBlob)
+	app("POST /v1/account/joins", dv.HandleJoinStart)
+	app("GET /v1/account/joins/{join}", dv.HandleJoinGet)
+	app("PUT /v1/account/joins/{join}", dv.HandleJoinPut)
+	app("DELETE /v1/account/joins/{join}", dv.HandleJoinDelete)
+	app("PUT /v1/devices/me/joins", dv.HandleJoinsCapable)
 	app("POST /v1/devices", dv.HandleEnroll)
 	app("PUT /v1/account/devices", dv.HandlePutDevices)
 	app("GET /v1/accounts/{account_id}/devices", dv.HandleGetDevices)
@@ -76,6 +98,7 @@ func (a *App) routes() http.Handler {
 	app("PUT /v1/blocks/{account_id}", dv.HandleBlock)
 	app("DELETE /v1/blocks/{account_id}", dv.HandleUnblock)
 	app("GET /v1/blocks", dv.HandleBlocks)
+	app("GET /v1/friends", dv.HandleFriends)
 	app("POST /v1/conversations/{id}/read", dv.HandleRead)
 	app("GET /v1/unread", dv.HandleUnread)
 	app("PUT /v1/conversations/{id}/mute", dv.HandleMute)
@@ -111,6 +134,9 @@ func (a *App) routes() http.Handler {
 	app("DELETE /v1/comments/{id}", cm.HandleDelete)
 	app("PUT /v1/comments/{id}/like", cm.HandleLike)
 	app("DELETE /v1/comments/{id}/like", cm.HandleUnlike)
+	app("DELETE /v1/comments/{id}/mention", cm.HandleRemoveMention)
+	app("GET /v1/comments/{id}/mine", cm.HandleMine)
+	app("GET /v1/comments/mentions", cm.HandleNames)
 	app("GET /v1/comments/liked", cm.HandleLiked)
 	app("POST /v1/comments/{id}/report", cm.HandleReport)
 	// AI summary reports: anonymous, no session read (docs/privacy.md).
@@ -118,7 +144,8 @@ func (a *App) routes() http.Handler {
 	// Apple calls this one: no Plain-Client header.
 	mux.Handle("POST /v1/auth/apple/notifications", httpx.Handler(au.HandleAppleNotice))
 	a.Web = web.New(web.Config{Host: a.cfg.WebHost, Target: a.cfg.GetPlainURL, Auto: a.cfg.GetPlainAuto,
-		Scheme: a.cfg.AppScheme, AASAApps: a.cfg.AASAApps, SupportEmail: a.cfg.SupportEmail, RateKey: a.cfg.RateKey, Now: a.deps.Clock.Now, Log: a.deps.Log})
+		Scheme: a.cfg.AppScheme, AASAApps: a.cfg.AASAApps, SupportEmail: a.cfg.SupportEmail,
+		TeamProcessor: a.cfg.Team.Processors[a.cfg.Team.Provider], TeamRetentionDays: a.cfg.Team.RetentionDays, RateKey: a.cfg.RateKey, Now: a.deps.Clock.Now, Log: a.deps.Log})
 	return a.byHost(mux, a.Web)
 }
 

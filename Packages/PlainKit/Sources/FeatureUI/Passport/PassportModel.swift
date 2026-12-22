@@ -246,7 +246,8 @@ public protocol PassportService: AnyObject, Observable {
     func delete(_ request: FriendRequest) async throws
     func unblock(accountID: String) async throws
 
-    func signOut() async
+    /// Throws when the phone could not keep what Sign Out must keep (auth §7.8): nothing changed.
+    func signOut() async throws
     /// Asks the server for the ban's rule again (moderation §7.4), for the notice.
     func refreshBan() async
     /// Throws `.reauthRequired` when the sign-in is not fresh: reauthenticate, then call again.
@@ -265,6 +266,19 @@ public protocol PassportService: AnyObject, Observable {
     /// "Sign in again" reached another account (`.differentAccount`): use it, or keep the device.
     func confirmAccountSwitch() async throws
     func cancelAccountSwitch() async
+
+    /// Use Another Device (docs/research/key-recovery-design.md §4).
+    var joinAvailability: JoinAvailability { get }
+    var joinCode: JoinCodeState { get }
+    var pendingJoins: [PendingJoin] { get }
+    var setupProblem: SetupProblem? { get }
+    var holdsJoinedKey: Bool { get }
+    func refreshJoinAvailability()
+    func startJoinCode(isPad: Bool)
+    func stopJoinCode()
+    func refreshLiveJoins()
+    func inspectJoin(text: String) async throws(JoinRefusal) -> JoinRequest
+    func allowJoin(_ request: JoinRequest) async throws(JoinRefusal) -> JoinOutcome
 }
 
 // MARK: - The fixture
@@ -315,6 +329,64 @@ public final class PassportFixtureService: PassportService {
     public var setupStep: MessagesSetupStep = .publishing
     public var sessionEnd: MessagesSessionEnd?
 
+    // Use Another Device, scripted (key-recovery-design §4): set these for the captures.
+    public var joinAvailability: JoinAvailability = .none
+    public var joinCode: JoinCodeState = .idle
+    public var pendingJoins: [PendingJoin] = []
+    public var setupProblem: SetupProblem?
+    public var holdsJoinedKey = false
+    /// What a scanned code answers (nil: the question).
+    public var joinRefusal: JoinRefusal?
+    /// What Allow ends in.
+    public var joinOutcome: JoinOutcome = .done
+
+    /// The same fixed code in every capture.
+    public static let sampleJoinCode = DeviceJoinSample.text
+
+    public func refreshJoinAvailability() { calls.append("refreshJoinAvailability") }
+
+    /// What the code screen shows instead of the plain code (a failed scan, offline).
+    public var joinCodeScript: JoinCodeState?
+
+    public func startJoinCode(isPad: Bool) {
+        calls.append("startJoinCode")
+        joinCode = joinCodeScript ?? .code(text: Self.sampleJoinCode, generation: 1, didFail: false)
+    }
+
+    /// The other phone's answer arrives while the code shows: Bringing your messages.
+    public func landJoin() {
+        guard case .code = joinCode else { return }
+        joinCode = .bringing
+    }
+
+    /// The key that came is set up: the code goes and Messages is ready.
+    public func finishLandedJoin() {
+        guard joinCode == .bringing, let account = account.account else { return }
+        joinCode = .idle
+        setupStep = .publishing
+        publish([.ready(account)])
+    }
+
+    public func stopJoinCode() {
+        calls.append("stopJoinCode")
+        if joinCode != .bringing { joinCode = .idle }
+    }
+
+    public func refreshLiveJoins() { calls.append("refreshLiveJoins") }
+
+    public func inspectJoin(text: String) async throws(JoinRefusal) -> JoinRequest {
+        calls.append("inspectJoin")
+        if let joinRefusal { throw joinRefusal }
+        return JoinRequest(joinID: "fixture-join", isPad: false, text: text)
+    }
+
+    public func allowJoin(_ request: JoinRequest) async throws(JoinRefusal) -> JoinOutcome {
+        calls.append("allowJoin")
+        try? await Task.sleep(for: .seconds(1.5))
+        pendingJoins = []
+        return joinOutcome
+    }
+
     public func replaceAccountKey() async throws {
         try await step("replaceAccountKey")
         if script.setUpNeedsReauth { throw MessagesError.reauthRequired }
@@ -364,6 +436,10 @@ public final class PassportFixtureService: PassportService {
     public var allowsDevelopmentSignIn = true
     /// The calls made, in order, for the tests.
     public private(set) var calls: [String] = []
+    #if DEBUG
+    /// Optional async hook run at the start of each step (used by tests to suspend acceptance/add/sign-in).
+    @ObservationIgnored public var onStep: (@MainActor (String) async -> Void)?
+    #endif
 
     @ObservationIgnored private var scanContinuations: [AsyncStream<PassportScan>.Continuation] = []
     @ObservationIgnored private var acceptContinuations: [AsyncStream<String>.Continuation] = []
@@ -444,6 +520,9 @@ public final class PassportFixtureService: PassportService {
 
     private func step(_ name: String) async throws {
         calls.append(name)
+        #if DEBUG
+        if let onStep { await onStep(name) }
+        #endif
         if script.delay > .zero { try? await Task.sleep(for: script.delay) }
         if let key = script.delayOn.keys.sorted().first(where: { name.hasPrefix($0) }), let delay = script.delayOn[key] {
             try? await Task.sleep(for: delay)
@@ -670,9 +749,8 @@ public final class PassportFixtureService: PassportService {
 
     public func refreshBan() async { calls.append("refreshBan") }
 
-    public func signOut() async {
-        calls.append("signOut")
-        if script.delay > .zero { try? await Task.sleep(for: script.delay) }
+    public func signOut() async throws {
+        try await step("signOut")
         clear()
     }
 

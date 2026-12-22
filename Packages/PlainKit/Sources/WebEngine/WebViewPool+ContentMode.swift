@@ -68,6 +68,9 @@ struct SlotContentMode {
     var running: ContentModeSwitch?
     /// Why the last check kept the page's mode (for tests and the log).
     var lastKept: ContentModeRules.KeepReason?
+    /// When the last switch began its reload, and whether its picture covered the page then (for
+    /// tests: a look after the switch can come late, when it has ended and its picture is gone).
+    var lastStart: (at: ContinuousClock.Instant, covered: Bool)?
 }
 
 /// What `ContentModeScripts.probe` answered, in Swift values.
@@ -424,6 +427,7 @@ extension WebViewPool {
             target: target, restore: restore, cover: cover, interval: interval, generation: generation
         )
         slot.contentMode.running = change
+        slot.contentMode.lastStart = (ContinuousClock.now, cover != nil)
         change.deadline = Task { [weak self, weak slot] in
             try? await Task.sleep(for: FixedChoices.contentModeCoverLimit)
             guard !Task.isCancelled, let self, let slot, slot.contentMode.running === change else { return }

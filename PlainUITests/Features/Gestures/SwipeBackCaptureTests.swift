@@ -30,9 +30,10 @@ final class SwipeBackCaptureTests: XCTestCase {
             row.tap()
             pause(1.5)
             app.descendants(matching: .any).matching(identifier: "chat.title").allElementsBoundByIndex.first { $0.isHittable }?.tap()
-            XCTAssertTrue(app.staticTexts[L("Info")].firstMatch.waitFor(timeout: 5), "Info opened")
+            // Info's bar has no title at rest (chat-details-design): its middle, on Done's line.
+            XCTAssertTrue(app.descendants(matching: .any)["chat.info.list"].firstMatch.waitFor(timeout: 5), "Info opened")
             pause(1.5)
-            let title = app.staticTexts[L("Info")].firstMatch.frame
+            let title = app.buttons["Done"].firstMatch.frame
             let window = app.windows.firstMatch.frame
             slowDrag(app, "info", from: CGVector(dx: 0.5, dy: title.midY / window.height), to: CGVector(dx: 0.5, dy: 0.98), edge: false)
             pause(1.5)

@@ -162,7 +162,9 @@ struct OpenFavoriteIntent: OpenIntent {
 // MARK: App Shortcuts
 
 /// Ready-made shortcuts: Siri phrases, the Shortcuts app's Plain section and Spotlight's action
-/// tiles, with no setup. Every phrase names the app, as Siri requires.
+/// tiles, with no setup. Every phrase names the app, as Siri requires. No phrase takes a
+/// favorite's name: a parameter phrase puts one tile per favorite in Spotlight, and Plain's pages
+/// stay out of it (`FixedChoices.spotlightGetsNoPages`). Open Favorite asks which one when run.
 nonisolated struct PlainShortcuts: AppShortcutsProvider {
     static let shortcutTileColor: ShortcutTileColor = .blue
 
@@ -184,7 +186,7 @@ nonisolated struct PlainShortcuts: AppShortcutsProvider {
         )
         AppShortcut(
             intent: OpenFavoriteIntent(),
-            phrases: ["Open \(\.$target) in \(.applicationName)", "Open a favorite in \(.applicationName)"],
+            phrases: ["Open a favorite in \(.applicationName)"],
             shortTitle: "Open Favorite", systemImageName: "star"
         )
         AppShortcut(

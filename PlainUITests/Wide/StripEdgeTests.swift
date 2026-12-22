@@ -9,7 +9,7 @@ import XCTest
 final class StripEdgeTests: XCTestCase {
     private var server: TestServer!
 
-    private func launch(_ paths: [String]) throws -> XCUIApplication {
+    private func launch(_ paths: [String], extra: [String] = []) throws -> XCUIApplication {
         try skipUnlessAWideWindowIsPossible()
         continueAfterFailure = false
         if server == nil {
@@ -23,7 +23,7 @@ final class StripEdgeTests: XCTestCase {
         app.launchArguments += [
             "-PlainInMemoryStore", "-PlainTabLayout", "above", "-PlainUITestNoMenuDrag",
             "-PlainOpen", paths.map { "http://" + server.address($0) }.joined(separator: ","),
-        ]
+        ] + extra
         app.launch()
         XCTAssertTrue(app.waitForFirstScreen(timeout: 10))
         try XCTSkipUnless(strip(app).waitFor(timeout: 8), "no tab strip in this window")
@@ -53,6 +53,17 @@ final class StripEdgeTests: XCTestCase {
 
     private func fadesNothing(_ app: XCUIApplication) -> Bool {
         (strip(app).value as? String)?.hasSuffix("faded none") == true
+    }
+
+    /// The strip at the largest text size, for the contact sheet: its words and × stay inside their
+    /// tabs (duo-ax-layout, 2026-12-21; `SideTabsViewTests` measures them).
+    func testCaptureTheStripAtTheLargestText() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = try launch(["/a", "/article"], extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        lastApp = app
+        wait("two tabs", timeout: 20) { self.stripTabs(app).count == 2 }
+        pause(1)
+        attachShowingScreen("strip-largest-text")
     }
 
     /// Two tabs, the one on screen closed with its own ×: one tab is left, whole, no fade.

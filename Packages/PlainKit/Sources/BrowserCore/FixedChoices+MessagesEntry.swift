@@ -19,3 +19,19 @@ extension FixedChoices {
     public static let messagesPageArrivalTravel = 28.0
     public static let messagesPageArrivalDim = 0.6
 }
+
+// Plain Team's places (docs/research/team-friend-design.md §6.3).
+extension FixedChoices {
+    /// How long a place's screen takes to come to rest before its mark goes out (the switcher's
+    /// zoom, a sheet's rise, a menu's opening, a push): `Motion.surfaceArrive` (0.38 s) and a few
+    /// frames. A mark that pulses under a screen still moving is lost in the motion.
+    public static let helpPlaceSettle: Double = 0.45
+    /// A mark's target wider than this share of the window keeps the tint and does not scale:
+    /// a full-width row grown by `Motion.pulseScale` would push past its card's margins.
+    public static let helpPlaceMarkScalesBelow = 0.6
+    /// How long an Open to a sheet's row (Settings, the Passport) may take before it ends as
+    /// missing: a sheet's rise, a scroll the length of the list and the pulse take under 2 s on
+    /// the slowest phone; past 8 s the sheet refused or never built the row, and a mark that came
+    /// later would land on a screen the person has moved on from.
+    public static let helpPlaceGivesUpAfter: Double = 8
+}

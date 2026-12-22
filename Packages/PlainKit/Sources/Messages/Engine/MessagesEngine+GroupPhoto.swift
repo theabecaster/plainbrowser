@@ -286,8 +286,15 @@ extension MessagesEngine {
     /// refuses it (`groupChangeRefused`).
     @discardableResult
     func setGroupPhoto(conversationID: String, jpeg: Data?) async throws -> Bool {
-        guard let own, let store, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
+        try await withSession {
+            try await applyGroupPhotoChange(conversationID: conversationID, jpeg: jpeg)
+        }
+    }
+
+    private func applyGroupPhotoChange(conversationID: String, jpeg: Data?) async throws -> Bool {
+        guard let s = scope, let own = s.own, let startStore = s.store, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
         guard let chain = await chain(of: conversation), chain.kind == .group else { throw MessagesError.notFound }
+        try s.checkLive()
         guard chain.sendRefusal(for: own.account) == nil else { throw MessagesError.notAllowed }
         guard connection == .connected else { throw MessagesError.offline }
         let account = own.account
@@ -302,30 +309,31 @@ extension MessagesEngine {
                   let size = Self.pixelSize(fitted), size.w <= 4096, size.h <= 4096
             else { throw MessagesError.notAllowed }
             let uploaded: Uploaded
-            let epoch = sessionEpoch
             do { uploaded = try await uploadSealed(fitted, conversation: conversation, kind: .image) } catch { throw surfaced(error) }
-            guard sessionEpoch == epoch else { throw MessagesError.notSignedIn }
+            try s.checkLive()
             guard let made = uploaded.ref(w: size.w, h: size.h) else { throw MessagesError.notAllowed }
             (ref, photoHash, upload, bytes) = (made, Crypto.sha256(fitted), uploaded.id, fitted)
         }
         // The membership may have moved while the photo went up: it is sealed at the state now
         // (and at the state it is posted at, `sealedContent`).
         guard let current = await self.chain(of: conversation), current.sendRefusal(for: account) == nil else { throw MessagesError.notAllowed }
+        try s.checkLive()
+        guard let writeStore = s.store, startStore.sameLease(writeStore) else { throw MessagesError.notSignedIn }
         let body = BodyEncoder.groupPhoto(commit: current.sendState.hash, ref: ref, hash: photoHash)
         let now = nowMs
         let client = Identifiers.makeClientID(nowMs: now)
         let removing = ref == nil
         // Before the row can go out: the outbox may post it, and hear the server's refusal,
         // while this still waits for its own write to return.
-        groupChangesWaiting.insert(client)
-        if let upload, let photoHash { groupPhotoUploads[upload] = photoHash }
+        s.groupChangesWaiting.insert(client)
+        if let upload, let photoHash { s.groupPhotoUploads[upload] = photoHash }
         defer {
-            groupChangesWaiting.remove(client)
-            groupChangesRefused.remove(client)
+            s.groupChangesWaiting.remove(client)
+            s.groupChangesRefused.remove(client)
         }
         let queued: Bool
         do {
-            queued = try await store.write("messages.setGroupPhoto") { db -> Bool in
+            queued = try await writeStore.write("messages.setGroupPhoto") { db -> Bool in
                 guard let row = try Row.fetchOne(
                     db, sql: "SELECT id, photo_hash, avatar_attachment_id FROM conversation WHERE server_id = ? AND state = 0", arguments: [conversation.uuidString]
                 ) else { throw MessagesError.notFound }
@@ -337,11 +345,12 @@ extension MessagesEngine {
             }
         } catch {
             // Nothing was queued: nothing of the picture is kept.
-            if let upload { groupPhotoUploads[upload] = nil }
+            if let upload { s.groupPhotoUploads[upload] = nil }
             throw surfaced(error)
         }
+        try s.checkLive()
         guard queued else {
-            if let upload { groupPhotoUploads[upload] = nil }
+            if let upload { s.groupPhotoUploads[upload] = nil }
             return true
         }
         // This device's own copy, under the picture's name: when the change comes back it is
@@ -357,13 +366,13 @@ extension MessagesEngine {
         }
         wakeOutbox()
         do {
-            return try await groupChangeLanded(client, in: conversation, store: store, settles: true)
+            return try await groupChangeLanded(client, in: conversation, store: writeStore, settles: true)
         } catch {
             // Refused, or the chat went: the refusal may have come before the file was written
             // (the outbox can post while this waits for its own write), so its cleanup found
             // nothing. The file goes now, unless a row names it.
-            if let upload { groupPhotoUploads[upload] = nil }
-            if let photoHash { await dropUnusedPhotoFile(Self.avatarFile(photoHash)) }
+            if let upload { s.groupPhotoUploads[upload] = nil }
+            if s.live, let photoHash { await dropUnusedPhotoFile(Self.avatarFile(photoHash)) }
             throw error
         }
     }
@@ -376,15 +385,15 @@ extension MessagesEngine {
     /// control, and says so in `groupChangesRefused`); an item that got no answer is not that
     /// (the outbox tries it again). Throws `notFound` when the chat went meanwhile.
     /// `settles`: a photo's own picture is also waited for, a moment.
-    func groupChangeLanded(_ client: ID16, in conversation: ID16, store: MessagesStore, settles: Bool) async throws -> Bool {
+    func groupChangeLanded(_ client: ID16, in conversation: ID16, store: SessionStore, settles: Bool) async throws -> Bool {
+        guard let s = scope else { throw MessagesError.notSignedIn }
         struct Seen: Sendable { var there = false, landed = false, settled = false }
-        let epoch = sessionEpoch
         let clock = ContinuousClock()
         let deadline = clock.now + .seconds(FixedChoices.messagesGroupPhotoWait)
         var landedAt: ContinuousClock.Instant?
         while true {
-            guard sessionEpoch == epoch else { throw MessagesError.notSignedIn }
-            guard !Task.isCancelled, self.store === store else { return false }
+            try s.checkLive()
+            guard !Task.isCancelled, store.sameLease(s.store) else { return false }
             let seen: Seen
             do {
                 seen = try await store.read { db -> Seen in
@@ -403,7 +412,7 @@ extension MessagesEngine {
                 Self.logFailure("messages.groupChangeLanded", error)
                 return false
             }
-            guard sessionEpoch == epoch else { throw MessagesError.notSignedIn }
+            try s.checkLive()
             // The chat was deleted or left while this waited.
             guard seen.there else { throw MessagesError.notFound }
             if seen.landed {
@@ -413,10 +422,10 @@ extension MessagesEngine {
                 if !settles || seen.settled || clock.now - since > .seconds(2) {
                     // What the screens show is this change before the caller hears of it.
                     await publishAll()
-                    guard sessionEpoch == epoch else { throw MessagesError.notSignedIn }
+                    try s.checkLive()
                     return true
                 }
-            } else if groupChangesRefused.remove(client) != nil {
+            } else if s.groupChangesRefused.remove(client) != nil {
                 // The server refused it, and it left the outbox (`settle`): nothing was sent.
                 throw MessagesError.notAllowed
             } else if clock.now >= deadline {
@@ -469,20 +478,21 @@ extension MessagesEngine {
     /// True when something was queued to go.
     @discardableResult
     func repeatGroupPhoto(_ conversation: ID16, to asker: ID16? = nil, fresh: Bool = false) async -> Bool {
-        guard let store, let own, session?.enrolled == true else { return false }
+        guard let s = scope, let startStore = s.store, let own = s.own, s.stored?.enrolled == true else { return false }
         // One at a time for a group and whom it goes to: an answer to one phone does not hold
         // back the send to the group, or an answer to another.
         let sending = conversation.uuidString + (asker?.uuidString ?? "") + (fresh ? "+" : "")
-        guard groupPhotoRepeats.insert(sending).inserted else { return false }
-        defer { groupPhotoRepeats.remove(sending) }
+        guard s.groupPhotoRepeats.insert(sending).inserted else { return false }
+        defer { s.groupPhotoRepeats.remove(sending) }
         guard let chain = await chain(of: conversation), chain.kind == .group, chain.sendRefusal(for: own.account) == nil else { return false }
+        guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return false }
         struct Held: Sendable {
             let row: Int64, attachment: Int64, hash: Bytes32, file: String, mime: String, w: Int, h: Int, seq: UInt64
             let server: ID16?, key: Data?, digest: Bytes32?, size: Int, expires: UInt64
         }
         enum Word: Sendable { case photo(Held), none(row: Int64, seq: UInt64), coming(row: Int64), nothing }
         let word: Word
-        do { word = try await store.read { db -> Word in
+        do { word = try await readStore.read { db -> Word in
             guard let c = try Row.fetchOne(
                 db, sql: "SELECT id, photo_seq, photo_hash, avatar_attachment_id FROM conversation WHERE server_id = ? AND kind = 1 AND state = 0",
                 arguments: [conversation.uuidString]
@@ -506,12 +516,13 @@ extension MessagesEngine {
             Self.logFailure("messages.repeatGroupPhotoRead", error)
             return false
         }
+        guard s.live, let midStore = s.store, startStore.sameLease(midStore) else { return false }
         let now = nowMs
         func audience(_ whole: Bool) -> (OutboxContent.Audience, String?) { whole || asker == nil ? (.members, nil) : (.account, asker?.uuidString) }
         let held: Held
         switch word {
         case .nothing:
-            await store.attempt("messages.groupPhotoNotOwed") { db -> Void in
+            await midStore.attempt("messages.groupPhotoNotOwed") { db -> Void in
                 try db.execute(sql: "UPDATE conversation SET photo_repeat = 0 WHERE server_id = ? AND photo_repeat != 0", arguments: [conversation.uuidString])
             }
             return false
@@ -519,7 +530,7 @@ extension MessagesEngine {
             // The newest picture is not here yet: an older one is never sent in its place.
             // What the group is owed goes once it lands (`groupPhotoLanded`).
             if asker == nil, !fresh {
-                await store.attempt("messages.groupPhotoOwed") { db -> Void in try db.execute(sql: "UPDATE conversation SET photo_repeat = 1 WHERE id = ?", arguments: [row]) }
+                await midStore.attempt("messages.groupPhotoOwed") { db -> Void in try db.execute(sql: "UPDATE conversation SET photo_repeat = 1 WHERE id = ?", arguments: [row]) }
             }
             return false
         case .none(let row, let seq):
@@ -529,7 +540,7 @@ extension MessagesEngine {
             if let asker, chain.sendState.role(of: asker) == nil { return false }
             let commit = chain.sendState.hash
             let (to, account) = audience(false)
-            let said = await store.attempt("messages.groupPhotoNone") { db -> Bool in
+            let said = await midStore.attempt("messages.groupPhotoNone") { db -> Bool in
                 try db.execute(sql: "UPDATE conversation SET photo_repeat = 0 WHERE id = ?", arguments: [row])
                 guard try db.int("SELECT 1 FROM conversation WHERE id = ? AND state = 0 AND photo_seq = ? AND photo_hash IS NULL", [row, Int64(seq)]) != nil else { return false }
                 let content = OutboxContent(
@@ -539,7 +550,7 @@ extension MessagesEngine {
                 try Self.enqueue(content, kind: .control, clientID: Identifiers.makeClientID(nowMs: now), conversationRow: row, messageID: nil, nowMs: now, in: db)
                 return true
             }
-            if said == true { wakeOutbox() }
+            if said == true, s.live { wakeOutbox() }
             return said == true
         case .photo(let photo): held = photo
         }
@@ -550,15 +561,19 @@ extension MessagesEngine {
             uploaded = Uploaded(id: server, key: key, sha256: digest, sealedSize: held.size, expiresAt: held.expires)
         } else if let directory = attachmentsDirectory(), let bytes = try? Data(contentsOf: directory.appending(path: held.file)),
                   Crypto.sha256(bytes) == held.hash {
+            let sessionKey = s.key
+            let uploadToken = s.token
             do {
                 uploaded = try await uploadSealed(bytes, conversation: conversation, kind: .image)
                 uploadedNow = true
             } catch {
+                if let uploadToken { handleBestEffortSessionError(error, session: sessionKey, token: uploadToken) }
                 Self.logFailure("messages.groupPhotoUpload", error)
             }
         }
         // The state now: the photo or the members may have changed while it went up.
-        guard let current = await self.chain(of: conversation), current.sendRefusal(for: own.account) == nil else { return false }
+        guard s.live, let current = await self.chain(of: conversation), current.sendRefusal(for: own.account) == nil else { return false }
+        guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return false }
         // Whoever it goes to is a member now (the ref carries the photo's key).
         if let asker, current.sendState.role(of: asker) == nil { return false }
         let commit = current.sendState.hash
@@ -567,7 +582,7 @@ extension MessagesEngine {
         let isFresh = uploadedNow
         let (to, account) = audience(isFresh)
         let owes = asker == nil && !fresh
-        let sent = await store.attempt("messages.repeatGroupPhoto") { db -> Bool in
+        let sent = await writeStore.attempt("messages.repeatGroupPhoto") { db -> Bool in
             // Still the photo shown: a change that came meanwhile is the newest word, and whoever
             // made it sent it to everyone.
             guard try db.int(

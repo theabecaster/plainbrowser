@@ -3,6 +3,7 @@ import Foundation
 import ImageIO
 import MessagesCore
 import PlainSQLite
+import Synchronization
 import UniformTypeIdentifiers
 
 // Invites, the share-profile checks, reports and card pictures.
@@ -10,46 +11,52 @@ extension MessagesEngine {
     // MARK: Invites (api §11)
 
     func previewInvite(code: String) async throws -> InvitePreview {
-        do {
-            let answer: Wire.InvitePreview = try await api.call(
-                "POST", "/v1/invites/preview", token: nil, body: AuthWire.InviteCode(code: code)
-            )
-            switch answer.state {
-            case .valid: return .valid(inviterHandle: answer.inviterHandle)
-            case .used: return .used
-            case .expired: return .expired
-            }
-        } catch { throw surfaced(error) }
+        try await withSession {
+            do {
+                let answer: Wire.InvitePreview = try await api.call(
+                    "POST", "/v1/invites/preview", token: nil, body: AuthWire.InviteCode(code: code)
+                )
+                switch answer.state {
+                case .valid: return .valid(inviterHandle: answer.inviterHandle)
+                case .used: return .used
+                case .expired: return .expired
+                }
+            } catch { throw surfaced(error) }
+        }
     }
 
     func invites() async throws -> InviteAllowance {
-        do {
-            let answer: Wire.InvitesResponse = try await authed { token throws(APIError) in
-                try await self.api.call("GET", "/v1/invites", token: token)
-            }
-            let valid = answer.invites.filter { $0.state == .valid }
-            // Moderation §8: a member holds at most 3 active codes. The weekly mint limit is the
-            // server's to say; minting over it answers `invite_limit`.
-            let full = valid.count >= 3
-            return InviteAllowance(
-                validCount: valid.count, canMint: !full,
-                nextAt: full ? valid.map(\.expiresAt).min().map { Date(timeIntervalSince1970: Double($0) / 1000) } : nil,
-                reason: full ? .limit : nil
-            )
-        } catch { throw surfaced(error) }
+        try await withSession {
+            do {
+                let answer: Wire.InvitesResponse = try await authed { token throws(APIError) in
+                    try await self.api.call("GET", "/v1/invites", token: token)
+                }
+                let valid = answer.invites.filter { $0.state == .valid }
+                // Moderation §8: a member holds at most 3 active codes. The weekly mint limit is the
+                // server's to say; minting over it answers `invite_limit`.
+                let full = valid.count >= 3
+                return InviteAllowance(
+                    validCount: valid.count, canMint: !full,
+                    nextAt: full ? valid.map(\.expiresAt).min().map { Date(timeIntervalSince1970: Double($0) / 1000) } : nil,
+                    reason: full ? .limit : nil
+                )
+            } catch { throw surfaced(error) }
+        }
     }
 
     func mintInvite() async throws -> Invite {
-        let key = Identifiers.makeClientID(nowMs: nowMs).uuidString
-        do {
-            let answer: Wire.InviteCreateResponse = try await authed { token throws(APIError) in
-                try await self.api.call("POST", "/v1/invites", token: token, body: MessagesAPI.Empty(), idempotencyKey: key)
-            }
-            return Invite(
-                id: Base64URL.encode(answer.id.data), code: answer.code, url: URL(string: answer.url),
-                expiresAt: Date(timeIntervalSince1970: Double(answer.expiresAt) / 1000)
-            )
-        } catch { throw surfaced(error) }
+        try await withSession {
+            let key = Identifiers.makeClientID(nowMs: nowMs).uuidString
+            do {
+                let answer: Wire.InviteCreateResponse = try await authed { token throws(APIError) in
+                    try await self.api.call("POST", "/v1/invites", token: token, body: MessagesAPI.Empty(), idempotencyKey: key)
+                }
+                return Invite(
+                    id: Base64URL.encode(answer.id.data), code: answer.code, url: URL(string: answer.url),
+                    expiresAt: Date(timeIntervalSince1970: Double(answer.expiresAt) / 1000)
+                )
+            } catch { throw surfaced(error) }
+        }
     }
 
     // MARK: Share profile (docs/research/messages-share-profile.md §3 to §5)
@@ -69,6 +76,12 @@ extension MessagesEngine {
     }
 
     func check(handle: String, k: String?, scanned: Bool) async throws -> PersonCheck {
+        try await withSession {
+            try await performCheck(handle: handle, k: k, scanned: scanned)
+        }
+    }
+
+    private func performCheck(handle: String, k: String?, scanned: Bool) async throws -> PersonCheck {
         let found = try await lookUp(handle: handle)
         guard let account = ID16(uuidString: found.id), let own, account != own.account else { throw MessagesError.notFound }
         let token = UUID().uuidString
@@ -124,11 +137,15 @@ extension MessagesEngine {
     }
 
     func add(_ check: PersonCheck, n: String?) async throws -> String {
-        try await add(check, n: n, nearby: false)
+        try await withSession {
+            try await add(check, n: n, nearby: false)
+        }
     }
 
     func addFromNearby(_ check: PersonCheck, meetCode: String) async throws -> String {
-        try await add(check, n: meetCode, nearby: true)
+        try await withSession {
+            try await add(check, n: meetCode, nearby: true)
+        }
     }
 
     /// - Parameter nearby: Add from People Nearby: `n` is the person's meet code, sent as `met`
@@ -228,62 +245,67 @@ extension MessagesEngine {
     }
 
     func makeCodeNonce() async -> String {
-        let n = Base64URL.encode(Crypto.random32().prefix(16))
-        let now = ContinuousClock.now
-        liveCodes.removeAll { now - $0.issued > .seconds(FixedChoices.messagesCodeLife) }
-        liveCodes.append((n, now))
-        if liveCodes.count > FixedChoices.messagesCodesMax { liveCodes.removeFirst(liveCodes.count - FixedChoices.messagesCodesMax) }
-        return n
+        await withSession(orElse: "") {
+            let n = Base64URL.encode(Crypto.random32().prefix(16))
+            let now = ContinuousClock.now
+            liveCodes.removeAll { now - $0.issued > .seconds(FixedChoices.messagesCodeLife) }
+            liveCodes.append((n, now))
+            if liveCodes.count > FixedChoices.messagesCodesMax { liveCodes.removeFirst(liveCodes.count - FixedChoices.messagesCodesMax) }
+            return n
+        }
     }
 
     nonisolated func scans() -> AsyncStream<CodeScan> {
         AsyncStream { continuation in
             let key = UUID()
-            continuation.onTermination = { _ in Task { await self.removeScan(key) } }
-            Task { await self.addScan(key, continuation) }
+            listeners.withLock { $0.scans[key] = continuation }
+            continuation.onTermination = { [weak self] _ in
+                self?.listeners.withLock { $0.scans[key] = nil }
+            }
         }
     }
-
-    private func addScan(_ key: UUID, _ continuation: AsyncStream<CodeScan>.Continuation) { scanContinuations[key] = continuation }
 
     /// The account ids of people who accept this account's requests, as they do.
     nonisolated func accepts() -> AsyncStream<String> {
         AsyncStream { continuation in
             let key = UUID()
-            continuation.onTermination = { _ in Task { await self.setAccept(key, nil) } }
-            Task { await self.setAccept(key, continuation) }
+            listeners.withLock { $0.accepts[key] = continuation }
+            continuation.onTermination = { [weak self] _ in
+                self?.listeners.withLock { $0.accepts[key] = nil }
+            }
         }
     }
-
-    private func setAccept(_ key: UUID, _ continuation: AsyncStream<String>.Continuation?) { acceptContinuations[key] = continuation }
-    private func removeScan(_ key: UUID) { scanContinuations[key] = nil }
 
     /// Whether the person accepted this account's DM, as the server says: true, false (their side
     /// is still a request), or nil (no DM, or no answer). A DM this account started shows as a
     /// friend here before the other side accepts; People Nearby asks so it never says "Friends" early.
     func peerAccepted(accountID: String) async -> Bool? {
-        guard let own, let account = ID16(uuidString: accountID) else { return nil }
-        let conversation = Identifiers.dmConversationID(own.account, account)
-        guard let info: Wire.ConversationResponse = try? await authed({ token throws(APIError) in
-            try await self.api.call("GET", "/v1/conversations/\(conversation.uuidString)", token: token)
-        }), let member = info.members.first(where: { $0.accountID == account }) else { return nil }
-        guard member.state == .accepted, info.id == conversation else { return false }
-        // "Accepted" is the server's word: their device's statement, their own create commit or
-        // a message of theirs proves it; the bare state counts only before the cut-over.
-        switch await judgeAccept(member.proof, conversation: conversation, peer: account) {
-        case .proven: return true
-        case .refused: return false
-        case .bare:
-            if await acceptProved(conversation) { return true }
-            return !acceptNeedsProof()
+        await withSession(orElse: nil) {
+            guard let own, let account = ID16(uuidString: accountID) else { return nil }
+            let conversation = Identifiers.dmConversationID(own.account, account)
+            guard let info: Wire.ConversationResponse = try? await authed({ token throws(APIError) in
+                try await self.api.call("GET", "/v1/conversations/\(conversation.uuidString)", token: token)
+            }), let member = info.members.first(where: { $0.accountID == account }) else { return nil }
+            guard member.state == .accepted, info.id == conversation else { return false }
+            // "Accepted" is the server's word: their device's statement, their own create commit or
+            // a message of theirs proves it; the bare state counts only before the cut-over.
+            switch await judgeAccept(member.proof, conversation: conversation, peer: account) {
+            case .proven: return true
+            case .refused: return false
+            case .bare:
+                if await acceptProved(conversation) { return true }
+                return !acceptNeedsProof()
+            }
         }
     }
 
     func allowNearbyMeetCode(_ code: String) async {
-        let now = ContinuousClock.now
-        nearbyCodes.removeAll { $0.n == code || now - $0.issued > .seconds(FixedChoices.nearbyCodeLife) }
-        nearbyCodes.append((code, now))
-        if nearbyCodes.count > FixedChoices.messagesCodesMax { nearbyCodes.removeFirst(nearbyCodes.count - FixedChoices.messagesCodesMax) }
+        await withSession(orElse: ()) {
+            let now = ContinuousClock.now
+            nearbyCodes.removeAll { $0.n == code || now - $0.issued > .seconds(FixedChoices.nearbyCodeLife) }
+            nearbyCodes.append((code, now))
+            if nearbyCodes.count > FixedChoices.messagesCodesMax { nearbyCodes.removeFirst(nearbyCodes.count - FixedChoices.messagesCodesMax) }
+        }
     }
 
     /// A `met` arrived: a live code is consumed once and the code view is told; a People Nearby
@@ -316,16 +338,33 @@ extension MessagesEngine {
             }
             isRequest = info?.members.first { $0.accountID == own.account }?.state == .request
         }
+        guard scope != nil else { return }
         let scan = CodeScan(n: n, from: from, requestID: isRequest ? conversation.uuidString : nil, via: via)
-        for c in scanContinuations.values { c.yield(scan) }
+        let targets = listeners.withLock { $0.scans }
+        for c in targets.values { c.yield(scan) }
     }
 
     // MARK: Reports (protocol §12, moderation §5.1, storage `report_outbox`)
 
     func report(
         conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
-        contextMessageIDs: [String], seenThroughSeq: Int64?
+        contextMessageIDs: [String], seenThroughSeq: Int64?, profile: ReportedProfile? = nil
     ) async throws -> Bool {
+        try await withSession {
+            try await performReport(
+                conversationID: conversationID, category: category, note: note, reportedAccountIDs: reportedAccountIDs,
+                chosenMessageIDs: chosenMessageIDs, contextMessageIDs: contextMessageIDs, seenThroughSeq: seenThroughSeq, profile: profile
+            )
+        }
+    }
+
+    private func performReport(
+        conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
+        contextMessageIDs: [String], seenThroughSeq: Int64?, profile: ReportedProfile?
+    ) async throws -> Bool {
+        // A person from People Nearby with no conversation is reported by their profile alone,
+        // under the nil conversation id (moderation §5.1).
+        let conversationID = conversationID.isEmpty && profile != nil ? "00000000-0000-0000-0000-000000000000" : conversationID
         guard let store, let own, let deviceKey, let conversation = ID16(uuidString: conversationID) else { throw MessagesError.notSignedIn }
         let now = nowMs
         struct Evidence: Sendable {
@@ -342,6 +381,14 @@ extension MessagesEngine {
             let hidesMedia = (try db.int("SELECT hides_media FROM conversation WHERE server_id = ?", [conversation.uuidString]) ?? 0) == 1
             let marked = try String.fetchSet(db, sql: "SELECT message FROM hidden_mark WHERE conversation = ?", arguments: [conversation.uuidString])
             func evidence(_ id: String) throws -> (Int64, [Evidence])? {
+                // Someone's reaction: its own envelope, at its message's place.
+                if let reaction = ReportedReactionID.parse(id) {
+                    guard let found = try Self.reactionForReport(reaction, conversation: conversation, through: limit, nowMs: Int64(now), in: db),
+                          !marked.contains(found.messageClient),
+                          let (h, rest) = SignedBlob.decode(found.evidence), let (body, sig) = SignedBlob.decode(rest)
+                    else { return nil }
+                    return (found.position, [Evidence(header: h, body: body, sig: sig)])
+                }
                 guard let ref = try Self.messageRefForReport(id, conversation: conversation, in: db) else { return nil }
                 if let client = ID16(uuidString: id), marked.contains(client.uuidString) { return nil }
                 if hidesMedia, let kind = try db.int("SELECT kind FROM message WHERE id = ?", [ref.rowID]), Self.mediaKind(kind) { return nil }
@@ -366,7 +413,8 @@ extension MessagesEngine {
             }
             return (chosen, context)
         }
-        guard let gathered, !gathered.chosen.isEmpty else { throw MessagesError.notFound }
+        // A profile is evidence of its own; anything else needs a chosen message.
+        guard let gathered, !gathered.chosen.isEmpty || profile != nil else { throw MessagesError.notFound }
         // Moderation §5.1: at most 10 chosen items, 40 context, 50 in all, counted on the items
         // actually built (an edit is an item of its own).
         let chosenItems = gathered.chosen.flatMap(\.items)
@@ -397,11 +445,12 @@ extension MessagesEngine {
         do {
             manifest = try ReportManifest(
                 reportID: reportID, reporterAccount: own.account, reporterDevice: own.device, conversationID: conversation,
-                category: UInt8(clamping: category), note: note, reportedAccounts: reported, items: manifestItems, createdAt: now
+                category: UInt8(clamping: category), note: note, reportedAccounts: reported, items: manifestItems, profile: profile,
+                createdAt: now
             )
             request = Wire.ReportRequest(
                 reportID: reportID, conversationID: conversation, category: manifest.category, note: manifest.note,
-                reportedAccountIDs: manifest.reportedAccounts, items: wireItems, createdAt: now,
+                reportedAccountIDs: manifest.reportedAccounts, items: wireItems, profile: profile, createdAt: now,
                 manifestSig: try deviceKey.signing.sign(manifest.encoded())
             )
             bytes = try Wire.encode(request)
@@ -492,6 +541,73 @@ extension MessagesEngine {
         }
     }
 
+    /// The group lines (a new name or photo) of `conversationID` whose signed envelope this device
+    /// keeps for a report: someone else's, under 30 days. Lines from before the envelope was kept
+    /// are not among them. Ids as `MessageItem.id`.
+    func reportableNoticeIDs(in conversationID: String) async -> Set<String> {
+        await withSession(orElse: []) {
+            guard let store, let own, let conversation = ID16(uuidString: conversationID) else { return [] }
+            let now = Int64(nowMs)
+            let rows = try? await store.read { db -> [Data] in
+                guard let row = try db.conversationRowID(conversation) else { return [] }
+                return try Data.fetchAll(
+                    db,
+                    sql: """
+                        SELECT m.client_id FROM message m JOIN contact c ON c.id = m.author_id
+                        WHERE m.conversation_id = ? AND m.kind = ? AND c.account_id != ?
+                          AND EXISTS (SELECT 1 FROM message_evidence e WHERE e.message_id = m.id AND e.keep_until > ?)
+                        """,
+                    arguments: [row, StoredMessageKind.system.rawValue, own.account.uuidString, now]
+                )
+            }
+            return Set((rows ?? []).compactMap { ID16(blob: $0)?.uuidString })
+        }
+    }
+
+    /// When someone's current reaction on a message was sent, if a report could send it (still
+    /// the emoji shown, its envelope kept, under 30 days, the message not hidden by Hide). Nil
+    /// otherwise.
+    func reportableReaction(_ reaction: ReportedReactionID.Parts, conversationID: String) async -> Date? {
+        await withSession(orElse: nil) {
+            guard let store, let conversation = ID16(uuidString: conversationID) else { return nil }
+            let now = Int64(nowMs)
+            let found = try? await store.read { db -> (sentAt: Int64, hidden: Bool)? in
+                guard let found = try Self.reactionForReport(reaction, conversation: conversation, through: .max, nowMs: now, in: db)
+                else { return nil }
+                let hidden = try db.int(
+                    "SELECT 1 FROM hidden_mark WHERE conversation = ? AND message = ?", [conversation.uuidString, found.messageClient]
+                ) != nil
+                return (found.sentAt, hidden)
+            }
+            guard let found = found ?? nil, !found.hidden else { return nil }
+            return Date(timeIntervalSince1970: TimeInterval(found.sentAt) / 1000)
+        }
+    }
+
+    /// Someone's current reaction on a message of `conversation`, with the envelope kept for a
+    /// report: still the emoji the sheet showed, not removed, not this account's own (it keeps
+    /// none), inside 30 days, at or below `through` (the sheet's snapshot). The message is named
+    /// by its client id and its author (client ids are unique per sender).
+    nonisolated static func reactionForReport(
+        _ reaction: ReportedReactionID.Parts, conversation: ID16, through: Int64, nowMs: Int64, in db: Database
+    ) throws -> (evidence: Data, position: Int64, sentAt: Int64, messageClient: String)? {
+        guard let client = ID16(uuidString: reaction.messageID), let author = ID16(uuidString: reaction.authorID),
+              let account = ID16(uuidString: reaction.reactorID), let row = try db.conversationRowID(conversation),
+              let r = try Row.fetchOne(
+                db,
+                sql: """
+                    SELECT r.evidence, r.sent_at, m.sort_key FROM reaction r
+                    JOIN message m ON m.id = r.message_id JOIN contact c ON c.id = r.reactor_id
+                    JOIN contact a ON a.id = m.author_id
+                    WHERE m.conversation_id = ? AND m.client_id = ? AND a.account_id = ? AND c.account_id = ? AND r.emoji = ?
+                      AND r.evidence IS NOT NULL AND r.keep_until > ? AND r.seq <= ?
+                    """,
+                arguments: [row, client.bytes, author.uuidString, account.uuidString, reaction.emoji, nowMs, through]
+              )
+        else { return nil }
+        return (r["evidence"], r["sort_key"], r["sent_at"], client.uuidString)
+    }
+
     private nonisolated static func messageRefForReport(_ messageID: String, conversation: ID16, in db: Database) throws -> (rowID: Int64, position: Int64)? {
         guard let client = ID16(uuidString: messageID), let row = try db.conversationRowID(conversation),
               let r = try Row.fetchOne(db, sql: "SELECT id, sort_key FROM message WHERE conversation_id = ? AND client_id = ? ORDER BY id LIMIT 1", arguments: [row, client.bytes])
@@ -533,24 +649,37 @@ extension MessagesEngine {
     /// Encrypts and uploads a card's picture, keeps the plain file for this device's own
     /// bubble, and returns the attachment ref's JSON members for the body. Nil: the card goes
     /// without its picture.
-    func uploadCardImage(_ jpeg: Data, conversation: ID16, messageID: Int64) async -> Data? {
-        guard let size = Self.pixelSize(jpeg),
-              let up = try? await uploadSealed(jpeg, conversation: conversation, kind: .cardImage, replying: true)
-        else { return nil }
+    func uploadCardImage(_ jpeg: Data, conversation: ID16, messageID: Int64, client: ID16) async -> Data? {
+        guard let s = scope, let startStore = s.store, let token = s.token, let size = Self.pixelSize(jpeg) else { return nil }
+        let key = s.key
+        let up: Uploaded
+        do {
+            up = try await uploadSealed(jpeg, conversation: conversation, kind: .cardImage, replying: true)
+        } catch {
+            handleBestEffortSessionError(error, session: key, token: token)
+            return nil
+        }
+        guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return nil }
         let file = saveCardImage(jpeg, id: up.id)
         let now = nowMs
         // Lost, this device's own bubble shows the card without its picture; the card that goes
         // carries the ref either way.
-        await store?.attempt("messages.ownCardPicture") { db -> Void in
+        let kept = await writeStore.attempt("messages.ownCardPicture") { db -> Bool in
+            // Still the message it went up for: its row number may have gone to a later message
+            // (an Undo Send during the upload).
+            guard try db.int("SELECT 1 FROM message WHERE id = ? AND client_id = ?", [messageID, client.bytes]) != nil else { return false }
             try Self.insertCardImage(up, w: size.w, h: size.h, fileName: file, messageID: messageID, nowMs: now, in: db)
+            return true
         }
+        // No row names the saved file: it goes now, not at a sweep a minute later.
+        if kept == false, let file, let directory = attachmentsDirectory() { try? FileManager.default.removeItem(at: directory.appending(path: file)) }
         return up.ref(w: size.w, h: size.h, thumb: Self.thumb(jpeg))
     }
 
     /// A card picture that is on the server, kept as a file for this device's own bubble. The
     /// file's name, or nil when there is no folder or it could not be written.
     func saveCardImage(_ jpeg: Data, id: ID16) -> String? {
-        guard let directory = attachmentsDirectory() else { return nil }
+        guard scope != nil, let directory = attachmentsDirectory() else { return nil }
         let file = id.uuidString + ".jpg"
         return (try? jpeg.write(to: directory.appending(path: file), options: .atomic)) != nil ? file : nil
     }
@@ -619,7 +748,7 @@ extension MessagesEngine {
     /// DM request this account was asked in is accepted first (`reserveAttachment`). A profile
     /// photo is not a reply and never accepts.
     func uploadSealed(_ plain: Data, conversation: ID16, kind: Wire.AttachmentReserveRequest.Kind, replying: Bool = false) async throws -> Uploaded {
-        guard let token else { throw APIError.transport }
+        guard let token else { throw APIError.noLocalToken }
         let key = Crypto.random32()
         let sealed = try AttachmentCipher.seal(plain, key: key)
         let hash = Crypto.sha256(sealed)
@@ -670,7 +799,8 @@ extension MessagesEngine {
     /// Card pictures a previous run left waiting (it quit, or the network failed): one try each
     /// per run, off the launch path.
     func resumeCardImages() async {
-        guard let store else { return }
+        guard let s = scope, let store = s.store else { return }
+        let key = s.key
         let waiting = (try? await store.read { db in
             try Row.fetchAll(
                 db,
@@ -681,28 +811,160 @@ extension MessagesEngine {
                     """
             ).compactMap { r -> (Int64, ID16)? in ID16(uuidString: r["server_id"] as String).map { (r["message_id"] as Int64, $0) } }
         }) ?? []
+        guard s.live else { return }
         // One at a time, behind whatever this run receives: a backlog never fetches all at once.
-        Task { for (message, conversation) in waiting { await self.downloadCardImage(messageID: message, conversation: conversation) } }
+        _ = Self.$bound.withValue(key) {
+            Task { for (message, conversation) in waiting { await self.downloadCardImage(messageID: message, conversation: conversation) } }
+        }
     }
 
-    private func downloadCardImage(messageID: Int64, conversation: ID16) async {
-        guard cardImageLoads.insert(messageID).inserted else { return }
-        let fetched = await downloadCardImageOnce(messageID: messageID, conversation: conversation)
-        cardImageLoads.remove(messageID)
-        // A card edit gave the message another picture while this one was on its way: it goes now.
-        guard let fetched, let store else { return }
-        let newer = (try? await store.read { db in
-            try db.int("SELECT 1 FROM attachment WHERE message_id = ? AND kind = 2 AND direction = 0 AND state = 0 AND server_id != ?", [messageID, fetched])
+    /// What one fetch of a card's picture came to.
+    enum CardPictureOutcome: Equatable {
+        /// Fetched, or settled for good (gone, refused, not a picture): the server id it was for.
+        case settled(String)
+        /// A passing failure (network, timeout, 429, 5xx) of this server id's picture: tried again
+        /// (`scheduleCardImageRetry`).
+        case transient(id: String, retryAfter: TimeInterval?)
+        /// Nothing waited (fetched already, unsent, its session ended).
+        case nothing
+    }
+
+    /// `retrying`: a retry's own wake (`scheduleCardImageRetry`); any other caller leaves a
+    /// picture whose wait is running to that wait, its one owner.
+    private func downloadCardImage(messageID: Int64, conversation: ID16, retrying: Bool = false) async {
+        await withSession(orElse: ()) {
+            guard let s = scope else { return }
+            if !retrying, let entry = s.cardImageRetries[messageID], entry.task != nil {
+                // Its wait owns it, unless an edit gave the message another picture since.
+                guard let waiting = await waitingCardImageID(messageID), waiting != entry.serverID else { return }
+                s.cardImageRetries.removeValue(forKey: messageID)?.task?.cancel()
+            }
+            guard cardImageLoads.insert(messageID).inserted else { return }
+            let outcome = await downloadCardImageOnce(messageID: messageID, conversation: conversation)
+            cardImageLoads.remove(messageID)
+            guard s.live else { return }
+            switch outcome {
+            case .transient(let id, let retryAfter):
+                scheduleCardImageRetry(messageID: messageID, conversation: conversation, serverID: id, retryAfter: retryAfter)
+            case .nothing:
+                s.cardImageRetries.removeValue(forKey: messageID)?.task?.cancel()
+            case .settled(let fetched):
+                s.cardImageRetries.removeValue(forKey: messageID)?.task?.cancel()
+                // A card edit gave the message another picture while this one was on its way: it goes now.
+                guard let store else { return }
+                let newer = (try? await store.read { db in
+                    try db.int("SELECT 1 FROM attachment WHERE message_id = ? AND kind = 2 AND direction = 0 AND state = 0 AND server_id != ?", [messageID, fetched])
+                }) ?? nil
+                if newer != nil { await downloadCardImage(messageID: messageID, conversation: conversation) }
+            }
+        }
+    }
+
+    /// A passing failure: the picture is tried again after the next of
+    /// `FixedChoices.messagesCardPictureRetryDelays` (with jitter; a 429's Retry-After if longer),
+    /// while Plain is in front. After the last, or in the background, it waits without a timer
+    /// for the next connect (the network or Plain back: `retryWaitingCardImages`).
+    private func scheduleCardImageRetry(messageID: Int64, conversation: ID16, serverID: String, retryAfter: TimeInterval?) {
+        guard let s = scope, s.live else { return }
+        // Another picture (an edit) starts with a fresh count.
+        var entry = s.cardImageRetries[messageID].flatMap { $0.serverID == serverID ? $0 : nil }
+            ?? CardImageRetry(serverID: serverID, attempts: 0, notBeforeMs: 0, task: nil)
+        s.cardImageRetries[messageID]?.task?.cancel()
+        entry.task = nil
+        // The server's own wait is never shortened: jitter moves only Plain's.
+        if let retryAfter { entry.notBeforeMs = max(entry.notBeforeMs, nowMs + UInt64(retryAfter * 1000)) }
+        let delays = FixedChoices.messagesCardPictureRetryDelays
+        guard active, entry.attempts < delays.count else {
+            s.cardImageRetries[messageID] = entry
+            return
+        }
+        let jitter = FixedChoices.messagesCardPictureRetryJitter
+        let ownWait = delays[entry.attempts] * Double.random(in: (1 - jitter)...(1 + jitter))
+        let wait = max(ownWait, retryAfter ?? 0)
+        entry.attempts += 1
+        let sleep = config.sleep
+        let key = s.key
+        entry.task = Self.$bound.withValue(key) {
+            Task { [weak self] in
+                await sleep(wait)
+                guard !Task.isCancelled, let self else { return }
+                await self.inSession(key) {
+                    await self.cardImageRetryWoke(messageID: messageID, conversation: conversation)
+                }
+            }
+        }
+        s.cardImageRetries[messageID] = entry
+    }
+
+    private func cardImageRetryWoke(messageID: Int64, conversation: ID16) async {
+        guard let s = scope, s.live, s.cardImageRetries[messageID] != nil else { return }
+        s.cardImageRetries[messageID]?.task = nil
+        // Gone to the background meanwhile: the next connect tries it.
+        guard active else { return }
+        await downloadCardImage(messageID: messageID, conversation: conversation, retrying: true)
+    }
+
+    /// At a connect (the network or Plain came back): each picture waiting without a timer is
+    /// tried once more; a picture still failing then waits for the next connect.
+    func retryWaitingCardImages() async {
+        guard let s = scope, s.live, active, !s.cardImageRetries.isEmpty, let store = s.store else { return }
+        // A stream's routine reconnects ask at most once a minute (the last retry's own wait).
+        let now = nowMs
+        let spacing = UInt64((FixedChoices.messagesCardPictureRetryDelays.last ?? 60) * 1000)
+        guard now - min(now, s.cardImageConnectTryAt) >= spacing else { return }
+        s.cardImageConnectTryAt = now
+        let waiting = s.cardImageRetries.filter { $0.value.task == nil && $0.value.notBeforeMs <= now }.map(\.key)
+        guard !waiting.isEmpty else { return }
+        let rows = (try? await store.read { db in
+            try Row.fetchAll(
+                db,
+                sql: "SELECT m.id, c.server_id FROM message m JOIN conversation c ON c.id = m.conversation_id WHERE m.id IN (\(waiting.map { _ in "?" }.joined(separator: ",")))",
+                arguments: StatementArguments(waiting)
+            ).compactMap { r -> (Int64, ID16)? in ID16(uuidString: r["server_id"] as String).map { (r["id"] as Int64, $0) } }
+        }) ?? []
+        for (message, conversation) in rows where s.live && active {
+            // Claimed by a wait since (a fresh failure): that wait owns it.
+            guard s.cardImageRetries[message]?.task == nil else { continue }
+            await downloadCardImage(messageID: message, conversation: conversation, retrying: true)
+        }
+    }
+
+    /// Plain leaves the front: the retries' waits stop (nothing held in the background); the
+    /// pictures wait for the next connect.
+    func pauseCardImageRetries() {
+        guard let s = scope else { return }
+        for (message, entry) in s.cardImageRetries where entry.task != nil {
+            entry.task?.cancel()
+            s.cardImageRetries[message]?.task = nil
+        }
+    }
+
+    /// The server id of the picture `messageID` waits for, if one does.
+    private func waitingCardImageID(_ messageID: Int64) async -> String? {
+        guard let store else { return nil }
+        return (try? await store.read { db in
+            try String.fetchOne(db, sql: "SELECT server_id FROM attachment WHERE message_id = ? AND kind = 2 AND direction = 0 AND state = 0", arguments: [messageID])
         }) ?? nil
-        if newer != nil { await downloadCardImage(messageID: messageID, conversation: conversation) }
     }
 
-    /// One fetch of the waiting picture; returns the server id it fetched (nil: none waited).
-    private func downloadCardImageOnce(messageID: Int64, conversation: ID16) async -> String? {
-        guard let store, let token else { return nil }
+    /// Card picture retries armed now (tests).
+    var cardImageRetriesArmed: Int { scope?.cardImageRetries.values.filter { $0.task != nil }.count ?? 0 }
+
+    /// One fetch of the waiting picture.
+    private func downloadCardImageOnce(messageID: Int64, conversation: ID16) async -> CardPictureOutcome {
+        guard let s = scope, let startStore = s.store, let token = s.token else { return .nothing }
         struct Pending { let id: String, key: Data, sha256: Data, size: Int64, expiresAt: Int64 }
-        let read = try? await store.read { db -> Pending? in
-            try Row.fetchOne(
+        let read = try? await startStore.read { db -> Pending? in
+            // Never for an unsent or hidden message: its picture is not fetched (again).
+            guard let m = try Row.fetchOne(
+                db, sql: "SELECT m.client_id, c.server_id FROM message m JOIN conversation c ON c.id = m.conversation_id WHERE m.id = ? AND m.state != ?",
+                arguments: [messageID, StoredMessageState.unsent.rawValue]
+            ) else { return nil }
+            if let client = ID16(blob: m["client_id"] as Data), let chat = ID16(uuidString: m["server_id"] as String),
+               try db.int("SELECT 1 FROM hidden_mark WHERE conversation = ? AND message = ?", [chat.uuidString, client.uuidString]) != nil {
+                return nil
+            }
+            return try Row.fetchOne(
                 db, sql: "SELECT server_id, key, sha256, byte_size, expires_at FROM attachment WHERE message_id = ? AND kind = 2 AND direction = 0 AND state = 0",
                 arguments: [messageID]
             ).flatMap { r in
@@ -710,11 +972,12 @@ extension MessagesEngine {
                 return Pending(id: id, key: key, sha256: sha, size: r["byte_size"], expiresAt: r["expires_at"])
             }
         }
-        guard let pending = read ?? nil, let sha256 = Bytes32(pending.sha256) else { return nil }
+        guard s.live, let pending = read ?? nil, let sha256 = Bytes32(pending.sha256) else { return .nothing }
         let now = nowMs
         func record(state: Int64, file: String?) async {
+            guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
             // Lost, the picture is fetched again at the next start (`resumeCardImages`).
-            await store.attempt("messages.cardPicture") { db -> Void in
+            await writeStore.attempt("messages.cardPicture") { db -> Void in
                 // A message unsent or deleted while its picture was on its way keeps none: its
                 // row is gone or no longer waiting.
                 guard try db.int("SELECT 1 FROM message WHERE id = ? AND state != ?", [messageID, StoredMessageState.unsent.rawValue]) != nil else { return }
@@ -729,38 +992,69 @@ extension MessagesEngine {
         guard pending.size > 0, pending.size <= 25 << 20, pending.expiresAt > Int64(now) else {
             await record(state: 4, file: nil)
             emit(.messagesChanged(conversationID: conversation.uuidString))
-            return pending.id
+            return .settled(pending.id)
+        }
+        let key = s.key
+        // Keep signed object-storage responses separate from authenticated Messages API refusals (C3/A3).
+        enum BucketError: Error {
+            case transient(retryAfter: TimeInterval?)
+            case failed
         }
         do {
             let answer: Wire.AttachmentDownloadResponse = try await api.call("GET", "/v1/attachments/\(pending.id)", token: token)
-            guard let url = URL(string: answer.url) else { throw APIError.transport }
+            guard s.live else { return .nothing }
+            guard let url = URL(string: answer.url) else { throw BucketError.transient(retryAfter: nil) }
             // Read no further than the sealed size the card states: a bigger object is refused as
             // it arrives, never downloaded whole first (round 2 security minor).
             let sealed = AttachmentCipher.sealedLength(plaintextLength: Int(pending.size))
             let (object, response) = try await config.transport.data(for: URLRequest(url: url), limit: sealed)
-            guard response.statusCode == 200 else { throw APIError.http(status: response.statusCode, code: "gone", body: Data(), retryAfter: nil) }
+            guard s.live else { return .nothing }
+            guard response.statusCode == 200 else {
+                guard response.statusCode >= 500 || response.statusCode == 429 else { throw BucketError.failed }
+                let wait = (response.value(forHTTPHeaderField: "Retry-After")).flatMap(Double.init).flatMap(MessagesAPI.retryAfter)
+                throw BucketError.transient(retryAfter: wait)
+            }
             let plain = try AttachmentCipher.open(object, key: pending.key, expectedSize: Int(pending.size), expectedSHA256: sha256)
-            // Never trusted as an image until ImageIO reads its size.
-            guard Self.pixelSize(plain) != nil, let directory = attachmentsDirectory() else { throw APIError.transport }
+            // Never trusted as an image until ImageIO reads its size; a picture that does not
+            // decode is final (fetching it again gives the same bytes).
+            guard Self.pixelSize(plain) != nil else { throw BucketError.failed }
+            guard let directory = attachmentsDirectory() else { throw BucketError.transient(retryAfter: nil) }
             let file = pending.id + ".jpg"
             try plain.write(to: directory.appending(path: file), options: .atomic)
             await record(state: 2, file: file)
             await sweepAttachmentFiles()
+            guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return .nothing }
             // A request's card shows its picture in the request's row too, which reads the lists.
-            let inRequest = try? await store.read { db in
+            let inRequest = try? await readStore.read { db in
                 try db.int(
                     "SELECT 1 FROM message m JOIN conversation c ON c.id = m.conversation_id WHERE m.id = ? AND c.state = ?",
                     [messageID, StoredConversationState.request.rawValue]
                 )
             }
             if inRequest != nil { await publishAll() }
+        } catch BucketError.transient(let retryAfter) {
+            // The stand-in stays and the row keeps waiting: tried again in this run
+            // (`scheduleCardImageRetry`), and at the next start (`resumeCardImages`).
+            return .transient(id: pending.id, retryAfter: retryAfter)
+        } catch BucketError.failed {
+            await record(state: 3, file: nil)
         } catch let error as APIError where error.isUnknownOutcome {
-            // The stand-in stays and the row keeps waiting: the next run tries again
-            // (`resumeCardImages`).
+            return .transient(id: pending.id, retryAfter: nil)
+        } catch let error as APIError where error.status == 429 {
+            if case .http(_, _, _, let retryAfter) = error { return .transient(id: pending.id, retryAfter: retryAfter) }
+            return .transient(id: pending.id, retryAfter: nil)
+        } catch let error as URLError where error.code == .dataLengthExceedsMaximum {
+            // Bigger than the card said: final, never fetched again.
+            await record(state: 3, file: nil)
+        } catch is URLError {
+            // The bucket's fetch had no answer (no network, a timeout): a passing failure.
+            return .transient(id: pending.id, retryAfter: nil)
         } catch {
+            if handleBestEffortSessionError(error, session: key, token: token) || !s.live { return .nothing }
             await record(state: 3, file: nil)
         }
+        guard s.live else { return .nothing }
         emit(.messagesChanged(conversationID: conversation.uuidString))
-        return pending.id
+        return .settled(pending.id)
     }
 }

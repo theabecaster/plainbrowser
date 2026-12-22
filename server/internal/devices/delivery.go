@@ -25,6 +25,9 @@ type delivery struct {
 	// notify: each recipient account's strongest notify, after the ping cap.
 	notify map[ids.ID]uint8
 	muted  map[ids.ID]bool
+	// passive: devices that get a countdown's push-to-start; their message
+	// push is passive (countdowns.go).
+	passive map[ids.ID]bool
 	// pending, when > 0, is the DM request generation this message is the
 	// one pending message of.
 	pending int64
@@ -147,6 +150,28 @@ func (s *Service) planDelivery(ctx context.Context, tx pgx.Tx, c *conversation, 
 			}
 		}
 	}
+	// The request's gate covers control bundles too (App Review 1.2, audit
+	// A11): an edit, a profile or a group_meta is something the person
+	// asked sees. A retract only takes the sender's own message back, so it
+	// always goes; only a real one, where every envelope to another device
+	// says retract (retract_seq alone may ride on any control bundle).
+	if b.class == protocol.ClassControl && !b.onlyRetracts() && c.Kind == "dm" && len(others) == 1 && !d.blocked[others[0]] {
+		if st := states[others[0]]; st.State == "request" || st.State == "deleted" {
+			gen := int64(0)
+			if st.Generation != nil {
+				gen = *st.Generation
+			}
+			var n int
+			if err := tx.QueryRow(ctx, `INSERT INTO request_controls (conversation_id, sender, generation, n) VALUES ($1, $2, $3, 1)
+				ON CONFLICT (conversation_id, sender, generation) DO UPDATE SET n = request_controls.n + 1 RETURNING n`,
+				c.ID, sender, gen).Scan(&n); err != nil {
+				return nil, err
+			}
+			if n > requestControlMax {
+				return nil, errRequestPending
+			}
+		}
+	}
 	// Each recipient account's strongest notify.
 	for _, e := range b.Envelopes {
 		acct := owner[e.Device]
@@ -188,9 +213,19 @@ func (d *delivery) apply(ctx context.Context, tx pgx.Tx, c *conversation, b *bun
 			return err
 		}
 	}
-	for acct, ping := range d.counts {
-		if _, err := tx.Exec(ctx, `INSERT INTO unread_items (account_id, conversation_id, seq, ping, sender, at) VALUES ($1, $2, $3, $4, $5, $6)`,
-			acct, c.ID, seq, ping, sender, now); err != nil {
+	if len(d.counts) > 0 {
+		accts := make([]ids.ID, 0, len(d.counts))
+		for acct := range d.counts {
+			accts = append(accts, acct)
+		}
+		sortIDs(accts)
+		pings := make([]bool, len(accts))
+		for i, acct := range accts {
+			pings[i] = d.counts[acct]
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO unread_items (account_id, conversation_id, seq, ping, sender, at)
+			SELECT u.account_id, $3, $4, u.ping, $5, $6
+			FROM unnest($1::uuid[], $2::boolean[]) AS u(account_id, ping)`, accts, pings, c.ID, seq, sender, now); err != nil {
 			return err
 		}
 	}
@@ -277,4 +312,18 @@ func checkAdds(ctx context.Context, tx pgx.Tx, actor ids.ID, create bool, added 
 		}
 	}
 	return requests, nil
+}
+
+// onlyRetracts reports whether the bundle is an unsend: it names a seq and
+// every envelope that is not the sender's own copy says retract.
+func (b *bundle) onlyRetracts() bool {
+	if b.retract == nil {
+		return false
+	}
+	for _, e := range b.Envelopes {
+		if e.Class != protocol.ClassSelf && e.Notify != protocol.NotifyRetract {
+			return false
+		}
+	}
+	return true
 }

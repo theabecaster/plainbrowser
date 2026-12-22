@@ -37,17 +37,33 @@ public final class AutoFillSettingsModel {
         canKeepCards = await store.canKeepCards()
         // The no-passcode line belongs to that state only: once a passcode is back it goes.
         if canKeepCards, errorMessage == AutoFillRules.noPasscodeLine { errorMessage = nil }
-        addresses = (try? await store.addresses()) ?? addresses
-        cards = (try? await store.cards()) ?? cards
+        let readAddresses = try? await store.addresses()
+        let readCards = try? await store.cards()
+        addresses = readAddresses ?? addresses
+        cards = readCards ?? cards
+        // A failed read is not an empty list (bug audit W11): the list says so, and the Settings
+        // row shows no count until a read works.
+        guard readAddresses != nil, readCards != nil else {
+            if errorMessage == nil { errorMessage = Self.loadFailedLine }
+            // What was read before may be out of date: no count until a read works again.
+            isLoaded = false
+            return
+        }
+        if errorMessage == Self.loadFailedLine { errorMessage = nil }
         isLoaded = true
     }
+
+    static let loadFailedLine = String(localized: "Couldn't load.")
+    /// A save is running: a second tap (Save, or Return then Save) waits for it, so one card is
+    /// never saved twice.
+    public private(set) var isSaving = false
 
     public var canAddAddress: Bool { addresses.count < FixedChoices.autoFillAddressLimit }
     public var canAddCard: Bool { canKeepCards && cards.count < FixedChoices.autoFillCardLimit }
 
     @discardableResult
     public func save(_ address: AutoFillAddress) async -> Bool {
-        await change("address") { try await self.store.save(address) }
+        await saving { await self.change("address") { try await self.store.save(address) } }
     }
 
     public func deleteAddress(_ id: UUID) async {
@@ -57,7 +73,15 @@ public final class AutoFillSettingsModel {
 
     @discardableResult
     public func save(_ card: PaymentCard) async -> Bool {
-        await change("card") { try await self.store.save(card) }
+        await saving { await self.change("card") { try await self.store.save(card) } }
+    }
+
+    /// Runs one save at a time; one asked for while another runs is refused (false).
+    private func saving(_ work: () async -> Bool) async -> Bool {
+        guard !isSaving else { return false }
+        isSaving = true
+        defer { isSaving = false }
+        return await work()
     }
 
     public func deleteCard(_ id: UUID) async {

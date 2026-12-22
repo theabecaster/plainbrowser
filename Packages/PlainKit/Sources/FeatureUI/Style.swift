@@ -58,6 +58,13 @@ extension View {
         modifier(SheetHeaderModifier(title: title, leading: leading(), trailing: SheetDone(onDone: onDone)))
     }
 
+    /// The same, with the title drawn only while `shows`: a screen whose own header names it
+    /// (Info) keeps the bar empty until that name scrolls away. The title stays the screen's
+    /// name for navigation and VoiceOver.
+    func sheetTitle(_ title: String, shows: Bool, onDone: (() -> Void)?, @ViewBuilder leading: () -> some View) -> some View {
+        modifier(SheetHeaderModifier(title: title, titleShows: shows, leading: leading(), trailing: SheetDone(onDone: onDone)))
+    }
+
     /// The pinned header with both sides given: a sheet whose trailing button changes with its
     /// state (Favorites while editing: Done ends the editing, not the sheet).
     func sheetTitle(_ title: String, @ViewBuilder leading: () -> some View, @ViewBuilder trailing: () -> some View) -> some View {
@@ -114,6 +121,7 @@ private struct PaperRowsModifier: ViewModifier {
 
 private struct SheetHeaderModifier<Leading: View, Trailing: View>: ViewModifier {
     let title: String
+    var titleShows = true
     let leading: Leading
     let trailing: Trailing
 
@@ -124,7 +132,7 @@ private struct SheetHeaderModifier<Leading: View, Trailing: View>: ViewModifier 
             // The hidden bar took the swipe back with it: pushed screens keep it (`SwipeBack`).
             .keepsSwipeBack()
             .safeAreaInset(edge: .top, spacing: 0) {
-                SheetHeader(title: title, leading: leading, trailing: trailing)
+                SheetHeader(title: title, titleShows: titleShows, leading: leading, trailing: trailing)
             }
     }
 }
@@ -134,29 +142,36 @@ private struct SheetHeaderModifier<Leading: View, Trailing: View>: ViewModifier 
 /// the system title does. Opaque paper, so rows scroll under it out of sight.
 struct SheetHeader<Leading: View, Trailing: View>: View {
     let title: String
+    var titleShows = true
     let leading: Leading
     let trailing: Trailing
     /// The header's safe area insets at its sides (the system's vertical bar, a landscape notch).
     @State private var safeInsets = EdgeInsets()
 
-    /// How far a title shrinks when even two lines can't hold it: one word wider than the room
-    /// (Spanish "Configuración" at the accessibility sizes beside Done).
-    static var titleScaleFloor: CGFloat { 0.6 }
+    /// How far the title shrinks before it truncates: a long title at the accessibility sizes
+    /// keeps its last word (most are one or two words) without turning small beside Done.
+    static var titleScaleFloor: CGFloat { 0.8 }
 
     /// The list's card margin: 16 pt, in a compact sheet and in the Duo's regular-width inner
     /// sheet alike (measured, 2026-11-28; the largest iPhones' lists take 20).
     private let margin = Spacing.l
 
     var body: some View {
+        #if DEBUG
+        let _ = SheetDragTrace.body("header")
+        #endif
         // The two sides sit in the corners and the title is centered between them, kept clear
         // of the wider side on both sides (`SheetHeaderLayout`): at the accessibility sizes it
         // first scales down a little, then truncates, and never meets Done or Back.
         SheetHeaderLayout(gap: Spacing.m) {
             side(leading)
-            SheetTitleText(title: title, scaleFloor: Self.titleScaleFloor)
+            Text(title)
                 .font(.system(.headline, design: .serif))
                 .foregroundStyle(Style.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(Self.titleScaleFloor)
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                .opacity(titleShows ? 1 : 0)
                 .accessibilityAddTraits(.isHeader)
             side(trailing)
         }
@@ -166,7 +181,12 @@ struct SheetHeader<Leading: View, Trailing: View>: View {
         // Duo's outer screen) Done meets the cards' edge beside it instead of 16 pt further in.
         .padding(.leading, max(0, margin - safeInsets.leading))
         .padding(.trailing, max(0, margin - safeInsets.trailing))
-        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { safeInsets = $0 }
+        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: {
+            #if DEBUG
+            SheetDragTrace.body("headerInsets")
+            #endif
+            safeInsets = $0
+        }
         .padding(.top, 12)
         .padding(.bottom, 6)
         .background { SheetGround().ignoresSafeArea(edges: [.top, .horizontal]) }
@@ -184,33 +204,6 @@ struct SheetHeader<Leading: View, Trailing: View>: View {
             .lineLimit(1)
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             .fixedSize()
-    }
-}
-
-/// A sheet's title in the room the header gives it (design lead, 2026-12-11): one line where it
-/// fits; else two lines, broken between words, when every word fits the room; else one line that
-/// shrinks until it fits. Never cut mid-word ("Notificacione/s"), never "Pestañas archiva…".
-struct SheetTitleText: View {
-    let title: String
-    let scaleFloor: CGFloat
-
-    var body: some View {
-        ViewThatFits(in: .horizontal) {
-            Text(title).lineLimit(1)
-            // Fits when its widest word does: the hidden words set the ideal width, the title
-            // itself asks for none and wraps in the room it is given.
-            ZStack {
-                ForEach(Array(title.split(separator: " ").enumerated()), id: \.offset) { word in
-                    Text(word.element).lineLimit(1).hidden()
-                }
-                Text(title)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
-                    .frame(idealWidth: 0)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Text(title).lineLimit(1).minimumScaleFactor(scaleFloor)
-        }
     }
 }
 
@@ -305,7 +298,7 @@ struct SheetDone: View {
 }
 
 /// Back, on a pushed screen.
-private struct SheetBack: View {
+struct SheetBack: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -479,30 +472,53 @@ struct PaperEmptyState: View {
     /// The sentence with a symbol in it (the More button, as the bar draws it), shown in place of
     /// `message`, which VoiceOver then reads.
     var symbolMessage: Text?
+    /// The one main button an empty state may have (ui-reference, "Empty and first-run
+    /// states"): Packages' Add Package.
+    var action: PaperEmptyAction?
 
     var body: some View {
-        VStack(spacing: Spacing.s) {
-            Image(systemName: systemImage)
-                .font(.title)
-                .foregroundStyle(Style.inkSecondary)
-                .accessibilityHidden(true)
-                .padding(.bottom, Spacing.xs)
-            (symbolMessage ?? Text(message))
-                .font(.body)
-                .foregroundStyle(Style.inkSecondary)
-                .accessibilityLabel(message)
-            if let footer {
-                Text(footer)
-                    .font(.footnote)
+        VStack(spacing: Spacing.l) {
+            VStack(spacing: Spacing.s) {
+                Image(systemName: systemImage)
+                    .font(.title)
                     .foregroundStyle(Style.inkSecondary)
+                    .accessibilityHidden(true)
+                    .padding(.bottom, Spacing.xs)
+                (symbolMessage ?? Text(message))
+                    .font(.body)
+                    .foregroundStyle(Style.inkSecondary)
+                    .accessibilityLabel(message)
+                if let footer {
+                    Text(footer)
+                        .font(.footnote)
+                        .foregroundStyle(Style.inkSecondary)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("sheetEmptyState")
+            // Its own element after the sentence.
+            if let action {
+                Button(action.title, systemImage: action.systemImage, action: action.perform)
+                    .font(.body.weight(.semibold))
+                    .buttonStyle(.borderedProminent)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.large)
+                    .tint(Style.accent)
+                    .accessibilityIdentifier(action.identifier)
             }
         }
         .multilineTextAlignment(.center)
         .padding(.horizontal, Spacing.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("sheetEmptyState")
     }
+}
+
+/// An empty state's main button.
+struct PaperEmptyAction {
+    let title: String
+    let systemImage: String
+    let identifier: String
+    let perform: () -> Void
 }
 
 /// The empty states that point at the page sheet show its button, More, as the bar draws it:

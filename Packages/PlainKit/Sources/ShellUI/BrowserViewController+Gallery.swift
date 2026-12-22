@@ -2,6 +2,7 @@
 import BrowserCore
 import DesignSystem
 import FeatureUI
+import Observation
 import PerfSignposts
 import TabGalleryUI
 import UIKit
@@ -9,11 +10,21 @@ import WebEngine
 
 /// What the browser keeps for tabs besides the tab on screen: the gallery while it shows, the bar
 /// swipe, swipe previews and the toast. One stored property on `BrowserViewController`.
-final class TabsUIState {
+final class TabsUIState: Observable {
+    private let observation = ObservationRegistrar()
     /// The Search Tabs sheet's model while it is up: tab changes reach its results.
     weak var tabSearch: TabSearchModel?
+    private var _gallery: TabGalleryViewController?
     var gallery: TabGalleryViewController? {
-        didSet { if (gallery == nil) != (oldValue == nil) { onGalleryChange?() } }
+        get {
+            observation.access(self, keyPath: \.gallery)
+            return _gallery
+        }
+        set {
+            let oldValue = _gallery
+            observation.withMutation(of: self, keyPath: \.gallery) { _gallery = newValue }
+            if (newValue == nil) != (oldValue == nil) { onGalleryChange?() }
+        }
     }
     /// The switcher opened or closed (`BrowserViewController.reconcileStatusItems`).
     var onGalleryChange: (() -> Void)?
@@ -23,21 +34,38 @@ final class TabsUIState {
     var spareGallery: TabGalleryViewController?
     /// A spare gallery build is waiting for an idle moment.
     var isPrewarmScheduled = false
+    /// When the spare gallery may be built (tests set it; otherwise the window's quiet moment).
+    var prewarmMoment: QuietMoment?
     /// Site icons arrived this turn: the lists read their tabs once, next turn.
     var isIconReloadScheduled = false
     /// The saved tabs are in and the first frame is long gone: idle work may start.
     var isLaunchDone = false
     /// The page ↔ card transition running now, if any.
     var galleryTransition: TabGalleryTransition?
-    /// Bumped whenever a running transition is replaced or dropped, so its late completion is
-    /// ignored instead of removing the gallery a newer transition uses.
+    /// Bumped whenever a running transition is replaced or dropped, and at each showing, so a
+    /// late completion is ignored instead of removing the gallery a newer showing uses.
     var galleryGeneration = 0
     /// Bumped by each animated change of the page's bar for the gallery, so an older change's
     /// end (hide the bar) never lands on a newer one (show it).
     var galleryChromeGeneration = 0
     var galleryTabs: GalleryTabs?
+    /// Profiles another device sent open tabs of (iCloud sync), as last read off the main thread
+    /// (`BrowserViewController.refreshOtherDevices`): the switcher's More shows for them.
+    var otherDevicesProfiles: Set<ProfileID> = []
+    /// The latest read asked for: an older one that ends later is dropped.
+    var otherDevicesRead = 0
     let swipe = TabSwipe()
+    /// Leaving-page snapshots in flight after a tab on screen closes (`PageCloseCovers`).
+    let closeCovers = PageCloseCovers()
     let toast = ShellToast()
+    /// The center whose toast this window offers; set by `attachNotices`.
+    weak var noticesCenter: NoticesCenter?
+    /// Calls the app's shared toast-offer path when a blocked offer's page comes free.
+    var onNoticePageFree: (() -> Void)?
+    /// Bumped whenever the attached center changes so an older observation chain stops.
+    var noticeWatch = 0
+    /// Watches `UIScene.didActivateNotification` for this window's scene.
+    var noticeSceneObserver: (any NSObjectProtocol)?
     /// Full-screen pictures of the tab on screen's two neighbours, for a bar swipe toward a tab
     /// without a web view: a 2x snapshot taken when it left the screen, else its thumbnail.
     var previews: [TabID: UIImage] = [:]
@@ -51,10 +79,6 @@ final class TabsUIState {
     var startShortcuts: [StartShortcut]?
     /// The unread count the start screen's Messages shortcut shows, as last applied.
     var startMessagesBadge = MessagesUnread.none
-    /// Whether the default-browser card may show on a regular start screen
-    /// (`DefaultBrowserPrompts.showsEmptyTabCard()`), read once and again on
-    /// `DefaultBrowserPrompts.changed` (closed, retired, or the system's first answer).
-    var defaultBrowserCardAllowed: Bool?
     /// The private start screen is on screen: drawn dark, it wants the light status bar.
     var prefersLightStatusBar = false
     /// A toast that waits while the gallery or a sheet is up (it could not act from there); the
@@ -82,6 +106,10 @@ final class TabsUIState {
     /// The recently closed batch the gallery's last close made: nil when it made none (a private
     /// tab, an empty tab), so its Reopen offer never brings back an older close.
     var galleryCloseBatch: UUID?
+
+    isolated deinit {
+        if let noticeSceneObserver { NotificationCenter.default.removeObserver(noticeSceneObserver) }
+    }
 }
 
 // MARK: - The tab gallery
@@ -89,22 +117,11 @@ final class TabsUIState {
 extension BrowserViewController: GalleryHost {
     var isShowingGallery: Bool { tabsUI.gallery != nil }
 
-    /// Opens the gallery: the page zooms into its card (docs/plan.md, motion table, "Open tab
-    /// gallery"). With `interactive`, a finger drives it through the returned transition
-    /// (`update(progress:)`, `finish(at:)`); nil when there is no page to zoom (the gallery fades
-    /// in instead) or the gallery is already up.
-    @discardableResult
-    func presentGallery(source: StaticString, interactive: Bool = false) -> TabGalleryTransition? {
-        guard !isShowingGallery, presentedViewController == nil else { return nil }
-        // The post viewer over Messages is the screen: no switcher from under it. Beside the
-        // chat (the page area) the bar is still there, and the switcher takes the viewer's place.
-        if isShowingPostViewer {
-            guard messagesUI.viewer.placement == .pageArea else { return nil }
-            dismissPostViewer()
-        }
-        // Reachable only with a card to show (state rules §3): another tab (an empty one too), or
-        // the page on screen. The swipe up and Show All Tabs share this one condition, and the
-        // gallery never opens empty.
+    /// The list the switcher would open on, nil when it has nothing to show. Reachable only with
+    /// a card to show (state rules §3): another tab (an empty one too), or the page on screen.
+    /// The swipe up, Show All Tabs and a Plain Team card's tab places share this one condition,
+    /// and the gallery never opens empty.
+    func galleryListToOpen() -> (profile: ProfileID, showsPrivate: Bool)? {
         // The window's profile's list, or with none there (and no private tabs) the latest list of
         // another profile: the switcher then says whose it is.
         let profile = session.tabs.userTabCount(private: false) == 0 && session.tabs.userTabCount(private: true) == 0
@@ -122,9 +139,35 @@ extension BrowserViewController: GalleryHost {
                   privateCount: session.tabs.userTabCount(private: true)
               )
         else { return nil }
+        return (profile, showsPrivate)
+    }
+
+    /// Opens the gallery: the page zooms into its card (docs/plan.md, motion table, "Open tab
+    /// gallery"). With `interactive`, a finger drives it through the returned transition
+    /// (`update(progress:)`, `finish(at:)`); nil when there is no page to zoom (the gallery fades
+    /// in instead) or the gallery is already up. `keepsToast`: the toast stays over it (the
+    /// taught swipe up, which answers the toast's act and never opens the switcher).
+    @discardableResult
+    func presentGallery(source: StaticString, interactive: Bool = false, keepsToast: Bool = false) -> TabGalleryTransition? {
+        guard !isShowingGallery, presentedViewController == nil else { return nil }
+        // A card's zoom to or from a chat has the screen; its end decides what shows.
+        guard messagesUI.zoom == nil else { return nil }
+        tabsUI.closeCovers.removeAll()
+        // The post viewer over Messages is the screen: no switcher from under it. Beside the
+        // chat (the page area) the bar is still there, and the switcher takes the viewer's place.
+        if isShowingPostViewer {
+            guard messagesUI.viewer.placement == .pageArea else { return nil }
+            dismissPostViewer()
+        }
+        guard let opening = galleryListToOpen() else { return nil }
+        let (profile, showsPrivate) = opening
+        // Opening the tab switcher takes over from any running tab slide and its queued presses.
+        tabsUI.swipe.cancel()
         let tabs = galleryTabs()
         tabs.setShowingProfile(profile)
         tabs.setShowingPrivateTabs(showsPrivate)
+        // Another device's tabs may have come or gone since the last read: More follows.
+        refreshOtherDevices()
         Signposts.signposter.emitEvent(Signposts.galleryOpen, "\(source)")
         // `gallery.show` runs from here: getting the gallery ready (a diff of the kept one, or a
         // new one) and the page's snapshot are part of what the user waits for.
@@ -143,20 +186,40 @@ extension BrowserViewController: GalleryHost {
         // The field closes at once into the switcher: the sheet and its frost leave with no
         // motion of their own, and the page (or its resting start screen) zooms as from rest.
         if wasEditing { closeFieldForSwitcher() }
-        tabsUI.toast.hide(animated: false)
+        if !keepsToast { tabsUI.toast.hide(animated: false) }
+        // The taught swipe up opens the switcher only to show its ground behind the page: it is
+        // not the person's act, and it never takes what the switcher shows once (the archive notice).
+        let isHint = "\(source)" == "hint"
+        // The switcher opened before the taught swipe up's moment: it skips (its own run excepted).
+        if !isHint { switcherHint.momentPassed("switcher") }
         let gallery = tabsUI.spareGallery ?? makeGallery(tabs)
         tabsUI.spareGallery = nil
         dropModeCrossfades()
         // Over the page, under the chrome (which fades as the gallery's own bar arrives) and the
         // search sheet (a new tab from the gallery opens it).
         lowerSidebarForGallery()
-        view.insertSubview(gallery.view, aboveSubview: pageAreaTopView)
+        // A pane with the whole width (a chat filling the window) is the screen: the switcher
+        // covers it too, and leaving without a choice comes back to it as it was (owner,
+        // TestFlight 2026-12-18: "press the tab switch button on the address bar then the bar is
+        // gone"; under the pane the switcher was out of sight while the bar left for it).
+        // Messages filling the window beside the Duo's vertical bar is the same: the switcher goes
+        // over it, and back to it (design lead, 2026-12-18, pending the owner).
+        let overWholePane = duo.layout?.sidePaneTakesOver == true
+        let overMessages = isMessagesSurfaceOpen ? messagesUI.surface?.view : nil
+        let cover = overMessages ?? (overWholePane ? sidePaneUI.divider?.topView : nil)
+        view.insertSubview(gallery.view, aboveSubview: cover ?? pageAreaTopView)
+        gallery.leavesToWhatItCovered = cover != nil
+        // Messages under the switcher is out of sight: it marks nothing read meanwhile.
+        if cover != nil { setCoveredMessagesShown(false) }
         gallery.pageTopInset = currentTab.map { session.pool.obscuredTop(for: $0) } ?? 0
         gallery.prepareToShow()
         // Tabs an archive pass moved since the switcher last said so: once, with the bar.
-        gallery.showArchiveNotice(animated: false)
+        if !isHint { gallery.showArchiveNotice(animated: false) }
         gallery.view.isHidden = false
+        // A new showing: an earlier one's late end (a fade out) no longer applies to it.
+        tabsUI.galleryGeneration += 1
         tabsUI.gallery = gallery
+        if !isHint { notePersonAction() }
         updatePrivateShield(animated: true)
         // The gallery has its own bar: the system's vertical bar (Duo) empties rather than hides,
         // so its column keeps its width and nothing under the gallery lays out again.
@@ -164,21 +227,31 @@ extension BrowserViewController: GalleryHost {
         updateButtons()
 
         // The page zooms into its card, an empty tab's start screen too (its picture, drawn above).
-        // Over the side pane with the whole width the page is out of sight: the gallery fades in.
+        // Over the side pane with the whole width, or Messages filling the window, the page is out
+        // of sight: the gallery fades in.
         // A split on screen zooms whole into its one card (section 6.1): both panes, one picture.
         let splitFrame = currentTab.flatMap { splitPageFrame(for: $0.id, in: gallery) }
         // A fallback alone in its list has no card to zoom into: the gallery fades in on that
         // list's empty state.
-        guard let tab = currentTab, !(duo.layout?.sidePaneTakesOver ?? false), tab.isPrivate == tabs.isShowingPrivateTabs,
+        guard let tab = currentTab, cover == nil, tab.isPrivate == tabs.isShowingPrivateTabs,
               session.tabs.loneFallback(private: tab.isPrivate, profile: tab.isPrivate ? nil : tab.profileID) != tab.id,
               tab.isPrivate || tab.profileID == tabs.shownProfile,
               let snapshot = splitFrame.flatMap({ splitSnapshot($0) }) ?? (isStart && wasEditing
                   ? cardPicture(for: tab.id, top: session.pool.obscuredTop(for: tab))
                   : webContainer.snapshotView(afterScreenUpdates: false))
         else {
+            // The taught swipe up needs the page's zoom; with none it never opens the switcher:
+            // the gallery goes at once and the page stays as it was.
+            if isHint {
+                Signposts.signposter.endInterval(Signposts.galleryShowFirstFrame, firstFrameInterval, "hint")
+                Signposts.signposter.endInterval(Signposts.galleryShow, showInterval, "hint")
+                removeGallery()
+                return nil
+            }
             // Nothing zooms: the gallery fades in.
             Signposts.signposter.endInterval(Signposts.galleryShowFirstFrame, firstFrameInterval, "none")
             gallery.view.alpha = 0
+            // cosmetic completion: ends a signpost interval only; nothing the user sees or waits on depends on it.
             Motion.animate(Motion.quick, changes: { gallery.view.alpha = 1 }) {
                 Signposts.signposter.endInterval(Signposts.galleryShow, showInterval)
             }
@@ -238,13 +311,30 @@ extension BrowserViewController: GalleryHost {
         tabsUI.isPrewarmScheduled = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
             RunLoop.main.perform(inModes: [.default]) { [weak self] in
-                MainActor.assumeIsolated { self?.prewarmGallery() }
+                MainActor.assumeIsolated { self?.prewarmWhenQuiet() }
             }
         }
     }
 
+    /// The build holds the main thread for 50 to 57 ms (iPhone 14 Pro, Release, 2026-12-16): never
+    /// under a finger (a long press on the bar lifting its menu then) or while the person types or
+    /// scrolls (`QuietMoment`). Opening the switcher before then builds it then, as without a spare.
+    private func prewarmWhenQuiet() {
+        let window = view.window as? BrowserWindow
+        let moment = tabsUI.prewarmMoment ?? QuietMoment(
+            fingerIsDown: { [weak window] in window?.fingersDown ?? false },
+            whenFingerLifts: { [weak window] body in
+                guard let window else { return body() }
+                window.whenFingersLift(body)
+            }
+        )
+        moment.run { [weak self] in self?.prewarmGallery() }
+    }
+
     private func prewarmGallery() {
         tabsUI.isPrewarmScheduled = false
+        // What the switcher's More shows for On Other Devices, read before its first open.
+        refreshOtherDevices()
         // The empty tabs' cards first, so the gallery built next decodes them with the rest.
         prewarmStartPictures()
         guard tabsUI.spareGallery == nil, !isShowingGallery, presentedViewController == nil, wantsSpareGallery else { return }
@@ -324,7 +414,7 @@ extension BrowserViewController: GalleryHost {
         let target: CGFloat = hidden ? 1 : 0
         Motion.animate(Motion.galleryZoom, changes: {
             self.chromeGlass.transform = CGAffineTransform(translationX: 0, y: target * Spacing.xl)
-        }, completion: finish)
+        }, completion: Motion.ensured(Motion.galleryZoomSpring, finish))
         let fade = !staggered ? Motion.galleryZoom : (hidden ? Motion.galleryChromeLeave : Motion.galleryChromeArrive)
         Motion.animate(fade) {
             self.chromeGlass.alpha = 1 - target
@@ -370,6 +460,12 @@ extension BrowserViewController: GalleryHost {
         gallery.view.isHidden = true
         gallery.view.alpha = 1
         tabsUI.gallery = nil
+        // Left without a pick while another window's change took the tab under it.
+        showStoreChoiceIfCurrentLeft()
+        if gallery.leavesToWhatItCovered {
+            gallery.leavesToWhatItCovered = false
+            setCoveredMessagesShown(true)
+        }
         if currentTab == nil { setPrivateChrome(showsPrivateMode) }
         updatePrivateShield(animated: true)
         tabsUI.spareGallery = gallery
@@ -381,7 +477,16 @@ extension BrowserViewController: GalleryHost {
         updatePageState()
         showPendingToast()
         tabsUI.tip.showIfPossible(in: self)
+        // The browser held the keys under the switcher (or Back's zoom gave them to it): the
+        // page back on screen gets them (Codex r63).
         claimKeyFocusIfFree()
+    }
+
+    /// Messages under the switcher (`leavesToWhatItCovered`) counts as out of sight: it marks
+    /// nothing read and lets notifications through; shown again only where it is still open.
+    private func setCoveredMessagesShown(_ shown: Bool) {
+        if let surface = messagesUI.surface { surface.isShown = shown && isMessagesSurfaceOpen }
+        if let pane = sidePaneUI.controller?.messages { pane.isShown = shown && isMessagesInPane && sidePaneUI.isRequested }
     }
 
     /// Ends a running transition where it was heading, without running its end (the caller
@@ -401,9 +506,13 @@ extension BrowserViewController: GalleryHost {
         // back may have gone with the last private card).
         if currentTab == nil { setPrivateChrome(showsPrivateMode) }
         setChromeHiddenForGallery(false, animated: true)
-        Motion.animate(Motion.quick, changes: { gallery.view.alpha = 0 }) { [weak self] in
-            self?.removeGallery()
-        }
+        let generation = tabsUI.galleryGeneration
+        Motion.animate(Motion.quick, changes: { gallery.view.alpha = 0 }, completion: Motion.ensured(Motion.quickSpring) { [weak self, weak gallery] in
+            // Only the gallery that faded, and only if nothing took it over since (it opened
+            // again, another fade or zoom began): a late end never removes a newer one.
+            guard let self, let gallery, tabsUI.gallery === gallery, generation == tabsUI.galleryGeneration else { return }
+            removeGallery()
+        })
     }
 
     // MARK: GalleryHost
@@ -411,7 +520,12 @@ extension BrowserViewController: GalleryHost {
     /// A card was tapped (or Done): its page grows out of the card. The web view goes under the
     /// gallery at once; the card's picture stands in for it while it grows, then the gallery
     /// leaves and the live page shows (motion table, "Open tab").
-    func galleryOpenTab(_ id: TabID) {
+    func galleryOpenTab(_ id: TabID) { galleryOpenTab(id, picked: true) }
+
+    /// `picked`: a card the user chose, which comes into view under Full Width (`showPicked`); the
+    /// gallery going back to the page on screen by itself (Done, the last card of a list closed)
+    /// is not a pick and leaves the side pane as it is.
+    func galleryOpenTab(_ id: TabID, picked: Bool) {
         guard let gallery = tabsUI.gallery else { return }
         // The dead time before the card moves (`gallery.openTabFirstFrame`) runs from the tap.
         let firstFrameInterval = Signposts.signposter.beginInterval(Signposts.galleryOpenTabFirstFrame)
@@ -419,7 +533,7 @@ extension BrowserViewController: GalleryHost {
         dropGalleryTransition()
         let tab = session.tabs.tab(id)
         // A card of the list the switcher shows: the pick that may move the window to its profile.
-        show(tab, pickingProfile: true)
+        if picked { showPicked(tab, pickingProfile: true) } else { show(tab, pickingProfile: true) }
         setChromeHiddenForGallery(false, animated: true)
         let generation = tabsUI.galleryGeneration
         // After `show`: the tab's web view is attached and carries the page's insets.
@@ -555,6 +669,7 @@ extension BrowserViewController: GalleryHost {
         if let current = fallback, current.isPrivate == isPrivate, isPrivate || current.profileID == profile {
             session.tabs.store.endFallback(current.id)
             dismissGalleryFading()
+            givePageItsRoom(for: .requestedTab, cause: .user)
             beginAddressEditing()
             return current.id
         }
@@ -568,7 +683,7 @@ extension BrowserViewController: GalleryHost {
             tab = session.tabs.newTab(isPrivate: isPrivate, profile: profile)
         }
         // The gallery's New Tab is a pick in the list it shows: the window may move to its profile.
-        show(tab, pickingProfile: true)
+        showPicked(tab, pickingProfile: true)
         // Straight to the search field: it rises over the fading gallery.
         dismissGalleryFading()
         beginAddressEditing()
@@ -591,7 +706,7 @@ extension BrowserViewController: GalleryHost {
         } else {
             fillingFallback {
                 ids = batch.map { session.tabs.reopenClosed($0, profile: listed) } ?? session.tabs.reopenLastClosed()
-                if !ids.isEmpty, let selected = session.tabs.selected { show(selected) }
+                if !ids.isEmpty, let selected = session.tabs.selected { showPicked(selected) }
             }
         }
         guard !ids.isEmpty else {
@@ -601,7 +716,14 @@ extension BrowserViewController: GalleryHost {
         if galleryListedProfile.map({ $0 == session.tabs.activeProfile }) ?? true {
             tabsUI.galleryTabs?.setShowingProfile(session.tabs.activeProfile)
         }
-        return ids.first
+        // A closed window's batch may hold several profiles' tabs, and tabs of a window still
+        // open go back to it: the card to scroll to is one this list shows.
+        let shownProfile = tabsUI.galleryTabs?.shownProfile ?? session.tabs.activeProfile
+        let store = session.tabs.store
+        return ids.first { id in
+            store.windowID(of: id) == session.tabs.windowID
+                && store.tabs[id].map { $0.isPrivate || $0.profileID == shownProfile } == true
+        } ?? ids.first
     }
 
     var galleryLastClosedBatch: UUID? { tabsUI.galleryCloseBatch }
@@ -657,7 +779,7 @@ extension BrowserViewController: GalleryHost {
                 if !current.isPrivate { tabs.setShowingProfile(current.profileID) }
                 tabs.setShowingPrivateTabs(current.isPrivate)
                 gallery.reloadTabs(animated: false)
-                galleryOpenTab(current.id)
+                galleryOpenTab(current.id, picked: false)
             } else {
                 dismissGalleryFading()
             }
@@ -707,10 +829,9 @@ extension BrowserViewController: GalleryHost {
             start.frame = webContainer.bounds
             start.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             start.buttonTitle = String(localized: "Search")
-            // The field and the favorites strip sit in this space above the keyboard or the bar.
-            start.bottomReserve = Metrics.favoriteTile + Metrics.rowHeight * 2
             start.onAction = { [weak self] in self?.beginAddressEditing() }
             webContainer.addSubview(start)
+            updateStartChrome()
         }
         // The last tab's picture stands in for its page until the restored session is in.
         let showsStart = currentTab.map { session.tabs.isEmpty($0.id) } ?? (launchUI.placeholder == nil)
@@ -726,6 +847,7 @@ extension BrowserViewController: GalleryHost {
             // window's is named.
             start.setPrivate(showsPrivateMode)
             updateStartScreenMessage()
+            if start.offer != nil { noteDefaultAskInSight() }
         }
         updateStatusBarForStart()
         // Over a blank tab's web view, under the page-state message.
@@ -735,22 +857,39 @@ extension BrowserViewController: GalleryHost {
         }
     }
 
+    /// The start screen keeps clear of the resting bar, which the safe area knows nothing of: the
+    /// top bar and its strip (the Duo's inner screen, an iPad), or the phone's bar. Only with the
+    /// layout, never as the bar moves.
+    func updateStartChrome() {
+        let start = tabsUI.start
+        if let top = duo.topGeometry {
+            start.chromeInsets = UIEdgeInsets(top: top.expandedInset, left: 0, bottom: view.safeAreaInsets.bottom, right: 0)
+            // The field opens from the bar: nothing of Plain's rests at the bottom. A row's height
+            // keeps the mark a little above the middle.
+            start.bottomReserve = Metrics.rowHeight
+        } else {
+            let bottom = geometry.viewHeight > 0 ? geometry.expandedInset(pageBottom: geometry.viewHeight) : 0
+            start.chromeInsets = UIEdgeInsets(top: 0, left: 0, bottom: bottom, right: 0)
+            // The field and the favorites strip sit in this space above the keyboard or the bar.
+            start.bottomReserve = Metrics.favoriteTile + Metrics.rowHeight * 2
+        }
+        startGeometryMayHaveChanged()
+    }
+
     /// The default-browser card on a regular start screen, in place of its sentence and Search
-    /// button (state rules, start screen), behind `DefaultBrowserPrompts.showsEmptyTabCard()`.
+    /// button (state rules, start screen): the first later ask, with the field closed.
     func updateStartOffer(animated: Bool) {
         let start = tabsUI.start
         let shows = startShowsOffer(private: start.isPrivate, profile: session.tabs.activeProfile)
         guard shows != (start.offer != nil) else { return }
         start.setOffer(shows ? startOffer() : nil, animated: animated)
+        noteDefaultAskInSight()
     }
 
     /// Whether a start screen in that mode and profile shows the default-browser card: a regular
     /// one whose sentence names no profile (that sentence keeps a search out of the wrong one).
     func startShowsOffer(private isPrivate: Bool, profile: ProfileID) -> Bool {
-        if tabsUI.defaultBrowserCardAllowed == nil {
-            tabsUI.defaultBrowserCardAllowed = DefaultBrowserPrompts.showsEmptyTabCard()
-        }
-        guard tabsUI.defaultBrowserCardAllowed == true, !isPrivate else { return false }
+        guard laterDefaultAsk == .first, !isPrivate else { return false }
         return startScreenMessage(private: false, profile: profile) == EmptyTabView.defaultMessage
     }
 
@@ -759,27 +898,17 @@ extension BrowserViewController: GalleryHost {
         EmptyTabView.Offer(
             message: DefaultBrowserPrompts.cardMessage, buttonTitle: DefaultBrowserPrompts.cardButtonTitle,
             buttonID: DefaultBrowserPrompts.cardButtonID, closeID: DefaultBrowserPrompts.cardCloseID,
-            action: { DefaultBrowserPrompts.openSettings() },
+            // The trip's answer needs no words here: the ask is over once Settings opened.
+            action: { DefaultBrowserPrompts.openSettings(for: .first, trip: DefaultBrowserPrompts.beginTrip()) },
             close: {
                 Signposts.signposter.emitEvent(Signposts.defaultBrowserCardClose)
-                DefaultBrowserPrompts.dismissEmptyTabCard()
+                DefaultBrowserPrompts.endAsk(.first)
             }
         )
     }
 
-    /// The card was closed (here or in another window), retired (Plain is the default), or the
-    /// system's first answer let it show: it leaves or arrives with its usual motion, and the empty
-    /// tabs' cards are drawn again.
-    func defaultBrowserPromptsChanged() {
-        let allowed = DefaultBrowserPrompts.showsEmptyTabCard()
-        guard allowed != tabsUI.defaultBrowserCardAllowed else { return }
-        tabsUI.defaultBrowserCardAllowed = allowed
-        updateStartOffer(animated: true)
-        scheduleStartLookRefresh()
-    }
-
     /// Asks the system whether Plain is the default, when an answer is due (after the launch, and
-    /// back from Settings after the card's button): never on the launch path or the main thread.
+    /// back from Settings after an offer's button): never on the launch path or the main thread.
     func refreshDefaultBrowserStatus() {
         Task { await DefaultBrowserPrompts.refreshStatusIfDue() }
     }
@@ -874,7 +1003,7 @@ extension BrowserViewController: GalleryHost {
                 id: StartShortcutIDs.messages, title: String(localized: "Messages"), symbol: Glyph.messages.rawValue,
                 badge: MessagesUnreadWatch.unread.badge, accessibilityValue: MessagesUnreadWatch.unread.spoken
             ) {
-                [weak self] in self?.messagesEntryTapped(source: "start")
+                [weak self] in self?.messagesEntryTapped(source: "start", cause: .user)
             }
         case .importData:
             EmptyTabView.Shortcut(
@@ -941,7 +1070,7 @@ extension BrowserViewController: GalleryHost {
     /// The gallery's Open in Other Pane: the gallery fades and the tab shows beside the page.
     func galleryOpenInOtherPane(_ id: TabID) {
         dismissGalleryFading()
-        openInOtherPaneFromMenu(id)
+        openInOtherPaneFromMenu(id, cause: .user)
     }
 }
 #endif

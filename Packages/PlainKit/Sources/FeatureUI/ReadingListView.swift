@@ -1,4 +1,5 @@
 #if os(iOS)
+import DesignSystem
 import SwiftUI
 
 /// The Reading List sheet: pages saved to read later, unread first, then read ones, searchable.
@@ -10,6 +11,7 @@ public struct ReadingListView: View {
     @Bindable private var model: ReadingListModel
     private let onOpen: (URL) -> Void
     private let onDone: (() -> Void)?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(model: ReadingListModel, onOpen: @escaping (URL) -> Void, onDone: (() -> Void)? = nil) {
         self.model = model
@@ -33,8 +35,8 @@ public struct ReadingListView: View {
                 }
             }
             .paperSheet()
-            .animation(.snappy(duration: 0.25), value: model.unread)
-            .animation(.snappy(duration: 0.25), value: model.read)
+            .animation(reduceMotion ? nil : Motion.reflow, value: model.unread)
+            .animation(reduceMotion ? nil : Motion.reflow, value: model.read)
             .overlay {
                 if model.loadFailed {
                     ReadFailedView(message: Wording.readingListReadFailed, systemImage: "eyeglasses") { await model.load() }

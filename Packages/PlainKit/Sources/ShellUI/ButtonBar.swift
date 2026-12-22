@@ -120,20 +120,23 @@ final class ButtonBar: UIView {
             var configuration = UIButton.Configuration.plain()
             configuration.image = UIImage(systemName: kind.symbol)
             // Two bubbles are wider than the other glyphs: a size smaller, so the row reads even.
-            let size: CGFloat = kind == .messages ? 17 : 19
-            configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: size, weight: .medium)
+            configuration.preferredSymbolConfigurationForImage = kind == .messages
+                ? BarButton.messagesSymbolConfiguration
+                : UIImage.SymbolConfiguration(pointSize: 19, weight: .medium)
             let button = BarButton(configuration: configuration)
             button.accessibilityLabel = kind.title
             button.accessibilityIdentifier = kind.identifier
             button.isEnabled = false
-            // The glyphs keep their size at every text size: a long press shows them large.
-            LargeContent.show(button, title: kind.title, image: UIImage(systemName: kind.symbol), interaction: false)
+            if kind == .messages {
+                button.configurationUpdateHandler = { button in ButtonBar.applyGlassButtonLook(button) }
+            }
+            // The glyphs keep their size at every text size: a long press shows them large, each
+            // with its own viewer while it has no menu (`BarButton.menu`).
+            LargeContent.show(button, title: kind.title, image: UIImage(systemName: kind.symbol))
             Pointer.highlight(button)
             buttons[kind] = button
             stack.addArrangedSubview(button)
         }
-        // A long press shows a button large at the biggest text sizes, as a toolbar does.
-        addInteraction(UILargeContentViewerInteraction())
         stackLeading = stack.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: Spacing.s)
         stackTrailing = stack.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -Spacing.s)
         besideWidth = widthAnchor.constraint(equalToConstant: ChromeGeometry.barHeight)
@@ -263,6 +266,9 @@ final class ButtonBar: UIView {
 
     func button(_ kind: PageButton) -> UIButton { buttons[kind]! }
 
+    /// One of the bar's buttons shows its menu, or the menu is still shrinking away.
+    var showsMenu: Bool { buttons.values.contains { ($0 as? MenuReportingButton)?.showsMenu == true } }
+
     /// The tabs slot as the sidebar's toggle (the skinny bar beside the sidebar, Tab Layout Left
     /// or Right; owner, 2026-12-01): its glyph is the sidebar's, and in the split shape it sits at
     /// the row's end on the sidebar's side, before Back for Left, after the pill for Right. Nil:
@@ -335,6 +341,32 @@ final class ButtonBar: UIView {
         return (Self.slot * (toggleLeading ? 3 : 2), Self.slot * ((toggleLeading ? 0 : 1) + messages))
     }
 
+    /// Fades `view` to `alpha` on `Motion.quickSpring` as a layer animation, from what shows now.
+    static func fade(_ view: UIView, to alpha: CGFloat) {
+        let layer = view.layer
+        let from = layer.presentation()?.opacity ?? layer.opacity
+        UIView.performWithoutAnimation { view.alpha = alpha }
+        guard !Motion.prefersCrossfade else { return layer.removeAnimation(forKey: fadeKey) }
+        let spring = CASpringAnimation(perceptualDuration: Motion.quickSpring.duration, bounce: Motion.quickSpring.bounce)
+        spring.keyPath = "opacity"
+        spring.fromValue = from
+        spring.toValue = Float(alpha)
+        spring.duration = spring.settlingDuration
+        layer.add(spring, forKey: fadeKey)
+    }
+
+    static let fadeKey = "plain.barFade"
+
+    /// The view or any view above it is hidden: nothing on it is drawn or animated.
+    static func isHiddenInHierarchy(_ view: UIView) -> Bool {
+        var current: UIView? = view
+        while let v = current {
+            if v.isHidden { return true }
+            current = v.superview
+        }
+        return false
+    }
+
     /// Shows, dims or hides a button (docs/state-rules.md, principle 5). A hidden button leaves
     /// the accessibility tree and gives up its slot: each capsule holds what shows, growing away
     /// from its anchored button (Back, More), which never moves. `animatesAlpha` off inside the
@@ -361,11 +393,30 @@ final class ButtonBar: UIView {
         if button.isHidden != removed { button.isHidden = removed }
         if isBesidePill { updateBesideWidth() }
         if isSplit { updateCapsules() }
+        // A button that gives up its slot is hidden, and so is a bar whose row is hidden: Core
+        // Animation never runs, and so never ends, an animation on a hidden layer, and UIKit's
+        // animation state stayed open until the button came back. XCUITest then waited 60 s
+        // before every step (iPad, the launch search beside the side pane, -PlainIdleProbe
+        // 2026-12-16). Hidden or off screen, the alpha is set at once, outside any caller's
+        // animation too, and a fade still running ends.
+        if window == nil || Self.isHiddenInHierarchy(button) {
+            button.layer.removeAnimation(forKey: Self.fadeKey)
+            if button.alpha != alpha { UIView.performWithoutAnimation { button.alpha = alpha } }
+            return
+        }
         guard button.alpha != alpha else { return }
-        if window == nil || UIView.inheritedAnimationDuration > 0 || !animatesAlpha {
+        if UIView.inheritedAnimationDuration > 0 || !animatesAlpha {
+            // The caller's animation carries the fade; a fade of ours still running gives way.
+            button.layer.removeAnimation(forKey: Self.fadeKey)
             button.alpha = alpha
         } else {
-            Motion.animate(Motion.quick) { button.alpha = alpha }
+            // A plain Core Animation spring on the layer, outside UIKit's animation blocks: as a
+            // SwiftUI animation UIKit stepped it and kept its state open when a tab change cut it
+            // (ci-green-2), and as a UIView spring its state still stayed open on the iPad with
+            // the launch search beside the side pane, holding XCUITest 60 s before each step
+            // (-PlainIdleProbe, 2026-12-16). A layer animation keeps no UIKit state, so nothing
+            // waits on it; the next change starts from what is on screen.
+            Self.fade(button, to: alpha)
         }
     }
 
@@ -456,17 +507,7 @@ final class ButtonBar: UIView {
     /// VoiceOver's value ("3 unread").
     func setMessages(selected: Bool, unread: MessagesUnread) {
         guard let button = buttons[.messages] as? BarButton else { return }
-        let image = UIImage(glyph: selected ? .messagesShown : .messages)
-        if button.configuration?.image != image { button.configuration?.image = image }
-        LargeContent.set(button, title: PageButton.messages.title, image: image)
-        if button.isActive != selected {
-            button.isActive = selected
-            button.setNeedsUpdateConfiguration()
-        }
-        let traits: UIAccessibilityTraits = selected ? [.button, .selected] : .button
-        if button.accessibilityTraits != traits { button.accessibilityTraits = traits }
-        button.setDot(unread.showsDot && !selected)
-        if button.accessibilityValue != unread.spoken { button.accessibilityValue = unread.spoken }
+        button.applyMessagesFace(selected: selected, unread: unread)
     }
 
     /// The glass tint: Paper, or Night while a private tab is on screen, drawn dark
@@ -521,15 +562,19 @@ final class ButtonBar: UIView {
                     button.configuration?.imageColorTransformer = nil
                 }
             } else {
-                button.configurationUpdateHandler = { button in
-                    // The glass's own tint, or the accent while Messages is on screen.
-                    let active = (button as? BarButton)?.isActive == true
-                    button.configuration?.baseForegroundColor = active ? Palette.accentOnGlass : nil
-                    button.configuration?.imageColorTransformer = nil
-                }
+                button.configurationUpdateHandler = { button in ButtonBar.applyGlassButtonLook(button) }
             }
             button.setNeedsUpdateConfiguration()
         }
+    }
+
+    /// The glass's own tint, or the accent while Messages is on screen.
+    private static func applyGlassButtonLook(_ button: UIButton) {
+        guard var configuration = button.configuration else { return }
+        let active = (button as? BarButton)?.isActive == true
+        configuration.baseForegroundColor = active ? Palette.accentOnGlass : nil
+        configuration.imageColorTransformer = nil
+        button.configuration = configuration
     }
 
     /// The soft ground under the capsules: off on the top band, whose glass already keeps the
@@ -564,6 +609,76 @@ final class BarButton: MenuReportingButton {
     private var dot: UnreadDot?
     /// Messages is on screen: the glyph in the accent (`ButtonBar.setMessages`).
     var isActive = false
+    /// Guards against re-entrant runs when `configurationUpdateHandler` is applied synchronously.
+    private var isApplyingConfigurationHandler = false
+
+    /// Runs `configurationUpdateHandler` synchronously when `isActive` or `isPrivate` changes so
+    /// `configuration` updates immediately rather than waiting for UIKit's next update pass (where
+    /// UIKit invokes `configurationUpdateHandler` once after `updateConfiguration()`).
+    func applyConfigurationHandler() {
+        guard !isApplyingConfigurationHandler, let handler = configurationUpdateHandler else { return }
+        isApplyingConfigurationHandler = true
+        defer { isApplyingConfigurationHandler = false }
+        handler(self)
+    }
+
+    /// A button whose hold opens a menu (Back with history, Forward, Tabs, New Tab) has no
+    /// large-content viewer, neither its own nor one on the bar: at the accessibility
+    /// sizes any viewer interaction on it or above it held the menu back until about 1.5 s into the
+    /// hold, even one that found no item there, so an ordinary hold never reached it. Without it
+    /// the menu opens at a second, as at every size (fix-page-sheet-landscape, 2026-12-11). The
+    /// menu's own words grow with the text size. Without a menu the button carries its own viewer.
+    override var menu: UIMenu? {
+        didSet { updateViewer() }
+    }
+
+    private func updateViewer() {
+        let shows = menu == nil
+        if showsLargeContentViewer != shows { showsLargeContentViewer = shows }
+        let viewer = interactions.first { $0 is UILargeContentViewerInteraction }
+        if shows, viewer == nil {
+            addInteraction(UILargeContentViewerInteraction())
+        } else if !shows, let viewer {
+            removeInteraction(viewer)
+        }
+    }
+
+    /// The Messages glyph's symbol configuration: two bubbles are wider than the other bar glyphs,
+    /// so a step smaller keeps every row balanced.
+    static let messagesSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 17, weight: .medium)
+
+    /// A Messages button matching the bar's look: glyph, symbol size, VoiceOver label, large-content
+    /// viewer and pointer highlight (shared by `SearchSheet`).
+    static func makeMessagesButton(identifier: String) -> BarButton {
+        var configuration = UIButton.Configuration.plain()
+        let image = UIImage(glyph: .messages)
+        configuration.image = image
+        configuration.preferredSymbolConfigurationForImage = messagesSymbolConfiguration
+        let button = BarButton(configuration: configuration)
+        button.accessibilityLabel = PageButton.messages.title
+        button.accessibilityIdentifier = identifier
+        LargeContent.show(button, title: PageButton.messages.title, image: image)
+        Pointer.highlight(button)
+        return button
+    }
+
+    /// Draws Messages' face on this button: bubbles (filled in the accent while selected), unread
+    /// red dot, large-content image and VoiceOver value ("3 unread").
+    func applyMessagesFace(selected: Bool, unread: MessagesUnread) {
+        let activeChanged = isActive != selected
+        if activeChanged { isActive = selected }
+        let image = UIImage(glyph: selected ? .messagesShown : .messages)
+        if configuration?.image != image { configuration?.image = image }
+        LargeContent.set(self, title: PageButton.messages.title, image: image)
+        if activeChanged {
+            setNeedsUpdateConfiguration()
+            applyConfigurationHandler()
+        }
+        let traits: UIAccessibilityTraits = selected ? [.button, .selected] : .button
+        if accessibilityTraits != traits { accessibilityTraits = traits }
+        setDot(unread.showsDot && !selected)
+        if accessibilityValue != unread.spoken { accessibilityValue = unread.spoken }
+    }
 
     /// The red dot at the symbol's top trailing corner while Messages has something unread.
     func setDot(_ shown: Bool) {
@@ -619,6 +734,17 @@ final class BarButton: MenuReportingButton {
 final class ChromeRowView: UIView {
     weak var buttonBar: ButtonBar?
     weak var pill: UIView?
+    /// The bar slides under the finger with the side pane; while it moves (`isSliding`), only the
+    /// control that started the slide takes touches until rest, and any other bar control's hit is
+    /// swallowed here so it neither fires nor falls through to the page.
+    ///
+    /// Set by a bar control's action only for the duration of its synchronous call, then copied to
+    /// `slideStarter` when an animated slide starts.
+    weak var armedStarter: UIView?
+    /// The bar control that started the current slide, or `nil` when the slide began elsewhere.
+    weak var slideStarter: UIView?
+    /// Whether the side pane's slide is currently running.
+    var isSliding: () -> Bool = { false }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -630,7 +756,12 @@ final class ChromeRowView: UIView {
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         let hit = super.hitTest(point, with: event)
-        return hit === self ? nil : hit
+        guard let hit, hit !== self else { return nil }
+        if isSliding() {
+            if let starter = slideStarter, hit.isDescendant(of: starter) { return hit }
+            return self
+        }
+        return hit
     }
 
     override var accessibilityElements: [Any]? {

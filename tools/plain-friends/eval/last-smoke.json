@@ -1,0 +1,11 @@
+{
+  "prompt_hash": "9eba67e870a7e129815f947bc660edac5ade754316fe2603c2765d12426e20bb",
+  "model": "gpt-6-luna",
+  "help_hash": "8da4210a41cb13690075ca0e27fa947d30f8a1b94df26e2e8e4c17a24f3b43fc",
+  "answer_hash": "0e957ba39205af554387e150639419ea15b371edfa2854667e2227ad40d90768",
+  "bot_hash": "fa8ba67c542d74f37d39f603c22cb8d0eb063aa60984a1bdde35a4d7b2b501cd",
+  "run": "20261222-065003",
+  "date": "2026-12-22",
+  "passed": 123,
+  "rows": 123
+}

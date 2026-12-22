@@ -36,16 +36,20 @@ extension Wire {
         public let accountKey: B64
         public let list: SignedList
         public let prekeys: [SignedPK]
+        /// Start Fresh only: this phone's reset proofs (auth §7.8), read by the
+        /// server only at the daily limit. Absent when there are none; older servers ignore it.
+        public let ended: [String]?
 
-        public init(deviceID: ID16, accountKey: Bytes32, list: SignedList, prekeys: [SignedPK]) {
+        public init(deviceID: ID16, accountKey: Bytes32, list: SignedList, prekeys: [SignedPK], ended: [Data] = []) {
             self.deviceID = deviceID
             self.accountKey = B64(accountKey.raw)
             self.list = list
             self.prekeys = prekeys
+            self.ended = ended.isEmpty ? nil : ended.map(Base64URL.encode)
         }
 
         enum CodingKeys: String, CodingKey {
-            case deviceID = "device_id", accountKey = "account_key", list, prekeys
+            case deviceID = "device_id", accountKey = "account_key", list, prekeys, ended
         }
     }
 
@@ -54,14 +58,82 @@ extension Wire {
         public let deviceID: ID16
         public let list: SignedList
         public let prekeys: [SignedPK]
+        /// This build can scan a join code (wire §4D); older servers ignore it.
+        public let joins: Bool
 
-        public init(deviceID: ID16, list: SignedList, prekeys: [SignedPK]) {
+        public init(deviceID: ID16, list: SignedList, prekeys: [SignedPK], joins: Bool = true) {
             self.deviceID = deviceID
             self.list = list
             self.prekeys = prekeys
+            self.joins = joins
         }
 
-        enum CodingKeys: String, CodingKey { case deviceID = "device_id", list, prekeys }
+        enum CodingKeys: String, CodingKey { case deviceID = "device_id", list, prekeys, joins }
+    }
+
+    /// `GET /v1/account/joins/status` (wire §4D).
+    public struct JoinStatus: Wire.Model {
+        public let canJoin: String
+        enum CodingKeys: String, CodingKey { case canJoin = "can_join" }
+    }
+
+    /// `POST /v1/account/joins` (wire §4D).
+    public struct JoinStart: Wire.Model {
+        public let joinID: B64
+        public let kind: Int
+        public let commit: B64
+
+        public init(joinID: Data, kind: Int, commit: Data) {
+            self.joinID = B64(joinID)
+            self.kind = kind
+            self.commit = B64(commit)
+        }
+
+        enum CodingKeys: String, CodingKey { case joinID = "join_id", kind, commit }
+    }
+
+    public struct JoinStarted: Wire.Model {
+        public let expiresInS: Int
+        enum CodingKeys: String, CodingKey { case expiresInS = "expires_in_s" }
+    }
+
+    /// `GET /v1/account/joins/{id}`: what a scanning device checks (wire §4D).
+    public struct JoinInfo: Wire.Model {
+        public let kind: Int
+        public let commit: B64
+        public let atCap: Bool
+        enum CodingKeys: String, CodingKey { case kind, commit, atCap = "at_cap" }
+    }
+
+    /// `GET /v1/account/joins/live`.
+    public struct JoinLive: Wire.Model {
+        public struct Join: Wire.Model {
+            public let joinID: B64
+            public let kind: Int
+            public let expiresInS: Int
+            enum CodingKeys: String, CodingKey { case joinID = "join_id", kind, expiresInS = "expires_in_s" }
+        }
+
+        public let joins: [Join]
+    }
+
+    /// `PUT /v1/account/joins/{id}`: the sealed answer (wire §4D).
+    public struct JoinPut: Wire.Model {
+        public let enc: B64
+        public let blob: B64
+
+        public init(enc: Data, blob: Data) {
+            self.enc = B64(enc)
+            self.blob = B64(blob)
+        }
+    }
+
+    /// `GET /v1/account/joins/mine/blob`: the answer the new device reads back.
+    public struct JoinBlob: Wire.Model {
+        public let joinID: B64
+        public let enc: B64
+        public let blob: B64
+        enum CodingKeys: String, CodingKey { case joinID = "join_id", enc, blob }
     }
 
     /// `PUT /v1/account/devices` (wire §4).
@@ -129,15 +201,74 @@ extension Wire {
         public let pushSecret: B64
         /// Whether this device takes clear and unsend pushes (wire §13).
         public let filtering: Bool
+        /// The Live Activities push-to-start token (countdowns tier B, messages-api.md §4): nil
+        /// leaves the stored one, `.clear` sends `null` (Live Activities off), `.set` a new one.
+        public var activityToken: ActivityToken?
+        /// The signed-in account's opaque `accountTag` (countdowns tier B, messages-api.md §4,
+        /// chat-timer-plan.md §5.3, §13.3): nil leaves the stored one, `.clear` sends `null`,
+        /// `.set` a new one (1..64 bytes of `[A-Za-z0-9_-]`).
+        public var activityTag: ActivityToken?
+        /// This build's Live Activity follows the content state's pointer `k`, so a sender's
+        /// replace may change its card in place (owner, 2026-12-15). Always true from b77; the
+        /// server treats an absent field (older builds) as false.
+        public var activityInPlace: Bool = true
 
-        public init(token: String, environment: Environment, pushSecret: Data, filtering: Bool) {
+        public enum ActivityToken: Equatable, Sendable {
+            case clear
+            case set(String)
+        }
+
+        public init(
+            token: String, environment: Environment, pushSecret: Data, filtering: Bool,
+            activityToken: ActivityToken? = nil, activityTag: ActivityToken? = nil
+        ) {
             self.token = token
             self.environment = environment
             self.pushSecret = B64(pushSecret)
             self.filtering = filtering
+            self.activityToken = activityToken
+            self.activityTag = activityTag
         }
 
-        enum CodingKeys: String, CodingKey { case token, environment, pushSecret = "push_secret", filtering }
+        enum CodingKeys: String, CodingKey {
+            case token, environment, pushSecret = "push_secret", filtering
+            case activityToken = "activity_token", activityTag = "activity_tag"
+            case activityInPlace = "activity_in_place"
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            token = try c.decode(String.self, forKey: .token)
+            environment = try c.decode(Environment.self, forKey: .environment)
+            pushSecret = try c.decode(B64.self, forKey: .pushSecret)
+            filtering = try c.decode(Bool.self, forKey: .filtering)
+            if c.contains(.activityToken) {
+                activityToken = try c.decodeNil(forKey: .activityToken) ? .clear : .set(try c.decode(String.self, forKey: .activityToken))
+            }
+            if c.contains(.activityTag) {
+                activityTag = try c.decodeNil(forKey: .activityTag) ? .clear : .set(try c.decode(String.self, forKey: .activityTag))
+            }
+            activityInPlace = try c.decodeIfPresent(Bool.self, forKey: .activityInPlace) ?? false
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(token, forKey: .token)
+            try c.encode(environment, forKey: .environment)
+            try c.encode(pushSecret, forKey: .pushSecret)
+            try c.encode(filtering, forKey: .filtering)
+            switch activityToken {
+            case nil: break
+            case .clear: try c.encodeNil(forKey: .activityToken)
+            case .set(let hex): try c.encode(hex, forKey: .activityToken)
+            }
+            switch activityTag {
+            case nil: break
+            case .clear: try c.encodeNil(forKey: .activityTag)
+            case .set(let tag): try c.encode(tag, forKey: .activityTag)
+            }
+            try c.encode(activityInPlace, forKey: .activityInPlace)
+        }
     }
 
     /// `GET /v1/handles/{handle}` (wire §4).

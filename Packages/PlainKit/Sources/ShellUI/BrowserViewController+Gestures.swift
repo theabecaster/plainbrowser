@@ -47,8 +47,8 @@ extension BrowserViewController {
         gestureUI.historyMenus = state
         for (kind, hasList) in [(PageButton.back, back), (.forward, forward)] {
             let menu = hasList ? (kind == .forward ? historyMenu(forward: true) : backMenu(withForward: forwardInBack)) : nil
-            buttonBar.button(kind).menu = menu
-            barItems[kind]?.menu = menu
+            barGate.apply(.buttonMenu(kind)) { [buttonBar] in buttonBar.button(kind).menu = menu }
+            if let item = barItems[kind] { barGate.apply(.menu(kind)) { item.menu = menu } }
         }
     }
 
@@ -88,7 +88,11 @@ extension BrowserViewController {
         let title = step.title.isEmpty ? host ?? step.url.absoluteString : step.title
         let action = UIAction(title: title, subtitle: step.title.isEmpty ? nil : host) { [weak self, weak tab] _ in
             guard let self, let tab, tab === currentTab else { return }
+            // Jumping in history under the user's action drops any running tab slide and its queue.
+            tabsUI.swipe.cancel()
             Signposts.signposter.emitEvent(Signposts.historyJump, "\(step.offset)")
+            // Over a chat filling the window the page comes forward first (design lead, 2026-12-18).
+            bringPageForwardForItsBar()
             if isShowingReader { closeReader(animated: false) }
             dropLaunchCover(animated: true)
             tab.go(to: step)
@@ -132,12 +136,20 @@ extension BrowserViewController {
     /// Close Other Tabs on the tab on screen, from the tabs menu or ⌥⌘W: asks first with more than
     /// one to close, from the tabs button.
     func confirmCloseOtherTabs(_ tab: Tab, targets: [TabID], source: String) {
-        let item: (any UIPopoverPresentationControllerSourceItem)? = usesVerticalBar ? barItems[.tabs] : buttonBar.button(.tabs)
-        CloseOthersPrompt.confirm(count: targets.count, isPrivate: tab.isPrivate, from: self, source: nil, sourceItem: item) {
+        CloseOthersPrompt.confirm(count: targets.count, isPrivate: tab.isPrivate, from: self, source: nil, sourceItem: tabsSlotSourceItem) {
             [weak self, weak tab] in
             guard let self, let tab else { return }
             closeOtherTabs(besides: tab, confirmed: targets, offer: .toast, source: source)
         }
+    }
+
+    /// Where the tabs menu's confirmations point from: the tabs slot as it shows, the Duo's
+    /// vertical bar item, More where the phone bar's grabber stands for Tabs (its hold is the tabs
+    /// menu; lead, 2026-12-11), or the bar's Tabs button.
+    var tabsSlotSourceItem: any UIPopoverPresentationControllerSourceItem {
+        if usesVerticalBar, let item = barItems[.tabs] { return item }
+        if rules.tabsSlotIsGrabber, usesSingleRow { return buttonBar.button(.more) }
+        return buttonBar.button(.tabs)
     }
 
     private func confirmCloseAllTabs(count: Int) {
@@ -151,13 +163,7 @@ extension BrowserViewController {
         close.accessibilityIdentifier = "confirm.closeAllTabs"
         sheet.addAction(close)
         sheet.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        if let popover = sheet.popoverPresentationController {
-            if usesVerticalBar, let item = barItems[.tabs] {
-                popover.sourceItem = item
-            } else {
-                popover.sourceItem = buttonBar.button(.tabs)
-            }
-        }
+        if let popover = sheet.popoverPresentationController { popover.sourceItem = tabsSlotSourceItem }
         present(sheet, animated: true)
     }
 
@@ -212,8 +218,8 @@ extension BrowserViewController {
         let rules = self.rules
         var actions: [Action] = []
         if rules.acceptsBarGestures, rules.barSwipeSwitchesTabs {
-            if rules.state.hasPrevious { actions.append(.previousTab) }
-            if rules.state.hasNext { actions.append(.nextTab) }
+            if rules.menuPreviousTab.isEnabled { actions.append(.previousTab) }
+            if rules.menuNextTab.isEnabled { actions.append(.nextTab) }
             if rules.offersNewTabCard { actions.append(.newTab) }
         }
         if rules.menuShowAllTabs { actions.append(.showAllTabs) }
@@ -231,9 +237,13 @@ extension BrowserViewController {
             UIAccessibilityCustomAction(name: name(action)) { [weak self] _ in
                 guard let self else { return false }
                 switch action {
-                case .previousTab: tabsUI.swipe.switchTab(side: -1)
-                case .nextTab: tabsUI.swipe.switchTab(side: 1)
-                case .newTab: openNewTabFromSwipe()
+                case .previousTab:
+                    Signposts.signposter.emitEvent(Signposts.pillAccessibilitySwitch, "previous")
+                    tabsUI.swipe.switchTab(side: -1)
+                case .nextTab:
+                    Signposts.signposter.emitEvent(Signposts.pillAccessibilitySwitch, "next")
+                    tabsUI.swipe.switchTab(side: 1)
+                case .newTab: openNewTab(private: showsPrivateMode)
                 case .showAllTabs: presentGallery(source: "accessibility")
                 }
                 return true

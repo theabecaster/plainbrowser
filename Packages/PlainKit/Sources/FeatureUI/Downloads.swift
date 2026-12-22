@@ -17,6 +17,10 @@ public protocol DownloadListItem: AnyObject {
     func cancel()
     /// Downloads it again; the new download takes this row's place.
     func retry()
+    /// A finished row whose file is known to be its own (its identity was kept), so Delete File
+    /// can delete it. A row an earlier build kept has no identity: it offers no Delete File,
+    /// since its file can't be proved to be the one it saved (Show in Files still can).
+    var canDeleteFile: Bool { get }
     /// Deletes the finished file and its row.
     func deleteFile()
 }
@@ -91,7 +95,7 @@ public struct DownloadsView<Source: DownloadListSource>: View {
                     ForEach(items, id: \.id) { item in
                         DownloadRow(item: item, open: open, showInFiles: showInFiles) { pendingDelete = item }
                             .swipeActions {
-                                if item.fileURL != nil {
+                                if item.fileURL != nil, item.canDeleteFile {
                                     Button("Delete File", role: .destructive) { pendingDelete = item }
                                         .tint(Style.destructive)
                                 }
@@ -227,8 +231,10 @@ struct DownloadRow<Item: DownloadListItem>: View {
                 Button("Show in Files", systemImage: "folder") { showInFiles(file) }
                 // A button, not `ShareLink`: ShareLink gives no hook for the share signpost.
                 Button("Share", systemImage: "square.and.arrow.up") { anchor.share(file) }
-                Section {
-                    Button("Delete File", systemImage: "trash", role: .destructive) { delete() }
+                if item.canDeleteFile {
+                    Section {
+                        Button("Delete File", systemImage: "trash", role: .destructive) { delete() }
+                    }
                 }
             }
             if item.isInProgress {

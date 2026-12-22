@@ -50,6 +50,31 @@ type Config struct {
 	MailDailyBudget int
 	// Review is App Review's fixed-code sign-ins (review.go). Empty: none.
 	Review []ReviewSignIn
+	// TeamAccount is Plain Team's account id (team.go). Nil: no Plain Team.
+	TeamAccount ids.ID
+	// TeamSecretHash is the SHA-256 of the bot's 32-byte secret, the only
+	// form the server keeps. Nil: POST /v1/auth/team answers 404.
+	TeamSecretHash []byte
+	// AgentAccount and AgentSecretHash are the agents' account and the hash
+	// of its CLI's secret (agent.go). Either unset: POST /v1/auth/agent
+	// answers 404.
+	AgentAccount    ids.ID
+	AgentSecretHash []byte
+	// TeamProvider is Plain Team's cloud provider and TeamProcessors the
+	// processor's name per provider (config Team). Load requires both with
+	// a Plain Team account.
+	TeamProvider   string
+	TeamProcessors map[string]string
+}
+
+// TeamSecretHash is the form of PLAIN_TEAM_SECRET the server keeps. Nil
+// for no secret.
+func TeamSecretHash(secret []byte) []byte {
+	if secret == nil {
+		return nil
+	}
+	h := sha256.Sum256(append([]byte("plain.team.secret\x00"), secret...))
+	return h[:]
 }
 
 // Hooks are the parts of other specs that auth's transactions call. The
@@ -60,6 +85,10 @@ type Hooks interface {
 	// All the devices one operation ends come in one call, so the hook
 	// can take its locks once, in order.
 	DevicesSignedOut(ctx context.Context, tx pgx.Tx, account ids.ID, devices []ids.ID, now time.Time) error
+	// SessionsEnded runs in the transaction that ended the sessions (Sign
+	// Out, an expiry, a replacement), bound or not: what they held that
+	// other devices see (a join code on screen) ends with them.
+	SessionsEnded(ctx context.Context, tx pgx.Tx, account ids.ID, sessions []ids.ID) error
 	// DeleteAccountData is operations 5.1's step: devices, queues, sent
 	// rows, attachments. Auth inserts the deletion_list row itself.
 	DeleteAccountData(ctx context.Context, tx pgx.Tx, account ids.ID, now time.Time) error
@@ -75,6 +104,7 @@ type NoHooks struct{}
 func (NoHooks) DevicesSignedOut(context.Context, pgx.Tx, ids.ID, []ids.ID, time.Time) error {
 	return nil
 }
+func (NoHooks) SessionsEnded(context.Context, pgx.Tx, ids.ID, []ids.ID) error      { return nil }
 func (NoHooks) DeleteAccountData(context.Context, pgx.Tx, ids.ID, time.Time) error { return nil }
 func (NoHooks) PreserveForReports(context.Context, pgx.Tx, ids.ID, [][]byte, []byte, time.Time) error {
 	return nil
@@ -116,6 +146,12 @@ type Service struct {
 	// the account's other devices with a `profile` stream event, so a
 	// rename reaches them at once (review round 2, N9).
 	ProfileStep func(ctx context.Context, tx pgx.Tx, sess *Session, revision int64) error
+	// HandleBlocked, when set, reports whether a normalized handle holds a
+	// word of the Site Comments word list (App Review 1.2, audit A6): such
+	// a handle is refused as reserved, by the check and by the set alike,
+	// so the app shows it as unavailable and nothing says why. Nil: no
+	// word check.
+	HandleBlocked func(handle string) bool
 }
 
 // Lifetimes and limits of the spec.

@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"plainbrowser.com/server/internal/apns"
+	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/ids"
 )
 
@@ -49,7 +50,7 @@ func (s *Service) pushRequest(ctx context.Context, tx pgx.Tx, conv, recipient, s
 	if recipient == sender {
 		return nil
 	}
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('plain.request_push:' || $1::text, 0))`, recipient); err != nil {
+	if err := db.XactLockText(ctx, tx, db.AdvisoryPrefixRequestPush+recipient.String()); err != nil {
 		return err
 	}
 	var ok bool

@@ -18,16 +18,16 @@ final class KeyCommandTests: XCTestCase {
         XCTAssertTrue(field.waitFor(timeout: 10))
         field.typeText(server.address("/a") + "\n")
         XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 15))
-        app.typeKey("t", modifierFlags: .command)
+        try app.typeKeyReachingPlain("t", modifierFlags: .command)
         XCTAssertTrue(field.waitFor(timeout: 3))
         field.typeText(server.address("/b") + "\n")
         XCTAssertTrue(app.webViews.staticTexts["Page B"].waitFor(timeout: 15))
 
-        app.typeKey("\\", modifierFlags: [.command, .shift])
+        try app.typeKeyReachingPlain("\\", modifierFlags: [.command, .shift])
         XCTAssertTrue(app.scrollViews["tabGallery"].waitFor(timeout: 4), "Shift-Command-\\ did not open the switcher")
         // The switcher's zoom lands before it takes keys; nothing shows when.
         pause(1)
-        app.typeKey("f", modifierFlags: .command)
+        try app.typeKeyReachingPlain("f", modifierFlags: .command)
         XCTAssertTrue(app.otherElements["tabSearchSheet"].waitFor(timeout: 4), "Command-F did not open Search Tabs")
         let search = app.searchFields["tabSearchField"]
         XCTAssertTrue(search.waitFor(timeout: 3))
@@ -62,7 +62,7 @@ final class KeyCommandTests: XCTestCase {
         // The close reaches the undo stack before Command-Z; nothing shows when.
         pause(0.6)
         try app.typeKeyReachingPlain("z", modifierFlags: .command)
-        app.buttons["tabs"].tap()
+        app.openSwitcher()
         let gallery = app.scrollViews["tabGallery"]
         XCTAssertTrue(gallery.waitFor(timeout: 3))
         let three = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "3 tabs"), object: gallery)

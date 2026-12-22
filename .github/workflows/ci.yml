@@ -25,18 +25,15 @@
 #    "matrix": "none" | "quick" | "full",         scripts/matrix.sh rows, one runner each
 #    "rows": "17,duo-outer",                      only these matrix rows
 #    "matrixTests": ["PlainUITests/CaptureTests/testCaptureX", ...],
-#    "lang": "es" | "double",                     the matrix rows in this language (matrix.sh --lang)
 #    "unit": true,                                swift test for PlainKit
 #    "server": true}                              go vet and the server's tests (default: off on ci/**)
 #
 # The server job (Go, server/) runs on every push to dev and nightly: go vet, then
 # server/scripts/test.sh, which starts a throwaway Postgres from the runner's own install.
 name: CI
+# Started by hand only. The owner stopped all automatic GitHub Actions use on 2026-12-11:
+# tests run on the test Macs through the job queue (docs/testing.md).
 on:
-  push:
-    branches: ["ci/**", "dev"]
-  schedule:
-    - cron: "17 9 * * *"
   workflow_dispatch:
 permissions:
   contents: read
@@ -64,7 +61,6 @@ jobs:
       rows: ${{ steps.plan.outputs.rows }}
       matrix_tests: ${{ steps.plan.outputs.matrix_tests }}
       matrix_mode: ${{ steps.plan.outputs.matrix_mode }}
-      matrix_lang: ${{ steps.plan.outputs.matrix_lang }}
       server: ${{ steps.plan.outputs.server }}
     steps:
       - uses: actions/checkout@v7
@@ -148,9 +144,6 @@ jobs:
             echo "rows=$(printf '%s\n' "${rows[@]}" | jq -R . | jq -sc 'map(select(length > 0))')"
             echo "matrix_tests=$(jq -r '.matrixTests // [] | map("-only-testing:" + .) | join(" ")' "$req")"
             echo "matrix_mode=$matrix"
-            lang=$(jq -r '.lang // ""' "$req")
-            [[ -z $lang || $lang == es || $lang == double ]] || { echo "lang: es or double"; exit 1; }
-            echo "matrix_lang=$lang"
             if [[ $server == true ]] || jq -e '.server == true' "$req" >/dev/null; then echo "server=true"; else echo "server=false"; fi
           } >> "$GITHUB_OUTPUT"
           cat "$GITHUB_OUTPUT"
@@ -224,7 +217,7 @@ jobs:
           cores=$(sysctl -n hw.ncpu)
           export TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=$(( cores < 8 ? cores : 8 ))
           source scripts/lib/sim.zsh
-          udid=$(PLAIN_SIM_TEMPLATES=0 sim_new plain-ci-pkg com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-27-2)
+          udid=$(xcrun simctl create plain-ci-pkg com.apple.CoreSimulator.SimDeviceType.iPhone-17 com.apple.CoreSimulator.SimRuntime.iOS-27-2)
           mkdir -p build/test
           rc=0
           (cd Packages/PlainKit && xcodebuild test -scheme PlainKit-Package -destination "id=$udid" \
@@ -296,7 +289,7 @@ jobs:
             type=com.apple.CoreSimulator.SimDeviceType.iPhone-17 runtime=com.apple.CoreSimulator.SimRuntime.iOS-27-2
           fi
           # A throwaway runner: no template to keep.
-          udid=$(PLAIN_SIM_TEMPLATES=0 sim_new plain-ci-$DEVICE $type $runtime)
+          udid=$(xcrun simctl create plain-ci-$DEVICE $type $runtime)
           # What Xcode runs for the plan: the shards (and the rerun list) come from it.
           xcodebuild -project Plain.xcodeproj -scheme Plain -testPlan $PLAN -destination "id=$udid" \
             -derivedDataPath build/sim test-without-building -enumerate-tests -test-enumeration-style flat \
@@ -366,9 +359,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.rows != '[]'
     runs-on: xcode-27
-    # The row's tests stop at 105 minutes (PLAIN_MATRIX_DEADLINE below), so the shots taken so far
-    # still go up; a job cut at its limit uploads none (2026-12-10: four Spanish rows lost that way).
-    timeout-minutes: 120
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -378,10 +369,7 @@ jobs:
       ROW: ${{ matrix.row }}
       MATRIX_TESTS: ${{ needs.plan.outputs.matrix_tests }}
       MATRIX_MODE: ${{ needs.plan.outputs.matrix_mode }}
-      MATRIX_LANG: ${{ needs.plan.outputs.matrix_lang }}
     steps:
-      # The deadline below counts from here, so the 15 minutes after it are all the job's.
-      - run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -397,8 +385,7 @@ jobs:
         # No Device Hub on a hosted runner: the Duo's inner rows use the resizable window, and
         # summary.txt says so. The sheets are made where the rows are brought together (scripts/ci.sh).
         run: |
-          export PLAIN_MATRIX_DEADLINE=$(( JOB_START + 105 * 60 ))
-          PLAIN_SIM_TEMPLATES=0 PLAIN_MATRIX_ON_HOST=1 scripts/matrix.sh --$MATRIX_MODE --rows $ROW --resizable ${MATRIX_LANG:+--lang} $MATRIX_LANG ${=MATRIX_TESTS} --out build/matrix-out
+          PLAIN_SIM_RESET=erase PLAIN_MATRIX_ON_HOST=1 scripts/matrix.sh --$MATRIX_MODE --rows $ROW --resizable ${=MATRIX_TESTS} --out build/matrix-out
       - uses: actions/upload-artifact@v7
         if: always()
         with:

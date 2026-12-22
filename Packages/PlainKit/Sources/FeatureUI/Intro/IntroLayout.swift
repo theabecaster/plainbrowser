@@ -26,6 +26,8 @@ enum IntroLayout {
     static let targetOutset: CGFloat = 8
     /// Between a band's sun and the top row's first trailing control.
     static let sunGap: CGFloat = 10
+    /// What a setup page's words and rings take at a band's leading edge, at their largest.
+    static let leadingWords: CGFloat = 130
     /// The mark on the promise and default steps.
     static let markSize: CGFloat = 96
     /// How far the mark rises above the sill: the ring sits in the window, its stem stands on
@@ -117,7 +119,8 @@ enum IntroLayout {
 
     /// `typing`: a field of the Messages step is open on the phone's layout (the keyboard is up).
     static func isBand(_ step: IntroModel.Step, typing: Bool = false) -> Bool {
-        step == .inside || step == .icon || step == .blocking || step == .browseForMe || (step == .messages && typing)
+        step == .inside || step == .icon || step == .blocking || step == .browseForMe || step == .packages
+            || (step == .messages && typing)
     }
 
     /// The window's height on each step.
@@ -138,11 +141,15 @@ enum IntroLayout {
         }
         return switch step {
         case .promise: clamp(safeHeight * 0.40, 200, 360)
-        case .defaultBrowser: clamp(safeHeight * 0.28, 170, 280)
+        // On a short screen (the iPhone SE, the Duo's outer one) a shorter window, so the example
+        // keeps its room over the route and the buttons.
+        case .defaultBrowser: safeHeight < 700 ? clamp(safeHeight * 0.2, 120, 170) : clamp(safeHeight * 0.28, 170, 280)
         // Under the window the headline, a line, the conversation and three buttons: a shorter
         // window than the default step's, so the picture keeps its room on a small phone.
         case .messages: clamp(safeHeight * 0.2, 120, 220)
-        case .inside, .icon, .blocking, .browseForMe: clamp(safeHeight * 0.085, 56, 76)
+        // Packages: a band, so the chat and the status card keep their room on the Duo's outer
+        // screen.
+        case .inside, .icon, .blocking, .browseForMe, .packages: clamp(safeHeight * 0.085, 56, 76)
         }
     }
 
@@ -154,8 +161,10 @@ enum IntroLayout {
         case .icon: 0.55
         case .blocking: 0.75
         case .browseForMe: 0.88
-        case .messages: 0.94
-        case .defaultBrowser: 1
+        case .defaultBrowser: 0.94
+        // An update intro's slide: a sun well up, as on the later steps it sits among.
+        case .packages: 0.94
+        case .messages: 1
         }
     }
 
@@ -207,14 +216,17 @@ enum IntroLayout {
             midX = (picture.lowerBound + picture.upperBound) / 2
         }
         let band = isBand(step, typing: typing)
+        let sunMaxX = band && trailingControls > 0 ? width - trailingControls - sunGap : .infinity
+        // Large controls can leave the sun no room beside the leading words: it stays under the horizon.
+        let sunFits = sunMaxX - 2 * DawnView.smallestSun >= leadingWords
         return DawnView.Scene(
             frame: CGRect(x: midX - width / 2, y: safe.minY + windowTop, width: width,
                           height: windowHeight(step, safeHeight: safe.height, wide: mode.isWide, typing: typing)),
             cornerRadius: band ? bandCorner : windowCorner,
-            rise: rise(step),
+            rise: sunFits ? rise(step) : -1,
             horizon: band ? 0.8 : 0.72,
             // A band is one row high: its sun keeps clear of the controls in that row.
-            sunMaxX: band && trailingControls > 0 ? width - trailingControls - sunGap : .infinity
+            sunMaxX: sunMaxX
         )
     }
 }

@@ -55,7 +55,7 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard let browser, let tab = browser.currentTab, !browser.isEditingAddress, !browser.isShowingGallery,
               browser.presentedViewController == nil, closing == nil, reader == nil,
-              !browser.messagesUI.isSurfaceShown, !browser.isShowingPostViewer else { return false }
+              !browser.isMessagesSurfaceOpen, !browser.isShowingPostViewer else { return false }
         // The post viewer over the page area leaves the edge to its own page's Back (WebKit's).
         // Messages over the page owns the edge (its own Back); Reader goes first, as Back does,
         // with its own pan: toward the trailing edge, from the leading edge's zone.
@@ -133,10 +133,13 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
             let underlay = self.underlay
             let tab = closing
             guard commits, let tab, tab === browser.currentTab else {
-                Motion.animate(Motion.tabSwitch, changes: {
+                // Cancelled, or its tab gone from the screen: back from rest, not on along the finger.
+                let speed = pan.state == .ended && !commits ? -velocity : 0
+                let back = Motion.releaseVelocity(speed: speed, distance: travel, spring: Motion.tabSwitchSpring)
+                Motion.animate(Motion.even(Motion.tabSwitchSpring, velocity: back), changes: {
                     page.transform = .identity
                     if let underlay { browser.moveOpenerUnderlay(underlay, pageOffset: 0) }
-                }, completion: { [weak self, weak browser] in
+                }, completion: Motion.ensured(Motion.tabSwitchSpring) { [weak self, weak browser] in
                     guard let self else { return }
                     if let underlay { browser?.cancelOpenerUnderlay(underlay) }
                     self.end()
@@ -145,10 +148,12 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
             }
             if underlay == nil { Signposts.signposter.emitEvent(Signposts.navBack, "closes child tab") }
             // The leaving page clears the edge with its shadow, as Back's pop does.
-            Motion.animate(underlay == nil ? Motion.tabSwitch : Motion.backToOpener, changes: {
+            let spring = underlay == nil ? Motion.tabSwitchSpring : Motion.backToOpenerSpring
+            let pace = Motion.releaseVelocity(speed: velocity, distance: width + 24 - travel, spring: spring)
+            Motion.animate(Motion.even(spring, velocity: pace), changes: {
                 page.transform = CGAffineTransform(translationX: direction * (width + 24), y: 0)
                 if let underlay { browser.moveOpenerUnderlay(underlay, pageOffset: width + 24) }
-            }, completion: { [weak self, weak browser, weak tab] in
+            }, completion: Motion.ensured(spring) { [weak self, weak browser, weak tab] in
                 defer { self?.end() }
                 guard let browser else { return }
                 // Still the same tab, in the same pane, with nothing to go back to in its own
@@ -188,7 +193,7 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
             closing = tab
             proofBack = browser.postBeginBack(tab)
             // The zoom could not start (another one runs): Back's own path.
-            if proofBack == nil { browser.postBackToConversation(tab) }
+            if proofBack == nil { browser.postBackToConversation(tab, cause: .user) }
             return true
         }
         guard isProofSwipe else { return false }
@@ -273,12 +278,14 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
             let commits = pan.state == .ended
                 && (travel > width * CGFloat(FixedChoices.openerSwipeCommit) || velocity > CGFloat(FixedChoices.openerSwipeFlickSpeed))
             guard commits else {
-                Motion.animate(Motion.tabSwitch, changes: { move(0) }, completion: { [weak self] in self?.endReader() })
+                let back = Motion.releaseVelocity(speed: pan.state == .ended ? -velocity : 0, distance: travel, spring: Motion.tabSwitchSpring)
+                Motion.animate(Motion.even(Motion.tabSwitchSpring, velocity: back), changes: { move(0) }, completion: Motion.ensured(Motion.tabSwitchSpring) { [weak self] in self?.endReader() })
                 Signposts.signposter.emitEvent(Signposts.readerSwipe, "cancelled")
                 return true
             }
             Signposts.signposter.emitEvent(Signposts.navBack, "closes reader")
-            Motion.animate(Motion.backToOpener, changes: { move(width + 24) }, completion: { [weak self, weak browser, weak webView] in
+            let pace = Motion.releaseVelocity(speed: velocity, distance: width + 24 - travel, spring: Motion.backToOpenerSpring)
+            Motion.animate(Motion.even(Motion.backToOpenerSpring, velocity: pace), changes: { move(width + 24) }, completion: Motion.ensured(Motion.backToOpenerSpring) { [weak self, weak browser, weak webView] in
                 defer { self?.endReader() }
                 guard let browser, let webView else { return }
                 // Still the same reader: Back's own close, with nothing more to move.

@@ -114,13 +114,13 @@ final class ChatTypingView: UIView {
                 face.view.alpha = 0
             }
         }
-        Motion.animate(Motion.content, crossfading: self) {
+        Motion.animate(Motion.content, crossfading: self, changes: {
             for face in leaving { face.view.alpha = 0 }
             for face in arriving { face.alpha = 1 }
             self.place()
-        } completion: {
+        }, completion: Motion.ensured(Motion.contentSpring) {
             for face in leaving { face.view.removeFromSuperview() }
-        }
+        })
     }
 
     private func mirrored(_ rect: CGRect) -> CGRect {

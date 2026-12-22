@@ -73,6 +73,20 @@ import Testing
         #expect(try await time(store) == 8_500)
     }
 
+    /// An `id_reused` answer numbers the user's message without the server's time: the row is
+    /// dated by the phone's clock until the message's own copy brings the time, then by it.
+    @Test func aServerTimeLearnedLaterDatesTheRow() async throws {
+        let (store, contact) = try await store()
+        try await message(store, contact, seq: 5, sent: 5_000, server: 5_000)
+        let own = try await message(store, contact, seq: 6, sent: 9_000, server: nil, state: 1)
+        #expect(try await time(store) == 9_000)
+        try await store.write { db in try MessagesEngine.fillServerTime(own, at: 8_500, conversation: 1, in: db) }
+        #expect(try await time(store) == 8_500)
+        // Known already: a repeat copy changes nothing.
+        try await store.write { db in try MessagesEngine.fillServerTime(own, at: 7_000, conversation: 1, in: db) }
+        #expect(try await time(store) == 8_500)
+    }
+
     /// A message the user sent that has not left yet is newer than what the server ordered:
     /// a received one that lands meanwhile does not push the row back.
     @Test func anUnsentOwnMessageStillCounts() async throws {
@@ -137,6 +151,33 @@ import Testing
             try MessagesEngine.deleteForMe(.init(conversation: conversation, author: author, client: client, seq: 10, at: 10_000), in: db)
         }
         #expect(try await time(store) == 9_000)
+    }
+
+    /// Deleted for me, a chat's only message leaves the row at the time the chat was made here,
+    /// not at the deleted message's (Codex, 2026-12-10: it kept 9,000).
+    @Test func deletingTheOnlyMessageReturnsToTheChatsOwnTime() async throws {
+        let store = try MessagesStore.inMemory()
+        let conversation = ID16.random(), author = ID16.random(), client = ID16.random()
+        try await store.write { db in
+            let contact = try db.contactID(author, nowMs: 1)
+            try db.execute(
+                sql: "INSERT INTO conversation (server_id, kind, state, last_activity_at, created_at) VALUES (?, 0, 0, 1000, 1000)",
+                arguments: [conversation.uuidString]
+            )
+            try db.execute(
+                sql: """
+                    INSERT INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state)
+                    VALUES (1, ?, ?, 9, 9, 1, 9000, 9000, 0, 3)
+                    """,
+                arguments: [contact, client.bytes]
+            )
+            try MessagesEngine.bumpConversation(1, seq: 9, unread: false, in: db)
+        }
+        #expect(try await time(store) == 9_000)
+        _ = try await store.write { db in
+            try MessagesEngine.deleteForMe(.init(conversation: conversation, author: author, client: client, seq: 9, at: 9_000), in: db)
+        }
+        #expect(try await time(store) == 1_000)
     }
 
     /// An unsend from the history log whose message was forgotten stands at the message's place,
@@ -420,6 +461,202 @@ import Testing
         #expect(after[group] == before[group])
         #expect(await order(ana).first == withCat)
         await stop(ana, ben, cat)
+    }
+
+    /// A chat's only message, written while offline and taken back before it left: the row goes
+    /// back to the time the chat was made, not the time of the message that never went.
+    @Test func takingBackTheOnlySendReturnsTheChatToItsOwnTime() async throws {
+        let ana = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let withBen = try await dm(ana, with: "ben")
+        let store = try #require(await ana.engine.store)
+        let made: @Sendable () async -> Int64? = {
+            (try? await store.read { db in try db.int("SELECT created_at FROM conversation WHERE upper(server_id) = upper(?)", [withBen]) }) ?? nil
+        }
+        // The row comes with the chain the server answers with: wait for it.
+        try await eventually("the chat is stored") { await made() != nil }
+        let created = try #require(await made())
+        try await ana.engine.closeForTest()
+        clock.advance(600)
+        let id = await ana.send("never mind", in: withBen)
+        try await eventually("the send leads") {
+            await ana.engine.publishAll()
+            return await times(ana)[withBen].map { $0.timeIntervalSince1970 * 1000 > Double(created) } ?? false
+        }
+        try await ana.engine.unsend(messageID: id, conversationID: withBen)
+        #expect(await ana.texts(in: withBen).isEmpty)
+        try await eventually("back at the chat's own time") {
+            await ana.engine.publishAll()
+            return await times(ana)[withBen] == Date(timeIntervalSince1970: Double(created) / 1000)
+        }
+        await stop(ana, ben)
+    }
+
+    /// A message a new phone restored from a snapshot in the log (no device of its own, as the
+    /// snapshot does not say which), unsent afterwards: it keeps its server time through the
+    /// repair (`m25.empty-chat-list-time`, which only dates every chat again), and its chat stays
+    /// dated by it.
+    @Test func aSnapshotMessageUnsentLaterKeepsItsTimeThroughTheRepair() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        _ = await ana1.send("hello", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["hello"] }
+        clock.advance(30)
+        let oops = await ben.send("oops", in: chat)
+        try await eventually("ana1 has both") { await ana1.texts(in: chat) == ["hello", "oops"] }
+        let store1 = try #require(await ana1.engine.store)
+        let waiting: @Sendable () async -> Int64? = {
+            (try? await store1.read { db in try db.int("SELECT (SELECT count(*) FROM history_seed) + (SELECT count(*) FROM history_out)") }) ?? nil
+        }
+        try await eventually("ana1 uploaded all") {
+            await ana1.engine.flushHistory()
+            let left = await waiting()
+            let logged = await server.historyCount("ana")
+            return left == 0 && logged >= 2
+        }
+        // The log holds them only as snapshots (history from before the log).
+        await server.dropHistory("ana")
+        _ = try await store1.write { db in
+            try db.execute(sql: "INSERT OR IGNORE INTO history_seed (message_id) SELECT id FROM message WHERE seq IS NOT NULL")
+        }
+        try await eventually("snapshots uploaded") {
+            await ana1.engine.flushHistory()
+            let left = await waiting()
+            let logged = await server.historyCount("ana")
+            return left == 0 && logged >= 2
+        }
+        let ana2 = try await phone(of: ana1, name: "ana")
+        try await eventually("ana2 restored") { await ana2.texts(in: chat) == ["hello", "oops"] }
+        let store2 = try #require(await ana2.engine.store)
+        struct Newest: Sendable { let state: Int64, device: String?, version: Int64, at: Int64? }
+        let row: @Sendable () async -> Newest? = {
+            (try? await store2.read { db in
+                try Row.fetchOne(db, sql: "SELECT state, author_device, membership_version, server_at FROM message ORDER BY sort_key DESC LIMIT 1").map {
+                    Newest(state: $0["state"], device: $0["author_device"], version: $0["membership_version"], at: $0["server_at"])
+                }
+            }) ?? nil
+        }
+        let restored = try #require(await row())
+        // What the snapshot path writes: no device, membership version 0, the server's time.
+        #expect(restored.device == nil)
+        #expect(restored.version == 0)
+        let own = try #require(restored.at)
+        // Inside Ben's 2 minutes to take it back.
+        clock.advance(60)
+        try await ben.engine.unsend(messageID: oops, conversationID: chat)
+        try await eventually("ana2 shows it unsent") { await row()?.state == StoredMessageState.unsent.rawValue }
+        try await store2.write { db in try MessagesEngine.repairListTimes(in: db) }
+        #expect(await row()?.at == own)
+        let listed = try await store2.read { db in try db.int("SELECT last_activity_at FROM conversation WHERE upper(server_id) = upper(?)", [chat]) }
+        #expect(listed == own)
+
+        // The account seeds its log again from this phone (Codex round 4): the unsent message
+        // goes out as an "unsent" record carrying its server time, and a third phone restoring
+        // it keeps that time, not the sender's clock in its client id.
+        let waiting2: @Sendable () async -> Int64? = {
+            (try? await store2.read { db in try db.int("SELECT (SELECT count(*) FROM history_seed) + (SELECT count(*) FROM history_out)") }) ?? nil
+        }
+        // The unsend's own record and forgets go up from both phones when it comes, on their own
+        // task: up before the drop, so the log holds the seeded place alone (a loaded Mac sent
+        // the unsend's record after it; the order with it is `aLoggedUnsendBeforeItsPlace...`).
+        try await eventually("ana1 shows it unsent") {
+            let state = try? await store1.read { db in try db.int("SELECT state FROM message ORDER BY sort_key DESC LIMIT 1") }
+            return state == StoredMessageState.unsent.rawValue
+        }
+        try await eventually("the unsend's records are up") {
+            await ana1.engine.flushHistory()
+            await ana2.engine.flushHistory()
+            let left1 = await Self.outgoing(store1), left2 = await Self.outgoing(store2)
+            return left1 == 0 && left2 == 0
+        }
+        await server.dropHistory("ana")
+        _ = try await store2.write { db in
+            try db.execute(sql: "INSERT OR IGNORE INTO history_seed (message_id) SELECT id FROM message WHERE seq IS NOT NULL")
+        }
+        try await eventually("ana2 seeded") {
+            await ana2.engine.flushHistory()
+            let left = await waiting2()
+            let logged = await server.historyCount("ana")
+            return left == 0 && logged >= 2
+        }
+        let ana3 = try await phone(of: ana1, name: "ana")
+        let store3 = try #require(await ana3.engine.store)
+        let third: @Sendable () async -> Newest? = {
+            (try? await store3.read { db in
+                try Row.fetchOne(db, sql: "SELECT state, author_device, membership_version, server_at FROM message ORDER BY sort_key DESC LIMIT 1").map {
+                    Newest(state: $0["state"], device: $0["author_device"], version: $0["membership_version"], at: $0["server_at"])
+                }
+            }) ?? nil
+        }
+        try await eventually("ana3 restored the unsent place") { await third()?.state == StoredMessageState.unsent.rawValue }
+        try await eventually("ana3 keeps its server time") { await third()?.at == own }
+        try await eventually("ana3's chat dated by it") {
+            let t = try? await store3.read { db in try db.int("SELECT last_activity_at FROM conversation WHERE upper(server_id) = upper(?)", [chat]) }
+            return t == own
+        }
+        await stop(ana1, ana2, ana3, ben)
+    }
+
+    /// The log holds Ben's unsend, sent up when it came, and a phone restored it before the
+    /// unsent message's place reached the log (a phone seeding the log again, as after a server
+    /// restore): the unsend's target was forgotten, so its place has no server time. The place
+    /// record then gives it its server time, and the chat is dated by it, not by the sender's
+    /// clock in its client id (flakes-6: a loaded Mac uploaded the unsend after
+    /// `aSnapshotMessageUnsentLaterKeepsItsTimeThroughTheRepair`'s drop, and its third phone
+    /// kept no time).
+    @Test func aLoggedUnsendBeforeItsPlaceKeepsTheServerTime() async throws {
+        let ana1 = try await signUp("ana")
+        let ben = try await signUp("ben")
+        let chat = try await dm(ana1, with: "ben")
+        _ = await ana1.send("hello", in: chat)
+        try await eventually("ben has it") { await ben.texts(in: chat) == ["hello"] }
+        clock.advance(30)
+        let oops = await ben.send("oops", in: chat)
+        try await eventually("ana1 has both") { await ana1.texts(in: chat) == ["hello", "oops"] }
+        let store1 = try #require(await ana1.engine.store)
+        let newest: @Sendable (SessionStore) async -> (state: Int64, at: Int64?)? = { store in
+            (try? await store.read { db in
+                try Row.fetchOne(db, sql: "SELECT state, server_at FROM message ORDER BY sort_key DESC LIMIT 1").map { ($0["state"], $0["server_at"]) }
+            }) ?? nil
+        }
+        let own = try #require(await newest(store1)?.at)
+        // Inside Ben's 2 minutes to take it back. Ana1 forgets the log's copy of "oops" and sends
+        // the unsend's own record up.
+        clock.advance(60)
+        try await ben.engine.unsend(messageID: oops, conversationID: chat)
+        try await eventually("ana1 shows it unsent") { await newest(store1)?.state == StoredMessageState.unsent.rawValue }
+        try await eventually("the unsend's records are up") {
+            await ana1.engine.flushHistory()
+            return await Self.outgoing(store1) == 0
+        }
+        // A new phone restores the log as it is: the unsend, whose target is gone from it.
+        let ana2 = try await phone(of: ana1, name: "ana")
+        let store2 = try #require(await ana2.engine.store)
+        try await eventually("ana2 restored the unsent place") { await newest(store2)?.state == StoredMessageState.unsent.rawValue }
+        let before = try #require(await newest(store2))
+        try #require(before.at == nil, "the unsend's place has no server time yet")
+        // Then the place goes up from ana1, and ana2 reads it as it comes.
+        _ = try await store1.write { db in
+            try db.execute(sql: "INSERT OR IGNORE INTO history_seed (message_id) SELECT id FROM message WHERE seq IS NOT NULL")
+        }
+        try await eventually("ana1 seeded") {
+            await ana1.engine.flushHistory()
+            return await Self.outgoing(store1) == 0
+        }
+        try await eventually("ana2 has its server time") { await newest(store2)?.at == own }
+        try await eventually("ana2's chat dated by it") {
+            let t = try? await store2.read { db in try db.int("SELECT last_activity_at FROM conversation WHERE upper(server_id) = upper(?)", [chat]) }
+            return t == own
+        }
+        await stop(ana1, ana2, ben)
+    }
+
+    /// What a phone still has to send to the history log: seeds, records and forgets.
+    static func outgoing(_ store: SessionStore) async -> Int64? {
+        (try? await store.read { db in
+            try db.int("SELECT (SELECT count(*) FROM history_seed) + (SELECT count(*) FROM history_out) + (SELECT count(*) FROM history_forget)")
+        }) ?? nil
     }
 
     /// Ana's new phone without the account key, Set Up Again, active, on this suite's clock.

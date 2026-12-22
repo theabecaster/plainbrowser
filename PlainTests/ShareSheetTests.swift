@@ -43,6 +43,10 @@ final class ShareSheetTests: XCTestCase {
         var sent: [(HandoffRecord.Content, [ShareTarget])] = []
         /// Why a pick fails, by its title; a pick not named is sent.
         var failing: [String: ShareFailure] = [:]
+        /// Picks that fail without a record (nil: every failed pick whose reason keeps one has it).
+        var unkept: Set<String> = []
+        /// What `sendLater` hands to Plain; nil: one per call.
+        var hands: Int?
         init(_ result: ShareSession.State) { self.result = result }
         func state() -> ShareSession.State { result }
         /// Held while set: the send waits (the sheet shows "Sending") until `release()`.
@@ -66,12 +70,17 @@ final class ShareSheetTests: XCTestCase {
                     if self.holds { self.waiters.append(waiter) } else { waiter.resume() }
                 }
             }
+            let unkept = await MainActor.run { self.unkept }
+            let failed: [ShareResult.Failed] = targets.compactMap { t in failing[t.title].map { .init(target: t, reason: $0) } }
             return ShareResult(
-                sent: targets.filter { failing[$0.title] == nil },
-                failed: targets.compactMap { t in failing[t.title].map { .init(target: t, reason: $0) } }
+                sent: targets.filter { failing[$0.title] == nil }, failed: failed,
+                kept: Set(failed.filter { $0.reason.keepsRecord && !unkept.contains($0.target.title) }.map(\.target.id))
             )
         }
-        func sendLater() { later += 1 }
+        func sendLater() -> Int {
+            later += 1
+            return hands ?? 1
+        }
         func discardKept() { discarded += 1 }
         /// A made-up photo for any "photo-" name: a soft gradient, as a real face's JPEG.
         func avatar(named name: String) -> Data? {
@@ -156,6 +165,11 @@ final class ShareSheetTests: XCTestCase {
         window.rootViewController = controller
         window.windowLevel = .alert
         window.isHidden = false
+        // A window sized like another phone overhangs the Duo's screen (466x678, 84 pt right inset) and picks up
+        // its side insets; the sheet is right to follow them, so the test cancels them: it means a phone of that size.
+        if size != nil {
+            controller.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: -window.safeAreaInsets.left, bottom: 0, right: -window.safeAreaInsets.right)
+        }
         self.window?.isHidden = true
         self.window = window
         await controller.loading?.value
@@ -306,6 +320,56 @@ final class ShareSheetTests: XCTestCase {
         XCTAssertTrue(sheet.grid.isHidden && !sheet.cancelButton.isEnabled)
         window?.layoutIfNeeded()
         capture("share-send-later")
+    }
+
+    /// Bug audit D6: a send that failed before its record was written (the session file could
+    /// not be read) has nothing for Plain. The sheet offers Try Again alone, never Send Later.
+    func testAFailureWithNoRecordNeverOffersSendLater() async throws {
+        let (sheet, source) = try await sheet(.ready(Self.targets))
+        source.failing = ["Ana Morales": .needsPlain]
+        source.unkept = ["Ana Morales"]
+        sheet.pick(0)
+        sheet.send()
+        await sheet.sendTask?.value
+        XCTAssertEqual(sheet.retryButton.configuration?.title, "Try Again")
+        XCTAssertFalse(sheet.retryButton.isHidden)
+        XCTAssertTrue(sheet.laterButton.isHidden, "nothing is kept to hand to Plain")
+        sheet.retryButton.sendActions(for: .primaryActionTriggered)
+        await sheet.sendTask?.value
+        XCTAssertEqual(source.later, 0)
+        XCTAssertEqual(source.sent.count, 2, "Try Again sends again")
+    }
+
+    /// Bug audit D6, Codex r1: one pick kept (no connection) and one with no record. Send Later
+    /// would hand on only the first and say "Saved": it is not offered.
+    func testSendLaterIsNotOfferedWhenAPickHasNoRecord() async throws {
+        let (sheet, source) = try await sheet(.ready(Self.targets))
+        source.failing = ["Ana Morales": .offline, "Leo": .needsPlain]
+        source.unkept = ["Leo"]
+        sheet.pick(0)
+        sheet.pick(2)
+        sheet.send()
+        await sheet.sendTask?.value
+        XCTAssertEqual(sheet.retryButton.configuration?.title, "Try Again")
+        XCTAssertTrue(sheet.laterButton.isHidden)
+    }
+
+    /// Bug audit D6: Send Later that hands nothing to Plain never says "Saved"; Try Again stays.
+    func testSendLaterThatHandsNothingNeverSaysSaved() async throws {
+        let (sheet, source) = try await sheet(.ready(Self.targets))
+        source.failing = ["Ana Morales": .offline]
+        source.hands = 0
+        sheet.pick(0)
+        sheet.send()
+        await sheet.sendTask?.value
+        sheet.laterButton.sendActions(for: .primaryActionTriggered)
+        await sheet.sendTask?.value
+        XCTAssertEqual(source.later, 1)
+        XCTAssertNotEqual(sheet.status.text, "Saved. Open Plain to send it.")
+        XCTAssertFalse(sheet.grid.isHidden, "the sheet stays")
+        XCTAssertFalse(sheet.retryButton.isHidden)
+        XCTAssertEqual(sheet.retryButton.configuration?.title, "Try Again")
+        XCTAssertTrue(sheet.laterButton.isHidden)
     }
 
     /// A request not accepted yet: another try cannot work, so the one button hands it to Plain.
@@ -801,6 +865,16 @@ final class ShareSheetTests: XCTestCase {
         XCTAssertFalse(sheet.accessibilityPerformEscape(), "already closing")
         sheet.dim.sendActions(for: .touchUpInside)
         await sheet.sendTask?.value
+        // The close comes at the end of the card's move: wait for it, bounded (a fixed 800 ms
+        // ran out on a loaded test Mac, ci-green-3, 2026-12-17).
+        let deadline = ContinuousClock.now + .seconds(30)
+        while closes.isEmpty, ContinuousClock.now < deadline {
+            // A poll's interval, inside a bounded wait that ends as soon as the card closed.
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(closes, [false], "the card did not close")
+        // A second close would come from the second ask's own move: a short wait for nothing
+        // (a slow Mac only lets it pass).
         try await Task.sleep(for: .milliseconds(800))
         XCTAssertEqual(closes, [false])
         XCTAssertEqual(source.discarded, 1)

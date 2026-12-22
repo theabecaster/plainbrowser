@@ -21,7 +21,7 @@ struct LiveThreadOrderTests {
             for d in [ana, ben] {
                 await d.engine.setActive(false)
                 await d.probe.stop()
-                await d.engine.signOut()
+                try? await d.engine.signOut()
             }
         }
     }
@@ -119,6 +119,9 @@ struct LiveThreadOrderTests {
         let p = try await people("a")
         let conversation = try await p.ana.engine.openConversation(withAccount: try await p.ana.engine.lookUp(handle: "toben\(p.run)").id)
         _ = await p.ana.send("first", in: conversation)
+        // The DM is a request for Ben from its creation: "first" lands before he accepts and
+        // replies, or his reply rightly comes first (ReplyAcceptsTests, 2026-12-17).
+        try await eventually("the request arrives", seconds: 30) { await p.ben.said(in: conversation) == ["first"] }
         try await p.ben.acceptRequest(conversation)
         _ = await p.ben.send("reply", in: conversation)
         let order = try await sameOrder(p, conversation, count: 2)

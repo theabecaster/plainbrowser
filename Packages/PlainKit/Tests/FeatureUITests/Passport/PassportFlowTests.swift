@@ -65,7 +65,7 @@ final class RecordedMusic: PassportMusic {
     @Test func newAccountWithApple_handleThenPrint() async {
         let flow = flow()
         #expect(flow.stage == .offer)
-        #expect(flow.offerLine == "Message friends who use Plain.")
+        #expect(flow.offerLine == "Message friends and comment on any site.")
         await flow.continueWithApple()
         // Sign-up is open: one Apple sheet, then the handle.
         #expect(flow.stage == .handle)
@@ -187,7 +187,7 @@ final class RecordedMusic: PassportMusic {
         await settle { flow.stage == .home }
         #expect(signedIn)
         // Signed out later, the offer comes back, not the code.
-        await service.signOut()
+        try? await service.signOut()
         await settle { flow.stage == .offer }
         #expect(flow.stage == .offer)
     }
@@ -391,6 +391,29 @@ final class RecordedMusic: PassportMusic {
         #expect(home.scan == nil)
     }
 
+    /// A finger on the card issues a code to be renewed (`prepareCodeForShow`), once: touches that
+    /// become a scroll or are cancelled issue nothing more while it lives, and the back that then
+    /// comes up shows that same code, its life counted from the touch.
+    @Test func aTouchIssuesTheCodeOnceAndTheBackShowsIt() async throws {
+        let home = home()
+        #expect(home.codeRenewsOnShow)
+        home.prepareCodeForShow()
+        await settle { home.code != nil }
+        let first = try #require(home.code)
+        #expect(!home.codeRenewsOnShow)
+        let left = try #require(home.codeLifeLeft)
+        #expect(left > .seconds(FixedChoices.metCodeLife - 5) && left <= .seconds(FixedChoices.metCodeLife))
+        // More touches (scrolls, cancelled): no new code. The guard is synchronous: nothing is
+        // started for a live code.
+        for _ in 0..<5 { home.prepareCodeForShow() }
+        for _ in 0..<20 { await Task.yield() }
+        #expect(home.code == first)
+        // The back comes up: the same code (its issue is still live).
+        home.codeAppeared()
+        for _ in 0..<20 { await Task.yield() }
+        #expect(home.code == first)
+    }
+
     @Test func noScanRowWithoutACodeOnScreen() async throws {
         let home = home()
         home.codeAppeared()
@@ -414,6 +437,19 @@ final class RecordedMusic: PassportMusic {
         // One plural key: without the catalog (package tests) it reads "1 unsent messages".
         let device = "iPhone", one = 1
         #expect(home.signOutMessage(device: device) == String(localized: "Messages on this \(device) are deleted. \(one) unsent messages are deleted."))
+        await home.signOut()
+        #expect(service.account == .signedOut)
+    }
+
+    /// Sign Out that could not keep what it must (auth §7.8: the Keychain refused an ended
+    /// token) erased nothing: the account stays and the line says so.
+    @Test func aSignOutThatFailsSaysSo() async {
+        let home = home()
+        service.script.failOn["signOut"] = .server(code: "keychain")
+        await home.signOut()
+        #expect(service.account.isReady)
+        #expect(home.leaveLine == "Couldn't sign out.")
+        #expect(home.leaving == nil)
         await home.signOut()
         #expect(service.account == .signedOut)
     }
@@ -838,7 +874,7 @@ final class RecordedMusic: PassportMusic {
         await flow.setHandle()
         #expect(flow.stage == .print)
         // The session ends mid-print; an existing account then signs in.
-        await service.signOut()
+        try? await service.signOut()
         await settle { flow.stage == .offer }
         service.script.existingHandle = "abe"
         var signedUp = false

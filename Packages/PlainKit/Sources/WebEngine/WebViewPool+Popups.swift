@@ -28,7 +28,8 @@ extension WebViewPool {
         case .open:
             slot.popups.openedInTab += 1
             Signposts.signposter.emitEvent(Signposts.popupHeld, "opened: site allowed")
-            enqueueOpen(popup, in: slot, fallBack: false)
+            let ticket = host?.popupPaneTicket(for: tab)
+            enqueueOpen(popup, in: slot, fallBack: false, ticket: ticket)
         case .tell(let count):
             // The one the notice speaks for: later ones held back silently never replace it.
             slot.popups.waiting = popup
@@ -52,11 +53,12 @@ extension WebViewPool {
     /// frame that asked (so `window.opener` works, as a sign-in needs). Only that one: the others
     /// held back are let go. Returns whether there was one to open.
     @discardableResult
-    public func openHeldPopup(in tab: Tab) -> Bool {
+    public func openHeldPopup(in tab: Tab, ticket: IntentGate.Ticket? = nil) -> Bool {
         guard let slot = slot(for: tab), let popup = slot.popups.waiting else { return false }
         slot.popups.waiting = nil
         Signposts.signposter.emitEvent(Signposts.popupOpen)
-        enqueueOpen(popup, in: slot, fallBack: true)
+        let captured = ticket ?? host?.popupPaneTicket(for: tab)
+        enqueueOpen(popup, in: slot, fallBack: true, ticket: captured)
         return true
     }
 
@@ -116,6 +118,7 @@ extension WebViewPool {
         slot.popups.queue = []
         slot.popups.opening = nil
         slot.popups.openingByItself = nil
+        slot.popups.openingTicket = nil
         slot.popups.openedWhileOpening = false
         slot.popups.document &+= 1
         slot.popups.pageURL = slot.webView.url
@@ -126,6 +129,7 @@ extension WebViewPool {
         slot.popups.queue = []
         slot.popups.opening = nil
         slot.popups.openingByItself = nil
+        slot.popups.openingTicket = nil
         slot.popups.openedWhileOpening = false
     }
 
@@ -134,16 +138,17 @@ extension WebViewPool {
     /// `replaying`: this one is Plain's own open, so the per-tab rate limit (meant for pages) does
     /// not apply to it; the one-child gate and the caps do. `byItself`: it is a pop-up an allowed
     /// site opened without the user's Open, so the child never opens pop-ups by itself in turn.
-    func mayOpenChild(from opener: Tab) -> (allowed: Bool, replaying: Bool, byItself: Bool) {
-        guard let slot = slot(for: opener), let id = slot.popups.opening else { return (true, false, false) }
-        guard !slot.popups.openedWhileOpening else { return (false, false, false) }
+    /// `ticket`: the side-pane ticket captured when the replaying pop-up was requested (B1).
+    func mayOpenChild(from opener: Tab) -> (allowed: Bool, replaying: Bool, byItself: Bool, ticket: IntentGate.Ticket?) {
+        guard let slot = slot(for: opener), let id = slot.popups.opening else { return (true, false, false, nil) }
+        guard !slot.popups.openedWhileOpening else { return (false, false, false, nil) }
         slot.popups.openedWhileOpening = true
-        return (true, true, slot.popups.openingByItself == id)
+        return (true, true, slot.popups.openingByItself == id, slot.popups.openingTicket)
     }
 
     /// Queues `popup` to open; one at a time, so each open's one-child gate is its own.
-    private func enqueueOpen(_ popup: HeldPopup, in slot: Slot, fallBack: Bool) {
-        slot.popups.queue.append((popup, slot.popups.document, fallBack))
+    private func enqueueOpen(_ popup: HeldPopup, in slot: Slot, fallBack: Bool, ticket: IntentGate.Ticket?) {
+        slot.popups.queue.append((popup, slot.popups.document, fallBack, ticket))
         openNext(in: slot)
     }
 
@@ -163,6 +168,7 @@ extension WebViewPool {
         let id = slot.popups.nextOpen
         slot.popups.opening = id
         slot.popups.openingByItself = next.fallBack ? nil : id
+        slot.popups.openingTicket = next.ticket
         slot.popups.openedWhileOpening = false
         let popup = next.popup
         slot.webView.callAsyncJavaScript(
@@ -174,11 +180,12 @@ extension WebViewPool {
             let opened = slot.popups.openedWhileOpening
             slot.popups.opening = nil
             slot.popups.openingByItself = nil
+            slot.popups.openingTicket = nil
             slot.popups.openedWhileOpening = false
             // Not for a page that has gone meanwhile: its address is not the new page's to open.
             if next.fallBack, !opened, next.document == slot.popups.document, popup.frame.isMainFrame,
                popup.url.scheme?.lowercased() != "blob", case .failure = result, let tab = slot.tab {
-                host?.tab(tab, open: popup.url, placement: .newTab)
+                host?.tab(tab, openPopupFallback: popup.url, ticket: next.ticket)
             }
             openNext(in: slot)
         }

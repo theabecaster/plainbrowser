@@ -211,7 +211,7 @@ final class SidePaneDividerTests: XCTestCase {
         app.expectHaptics(["threshold"]) {
             drag(divider, by: pane.frame.width - 60, speed: 700, hold: 0.4)
         }
-        wait({ !pane.exists || !pane.isHittable || pane.frame.width < 1 }, "the pane closed")
+        wait({ !pane.exists || pane.frame.width < 1 }, "the pane closed")
         app.buttons["more"].firstMatch.tap()
         let item = app.buttons["menu.sidePane"]
         XCTAssertTrue(item.waitFor(timeout: 3))
@@ -228,7 +228,7 @@ final class SidePaneDividerTests: XCTestCase {
         app.expectHaptics(["tap"]) {
             drag(divider, by: 110, speed: 3000, hold: 0)
         }
-        wait({ !pane.exists || !pane.isHittable || pane.frame.width < 1 }, "a flick past Narrow closes it")
+        wait({ !pane.exists || pane.frame.width < 1 }, "a flick past Narrow closes it")
     }
 
     func testPassingHalfTicksOnce() throws {
@@ -308,6 +308,7 @@ final class SidePaneDividerTests: XCTestCase {
     }
 
     func testRotationKeepsTheWidthItCanAndBringsHalfBack() throws {
+        try skipIfDuoRotation()
         let app = try launch()
         let (pane, divider) = openPane(app)
         let window = span(app)

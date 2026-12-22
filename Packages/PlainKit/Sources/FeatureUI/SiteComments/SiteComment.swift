@@ -29,10 +29,14 @@ nonisolated public struct SiteComment: Identifiable, Equatable, Sendable {
     public var state: State
     /// Sent, not yet answered by the server: drawn at 60 %.
     public var isPending: Bool
+    /// The friends it mentions, as the server stored them (comment mentions, design §1.1): each
+    /// shows by its name over its words `@handle`. Empty with the feature off.
+    public var mentions: [SiteCommentMention]
 
     public init(
         id: UUID = UUID(), authorID: String? = nil, handle: String?, isOwn: Bool = false, replyTo: String? = nil, body: String, created: Date,
-        likeCount: Int = 0, isLiked: Bool = false, replyCount: Int = 0, state: State = .visible, isPending: Bool = false
+        likeCount: Int = 0, isLiked: Bool = false, replyCount: Int = 0, state: State = .visible, isPending: Bool = false,
+        mentions: [SiteCommentMention] = []
     ) {
         self.id = id
         self.authorID = authorID
@@ -46,6 +50,7 @@ nonisolated public struct SiteComment: Identifiable, Equatable, Sendable {
         self.replyCount = replyCount
         self.state = state
         self.isPending = isPending
+        self.mentions = mentions
     }
 }
 
@@ -160,9 +165,14 @@ enum SiteCommentsMotion {
     /// the import screen's step change, so two states' words never show at once.
     static var stateLeave: Animation { .linear(duration: Motion.stepFadeOut) }
     static var stateArrive: Animation { .linear(duration: Motion.suggestionFade).delay(Motion.stepFadeOut) }
-    /// A root with replies turning into "Deleted comment" in place, and the shared comment's tint
-    /// fading.
+    /// A root with replies turning into "Deleted comment" in place.
     static var inPlace: Animation { crossfade }
+    /// The tint on the comment the sheet opened at (design lead, 2026-12-10): the tint alone is
+    /// the signal, no scale on a full-width row. It comes in as a small state change (`quick`)
+    /// and goes on the crossfade. Under Reduce Motion the same tint, in and out on plain linear
+    /// fades.
+    static var tintIn: Animation { Motion.prefersCrossfade ? .linear(duration: Motion.suggestionFade) : Motion.quick }
+    static var tintOut: Animation { Motion.prefersCrossfade ? .linear(duration: Motion.crossfadeDuration) : crossfade }
 }
 
 /// Every sentence Site Comments shows (docs/research/site-comments.md, "Strings").
@@ -189,6 +199,21 @@ enum SiteCommentsWording {
     /// The username's VoiceOver label, and its hint where a tap opens the person.
     static func commenter(_ handle: String) -> String { String(localized: "@\(handle), commenter") }
     static let openHint = String(localized: "Double-tap to open.")
+
+    // Comment mentions (docs/research/comment-mentions-design.md §5, "Strings").
+    /// The comment's menu, for a reader the comment mentions; an incoming mention card's menu.
+    static let removeMyName = String(localized: "Remove My Name")
+    static let removeMyNameGlyph = "person.crop.circle.badge.minus"
+    static let couldNotRemoveName = String(localized: "Couldn't remove your name.")
+    static let ok = String(localized: "OK")
+    /// The page capsule's `xmark`, for VoiceOver.
+    static let leaveOutPage = String(localized: "Leave Out Page")
+    /// The page capsule: the address to be sent, its scheme left out, everything else as sent.
+    static func shownPage(_ page: String) -> String {
+        page.hasPrefix("https://") ? String(page.dropFirst("https://".count)) : page
+    }
+    /// The page capsule, for VoiceOver: "Page, " and the address.
+    static func spokenPage(_ page: String) -> String { String(localized: "Page, \(shownPage(page))") }
 
     static func replying(to handle: String) -> String { String(localized: "Replying to @\(handle)") }
     static func replies(_ count: Int) -> String {
@@ -288,5 +313,8 @@ enum SiteCommentsWording {
     /// The counter, spoken: what is left, or how far over.
     static func counter(_ left: Int) -> String { left < 0 ? charactersOver(-left) : charactersLeft(left) }
     static let moreFailed = String(localized: "Couldn't load more comments.")
+    /// Under an empty list while the thread has more pages that showed nothing here (every
+    /// comment by a blocked account): the next page, asked by hand (bug audit W10).
+    static let loadMore = String(localized: "Load More")
 }
 #endif

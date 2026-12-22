@@ -48,6 +48,7 @@ import Testing
         #expect(store.isFallback(fallback))
         let b = store.open(url("b"))
         #expect(!store.isFallback(fallback), "a regular tab of its list showed")
+        #expect(store.tabs[fallback] == nil, "and took its place: no empty tab nobody opened is left behind")
         #expect(store.selectedTabID(in: window) == b)
     }
 
@@ -101,7 +102,8 @@ import Testing
         let store = makeStore()
         let window = store.windows[0].id
         let fallback = store.openFallback(in: window, private: true)
-        let other = store.open(nil, isPrivate: true)
+        // Behind it: a tab of its list that shows instead takes its place (PhantomTabTests).
+        let other = store.open(nil, inBackground: true, isPrivate: true)
         #expect(store.loneFallback(in: window, private: true) == nil)
         #expect(store.userTabCount(in: window, private: true) == 2)
         store.discard(other)

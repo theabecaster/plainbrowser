@@ -32,11 +32,13 @@ public struct SummaryBudgets: Sendable {
     public var pageRead: Duration
     public var retryBackoff: Duration
     public var recoveryWindow: Duration
+    public var modelSilence: Duration
 
     public init(
         results: Duration = FixedChoices.browseResultsTimeout, reading: Duration = FixedChoices.browseReadBudget,
         firstSourceGrace: Duration = FixedChoices.browseFirstSourceGrace, pageRead: Duration = FixedChoices.summaryPageReadTimeout,
-        retryBackoff: Duration = FixedChoices.summaryRetryBackoff, recoveryWindow: Duration = FixedChoices.summaryRecoveryWindow
+        retryBackoff: Duration = FixedChoices.summaryRetryBackoff, recoveryWindow: Duration = FixedChoices.summaryRecoveryWindow,
+        modelSilence: Duration = FixedChoices.summaryModelSilence
     ) {
         self.results = results
         self.reading = reading
@@ -44,6 +46,7 @@ public struct SummaryBudgets: Sendable {
         self.pageRead = pageRead
         self.retryBackoff = retryBackoff
         self.recoveryWindow = recoveryWindow
+        self.modelSilence = modelSilence
     }
 }
 
@@ -73,22 +76,31 @@ public struct SummaryBudgets: Sendable {
     private let results: (any ResultsReading)?
     private let pages: (any PageReading)?
     private let budgets: SummaryBudgets
+    private let modelIsFree: (@MainActor () async -> Void)?
     private let onProgress: (SummaryProgress) -> Void
+    /// Loads the model once `modelIsFree` returns; nil when it was loaded at the start.
+    private var loading: Task<Void, Never>?
+    nonisolated private static let logger = Logger(subsystem: Signposts.subsystem, category: "summary")
     private var task: Task<Void, Never>?
     private(set) public var progress: SummaryProgress
     private var signpost: (state: OSSignpostIntervalState, firstWords: OSSignpostIntervalState)?
     /// The read texts, by index into `progress.sources`.
     private var texts: [Int: ReaderText] = [:]
 
+    /// `modelIsFree` returns once whatever holds the phone's speech and language models has let go
+    /// (dictation that is still ending). Only the model waits for it, never the search or the
+    /// pages, and the caller keeps the wait short.
     public init(
         _ input: Input, model: any SummaryModel, results: (any ResultsReading)? = nil, pages: (any PageReading)? = nil,
-        budgets: SummaryBudgets = SummaryBudgets(), onProgress: @escaping (SummaryProgress) -> Void
+        budgets: SummaryBudgets = SummaryBudgets(), modelIsFree: (@MainActor () async -> Void)? = nil,
+        onProgress: @escaping (SummaryProgress) -> Void
     ) {
         self.input = input
         self.model = model
         self.results = results
         self.pages = pages
         self.budgets = budgets
+        self.modelIsFree = modelIsFree
         self.onProgress = onProgress
         switch input {
         case .search(let query, let engine):
@@ -105,7 +117,16 @@ public struct SummaryBudgets: Sendable {
         startedAt = .now
         let signposter = Signposts.signposter
         signpost = (signposter.beginInterval(Signposts.summary), signposter.beginInterval(Signposts.summaryFirstWords))
-        model.prewarm(SummaryKind(progress.subject))
+        let kind = SummaryKind(progress.subject)
+        if let modelIsFree {
+            loading = Task { [model] in
+                await modelIsFree()
+                guard !Task.isCancelled else { return }
+                model.prewarm(kind)
+            }
+        } else {
+            model.prewarm(kind)
+        }
         onProgress(progress)
         task = Task { [weak self] in
             await self?.run()
@@ -116,6 +137,7 @@ public struct SummaryBudgets: Sendable {
     public func cancel() {
         guard let task else { return }
         task.cancel()
+        loading?.cancel()
         self.task = nil
         endSignposts(.cancelled)
     }
@@ -125,6 +147,7 @@ public struct SummaryBudgets: Sendable {
     public func end(with failure: SummaryFailure) {
         guard task != nil else { return }
         cancel()
+        Self.logger.error("summary ended: \(String(describing: failure), privacy: .public)")
         progress.draft = SummaryDraft()
         progress.stage = .failed(failure)
         onProgress(progress)
@@ -332,6 +355,8 @@ public struct SummaryBudgets: Sendable {
     // MARK: Writing
 
     private func write(_ request: SummaryRequest, condense: Bool = false) async {
+        await loading?.value
+        guard !Task.isCancelled else { return }
         let signposter = Signposts.signposter
         let fitState = signposter.beginInterval(Signposts.summaryFit)
         var fitted = await fit(request, condense: condense, scale: 1)
@@ -341,7 +366,7 @@ public struct SummaryBudgets: Sendable {
         var smaller = FixedChoices.summaryContextRetryScales[...]
         while true {
             do {
-                for try await draft in model.write(fitted) {
+                for try await draft in drafts(for: fitted) {
                     guard !Task.isCancelled else { break }
                     let cleaned = draft.cleaned(sourceCount: request.sources.count, cites: SummaryKind(request.subject) == .browse)
                     if !firstWordsShown, !cleaned.isEmpty, let signpost {
@@ -365,8 +390,12 @@ public struct SummaryBudgets: Sendable {
                     return finish(.failed(SummaryKind(request.subject) == .page ? .tooLong : .failed))
                 }
                 fitted = await fit(request, condense: condense, scale: scale)
+                guard !Task.isCancelled else {
+                    signposter.endInterval(Signposts.summaryWrite, writeState, "cancelled")
+                    return
+                }
             } catch let error where retryReason(after: error) != nil {
-                // Busy or out of time before a point: once more after a short wait, if still early.
+                // A passing failure before a point: once more after a short wait, if still early.
                 let reason = retryReason(after: error) ?? ""
                 retried = true
                 if !progress.draft.isEmpty { update { $0.draft = SummaryDraft() } }
@@ -375,14 +404,27 @@ public struct SummaryBudgets: Sendable {
                     signposter.endInterval(Signposts.summaryWrite, writeState, "cancelled")
                     return
                 }
-                guard ContinuousClock.now - startedAt < budgets.recoveryWindow else {
+                // A model that is really gone (not only held for a moment) is not asked again.
+                var isGone = false
+                if error as? SummaryModelError == .unavailable {
+                    let answer = try? await abandoning(after: budgets.modelSilence) { [model] in await model.availability() }
+                    isGone = (answer ?? nil)?.isAvailable != true
+                }
+                guard !Task.isCancelled else {
+                    signposter.endInterval(Signposts.summaryWrite, writeState, "cancelled")
+                    return
+                }
+                guard !isGone, ContinuousClock.now - startedAt < budgets.recoveryWindow else {
                     signposter.endInterval(Signposts.summaryWrite, writeState, "failed")
                     return finish(.failed(Self.failure(for: error)))
                 }
                 signposter.emitEvent(Signposts.summaryRecovery, "\(reason, privacy: .public)")
             } catch {
                 signposter.endInterval(Signposts.summaryWrite, writeState, "failed")
-                guard !Task.isCancelled, !(error is CancellationError) else { return }
+                // Only this run's own cancel ends it without a word. A `CancellationError` the
+                // model threw by itself (the run goes on) is a failure like any other: the sheet
+                // must not stay on "writing".
+                guard !Task.isCancelled else { return }
                 let failure = Self.failure(for: error)
                 // A summary cut short (the answer's room or the model's time ran out) is still
                 // worth reading when it has a point; one the model declined is not shown at all.
@@ -397,18 +439,23 @@ public struct SummaryBudgets: Sendable {
     private var firstWordsShown = false
     /// When the run started, for `FixedChoices.summaryRecoveryWindow`.
     private var startedAt = ContinuousClock.now
-    /// The run's one model retry (busy or out of time before a point) is spent.
+    /// The run's one model retry (`retryReason`) is spent.
     private var retried = false
 
     /// Whether a model that failed with `error` before writing a point gets its one more try:
-    /// only when it was busy or ran out of time, once a run, and early enough in the run.
+    /// only for a failure that can pass (busy, out of time, a model service that stopped or was
+    /// held back), once a run, and early enough in the run.
     /// The signpost's reason, or nil for no retry.
     private func retryReason(after error: any Error) -> String? {
         guard !retried, !progress.draft.hasPoints, ContinuousClock.now - startedAt < budgets.recoveryWindow else {
             return nil
         }
+        // The run was not cancelled: the model gave up by itself.
+        if error is CancellationError { return Task.isCancelled ? nil : "cancelled" }
         switch error as? SummaryModelError {
         case .busy: return "busy"
+        case .interrupted: return "interrupted"
+        case .unavailable: return "unavailable"
         case .timedOut: return "timeout"
         default: return nil
         }
@@ -421,8 +468,48 @@ public struct SummaryBudgets: Sendable {
         case .unavailable: .unavailable
         case .busy: .busy
         case .timedOut: .tookTooLong
-        case .contextExceeded, .failed, nil: .failed
+        case .contextExceeded, .interrupted, .failed, nil: .failed
         }
+    }
+
+    /// The model's drafts, ending as `.timedOut` when it sends nothing for `budgets.modelSilence`: a
+    /// model that is stuck never answers and never fails. The silence is counted in short sleeps,
+    /// so time Plain spends suspended does not count as the model's.
+    private func drafts(for request: SummaryRequest) -> AsyncThrowingStream<SummaryDraft, any Error> {
+        let source = model.write(request)
+        let beats = 12
+        let beat = budgets.modelSilence / beats
+        return AsyncThrowingStream { continuation in
+            let silence = Silence()
+            let reader = Task { @MainActor in
+                do {
+                    for try await draft in source {
+                        silence.beats = 0
+                        continuation.yield(draft)
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            let watch = Task { @MainActor in
+                while silence.beats < beats {
+                    do { try await Task.sleep(for: beat) } catch { return }
+                    silence.beats += 1
+                }
+                Self.logger.error("summary failed: the model sent nothing")
+                continuation.finish(throwing: SummaryModelError.timedOut)
+            }
+            continuation.onTermination = { _ in
+                reader.cancel()
+                watch.cancel()
+            }
+        }
+    }
+
+    /// How long the model has sent nothing, in beats.
+    @MainActor private final class Silence {
+        var beats = 0
     }
 
     /// The request with each source cut to its share of the context: the estimate first, then the
@@ -433,7 +520,10 @@ public struct SummaryBudgets: Sendable {
         let texts = request.sources.map(\.text)
         var fitted = request.with(texts: await Self.fit(texts, budget: budget, condense: condense))
         let limit = contextTokens - FixedChoices.summaryResponseTokens
-        if let count = await model.tokenCount(for: fitted), count > limit {
+        // A count that never comes is no count: the estimate stands.
+        let counted = fitted
+        let count = try? await abandoning(after: budgets.modelSilence) { [model] in await model.tokenCount(for: counted) }
+        if let count = count ?? nil, count > limit {
             let ratio = Double(limit) / Double(count) * FixedChoices.summaryRefitMargin
             fitted = request.with(texts: await Self.fit(texts, budget: Int(Double(budget) * ratio), condense: condense))
         }
@@ -456,8 +546,12 @@ public struct SummaryBudgets: Sendable {
     }
 
     private func finish(_ stage: SummaryStage) {
+        if case .failed(let failure) = stage, !Task.isCancelled {
+            Self.logger.error("summary ended: \(String(describing: failure), privacy: .public)")
+        }
         update { $0.stage = stage }
         endSignposts(stage == .done ? .done : .failed)
+        loading?.cancel()
         task = nil
     }
 

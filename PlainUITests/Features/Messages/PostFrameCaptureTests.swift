@@ -144,7 +144,7 @@ final class PostFrameCaptureTests: XCTestCase {
         XCTAssertTrue(frame.waitFor(timeout: 30))
         pause(6)
         // Home first: the tabs and the frame are saved as Plain leaves the screen.
-        XCUIDevice.shared.press(.home)
+        leaveApp(app)
         pause(3)
         app.terminate()
 

@@ -132,6 +132,16 @@ public final class EmptyTabView: UIView {
         didSet { applyReserve() }
     }
 
+    /// How far the resting bar covers the screen from its top and bottom edges: the top bar and its
+    /// strip, or the phone's bar. The safe area knows nothing of either. The mark and its company
+    /// keep between them, and the mark gives up size where they would not fit (a phone on its side).
+    public var chromeInsets: UIEdgeInsets = .zero {
+        didSet {
+            guard chromeInsets != oldValue else { return }
+            applyChrome()
+        }
+    }
+
     /// A resting copy (`init(resting:)`): drawn off screen for a card, so it lays out at rest (the
     /// keyboard down, the field closed) whatever the keyboard does, inside `restingInsets`.
     public let isRestingCopy: Bool
@@ -141,7 +151,7 @@ public final class EmptyTabView: UIView {
     public var restingInsets: UIEdgeInsets = .zero {
         didSet {
             guard restingInsets != oldValue, isRestingCopy, restingEdges.count == 3 else { return }
-            restingEdges[0].constant = restingInsets.top
+            applyChrome()
             restingEdges[1].constant = restingInsets.left
             restingEdges[2].constant = -restingInsets.right
             applyReserve()
@@ -160,6 +170,9 @@ public final class EmptyTabView: UIView {
     private let stack = UIStackView()
     private let region = UILayoutGuide()
     private var reserve: NSLayoutConstraint!
+    /// The region's top under the bar, and the column's bottom above it (`chromeInsets`).
+    private var chromeTop: NSLayoutConstraint!
+    private var chromeBottom: NSLayoutConstraint!
     /// A resting copy's region edges: top, leading, trailing (`restingInsets`).
     private var restingEdges: [NSLayoutConstraint] = []
     private var keyboardUp = false
@@ -169,8 +182,15 @@ public final class EmptyTabView: UIView {
     /// same way).
     public static let markSize: CGFloat = 132
 
+    /// The narrowest the mark gets in a short window, where the column would run under the bar.
+    static let smallestMarkSize: CGFloat = 56
+
     /// The sentence of a regular start screen that names no profile.
     public static let defaultMessage = String(localized: "Start with a search or an address.")
+
+    /// The largest text an offer's sentence and its button take (`applyOffer`).
+    static let offerSentenceLimit = UIContentSizeCategory.accessibilityLarge
+    static let offerButtonLimit = UIContentSizeCategory.accessibilityMedium
 
     /// The offer's close button sits this far trailing of the column's center: half the
     /// sentence's 320 pt measure less half a tap target, so its edge lines up with the sentence's.
@@ -270,7 +290,17 @@ public final class EmptyTabView: UIView {
         addLayoutGuide(region)
 
         let centered = stack.centerYAnchor.constraint(equalTo: region.centerYAnchor)
-        centered.priority = .defaultHigh
+        // Where the height is short the mark gives way first, then the centering; the words and the
+        // buttons (their own compression, 750) never do.
+        centered.priority = UILayoutPriority(700)
+        let markWidth = mark.widthAnchor.constraint(equalToConstant: Self.markSize)
+        markWidth.priority = UILayoutPriority(740)
+        chromeBottom = stack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor)
+        chromeBottom.priority = UILayoutPriority(749)
+        // Under the bar or the safe area, whichever reaches lower.
+        chromeTop = region.topAnchor.constraint(greaterThanOrEqualTo: topAnchor)
+        let regionTop = region.topAnchor.constraint(equalTo: topAnchor)
+        regionTop.priority = UILayoutPriority(999)
         // Gives way to the region's edge on a narrow screen.
         let closeCenter = closeButton.centerXAnchor.constraint(equalTo: stack.centerXAnchor, constant: Self.offerCloseOffset)
         closeCenter.priority = .defaultHigh
@@ -279,7 +309,7 @@ public final class EmptyTabView: UIView {
             // The keyboard's guide rests on the safe area's bottom while the keyboard is down.
             reserve = region.bottomAnchor.constraint(equalTo: bottomAnchor)
             restingEdges = [
-                region.topAnchor.constraint(equalTo: topAnchor),
+                region.topAnchor.constraint(greaterThanOrEqualTo: topAnchor),
                 region.leadingAnchor.constraint(equalTo: leadingAnchor),
                 region.trailingAnchor.constraint(equalTo: trailingAnchor),
             ]
@@ -287,20 +317,24 @@ public final class EmptyTabView: UIView {
         } else {
             reserve = region.bottomAnchor.constraint(equalTo: keyboardLayoutGuide.topAnchor)
             edges = [
-                region.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor),
+                region.topAnchor.constraint(greaterThanOrEqualTo: safeAreaLayoutGuide.topAnchor),
                 region.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor),
                 region.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor),
             ]
         }
         NSLayoutConstraint.activate(edges + [
             reserve,
+            chromeTop,
+            regionTop,
+            chromeBottom,
             centered,
             stack.topAnchor.constraint(greaterThanOrEqualTo: region.topAnchor, constant: Spacing.l),
             stack.centerXAnchor.constraint(equalTo: region.centerXAnchor),
             stack.widthAnchor.constraint(lessThanOrEqualTo: region.widthAnchor, constant: -Spacing.xl * 2),
             label.widthAnchor.constraint(lessThanOrEqualToConstant: 320),
-            mark.widthAnchor.constraint(equalToConstant: Self.markSize),
-            mark.heightAnchor.constraint(equalToConstant: (Self.markSize / MarkView.aspect).rounded()),
+            markWidth,
+            mark.widthAnchor.constraint(greaterThanOrEqualToConstant: Self.smallestMarkSize),
+            mark.heightAnchor.constraint(equalTo: mark.widthAnchor, multiplier: 1 / MarkView.aspect),
             // The offer's column: as wide as the sentence may be, the close button at its corner,
             // level with the mark's top.
             closeButton.widthAnchor.constraint(equalToConstant: Metrics.tapTarget),
@@ -309,6 +343,7 @@ public final class EmptyTabView: UIView {
             closeButton.trailingAnchor.constraint(lessThanOrEqualTo: region.trailingAnchor, constant: -Spacing.s),
             closeCenter,
         ])
+        applyChrome()
         // The button only while the keyboard is down: with it up, the field is the action. A
         // resting copy always shows it.
         if !resting {
@@ -392,7 +427,7 @@ public final class EmptyTabView: UIView {
             UIView.performWithoutAnimation(changes)
             return
         }
-        Motion.animate(Motion.reflow, crossfading: self, changes: changes)
+        Motion.animate(Motion.even(Motion.reflowSpring), crossfading: self, changes: changes)
     }
 
     /// The mark and its company stepped back for typed suggestions.
@@ -410,6 +445,12 @@ public final class EmptyTabView: UIView {
 
     private func applyReserve() {
         reserve.constant = -bottomReserve - (isRestingCopy ? restingInsets.bottom : 0)
+    }
+
+    private func applyChrome() {
+        chromeTop.constant = chromeInsets.top
+        chromeBottom.constant = -chromeInsets.bottom - Spacing.s
+        if isRestingCopy { restingEdges[0].constant = restingInsets.top }
     }
 
     private func applyGlow() {
@@ -439,6 +480,10 @@ public final class EmptyTabView: UIView {
 
     private func applyOffer() {
         label.text = offer?.message ?? message
+        // An offer's sentence and button both have to clear the bar on the smallest phone at the
+        // largest sizes: the button stops where the intro's does, the sentence a little later.
+        label.maximumContentSizeCategory = offer == nil ? nil : Self.offerSentenceLimit
+        button.maximumContentSizeCategory = offer == nil ? nil : Self.offerButtonLimit
         button.accessibilityIdentifier = offer?.buttonID ?? "emptyTabAction"
         closeButton.accessibilityIdentifier = offer?.closeID
         closeButton.isHidden = offer == nil

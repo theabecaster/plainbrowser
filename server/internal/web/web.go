@@ -56,6 +56,12 @@ type Config struct {
 	// app and its Share extension, for
 	// /.well-known/apple-app-site-association (auth §3). Empty: 404.
 	AASAApps []string
+	// TeamProcessor and TeamRetentionDays fill the privacy policy's
+	// "{PROVIDER}" and "{N}" (Plain Team's AI processor and how many days it
+	// keeps what it gets; config Team, required with a Plain Team). Empty on
+	// a server with no Plain Team: the page then says it in general words.
+	TeamProcessor     string
+	TeamRetentionDays int
 	// RateKey keys the HMAC of source addresses (auth §11).
 	RateKey []byte
 	Now     func() time.Time
@@ -216,9 +222,9 @@ func New(cfg Config) *Site {
 	s.cspPlain = base + tail
 	s.cspScript = base + "; script-src " + hashSource(pageScript) + tail
 	s.cspDoc = "default-src 'none'; img-src 'self'; style-src " + hashSource(docStyle) + tail
-	s.privacy = renderDocPage("en", "Privacy Policy", "Privacy Policy for Plain.", privacyText)
+	s.privacy = renderDocPage("en", "Privacy Policy", "Privacy Policy for Plain.", fillPolicy(privacyText, cfg.TeamProcessor, cfg.TeamRetentionDays))
 	s.terms = renderDocPage("en", "Terms of Use", "Terms of Use for Plain.", termsText)
-	s.privacyES = renderDocPage("es", "Política de privacidad", "Política de privacidad de Plain.", privacyTextES)
+	s.privacyES = renderDocPage("es", "Política de privacidad", "Política de privacidad de Plain.", fillPolicyES(privacyTextES, cfg.TeamProcessor, cfg.TeamRetentionDays))
 	s.termsES = renderDocPage("es", "Términos de uso", "Términos de uso de Plain.", termsTextES)
 	if len(cfg.AASAApps) > 0 {
 		// Only webcredentials: no applinks section (auth §3).

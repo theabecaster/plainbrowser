@@ -57,10 +57,19 @@ final class PageSheetController: UIViewController {
     /// The shell presents the popover without the system's fade and it grows out of its button
     /// instead (`PagePopoverMotion`). Off under Reduce Motion: the system's crossfade stays.
     var growsFromSource = false
+    /// What the popover points from now: asked again when a window that turned compact and wide
+    /// brings the popover back.
+    var currentSource: () -> (any UIPopoverPresentationControllerSourceItem)? = { nil }
+    /// The popover's window turned compact: UIKit shows it as the bottom sheet.
+    private var isAdaptedToSheet = false
     /// The popover's growth is at rest (the shell's `pageSheet.show` interval ends).
     var onRest: () -> Void = {}
     private var hasGrown = false
     private var hasAppeared = false
+    /// The bottom sheet's presentation (`fit`), and the room under the system's items it was last
+    /// laid out with (`followSystemItems`).
+    private weak var fittedSheet: UISheetPresentationController?
+    private var systemRoom: CGFloat?
     private let scroll = UIScrollView()
     private let stack = UIStackView()
     private var stackTop: NSLayoutConstraint?
@@ -272,9 +281,6 @@ final class PageSheetController: UIViewController {
         super.viewDidLoad()
         Paper.apply(to: view)
         updateSurface()
-        registerForTraitChanges([UITraitHorizontalSizeClass.self]) { (controller: PageSheetController, _) in
-            controller.updateSurface()
-        }
         view.accessibilityIdentifier = "pageSheet"
         view.addInteraction(UILargeContentViewerInteraction())
         scroll.translatesAutoresizingMaskIntoConstraints = false
@@ -301,12 +307,11 @@ final class PageSheetController: UIViewController {
         reload()
     }
 
-    /// In the popover (a regular width, as the shell presents it) the paper is
-    /// `PaperPopoverBackground`'s, arrow and card in one piece, so the content draws none and
-    /// clips to the card's corner; as a bottom sheet the content is the paper.
+    /// In the popover the paper is `PaperPopoverBackground`'s, arrow and card in one piece, so the
+    /// content draws none and clips to the card's corner; as a bottom sheet, the popover's in a
+    /// window that turned compact too, the content is the paper.
     private func updateSurface() {
-        let popover = traitCollection.horizontalSizeClass == .regular
-            && popoverPresentationController?.popoverBackgroundViewClass is PaperPopoverBackground.Type
+        let popover = isPresentedAsPopover
         view.backgroundColor = popover ? .clear : Paper.background
         view.layer.cornerRadius = popover ? PaperPopoverBackground.cornerRadius : 0
         view.clipsToBounds = popover
@@ -315,11 +320,6 @@ final class PageSheetController: UIViewController {
     /// The content's height at `width`: the sheet's detent and the popover's size.
     func fittingHeight(width: CGFloat) -> CGFloat {
         loadViewIfNeeded()
-        // Fitting runs no layout pass: each chip row picks one line or two for this width first.
-        let rowWidth = width - 2 * Spacing.l - 2 * Spacing.xs
-        for card in stack.arrangedSubviews {
-            for case let row as ChipRow in card.subviews { row.arrange(for: rowWidth) }
-        }
         let size = stack.systemLayoutSizeFitting(
             CGSize(width: width - 2 * Spacing.l, height: UIView.layoutFittingCompressedSize.height),
             withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel
@@ -335,7 +335,7 @@ final class PageSheetController: UIViewController {
     /// Presented as the popover under More (a wide screen). Read from the presentation, not the
     /// size class: a popover's content is compact even in a regular window.
     private var isPresentedAsPopover: Bool {
-        modalPresentationStyle == .popover
+        modalPresentationStyle == .popover && !isAdaptedToSheet
             && popoverPresentationController?.popoverBackgroundViewClass is PaperPopoverBackground.Type
     }
 
@@ -362,10 +362,40 @@ final class PageSheetController: UIViewController {
         view.layoutIfNeeded()
     }
 
+    /// The regular spacing again: a popover that had closed its rows up is a sheet now, or is
+    /// measured again as a popover.
+    private func loosen() {
+        checkedSize = nil
+        guard isTight else { return }
+        isTight = false
+        stack.spacing = Spacing.m
+        stackTop?.constant = insets.top
+        stackBottom?.constant = -insets.bottom
+        // The height it asks for as a popover again: not the closed-up one.
+        preferredContentSize = CGSize(width: 360, height: fittingHeight(width: 360))
+    }
+
+    fileprivate func setAdaptedToSheet(_ adapted: Bool) {
+        guard adapted != isAdaptedToSheet else { return }
+        isAdaptedToSheet = adapted
+        loosen()
+        updateSurface()
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         // A backstop for a popover that took its size after it appeared.
         if hasAppeared { fitPopover() }
+        followSystemItems()
+    }
+
+    /// The sheet's height again when the system's items over the window change while it is open (a
+    /// fold reports them late). Reading the regions here makes UIKit run this pass on a change.
+    private func followSystemItems() {
+        let room = UISheetPresentationController.roomBelowSystemItems(in: view.window)
+        guard room != systemRoom else { return }
+        systemRoom = room
+        if hasAppeared { fittedSheet?.invalidateDetents() }
     }
 
     /// Rebuilds the content from the shell's current state, without animation: it changes only
@@ -522,10 +552,28 @@ final class PageSheetController: UIViewController {
         case .chips(let actions):
             let card = Self.card()
             let chips = actions.map { chip($0) }
-            let row = ChipRow(chips: chips, captions: actions.map { Self.caption($0) }, font: Self.gridFont(.footnote))
+            let row = UIStackView(arrangedSubviews: chips)
             row.translatesAutoresizingMaskIntoConstraints = false
             card.addSubview(row)
             Self.pin(row, in: card, inset: Spacing.xs)
+            if chips.count > 4 {
+                // Five places do not fit as equal cells ("Reading List" alone needs 74 pt of
+                // each): every cell takes its caption's width and an equal share of what is
+                // left, so the narrowest (History) still clears 44 pt
+                // (`messages-placement.md`, "Five places chips: measured").
+                row.distribution = .fill
+                row.spacing = Spacing.xs
+                let share = UILayoutGuide()
+                card.addLayoutGuide(share)
+                for (chip, action) in zip(chips, actions) {
+                    let caption = (Self.caption(action) as NSString).size(withAttributes: [.font: Self.gridFont(.footnote)]).width
+                    let width = chip.widthAnchor.constraint(equalTo: share.widthAnchor, constant: ceil(caption))
+                    width.priority = .init(999)
+                    width.isActive = true
+                }
+            } else {
+                row.distribution = .fillEqually
+            }
             card.maximumContentSizeCategory = Self.gridLimit
             return card
         }
@@ -553,13 +601,17 @@ final class PageSheetController: UIViewController {
         }
         configuration.titleAlignment = .leading
         configuration.contentInsets = NSDirectionalEdgeInsets(top: Spacing.m, leading: Spacing.l, bottom: Spacing.m, trailing: Spacing.l)
+        let mark = chevron ? UIImageView(image: UIImage(glyph: .disclosure, size: .disclosure)) : nil
+        // At the accessibility sizes the words reach the chevron: they wrap short of it.
+        if let mark, traitCollection.preferredContentSizeCategory.isAccessibilityCategory {
+            configuration.contentInsets.trailing += mark.intrinsicContentSize.width + Spacing.m
+        }
         let button = UIButton(configuration: configuration)
         button.contentHorizontalAlignment = .leading
         Pointer.highlight(button, .rounded(Radius.large))
         button.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget + Spacing.xs).isActive = true
-        if chevron {
+        if let mark {
             // `chevron.forward`, which turns around in right-to-left languages.
-            let mark = UIImageView(image: UIImage(glyph: .disclosure))
             mark.tintColor = Palette.inkSecondary
             mark.preferredSymbolConfiguration = GlyphSize.disclosure.configuration
             mark.translatesAutoresizingMaskIntoConstraints = false
@@ -705,7 +757,7 @@ final class PageSheetController: UIViewController {
 
     /// The short caption a tile or chip shows; VoiceOver keeps the full name. Picked by the
     /// action's identifier (and whether it is on), never by its words: a translation can't change
-    /// which caption an action gets (Codex, spanish rounds 1 and 2).
+    /// which caption an action gets.
     private static func caption(_ element: UIMenuElement) -> String {
         let isOn = (element as? UIAction)?.state == .on
         switch element.accessibilityIdentifier {
@@ -734,6 +786,7 @@ final class PageSheetController: UIViewController {
             "menu.swapPanes": String(localized: "Swap"),
             "menu.sidePane": String(localized: "Side Pane"),
             "menu.otherWindows": String(localized: "Windows"),
+            "more.allTabs": String(localized: "All Tabs"),
         ]
     }
 
@@ -744,81 +797,41 @@ final class PageSheetController: UIViewController {
     }
 }
 
-/// A card's row of captioned chips (Favorite, Read Later; History, Reading List, Settings). Each
-/// caption stays on one line while the row has room: up to four chips share it equally; five, or
-/// four with a long caption, take their caption's width and an equal share of what is left, so
-/// the narrowest (History) still clears 44 pt (`messages-placement.md`, "Five places chips:
-/// measured"). When a language's captions don't fit on one line beside each other (Spanish
-/// "Lista de lectura" and "Configuración" in the popover), they wrap at their spaces onto a
-/// second line, each chip as wide as its longest word plus an equal share: a word is never cut
-/// and nothing ends in "…" (spanish matrix, 2026-12-11). Decided at layout, from the row's width.
-private final class ChipRow: UIStackView {
-    private enum Fit: Equatable { case equal, captions, words }
+// MARK: - The popover in a window that turns compact
 
-    private let chips: [UIButton]
-    private let captions: [String]
-    private let font: UIFont
-    private let share = UILayoutGuide()
-    private var widths: [NSLayoutConstraint] = []
-    private var fit: Fit?
-
-    init(chips: [UIButton], captions: [String], font: UIFont) {
-        self.chips = chips
-        self.captions = captions
-        self.font = font
-        super.init(frame: .zero)
-        chips.forEach(addArrangedSubview)
-        addLayoutGuide(share)
-        distribution = .fillEqually
+/// The Duo folded, an iPad window made narrow (card-side-close, 2026-12-21): UIKit then shows a
+/// popover over the whole window with no handle and nothing outside it to tap, unless its delegate
+/// names another form. Here it becomes the bottom sheet every narrow window has, and the popover
+/// again when the window is wide again.
+extension PageSheetController: UIPopoverPresentationControllerDelegate {
+    /// A popover fits only a window regular both ways (docs/ui-reference.md).
+    static func fitsPopover(_ traits: UITraitCollection) -> Bool {
+        traits.horizontalSizeClass == .regular && traits.verticalSizeClass == .regular
     }
 
-    @available(*, unavailable)
-    required init(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    override func layoutSubviews() {
-        if bounds.width > 0 { arrange(for: bounds.width) }
-        super.layoutSubviews()
+    /// The bottom sheet's form: sized to its content, on the bottom edge on a phone on its side
+    /// too (`fitContent`).
+    func fit(_ sheet: UISheetPresentationController) {
+        fittedSheet = sheet
+        sheet.preferredCornerRadius = Radius.large * 2
+        sheet.fitContent { [weak self] in self.map { $0.fittingHeight(width: $0.view.bounds.width) } }
     }
 
-    private func width(_ text: String) -> CGFloat {
-        ceil((text as NSString).size(withAttributes: [.font: font]).width)
+    func adaptivePresentationStyle(for controller: UIPresentationController, traitCollection: UITraitCollection) -> UIModalPresentationStyle {
+        Self.fitsPopover(traitCollection) ? .none : .pageSheet
     }
 
-    /// Picks how the captions fit `width` (the row's own width), once per change.
-    func arrange(for width: CGFloat) {
-        let full = captions.map(self.width)
-        let words = captions.map { caption in
-            caption.split(separator: " ").map { self.width(String($0)) }.max() ?? 0
-        }
-        let gaps = Spacing.xs * CGFloat(max(chips.count - 1, 0))
-        let next: Fit
-        if chips.count <= 4, (full.max() ?? 0) <= width / CGFloat(max(chips.count, 1)) {
-            next = .equal
-        } else if full.reduce(0, +) + gaps <= width {
-            next = .captions
-        } else {
-            next = .words
-        }
-        guard next != fit else { return }
-        fit = next
-        NSLayoutConstraint.deactivate(widths)
-        widths = []
-        if next == .equal {
-            distribution = .fillEqually
-            spacing = 0
-        } else {
-            distribution = .fill
-            spacing = Spacing.xs
-            for (chip, base) in zip(chips, next == .words ? words : full) {
-                let constraint = chip.widthAnchor.constraint(equalTo: share.widthAnchor, constant: base)
-                constraint.priority = .init(999)
-                widths.append(constraint)
-            }
-            NSLayoutConstraint.activate(widths)
-        }
-        for chip in chips {
-            chip.configuration?.titleLineBreakMode = next == .words ? .byWordWrapping : .byTruncatingTail
-        }
+    func presentationController(
+        _ presentationController: UIPresentationController, willPresentWithAdaptiveStyle style: UIModalPresentationStyle,
+        transitionCoordinator: (any UIViewControllerTransitionCoordinator)?
+    ) {
+        setAdaptedToSheet(style != .none)
+    }
+
+    /// The button it hung from may have left the screen meanwhile (the bar moved with the window),
+    /// and UIKit ends the app on a popover from anything not on screen.
+    func prepareForPopoverPresentation(_ popover: UIPopoverPresentationController) {
+        if let source = currentSource() { popover.sourceItem = source }
     }
 }
 #endif

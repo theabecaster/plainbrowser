@@ -63,6 +63,24 @@ import Testing
         #expect(store.entries(in: window, profile: Profile.defaultID).map(\.isSplit) == [true])
     }
 
+    /// W6 (bug audit): a link opened in the background from a split's left page goes after the
+    /// whole split, so the split stays one entry (one switcher card with its close and menu).
+    @Test func aChildOfASplitsLeftHalfGoesAfterTheSplit() {
+        let store = makeStore()
+        let window = store.windows[0].id
+        let a = store.open(url("a")), b = store.open(url("b")), z = store.open(url("z"))
+        store.select(a)
+        store.split(window, showing: b)
+        let split = store.windows[0].splits[0]
+        #expect(split.tabs == [a, b])
+        let c = store.open(url("c"), opener: a, inBackground: true)
+        let d = store.open(url("d"), opener: a, inBackground: true)
+        let e = store.open(url("e"), opener: b, inBackground: true)
+        // The right half's child goes right after it, as any child; the left half's after the pair.
+        #expect(store.windows[0].tabIDs == [a, b, e, c, d, z])
+        #expect(store.entries(in: window).map(\.id) == [split.id, e, c, d, z])
+    }
+
     // MARK: Empty halves
 
     @Test func openInOtherPaneOfTheOnlyTabLeavesAnEmptyHalfNotANilPane() throws {

@@ -225,7 +225,7 @@ func TestLoadDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Env != "dev" || c.Addr != "127.0.0.1:8080" || c.DBMaxConns != 20 || len(c.RateKey) != 32 || c.TrustProxyHeader {
+	if c.Env != "dev" || c.Addr != "127.0.0.1:8080" || c.DBMaxConns != 20 || c.CountdownPublishConcurrency != 5 || len(c.RateKey) != 32 || c.TrustProxyHeader {
 		t.Fatalf("defaults: %+v", c)
 	}
 }
@@ -526,6 +526,174 @@ func TestReportAlertSettings(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), name) || strings.Contains(err.Error(), "secret") {
 				t.Fatalf("%s=%q: %v", name, bad, err)
 			}
+		}
+	}
+}
+
+// Plain Team's variables: the secret needs the account (no sign-up switch:
+// every new account is Plain Team's friend); the secret is 32 bytes of base64url; errors never echo values.
+func TestTeamSettings(t *testing.T) {
+	const id = "0b6c3f9e-5c1e-4b8e-9a5e-6f1d2c3b4a59"
+	secret := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
+	base := func(m map[string]string) map[string]string {
+		out := withProd(map[string]string{"DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key})
+		for k, v := range m {
+			out[k] = v
+		}
+		// A Plain Team account needs its provider and processor (team_ai_test.go).
+		if out["PLAIN_TEAM_ACCOUNT"] != "" {
+			out["PLAIN_TEAM_AI_PROVIDER"], out["PLAIN_TEAM_AI_PROCESSOR_OPENAI"], out["PLAIN_TEAM_AI_RETENTION_DAYS"] = "openai", "Example Co.", "30"
+		}
+		return out
+	}
+	c, err := Load(env(base(nil)))
+	if err != nil || c.Team.Account != [16]byte{} || c.Team.Secret != nil {
+		t.Fatalf("unset: %+v %v", c.Team, err)
+	}
+	c, err = Load(env(base(map[string]string{"PLAIN_TEAM_ACCOUNT": strings.ToUpper(id), "PLAIN_TEAM_SECRET": secret})))
+	if err != nil || c.Team.Account.String() != id || !bytes.Equal(c.Team.Secret, bytes.Repeat([]byte{7}, 32)) {
+		t.Fatalf("set: %+v %v", c.Team, err)
+	}
+	short := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{7}, 16))
+	for want, m := range map[string]map[string]string{
+		"PLAIN_TEAM_ACCOUNT must be an account id":   {"PLAIN_TEAM_ACCOUNT": "plain.team"},
+		"PLAIN_TEAM_SECRET must be 32 random bytes":  {"PLAIN_TEAM_ACCOUNT": id, "PLAIN_TEAM_SECRET": short},
+		"PLAIN_TEAM_SECRET needs PLAIN_TEAM_ACCOUNT": {"PLAIN_TEAM_SECRET": secret},
+	} {
+		_, err := Load(env(base(m)))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", want, err)
+		}
+		if err != nil && (strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), short)) {
+			t.Errorf("the error echoes the secret")
+		}
+	}
+}
+
+// The agents' sign-in: the hash 32 bytes, never Plain Team's account; one
+// variable alone starts with the sign-in off; errors never echo a value.
+func TestAgentSettings(t *testing.T) {
+	const id = "4f6a2d1c-8e3b-4c7a-9b5d-2e1f0a9c8b7d"
+	hash := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{9}, 32))
+	base := func(m map[string]string) map[string]string {
+		out := withProd(map[string]string{"DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key})
+		for k, v := range m {
+			out[k] = v
+		}
+		if out["PLAIN_TEAM_ACCOUNT"] != "" {
+			out["PLAIN_TEAM_AI_PROVIDER"], out["PLAIN_TEAM_AI_PROCESSOR_OPENAI"], out["PLAIN_TEAM_AI_RETENTION_DAYS"] = "openai", "Example Co.", "30"
+		}
+		return out
+	}
+	c, err := Load(env(base(nil)))
+	if err != nil || c.Agent.On() || c.Agent.SecretHash != nil {
+		t.Fatalf("unset: %+v %v", c.Agent, err)
+	}
+	c, err = Load(env(base(map[string]string{"PLAIN_AGENT_ACCOUNT": strings.ToUpper(id), "PLAIN_AGENT_SECRET_HASH": hash + "="})))
+	if err != nil || !c.Agent.On() || c.Agent.Account.String() != id || !bytes.Equal(c.Agent.SecretHash, bytes.Repeat([]byte{9}, 32)) {
+		t.Fatalf("set: %+v %v", c.Agent, err)
+	}
+	// One alone: the server starts with the sign-in off (the revoke).
+	for name, m := range map[string]map[string]string{
+		"PLAIN_AGENT_SECRET_HASH": {"PLAIN_AGENT_ACCOUNT": id},
+		"PLAIN_AGENT_ACCOUNT":     {"PLAIN_AGENT_SECRET_HASH": hash},
+	} {
+		c, err := Load(env(base(m)))
+		if err != nil || c.Agent.On() || !strings.HasPrefix(c.Agent.Partial, name+" is unset") || strings.Contains(c.Agent.Partial, hash) {
+			t.Errorf("%s alone missing: %+v %v", name, c.Agent, err)
+		}
+	}
+	short := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{9}, 16))
+	for want, m := range map[string]map[string]string{
+		"PLAIN_AGENT_ACCOUNT must be an account id":    {"PLAIN_AGENT_ACCOUNT": "plain.dev", "PLAIN_AGENT_SECRET_HASH": hash},
+		"PLAIN_AGENT_SECRET_HASH must be 32 bytes":     {"PLAIN_AGENT_ACCOUNT": id, "PLAIN_AGENT_SECRET_HASH": short},
+		"PLAIN_AGENT_ACCOUNT must not be Plain Team's": {"PLAIN_AGENT_ACCOUNT": id, "PLAIN_AGENT_SECRET_HASH": hash, "PLAIN_TEAM_ACCOUNT": id},
+	} {
+		_, err := Load(env(base(m)))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", want, err)
+		}
+		if err != nil && (strings.Contains(err.Error(), hash) || strings.Contains(err.Error(), short)) {
+			t.Errorf("the error echoes the hash")
+		}
+	}
+}
+
+func TestModNoticesVariableIsIgnored(t *testing.T) {
+	dev := map[string]string{"PLAIN_ENV": "dev", "DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key}
+	prod := withProd(map[string]string{"DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key})
+	for _, base := range []map[string]string{dev, prod} {
+		if _, err := Load(env(base)); err != nil {
+			t.Fatalf("%s unset: %v", base["PLAIN_ENV"], err)
+		}
+		for _, v := range []string{"off", "routes", "all", "bad-value"} {
+			m := map[string]string{}
+			for k, x := range base {
+				m[k] = x
+			}
+			m["PLAIN_MOD_NOTICES"] = v
+			if _, err := Load(env(m)); err != nil {
+				t.Errorf("%s PLAIN_MOD_NOTICES=%q: %v", base["PLAIN_ENV"], v, err)
+			}
+		}
+	}
+}
+
+func TestCountdownPublishConcurrency(t *testing.T) {
+	base := func(extra map[string]string) map[string]string {
+		m := map[string]string{"PLAIN_ENV": "dev", "DATABASE_URL": "postgres://x", "PLAIN_RATE_KEY": key, "PLAIN_TOMBSTONE_KEY": key}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
+	for _, tc := range []struct {
+		maxConns string
+		want     int
+	}{
+		{"", 5},
+		{"4", 1},
+		{"7", 1},
+		{"8", 2},
+		{"12", 3},
+		{"40", 10},
+	} {
+		extra := map[string]string{}
+		if tc.maxConns != "" {
+			extra["PLAIN_DB_MAX_CONNS"] = tc.maxConns
+		}
+		c, err := Load(env(base(extra)))
+		if err != nil || c.CountdownPublishConcurrency != tc.want {
+			t.Fatalf("maxConns=%q: got %d err=%v, want %d", tc.maxConns, c.CountdownPublishConcurrency, err, tc.want)
+		}
+	}
+	c, err := Load(env(base(map[string]string{"PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "3"})))
+	if err != nil || c.CountdownPublishConcurrency != 3 {
+		t.Fatalf("override 3: got %d err=%v", c.CountdownPublishConcurrency, err)
+	}
+	c, err = Load(env(base(map[string]string{"PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "18"})))
+	if err != nil || c.CountdownPublishConcurrency != 18 {
+		t.Fatalf("override 18: got %d err=%v", c.CountdownPublishConcurrency, err)
+	}
+	c, err = Load(env(base(map[string]string{"PLAIN_DB_MAX_CONNS": "4", "PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "2"})))
+	if err != nil || c.CountdownPublishConcurrency != 2 {
+		t.Fatalf("override 2 with maxConns=4: got %d err=%v", c.CountdownPublishConcurrency, err)
+	}
+	for _, tc := range []struct {
+		over map[string]string
+		want string
+	}{
+		{map[string]string{"PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "0"}, "1 to 18 (at most PLAIN_DB_MAX_CONNS-2)"},
+		{map[string]string{"PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "-1"}, "1 to 18 (at most PLAIN_DB_MAX_CONNS-2)"},
+		{map[string]string{"PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "19"}, "1 to 18 (at most PLAIN_DB_MAX_CONNS-2)"},
+		{map[string]string{"PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "20"}, "1 to 18 (at most PLAIN_DB_MAX_CONNS-2)"},
+		{map[string]string{"PLAIN_DB_MAX_CONNS": "4", "PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "3"}, "1 to 2 (at most PLAIN_DB_MAX_CONNS-2)"},
+		{map[string]string{"PLAIN_DB_MAX_CONNS": "4", "PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "4"}, "1 to 2 (at most PLAIN_DB_MAX_CONNS-2)"},
+		{map[string]string{"PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY": "many"}, "1 to 18 (at most PLAIN_DB_MAX_CONNS-2)"},
+	} {
+		_, err := Load(env(base(tc.over)))
+		if err == nil || !strings.Contains(err.Error(), "PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY") || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%v: got %v, want substring %q", tc.over, err, tc.want)
 		}
 	}
 }

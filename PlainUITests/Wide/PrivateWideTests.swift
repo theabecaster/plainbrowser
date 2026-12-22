@@ -61,9 +61,7 @@ final class PrivateWideTests: XCTestCase {
     }
 
     private func tabsMenu(_ app: XCUIApplication, pick item: String) {
-        let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitFor(timeout: 2))
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu()
         let action = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", item)).firstMatch
         XCTAssertTrue(action.waitFor(timeout: 3), "\"\(item)\" is not in the tabs menu")
         action.tap()
@@ -136,7 +134,7 @@ final class PrivateWideTests: XCTestCase {
         go(app, to: "/long", heading: "Long Read")
         wait("the strip lists the two private pages") { tabs.count == 2 }
 
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         XCTAssertTrue(app.buttons["galleryRegular"].waitFor(timeout: 3), "the switcher")
         XCTAssertTrue(app.buttons["galleryPrivate"].isSelected, "on Private")
         XCTAssertEqual(app.buttons["galleryRegular"].value as? String, "2 tabs")
@@ -188,7 +186,7 @@ final class PrivateWideTests: XCTestCase {
         let c = app.webViews.staticTexts["Page C"]
         XCTAssertLessThan(c.frame.minX, app.windows.firstMatch.frame.width / 3, "the private page fills the window")
 
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         XCTAssertTrue(app.buttons["galleryRegular"].waitFor(timeout: 3))
         // A and B are one split: one entry, counted once (owner, 2026-12-01).
         XCTAssertEqual(app.buttons["galleryRegular"].value as? String, "1 tab", "A and B are still open, one split")
@@ -214,7 +212,7 @@ final class PrivateWideTests: XCTestCase {
         go(app, to: "/c", heading: "Page C")
         wait("in private, one pane") { self.isPrivate(app) && !a.exists }
 
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         let regular = app.buttons["galleryRegular"]
         XCTAssertTrue(regular.waitFor(timeout: 3))
         regular.tap()
@@ -457,7 +455,7 @@ final class PrivateWideTests: XCTestCase {
             // The tabs button opens it, except beside a sidebar (it shows and hides the sidebar
             // there): then the tabs menu's Show All Tabs.
             if layout == "above" || listed < 2 {
-                app.buttons["tabs"].firstMatch.tap()
+                app.openSwitcher()
             } else {
                 tabsMenu(app, pick: "Show All Tabs")
             }

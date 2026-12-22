@@ -31,16 +31,6 @@
         }
       }
     },
-    "Open ${target} in ${applicationName}" : {
-      "localizations" : {
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Abrir ${target} en ${applicationName}"
-          }
-        }
-      }
-    },
     "Open a favorite in ${applicationName}" : {
       "localizations" : {
         "es" : {

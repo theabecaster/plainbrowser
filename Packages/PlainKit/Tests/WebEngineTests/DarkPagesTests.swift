@@ -424,6 +424,18 @@ struct DarkPagesTests {
                 <img id=big src="/wordmark.png" width=800 height=200>
                 <div class=band><img id=on-dark src="/wordmark.png" width=200 height=50></div>
                 """))
+        case "/logo-swap":
+            // One black-and-white mark and three colored ones, whose pictures the test swaps, and
+            // the grey photo too large to be a logo (never read), so it stays loaded and shows at
+            // once wherever it is swapped in.
+            return .html(page(style: base + " img{display:block;margin:8px 0}", body: """
+                <p id=text>Logos</p>
+                <img id=w src="/wordmark.png" width=200 height=50>
+                <img id=p src="/red-mark.png" width=200 height=50>
+                <img id=q src="/red-mark.png" width=200 height=50>
+                <img id=r src="/red-mark.png" width=200 height=50>
+                <img id=keep src="/grey-photo.png" width=800 height=200>
+                """))
         case "/shadow":
             // Web components: an open shadow root with its own <style>, one with an adopted sheet
             // shared by two instances, and one defined after the page loaded.
@@ -797,7 +809,11 @@ struct DarkPagesTests {
 
     /// Waits until `condition` (a script in the page's world) is true, or 5 s.
     private func waitFor(_ condition: String, in tab: Tab, harness: Harness) async throws -> Bool {
-        let deadline = ContinuousClock.now + .seconds(5)
+        // A guard against a hang, never a measurement: the condition waits on WebKit's processes
+        // (a swapped picture loads and is read again), so `webKitWait` as every WebEngine wait. A
+        // 5 s deadline ran out on a loaded test Mac (blackAndWhiteLogosAreInverted's swap, 1 of 4
+        // full package runs on test Mac 1, ci-green-3, 2026-12-16).
+        let deadline = ContinuousClock.now + webKitWait
         while ContinuousClock.now < deadline {
             let check = "(() => { try { return !!(\(condition)); } catch (e) { return false; } })()"
             if try await harness.evaluate(check, in: tab) as? Bool == true { return true }
@@ -847,6 +863,67 @@ struct DarkPagesTests {
         try await waitUntil("off") { tab.darkPages == .offForSite }
         await capture("dark-logos-off", tab, harness: harness)
         #expect(try await style("filter", of: "#png", in: tab, harness: harness) == "none")
+    }
+
+    /// A picture swapped while it is read (to one already loaded, which shows at once) never
+    /// gives its verdict to the address it had: the grey photo read while the wordmark took its
+    /// place stays a photo for every picture that shows it (flakes-6: blackAndWhiteLogosAreInverted
+    /// kept its swapped-in photo inverted for 60 s on a loaded Mac).
+    @Test func aPictureSwappedWhileReadKeepsItsOwnVerdict() async throws {
+        let harness = try await makeHarness(style: .dark)
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/logo-swap", in: tab)
+        try await waitUntil("darkened") { tab.darkPages == .converted }
+        try await settle(tab, harness: harness)
+        #expect(try await waitFor("getComputedStyle(document.querySelector('#w')).filter.includes('invert')", in: tab, harness: harness))
+        // Both pictures read (the mark and the colored one) before the hook goes in.
+        try await waitUntilAsync("both pictures read", timeout: webKitWait) {
+            let read = try await engine("globalThis.__plainDarkPages.stats.logosRead", in: tab, harness: harness) as? Int
+            return (read ?? 0) >= 2
+        }
+        let reads = try #require(try await engine("globalThis.__plainDarkPages.stats.logosRead", in: tab, harness: harness) as? Int)
+        // The next read (the grey photo's) waits for idle time before it draws (an idle callback,
+        // or a 16 ms timer where WebKit has none): the first such callback after the read began
+        // swaps the picture for the loaded wordmark, inside the read. Both are wrapped, as the
+        // engine looks them up when it waits.
+        _ = try await engine("""
+            (() => { let done = false; globalThis.__hookCalls = 0; globalThis.__swappedInRead = false;
+              const swap = () => {
+                globalThis.__hookCalls++;
+                if (done || globalThis.__plainDarkPages.stats.logosRead <= \(reads)) return;
+                done = true;
+                const p = document.querySelector('#p'); p.src = '/wordmark.png';
+                globalThis.__swappedInRead = p.complete && p.naturalWidth > 0 && p.currentSrc.endsWith('/wordmark.png');
+              };
+              for (const name of ['requestIdleCallback', 'setTimeout']) {
+                const real = window[name];
+                if (typeof real !== 'function') continue;
+                window[name] = (fn, ...rest) => real.call(window, typeof fn === 'function' ? (...a) => { swap(); return fn(...a); } : fn, ...rest);
+              }
+              return 1; })()
+            """, in: tab, harness: harness)
+        _ = try await harness.evaluate("document.querySelector('#p').src = '/grey-photo.png'; 1", in: tab)
+        // Now the wordmark: inverted.
+        let inverted = try await waitFor("getComputedStyle(document.querySelector('#p')).filter.includes('invert')", in: tab, harness: harness)
+        let hook = try await engine(
+            "JSON.stringify({ swapped: globalThis.__swappedInRead, calls: globalThis.__hookCalls, reads: globalThis.__plainDarkPages.stats.logosRead })",
+            in: tab, harness: harness
+        ) as? String
+        try #require(hook?.contains("\"swapped\":true") == true, "the photo was swapped inside its read, to a picture shown at once: \(hook ?? "nil")")
+        #expect(inverted)
+        // The photo and a wordmark again, both loaded already, so judged at once. Set in this
+        // order, the photo is judged first (changed pictures are looked at again last-changed
+        // first): once the wordmark is inverted, the photo has its verdict.
+        let complete = try await harness.evaluate("""
+            (() => { const q = document.querySelector('#q'), r = document.querySelector('#r');
+              r.src = '/wordmark.png'; q.src = '/grey-photo.png';
+              return q.complete && r.complete && q.naturalWidth > 0 && r.naturalWidth > 0; })()
+            """, in: tab) as? Bool
+        try #require(complete == true, "both pictures loaded and shown at once")
+        #expect(try await waitFor("getComputedStyle(document.querySelector('#r')).filter.includes('invert')", in: tab, harness: harness))
+        #expect(try await style("filter", of: "#q", in: tab, harness: harness) == "none", "the photo keeps its colors")
     }
 
     /// Web components: light boxes in open shadow roots are darkened (their own sheets, a sheet

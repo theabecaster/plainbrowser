@@ -23,7 +23,7 @@ final class GalleryFeelCaptureTests: XCTestCase {
         XCTAssertTrue(pill.waitFor(timeout: 15))
         for page in 2...4 {
             pause(1)
-            app.buttons["tabs"].firstMatch.press(forDuration: 1)
+            app.openTabsMenu()
             let newTab = app.buttons["menu.newTab"]
             XCTAssertTrue(newTab.waitFor(timeout: 3))
             newTab.tap()
@@ -94,7 +94,7 @@ final class GalleryFeelCaptureTests: XCTestCase {
             }
         }
         // A button and a tap drive the same zoom with no finger: the choreography alone.
-        app.buttons["tabs"].firstMatch.tap()
+        app.openSwitcher()
         pause(1.2)
         attach(app, "button-open")
         let card = app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard").firstMatch

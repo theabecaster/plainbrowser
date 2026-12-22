@@ -25,7 +25,7 @@ let package = Package(
         // The app opens the database at launch (off the main thread) and hands it to the shell.
         .library(name: "Storage", targets: ["Storage"]),
         // System integration (v0.2): links, commands and the shared favorites (app, intents and
-        // the widget extension), the Spotlight and widget sync (app), the widgets' views (extension).
+        // the widget extension), the widget sync (app), the widgets' views (extension).
         .library(name: "PlainShared", targets: ["PlainShared"]),
         .library(name: "SystemSync", targets: ["SystemSync"]),
         .library(name: "CloudSync", targets: ["CloudSync"]),
@@ -124,8 +124,8 @@ let package = Package(
             swiftSettings: mainActorByDefault
         ),
 
-        // The system's copies of the favorites (Spotlight, the App Group file, widget timelines)
-        // and the activities the system hands back. Engine layer: it reads Storage, never the UI.
+        // The system's copies of the favorites (the App Group file, widget timelines), the one-time
+        // Spotlight clear, and the activities the system hands back. Engine layer: it reads Storage, never the UI.
         .target(name: "SystemSync", dependencies: ["Storage", "PlainShared", "BrowserCore"]),
         // iCloud sync (docs/decisions.md, "iCloud sync"): CKSyncEngine over the app's databases.
         // Engine layer: it reads and writes Storage, never the UI; the app wires it to the shell.
@@ -133,7 +133,7 @@ let package = Package(
         // Messages' engine (docs/research/messages.md §8, "The app"): the engine and its store, link
         // cards, Site Comments, summary reports, and the code the notification and share extensions
         // run. Engine layer: Foundation and ImageIO, no UIKit, no WebKit.
-        .target(name: "Messages", dependencies: ["BrowserCore", "PerfSignposts", "MessagesCore", "PlainSQLite"]),
+        .target(name: "Messages", dependencies: ["BrowserCore", "PerfSignposts", "MessagesCore", "PlainSQLite", "PlainShared"]),
         // Messages' protocol core (docs/messages-protocol.md, docs/messages-api.md): keys, canonical
         // bytes, seal and open, device lists, membership and the wire models, as pure code.
         // Foundation, CryptoKit and BrowserCore (TestIsolation): no UIKit, no WebKit, no Storage. Networking and storage
@@ -164,6 +164,8 @@ let package = Package(
                 "BrowserImport",
                 // Messages: the Messages screens, Site Comments and the post viewer.
                 "Messages",
+                // Comment mentions: the stored card's target a mention's tap opens.
+                "MessagesCore",
                 // Listen to Page: the voice the page sheet starts and the pill's glyph controls.
                 "Listen",
             ],
@@ -184,7 +186,9 @@ let package = Package(
             dependencies: ["Storage", "BrowserCore", "DesignSystem", "PerfSignposts", "BrowserImport", "Soundtrack", "Messages", "MessagesCore", "Nearby"],
             // The app icon colorways' previews for the icon picker (Brand/tools/icon_previews.sh).
             // Read only when the intro or Settings > App Icon shows them.
-            resources: [.copy("Resources/AppIcons")],
+            // help.json: Plain Team's help, compiled from docs/help by scripts/help-build.sh
+            // (docs/research/team-friend-design.md §18). Read off the main thread when the chat opens.
+            resources: [.copy("Resources/AppIcons"), .copy("Resources/help.json")],
             swiftSettings: mainActorByDefault
         ),
 
@@ -198,10 +202,16 @@ let package = Package(
         // Fixtures/PostPreviews: saved page heads and oEmbed answers per platform, read from the
         // source tree (docs/research/post-previews.md); MessagesTests reads them too.
         .testTarget(name: "BrowserCoreTests", dependencies: ["BrowserCore", "PlainTestSupport"], exclude: ["Fixtures"]),
-        .testTarget(name: "MessagesTests", dependencies: ["Messages", "MessagesCore", "BrowserCore", "PlainSQLite"]),
+        // Fixtures/: store files written by earlier builds, read from the source tree (upgrade tests).
+        .testTarget(name: "MessagesTests", dependencies: ["Messages", "MessagesCore", "BrowserCore", "PlainSQLite", "PlainShared", "PlainTestSupport"], exclude: ["Fixtures"]),
         // The protocol vectors and wire fixtures of docs/messages-fixtures as golden tests, read
         // from the repo; state and property tests of the protocol's rules. macOS.
         .testTarget(name: "MessagesCoreTests", dependencies: ["MessagesCore", "BrowserCore"]),
+        // The countdown's state machine (docs/research/chat-timer-plan.md §13) as a pure model, its
+        // invariants, and an explorer that checks them over every interleaving to a bounded depth.
+        // Pure Swift, macOS; it later becomes the production reducer's oracle. Optimized even in
+        // debug: the explorer visits millions of states.
+        .testTarget(name: "CountdownModelTests", dependencies: ["Messages", "PlainTestSupport"], swiftSettings: [.unsafeFlags(["-O"])]),
         // People Nearby's session against a scripted radio and server, on macOS.
         .testTarget(name: "NearbyTests", dependencies: ["Nearby", "MessagesCore", "BrowserCore"]),
         // Record mapping and every sync rule against a fake transport (no iCloud), on macOS.
@@ -210,8 +220,8 @@ let package = Package(
             dependencies: ["CloudSync", "Storage", "BrowserCore", "PlainSQLite"],
             swiftSettings: [.enableUpcomingFeature("MemberImportVisibility")]
         ),
-        // Links, the shared favorites file, the Spotlight sync with a fake index (macOS), and the
-        // widget's timeline and rendered faces (iOS simulator, xcodebuild).
+        // Links, the shared favorites file, the sync and its Spotlight clear with a fake index
+        // (macOS), and the widget's timeline and rendered faces (iOS simulator, xcodebuild).
         .testTarget(name: "SystemIntegrationTests", dependencies: ["PlainShared", "SystemSync", "Storage", "WidgetUI", "PlainTestSupport"]),
         // The paper texture's generator, haptics, colors and menus (macOS); ink contrast (WCAG) and
         // the paper layer (iOS simulator, xcodebuild).
@@ -221,7 +231,7 @@ let package = Package(
         // Listen to Page's player with a scripted voice, session and lock screen (macOS).
         .testTarget(name: "ListenTests", dependencies: ["Listen", "BrowserCore"]),
         .testTarget(name: "SoundtrackTests", dependencies: ["Soundtrack", "BrowserCore"], exclude: ["Fixtures"]),
-        .testTarget(name: "FeatureUITests", dependencies: ["FeatureUI", "Storage", "BrowserCore", "DesignSystem", "BrowserImport", "Messages", "Soundtrack"]),
+        .testTarget(name: "FeatureUITests", dependencies: ["FeatureUI", "Storage", "BrowserCore", "DesignSystem", "BrowserImport", "Messages", "Soundtrack", "PlainTestSupport"]),
         // Import: zip, bookmark and history files (synthetic fixtures built in the tests), and the
         // merge into a database.
         .testTarget(name: "BrowserImportTests", dependencies: ["BrowserImport", "Storage", "BrowserCore", "PlainTestSupport"]),
@@ -254,7 +264,7 @@ let package = Package(
         .testTarget(
             name: "ShellUITests",
             // PlainSQLite: AppTabsLoadTests puts a row the session read can't decode.
-            dependencies: ["ShellUI", "FeatureUI", "BrowserCore", "DesignSystem", "Storage", "TabGalleryUI", "Messages", "PlainSQLite", "WebEngine"]
+            dependencies: ["ShellUI", "FeatureUI", "BrowserCore", "DesignSystem", "Storage", "TabGalleryUI", "Messages", "MessagesCore", "PlainSQLite", "PlainShared", "WebEngine", "ContentBlocking"]
         ),
         // The gallery's geometry and flick rules run on macOS; its UIKit behavior and the 100-tab
         // scroll perf test run on an iOS simulator (xcodebuild), like the WebKit tests.

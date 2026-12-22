@@ -11,7 +11,21 @@ public nonisolated enum UpdateIntroRules {
     /// the splash keeps the touch that ends it, so that touch never acts on the app), and one
     /// whose pictures were late (`missed`). The app leaving the foreground (`left`) defers it to
     /// the next cold launch.
-    public static let showingEndings: Set<String> = ["metal", "iris", "crossfade", "skipped", "missed"]
+    public static let showingEndings: Set<String> = ["metal", "iris", "crossfade", "skipped", "missed", resumeEnding]
+
+    /// The ending a return to Plain passes in place of a splash's (`UpdateIntroAttempt.resume`).
+    public static let resumeEnding = "resume"
+
+    /// Whether an attempt abandoned for `reason` (its `updateIntro.decide` reason) is tried again
+    /// the next time Plain comes back to the front (owner bug, builds 2612191241 and 2612191358:
+    /// the first launch after the update was cut short, and every later open was a return to a
+    /// suspended Plain, never a cold launch, so the intro never showed). Not after the intro was
+    /// found not needed or seen, an action during the splash made it pointless, or onboarding
+    /// showed in this process: those are final for the launch, as before.
+    public static func retries(after reason: String) -> Bool {
+        if reason.hasPrefix("notNeeded:") { return false }
+        return !["seen", "stillDue", "onboarded"].contains(reason)
+    }
 
     /// Before the first frame, from values already in memory (§3.2): whether the launch may end
     /// in the current intro. True takes the browser's second keyboard hold.
@@ -30,6 +44,21 @@ public nonisolated enum UpdateIntroRules {
         if override.forcesDue { return true }
         let ships = current.ships || override == .respectSeen
         return ships && introSeen && !seen && instanceMightShow
+    }
+
+    /// The intros the attempt may fall through to, in order, when an earlier one's check answers
+    /// `.notNeeded` (§3.3, "Falling through"; owner bug, build 2612191241): the declared intros
+    /// after `current` that are unseen, ship (or run under `-PlainRespectUpdateIntroSeen`) and
+    /// whose `mightShow()` is true. None under a forced argument: it is about `current` alone.
+    public static func followers(
+        of current: UpdateIntro, declared: [UpdateIntro], override: UpdateIntroOverride,
+        isSeen: (UpdateIntro) -> Bool, instanceMightShow: (UpdateIntro) -> Bool
+    ) -> [UpdateIntro] {
+        guard !override.forcesDue, override != .off else { return [] }
+        return declared.filter { intro in
+            intro.sequence > current.sequence && (intro.ships || override == .respectSeen) && !isSeen(intro)
+                && instanceMightShow(intro)
+        }
     }
 
     /// The splash ended before the check answered (a `missed` splash always does: it ends before
@@ -86,8 +115,9 @@ public protocol UpdateIntroHost: AnyObject {
     var updateIntroSearchUnchanged: Bool { get }
     /// Removes the `.updateIntro` keyboard hold (nothing when not held).
     func releaseUpdateIntroHold(reload: Bool)
-    /// Step 7: builds the intro's window and makes it key and visible.
-    func presentUpdateIntro(_ intro: UpdateIntro, generation: Int)
+    /// Step 7: builds the intro's window with `slides`, the ones this person needs, and makes it
+    /// key and visible.
+    func presentUpdateIntro(_ intro: UpdateIntro, slides: [UpdateIntroSlide], generation: Int)
     /// Takes the window down: an ordinary close dissolves it (focus first, when `restoreFocus`), a
     /// command or a disconnection removes it at once. Releases the hold (reloading the keyboard
     /// unless the close is abrupt), and calls
@@ -111,6 +141,9 @@ public final class UpdateIntroAttempt {
     public private(set) var phase = Phase.idle
     public private(set) var generation = 0
     public private(set) var intro: UpdateIntro?
+    /// The intros still to try, in order, when the current one's check answers `.notNeeded`
+    /// (`UpdateIntroRules.followers`). Each takes the same splash and the same check wait.
+    private var followers: [UpdateIntro] = []
     private var override = UpdateIntroOverride.none
     private var answer: UpdateIntroCheck?
     private weak var host: (any UpdateIntroHost)?
@@ -119,6 +152,17 @@ public final class UpdateIntroAttempt {
     private var waitingEnding: String?
     private var waitTask: Task<Void, Never>?
     private var checkInterval: OSSignpostIntervalState?
+    /// Why the last attempt was abandoned (its `decide` reason), for `resume`.
+    public private(set) var abandonReason: String?
+    /// The attempt began on a return to Plain (`resume`), not under a launch splash.
+    public private(set) var isResuming = false
+    /// The browser's keyboard is held down for the intro (taken before the first frame with
+    /// `begin`). False on a return to Plain, and once a late check gave the keyboard back: the
+    /// scene holds it again as the intro comes in.
+    public private(set) var holdsKeyboard = false
+    /// A command, import or new window arrived since a scene last went to the background
+    /// (`sceneEnteredBackground`): that return opens it, never an intro over it.
+    private var commandSinceLeft = false
     private let defaults: UserDefaults
 
     init(defaults: UserDefaults = TestIsolation.defaults) {
@@ -128,14 +172,54 @@ public final class UpdateIntroAttempt {
     /// Before the first frame, after `UpdateIntroRules.mightShow` said yes and the browser took
     /// its second keyboard hold. Once per process.
     @discardableResult
-    public func begin(_ intro: UpdateIntro, override: UpdateIntroOverride, host: any UpdateIntroHost) -> Bool {
+    public func begin(
+        _ intro: UpdateIntro, followers: [UpdateIntro] = [], override: UpdateIntroOverride, host: any UpdateIntroHost
+    ) -> Bool {
         guard phase == .idle else { return false }
         phase = .pending
         generation += 1
         self.intro = intro
+        self.followers = followers
         self.override = override
         self.host = host
+        holdsKeyboard = true
         Signposts.signposter.emitEvent(Signposts.updateIntroEligible, "\(intro.id, privacy: .public)")
+        return true
+    }
+
+    /// Plain came back to the front (from the background) with no update intro shown in this
+    /// process: the launch's attempt was abandoned for a reason that is not final
+    /// (`UpdateIntroRules.retries`), or the launch had none (it opened for a link). The scene
+    /// already checked `UpdateIntroRules.mightShow` for `intro` as of now. A new attempt begins:
+    /// the check runs, and validation follows its answer as it follows a splash's end (at most
+    /// `FixedChoices.updateIntroCheckWait`). Never under a forced argument (tests force a launch).
+    @discardableResult
+    public func resume(
+        _ intro: UpdateIntro, followers: [UpdateIntro] = [], override: UpdateIntroOverride, host: any UpdateIntroHost,
+        checkWait: Duration = FixedChoices.updateIntroCheckWait
+    ) -> Bool {
+        switch phase {
+        case .idle: break
+        case .abandoned:
+            guard let abandonReason, UpdateIntroRules.retries(after: abandonReason) else { return false }
+        case .pending, .shown, .closing, .closed: return false
+        }
+        guard !override.forcesDue, override != .off, !commandSinceLeft else { return false }
+        phase = .pending
+        generation += 1
+        self.intro = intro
+        self.followers = followers
+        self.override = override
+        self.host = host
+        answer = nil
+        checkTask = nil
+        waitingEnding = nil
+        abandonReason = nil
+        isResuming = true
+        holdsKeyboard = false
+        Signposts.signposter.emitEvent(Signposts.updateIntroEligible, "\(intro.id, privacy: .public) resume")
+        runCheck(intro)
+        splashEnded(UpdateIntroRules.resumeEnding, checkWait: checkWait)
         return true
     }
 
@@ -147,17 +231,27 @@ public final class UpdateIntroAttempt {
             if let ending = waitingEnding { decide(ending) }
             return
         }
+        runCheck(intro)
+    }
+
+    private func runCheck(_ intro: UpdateIntro) {
         let generation = generation
+        let id = intro.id
         let eligibility = intro.eligibility
-        checkInterval = Signposts.signposter.beginInterval(Signposts.updateIntroChecks, "\(intro.id, privacy: .public)")
+        checkInterval = Signposts.signposter.beginInterval(Signposts.updateIntroChecks, "\(id, privacy: .public)")
         checkTask = Task { [weak self] in
             let answer = await Task.detached(priority: .utility) { await eligibility.check() }.value
-            self?.checkAnswered(answer, generation: generation)
+            self?.checkAnswered(answer, generation: generation, introID: id)
         }
     }
 
-    /// The check's answer, hopped to the main actor.
-    func checkAnswered(_ answer: UpdateIntroCheck, generation: Int) {
+    /// The check's answer, hopped to the main actor. `introID`: the intro it answers for (nil in
+    /// tests: the current one), so an answer for an intro already fallen through is ignored.
+    func checkAnswered(_ answer: UpdateIntroCheck, generation: Int, introID: String? = nil) {
+        // An answer for an intro already fallen through owns no interval and decides nothing.
+        if let introID, introID != intro?.id { return }
+        // A stale answer (an earlier attempt's check, cancelled) leaves this one's interval alone.
+        guard generation == self.generation else { return }
         if let checkInterval {
             Signposts.signposter.endInterval(Signposts.updateIntroChecks, checkInterval, "\(String(describing: answer), privacy: .public)")
             self.checkInterval = nil
@@ -170,10 +264,43 @@ public final class UpdateIntroAttempt {
             if let ending = waitingEnding { decide(ending) }
         case .notNeeded(let reason):
             UpdateIntroGate.markSeen(intro, defaults: defaults)
-            abandon("notNeeded:\(reason)")
+            // Not needed is final for this intro, never for the launch: the next unseen declared
+            // intro checks now, under the same splash and the same check wait (a waiting splash
+            // end keeps its deadline). At most one intro still shows: the attempt shows once.
+            // Signposts: the attempt still decides once (`updateIntro.decide`, for the intro it
+            // ends on); the fallen-through intro's answer is in its `updateIntro.checks` interval.
+            guard let next = nextFollower() else { return abandon("notNeeded:\(reason)") }
+            self.intro = next
+            self.answer = nil
+            checkTask = nil
+            runCheck(next)
         case .notNow(let reason):
+            // Not now keeps its turn: the later intros stay queued behind it (§1.2).
             abandon("notNow:\(reason)")
         }
+    }
+
+    /// Tests: returns once the wait for the check after the splash's end is over (late or not).
+    func waitSettled() async {
+        await waitTask?.value
+    }
+
+    /// Tests: returns once no check is running (a fall-through starts the next one).
+    func checksSettled() async {
+        var last: Task<Void, Never>?
+        while let task = checkTask, task != last {
+            last = task
+            await task.value
+        }
+    }
+
+    /// The next follower still unseen (another writer, such as a sign-in, may have marked one).
+    private func nextFollower() -> UpdateIntro? {
+        while !followers.isEmpty {
+            let next = followers.removeFirst()
+            if !UpdateIntroGate.isSeen(next, defaults: defaults) { return next }
+        }
+        return nil
     }
 
     /// The launch splash ended (`LaunchSplash.Ending`'s raw value): validate, then show or
@@ -187,11 +314,23 @@ public final class UpdateIntroAttempt {
             waitTask = Task { [weak self] in
                 try? await Task.sleep(for: checkWait)
                 guard !Task.isCancelled, let self, generation == self.generation else { return }
-                self.abandon("late")
+                self.checkIsLate()
             }
             return
         }
         decide(ending)
+    }
+
+    /// The check missed its wait (the first launch after an update is the slow one: cold caches,
+    /// a migration, iCloud catching up; owner bug, build 2612191358). The person gets the
+    /// keyboard now; the attempt stays pending, and when the answer comes it shows if the browser
+    /// is still as the launch left it (validation step 5), else it waits for the next return to
+    /// Plain (`resume`). Leaving, a command or the scene going still abandon it.
+    private func checkIsLate() {
+        guard phase == .pending, holdsKeyboard else { return }
+        holdsKeyboard = false
+        Signposts.signposter.emitEvent(Signposts.updateIntroLate, "\(self.intro?.id ?? "", privacy: .public)")
+        host?.releaseUpdateIntroHold(reload: true)
     }
 
     /// Validation (§3.4 steps 1 to 6), then step 7 or the abandon.
@@ -200,20 +339,28 @@ public final class UpdateIntroAttempt {
         waitTask?.cancel()
         waitTask = nil
         let build = Signposts.signposter.beginInterval(Signposts.updateIntroBuild, "\(intro.id, privacy: .public)")
+        // Chosen now, not with the check: an account made during the splash drops its page. Chosen
+        // once: what validation passes is what shows. A forced run shows them all.
+        let slides = override.forcesDue ? intro.slides : intro.eligibility.dueSlides(of: intro)
         let reason = UpdateIntroRules.validate(
             ending: ending, check: answer, override: override,
-            seen: UpdateIntroGate.isSeen(intro, defaults: defaults), stillDue: intro.eligibility.stillDue(),
-            blocker: host.updateIntroBlocker(), claimTipSlot: { host.claimUpdateIntroTipSlot() }
+            seen: UpdateIntroGate.isSeen(intro, defaults: defaults), stillDue: !slides.isEmpty && intro.eligibility.stillDue(),
+            blocker: host.updateIntroBlocker(),
+            // A return to Plain is no launch: the slot is taken so no tip follows, but a tip
+            // this process already showed never holds the intro back.
+            claimTipSlot: { [isResuming] in host.claimUpdateIntroTipSlot() || isResuming }
         )
         if let reason {
             Signposts.signposter.endInterval(Signposts.updateIntroBuild, build, "abandoned")
+            if slides.isEmpty { UpdateIntroGate.markSeen(intro, defaults: defaults) }
             abandon(reason)
             return
         }
         phase = .shown
-        host.presentUpdateIntro(intro, generation: generation)
+        host.presentUpdateIntro(intro, slides: slides, generation: generation)
         UpdateIntroGate.markSeen(intro, defaults: defaults)
         UpdateIntroGate.markShownThisLaunch()
+        if slides.contains(.defaultBrowser) { IntroGate.noteDefaultPageShown(defaults: defaults) }
         Signposts.signposter.endInterval(Signposts.updateIntroBuild, build, "shown")
         Signposts.signposter.emitEvent(Signposts.updateIntroDecide, "\(intro.id, privacy: .public) show")
         NotificationCenter.default.post(name: DefaultBrowserPrompts.changed, object: nil)
@@ -224,6 +371,11 @@ public final class UpdateIntroAttempt {
     public func abandon(_ reason: String) {
         guard phase == .pending else { return }
         phase = .abandoned
+        abandonReason = reason
+        if let checkInterval {
+            Signposts.signposter.endInterval(Signposts.updateIntroChecks, checkInterval, "abandoned")
+            self.checkInterval = nil
+        }
         checkTask?.cancel()
         checkTask = nil
         waitTask?.cancel()
@@ -263,11 +415,17 @@ public final class UpdateIntroAttempt {
     /// Any scene's command, import or new window, before it acts (§4.3): pending abandons, shown
     /// closes at once.
     public func commandArrived() {
+        commandSinceLeft = true
         switch phase {
         case .pending: abandon("command")
         case .shown, .closing: close(.command)
         case .idle, .abandoned, .closed: break
         }
+    }
+
+    /// A scene went to the background: the commands its return may bring count from now.
+    public func sceneEnteredBackground() {
+        commandSinceLeft = false
     }
 
     /// The owner scene left the foreground (resigned active or went to the background): a pending
@@ -302,7 +460,7 @@ public final class UpdateIntroAttempt {
         self.host = host
         answer = nil
         phase = .shown
-        host.presentUpdateIntro(intro, generation: generation)
+        host.presentUpdateIntro(intro, slides: intro.slides, generation: generation)
         UpdateIntroGate.markSeen(intro, defaults: defaults)
         Signposts.signposter.emitEvent(Signposts.updateIntroDecide, "\(intro.id, privacy: .public) replay")
         return true

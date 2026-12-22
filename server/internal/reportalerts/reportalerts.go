@@ -8,6 +8,11 @@
 // handles, and for a comment its host and its public text. Never a
 // message, a reporter, a reporter's note, or anything of an AI summary
 // report beyond its kind (its page and search are the reporter's).
+//
+// Appeals (docs/research/mod-notices-design.md) ride in the same mails,
+// under the same pace and caps: a waiting appeal is named by its decision
+// id, kind, age and the appealing account's handle only. Never the
+// appeal's text, never who reported.
 package reportalerts
 
 import (
@@ -25,6 +30,7 @@ import (
 	"plainbrowser.com/server/internal/clock"
 	"plainbrowser.com/server/internal/comments"
 	"plainbrowser.com/server/internal/config"
+	"plainbrowser.com/server/internal/db"
 	"plainbrowser.com/server/internal/devices"
 	"plainbrowser.com/server/internal/ids"
 	"plainbrowser.com/server/internal/mail"
@@ -131,26 +137,73 @@ func (s *Service) Alert(ctx context.Context) error {
 		return nil // the day's alerts are used; tomorrow's first alert and the digest carry them
 	}
 	list, err := Pending(ctx, s.Pool)
-	if err != nil || len(list) == 0 {
+	if err != nil {
 		return err
 	}
-	last := s.Rules.PerDay > 0 && count == s.Rules.PerDay-1
-	msg := AlertMessage(s.To, list, now, last, s.Rules.Every)
+	appeals, err := Appeals(ctx, s.Pool, true, batchMax)
+	if err != nil || len(list)+len(appeals) == 0 {
+		return err
+	}
+	// The mail's place in the day's budget is taken before it is sent and
+	// given back if the send fails: the Plain Team watchdog (team.go)
+	// spends from the same budget, so the two never pass it together.
+	n, ok, err := s.reserve(ctx, s.Pool, today)
+	if err != nil || !ok {
+		return err
+	}
+	last := s.Rules.PerDay > 0 && n == s.Rules.PerDay
+	msg := AlertMessage(s.To, list, now, last, s.Rules.Every, appeals...)
 	sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	sendErr := s.Mail.Send(sctx, msg)
 	cancel()
 	wctx := context.WithoutCancel(ctx)
 	if sendErr != nil {
-		n := st.Failures + 1
-		s.Log.Error("report alert not sent", slog.String("kind", "report_alert"), slog.Int("failures", n))
-		_, err := s.Pool.Exec(wctx, `UPDATE report_alert_state SET failures = $1, next_try_at = $2`, n, now.Add(backoff(n)))
-		return errors.Join(sendErr, err)
+		f := st.Failures + 1
+		s.Log.Error("report alert not sent", slog.String("kind", "report_alert"), slog.Int("failures", f))
+		rerr := s.release(wctx, today)
+		_, err := s.Pool.Exec(wctx, `UPDATE report_alert_state SET failures = $1, next_try_at = $2`, f, now.Add(backoff(f)))
+		return errors.Join(sendErr, rerr, err)
 	}
 	if err := markAlerted(wctx, s.Pool, list, now); err != nil {
 		return err
 	}
-	_, err = s.Pool.Exec(wctx, `UPDATE report_alert_state SET sent_at = $1, day = $2, day_count = $3, failures = 0, next_try_at = NULL`,
-		now, today, count+1)
+	if len(appeals) > 0 {
+		// Exactly the appeals the mail named: an entry's removal appealed
+		// while the mail about its hold was on its way is a new one.
+		var events []ids.ID
+		var phases []string
+		for _, a := range appeals {
+			events = append(events, a.Event)
+			phases = append(phases, a.Phase)
+		}
+		if _, err := s.Pool.Exec(wctx, `UPDATE mod_appeals p SET alerted_at = $1 FROM unnest($2::uuid[], $3::text[]) AS n(event_id, phase)
+			WHERE p.event_id = n.event_id AND p.phase = n.phase AND p.state = 'waiting' AND p.alerted_at IS NULL`,
+			now, events, phases); err != nil {
+			return err
+		}
+	}
+	_, err = s.Pool.Exec(wctx, `UPDATE report_alert_state SET sent_at = $1, failures = 0, next_try_at = NULL`, now)
+	return err
+}
+
+// reserve takes one place in today's alert budget, atomically: n is the
+// day's count with it. ok false: the day's places are used.
+func (s *Service) reserve(ctx context.Context, q db.Querier, today time.Time) (n int, ok bool, err error) {
+	limit := s.Rules.PerDay
+	if limit <= 0 {
+		limit = 1 << 30
+	}
+	err = q.QueryRow(ctx, `UPDATE report_alert_state SET day = $1, day_count = CASE WHEN day = $1 THEN day_count + 1 ELSE 1 END
+		WHERE day IS NULL OR day < $1 OR (day = $1 AND day_count < $2) RETURNING day_count`, today, limit).Scan(&n)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, nil
+	}
+	return n, err == nil, err
+}
+
+// release gives back a place reserve took, after a failed send.
+func (s *Service) release(ctx context.Context, today time.Time) error {
+	_, err := s.Pool.Exec(ctx, `UPDATE report_alert_state SET day_count = day_count - 1 WHERE day = $1 AND day_count > 0`, today)
 	return err
 }
 
@@ -195,17 +248,13 @@ func (s *Service) Digest(ctx context.Context) error {
 	if st.DigestOn != nil && !utcDay(*st.DigestOn).Before(today) {
 		return nil
 	}
-	open, err := OpenReports(ctx, s.Pool)
+	d, err := loadDigest(ctx, s.Pool, now, s.Rules.StaleAfter)
 	if err != nil {
 		return err
 	}
-	held, err := HeldComments(ctx, s.Pool)
-	if err != nil {
-		return err
-	}
-	if len(open) > 0 || len(held) > 0 {
+	if d.openTotal > 0 || d.heldTotal > 0 || d.appealsTotal > 0 {
 		sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		err := s.Mail.Send(sctx, DigestMessage(s.To, open, held, now, s.Rules.StaleAfter))
+		err := s.Mail.Send(sctx, digestMessage(s.To, d, now, s.Rules.StaleAfter))
 		cancel()
 		if err != nil {
 			s.Log.Error("report digest not sent", slog.String("kind", "report_digest"))
@@ -249,7 +298,7 @@ type Item struct {
 // each kind (the rest go in the next alert): child safety first, then
 // oldest first.
 func Pending(ctx context.Context, q *pgxpool.Pool) ([]Item, error) {
-	list, err := reports(ctx, q, true, batchMax)
+	list, err := reports(ctx, q, true, false, batchMax)
 	sort.SliceStable(list, func(i, j int) bool {
 		ui, uj := list[i].Kind != KindAI && list[i].Category == 1, list[j].Kind != KindAI && list[j].Category == 1
 		if ui != uj {
@@ -262,7 +311,13 @@ func Pending(ctx context.Context, q *pgxpool.Pool) ([]Item, error) {
 
 // OpenReports lists every open report, oldest first.
 func OpenReports(ctx context.Context, q *pgxpool.Pool) ([]Item, error) {
-	list, err := reports(ctx, q, false, nil)
+	return openOldest(ctx, q, nil)
+}
+
+// openOldest lists the open reports oldest first, at most limit of each
+// kind (nil: all). The oldest limit overall are among them.
+func openOldest(ctx context.Context, q *pgxpool.Pool, limit any) ([]Item, error) {
+	list, err := reports(ctx, q, false, true, limit)
 	sort.SliceStable(list, func(i, j int) bool { return list[i].Received.Before(list[j].Received) })
 	return list, err
 }
@@ -274,14 +329,14 @@ func handleOrGone(h *string) string {
 	return "@" + *h
 }
 
-// limit nil: all of them.
-func reports(ctx context.Context, q *pgxpool.Pool, onlyNew bool, limit any) ([]Item, error) {
+// limit nil: all of them. oldestFirst: by age alone, child safety not first.
+func reports(ctx context.Context, q *pgxpool.Pool, onlyNew, oldestFirst bool, limit any) ([]Item, error) {
 	var out []Item
 	rows, err := q.Query(ctx, `SELECT r.report_id, r.received_at, r.category, r.items,
 		coalesce((SELECT array_agg(coalesce('@' || a.handle, 'deleted account') ORDER BY x.n)
 			FROM unnest(r.reported) WITH ORDINALITY AS x(id, n) LEFT JOIN accounts a ON a.id = x.id), '{}')
 		FROM reports r WHERE r.state = 'open' AND (NOT $2 OR r.alerted_at IS NULL)
-		ORDER BY r.category = 1 DESC, r.received_at LIMIT $1`, limit, onlyNew)
+		ORDER BY (r.category = 1 AND NOT $3) DESC, r.received_at LIMIT $1`, limit, onlyNew, oldestFirst)
 	if err != nil {
 		return nil, err
 	}
@@ -294,13 +349,14 @@ func reports(ctx context.Context, q *pgxpool.Pool, onlyNew bool, limit any) ([]I
 		return nil, err
 	}
 	out = append(out, msgs...)
-	rows, err = q.Query(ctx, `SELECT r.id, r.created_at, r.category, r.comment_id, r.host, a.handle, r.body_copy, coalesce(c.state, ''),
+	rows, err = q.Query(ctx, `SELECT r.id, r.created_at, r.category, r.comment_id, r.host, a.handle, r.body_copy || coalesce(' [mentions: ' || (SELECT string_agg('@' || coalesce(x->>'handle', '?') || ' ' || (x->>'account_id') || ' (units ' || (x->>'s') || '+' || (x->>'l') || ') shown as "' || coalesce(x->>'name', '@' || coalesce(x->>'handle', '?')) || '"', ', ' ORDER BY (x->>'s')::int)
+			FROM jsonb_array_elements(r.mentions_copy) x) || ']', ''), coalesce(c.state, ''),
 		c.state = 'held' AND coalesce((SELECT o.command = $2 FROM ops_log o
 			WHERE o.command IN ('comments hold', $2) AND (o.note = r.comment_id::text OR o.note LIKE r.comment_id::text || ':%')
 			ORDER BY o.at DESC, o.id DESC LIMIT 1), false)
 		FROM comment_reports r LEFT JOIN accounts a ON a.id = r.author LEFT JOIN comments c ON c.id = r.comment_id
 		WHERE r.state = 'open' AND (NOT $3 OR r.alerted_at IS NULL)
-		ORDER BY r.category = 1 DESC, r.created_at LIMIT $1`, limit, comments.AutoHoldCommand, onlyNew)
+		ORDER BY (r.category = 1 AND NOT $4) DESC, r.created_at LIMIT $1`, limit, comments.AutoHoldCommand, onlyNew, oldestFirst)
 	if err != nil {
 		return nil, err
 	}
@@ -333,6 +389,44 @@ func reports(ctx context.Context, q *pgxpool.Pool, onlyNew bool, limit any) ([]I
 	return append(out, ais...), nil
 }
 
+// AppealItem is a waiting appeal as an email may show it: never its text.
+type AppealItem struct {
+	Event  ids.ID
+	Phase  string // hidden, removed or ban: an entry's hold and removal are two appeals
+	Kind   string // comment or ban
+	At     time.Time
+	Handle string // "@ana", or "deleted account"
+}
+
+// AppealOverdue is the 14-day answer target (moderation §10).
+const AppealOverdue = 14 * 24 * time.Hour
+
+// Appeals lists the waiting appeals, oldest first; with onlyNew, only the
+// ones no alert has named. limit nil: all of them.
+func Appeals(ctx context.Context, q *pgxpool.Pool, onlyNew bool, limit any) ([]AppealItem, error) {
+	rows, err := q.Query(ctx, `SELECT p.event_id, p.phase, e.kind, p.at, a.handle FROM mod_appeals p JOIN mod_events e ON e.id = p.event_id
+		LEFT JOIN accounts a ON a.id = e.account_id
+		WHERE p.state = 'waiting' AND (NOT $2 OR p.alerted_at IS NULL) ORDER BY p.at, p.event_id LIMIT $1`, limit, onlyNew)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (AppealItem, error) {
+		var a AppealItem
+		var h *string
+		err := row.Scan(&a.Event, &a.Phase, &a.Kind, &a.At, &h)
+		a.Handle = handleOrGone(h)
+		return a, err
+	})
+}
+
+func appealLine(a AppealItem, now time.Time) string {
+	mark := ""
+	if now.Sub(a.At) >= AppealOverdue {
+		mark = "  OVERDUE"
+	}
+	return fmt.Sprintf("  %s  %-7s  waiting %s  %s%s\n", a.Event, a.Kind, Age(now, a.At), a.Handle, mark)
+}
+
 // Held is a comment in the held state.
 type Held struct {
 	ID          ids.ID
@@ -342,8 +436,12 @@ type Held struct {
 
 // HeldComments lists the held comments, oldest first.
 func HeldComments(ctx context.Context, q *pgxpool.Pool) ([]Held, error) {
+	return heldOldest(ctx, q, nil)
+}
+
+func heldOldest(ctx context.Context, q *pgxpool.Pool, limit any) ([]Held, error) {
 	rows, err := q.Query(ctx, `SELECT c.id, c.host, (SELECT count(*) FROM comment_reports r WHERE r.comment_id = c.id AND r.state = 'open')
-		FROM comments c WHERE c.state = 'held' ORDER BY c.created_at`)
+		FROM comments c WHERE c.state = 'held' ORDER BY c.created_at LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -382,20 +480,36 @@ func plural(n int, one, many string) string {
 }
 
 // AlertMessage is the alert email. The subject holds counts only.
-func AlertMessage(to string, list []Item, now time.Time, lastToday bool, every time.Duration) mail.Message {
+func AlertMessage(to string, list []Item, now time.Time, lastToday bool, every time.Duration, appeals ...AppealItem) mail.Message {
 	urgent := 0
 	for _, it := range list {
 		if it.Kind != KindAI && it.Category == 1 {
 			urgent++
 		}
 	}
-	subject := "Plain: " + plural(len(list), "new report", "new reports")
-	if urgent > 0 {
-		subject += fmt.Sprintf(", %d child safety", urgent)
+	var parts []string
+	if len(list) > 0 {
+		parts = append(parts, plural(len(list), "new report", "new reports"))
 	}
+	if urgent > 0 {
+		parts = append(parts, fmt.Sprintf("%d child safety", urgent))
+	}
+	if len(appeals) > 0 {
+		parts = append(parts, plural(len(appeals), "new appeal", "new appeals"))
+	}
+	subject := "Plain: " + strings.Join(parts, ", ")
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s. Plain's terms promise action within 24 hours of each.\n", plural(len(list), "new report", "new reports"))
+	if len(list) > 0 {
+		fmt.Fprintf(&b, "%s. Plain's terms promise action within 24 hours of each.\n", plural(len(list), "new report", "new reports"))
+	}
 	fmt.Fprintf(&b, "Run each command inside the service: railway ssh -- <command>\n")
+	if len(appeals) > 0 {
+		fmt.Fprintf(&b, "\n%s, answered within 14 days (plain-server appeals show <id>, then appeals uphold or reverse):\n",
+			plural(len(appeals), "new appeal", "new appeals"))
+		for _, a := range appeals {
+			b.WriteString(appealLine(a, now))
+		}
+	}
 	for i, it := range list {
 		if i == detailMax {
 			fmt.Fprintf(&b, "\nAnd %d more, one line each (plain-server reports show <id>):\n", len(list)-detailMax)
@@ -436,13 +550,13 @@ func writeItem(b *strings.Builder, it Item, now time.Time) {
 		fmt.Fprintf(b, "Messages report %s  %s  %s ago\n", it.ID, Categories[it.Category], Age(now, it.Received))
 		fmt.Fprintf(b, "  Reported: %s  (%s)\n", strings.Join(it.Reported, " "), plural(it.Items, "item", "items"))
 		fmt.Fprintf(b, "  The messages are private and are not in this email: open with reports show.\n")
-		fmt.Fprintf(b, "  plain-server reports show %s\n", it.ID)
+		fmt.Fprintf(b, "  plain-server reports show %s --kind message\n", it.ID)
 		ban := "<@handle>"
 		if len(it.Reported) == 1 && strings.HasPrefix(it.Reported[0], "@") {
 			ban = it.Reported[0]
 		}
 		fmt.Fprintf(b, "  plain-server ban %s --rule <1-9> --report %s\n", ban, it.ID)
-		fmt.Fprintf(b, "  plain-server reports close %s --outcome no_action|banned --note \"<why>\"\n", it.ID)
+		fmt.Fprintf(b, "  plain-server reports close %s --kind %s --outcome no_action|banned --note \"<why>\" --rev <n>\n", it.ID, it.Kind) // reports show: rev
 	case KindComment:
 		state := it.CommentState
 		switch {
@@ -455,67 +569,145 @@ func writeItem(b *strings.Builder, it Item, now time.Time) {
 		fmt.Fprintf(b, "  Comment %s on %s by %s  (%s)\n", it.Comment, devices.Safe(it.Host), it.Author, state)
 		fmt.Fprintf(b, "  Text: %s\n", devices.Safe(it.Text))
 		fmt.Fprintf(b, "  plain-server comments show %s\n", it.Comment)
-		fmt.Fprintf(b, "  plain-server comments remove %s --rule <1-11>\n", it.Comment)
-		if it.CommentState == "held" {
-			fmt.Fprintf(b, "  plain-server comments restore %s\n", it.Comment)
-		}
-		author := "<@handle>"
+		author, account := "<@handle>", "none"
 		if strings.HasPrefix(it.Author, "@") {
-			author = it.Author
+			author, account = it.Author, it.Author
+		}
+		rev := ""
+		if it.CommentState == "held" {
+			rev = " --rev <n>" // the hold's decision: comments show --json, event.rev
+		}
+		fmt.Fprintf(b, "  plain-server comments remove %s --account %s --rule <1-11>%s\n", it.Comment, account, rev)
+		if it.CommentState == "held" {
+			fmt.Fprintf(b, "  plain-server comments restore %s --account %s --rev <n>\n", it.Comment, account)
 		}
 		fmt.Fprintf(b, "  plain-server ban %s --rule <1-11> --comment-report %s\n", author, it.ID)
-		fmt.Fprintf(b, "  plain-server reports close %s --outcome no_action|banned --note \"<why>\"\n", it.ID)
+		fmt.Fprintf(b, "  plain-server reports close %s --kind %s --outcome no_action|banned --note \"<why>\" --rev <n>\n", it.ID, it.Kind) // reports show: rev
 	case KindAI:
 		fmt.Fprintf(b, "AI summary report %s  %s  %s  %s ago\n", it.ID, it.Feature, AIReasons[it.Reason], Age(now, it.Received))
 		fmt.Fprintf(b, "  The summary, the page and the search are the reporter's: open with reports show.\n")
-		fmt.Fprintf(b, "  plain-server reports show %s\n", it.ID)
-		fmt.Fprintf(b, "  plain-server reports close %s --outcome no_action --note \"<what changes>\"\n", it.ID)
+		fmt.Fprintf(b, "  plain-server reports show %s --kind ai\n", it.ID)
+		fmt.Fprintf(b, "  plain-server reports close %s --kind ai --outcome no_action --note \"<what changes>\" --rev <n>\n", it.ID) // reports show: rev
 	}
 }
 
-// DigestMessage is the daily digest.
-func DigestMessage(to string, open []Item, held []Held, now time.Time, staleAfter time.Duration) mail.Message {
-	var b strings.Builder
-	subject := "Plain: " + plural(len(open), "open report", "open reports")
-	late := 0
-	var oldest time.Time
+// digestData is what the daily digest says: the first digestLines of each
+// list, and the counts, the oldest and the late ones over all of them.
+type digestData struct {
+	open         []Item
+	openTotal    int
+	openLate     int
+	openOldest   time.Time
+	held         []Held
+	heldTotal    int
+	appeals      []AppealItem
+	appealsTotal int
+	overdue      int
+}
+
+// loadDigest reads the digest's data without loading every case: counts
+// and the oldest come from the database, and each list is cut to
+// digestLines there.
+func loadDigest(ctx context.Context, q *pgxpool.Pool, now time.Time, staleAfter time.Duration) (digestData, error) {
+	var d digestData
+	var oldest *time.Time
+	if err := q.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE t <= $1), min(t) FROM (
+			SELECT received_at AS t FROM reports WHERE state = 'open'
+			UNION ALL SELECT created_at FROM comment_reports WHERE state = 'open'
+			UNION ALL SELECT received_at FROM ai_reports WHERE state = 'open') x`, now.Add(-staleAfter)).
+		Scan(&d.openTotal, &d.openLate, &oldest); err != nil {
+		return d, err
+	}
+	if oldest != nil {
+		d.openOldest = *oldest
+	}
+	open, err := openOldest(ctx, q, digestLines)
+	if err != nil {
+		return d, err
+	}
+	sort.SliceStable(open, func(i, j int) bool { return open[i].Received.Before(open[j].Received) })
+	d.open = open[:min(len(open), digestLines)]
+	if err := q.QueryRow(ctx, `SELECT count(*) FROM comments WHERE state = 'held'`).Scan(&d.heldTotal); err != nil {
+		return d, err
+	}
+	if d.held, err = heldOldest(ctx, q, digestLines); err != nil {
+		return d, err
+	}
+	if err := q.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE at <= $1) FROM mod_appeals WHERE state = 'waiting'`,
+		now.Add(-AppealOverdue)).Scan(&d.appealsTotal, &d.overdue); err != nil {
+		return d, err
+	}
+	d.appeals, err = Appeals(ctx, q, false, digestLines)
+	return d, err
+}
+
+// DigestMessage is the daily digest of the lists as given.
+func DigestMessage(to string, open []Item, held []Held, now time.Time, staleAfter time.Duration, appeals ...AppealItem) mail.Message {
+	d := digestData{open: open, openTotal: len(open), held: held, heldTotal: len(held), appeals: appeals, appealsTotal: len(appeals)}
 	for _, it := range open {
 		if now.Sub(it.Received) >= staleAfter {
-			late++
+			d.openLate++
 		}
-		if oldest.IsZero() || it.Received.Before(oldest) {
-			oldest = it.Received
+		if d.openOldest.IsZero() || it.Received.Before(d.openOldest) {
+			d.openOldest = it.Received
 		}
+	}
+	for _, a := range appeals {
+		if now.Sub(a.At) >= AppealOverdue {
+			d.overdue++
+		}
+	}
+	d.open, d.held, d.appeals = open[:min(len(open), digestLines)], held[:min(len(held), digestLines)], appeals[:min(len(appeals), digestLines)]
+	return digestMessage(to, d, now, staleAfter)
+}
+
+func digestMessage(to string, d digestData, now time.Time, staleAfter time.Duration) mail.Message {
+	var b strings.Builder
+	open, held, appeals := d.open, d.held, d.appeals
+	late, oldest, overdue := d.openLate, d.openOldest, d.overdue
+	subject := "Plain: " + plural(d.openTotal, "open report", "open reports")
+	if len(appeals) > 0 {
+		subject += ", " + plural(d.appealsTotal, "appeal waiting", "appeals waiting")
+	}
+	if overdue > 0 {
+		subject += fmt.Sprintf(", %d overdue", overdue)
 	}
 	if late > 0 {
 		subject += fmt.Sprintf(", %d past %d hours", late, int(staleAfter/time.Hour))
 		fmt.Fprintf(&b, "LATE: %s past %d hours. The 24-hour promise breaks soon; act on them first.\n\n",
 			plural(late, "report is", "reports are"), int(staleAfter/time.Hour))
 	}
-	if len(open) > 0 {
-		fmt.Fprintf(&b, "%s, oldest %d hours.\n", plural(len(open), "open report", "open reports"), int(now.Sub(oldest)/time.Hour))
-		for i, it := range open {
-			if i == digestLines {
-				fmt.Fprintf(&b, "  and %d more: plain-server reports list\n", len(open)-digestLines)
-				break
-			}
+	if d.openTotal > 0 {
+		fmt.Fprintf(&b, "%s, oldest %d hours.\n", plural(d.openTotal, "open report", "open reports"), int(now.Sub(oldest)/time.Hour))
+		for _, it := range open {
 			mark := ""
 			if now.Sub(it.Received) >= staleAfter {
 				mark = "  LATE"
 			}
 			fmt.Fprintf(&b, "  %s  %-7s  %s%s\n", it.ID, it.Kind, Age(now, it.Received), mark)
 		}
+		if d.openTotal > len(open) {
+			fmt.Fprintf(&b, "  and %d more: plain-server reports list\n", d.openTotal-len(open))
+		}
 	} else {
 		b.WriteString("No open reports.\n")
 	}
-	if len(held) > 0 {
-		fmt.Fprintf(&b, "\n%s on hold, hidden until you restore or remove:\n", plural(len(held), "comment", "comments"))
-		for i, h := range held {
-			if i == digestLines {
-				fmt.Fprintf(&b, "  and %d more: plain-server comments held\n", len(held)-digestLines)
-				break
-			}
+	if d.heldTotal > 0 {
+		fmt.Fprintf(&b, "\n%s on hold, hidden until you restore or remove:\n", plural(d.heldTotal, "comment", "comments"))
+		for _, h := range held {
 			fmt.Fprintf(&b, "  %s  %s  %s\n", h.ID, devices.Safe(h.Host), plural(h.OpenReports, "open report", "open reports"))
+		}
+		if d.heldTotal > len(held) {
+			fmt.Fprintf(&b, "  and %d more: plain-server comments held\n", d.heldTotal-len(held))
+		}
+	}
+	if len(appeals) > 0 {
+		fmt.Fprintf(&b, "\n%s, oldest %s (answer within 14 days):\n", plural(d.appealsTotal, "appeal waiting", "appeals waiting"), Age(now, appeals[0].At))
+		for _, a := range appeals {
+			b.WriteString(appealLine(a, now))
+		}
+		if d.appealsTotal > len(appeals) {
+			fmt.Fprintf(&b, "  and %d more: plain-server appeals list\n", d.appealsTotal-len(appeals))
 		}
 	}
 	b.WriteString("\nplain-server reports summary, then reports list and reports show <id>. Run inside the service: railway ssh -- <command>\n")

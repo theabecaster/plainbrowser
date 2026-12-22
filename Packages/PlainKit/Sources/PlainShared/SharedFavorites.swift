@@ -24,9 +24,17 @@ public enum AppGroup {
         guard let identifier else { return nil }
         return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: identifier)
     }
+
+    #if DEBUG
+    /// The group's real folder even in an isolated run: only the countdown card probe uses it, so
+    /// a design proof's card (in the widget extension, which is never isolated) finds its record.
+    public static var realContainerURLForProbe: URL? {
+        identifier.flatMap { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) }
+    }
+    #endif
 }
 
-/// A favorite as the widgets, the Open Favorite intent and Spotlight see it: a name and a page.
+/// A favorite as the widgets and the Open Favorite intent see it: a name and a page.
 public struct SharedFavorite: Hashable, Sendable, Codable, Identifiable {
     public var url: URL
     public var title: String
@@ -45,7 +53,7 @@ public struct SharedFavorite: Hashable, Sendable, Codable, Identifiable {
         self.icon = icon
     }
 
-    /// The same favorite without its icon (what Spotlight takes).
+    /// The same favorite without its icon.
     public var withoutIcon: SharedFavorite {
         var copy = self
         copy.icon = nil
@@ -153,24 +161,46 @@ public struct SearchWidgetContent: Hashable, Sendable {
     /// The medium widget's row holds four 44 pt targets with their names.
     public static let favoriteSlots = 4
 
+    /// How long a widget that could not read the file waits to read it again (bug audit W13). The
+    /// app reloads the widget only when the list changes, so without a retry one failed read
+    /// (before the first unlock, say) would leave it empty until the next change. A quarter hour
+    /// is about as often as WidgetKit's budget lets a widget refresh all day.
+    public static let retryAfterFailedRead: TimeInterval = 15 * 60
+
     public var favorites: [SharedFavorite]
     /// The shown favorites' icons (PNG), by favorite id; a favorite without one shows its monogram.
     public var icons: [String: Data]
+    /// The file is there but could not be read: the list is unknown, not empty.
+    public var readFailed: Bool
 
-    public init(favorites: [SharedFavorite], icons: [String: Data] = [:]) {
+    public init(favorites: [SharedFavorite], icons: [String: Data] = [:], readFailed: Bool = false) {
         self.favorites = Array(favorites.prefix(Self.favoriteSlots))
         let shown = Set(self.favorites.map(\.id))
         self.icons = icons.filter { shown.contains($0.key) }
+        self.readFailed = readFailed
     }
 
     /// From the App Group file (empty when there is none), with the icons of the favorites shown.
     public init(file: SharedFavoritesFile?) {
-        let favorites = Array((file?.read() ?? []).prefix(Self.favoriteSlots))
+        // No file yet is an empty list (the app writes one and reloads the widget); any other
+        // failure (a file the lock keeps closed, a damaged one) is a failed read.
+        var failed = false
+        var read: [SharedFavorite]?
+        if let file {
+            do {
+                read = try JSONDecoder().decode([SharedFavorite].self, from: Data(contentsOf: file.url))
+            } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+                read = nil
+            } catch {
+                failed = true
+            }
+        }
+        let favorites = Array((read ?? []).prefix(Self.favoriteSlots))
         var icons: [String: Data] = [:]
         for favorite in favorites {
             if let data = file?.iconData(for: favorite) { icons[favorite.id] = data }
         }
-        self.init(favorites: favorites, icons: icons)
+        self.init(favorites: favorites, icons: icons, readFailed: failed)
     }
 
     /// The widget gallery's sample, before the user has favorites of their own.

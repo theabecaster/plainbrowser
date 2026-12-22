@@ -18,6 +18,8 @@ struct CardScannerView: UIViewControllerRepresentable {
     @MainActor static var isSupported: Bool { DataScannerViewController.isSupported }
 
     let onRead: (CardScan.Reading) -> Void
+    /// The camera could not start: the screen closes instead of asking for a card it can't see.
+    var onFailed: () -> Void = {}
 
     func makeCoordinator() -> Coordinator { Coordinator(onRead: onRead) }
 
@@ -28,7 +30,13 @@ struct CardScannerView: UIViewControllerRepresentable {
             isHighlightingEnabled: false
         )
         scanner.delegate = context.coordinator
-        try? scanner.startScanning()
+        do {
+            try scanner.startScanning()
+        } catch {
+            // Bug audit W11: the hint stayed up over a camera that never started. After this
+            // view update, not inside it.
+            Task { @MainActor [onFailed] in onFailed() }
+        }
         return scanner
     }
 
@@ -95,6 +103,8 @@ struct CardScannerScreen: View {
                     // The read is invisible until the form shows it: a success tap as it lands.
                     Haptic.success.play()
                     finish(reading)
+                } onFailed: {
+                    finish(nil)
                 }
                 .ignoresSafeArea()
             } else if cameraAllowed == false {

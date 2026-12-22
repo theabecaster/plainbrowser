@@ -1,5 +1,6 @@
 import Foundation
 import MessagesCore
+import Synchronization
 
 extension MessagesService {
     /// A working in-memory Messages with fixed people and conversations, for UI work and UI tests
@@ -10,6 +11,36 @@ extension MessagesService {
     public static func preview(signedIn: Bool = true) -> MessagesService {
         MessagesService(backend: PreviewBackend(signedIn: signedIn))
     }
+
+    #if DEBUG
+    /// Preview only (tests): a new DM's list publish waits until `false` releases it.
+    public func debugPreviewHoldNewDMList(_ hold: Bool) async {
+        await (backend as? PreviewBackend)?.debugHoldNewDMList(hold)
+    }
+
+    /// Preview only (tests): whether a new DM's list publish is being held now.
+    public func debugPreviewHoldsNewDM() async -> Bool {
+        await (backend as? PreviewBackend)?.heldNewDMList ?? false
+    }
+
+    /// Preview only (tests): a friend with no chat yet; its account id.
+    public func debugPreviewFriendWithoutChat() async -> String? {
+        await (backend as? PreviewBackend)?.debugFriendWithoutChat()
+    }
+
+    /// Preview only (tests): the chat with Plain Team (`accountID`, its pinned key `accountKey`),
+    /// deleted here and started again: listed, cleared, no message in it.
+    public func debugPreviewPlainTeamChatStartedAgain(conversationID: String, accountID: String, accountKey: String) async {
+        await (backend as? PreviewBackend)?.debugPlainTeamChatStartedAgain(conversationID: conversationID, accountID: accountID, accountKey: accountKey)
+    }
+
+    /// Preview only (tests): the chat with Plain Team as it starts, its `welcome` at `date` its only message.
+    public func debugPreviewPlainTeamChat(conversationID: String, accountID: String, accountKey: String, welcome: String, date: Date) async {
+        await (backend as? PreviewBackend)?.debugPlainTeamChatStartedAgain(
+            conversationID: conversationID, accountID: accountID, accountKey: accountKey, welcome: welcome, date: date
+        )
+    }
+    #endif
 }
 
 /// The fixtures behind `MessagesService.preview()`. Times are relative to its creation, so
@@ -27,13 +58,20 @@ actor PreviewBackend: MessagesBackend {
     private var order: [String] = []
     private var byID: [String: Conversation] = [:]
     private var outgoingWaiting: Set<String> = []
+    /// Friends whose chat was deleted: still friends (api §8 "Friends").
+    private var friendsWithoutChats: [Friend] = []
     private var blocked: Set<String> = []
     private var drafts: [String: String] = [:]
+    /// Plain Team's pinned key: none, unless a test gives the preview a chat with it.
+    private var plainTeamKey: String?
+
+    func plainTeamAccountKey() async -> String? { plainTeamKey }
     private var receipts = true
     private var groupMembers: [String: [GroupMember]] = [:]
     private var groupPhotos: [String: ProfilePhotoFile] = [:]
     private var method: SignInMethod?
     private var profile = MessagesProfile()
+    private nonisolated let latestProfile = Mutex(MessagesProfile())
     private var minted: [Invite] = []
     private var continuations: [UUID: AsyncStream<MessagesBackendEvent>.Continuation] = [:]
     private let directory: [String: Friend]
@@ -135,7 +173,10 @@ actor PreviewBackend: MessagesBackend {
             message(c3, sender(ana), minutesAgo: 1490, .text("Me. And a spare.")),
             message(c3, me, minutesAgo: 1480, .text("I have the car until Sunday.")),
             message(c3, sender(eli), minutesAgo: 1300, .text("Count me in"),
-                    reactions: [.init(emoji: "👍", count: 2, includesMe: true, senders: [Self.me.id, ana.id])]),
+                    reactions: [
+                        .init(emoji: "👍", count: 2, includesMe: true, senders: [Self.me.id, ana.id]),
+                        .init(emoji: "❤️", count: 1, includesMe: false, senders: [dario.id]),
+                    ]),
         ])
 
         let c4 = id(24)
@@ -185,6 +226,9 @@ actor PreviewBackend: MessagesBackend {
     private func remove(_ key: UUID) { continuations[key] = nil }
 
     private func emit(_ event: MessagesBackendEvent) {
+        if case .profile(let value) = event {
+            latestProfile.withLock { $0 = value }
+        }
         for c in continuations.values { c.yield(event) }
     }
 
@@ -204,7 +248,12 @@ actor PreviewBackend: MessagesBackend {
                 FriendRequest(id: c.summary.id, direction: .incoming, from: $0, preview: c.summary.preview, receivedAt: c.summary.lastActivity)
             }
         }))
-        emit(.friends(accepted.compactMap(\.peer).sorted { $0.handle < $1.handle }))
+        var friends = accepted.compactMap(\.peer)
+        friends += friendsWithoutChats.filter { person in !friends.contains { $0.id == person.id } }
+        #if DEBUG
+        friends += friendsWithoutChat.filter { person in !friends.contains { $0.id == person.id } }
+        #endif
+        emit(.friends(friends.sorted { $0.handle < $1.handle }))
         emit(.blocked(blocked))
     }
 
@@ -245,10 +294,89 @@ actor PreviewBackend: MessagesBackend {
         touch(conversationID)
     }
 
+    #if DEBUG
+    // MARK: Tests
+
+    /// Recorded `setVisible` calls, in order (`MessagesAdapterTests`).
+    private(set) var visibilityCallsForTests: [(visible: Bool, conversationID: String)] = []
+    /// Recorded `setTyping` calls, in order (`MessagesAdapterTests`).
+    private(set) var typingCallsForTests: [(typing: Bool, conversationID: String)] = []
+
+    /// The conversation's history grown to `count` messages, older than what it holds: text
+    /// short and long from its members and the user, every fifth with a reaction, every seventh a
+    /// reply (the chat-send-scroll lane's cost tests: a long chat on the real adapter path).
+    func growForTests(conversationID: String, to count: Int) {
+        guard var c = byID[conversationID], c.messages.count < count else { return }
+        let me = MessageItem.Sender(accountID: Self.me.id, handle: Self.me.handle, isMe: true)
+        let people = directory.values.sorted { $0.handle < $1.handle }.prefix(3).map {
+            MessageItem.Sender(accountID: $0.id, handle: $0.handle, name: $0.name, isMe: false)
+        }
+        let lines = [
+            "On my way", "Did anyone check the weather for Sunday?", "Yes",
+            "That makes sense. I think the second loop is better, the climb is shorter and the view at the top is the same.",
+        ]
+        let oldest = c.messages.first?.sentAt ?? start
+        let added = count - c.messages.count
+        var older: [MessageItem] = []
+        older.reserveCapacity(added)
+        for index in 0..<added {
+            let from = index % 4 == 0 ? me : people[index % people.count]
+            let reply = index % 7 == 6 ? older.last.map { MessageItem.ReplyQuote(messageID: $0.id, sender: $0.sender, text: $0.text) } : nil
+            older.append(MessageItem(
+                id: UUID().uuidString.lowercased(), conversationID: conversationID, sender: from,
+                sentAt: oldest.addingTimeInterval(-Double(added - index) * 60), content: .text(lines[index % lines.count]), reply: reply,
+                reactions: index % 5 == 2 ? [.init(emoji: "👍", count: 1, includesMe: false, senders: [people[0].accountID])] : [],
+                delivery: from.isMe ? .read : nil
+            ))
+        }
+        c.messages = older + c.messages
+        byID[conversationID] = c
+        touch(conversationID)
+    }
+
+    /// A message from one of the people comes in.
+    @discardableResult
+    func receiveForTests(_ content: MessageItem.Content, in conversationID: String) -> String? {
+        guard var c = byID[conversationID], let person = directory.values.sorted(by: { $0.handle < $1.handle }).first else { return nil }
+        let id = UUID().uuidString.lowercased()
+        c.messages.append(MessageItem(
+            id: id, conversationID: conversationID, sender: .init(accountID: person.id, handle: person.handle, name: person.name, isMe: false),
+            sentAt: Date(), content: content
+        ))
+        byID[conversationID] = c
+        touch(conversationID)
+        return id
+    }
+
+    /// The user's newest message there.
+    func lastOwnForTests(in conversationID: String) -> String? {
+        byID[conversationID]?.messages.last { $0.sender.isMe }?.id
+    }
+
+    /// One of the user's messages as the server has it now (`.failed`: a send that did not go).
+    func setDeliveryForTests(_ delivery: MessageItem.Delivery, messageID: String, in conversationID: String) {
+        try? change(messageID, in: conversationID) { $0.delivery = delivery }
+    }
+
+    /// Running countdown override for `MessagesAdapterTests` (`countdownStart(in:)`).
+    private var runningCountdownForTests: [String: RunningCountdown] = [:]
+
+    /// A countdown running in the chat until `end`: another member's (`mine: false`), or this
+    /// account's own.
+    func setRunningCountdownEndForTests(_ end: Date?, mine: Bool = false, in conversationID: String) {
+        let sender = mine ? Self.me.id : "00000000-0000-0000-0000-00000000a0a0"
+        runningCountdownForTests[conversationID.lowercased()] = end.map {
+            RunningCountdown(messageID: UUID().uuidString.lowercased(), start: Date(), end: $0, sender: sender)
+        }
+        touch(conversationID)
+    }
+    #endif
+
     // MARK: MessagesBackend
 
     nonisolated var apiBaseURL: URL { URL(string: "https://api.dev.plainbrowser.com")! }
     nonisolated var clientHeader: String { "ios/0/\(MessagesRules.protocolVersion)" }
+    nonisolated var publishedProfile: MessagesProfile { latestProfile.withLock { $0 } }
 
     /// The fixtures have no server: every request is offline.
     func authorizedData(for request: URLRequest) throws -> (Data, HTTPURLResponse) {
@@ -256,7 +384,21 @@ actor PreviewBackend: MessagesBackend {
         throw MessagesError.offline
     }
 
+    func accountData(for request: URLRequest) throws -> (Data, HTTPURLResponse) {
+        guard account.account != nil || account == .banned else { throw MessagesError.notSignedIn }
+        throw MessagesError.offline
+    }
+
     func setActive(_ active: Bool) {}
+
+    func runningCountdown(conversationID: String) async -> RunningCountdown? {
+        #if DEBUG
+        if let running = runningCountdownForTests[conversationID.lowercased()], running.end > Date() {
+            return running
+        }
+        #endif
+        return nil
+    }
 
     func appleNonce(purpose: AuthPurpose) throws -> String { Base64URL.encode(Crypto.random32()) }
 
@@ -314,8 +456,10 @@ actor PreviewBackend: MessagesBackend {
         order = []
         drafts = [:]
         method = nil
+        profile = MessagesProfile()
         emit(.account(account))
         emit(.signInMethod(nil))
+        emit(.profile(profile))
         emit(.codeFingerprint(nil))
         emit(.connection(.offline))
         publishLists()
@@ -341,9 +485,52 @@ actor PreviewBackend: MessagesBackend {
         )
         order.append(id)
         outgoingWaiting.insert(id)
+        #if DEBUG
+        // A test holds the list a beat behind the new DM's id, as the engine's next publish is.
+        if holdsNewDMList {
+            heldNewDMList = true
+            return id
+        }
+        #endif
         publishLists()
         return id
     }
+
+    #if DEBUG
+    /// Test hooks (`MessagesService.debugPreview…`): a new DM's list publish waits until released,
+    /// and a person from the directory is a friend with no chat yet.
+    private var holdsNewDMList = false
+    private(set) var heldNewDMList = false
+    private var friendsWithoutChat: [Friend] = []
+
+    func debugHoldNewDMList(_ hold: Bool) {
+        holdsNewDMList = hold
+        if !hold, heldNewDMList {
+            heldNewDMList = false
+            publishLists()
+        }
+    }
+
+    func debugPlainTeamChatStartedAgain(conversationID: String, accountID: String, accountKey: String, welcome: String? = nil, date: Date = Date()) {
+        var summary = ConversationSummary(
+            id: conversationID, kind: .dm, title: "Plain Team",
+            peer: Friend(id: accountID, handle: "plain.team", name: "Plain Team", conversationID: conversationID), preview: welcome, lastActivity: date
+        )
+        summary.wasCleared = welcome == nil
+        byID[conversationID] = Conversation(summary: summary, messages: [])
+        order.append(conversationID)
+        plainTeamKey = accountKey
+        publishLists()
+    }
+
+    func debugFriendWithoutChat() -> String? {
+        let chatting = Set(byID.values.compactMap { $0.summary.peer?.id })
+        guard let person = directory.values.sorted(by: { $0.handle < $1.handle }).first(where: { !chatting.contains($0.id) && !blocked.contains($0.id) }) else { return nil }
+        friendsWithoutChat.append(person)
+        publishLists()
+        return person.id
+    }
+    #endif
 
     func accept(requestID: String) throws {
         guard byID[requestID] != nil else { throw MessagesError.notFound }
@@ -418,6 +605,44 @@ actor PreviewBackend: MessagesBackend {
     func confirmAccountSwitch() {}
     func cancelAccountSwitch() {}
     func backgroundRefresh() {}
+
+    // Use Another Device: the fixtures' answers (key-recovery-design §4).
+    func refreshJoinAvailability() { emit(.joinAvailability(PreviewJoin.availability)) }
+
+    func startJoinCode(isPad: Bool) async {
+        emit(.joinCode(.code(text: PreviewJoin.sampleCode, generation: 1, didFail: false)))
+        guard PreviewJoin.autoAllow else { return }
+        try? await Task.sleep(for: .seconds(PreviewJoin.autoAllowAfter))
+        emit(.joinCode(.bringing))
+        try? await Task.sleep(for: .seconds(1.2))
+        emit(.joinCode(.idle))
+        PreviewJoin.finish(self)
+    }
+
+    func stopJoinCode() { emit(.joinCode(.idle)) }
+
+    /// The fixture's scan landed: Messages is ready, the chats there.
+    func finishPreviewJoin() {
+        account = .ready(Self.me)
+        emit(.account(account))
+    }
+    func refreshLiveJoins() {
+        if PreviewJoin.pendingRow {
+            emit(.pendingJoins([PendingJoin(id: "preview-join", isPad: false, expiresAt: Date().addingTimeInterval(600))]))
+        }
+    }
+
+    func inspectJoin(text: String) throws(JoinRefusal) -> JoinRequest {
+        if let refusal = PreviewJoin.refusal { throw refusal }
+        return JoinRequest(joinID: "preview-join", isPad: false, text: text)
+    }
+
+    func allowJoin(_ request: JoinRequest) async throws(JoinRefusal) -> JoinOutcome {
+        try? await Task.sleep(for: .seconds(1.5))
+        emit(.pendingJoins([]))
+        return .done
+    }
+
     func reauthenticateWithApple(identityToken: String, authorizationCode: String, nonce: String) {}
 
     func setProfile(_ value: MessagesProfile) {
@@ -480,12 +705,35 @@ actor PreviewBackend: MessagesBackend {
 
     func report(
         conversationID: String, category: Int, note: String, reportedAccountIDs: [String], chosenMessageIDs: [String],
-        contextMessageIDs: [String], seenThroughSeq: Int64?
+        contextMessageIDs: [String], seenThroughSeq: Int64?, profile: ReportedProfile?
     ) throws -> Bool {
-        guard let c = byID[conversationID], chosenMessageIDs.allSatisfy({ id in c.messages.contains { $0.id == id } }) else {
+        if profile != nil, chosenMessageIDs.isEmpty { return true }
+        guard let c = byID[conversationID], chosenMessageIDs.allSatisfy({ id in
+            if let reaction = ReportedReactionID.parse(id) { return reportableReaction(reaction, conversationID: conversationID) != nil }
+            return c.messages.contains { $0.id == id }
+        }) else {
             throw MessagesError.notFound
         }
         return true
+    }
+
+    func reportableNoticeIDs(in conversationID: String) -> Set<String> {
+        Set(byID[conversationID]?.messages.filter { message in
+            switch message.content {
+            case .notice(.renamed), .notice(.photoChanged): !message.sender.isMe
+            default: false
+            }
+        }.map(\.id) ?? [])
+    }
+
+    func reportableReaction(_ reaction: ReportedReactionID.Parts, conversationID: String) -> Date? {
+        let reactor = reaction.reactorID.lowercased()
+        guard let message = byID[conversationID]?.messages.first(where: { $0.id.lowercased() == reaction.messageID.lowercased() }),
+              message.sender.accountID.lowercased() == reaction.authorID.lowercased(),
+              message.reactions.contains(where: { $0.emoji == reaction.emoji && $0.senders.contains { $0.lowercased() == reactor } }),
+              reactor != Self.me.id.lowercased()
+        else { return nil }
+        return message.sentAt
     }
 
     func readReceipts() -> Bool { receipts }
@@ -567,7 +815,7 @@ actor PreviewBackend: MessagesBackend {
         return true
     }
 
-    func messages(conversationID: String, limit: Int) -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64) {
+    func messages(conversationID: String, limit: Int) -> (items: [MessageItem], hasEarlier: Bool, latestSeq: Int64, newestPage: String?) {
         var all = byID[conversationID]?.messages ?? []
         // A quote of a hidden message says so, as the engine's do.
         let hidesMedia = byID[conversationID]?.summary.hidesMedia ?? false
@@ -580,7 +828,9 @@ actor PreviewBackend: MessagesBackend {
             }
         }.map(\.id))
         for index in all.indices where all[index].reply.map({ hidden.contains($0.messageID) }) == true { all[index].reply?.isHidden = true }
-        return (Array(all.suffix(limit)), all.count > limit, Int64(all.count))
+        let window = Array(all.suffix(limit))
+        let page = min(limit, MessagesThread.pageSize)
+        return (window, all.count > limit, Int64(all.count), window.count > page ? window[window.count - page].id : nil)
     }
 
     func sendDueNow(within seconds: TimeInterval) -> Bool { true }
@@ -588,6 +838,10 @@ actor PreviewBackend: MessagesBackend {
     func conversationID(forPushThread thread: String) -> String? { nil }
 
     func keepNotificationReply(_ text: String, conversationID: String?, pushThread: String) -> Bool { false }
+
+    func replyFromNotification(
+        _ text: String, conversationID: String?, pushThread: String, originAccount: String?, within seconds: TimeInterval
+    ) -> NotificationReplyOutcome { .notKept }
 
     @discardableResult
     func send(_ message: OutgoingMessage, id: String, sentAt: Date, conversationID: String) -> Bool {
@@ -626,6 +880,11 @@ actor PreviewBackend: MessagesBackend {
     }
 
     func unsend(messageID: String, conversationID: String) throws {
+        _ = try unsendOutcome(messageID: messageID, conversationID: conversationID)
+    }
+
+    @discardableResult
+    func unsendOutcome(messageID: String, conversationID: String) throws -> Bool {
         try change(messageID, in: conversationID) { item in
             guard item.canUnsend else { throw MessagesError.tooLate }
             item.content = .unsent
@@ -633,6 +892,26 @@ actor PreviewBackend: MessagesBackend {
             item.reply = nil
             item.canEdit = false
             item.canUnsend = false
+        }
+        return true
+    }
+
+    /// Who reacted with what (reaction-who), as the engine's read gives it: each reaction's people,
+    /// in the order they reacted. Ids in lowercase, as the service passes them.
+    func reactors(conversationID: String, messageID: String) -> [MessageItem.Reaction] {
+        let conversation = byID[conversationID] ?? byID.first { $0.key.lowercased() == conversationID }?.value
+        guard let item = conversation?.messages.first(where: { $0.id.lowercased() == messageID }) else { return [] }
+        return item.reactions.compactMap { reaction in
+            var reaction = reaction
+            // Nobody this account blocked, as the engine's read.
+            reaction.senders.removeAll { blocked.contains($0) }
+            reaction.count = reaction.senders.count
+            guard reaction.count > 0 else { return nil }
+            reaction.people = reaction.senders.compactMap { id in
+                if id == Self.me.id { return MessageItem.Sender(accountID: id, handle: Self.me.handle, isMe: true) }
+                return directory.values.first { $0.id == id }.map { MessageItem.Sender(accountID: $0.id, handle: $0.handle, name: $0.name, isMe: false) }
+            }
+            return reaction
         }
     }
 
@@ -663,8 +942,16 @@ actor PreviewBackend: MessagesBackend {
     func loadAttachment(messageID: String, index: Int, conversationID: String) {}
 
     func deleteLocally(messageID: String, conversationID: String) {
+        _ = deleteLocallyOutcome(messageID: messageID, conversationID: conversationID)
+    }
+
+    @discardableResult
+    func deleteLocallyOutcome(messageID: String, conversationID: String) -> Bool {
+        let before = byID[conversationID]?.messages.count ?? 0
         byID[conversationID]?.messages.removeAll { $0.id == messageID }
-        touch(conversationID)
+        let removed = (byID[conversationID]?.messages.count ?? 0) < before
+        if removed { touch(conversationID) }
+        return removed
     }
 
     func draft(conversationID: String) -> String { drafts[conversationID] ?? "" }
@@ -681,10 +968,17 @@ actor PreviewBackend: MessagesBackend {
     }
 
     func setVisible(_ visible: Bool, conversationID: String) {
+        #if DEBUG
+        visibilityCallsForTests.append((visible, conversationID))
+        #endif
         if visible { markRead(conversationID: conversationID) }
     }
 
-    func setTyping(_ typing: Bool, conversationID: String) {}
+    func setTyping(_ typing: Bool, conversationID: String) {
+        #if DEBUG
+        typingCallsForTests.append((typing, conversationID))
+        #endif
+    }
 
     func setMuted(until: Date?, conversationID: String) throws {
         guard byID[conversationID] != nil else { throw MessagesError.notFound }
@@ -693,7 +987,18 @@ actor PreviewBackend: MessagesBackend {
     }
 
     func setPinned(_ pinned: Bool, conversationID: String) {
+        guard byID[conversationID]?.summary.isPinned != pinned else { return }
+        let next = (byID.values.compactMap(\.summary.pinOrder).max() ?? -1) + 1
         byID[conversationID]?.summary.isPinned = pinned
+        byID[conversationID]?.summary.pinOrder = pinned ? next : nil
+        publishLists()
+    }
+
+    func setPinOrder(_ conversationIDs: [String]) {
+        let pins = byID.values.filter { $0.summary.pinOrder != nil }.sorted { $0.summary.pinOrder! < $1.summary.pinOrder! }.map(\.summary.id)
+        for (i, id) in MessagesEngine.orderedPins(pins, by: conversationIDs).enumerated() {
+            byID[id]?.summary.pinOrder = i
+        }
         publishLists()
     }
 
@@ -717,7 +1022,26 @@ actor PreviewBackend: MessagesBackend {
         return true
     }
 
+    // The preview world has no gallery of its own: the interface's fixtures model has one.
+    func galleryPage(_ tab: GalleryTab, conversationID: String, after cursor: GalleryCursor?, includeHidden: Bool) -> GalleryPage {
+        GalleryPage(items: [], next: nil)
+    }
+
+    func galleryPinned(_ tab: GalleryTab, conversationID: String, includeHidden: Bool) -> [GalleryItem] { [] }
+
+    func galleryItem(key: String, conversationID: String) -> GalleryItem? { nil }
+
+    func setGalleryPinned(_ pinned: Bool, key: String, conversationID: String) -> Bool { false }
+
+    func packageMentions(key: String) -> [PackageMention] { [] }
+
     func deleteConversation(conversationID: String) throws {
+        // A friend stays one with no chat (api §8 "Friends"), as the engine keeps the server's list.
+        if let c = byID[conversationID], !c.isRequest, !outgoingWaiting.contains(conversationID), c.summary.kind == .dm, var peer = c.summary.peer {
+            peer.conversationID = nil
+            friendsWithoutChats.removeAll { $0.id == peer.id }
+            friendsWithoutChats.append(peer)
+        }
         byID[conversationID] = nil
         order.removeAll { $0 == conversationID }
         drafts[conversationID] = nil

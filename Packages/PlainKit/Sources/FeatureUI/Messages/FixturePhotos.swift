@@ -62,7 +62,7 @@ public enum FixturePhotos {
     }
 
     /// A 320-pixel square portrait in one hue: a soft wash, a head and shoulders lighter on it.
-    static func portrait(hue: CGFloat) -> Data? {
+    public static func portrait(hue: CGFloat) -> Data? {
         let side = CGFloat(FixedChoices.profilePhotoSide)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1

@@ -233,17 +233,16 @@ extension MessagesEngine {
     /// (`owedSQL`). Only the statement: nothing here changes what a conversation is on this
     /// device, so a request whose Accept never got its answer stays a request, for the person.
     func sendOwedAccepts() async {
-        guard let store, !owedAcceptsRunning else { return }
-        owedAcceptsRunning = true
-        defer { owedAcceptsRunning = false }
-        let epoch = sessionEpoch
+        guard let s = scope, let store = s.store, !s.owedAcceptsRunning else { return }
+        s.owedAcceptsRunning = true
+        defer { s.owedAcceptsRunning = false }
         let owed = (try? await store.read { db in
             try Row.fetchAll(
                 db, sql: "SELECT c.server_id, c.accept_owed FROM conversation c WHERE \(Self.owedSQL) LIMIT ?", arguments: [FixedChoices.messagesRequestRecheckLimit]
             ).map { (id: $0["server_id"] as String, mark: $0["accept_owed"] as Int64) }
         }) ?? []
         for row in owed {
-            guard epoch == sessionEpoch else { return }
+            guard s.live else { return }
             if let id = ID16(uuidString: row.id) { await sendOwedAccept(id, mark: row.mark) }
         }
     }

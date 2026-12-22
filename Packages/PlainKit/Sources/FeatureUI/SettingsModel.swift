@@ -194,12 +194,22 @@ public final class SettingsModel {
         let store = store
         writes.enqueue({ [weak self] in
             let stored = try await store.settings()
-            await self?.apply(stored, ifUnchangedSince: mark)
+            // Unread, the custom engine on offer stays as it is; the settings still come back.
+            let savedCustom: SearchEngine?? = try? await store.savedCustomSearchEngine()
+            await self?.apply(stored, customEngine: savedCustom, ifUnchangedSince: mark)
         }, onError: { _ in })
     }
 
-    private func apply(_ stored: BrowserSettings, ifUnchangedSince mark: Int) {
-        if edits == mark { settings = stored } else { reconcile() }
+    private func apply(_ stored: BrowserSettings, customEngine savedCustom: SearchEngine??, ifUnchangedSince mark: Int) {
+        guard edits == mark else { return reconcile() }
+        settings = stored
+        // A custom engine whose save failed leaves the choices, and the stored one comes back
+        // (bug audit W11).
+        if let savedCustom {
+            customEngine = savedCustom ?? (stored.searchEngine.isCustom ? stored.searchEngine : nil)
+        } else if stored.searchEngine.isCustom {
+            customEngine = stored.searchEngine
+        }
     }
 
     /// Returns when every change so far is saved.
@@ -290,19 +300,13 @@ enum Wording {
     /// The words of the empty states that show More's symbol (Style.swift); VoiceOver reads these.
     static let favoritesEmpty = String(localized: "Tap More on a page, then Favorite.")
     static let readingListEmpty = String(localized: "Tap More on a page, then Read Later.")
-    static let favoritesFooter = String(localized: "Swipe right to rename, left to delete. Tap Edit to reorder.")
     static let favoritesFailed = String(localized: "Plain couldn't change your favorites. Try again.")
     static let readingListReadFailed = String(localized: "Plain couldn't load your reading list.")
     static let readingListEditFailed = String(localized: "Plain couldn't change your reading list. Try again.")
 
-    /// Shown only where a tab list fits, which has a top bar and no swipe up from the address bar:
-    /// the Tabs button shows them all.
-    static let tabLayoutUnavailableFooter = String(localized: "This screen is too narrow for a tab list.")
     static let customEngineFooter = String(localized: "Paste a search results address with \(SearchEngine.queryPlaceholder) where the search words go.", comment: "The placeholder is %s, typed as is")
     static let clearConfirmTitle = String(localized: "Clear History and Data?")
     static let clearConfirmMessage = String(localized: "Your history, the Downloads list, cookies and website data will be removed. Downloaded files, open tabs, favorites and your reading list stay.")
-    /// The same while iCloud sync runs: one more sentence, in the same key, as translators see it whole.
-    static let clearConfirmMessageSynced = String(localized: "Your history, the Downloads list, cookies and website data will be removed. Downloaded files, open tabs, favorites and your reading list stay. History is also cleared on your other devices using iCloud.")
 
     static func message(for error: any Error) -> String {
         switch error as? SearchEngine.TemplateError {

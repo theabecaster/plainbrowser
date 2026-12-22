@@ -18,6 +18,7 @@ extension BrowserViewController {
     func wireProfiles() {
         session.tabs.onProfileChange = { [weak self] profile in self?.profileDidChange(profile) }
         sheets.attachProfiles(session.profileData) { [weak session] in session?.tabs.profiles.map(\.id) ?? [] }
+        wirePackages()
     }
 
     /// The window moved to another profile: history, favorites, typed-input learning and the
@@ -28,6 +29,7 @@ extension BrowserViewController {
         focusUI.content = .empty
         focusUI.contentLoaded = false
         sheet.setFavorites([])
+        refreshFocusRowsIfShown()
         sheets.useProfile(profile, database: nil)
         updateStartScreenMessage()
         Task { [weak self, session] in
@@ -47,6 +49,7 @@ extension BrowserViewController {
         if tabsUI.start.message != message { tabsUI.start.message = message }
         // A named profile takes the default-browser card's place.
         updateStartOffer(animated: false)
+        profilesMayHaveEndedDefaultAskRow()
     }
 
     /// The window's profile's name while there are two or more profiles; nil with Personal alone,

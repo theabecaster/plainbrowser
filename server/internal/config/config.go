@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"plainbrowser.com/server/internal/ids"
 	"plainbrowser.com/server/internal/wordlist"
 )
 
@@ -37,6 +38,13 @@ type Config struct {
 	DatabaseURL string
 	// DBMaxConns caps the pool.
 	DBMaxConns int32
+	// CountdownPublishConcurrency caps how many countdown publish calls may
+	// hold a dedicated pooled connection across an outside APNs call (up to
+	// 10 s each) at once. Default is max(1, min(DBMaxConns/4, DBMaxConns-2))
+	// (5 at the default DBMaxConns of 20), and overrides are validated as
+	// 1 to DBMaxConns-2 so the scheduler's job-lock connection plus at least
+	// one normal query always keep headroom.
+	CountdownPublishConcurrency int
 	// RateKey keys the HMAC of source addresses (auth §11). At least 32 bytes.
 	RateKey []byte
 	// TrustProxyHeader says whether X-Real-IP is set by a trusted edge
@@ -143,6 +151,12 @@ type Config struct {
 	// the code works only once `plain-server review setup` marked the
 	// address's account (auth §4A "Review sign-in"). Empty: none.
 	Review []ReviewSignIn
+	// Team is Plain Team, everyone's first friend
+	// (docs/research/team-friend-design.md §7, §8.2, §13.2).
+	Team Team
+	// Agent is the agents' account, @plain.dev (docs/messages-auth.md §4B):
+	// the owner's Mac's agents write to the owner through it.
+	Agent Agent
 	// BlockedWords is the Site Comments word list
 	// (docs/research/private-tuning-design.md §2): PLAIN_BLOCKED_WORDS,
 	// the base64 of the gzip of a list that replaces the built-in one;
@@ -150,6 +164,30 @@ type Config struct {
 	// dev, and prod refuses to start. A malformed value is refused in
 	// every environment. Load always fills it.
 	BlockedWords wordlist.List
+}
+
+// Team is Plain Team's settings. Account zero: no Plain Team (nothing
+// befriends, greets, watches or signs in as it).
+type Team struct {
+	// Account is PLAIN_TEAM_ACCOUNT: the account id of Plain Team.
+	Account ids.ID
+	// Secret is PLAIN_TEAM_SECRET decoded: 32 random bytes, base64url, the
+	// bot's sign-in (POST /v1/auth/team). Nil: that sign-in is off.
+	Secret []byte
+	// Processors are PLAIN_TEAM_AI_PROCESSOR_<PROVIDER> (team_ai.go): the
+	// company that processes the questions for each cloud provider, as the
+	// consent card says it ("Processed by <name>.", App Review 5.1.2(i)).
+	// Processors[Provider] is required with an account.
+	Processors map[string]string
+	// Provider is PLAIN_TEAM_AI_PROVIDER: the cloud provider Plain Team's
+	// answers come from, the same value as the bot's. Required with an
+	// account: there is no switch that keeps answers to the phone's help
+	// (lead ruling 2026-12-15), so a missing one is a configuration error.
+	Provider string
+	// RetentionDays is PLAIN_TEAM_AI_RETENTION_DAYS: within how many days the
+	// provider deletes what it gets, as the privacy policy says it ("{N}").
+	// Required with an account.
+	RetentionDays int
 }
 
 // ReviewSignIn is one review address and its fixed code. Role is
@@ -253,6 +291,18 @@ type APNs struct {
 	Key *ecdsa.PrivateKey
 }
 
+// DefaultCountdownPublishConcurrency returns the default cap on concurrent
+// countdown publish calls for a pool of maxConns:
+// max(1, min(maxConns/4, maxConns-2)) (5 at the default DBMaxConns of 20).
+// Each in-flight publish call holds one dedicated pooled connection for its
+// session advisory lock across an outside APNs call (up to 10 s), and the job
+// scheduler holds one connection for its job advisory lock, so capping publish
+// concurrency at most maxConns-2 (and a quarter of the pool by default) leaves
+// headroom for the scheduler plus normal HTTP traffic and message delivery.
+func DefaultCountdownPublishConcurrency(maxConns int32) int {
+	return max(1, min(int(maxConns)/4, int(maxConns)-2))
+}
+
 // Getenv is os.Getenv's shape, injected for tests.
 type Getenv func(string) string
 
@@ -294,6 +344,16 @@ func Load(get Getenv) (Config, error) {
 			errs = append(errs, "PLAIN_DB_MAX_CONNS must be 4 to 500")
 		} else {
 			c.DBMaxConns = int32(n)
+		}
+	}
+	maxPublish := int(c.DBMaxConns) - 2
+	c.CountdownPublishConcurrency = DefaultCountdownPublishConcurrency(c.DBMaxConns)
+	if v := get("PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > maxPublish {
+			errs = append(errs, fmt.Sprintf("PLAIN_COUNTDOWN_PUBLISH_CONCURRENCY must be 1 to %d (at most PLAIN_DB_MAX_CONNS-2)", maxPublish))
+		} else {
+			c.CountdownPublishConcurrency = n
 		}
 	}
 	if v := get("PLAIN_SHUTDOWN_GRACE_S"); v != "" {
@@ -479,6 +539,12 @@ func Load(get Getenv) (Config, error) {
 	review, reviewErrs := loadReview(get, c.WebHost)
 	c.Review = review
 	errs = append(errs, reviewErrs...)
+	team, teamErrs := loadTeam(get)
+	c.Team = team
+	errs = append(errs, teamErrs...)
+	agent, agentErrs := loadAgent(get, team.Account)
+	c.Agent = agent
+	errs = append(errs, agentErrs...)
 	c.GetPlainURL = get("GET_PLAIN_URL")
 	c.GetPlainAuto = get("GET_PLAIN_AUTO") != "0"
 	key, err := decodeKey(get("PLAIN_RATE_KEY"))
@@ -559,6 +625,89 @@ func loadReview(get Getenv, webHost string) ([]ReviewSignIn, []string) {
 		errs = append(errs, "PLAIN_REVIEW_EMAIL and PLAIN_REVIEW_TEAM_EMAIL, and their codes, must differ")
 	}
 	return out, errs
+}
+
+// Agent is the agents' account's sign-in (POST /v1/auth/agent). With
+// either variable unset the route answers 404 and its sessions end, so
+// unsetting one is the revoke: the server still starts (Partial says
+// which is missing, and check-config refuses it so a deploy never ships
+// it by mistake).
+type Agent struct {
+	// Account is PLAIN_AGENT_ACCOUNT: the account id of @plain.dev.
+	Account ids.ID
+	// SecretHash is PLAIN_AGENT_SECRET_HASH decoded: the 32-byte hash of
+	// the CLI's secret (auth.AgentSecretHash). The secret itself never
+	// leaves the owner's Mac; the server holds only this.
+	SecretHash []byte
+	// Partial names the one variable set without the other ("" when both
+	// or neither); the sign-in is then off.
+	Partial string
+}
+
+// On reports whether the agents' sign-in is configured.
+func (a Agent) On() bool { return a.Account != ids.Nil && len(a.SecretHash) == 32 }
+
+// loadAgent reads the agents' account's settings: the hash exactly 32
+// bytes of base64url, never Plain Team's account; one variable alone
+// turns the sign-in off (Partial), it does not stop the server. Errors
+// name the variable, never its value.
+func loadAgent(get Getenv, team ids.ID) (Agent, []string) {
+	var a Agent
+	var errs []string
+	acct := strings.TrimSpace(get("PLAIN_AGENT_ACCOUNT"))
+	hash := strings.TrimSpace(get("PLAIN_AGENT_SECRET_HASH"))
+	if acct == "" && hash == "" {
+		return a, nil
+	}
+	if acct == "" || hash == "" {
+		missing := "PLAIN_AGENT_SECRET_HASH"
+		if acct == "" {
+			missing = "PLAIN_AGENT_ACCOUNT"
+		}
+		return Agent{Partial: missing + " is unset: the agents' sign-in is off (PLAIN_AGENT_ACCOUNT and PLAIN_AGENT_SECRET_HASH go together)"}, nil
+	}
+	id, err := ids.Parse(strings.ToLower(acct))
+	if err != nil || id == ids.Nil {
+		errs = append(errs, "PLAIN_AGENT_ACCOUNT must be an account id")
+	} else if id == team {
+		errs = append(errs, "PLAIN_AGENT_ACCOUNT must not be Plain Team's account")
+	}
+	b, err := base64.RawURLEncoding.Strict().DecodeString(strings.TrimRight(hash, "="))
+	if err != nil || len(b) != 32 {
+		errs = append(errs, "PLAIN_AGENT_SECRET_HASH must be 32 bytes in base64url")
+	}
+	if len(errs) > 0 {
+		return Agent{}, errs
+	}
+	return Agent{Account: id, SecretHash: b}, nil
+}
+
+// loadTeam reads Plain Team's settings. The secret needs the account; the secret is exactly 32 bytes of base64url, so it
+// cannot be guessed. Errors name the variable, never its value.
+func loadTeam(get Getenv) (Team, []string) {
+	var t Team
+	var errs []string
+	if v := strings.TrimSpace(get("PLAIN_TEAM_ACCOUNT")); v != "" {
+		id, err := ids.Parse(strings.ToLower(v))
+		if err != nil || id == ids.Nil {
+			errs = append(errs, "PLAIN_TEAM_ACCOUNT must be an account id")
+		} else {
+			t.Account = id
+		}
+	}
+	if v := strings.TrimSpace(get("PLAIN_TEAM_SECRET")); v != "" {
+		b, err := base64.RawURLEncoding.Strict().DecodeString(strings.TrimRight(v, "="))
+		if err != nil || len(b) != 32 {
+			errs = append(errs, "PLAIN_TEAM_SECRET must be 32 random bytes in base64url")
+		} else {
+			t.Secret = b
+		}
+	}
+	if t.Account == ids.Nil && t.Secret != nil {
+		errs = append(errs, "PLAIN_TEAM_SECRET needs PLAIN_TEAM_ACCOUNT")
+	}
+	errs = append(errs, loadTeamAI(get, &t)...)
+	return t, errs
 }
 
 // reviewAddress is a plain address (the shape auth's NormalizeEmail

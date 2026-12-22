@@ -182,7 +182,7 @@ LOCALIZED_BEFORE = re.compile(
     r'\.accessibilityAction\(\s*named:|\.badge\(|\bShareLink\(|\bControlGroup\(|\bGroupBox\(|\bDisclosureGroup\(|'
     r'\.searchable\([^()]*prompt:|\.navigationSubtitle\(|\.accessibilityInputLabels\(\[)\s*$')
 # A localized call whose literal comes after other words: `Text(flag ? "A" : "B")`, `String(localized: x ? "A" : "B")`.
-LOCALIZED_TERNARY = re.compile(r'(?:\bText\(|String\(\s*localized:|Button\(|Label\()[^()"]*(?<!\?)\?\s*(?:"[^"]*"\s*:\s*)?$')
+LOCALIZED_TERNARY = re.compile(r'(?:\bText\(|String\(\s*localized:|Button\(|Label\()(?![^"]*systemImage:)[^()"]*(?<!\?)\?\s*(?:"[^"]*"\s*:\s*)?$')
 # App Intents text: a LocalizedStringResource the framework takes, its interpolations ${name} tokens.
 INTENT_BEFORE = re.compile(
     r'(?:\bIntentDescription\(|\bSummary\(|:\s*TypeDisplayRepresentation\s*=|@Parameter\(\s*title:|\bshortTitle:|'
@@ -207,6 +207,8 @@ NOT_SHOWN_BEFORE = re.compile(
     r'\bcss|\bCSS|\[\s*$|\]\s*=\s*$|==\s*$|!=\s*$|~=\s*$|\bswitch\b[^\n]*$|^\s*case\s|addAttribute|attributeName|'
     r'NSAttributedString\.Key\(|CodingKey|ClassName|className|NSClassFromString\(|\bsel\b|Selector\()\s*\S*\s*$')
 
+# A switch's one-line value: everything after the pattern's colon is what the case gives.
+CASE_VALUE = re.compile(r'^\s*(?:case\s+(?:let\s+)?[.(][^"]*|default)\s*:\s*(?:[^"]*\?\s*(?:"[^"]*"\s*:\s*)?)?$')
 
 def prose(text):
     """Reads as words for a person: at least one word, and a space, a capital, or sentence punctuation."""
@@ -309,7 +311,8 @@ def classify(src, lit, lparams):
     if call in lparams and not local_plain_func(src, call):
         if (label and label in lparams[call]) or (not label and f"_{index}" in lparams[call]):
             return "key"
-    if NOT_SHOWN_BEFORE.search(line_before):
+    # `case .history: "History"` gives a value; the pattern before the colon is code.
+    if not CASE_VALUE.search(line_before) and NOT_SHOWN_BEFORE.search(line_before):
         return "code"
     if lit.multiline:
         # Multi-line literals are scripts, queries and model prompts; shown text is one line.

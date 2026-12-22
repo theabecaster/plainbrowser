@@ -110,7 +110,7 @@ import Testing
         let service = MessagesService(backend: back.engine)
         // What the row lookup used to search, at this moment.
         #expect(service.conversations.isEmpty)
-        let outcome = await service.replyFromNotification("yes!", conversationID: nil, pushThread: groupThread, within: 5)
+        let outcome = await service.replyFromNotification("yes!", conversationID: nil, pushThread: groupThread, originAccount: benID, within: 5)
         #expect(outcome == .sent)
         try await eventually("Ana gets the reply") { await ana.texts(in: group).last == "yes!" }
         #expect(await service.conversationID(forPushThread: dmThread) == dm)
@@ -121,7 +121,7 @@ import Testing
         _ = await ana.send("movie?", in: later)
         let laterThread = PushRef.ref(pushSecret: secret, conversation: try #require(ID16(uuidString: later)))
         await server.fail("/v1/queue", times: 1_000)
-        #expect(await service.replyFromNotification("count me in", conversationID: nil, pushThread: laterThread, within: 1) == .keptAsDraft(conversationID: nil))
+        #expect(await service.replyFromNotification("count me in", conversationID: nil, pushThread: laterThread, originAccount: benID, within: 1) == .keptAsDraft(conversationID: nil))
         await server.fail("/v1/queue", times: 0)
         await back.engine.setActive(true)
         try await eventually("the reply is the chat's draft") { await back.engine.draft(conversationID: later) == "count me in" }
@@ -130,6 +130,129 @@ import Testing
         await back.engine.setActive(false)
         await ana.probe.stop()
         await back.probe.stop()
+    }
+
+    /// Design §14 [r26, r39]: a notification made for account A (carrying origin A), answered after
+    /// switching the device to account B (who is in the same group), returns `.stale` without
+    /// storing a message, keeping a draft, or sending any request with B's token.
+    @MainActor @Test func aReplyFromAnotherAccountsNotificationIsNotSentOrKept() async throws {
+        let server = FakeServer()
+        let recorder = ReplyRecordingTransport(server)
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-reply-origin-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let carla = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x")
+        let benOther = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x")
+        let phone = await TestDevice.make(transport: recorder, baseURL: Pair.base, secret: "x", directory: directory)
+        try await carla.signUp(name: "carla", handle: "carla")
+        try await benOther.signUp(name: "ben", handle: "ben")
+        try await phone.signUp(name: "ana", handle: "ana")
+        await carla.engine.setActive(true)
+        await benOther.engine.setActive(true)
+        await phone.engine.setActive(true)
+
+        let anaID = await phone.accountID
+        let benID = await benOther.accountID
+        let benAccount = try #require(ID16(uuidString: benID))
+        let group = try await carla.engine.createGroup(name: "Shared", memberAccountIDs: [anaID, benID])
+        _ = await carla.send("hello group", in: group)
+        try await eventually("Ana sees the group") {
+            let chats = await phone.probe.conversations, asks = await phone.probe.requests
+            return chats.contains { $0.id == group } || asks.contains { $0.id == group }
+        }
+        if await phone.probe.requests.contains(where: { $0.id == group }) {
+            try await phone.engine.accept(requestID: group)
+        }
+        try await eventually("Ben's other phone sees the group") {
+            let chats = await benOther.probe.conversations, asks = await benOther.probe.requests
+            return chats.contains { $0.id == group } || asks.contains { $0.id == group }
+        }
+        if await benOther.probe.requests.contains(where: { $0.id == group }) {
+            try await benOther.engine.accept(requestID: group)
+        }
+
+        let anaSecret = try PushSecret.ensure(in: phone.secrets)
+        let anaGroupThread = PushRef.ref(pushSecret: anaSecret, conversation: try #require(ID16(uuidString: group)))
+
+        // Switch this phone from Ana to Ben (who is also in `group`).
+        try await within("ana sign out") { try await phone.engine.signOut() }
+        try await within("ana leaving") { _ = await phone.engine.leavingTask?.value }
+        try await eventually("signed out") { await phone.probe.account == .signedOut }
+
+        let benKey = try #require(try benOther.secrets.accountKey(benAccount))
+        try phone.secrets.store(benKey, account: benAccount)
+        try await within("ben sign in") { try await phone.engine.signInForDevelopment(name: "ben") }
+        try await eventually("ben ready") { await phone.probe.account.isReady }
+        await phone.engine.setActive(true)
+        _ = await carla.send("ping ben", in: group)
+        try await eventually("Ben has the shared group in his store") {
+            await phone.texts(in: group).contains("ping ben")
+        }
+
+        try await phone.engine.closeForTest()
+        let benToken = try #require(await phone.engine.token)
+        await recorder.clear()
+
+        let service = MessagesService(backend: phone.engine)
+        let outcome = await service.replyFromNotification(
+            "secret for ana", conversationID: group, pushThread: anaGroupThread, originAccount: anaID, within: 5
+        )
+        #expect(outcome == .stale)
+        #expect(await phone.texts(in: group).contains("secret for ana") == false)
+        #expect(await phone.engine.draft(conversationID: group).isEmpty)
+
+        let benStore = try #require(await phone.engine.store)
+        let storedMessageCount = try await benStore.read { db in
+            try db.int("SELECT count(*) FROM message WHERE body = ?", ["secret for ana"]) ?? 0
+        }
+        let outboxCount = try await benStore.read { db in
+            try db.int("SELECT count(*) FROM outbox WHERE kind = 0") ?? 0
+        }
+        let waitingReplies = try await benStore.read { db in
+            try db.engineValue(MessagesEngine.waitingRepliesKey)
+        }
+        #expect(storedMessageCount == 0)
+        #expect(outboxCount == 0)
+        #expect(waitingReplies == nil)
+        #expect(await recorder.requests(withToken: benToken).isEmpty)
+
+        for device in [carla, benOther, phone] {
+            await device.engine.setActive(false)
+            await device.probe.stop()
+        }
+    }
+
+    /// Design §14 [r39]: a notification reply carrying no origin account is refused with `.stale`
+    /// and stores neither a message nor a draft.
+    @MainActor @Test func aReplyWithoutAnOriginIsNotSent() async throws {
+        let pair = try await Pair.make()
+        try await pair.ben.engine.closeForTest()
+        let beforeBundles = await pair.server.count("POST /v1/bundles")
+
+        let service = MessagesService(backend: pair.ben.engine)
+        let outcome = await service.replyFromNotification(
+            "no origin reply", conversationID: pair.conversation, pushThread: "thread-missing-origin",
+            originAccount: nil, within: 5
+        )
+        #expect(outcome == .stale)
+        #expect(await pair.ben.texts(in: pair.conversation).isEmpty)
+        #expect(await pair.ben.engine.draft(conversationID: pair.conversation).isEmpty)
+
+        let benStore = try #require(await pair.ben.engine.store)
+        let storedMessageCount = try await benStore.read { db in
+            try db.int("SELECT count(*) FROM message WHERE body = ?", ["no origin reply"]) ?? 0
+        }
+        let outboxCount = try await benStore.read { db in
+            try db.int("SELECT count(*) FROM outbox WHERE kind = 0") ?? 0
+        }
+        let waitingReplies = try await benStore.read { db in
+            try db.engineValue(MessagesEngine.waitingRepliesKey)
+        }
+        #expect(storedMessageCount == 0)
+        #expect(outboxCount == 0)
+        #expect(waitingReplies == nil)
+        #expect(await pair.server.count("POST /v1/bundles") == beforeBundles)
+        await pair.stop()
     }
 
     /// Minor: a stream run cancelled by a trip to the background that ends after the next run
@@ -227,5 +350,39 @@ import Testing
                 .map { (committed: $0["queue_committed"] as Int64, acked: $0["queue_acked"] as Int64) }
         }) ?? nil
         return row ?? (0, 0)
+    }
+}
+
+/// Wraps `FakeServer` to record HTTP requests and their `Authorization` headers.
+private actor ReplyRecordingTransport: MessagesTransport {
+    struct Entry: Sendable {
+        let method: String
+        let path: String
+        let authorization: String?
+    }
+
+    let inner: FakeServer
+    private var entries: [Entry] = []
+
+    init(_ inner: FakeServer) { self.inner = inner }
+
+    func clear() { entries = [] }
+
+    func requests(withToken token: String) -> [Entry] {
+        let header = "Bearer " + token
+        return entries.filter { $0.authorization == header }
+    }
+
+    func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        entries.append(Entry(
+            method: request.httpMethod ?? "GET",
+            path: request.url?.path ?? "",
+            authorization: request.value(forHTTPHeaderField: "Authorization")
+        ))
+        return try await inner.data(for: request)
+    }
+
+    func stream(for request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, any Error>) {
+        try await inner.stream(for: request)
     }
 }

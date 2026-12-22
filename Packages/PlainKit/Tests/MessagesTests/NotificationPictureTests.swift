@@ -8,7 +8,9 @@ import UniformTypeIdentifiers
 
 /// Photos and files in notifications (owner, 2026-12-07): the body's words, which photo the row
 /// shows, and the extension's fetch of it (sealed, checked, opened, downscaled, on time).
-@Suite struct NotificationPictureTests {
+/// A minute each: a hang fails its test instead of holding the whole run (the gates open when the
+/// time limit cancels the test, `untilCancelled`).
+@Suite(.timeLimit(.minutes(1))) struct NotificationPictureTests {
     typealias World = NotificationsTests.World
 
     static func ref(id: ID16 = .random(), type: String = "image/jpeg", size: Int = 1000, sha256: Data = Crypto.random32(), key: Data = Crypto.random32())
@@ -20,6 +22,10 @@ import UniformTypeIdentifiers
         ]
         if type == "video/mp4" { o["duration_ms"] = 3000 }
         return o
+    }
+
+    static func mediaBody(_ items: [[String: Any]] = [ref()], text: String? = nil) -> Data {
+        BodyEncoder.media(items, text: text)
     }
 
     func plan(_ w: World, _ body: Data) async throws -> NotificationPlan {
@@ -55,23 +61,109 @@ import UniformTypeIdentifiers
         #expect(doc.body == "Packing list.pdf" && doc.picture == nil)
     }
 
+    /// A one-shot gate whose waiters ignore task cancellation.
+    final class Gate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var entered = false
+        private var released = false
+        private var onEnter: [CheckedContinuation<Void, Never>] = []
+        private var waiting: [CheckedContinuation<Void, Never>] = []
+
+        var isReleased: Bool { lock.withLock { released } }
+        var isWaiting: Bool { lock.withLock { !waiting.isEmpty } }
+
+        func waitUntilEntered() async {
+            await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+                let ready = lock.withLock { () -> Bool in
+                    if entered { return true }
+                    onEnter.append(c)
+                    return false
+                }
+                if ready { c.resume() }
+            }
+        }
+
+        func wait() async {
+            await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+                let (enterWaiters, alreadyReleased) = lock.withLock { () -> ([CheckedContinuation<Void, Never>], Bool) in
+                    let pending = entered ? [] : onEnter
+                    entered = true
+                    onEnter.removeAll()
+                    if released { return (pending, true) }
+                    waiting.append(c)
+                    return (pending, false)
+                }
+                for w in enterWaiters { w.resume() }
+                if alreadyReleased { c.resume() }
+            }
+        }
+
+        func release() {
+            let pending = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+                guard !released else { return [] }
+                released = true
+                let list = waiting
+                waiting.removeAll()
+                return list
+            }
+            for c in pending { c.resume() }
+        }
+
+        /// The test was cancelled (its time limit): every wait on this gate ends, the test's own
+        /// `waitUntilEntered` too, so a hang fails the test instead of holding the run.
+        func giveUp() {
+            let entering = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+                entered = true
+                let list = onEnter
+                onEnter.removeAll()
+                return list
+            }
+            for c in entering { c.resume() }
+            release()
+        }
+    }
+
+    /// Runs the test's own waits so that a cancel (the suite's time limit) opens `gates`: the
+    /// stub's stalled fetch still ignores cancellation, as the code under test sees it.
+    static func untilCancelled<T: Sendable>(opening gates: [Gate], _ body: () async throws -> T) async rethrows -> T {
+        try await withTaskCancellationHandler(operation: body) {
+            for gate in gates { gate.giveUp() }
+        }
+    }
+
+    private final class Recorded: @unchecked Sendable {
+        private let lock = NSLock()
+        private var seconds: TimeInterval?
+        var value: TimeInterval? { lock.withLock { seconds } }
+        func set(_ seconds: TimeInterval) { lock.withLock { self.seconds = seconds } }
+    }
+
     /// The bucket and the API as the extension meets them.
     final class Stub: MessagesTransport, @unchecked Sendable {
         let object: Data
         let hang: Bool
+        let stall: Gate?
         private let lock = NSLock()
         private var asked: [String] = []
         var requests: [String] { lock.withLock { asked } }
 
-        init(object: Data, hang: Bool = false) {
+        init(object: Data, hang: Bool = false, stall: Gate? = nil) {
             self.object = object
             self.hang = hang
+            self.stall = stall
         }
 
         func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
             guard let url = request.url else { throw URLError(.badURL) }
-            lock.withLock { asked.append(url.absoluteString + " " + (request.value(forHTTPHeaderField: "Authorization") ?? "-")) }
-            if hang { try await Task.sleep(for: .seconds(30)) }
+            let isFirst = lock.withLock { () -> Bool in
+                asked.append(url.absoluteString + " " + (request.value(forHTTPHeaderField: "Authorization") ?? "-"))
+                return asked.count == 1
+            }
+            if let stall, isFirst {
+                await stall.wait()
+            } else if hang {
+                try await Task.sleep(for: .seconds(30))
+            }
             let answer = url.host == "bucket.example"
                 ? object
                 : Data(#"{"url":"https://bucket.example/o?sig=1","url_expires_at":2,"expires_at":3}"#.utf8)
@@ -130,14 +222,45 @@ import UniformTypeIdentifiers
     }
 
     @Test func aSlowFetchLeavesTheRowAsTextOnTime() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "plain-picture-slow-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
         let key = Crypto.random32()
         let sealed = try AttachmentCipher.seal(Self.jpeg(64, 64), key: key)
-        let started = ContinuousClock.now
-        let url = await NotificationPictureLoad.load(
-            try picture(for: sealed, key: key), api: URL(string: "https://api.example")!, token: Data([1]), client: "c",
-            transport: Stub(object: sealed, hang: true), folder: FileManager.default.temporaryDirectory, timeout: 0.3
-        )
-        #expect(url == nil && ContinuousClock.now - started < .seconds(5))
+        let photo = try picture(for: sealed, key: key)
+        let stall = Gate()
+        let deadline = Gate()
+        let requested = Recorded()
+        defer {
+            deadline.release()
+            stall.release()
+        }
+
+        let stub = Stub(object: sealed, stall: stall)
+        let loading = Task {
+            await NotificationPictureLoad.load(
+                photo, api: URL(string: "https://api.example")!, token: Data([1]), client: "c",
+                transport: stub, folder: folder, timeout: 0.3,
+                sleep: { seconds in
+                    requested.set(seconds)
+                    await deadline.wait()
+                }
+            )
+        }
+
+        let url = await Self.untilCancelled(opening: [stall, deadline]) {
+            await stall.waitUntilEntered()
+            await deadline.waitUntilEntered()
+            deadline.release()
+            return await loading.value
+        }
+        #expect(url == nil)
+        #expect(requested.value == 0.3)
+        #expect(!stall.isReleased && stall.isWaiting)
+
+        stall.release()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
     }
 
     @Test func aPlanIsJudgedAgainAfterThePicturesWait() async throws {

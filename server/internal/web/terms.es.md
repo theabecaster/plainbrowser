@@ -2,7 +2,7 @@
 
 Esta es una traducción de cortesía. Si hay alguna diferencia, rige la versión en inglés: https://plainbrowser.com/terms
 
-Actualizado el 9 de diciembre de 2026.
+Actualizado el 12 de diciembre de 2026.
 
 Estos términos se aplican cuando usas Mensajes y Comentarios del sitio de Plain. Navegar con Plain no requiere una cuenta ni ningún acuerdo más allá de la licencia de la app. Al crear o usar una cuenta, aceptas estos términos.
 
@@ -26,7 +26,7 @@ Plain no tolera contenido objetable ni usuarios abusivos. En Mensajes y en Comen
 3. **Acoso.** Nada de contacto no deseado y repetido después de que alguien te bloquea o te pide que pares. Nada de atacar a una persona o a un grupo por ser quienes son.
 4. **Imágenes e información privadas.** Nada de imágenes íntimas de alguien sin su consentimiento. Nada de compartir los datos privados de alguien (dirección, teléfono, documentos) para hacerle daño.
 5. **Contenido sexual enviado a personas que no lo pidieron.**
-6. **Spam y estafas.** Nada de mensajes masivos o repetidos no deseados, ofertas falsas, phishing, malware ni enlaces destinados a robar cuentas o dinero.
+6. **Spam y estafas.** Nada de mensajes masivos o repetidos no deseados, ofertas falsas, phishing, malware ni enlaces destinados a robar cuentas o dinero. Una cuenta atrás pone una tarjeta en la pantalla bloqueada de tus amigos: úsala solo para planes que compartes con ellos.
 7. **Bienes y servicios ilegales.**
 8. **Hacerse pasar por otra persona.** Nada de nombres de usuario ni perfiles destinados a engañar a la gente.
 9. **Evadir los límites de Plain o una expulsión.** Nada de cuentas nuevas para evitar una expulsión, nada de herramientas que envíen de forma masiva.
@@ -36,13 +36,14 @@ Plain no tolera contenido objetable ni usuarios abusivos. En Mensajes y en Comen
 ## Si lo ves
 
 - **Repórtalo**: en Mensajes, mantén presionado el mensaje (o abre el menú del chat) y elige Reportar; en Comentarios del sitio, abre el menú del comentario y elige Reportar. **Bloquea** a la persona desde el menú del chat o el menú del comentario: ya no podrá escribirte, y sus comentarios desaparecen de tu vista.
-- Plain lee cada reporte y actúa en un plazo de 24 horas: elimina el contenido que infringe estas reglas y cierra las cuentas de quienes lo publican. Plain no lee tus mensajes: solo ve lo que envía un reporte.
+- Plain lee cada reporte y actúa en un plazo de 24 horas: elimina el contenido que infringe estas reglas y cierra las cuentas de quienes lo publican. Plain no lee tus mensajes: solo ve lo que envía un reporte y lo que le envías a Plain Team (tu elección sobre las respuestas de IA, las preguntas que aceptas enviar para recibir respuestas con IA, lo que envías con Enviar al equipo, y los mensajes escritos a Plain Team desde una versión anterior de Plain).
 - Los mensajes están cifrados de extremo a extremo, así que Plain no puede filtrarlos; las solicitudes de personas que no aceptaste traen un solo mensaje hasta que aceptes. Los comentarios del sitio son públicos: Plain rechaza los comentarios con palabras y enlaces que no permite, y limita qué tan rápido puede publicar cualquiera.
 
 ## Tu contenido
 
 - Lo que escribes es tuyo. Los comentarios que publicas en Comentarios del sitio son públicos, con tu nombre de usuario, y le permites a Plain guardarlos y mostrarlos a cualquiera que abra los comentarios de ese sitio, hasta que los elimines.
-- Plain puede eliminar contenido y suspender o cerrar cuentas que infrinjan estos términos o la ley. Solo una persona expulsa una cuenta, nunca una máquina. Una cuenta que nunca elige un nombre de usuario se elimina después de 30 días.
+- Plain puede ocultar o eliminar contenido y cerrar cuentas que infrinjan estos términos o la ley. Solo una persona cierra una cuenta, nunca una máquina. Una persona decide; un comentario que varias personas reportan queda oculto hasta que esa persona lo revise. Plain te indica en la app qué hizo y según qué regla; solo el spam masivo engañoso se elimina sin aviso. Una versión anterior de Plain solo muestra una cuenta cerrada: actualiza Plain para ver el resto. Puedes apelar cada decisión una vez, en el Passport, en Avisos, dentro de los 90 días posteriores a la primera vez que la veas ahí, o en la dirección de abajo. Plain lo administra una sola persona, que también lee las apelaciones, y procura responder en un plazo de 14 días. Una cuenta que nunca elige un nombre de usuario se elimina después de 30 días.
+- Las respuestas de Plain Team se escriben automáticamente y pueden ser incorrectas. Lo que le envías con Enviar al equipo, o le escribes desde una versión anterior de Plain, lo lee el dueño de Plain.
 
 ## Cambios y contacto
 

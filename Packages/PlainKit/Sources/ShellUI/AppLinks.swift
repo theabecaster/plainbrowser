@@ -28,6 +28,21 @@ final class SilentAppLinkOpener: AppLinkOpening {
         return false
     }
 }
+
+/// `-PlainAppLinkAnswer late` (or `late:<ms>`, e.g. `late:6000`): the check sleeps 1.5 s (or the
+/// given milliseconds) and answers false, so actions taken while iOS answers can be tested.
+final class LateAppLinkOpener: AppLinkOpening {
+    private let delay: Duration
+
+    init(delay: Duration = .seconds(1.5)) {
+        self.delay = delay
+    }
+
+    func openInApp(_ url: URL) async -> Bool {
+        try? await Task.sleep(for: delay)
+        return false
+    }
+}
 #endif
 
 /// Links that belong to an app, for the whole process (docs/research/app-links.md): the app
@@ -53,18 +68,47 @@ public final class AppLinkCenter {
     private struct Arrival {
         let url: URL
         weak var browser: BrowserViewController?
+        /// Completion policy carrying the receiving window's side-pane ticket when the link arrived,
+        /// so a newer pane request skips only this arrival's pane effect (never its tab) and a late
+        /// answer after timeout cannot double-open or touch the pane again (M1).
+        var work: LateWork
+        let door: StaticString
+        /// Who asked for the page: `.linkFromOutside` for a link that brought Plain forward.
+        let ask: PageAsk
         /// The unloaded tab shown when the answer was late, and the window that made it.
         weak var tab: Tab?
         weak var tabBrowser: BrowserViewController?
         var isLate = false
+        var timeoutTask: Task<Void, Never>?
+        #if DEBUG
+        /// How many times this arrival actually loaded its tab, and whether a newer pane request
+        /// landed while pending so this arrival's pane effect was dropped (M2).
+        var loads = 0
+        var droppedPane = false
+        #endif
     }
 
     init(opener: (any AppLinkOpening)? = nil) {
         #if DEBUG
         if opener == nil, let index = ProcessInfo.processInfo.arguments.firstIndex(of: "-PlainAppLinkAnswer"),
-           ProcessInfo.processInfo.arguments.dropFirst(index + 1).first == "never" {
-            self.opener = SilentAppLinkOpener()
-            return
+           let answer = ProcessInfo.processInfo.arguments.dropFirst(index + 1).first {
+            switch answer {
+            case "never":
+                self.opener = SilentAppLinkOpener()
+                return
+            case "late":
+                self.opener = LateAppLinkOpener()
+                return
+            case let value where value.hasPrefix("late:"):
+                if let ms = Int(value.dropFirst(5)), ms >= 0 {
+                    self.opener = LateAppLinkOpener(delay: .milliseconds(ms))
+                } else {
+                    self.opener = LateAppLinkOpener()
+                }
+                return
+            default:
+                break
+            }
         }
         #endif
         self.opener = opener ?? LiveAppLinkOpener()
@@ -133,25 +177,42 @@ public final class AppLinkCenter {
     /// stops holding the links after it. The wait starts when the link arrives, so a scene that
     /// is slow to become active (or never does) holds nothing back either: its check runs when
     /// the scene is active, as a late answer.
-    func arrive(_ url: URL, in browser: BrowserViewController) {
+    func arrive(_ url: URL, in browser: BrowserViewController, ask: PageAsk = .outside, cause: PaneCause) {
         let id = UUID()
-        arrivals[id] = Arrival(url: url, browser: browser)
+        let ticket = cause.ticket ?? browser.sidePaneUI.ticket()
+        let door: StaticString = if case .late(_, let d) = cause { d } else { "arrival" }
+        let timeoutTask = Task { [weak self] in
+            try? await Task.sleep(for: EngineChoices.appLinkArrivalWait)
+            guard !Task.isCancelled else { return }
+            self?.run(self?.queue.timeOut(id) ?? [])
+        }
+        arrivals[id] = Arrival(url: url, browser: browser, work: LateWork(ticket: ticket), door: door, ask: ask, timeoutTask: timeoutTask)
+        #if DEBUG
+        browser.updateDebugArrivals(state: "pending", loads: 0, timedOut: false)
+        #endif
         queue.add(id)
         let scene = browser.viewIfLoaded?.window?.windowScene
-        Task {
-            try? await Task.sleep(for: EngineChoices.appLinkArrivalWait)
-            self.run(self.queue.timeOut(id))
-        }
         Task {
             let opened = await self.check(
                 url, source: LinkSource.otherApp.signpostName, in: scene, isLate: { self.arrivals[id]?.isLate == true },
                 // Shown unloaded and then stopped, replaced or closed by the user: no app opens.
-                isWanted: { self.arrivals[id].map { !$0.isLate || $0.tab?.isHeldForApp == true } ?? false }
+                isWanted: {
+                    guard let arrival = self.arrivals[id] else { return false }
+                    return arrival.isLate ? arrival.tab?.isHeldForApp == true : true
+                }
             )
             self.run(self.queue.answer(id, opened: opened))
             // An app took it: nothing more to do for it. A link no app took stays until its
             // tab is made (it may still be waiting behind an earlier link).
-            if opened { self.arrivals[id] = nil }
+            if opened {
+                if var arrival = self.arrivals.removeValue(forKey: id) {
+                    arrival.timeoutTask?.cancel()
+                    arrival.work.cancelForAppHandoff()
+                    #if DEBUG
+                    arrival.browser?.updateDebugArrivals(state: "answered", loads: arrival.loads, timedOut: arrival.isLate)
+                    #endif
+                }
+            }
         }
     }
 
@@ -159,33 +220,132 @@ public final class AppLinkCenter {
         for action in actions {
             switch action {
             case .show(let id):
-                guard let arrival = arrivals.removeValue(forKey: id), let browser = browser(for: arrival) else { continue }
-                browser.showArrival(arrival.url, offersRedirects: true)
+                guard var arrival = arrivals.removeValue(forKey: id) else { continue }
+                arrival.timeoutTask?.cancel()
+                guard let browser = browser(for: arrival) else { continue }
+                let url = arrival.url
+                let ticket = arrival.work.ticket
+                let door = arrival.door
+                let ask = arrival.ask
+                let applied: Bool
+                if browser === arrival.browser {
+                    applied = browser.sidePaneUI.finish(work: &arrival.work, door: door, content: {
+                        _ = browser.showArrivalContent(url, offersRedirects: true)
+                    }, pane: {
+                        browser.givePageItsRoom(for: ask, cause: .late(ticket, door: door))
+                    })
+                } else {
+                    arrival.work.cancelForAppHandoff()
+                    browser.dropStalePaneIntent(door: "arrival.otherWindow")
+                    _ = browser.showArrivalContent(url, offersRedirects: true)
+                    browser.linkFromOutsideLandedHere(ask)
+                    applied = false
+                }
+                #if DEBUG
+                arrival.droppedPane = !applied
+                arrival.loads += 1
+                browser.updateDebugArrivals(
+                    state: "answered", loads: arrival.loads, timedOut: arrival.isLate, droppedPane: arrival.droppedPane
+                )
+                #else
+                _ = applied
+                #endif
             case .showUnloaded(let id):
-                guard let arrival = arrivals[id], let browser = browser(for: arrival) else {
+                guard var arrival = arrivals[id], let browser = browser(for: arrival) else {
                     arrivals[id] = nil
                     continue
                 }
-                let tab = browser.arrivalTab()
-                tab.holdForApp(arrival.url)
-                arrivals[id]?.tab = tab
-                arrivals[id]?.tabBrowser = browser
-                arrivals[id]?.isLate = true
-            case .load(let id):
-                guard let arrival = arrivals.removeValue(forKey: id), let tab = arrival.tab else { continue }
-                if let made = arrival.tabBrowser, isConnected(made) {
-                    tab.resolveAppHold(opened: false)
-                } else if tab.isHeldForApp, let browser = browser(for: arrival) {
-                    // The window that showed the unloaded tab closed: the link, still waited
-                    // for, loads in the window the user is in.
-                    tab.endAppHandoff()
-                    browser.showArrival(arrival.url, offersRedirects: true)
+                let url = arrival.url
+                let ticket = arrival.work.ticket
+                let door = arrival.door
+                let ask = arrival.ask
+                var heldTab: Tab?
+                let applied: Bool
+                if browser === arrival.browser {
+                    applied = browser.sidePaneUI.timeOut(work: &arrival.work, door: door, content: {
+                        let tab = browser.arrivalTabContent()
+                        tab.holdForApp(url)
+                        heldTab = tab
+                    }, pane: {
+                        browser.givePageItsRoom(for: ask, cause: .late(ticket, door: door))
+                    })
+                } else {
+                    // Fallback window: drop pane effect with signpost, still open held tab content.
+                    _ = arrival.work.timeOut(gate: IntentGate(), content: {
+                        let tab = browser.arrivalTabContent()
+                        tab.holdForApp(url)
+                        heldTab = tab
+                    }, pane: {
+                        browser.dropStalePaneIntent(door: "arrival.otherWindow")
+                    }, door: "arrival.otherWindow", onStale: { _ in
+                        browser.dropStalePaneIntent(door: "arrival.otherWindow")
+                    })
+                    browser.linkFromOutsideLandedHere(ask)
+                    applied = false
                 }
+                #if DEBUG
+                arrival.droppedPane = !applied
+                #else
+                _ = applied
+                #endif
+                arrival.tab = heldTab
+                arrival.tabBrowser = browser
+                arrival.isLate = true
+                arrivals[id] = arrival
+                #if DEBUG
+                browser.updateDebugArrivals(
+                    state: "timedout", loads: arrival.loads, timedOut: true, droppedPane: arrival.droppedPane
+                )
+                #endif
+            case .load(let id):
+                guard var arrival = arrivals.removeValue(forKey: id) else { continue }
+                arrival.timeoutTask?.cancel()
+                guard let tab = arrival.tab else { continue }
+                let url = arrival.url
+                let made = arrival.tabBrowser
+                let fallback = browser(for: arrival)
+                let ask = arrival.ask
+                var reportBrowser: BrowserViewController?
+                var didLoad = false
+                arrival.work.finishLateAnswer {
+                    if let made, isConnected(made) {
+                        reportBrowser = made
+                        let outcome = tab.resolveAppHold(opened: false)
+                        if outcome == .loaded { didLoad = true }
+                    } else if tab.isHeldForApp, let browser = fallback {
+                        // The window that showed the unloaded tab closed: the link, still waited
+                        // for, loads in the window the user is in without changing its pane.
+                        reportBrowser = browser
+                        tab.endAppHandoff()
+                        browser.dropStalePaneIntent(door: "arrival.otherWindow")
+                        _ = browser.showArrivalContent(url, offersRedirects: true)
+                        browser.linkFromOutsideLandedHere(ask)
+                        didLoad = true
+                    }
+                }
+                #if DEBUG
+                if didLoad { arrival.loads += 1 }
+                (reportBrowser ?? made ?? arrival.browser)?.updateDebugArrivals(
+                    state: "answered", loads: arrival.loads, timedOut: arrival.isLate, droppedPane: arrival.droppedPane
+                )
+                #else
+                _ = (reportBrowser, didLoad)
+                #endif
             case .close(let id):
-                guard let arrival = arrivals.removeValue(forKey: id), let tab = arrival.tab,
-                      tab.resolveAppHold(opened: true) == .closes else { continue }
-                // The window that made the tab closes it.
-                arrival.tabBrowser?.closeTabTakenByApp(tab)
+                guard var arrival = arrivals.removeValue(forKey: id) else { continue }
+                arrival.timeoutTask?.cancel()
+                guard let tab = arrival.tab else { continue }
+                let made = arrival.tabBrowser
+                arrival.work.finishLateAnswer {
+                    guard tab.resolveAppHold(opened: true) == .closes else { return }
+                    // The window that made the tab closes it.
+                    made?.closeTabTakenByApp(tab)
+                }
+                #if DEBUG
+                (made ?? arrival.browser)?.updateDebugArrivals(
+                    state: "answered", loads: arrival.loads, timedOut: arrival.isLate, droppedPane: arrival.droppedPane
+                )
+                #endif
             }
         }
     }

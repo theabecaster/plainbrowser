@@ -242,10 +242,8 @@ final class DownloadsTests: XCTestCase {
         tapLink(app, "Big file")
         // The download starts before the app leaves.
         pause(1)
-        XCUIDevice.shared.press(.home)
         // The download runs on while the app is away: this time away is the test.
-        pause(8)
-        app.activate()
+        leaveAppAndReturn(app, away: 8)
         let sheet = openDownloads(app)
         XCTAssertTrue(finishedRow(sheet, "big.zip").waitFor(timeout: 20), "finished after coming back")
     }
@@ -327,9 +325,7 @@ final class DownloadsTests: XCTestCase {
     func testPrivateDownloadsLeaveWithThePrivateSession() throws {
         let app = try launch()
         app.go(to: server.address("/a"), heading: "Page A")
-        let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitFor(timeout: 2))
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu()
         let newPrivate = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Private Tab'")).firstMatch
         XCTAssertTrue(newPrivate.waitFor(timeout: 3))
         newPrivate.tap()
@@ -341,11 +337,11 @@ final class DownloadsTests: XCTestCase {
         closeDownloads(app)
 
         // A second private tab, so the tabs menu offers Close All Private Tabs (as PrivateModeTests).
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu()
         XCTAssertTrue(newPrivate.waitFor(timeout: 3))
         newPrivate.tap()
         app.go(to: server.address("/b"), heading: "Page B")
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu()
         // "Close All 2 Private Tabs", which asks first (private-exit lane, owner D8).
         let closeAll = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Close All' AND label CONTAINS 'Private'")).firstMatch
         XCTAssertTrue(closeAll.waitFor(timeout: 3))
@@ -410,9 +406,7 @@ final class DownloadsTests: XCTestCase {
         addTeardownBlock { XCUIDevice.shared.orientation = .portrait }
         let app = try launch()
         downloadsPage(app)
-        let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.waitFor(timeout: 2))
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu()
         let newTab = app.buttons["menu.newTab"]
         XCTAssertTrue(newTab.waitFor(timeout: 3))
         newTab.tap()
@@ -475,8 +469,7 @@ final class DownloadsTests: XCTestCase {
         sheet.buttons["downloads.cancel"].tap()
         closeDownloads(app)
 
-        let tabs = app.buttons["tabs"]
-        tabs.press(forDuration: 1.0)
+        app.openTabsMenu()
         let newPrivate = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Private Tab'")).firstMatch
         XCTAssertTrue(newPrivate.waitFor(timeout: 3))
         newPrivate.tap()

@@ -23,7 +23,29 @@ import UIKit
         /// Saves that have run to the end.
         var saves: Int { lock.withLock { _saves } }
 
-        func entries() async -> [DownloadEntry] { lock.withLock { rows.values.sorted { $0.finishedAt < $1.finishedAt } } }
+        /// Reads that fail before the list reads again, as a database that cannot read for a moment.
+        /// Set and read under the store's lock: a retry's read can run while the test heals it.
+        private var _failingReads = 0
+        var failingReads: Int {
+            get { lock.withLock { _failingReads } }
+            set { lock.withLock { _failingReads = newValue } }
+        }
+        struct ReadFailed: Error {}
+
+        /// Reads asked of the store, failed or not.
+        private var _reads = 0
+        var reads: Int { lock.withLock { _reads } }
+
+        func entries() async throws -> [DownloadEntry] {
+            try lock.withLock {
+                _reads += 1
+                if _failingReads > 0 {
+                    _failingReads -= 1
+                    throw ReadFailed()
+                }
+                return rows.values.sorted { $0.finishedAt < $1.finishedAt }
+            }
+        }
         func save(_ entry: DownloadEntry) async {
             if saveDelay > .zero { try? await Task.sleep(for: saveDelay) }
             lock.withLock {
@@ -32,7 +54,10 @@ import UIKit
             }
         }
         func remove(_ ids: [UUID]) async { lock.withLock { for id in ids { rows[id] = nil } } }
-        func removeAll() async { lock.withLock { rows = [:] } }
+        /// A clear whose delete fails (the real store logs it and goes on), as a database that
+        /// cannot write for a moment.
+        var failsRemoveAll = false
+        func removeAll() async { lock.withLock { if !failsRemoveAll { rows = [:] } } }
     }
 
     /// `/flaky.zip` stops half way the first time it is asked for (its connection closes before
@@ -115,6 +140,78 @@ import UIKit
         try await waitUntil("forgotten") { store.all.isEmpty }
     }
 
+    /// A list read that fails leaves the list unread, not empty, and the kept downloads come back
+    /// when it goes again (`LaunchRead`).
+    @Test func keptListComesBackAfterAFailedRead() async throws {
+        let store = MemoryStore()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-dl-\(UUID().uuidString)")
+        let folder = directory.appending(path: "Downloads")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("kept".utf8).write(to: folder.appending(path: "kept.txt"))
+        let keptID = UUID()
+        await store.save(DownloadEntry(id: keptID, fileName: "kept.txt", sourceURL: nil, bytes: 4, finishedAt: Date()))
+        // Every read fails until healed: the retry's own timer cannot read meanwhile.
+        store.failingReads = .max
+
+        let harness = try await Harness(downloadStore: store, directory: directory)
+        defer { harness.cleanUp() }
+        let coordinator = harness.pool.downloads
+        await coordinator.load()
+        #expect(coordinator.downloads.isEmpty, "not read yet")
+        store.failingReads = 0
+        await coordinator.listReadFinished()
+        #expect(coordinator.downloads.map(\.id) == [keptID], "the kept download comes back after the retry")
+        #expect(store.all.map(\.id) == [keptID], "a failed read drops no row")
+    }
+
+    /// A clear while a failed read waits for its retry empties the list for good: the retry
+    /// does not bring back the rows the clear asked to remove, even when the clear's own delete
+    /// failed and they are still there to read.
+    @Test func aClearWhileTheReadWaitsKeepsTheListEmpty() async throws {
+        let store = MemoryStore()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-dl-\(UUID().uuidString)")
+        let folder = directory.appending(path: "Downloads")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("kept".utf8).write(to: folder.appending(path: "kept.txt"))
+        await store.save(DownloadEntry(id: UUID(), fileName: "kept.txt", sourceURL: nil, bytes: 4, finishedAt: Date()))
+        store.failingReads = .max
+        store.failsRemoveAll = true
+
+        let harness = try await Harness(downloadStore: store, directory: directory)
+        defer { harness.cleanUp() }
+        let coordinator = harness.pool.downloads
+        await coordinator.load()
+        coordinator.forgetEnded()
+        let reads = store.reads
+        store.failingReads = 0
+        await coordinator.listReadFinished()
+        #expect(coordinator.downloads.isEmpty, "the cleared list stays empty after the retry")
+        #expect(store.reads == reads, "nothing left to read after the clear")
+        #expect(store.all.count == 1, "the clear's delete failed: the row is still there to read")
+    }
+
+    /// A clear that comes while the load is still emptying the staging folder, before its read:
+    /// the rows the clear could not delete never come back either.
+    @Test func aClearBeforeTheReadKeepsTheListEmpty() async throws {
+        let store = MemoryStore()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-dl-\(UUID().uuidString)")
+        let folder = directory.appending(path: "Downloads")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("kept".utf8).write(to: folder.appending(path: "kept.txt"))
+        await store.save(DownloadEntry(id: UUID(), fileName: "kept.txt", sourceURL: nil, bytes: 4, finishedAt: Date()))
+        store.failsRemoveAll = true
+
+        let harness = try await Harness(downloadStore: store, directory: directory)
+        defer { harness.cleanUp() }
+        let coordinator = harness.pool.downloads
+        // The clear comes after the load began and before its read: once the staging folder is
+        // emptied.
+        coordinator.afterStagingForTests = { [weak coordinator] in coordinator?.forgetEnded() }
+        await coordinator.load()
+        #expect(coordinator.downloads.isEmpty, "the cleared list stays empty")
+        #expect(store.all.count == 1, "the clear's delete failed: the row is still there to read")
+    }
+
     @Test func clearListKeepsFilesAndDeleteFileRemovesIt() async throws {
         let store = MemoryStore()
         let harness = try await Harness(downloadStore: store, route: Self.route(flaky: Flaky()))
@@ -172,6 +269,167 @@ import UIKit
         #expect(first.fileURL?.lastPathComponent == "notes.txt")
         #expect(second.fileURL?.lastPathComponent == "notes 2.txt")
         #expect(second.filename == "notes 2.txt", "the row and the toast say the saved name")
+    }
+
+    /// D1: a file deleted in Files whose name a new download takes again. The old row goes
+    /// before the name is picked, so it can neither open nor delete the new file; and a row
+    /// whose path now holds another file deletes only its row.
+    @Test func aNameFreedInFilesNeverLeavesAnOldRowOnTheNewFile() async throws {
+        let store = MemoryStore()
+        let harness = try await Harness(downloadStore: store, route: Self.route(flaky: Flaky()))
+        defer { harness.cleanUp() }
+        let tab = try await harness.loadedTab("/a")
+        let old = try await download("/notes.txt", in: harness, tab: tab, count: 1)
+        let oldFile = try #require(old.fileURL)
+        // Deleted in Files, and Downloads not opened since.
+        try FileManager.default.removeItem(at: oldFile)
+
+        let new = try await download("/notes.txt", in: harness, tab: tab, count: 2)
+        let newFile = try #require(new.fileURL)
+        let rows = harness.pool.downloads.downloads
+        #expect(!rows.contains { $0 === old }, "the row whose file was deleted is gone")
+        #expect(rows.filter { $0.fileURL == newFile }.count == 1, "one row holds the new file")
+        #expect(newFile.lastPathComponent == "notes.txt", "the freed name is used again")
+        try await waitUntil("the old row is forgotten") { !store.all.contains { $0.id == old.id } }
+    }
+
+    /// D1: a name a row still holds is not reused, even when its file is gone and the row is
+    /// still listed: the new file gets a number.
+    @Test func aRowsNameIsNotReusedWhileTheRowHoldsIt() async throws {
+        let harness = try await Harness(route: Self.route(flaky: Flaky()))
+        defer { harness.cleanUp() }
+        let tab = try await harness.loadedTab("/a")
+        let first = try await download("/notes.txt", in: harness, tab: tab, count: 1)
+        let firstFile = try #require(first.fileURL)
+        // Replaced in Files by another file of that name: the row is still listed.
+        try FileManager.default.removeItem(at: firstFile)
+        try Data("theirs".utf8).write(to: firstFile)
+        let second = try await download("/notes.txt", in: harness, tab: tab, count: 2)
+        #expect(second.fileURL?.lastPathComponent == "notes 2.txt")
+        // Delete File on the row: the file in its place is not the one it saved.
+        first.deleteFile()
+        try await waitUntil("row gone") { !harness.pool.downloads.downloads.contains { $0 === first } }
+        #expect(try String(contentsOf: firstFile, encoding: .utf8) == "theirs", "the other file stays")
+    }
+
+    /// The file number iOS gives `file` (its identity on disk).
+    static func number(of file: URL) throws -> UInt64 {
+        let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+        return try #require((attributes[.systemFileNumber] as? NSNumber)?.uint64Value)
+    }
+
+    /// A downloads folder with `files` (name and text), for a store an earlier launch kept.
+    static func folder(with files: [String: String]) throws -> (directory: URL, folder: URL) {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-dl-\(UUID().uuidString)")
+        let folder = directory.appending(path: "Downloads")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for (name, text) in files { try Data(text.utf8).write(to: folder.appending(path: name)) }
+        return (directory, folder)
+    }
+
+    /// D1 leftover: a finished download keeps its file's identity with its row.
+    @Test func aKeptRowStoresItsFilesNumber() async throws {
+        let store = MemoryStore()
+        let harness = try await Harness(downloadStore: store, route: Self.route(flaky: Flaky()))
+        defer { harness.cleanUp() }
+        let tab = try await harness.loadedTab("/a")
+        let item = try await download("/notes.txt", in: harness, tab: tab, count: 1)
+        let file = try #require(item.fileURL)
+        try await waitUntil("kept") { store.all.count == 1 }
+        let number = try Self.number(of: file)
+        #expect(store.all.first?.fileNumber == number)
+    }
+
+    /// D1 leftover: a file replaced in Files while Plain was closed is not the row's. The row
+    /// goes at launch, so neither Open nor Delete File reaches the new file, and it stays.
+    @Test func aFileReplacedWhilePlainWasClosedDropsItsRow() async throws {
+        let (directory, folder) = try Self.folder(with: ["report.pdf": "ours"])
+        let file = folder.appending(path: "report.pdf")
+        let store = MemoryStore()
+        let number = try Self.number(of: file)
+        await store.save(DownloadEntry(id: UUID(), fileName: "report.pdf", sourceURL: nil, bytes: 4, finishedAt: Date(), fileNumber: number))
+        // Replaced in Files: deleted, and another file saved under the name.
+        try FileManager.default.removeItem(at: file)
+        try Data("theirs".utf8).write(to: file)
+
+        let harness = try await Harness(downloadStore: store, directory: directory)
+        defer { harness.cleanUp() }
+        await harness.pool.downloads.load()
+        #expect(harness.pool.downloads.downloads.isEmpty, "the row is not the new file's")
+        try await waitUntil("forgotten") { store.all.isEmpty }
+        #expect(try String(contentsOf: file, encoding: .utf8) == "theirs", "the new file stays")
+    }
+
+    /// D1 leftover: a file moved away in Files keeps its number. Moved back, its row comes back
+    /// and Delete File deletes it; another file moved into its place drops the row instead.
+    @Test func aMovedFileIsFollowedByItsNumber() async throws {
+        let (directory, folder) = try Self.folder(with: ["a.pdf": "a", "b.pdf": "b"])
+        let a = folder.appending(path: "a.pdf"), b = folder.appending(path: "b.pdf")
+        let aside = directory.appending(path: "aside.pdf"), bAside = directory.appending(path: "b-aside.pdf")
+        let store = MemoryStore()
+        let aID = UUID(), bID = UUID()
+        let aNumber = try Self.number(of: a), bNumber = try Self.number(of: b)
+        await store.save(DownloadEntry(id: aID, fileName: "a.pdf", sourceURL: nil, bytes: 1, finishedAt: Date(), fileNumber: aNumber))
+        await store.save(DownloadEntry(
+            id: bID, fileName: "b.pdf", sourceURL: nil, bytes: 1, finishedAt: Date().addingTimeInterval(1), fileNumber: bNumber))
+        // a.pdf moved out and back: the same file. b.pdf moved out, and a.pdf's copy moved into
+        // its place: another file.
+        try FileManager.default.moveItem(at: a, to: aside)
+        try FileManager.default.moveItem(at: aside, to: a)
+        try FileManager.default.moveItem(at: b, to: bAside)
+        try FileManager.default.copyItem(at: a, to: aside)
+        try FileManager.default.moveItem(at: aside, to: b)
+
+        let harness = try await Harness(downloadStore: store, directory: directory)
+        defer { harness.cleanUp() }
+        let coordinator = harness.pool.downloads
+        await coordinator.load()
+        #expect(coordinator.downloads.map(\.id) == [aID], "the moved-back file keeps its row; the moved-in one has none")
+        try await waitUntil("b's row forgotten") { store.all.map(\.id) == [aID] }
+        #expect(FileManager.default.fileExists(atPath: b.path), "the file moved into b's place stays")
+
+        let row = try #require(coordinator.downloads.first)
+        #expect(row.canDeleteFile)
+        row.deleteFile()
+        try await waitUntil("a deleted") { !FileManager.default.fileExists(atPath: a.path) && coordinator.downloads.isEmpty }
+    }
+
+    /// D1 leftover: a row an earlier build kept has no number, so its file can't be proved to be
+    /// its own. It is listed while a file has its name and offers no Delete File; asked anyway,
+    /// Delete File removes only the row and leaves the file in Files.
+    @Test func anOldRowNeverDeletesAFile() async throws {
+        let (directory, folder) = try Self.folder(with: ["old.pdf": "maybe theirs"])
+        let file = folder.appending(path: "old.pdf")
+        let store = MemoryStore()
+        let id = UUID()
+        await store.save(DownloadEntry(id: id, fileName: "old.pdf", sourceURL: nil, bytes: 12, finishedAt: Date()))
+
+        let harness = try await Harness(downloadStore: store, directory: directory)
+        defer { harness.cleanUp() }
+        let coordinator = harness.pool.downloads
+        await coordinator.load()
+        let row = try #require(coordinator.downloads.first)
+        #expect(row.id == id && row.fileURL?.lastPathComponent == "old.pdf")
+        #expect(!row.canDeleteFile, "no Delete File on a row whose file can't be proved its own")
+        row.deleteFile()
+        try await waitUntil("row gone") { coordinator.downloads.isEmpty }
+        try await waitUntil("row forgotten") { store.all.isEmpty }
+        #expect(FileManager.default.fileExists(atPath: file.path), "a file it cannot prove is its own stays")
+    }
+
+    /// W17(b): emptying the staging folder at launch keeps a folder made after it began (a
+    /// download that started meanwhile).
+    @Test func launchCleanupKeepsAStagingFolderMadeAfterItBegan() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "plain-st-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let old = folder.appending(path: UUID().uuidString), new = folder.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.creationDate: Date(timeIntervalSinceNow: -60)], ofItemAtPath: old.path)
+        let began = Date(timeIntervalSinceNow: -1)
+        try FileManager.default.createDirectory(at: new, withIntermediateDirectories: true)
+        await DownloadCoordinator.removeStaging(in: folder, keeping: [], madeBefore: began)
+        #expect(!FileManager.default.fileExists(atPath: old.path), "an earlier launch's folder goes")
+        #expect(FileManager.default.fileExists(atPath: new.path), "a download that just started keeps its folder")
     }
 
     @Test func failureLeavesNoFileAndRetryDownloadsAgain() async throws {

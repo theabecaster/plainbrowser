@@ -119,6 +119,18 @@ public final class HapticCuePlayer: @unchecked Sendable {
     }
 
     #if os(iOS)
+    /// The phone check's proof that the haptic engine answers (`HardwareProbe`): one engine started
+    /// and stopped, off the main thread. False where there is no haptic hardware (a simulator).
+    public nonisolated static func probeEngineStart() -> Bool {
+        guard CHHapticEngine.capabilitiesForHardware().supportsHaptics,
+              let engine = try? CHHapticEngine(audioSession: nil) else { return false }
+        engine.playsHapticsOnly = true
+        do { try engine.start() } catch { return false }
+        HardwareProbe.hapticEngineStarts.add(1, ordering: .relaxed)
+        engine.stop()
+        return true
+    }
+
     private func startEngine() {
         guard !stopped else { return }
         // Asked here, not on the main thread: both are calls into the system.

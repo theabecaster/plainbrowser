@@ -1,0 +1,26 @@
+import Foundation
+
+// The card for a message that arrives while Plain is in front (docs/research/in-app-notices.md).
+extension FixedChoices {
+    /// How long the card stays: a name and a short line are read in about 4 s (a toast's time).
+    public static let inAppNoticeDuration: TimeInterval = 4
+    /// A second line of words gets 2 s more.
+    public static let inAppNoticeLongDuration: TimeInterval = 6
+    /// Words past this many characters take the second line on a phone.
+    public static let inAppNoticeLongText = 40
+    /// With VoiceOver on, time to hear the announcement and move to the card.
+    public static let inAppNoticeVoiceOverDuration: TimeInterval = 12
+    /// With another chat waiting, the card gives way after this: long enough to read a name.
+    public static let inAppNoticeMinimum: TimeInterval = 2.5
+    /// Chats that may wait behind the card. More than two would keep the top of the page busy for
+    /// half a minute; the unread mark has the rest.
+    public static let inAppNoticeWaiting = 2
+    /// How long a card waits for the caret to leave its place before the unread mark is enough.
+    public static let inAppNoticeTypingWait: TimeInterval = 20
+    /// How often the card looks at the screen under it, only while one is up or waiting.
+    public static let inAppNoticeCheck: TimeInterval = 0.25
+    /// How long an unopened push waits for the app to have its message.
+    public static let inAppNoticeMessageWait: TimeInterval = 2
+    /// The widest the card gets: a phone's width, so it reads the same on an iPad.
+    public static let inAppNoticeMaxWidth: Double = 420
+}

@@ -1,0 +1,266 @@
+import Foundation
+import MessagesCore
+
+// Notices inside the app (docs/research/in-app-notices.md): what Plain shows, in a card of its
+// own, for a push that arrives while it is in front. The push has already been judged by the
+// server and the notification extension, with the words it would have had on the lock screen;
+// these rules only take away from that. Pure: no clock, no files, no UIKit.
+
+/// One push as `willPresent` hands it over, as plain values.
+public struct InAppPush: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable {
+        /// A message, a reaction, a countdown and its changes: the Messages row.
+        case message
+        /// A mention of the person or a reply to them: the Mentions row.
+        case mention
+        case request
+        /// Has its own toast (Notices).
+        case accountUpdate
+        /// A countdown at zero: the system shows it, with its sound and its buttons.
+        case reminder
+        /// Plain's own local row and the owner's report push: words, and no chat.
+        case other
+        /// A push the extension emptied (a clear, an unsend, a blocked asker).
+        case empty
+    }
+
+    public var kind: Kind
+    public var category: String
+    public var title: String
+    public var subtitle: String
+    public var body: String
+    /// The push rules would have played a sound for it.
+    public var sounds: Bool
+    public var conversation: String?
+    public var originAccount: String?
+    /// The conversation's opaque ref, which names a row the extension could not open.
+    public var thread: String
+    public var made: NotificationRows.Made?
+    public var commentMention: CommentMentionTap?
+    public var deliveredAt: Date
+
+    public init(
+        identifier: String, category: String, title: String, subtitle: String, body: String, sounds: Bool, thread: String,
+        userInfo: [AnyHashable: Any], deliveredAt: Date
+    ) {
+        self.category = category
+        self.title = title
+        self.subtitle = subtitle
+        self.body = body
+        self.sounds = sounds
+        self.thread = thread
+        self.deliveredAt = deliveredAt
+        conversation = userInfo[NotificationChoices.conversationKey] as? String
+        originAccount = userInfo[NotificationChoices.originAccountKey] as? String
+        made = NotificationRows.Made(userInfo: userInfo)
+        commentMention = NotificationComposer.commentMentionTap(category: category, userInfo: userInfo)
+        kind = if identifier.hasPrefix(CountdownNotifications.reminderPrefix) {
+            .reminder
+        } else if NotificationChoices.isAccountUpdate(category: category, userInfo: userInfo) {
+            .accountUpdate
+        } else if body.isEmpty {
+            .empty
+        } else if category == NotificationChoices.requestCategory {
+            .request
+        } else if NotificationChoices.isMessageCategory(category) {
+            NotificationProcessor.info(userInfo: userInfo)?.k == .mentions ? .mention : .message
+        } else {
+            .other
+        }
+    }
+
+    /// The extension could not open it: "New message", and no chat named.
+    public var isUnopened: Bool { (kind == .message || kind == .mention) && conversation == nil }
+}
+
+/// What the card says and what a tap opens.
+public struct InAppNotice: Equatable, Sendable {
+    public var push: InAppPush
+    /// The chat, once known (an unopened push's is found by its thread).
+    public var conversation: String?
+    public var title: String
+    public var subtitle: String
+    public var body: String
+    /// The words with nothing of anyone in them, for a private or shared screen; nil where there
+    /// are none: then nothing shows there.
+    public var neutralBody: String?
+    /// Show Previews is Never: the neutral words everywhere.
+    public var alwaysNeutral: Bool
+
+    public init(
+        push: InAppPush, conversation: String?, title: String, subtitle: String = "", body: String, neutralBody: String?,
+        alwaysNeutral: Bool = false
+    ) {
+        self.push = push
+        self.conversation = conversation
+        self.title = title
+        self.subtitle = subtitle
+        self.body = body
+        self.neutralBody = neutralBody
+        self.alwaysNeutral = alwaysNeutral
+    }
+
+    /// Notices with the same key share one card.
+    public var key: String {
+        push.kind == .request ? NotificationChoices.requestCategory : conversation?.lowercased() ?? push.thread
+    }
+}
+
+public enum InAppNoticeRules {
+    /// The chat as the app has it now.
+    public struct Chat: Equatable, Sendable {
+        public var title: String
+        public var isGroup: Bool
+        public var isMuted: Bool
+        public var unread: Int
+        /// The last message's line, nil when it is the person's own.
+        public var preview: String?
+        public var hiding: NotificationRows.Hiding
+
+        public init(title: String, isGroup: Bool, isMuted: Bool, unread: Int, preview: String?, hiding: NotificationRows.Hiding) {
+            self.title = title
+            self.isGroup = isGroup
+            self.isMuted = isMuted
+            self.unread = unread
+            self.preview = preview
+            self.hiding = hiding
+        }
+    }
+
+    /// What the app knows as the push arrives.
+    public struct App: Equatable, Sendable {
+        public var account: String?
+        /// Banners are off for Plain in the Settings app (Deliver Quietly too).
+        public var alertsOff: Bool
+        /// Show Previews: Never.
+        public var previewsOff: Bool
+        public var activeSince: Date
+        public var conversation: String?
+        public var chat: Chat?
+        /// This chat is on screen, in any window.
+        public var isOnScreen: Bool
+
+        public init(
+            account: String?, alertsOff: Bool = false, previewsOff: Bool = false, activeSince: Date = .distantPast,
+            conversation: String? = nil, chat: Chat? = nil, isOnScreen: Bool = false
+        ) {
+            self.account = account
+            self.alertsOff = alertsOff
+            self.previewsOff = previewsOff
+            self.activeSince = activeSince
+            self.conversation = conversation
+            self.chat = chat
+            self.isOnScreen = isOnScreen
+        }
+    }
+
+    /// The card for a push, or nil: nothing shows. It can only say less than the push did.
+    public static func notice(for push: InAppPush, app: App) -> InAppNotice? {
+        guard let account = app.account, !app.alertsOff, !push.body.isEmpty else { return nil }
+        // Made for another account, or delivered before this return to Plain (the unread mark
+        // already says it).
+        if let origin = push.originAccount, origin.caseInsensitiveCompare(account) != .orderedSame { return nil }
+        guard push.deliveredAt >= app.activeSince else { return nil }
+        switch push.kind {
+        case .accountUpdate, .reminder, .empty:
+            return nil
+        case .other:
+            return InAppNotice(push: push, conversation: nil, title: push.title, body: push.body, neutralBody: nil, alwaysNeutral: app.previewsOff)
+        case .request:
+            return InAppNotice(
+                push: push, conversation: push.conversation, title: "", body: push.body, neutralBody: NotificationChoices.requestGenericBody,
+                alwaysNeutral: app.previewsOff
+            )
+        case .message, .mention:
+            break
+        }
+        guard !app.isOnScreen else { return nil }
+        // Muted since the extension read its snapshot: only a group's mention or reply.
+        if let chat = app.chat, chat.isMuted, !(chat.isGroup && push.kind == .mention) { return nil }
+        var notice = InAppNotice(
+            push: push, conversation: app.conversation ?? push.conversation, title: app.chat?.title ?? push.title, subtitle: push.subtitle,
+            body: push.body, neutralBody: NotificationChoices.genericBody, alwaysNeutral: app.previewsOff
+        )
+        if push.isUnopened {
+            // With Plain open the app often takes the message off the queue before the extension
+            // asks for it. The app has it then, checked by its own engine: its line in the list.
+            // Nothing unread there: nothing Plain can vouch for (a blocked or unverified sender).
+            guard let chat = app.chat, chat.unread > 0 else { return nil }
+            if let preview = chat.preview, !preview.isEmpty, !chat.hiding.any { notice.body = preview }
+        } else if let chat = app.chat, NotificationRows.reveals(push.made, under: chat.hiding) {
+            // Hidden, or Hide Media, since the extension judged it.
+            notice.body = NotificationChoices.genericBody
+        }
+        // iOS may write a group's name into the subtitle: said once.
+        if notice.subtitle == notice.title { notice.subtitle = "" }
+        return notice
+    }
+
+    /// The window in front, as the card would find it.
+    public struct Screen: Equatable, Sendable {
+        /// Active, its own window in front (a full-screen video and the private lock are windows
+        /// of their own).
+        public var isFront = true
+        public var isCovered = false
+        public var isFullScreen = false
+        public var isPrivate = false
+        /// Recorded, mirrored or shared.
+        public var isCaptured = false
+        public var showsChat = false
+        public var showsList = false
+        /// The caret is where the card would be.
+        public var isTypingUnderCard = false
+        public init() {}
+    }
+
+    public enum Form: Equatable, Sendable { case nothing, wait, neutral, full }
+
+    public static func form(of notice: InAppNotice, on screen: Screen) -> Form {
+        guard screen.isFront, !screen.isCovered, !screen.isFullScreen else { return .nothing }
+        if screen.showsChat { return .nothing }
+        // The list draws the row, or the request, as it arrives.
+        if screen.showsList, notice.push.kind != .other { return .nothing }
+        let neutral = notice.alwaysNeutral || screen.isPrivate || screen.isCaptured
+        if neutral, notice.neutralBody == nil { return .nothing }
+        if screen.isTypingUnderCard { return .wait }
+        return neutral ? .neutral : .full
+    }
+}
+
+/// One card at a time: a chat's newer message takes its card over in place, other chats follow
+/// one by one, and past `limit` the oldest waiting goes (the unread mark has it).
+public struct InAppNoticeQueue: Equatable, Sendable {
+    public enum Change: Equatable, Sendable { case show, update, wait }
+
+    public private(set) var shown: InAppNotice?
+    public private(set) var waiting: [InAppNotice] = []
+    let limit: Int
+
+    public init(limit: Int) { self.limit = limit }
+
+    public mutating func add(_ notice: InAppNotice) -> Change {
+        guard let current = shown else {
+            shown = notice
+            return .show
+        }
+        if current.key == notice.key {
+            shown = notice
+            return .update
+        }
+        waiting.removeAll { $0.key == notice.key }
+        waiting.append(notice)
+        if waiting.count > limit { waiting.removeFirst(waiting.count - limit) }
+        return .wait
+    }
+
+    /// The card left: the next one, if any.
+    public mutating func next() -> InAppNotice? {
+        shown = waiting.isEmpty ? nil : waiting.removeFirst()
+        return shown
+    }
+
+    public mutating func removeAll() {
+        shown = nil
+        waiting = []
+    }
+}

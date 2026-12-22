@@ -4,7 +4,6 @@ import (
 	_ "embed"
 	"html"
 	"html/template"
-	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
@@ -15,25 +14,12 @@ import (
 // (guideline 1.2), and the rules moderation §3 cites. The texts are copies
 // of docs/privacy.md and docs/terms.md, kept equal by TestLegalCopies, and
 // rendered once at start from a small Markdown subset (renderDoc).
-//
-// Spanish has a courtesy translation (owner, 2026-12-10): privacy.es.md and
-// terms.es.md, served for `?lang=es`, each saying at its top that the
-// English governs. The app asks for it when it runs in Spanish; a server
-// without it ignores the query and serves the English. legal-es.sha256
-// records the English each translation follows: scripts/l10n.py lint fails
-// when an English page changes and its Spanish does not.
 
 //go:embed privacy.md
 var privacyText string
 
 //go:embed terms.md
 var termsText string
-
-//go:embed privacy.es.md
-var privacyTextES string
-
-//go:embed terms.es.md
-var termsTextES string
 
 // fillPolicy puts the server's Plain Team processor and its retention in the
 // policy's placeholders. The app never names them (owner, 2026-12-10): this
@@ -44,18 +30,6 @@ func fillPolicy(text, processor string, days int) string {
 		processor = "the AI provider Plain Team uses"
 	}
 	n := "a few"
-	if days > 0 {
-		n = strconv.Itoa(days)
-	}
-	return strings.NewReplacer("{PROVIDER}", processor, "{N}", n).Replace(text)
-}
-
-// fillPolicyES is fillPolicy for the Spanish page, its general words in Spanish.
-func fillPolicyES(text, processor string, days int) string {
-	if processor == "" {
-		processor = "el servicio de IA que usa Plain Team"
-	}
-	n := "unos pocos"
 	if days > 0 {
 		n = strconv.Itoa(days)
 	}
@@ -77,12 +51,12 @@ const docStyle = `html{background:#FFF6E6;color:#121552;font:17px/1.5 ui-serif,"
 	`a{color:#2973FF}`
 
 var docTemplate = template.Must(template.New("doc").Parse(`<!doctype html>
-<html lang="{{.Lang}}">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Plain: {{.Title}}</title>
-<meta name="description" content="{{.Description}}">
+<meta name="description" content="{{.Title}} for Plain.">
 <link rel="apple-touch-icon" href="/get.png">
 <style>{{.Style}}</style>
 </head>
@@ -91,17 +65,14 @@ var docTemplate = template.Must(template.New("doc").Parse(`<!doctype html>
 `))
 
 type docData struct {
-	Lang        string
-	Title       string
-	Description string
-	Style       template.CSS
-	Body        template.HTML // renderDoc's output: every text run is escaped there
+	Title string
+	Style template.CSS
+	Body  template.HTML // renderDoc's output: every text run is escaped there
 }
 
-func renderDocPage(lang, title, description, markdown string) []byte {
+func renderDocPage(title, markdown string) []byte {
 	var b strings.Builder
-	data := docData{Lang: lang, Title: title, Description: description, Style: template.CSS(docStyle), Body: template.HTML(renderDoc(markdown))}
-	if err := docTemplate.Execute(&b, data); err != nil {
+	if err := docTemplate.Execute(&b, docData{Title: title, Style: template.CSS(docStyle), Body: template.HTML(renderDoc(markdown))}); err != nil {
 		panic(err) // constants only: a failure is a programming error
 	}
 	return []byte(b.String())
@@ -197,16 +168,4 @@ func renderInline(s string) string {
 		s = strings.Replace(s, "\x00"+string(rune('A'+i))+"\x00", c, 1)
 	}
 	return s
-}
-
-// pickLanguage is a legal page's Spanish for `?lang=es` and its English for
-// anything else: the URL names the language, so a cache keeps both apart. The
-// response says which one it is (Content-Language), as the page's <html lang> does.
-func pickLanguage(w http.ResponseWriter, r *http.Request, en, es []byte) []byte {
-	if r.URL.Query().Get("lang") == "es" {
-		w.Header().Set("Content-Language", "es")
-		return es
-	}
-	w.Header().Set("Content-Language", "en")
-	return en
 }

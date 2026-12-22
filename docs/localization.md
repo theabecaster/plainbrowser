@@ -142,25 +142,11 @@ applelocalization.com (bundles named per row).
 
 ## Legal pages
 
-The privacy policy and terms have a Spanish courtesy translation; the English version governs, and
-each Spanish page says so at the top (owner, 2026-12-10). A Spanish user's links open the Spanish
-page. Change the English page, change the Spanish one in the same change: the lint compares a hash
-of the English page recorded beside the Spanish one.
-
-- Files: `server/internal/web/privacy.es.md` and `terms.es.md`, beside the English copies of
-  `docs/privacy.md` and `docs/terms.md`. `legal-es.sha256` holds the sha256 of each English file the
-  Spanish follows; after updating the Spanish, run `shasum -a 256 privacy.md terms.md` there and
-  replace those lines.
-- Serving: `/privacy?lang=es` and `/terms?lang=es` serve Spanish; any other `lang` serves English.
-  The app adds `?lang=es` when its own language is Spanish (`FixedChoices.legalURL`).
-- Approval: the owner approved the Spanish text on 2026-12-10. legal-es.sha256 records the
-  sha256 of each Spanish file, and the lint fails when one changes. The sentences added on
-  2026-12-22 are drafts until he approves them, and that file says so. A new English
-  sentence gets its Spanish at merge; the lead shows the owner only the new Spanish sentences,
-  beside their English, and the new hashes go in with that approval's date.
-- Words: the app's own terms (Reportar, Comentarios del sitio, Passport, nombre de usuario). A ban is
-  "expulsión", so it stays apart from "suspender" (suspend). The first drafts and every departure
-  from a literal translation are in the lane's proof folder (`build/spanish-proof/legal/`).
+The privacy policy and terms are English until the owner approves their Spanish text; the English
+governs in any case. The app already adds `?lang=es` to both links when it runs in Spanish
+(`FixedChoices.legalURL`), and a server without the Spanish pages ignores it and serves the English.
+The Spanish pages, their hash check and their tests are one commit of their own (branch
+`spanish-legal`).
 
 ## Stays in English
 

@@ -789,6 +789,9 @@ def legal_problems():
     import hashlib
     out = []
     recorded = {}
+    # Without the hash file there is no Spanish legal page to check (it lands with the owner's approval).
+    if not os.path.exists(os.path.join(ROOT, LEGAL_HASHES)):
+        return out
     for row in read_list(LEGAL_HASHES):
         parts = row[0].split()
         if len(parts) == 2:

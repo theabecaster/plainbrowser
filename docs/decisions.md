@@ -20337,7 +20337,6 @@ Messages, while buttons worked, until a restart.
   line names it, so the next report says which one it was.
 - **The bar watcher was not the cause**: the freeze came with it, without it, and with it failing. It
   now fails once its last touch is over all the same, as the other watchers do.
-||||||| parent of 6dae24b43 (New Tab stays with no tabs, and the tab row goes with the last tab)
 
 ## New Tab with no tabs, and a start screen that never loses its buttons (2026-12-22)
 

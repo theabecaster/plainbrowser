@@ -280,7 +280,9 @@ struct TopChromeGeometry: Equatable {
     /// constraints place them (`makeTopBarConstraints`): the button bar from the lane's margin to
     /// the status corner's clearance, its two capsules (`leadingCapsule` and `trailingCapsule`
     /// wide) at its ends; the address pill as wide as the room between them allows, up to
-    /// `FixedChoices.topBarPillMaxWidth`, then as near the lane's center as that leaves it. For
+    /// `FixedChoices.topBarPillMaxWidth`, then as near the lane's center as that leaves it (beside a
+    /// status corner the center comes first, `arrangeTopBar`; its leading capsule there is Back,
+    /// Forward and the pair). For
     /// tests: the device's numbers in both orientations.
     func rowFrames(
         lane: ClosedRange<CGFloat>, leadingCapsule: CGFloat, trailingCapsule: CGFloat
@@ -292,8 +294,15 @@ struct TopChromeGeometry: Equatable {
         let barEnd = min(lane.upperBound - margin, width - clearance.trailing)
         let pillStart = max(barStart, barStart + leadingCapsule + gap)
         let pillEnd = min(barEnd, barEnd - trailingCapsule - gap)
-        let pillWidth = max(0, min(CGFloat(FixedChoices.topBarPillMaxWidth), pillEnd - pillStart))
-        let centered = (lane.lowerBound + lane.upperBound) / 2 - pillWidth / 2
+        let middle = (lane.lowerBound + lane.upperBound) / 2
+        var room = pillEnd - pillStart
+        // Beside a status corner the middle comes first, down to the least width.
+        if corner != nil {
+            let even = 2 * min(middle - pillStart, pillEnd - middle)
+            room = max(even, min(room, CGFloat(FixedChoices.topBarPillCenteredMinWidth)))
+        }
+        let pillWidth = max(0, min(CGFloat(FixedChoices.topBarPillMaxWidth), room))
+        let centered = middle - pillWidth / 2
         let pillX = min(max(centered, pillStart), pillEnd - pillWidth)
         let height = Self.rowHeight
         return (

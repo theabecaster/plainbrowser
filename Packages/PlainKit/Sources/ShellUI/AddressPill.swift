@@ -207,8 +207,9 @@ final class AddressPill: UIView {
     private var shortestWhole: NSAttributedString?
     /// The pill sits between the phone bar's capsules (`BrowserViewController.usesSingleRow`),
     /// where a long host may not fit: the Page Appearance glyph gives the host its room
-    /// (`appearanceYields`) and a private page keeps its site in sight (`fitPrivateHost`). Off
-    /// for the Duo's pills, which keep their own rules.
+    /// (`appearanceYields`) and a private page keeps its site in sight (`fitPrivateHost`). So does
+    /// the pill between the pairs of the Duo's inner screen (`arrangeTopBar`). Off for the others,
+    /// which keep their own rules.
     var fitsNarrowRow = false {
         didSet {
             guard fitsNarrowRow != oldValue else { return }

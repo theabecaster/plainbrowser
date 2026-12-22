@@ -1316,6 +1316,15 @@ public enum FixedChoices {
     /// The top bar's address pill at its widest: about Safari's address field there. Wider, an
     /// address reads as a sentence across the screen and the buttons drift from it.
     public static let topBarPillMaxWidth: Double = 560
+    /// Beside a status corner (the Duo's inner screen) the address stands in the middle of the page
+    /// while it can be at least this wide there. Narrower, a name of ten letters loses Reload; then
+    /// the pill takes this much, as near the middle as the buttons leave it (upright beside the side
+    /// pane). Upright and alone it is 217 pt.
+    public static let topBarPillCenteredMinWidth: Double = 200
+    /// The same for the open field, which has the buttons' room: an address being typed, its clear
+    /// button and the microphone need more than the resting host. On its side the field stays in the
+    /// middle (about 547 pt); upright it grows toward the leading edge to 443 pt.
+    public static let topBarFieldCenteredMinWidth: Double = 440
     /// The top bar's address while reading, relative to its resting size: the pill's text
     /// (Body, 17 pt by default) shrinks into the collapsed band's host (13 pt, Footnote's size),
     /// about Safari's host on the Duo's inner screen (12 to 13 pt in the owner's recording). The

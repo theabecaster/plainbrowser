@@ -1,0 +1,287 @@
+#if os(iOS)
+import BrowserCore
+import DesignSystem
+import Foundation
+@testable import ShellUI
+import Storage
+import Testing
+import UIKit
+
+/// The top bar beside a status corner (the Duo's inner screen): Back and Forward, then Messages and
+/// Tabs by the pill, the pill in the middle of the page, then New Tab and More
+/// (docs/research/duo-bar-composition.md). Without a corner (iPad) and on a phone the row is as it was.
+@MainActor
+@Suite(.serialized)
+struct TopBarPairsTests {
+    static let landscape = CGSize(width: 951, height: 669)
+    static let portrait = CGSize(width: 669, height: 951)
+    /// The status items' corner as the device reports it, at the right in every layout direction.
+    static func corner(_ size: CGSize) -> CGRect { CGRect(x: size.width - 124, y: 26, width: 124, height: 44) }
+
+    @Test(arguments: [landscape, portrait])
+    func evenPairsAroundAPillInTheMiddle(_ size: CGSize) throws {
+        let (browser, window) = try Self.host(size, corner: Self.corner(size))
+        defer { Self.tearDown(browser, in: window) }
+        let x = Self.frames(browser)
+        let pill = Self.frame(browser.pill)
+        #expect(abs(pill.midX - size.width / 2) <= 0.5, "pill \(pill)")
+        #expect(abs(pill.width - (size.width - 452)) <= 0.5, "226 pt each side: \(pill)")
+        let order: [PageButton] = [.back, .forward, .messages, .tabs, .newTab, .more]
+        for (a, b) in zip(order, order.dropFirst()) { #expect(x[a]!.maxX <= x[b]!.minX + 0.5, "\(a) before \(b)") }
+        #expect(abs(x[.back]!.minX - 12) <= 0.5)
+        #expect(abs(x[.messages]!.minX - x[.forward]!.maxX - 32) <= 0.5, "a gap between Forward and Messages")
+        #expect(abs(pill.minX - x[.tabs]!.maxX - 6) <= 0.5)
+        #expect(abs(x[.newTab]!.minX - pill.maxX - 6) <= 0.5)
+        #expect(abs(x[.more]!.maxX - (size.width - 132)) <= 0.5, "More where it was, before the clock")
+        for frame in x.values { #expect(abs(frame.width - 44) <= 0.5 && abs(frame.height - 44) <= 0.5) }
+        // Their ends pass touches on, and VoiceOver reads the row as the eye does.
+        let point = CGPoint(x: x[.tabs]!.midX, y: x[.tabs]!.midY)
+        #expect(browser.buttonBar.hitTest(browser.view.convert(point, to: browser.buttonBar), with: nil) === browser.buttonBar.button(.tabs))
+        let row = try #require(browser.pill.superview as? ChromeRowView)
+        let read = (row.accessibilityElements ?? []).map { ($0 as? UIView)?.accessibilityIdentifier ?? "" }
+        #expect(read.filter { !$0.isEmpty && $0 != "addressPill" }.prefix(4) == ["back", "forward", "bar.messages", "tabs"])
+        #expect(row.accessibilityElements?.firstIndex { ($0 as? UIView) === browser.pill } == 4)
+        #expect(read.suffix(2) == ["newTab", "more"])
+    }
+
+    /// Nothing in the row moves as buttons come and go, the tab turns private or the field opens.
+    @Test(arguments: [landscape, portrait])
+    func onePlace(_ size: CGSize) throws {
+        let (browser, window) = try Self.host(size, corner: Self.corner(size))
+        defer { Self.tearDown(browser, in: window) }
+        let rest = Self.frames(browser)
+        let pill = Self.frame(browser.pill)
+        func check(_ what: String, pillToo: Bool = true) {
+            browser.view.setNeedsLayout()
+            browser.view.layoutIfNeeded()
+            let now = Self.frames(browser)
+            for (kind, frame) in rest { #expect(Self.same(now[kind]!, frame), "\(what): \(kind) \(now[kind]!) was \(frame)") }
+            if pillToo { #expect(Self.same(Self.frame(browser.pill), pill), "\(what): pill \(Self.frame(browser.pill)) was \(pill)") }
+        }
+        for kind in [PageButton.newTab, .tabs, .messages, .forward] {
+            browser.buttonBar.setVisibility(.hidden, for: kind, animatesAlpha: false)
+            check("\(kind) gone")
+            #expect(browser.buttonBar.button(kind).alpha == 0)
+            let bar = browser.buttonBar
+            #expect(!(bar.shownLeadingButtons + bar.shownTrailingButtons).contains { $0 === bar.button(kind) })
+            bar.setVisibility(.shown, for: kind, animatesAlpha: false)
+            check("\(kind) back")
+        }
+        browser.buttonBar.setPrivate(true)
+        browser.pill.setPrivate(true)
+        check("private")
+        browser.sheetUI.isLaidOutOpen = true
+        browser.updatePillRestConstraint()
+        check("the field open", pillToo: false)
+        let field = Self.frame(browser.pill)
+        #expect(field.width >= 400, "room to type: \(field)")
+        if size.width > 900 { #expect(abs(field.midX - size.width / 2) <= 0.5, "\(field)") }
+        browser.sheetUI.isLaidOutOpen = false
+        browser.updatePillRestConstraint()
+        check("the field closed")
+    }
+
+    /// Beside the side pane: in the middle of the page on its side; upright the buttons leave 119 pt,
+    /// as before the pairs, and the pill takes all of it.
+    @Test(arguments: [landscape, portrait])
+    func besideTheSidePane(_ size: CGSize) throws {
+        let (browser, window) = try Self.host(size, corner: Self.corner(size))
+        defer { Self.tearDown(browser, in: window) }
+        #expect(browser.openSidePane(.history, cause: .user))
+        browser.settleSidePane()
+        browser.view.setNeedsLayout()
+        browser.view.layoutIfNeeded()
+        let lane = browser.duo.chromeLane.layoutFrame
+        let pill = Self.frame(browser.pill)
+        let x = Self.frames(browser)
+        #expect(lane.maxX < size.width)
+        #expect(x[.forward]!.maxX <= x[.messages]!.minX + 0.5)
+        #expect(abs(pill.minX - x[.tabs]!.maxX - 6) <= 0.5)
+        #expect(x[.newTab]!.minX >= pill.maxX + 5.5 && x[.more]!.maxX <= lane.maxX)
+        if size.width > 900 {
+            #expect(abs(pill.midX - lane.midX) <= 0.5, "pill \(pill) lane \(lane)")
+        } else {
+            #expect(abs(pill.width - (x[.newTab]!.minX - x[.tabs]!.maxX - 12)) <= 0.5, "all the room there is")
+            #expect(pill.width >= 100)
+        }
+    }
+
+    /// The status items stay at the right in a right-to-left layout, beside Back and Forward; the
+    /// pair is then on the pill's other side, and the pill still in the middle.
+    @Test(arguments: [landscape, portrait])
+    func rightToLeft(_ size: CGSize) throws {
+        let (browser, window) = try Self.host(size, corner: Self.corner(size), direction: .forceRightToLeft)
+        defer { Self.tearDown(browser, in: window) }
+        let x = Self.frames(browser)
+        let pill = Self.frame(browser.pill)
+        #expect(abs(pill.midX - size.width / 2) <= 0.5, "pill \(pill)")
+        let order: [PageButton] = [.more, .newTab, .tabs, .messages, .forward, .back]
+        for (a, b) in zip(order, order.dropFirst()) { #expect(x[a]!.maxX <= x[b]!.minX + 0.5, "\(a) before \(b)") }
+        #expect(abs(pill.minX - x[.messages]!.maxX - 6) <= 0.5)
+        #expect(abs(x[.back]!.maxX - (size.width - 132)) <= 0.5)
+    }
+
+    /// iPad: no corner, so the trailing group holds Messages and Tabs and the pill fills the room.
+    @Test(arguments: [CGSize(width: 744, height: 1133), CGSize(width: 1376, height: 1032)])
+    func iPadIsAsItWas(_ size: CGSize) throws {
+        let (browser, window) = try Self.host(size, corner: nil)
+        defer { Self.tearDown(browser, in: window) }
+        let x = Self.frames(browser)
+        #expect(browser.buttonBar.pairSide == nil)
+        for (index, kind) in [PageButton.back, .forward].enumerated() { #expect(abs(x[kind]!.minX - 12 - 44 * CGFloat(index)) <= 0.5) }
+        for (index, kind) in [PageButton.more, .newTab, .tabs, .messages].enumerated() {
+            #expect(abs(x[kind]!.maxX - (size.width - 12 - 44 * CGFloat(index))) <= 0.5)
+        }
+        let pill = Self.frame(browser.pill)
+        #expect(abs(pill.width - min(560, size.width - 300)) <= 0.5, "\(pill)")
+    }
+
+    /// Folded, opened and folded again: each bar's own order and places, with nothing left over.
+    @Test func foldingAndBack() throws {
+        let phone = CGSize(width: 402, height: 874)
+        let (browser, window) = try Self.host(phone, corner: nil, wide: false)
+        defer { Self.tearDown(browser, in: window) }
+        let before = Self.frame(browser.pill)
+        for _ in 0..<2 {
+            BrowserViewController.debugStatusCorner = Self.corner(Self.landscape)
+            Self.resize(browser, window, to: Self.landscape, wide: true)
+            #expect(browser.buttonBar.pairSide == .leading)
+            #expect(abs(Self.frame(browser.pill).midX - 475.5) <= 0.5)
+            BrowserViewController.debugStatusCorner = nil
+            Self.resize(browser, window, to: phone, wide: false)
+            #expect(browser.buttonBar.pairSide == nil && browser.buttonBar.pairStack.superview == nil)
+            #expect(Self.same(Self.frame(browser.pill), before), "\(Self.frame(browser.pill)) was \(before)")
+        }
+    }
+
+    /// Nothing in the pill touches anything else at the upright width, whatever the page has to show:
+    /// no glyph to three, short names and long, Not Secure, private, the largest text.
+    @Test(arguments: [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge])
+    func nothingInThePillTouches(_ text: UIContentSizeCategory) throws {
+        for host in ["x.com", "apple.com", "stackoverflow.com", "developer.apple.com", "nationalgeographic.com", "localhost"] {
+            for (notSecure, isPrivate) in [(false, false), (true, false), (false, true), (true, true)] {
+                for glyphs in 0...3 {
+                    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 200))
+                    let pill = AddressPill(frame: CGRect(x: 20, y: 80, width: 217, height: 44))
+                    window.addSubview(pill)
+                    window.isHidden = false
+                    defer { window.isHidden = true }
+                    window.traitOverrides.preferredContentSizeCategory = text
+                    window.updateTraitsIfNeeded()
+                    if isPrivate {
+                        pill.isPrivateTint = true
+                        pill.setPrivate(true)
+                    }
+                    pill.fitsNarrowRow = true
+                    pill.shortensWarning = true
+                    pill.display(url: try #require(URL(string: "\(notSecure ? "http" : "https")://\(host)/a")), notSecure: notSecure)
+                    pill.setReload(.reload)
+                    pill.setComments(glyphs >= 1)
+                    if glyphs >= 2 { pill.setPageAppearance(.shown(.dark), isOwn: false, menu: nil, animated: false) }
+                    if glyphs >= 3 { pill.setListen(.playing, menu: nil) }
+                    pill.setNeedsLayout()
+                    pill.layoutIfNeeded()
+                    let name = "\(host) notSecure \(notSecure) private \(isPrivate) glyphs \(glyphs)"
+                    let label = pill.hostLabelView.convert(pill.hostLabelView.bounds, to: pill)
+                    var shown: [(String, CGRect)] = [("host", label)]
+                    func visit(_ view: UIView) {
+                        if let button = view as? UIButton, button.alpha > 0.01, !button.isHidden, button.isUserInteractionEnabled {
+                            shown.append((button.accessibilityIdentifier ?? "?", button.convert(button.bounds, to: pill)))
+                            #expect(button.bounds.width >= 43.5, "\(name): a whole target")
+                        }
+                        view.subviews.forEach(visit)
+                    }
+                    visit(pill)
+                    for i in shown.indices {
+                        #expect(pill.bounds.insetBy(dx: -0.5, dy: -100).contains(shown[i].1), "\(name): \(shown[i])")
+                        for j in shown.indices where j > i {
+                            #expect(shown[i].1.maxX <= shown[j].1.minX + 0.5 || shown[j].1.maxX <= shown[i].1.minX + 0.5, "\(name): \(shown[i]) \(shown[j])")
+                        }
+                    }
+                    #expect(label.width > 20, "\(name): the name shows")
+                    // In the middle while it fits there between what shows.
+                    let left = shown.dropFirst().filter { $0.1.midX < 108.5 }.map(\.1.maxX).max() ?? 16
+                    let right = shown.dropFirst().filter { $0.1.midX > 108.5 }.map(\.1.minX).min() ?? 201
+                    if 108.5 - label.width / 2 > left + 5, 108.5 + label.width / 2 < right - 5 {
+                        #expect(abs(label.midX - 108.5) <= 1, "\(name): \(label) between \(left) and \(right)")
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Helpers
+
+    private static func same(_ a: CGRect, _ b: CGRect) -> Bool {
+        abs(a.minX - b.minX) <= 0.5 && abs(a.maxX - b.maxX) <= 0.5 && abs(a.minY - b.minY) <= 0.5
+    }
+
+    private static func frame(_ view: UIView) -> CGRect {
+        CGRect(x: view.center.x - view.bounds.width / 2, y: view.center.y - view.bounds.height / 2, width: view.bounds.width, height: view.bounds.height)
+    }
+
+    private static func frames(_ browser: BrowserViewController) -> [PageButton: CGRect] {
+        Dictionary(uniqueKeysWithValues: PageButton.allCases.map { kind in
+            let button = browser.buttonBar.button(kind)
+            return (kind, button.convert(button.bounds, to: browser.view))
+        })
+    }
+
+    private static func resize(_ browser: BrowserViewController, _ window: UIWindow, to size: CGSize, wide: Bool) {
+        window.frame = CGRect(origin: .zero, size: size)
+        let sizeClass: UIUserInterfaceSizeClass = wide ? .regular : .compact
+        for overrides in [window.traitOverrides, browser.traitOverrides] {
+            var overrides = overrides
+            overrides.horizontalSizeClass = sizeClass
+            overrides.verticalSizeClass = .regular
+        }
+        window.updateTraitsIfNeeded()
+        browser.updateTraitsIfNeeded()
+        window.layoutIfNeeded()
+        browser.view.setNeedsLayout()
+        browser.view.layoutIfNeeded()
+    }
+
+    /// A browser at rest (no field open) with every button of the row showing.
+    private static func host(
+        _ size: CGSize, corner: CGRect?, wide: Bool = true, direction: UISemanticContentAttribute = .unspecified
+    ) throws -> (BrowserViewController, UIWindow) {
+        let database = try AppDatabase.inMemory()
+        let stores = AppStores(database: { database }, profileData: ProfileDataLocation(directory: nil))
+        let session = BrowserSession(database: { database }, stores: stores, tabStates: nil)
+        let data = LiveAddressBarData()
+        let browser = BrowserViewController(
+            session: session, data: data, sheets: FeatureSheets(addressBar: data), launch: .search, onLaunchReady: {}
+        )
+        BrowserViewController.debugStatusCorner = corner
+        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        browser.pill.textField.isEnabled = false
+        window.rootViewController = browser
+        window.makeKeyAndVisible()
+        if direction != .unspecified {
+            window.semanticContentAttribute = direction
+            window.traitOverrides.layoutDirection = direction == .forceRightToLeft ? .rightToLeft : .leftToRight
+            browser.view.semanticContentAttribute = direction
+        }
+        resize(browser, window, to: size, wide: wide)
+        browser.closeSearchSheet(animated: false)
+        browser.sheetUI.driver.stop()
+        if browser.sheetUI.isLaidOutOpen {
+            browser.sheetUI.isLaidOutOpen = false
+            browser.updatePillRestConstraint()
+        }
+        if wide { for kind in PageButton.allCases { browser.buttonBar.setVisibility(.shown, for: kind, animatesAlpha: false) } }
+        browser.view.setNeedsLayout()
+        browser.view.layoutIfNeeded()
+        return (browser, window)
+    }
+
+    private static func tearDown(_ browser: BrowserViewController, in window: UIWindow) {
+        BrowserViewController.debugStatusCorner = nil
+        browser.sheetUI.driver.stop()
+        browser.pill.textField.resignFirstResponder()
+        window.isHidden = true
+        window.rootViewController = nil
+    }
+}
+#endif

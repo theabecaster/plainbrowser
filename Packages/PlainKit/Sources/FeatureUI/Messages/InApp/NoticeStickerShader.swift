@@ -78,7 +78,8 @@ static float3 placed(float2 q, constant Uniforms &u, thread float &turn) {
 
 static float2 onSheet(uint vid, constant Uniforms &u) {
     float2 uv = float2(vid % COLUMNS, vid / COLUMNS) / float2(COLUMNS - 1, ROWS - 1);
-    return (uv - 0.5) * u.sheet.xy;
+    // A point past the cut all round, so the outline's soft edge is whole.
+    return (uv - 0.5) * (u.sheet.xy + 2.0);
 }
 
 // Distance outside the rounded outline.
@@ -138,10 +139,18 @@ vertex Page page_vertex(uint vid [[vertex_id]]) {
 fragment float4 page_fragment(Page in [[stage_in]], texture2d<float> drop [[texture(0)]], sampler s [[sampler(0)]],
                               constant Uniforms &u [[buffer(0)]]) {
     float2 pt = 1.0 / u.view.xy;
-    float4 near = drop.sample(s, in.uv, level(3.0));
-    float h = near.r > 0.004 ? near.g / near.r : 0.0;
+    // How high the sheet hangs hereabouts: a wide even look round, or its edge steps.
+    float c = 0.0, g = 0.0;
+    for (int i = 0; i < 20; i++) {
+        float r = sqrt((float(i) + 0.5) / 20.0) * 11.0, t = float(i) * 2.39996;
+        float4 d = drop.sample(s, in.uv + float2(cos(t), sin(t)) * r * pt, level(2.5));
+        float w = exp(-r * r / 60.0);
+        c += d.r * w;
+        g += d.g * w;
+    }
+    float h = g / (c + 0.02);
     // Stuck: a dark hairline on the side away from the light. Lifted: wide, soft and lighter.
-    float stuck = covered(drop, s, in.uv - float2(0.25, 0.5) * pt, pt, 0.9, 0) * exp(-0.55 * h);
+    float stuck = covered(drop, s, in.uv - float2(0.3, 0.5) * pt, pt, 1.3, 0) * exp(-0.55 * h);
     float wide = covered(drop, s, in.uv, pt, 0.9 + 0.42 * h, 0) * (1.0 - exp(-0.5 * h)) / (1.0 + 0.012 * h);
     float a = 1.0 - (1.0 - 0.42 * stuck) * (1.0 - 0.30 * wide);
     return float4(0.0, 0.0, 0.0, a * u.light.z * u.light.w);
@@ -169,12 +178,14 @@ vertex Sheet sheet_vertex(uint vid [[vertex_id]], constant Uniforms &u [[buffer(
     return { float4(ndc.x, -ndc.y, (0.5 - p.z / 2000.0) * w, w), q, p, normalize(cross(dx, dy)), turn };
 }
 
-fragment float4 sheet_fragment(Sheet in [[stage_in]], bool front [[front_facing]], texture2d<float> picture [[texture(0)]],
+fragment float4 sheet_fragment(constant uint &lifted [[buffer(1)]], Sheet in [[stage_in]], bool front [[front_facing]], texture2d<float> picture [[texture(0)]],
                                texture2d<float> grain [[texture(1)]], texture2d<float> drop [[texture(2)]],
                                sampler s [[sampler(0)]], sampler tiled [[sampler(1)]], constant Uniforms &u [[buffer(0)]]) {
     float e = outline(in.q, u.sheet.xy, u.sheet.z);
     float a = saturate(0.5 - e / max(fwidth(e), 1e-4));
     if (a <= 0.004) { discard_fragment(); }
+    // What has rolled over is drawn after what lies under it, so its soft edge has the sheet behind it.
+    if ((in.turn > 1.45) != (lifted == 1)) { discard_fragment(); }
     float age = u.curl2.z;
     // Real scale: fibers a fraction of a point wide, and the slow unevenness of a hand-pressed sheet.
     // Both belong to the sheet, so they bend and fall with it.
@@ -182,7 +193,7 @@ fragment float4 sheet_fragment(Sheet in [[stage_in]], bool front [[front_facing]
     float4 swell = grain.sample(tiled, in.q / 900.0 + 0.37);
     float3 base = normalize(in.n);
     if (base.z < 0.0) { base = -base; }
-    float2 ripple = (swell.ba - 0.5) * (0.05 + 0.05 * age) + (fiber.ba - 0.5) * 0.035;
+    float2 ripple = (swell.ba - 0.5) * (0.02 + 0.03 * age) + (fiber.ba - 0.5) * 0.05;
 
     // The crease: a thin ridge, one side to the light and one away from it, the ink-free vinyl
     // paler where it was bent.
@@ -191,7 +202,7 @@ fragment float4 sheet_fragment(Sheet in [[stage_in]], bool front [[front_facing]
     float2 cn = normalize(float2(-cd.y, cd.x) + 1e-5);
     float off = dot(in.q - c0, cn) + 0.8 * sin(ct * 5.0) + 0.25 * sin(ct * 17.0);
     float run = smoothstep(0.0, 0.1, ct) * (1.0 - smoothstep(0.45, 1.0, ct)) * u.bend.w;
-    ripple += cn * run * (-off / 0.5) * exp(-off * off / 0.6) * 0.32;
+    ripple += cn * run * (-off / 0.5) * exp(-off * off / 0.45) * 0.28;
     float pale = run * exp(-off * off / 0.10);
 
     float3 n = normalize(base + float3(ripple, 0.0));
@@ -204,9 +215,11 @@ fragment float4 sheet_fragment(Sheet in [[stage_in]], bool front [[front_facing]
         // The paper alone dries and warms, never the words.
         float bare = ink.a;
         color *= mix(float3(1.0), float3(0.992, 0.968, 0.915), age * bare);
-        color *= 1.0 + (fiber.r - 0.5) * 0.045 * bare;
+        color *= 1.0 + (fiber.r - 0.5) * 0.05 * bare;
         color = mix(color, float3(0.985, 0.98, 0.965), pale * 0.55);
-        color *= mix(1.0, lit, 1.15);
+        // Darker in its own hue, lighter toward white: a cream pushed past 1 turns yellow. In the
+        // air light also comes off the page, so no side goes to mud.
+        color = lit <= 1.0 ? color * mix(1.0, max(lit, 0.62), 0.85) : mix(color, float3(1.0), (lit - 1.0) * 1.6 * bare);
         // What the lift above it keeps from the light.
         float2 at = in.p.xy / u.view.xy + 0.5;
         float over = covered(drop, s, at, 1.0 / u.view.xy, 3.2, 2);
@@ -217,7 +230,7 @@ fragment float4 sheet_fragment(Sheet in [[stage_in]], bool front [[front_facing]
         float2 w = r.xy - u.light.xy + in.p.xy * float2(0.0011, 0.0045);
         float window = exp(-dot(w * float2(1.5, 2.3), w * float2(1.5, 2.3)) * 5.0);
         float graze = pow(1.0 - saturate(n.z), 3.0);
-        color += float3(1.0, 0.99, 0.965) * (0.05 * window + 0.25 * graze) * u.curl2.w * (1.0 - 0.55 * age);
+        color += (1.0 - color) * (0.10 * window * mix(0.25, 1.0, bare) + 0.45 * graze) * u.curl2.w * (1.0 - 0.55 * age);
     } else {
         // The back: matte, greyer, the glue mottled on it; darkest inside the roll.
         float glue = 0.6 * swell.r + 0.4 * fiber.g;
@@ -232,7 +245,7 @@ fragment float4 sheet_fragment(Sheet in [[stage_in]], bool front [[front_facing]
     float facing = dot(g, normalize(float2(-0.35, -0.55)));
     color = mix(color, color * (facing > 0.0 ? 1.0 + 0.05 * facing : 1.0 + 0.20 * facing), cut);
     // A darker room dims the same sticker, a little more in the blue: never a grey one.
-    color *= mix(float3(0.70, 0.665, 0.62), float3(1.0), u.view.w);
+    color *= mix(float3(0.865, 0.845, 0.815), float3(1.0), u.view.w);
     a *= u.light.w;
     return float4(saturate(color) * a, a);
 }

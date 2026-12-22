@@ -230,7 +230,11 @@ func render(_ name: String, dark: Bool, _ change: (inout NoticeStickerUniforms) 
     enc.setRenderPipelineState(sheetPipe); enc.setDepthStencilState(depthOn)
     enc.setFrontFacing(.clockwise)
     enc.setFragmentTexture(front, index: 0); enc.setFragmentTexture(fibers, index: 1); enc.setFragmentTexture(drop, index: 2)
-    enc.drawIndexedPrimitives(type: .triangle, indexCount: indices.count, indexType: .uint16, indexBuffer: indexBuffer, indexBufferOffset: 0)
+    for part: UInt32 in [0, 1] {
+        var lifted = part
+        enc.setFragmentBytes(&lifted, length: 4, index: 1)
+        enc.drawIndexedPrimitives(type: .triangle, indexCount: indices.count, indexType: .uint16, indexBuffer: indexBuffer, indexBufferOffset: 0)
+    }
     enc.endEncoding()
     cb.commit(); cb.waitUntilCompleted()
     if let e = cb.error { print("GPU error", e) }
@@ -242,6 +246,17 @@ func render(_ name: String, dark: Bool, _ change: (inout NoticeStickerUniforms) 
         for k in 0..<3 { b[j + k] = UInt8(min(255, Int(top[i + k]) + Int(b[j + k]) * (255 - a) / 255)) }
         b[j + 3] = 255
     } }
+    // The words against their paper: the 2nd and 98th percentile of light round the name and line.
+    if !name.hasPrefix("4") {
+        func linear(_ v: UInt8) -> Double { let c = Double(v) / 255; return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+        var l: [Double] = []
+        for y in Int(78 * scale)..<Int(120 * scale) { for x in Int(66 * scale)..<Int(245 * scale) {
+            let j = y * back.bytesPerRow + x * 4
+            l.append(0.0722 * linear(b[j]) + 0.7152 * linear(b[j + 1]) + 0.2126 * linear(b[j + 2]))
+        } }
+        l.sort()
+        print(String(format: "  contrast %.1f : 1", (l[l.count * 98 / 100] + 0.05) / (l[l.count * 2 / 100] + 0.05)))
+    }
     let rep = NSBitmapImageRep(cgImage: back.makeImage()!)
     try rep.representation(using: .png, properties: [:])!.write(to: out.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
     print(name, dark ? "dark" : "light", String(format: "gpu %.2f ms", (cb.gpuEndTime - cb.gpuStartTime) * 1000))
@@ -274,8 +289,8 @@ for dark in [false, true] {
     try render("4-fall", dark: dark) { u in
         u.curl2.z = 1
         lift(&u, depth: 34, angle: 1.7, tightness: 0.07)
-        u.bend = SIMD4(cos(-1.25), sin(-1.25), 0.013, 0.8)
+        u.bend = SIMD4(cos(-0.5), sin(-0.5), 0.0032, 0.8)
         u.crease = SIMD4(164, -10, 122, 27)
-        (u.row0, u.row1, u.row2) = turn(x: -0.62, y: 0.16, z: 0.11, at: mid + SIMD3(6, 46, 34))
+        (u.row0, u.row1, u.row2) = turn(x: -0.5, y: 0.1, z: 0.13, at: mid + SIMD3(4, 44, 20))
     }
 }

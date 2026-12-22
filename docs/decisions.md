@@ -20266,3 +20266,25 @@ later." The how-to and the glossary are docs/localization.md.
   words. The friend-request push now sends a loc-key. The sign-in email, the web pages and the
   legal texts stay English for now (follow-up in build/spanish-proof/HANDOFF.md; legal: the
   owner's call, English binding meanwhile).
+
+## Spanish brought up to 1.0.1 (2026-12-22, spanish lane)
+
+- **dev was merged into the branch, not the branch redone on dev.** 44 of the branch's 188 files
+  conflicted; the catalog and its tooling merged by themselves. Every conflict took dev's side, and
+  dev's words were then wrapped again from the lint's list, so behaviour and English are dev's.
+- **The Spanish app looks like the English one** (owner, 2026-12-22): same layouts, type sizes and
+  spacing. A line that does not fit gets a shorter natural wording first. The branch's older layout
+  changes (the sheet title's scale floor, chips in rows) went back to dev's.
+- **No lookup where dev has none in scrolling, layout or animation** (owner, 2026-12-22). Words that
+  a hot view sets again and again are `static let`s (`PillWords`, `PillLead`, `TabCellWords`,
+  `TopBand`, the page sheet's `Captions`): one lookup per run, which is safe because iOS relaunches
+  the app when its language changes.
+- **The page sheet's short captions go by identifier**, not by the English title, which is Spanish
+  at run time.
+- **`count == 1 ? "1 x" : "\(n) x"` written as two localized strings is allowed** where dev has it:
+  package tests have no catalog and dev's tests check the singular. New counts use a plural key.
+- **Plain Team's consent and device cards keep both languages in code** (`TeamWording`): they speak
+  the question's language, not the phone's. The device-details line of a report stays English: it is
+  exactly what the team receives.
+- **The Spanish legal pages hold drafts** the owner has not approved yet (`legal-es.sha256` says
+  so); they are not deployed before he does.

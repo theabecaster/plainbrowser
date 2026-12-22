@@ -5,7 +5,8 @@ plumbing; more languages later"). This file is the how-to and the Spanish glossa
 its reasons are in docs/decisions.md, "Localization: one String Catalog, Spanish first".
 
 Status (2026-12-10): the owner approved the 40 most visible strings and the choices marked
-"owner" below; the ones marked "lead" stand until the owner says otherwise.
+"owner" below; the ones marked "lead" stand until the owner says otherwise. On 2026-12-22 the
+branch caught up with 1.0.1 (docs/decisions.md, "Spanish brought up to 1.0.1").
 
 ## For every change that adds or changes a string
 
@@ -22,8 +23,12 @@ Status (2026-12-10): the owner approved the 40 most visible strings and the choi
 More rules:
 
 - A count is a plural: one key (`"\(count) tabs"`), with its one/other forms in the catalog for
-  English and Spanish. Never `count == 1 ? "1 tab" : …`. Package tests have no catalog, so they
-  check counts of 2 or more.
+  English and Spanish. Package tests have no catalog, so they check counts of 2 or more. Older code
+  writes `count == 1 ? String(localized: "1 tab") : …`, two whole keys: fine where it stands.
+- A word a view sets while it scrolls, lays out or animates is a `static let`, looked up once (iOS
+  relaunches the app when its language changes).
+- The Spanish app keeps the English layout, type sizes and spacing (owner, 2026-12-22). A line that
+  does not fit gets a shorter natural wording first.
 - The same English that needs two different Spanish words gets an explicit key with the English
   as its default: `String(localized: "pill.private", defaultValue: "Private", comment: "…")`.
 - A styled part of a sentence is marked `*…*` inside the one key (`"The web, *plainly*."`); the
@@ -126,6 +131,14 @@ applelocalization.com (bundles named per row).
 | Search or enter address (the address bar's placeholder) | Busca o escribe un sitio | owner, 2026-12-11 (fits the SE's bar; "una dirección" was cut) |
 | AI Answers (Plain Team chat switch), Answers with AI (its header label) | Respuestas de IA, Responde con IA | spanish lane, 2026-12-11: controls are translated like every other; to confirm at the team-friend-design merge |
 | Pop-ups row value Allowed / Blocked | Permitidas / Bloqueadas | Plain: agrees with "ventanas emergentes" |
+| Countdown; I'm in, Late, Can't | Cuenta atrás; Voy, Tarde, No puedo | docs/help and the countdown lane; someone else's answer: Va, Tarde, No puede |
+| Nudge (a countdown's reminder) | Dar un toque | Plain, 2026-12-22 |
+| Packages, tracking number, carrier | Paquetes, número de rastreo, paquetería | docs/research/tracking-codes.md §7.7 (owner: never "código") |
+| Notices, Appeal | Avisos, Apelar / apelación | Plain, 2026-12-10 |
+| Dictation stopped | Dictado detenido | owner |
+| Speech recognition | Reconocimiento de voz | Apple |
+| Browser App (the row in iOS Settings) | App de navegación | Apple's es_419 uses "app de navegación"; check the row on an iPhone in Spanish |
+| Plain's AI; Automatic answers | la IA de Plain; Respuestas automáticas | owner; never a provider's name |
 
 ## Legal pages
 
@@ -141,7 +154,8 @@ of the English page recorded beside the Spanish one.
 - Serving: `/privacy?lang=es` and `/terms?lang=es` serve Spanish; any other `lang` serves English.
   The app adds `?lang=es` when its own language is Spanish (`FixedChoices.legalURL`).
 - Approval: the owner approved the Spanish text on 2026-12-10. legal-es.sha256 records the
-  sha256 of each approved Spanish file, and the lint fails when one changes. A new English
+  sha256 of each Spanish file, and the lint fails when one changes. The sentences added on
+  2026-12-22 are drafts until he approves them, and that file says so. A new English
   sentence gets its Spanish at merge; the lead shows the owner only the new Spanish sentences,
   beside their English, and the new hashes go in with that approval's date.
 - Words: the app's own terms (Reportar, Comentarios del sitio, Passport, nombre de usuario). A ban is

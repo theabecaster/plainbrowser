@@ -1,6 +1,7 @@
 #if os(iOS)
 import BrowserCore
 import DesignSystem
+import Messages
 import UIKit
 
 /// The card for a message that arrives while Plain is in front (docs/research/in-app-notices.md):

@@ -159,8 +159,8 @@ extension MessagesEngine {
         // The fence: blocked since the check, or a pin that changed under it, ends the attempt.
         let blocked = (try? await store.read { db in try db.int("SELECT 1 FROM block WHERE account_id = ?", [account.uuidString]) } ?? nil) != nil
         guard !blocked else { throw MessagesError.notAllowed }
-        // The pin, the check's date and the account's choice in one write. A check the store refused
-        // is kept and lands later; the Add says it failed.
+        // The pin, the check's date and the account's choice in one write. One the store refused
+        // changed nothing: the Add says it failed, and the same check can be added again.
         func decide(_ event: TrustEvent) async throws {
             let answer = await settleTrust([TrustItem(account: account, event: event)])[0]
             let decision: TrustDecision
@@ -181,7 +181,7 @@ extension MessagesEngine {
             // goes on only while it holds the very key that was checked, as for a contact.
             try await decide(
                 stagedCheck.verified
-                    ? .code(key: list.list.accountKey, list: list, shown: nil, isKept: false, evidence: .init()) : .add(list, evidence: .init())
+                    ? .code(key: list.list.accountKey, list: list, shown: nil) : .add(list, evidence: .init())
             )
         case .contact:
             // The seal is for the key that was checked: a key that changed since ends the attempt,
@@ -189,7 +189,7 @@ extension MessagesEngine {
             if stagedCheck.verified {
                 guard let key = stagedCheck.matched else { throw MessagesError.notAllowed }
                 if stagedCheck.scanned, stagedCheck.k != nil {
-                    try await decide(.code(key: key, list: nil, shown: nil, isKept: false, evidence: .init()))
+                    try await decide(.code(key: key, list: nil, shown: nil))
                 } else if await pin(of: account).map({ $0.state == .changed || $0.pinnedKey != key }) ?? true {
                     // Verified before, and no code was matched now: nothing new to write.
                     staged[check.token] = nil
@@ -200,7 +200,7 @@ extension MessagesEngine {
             // Accept takes exactly the candidate the code matched, never a later one.
             guard let shown = stagedCheck.matched, let key = stagedCheck.key else { throw MessagesError.notAllowed }
             try await decide(
-                stagedCheck.verified ? .code(key: key, list: nil, shown: shown, isKept: false, evidence: .init()) : .accept(shown: shown)
+                stagedCheck.verified ? .code(key: key, list: nil, shown: shown) : .accept(shown: shown)
             )
         case .devicesChanged:
             break

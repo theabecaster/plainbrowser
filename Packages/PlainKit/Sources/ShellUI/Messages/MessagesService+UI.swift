@@ -1301,7 +1301,7 @@ final class MessagesServiceModel: MessagesUIModel {
 
     func acceptKeyChange(of person: UUID, change: ChatKeyChange, in conversation: UUID) {
         guard let changeID = change.changeID else { return }
-        service.acceptKeyChange(of: Self.string(person), changeID: changeID)
+        run { try await self.service.acceptKeyChange(of: Self.string(person), changeID: changeID) }
     }
 
     /// The engine's own message and person, for safety's sheets (Report, Block).

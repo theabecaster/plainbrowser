@@ -933,9 +933,9 @@ public final class MessagesService {
     /// Accept on a key change row ("Ana's identity changed."): her new key is trusted, what
     /// she sent meanwhile shows, and what waited for her goes. Every device of the account
     /// follows.
-    /// `changeID`: the change the row showed.
-    public func acceptKeyChange(of accountID: String, changeID: String) {
-        Task { await backend.acceptKeyChange(accountID: accountID, changeID: changeID) }
+    /// `changeID`: the change the row showed. Throws when it did not go through; the row still asks.
+    public func acceptKeyChange(of accountID: String, changeID: String) async throws {
+        try await backend.acceptKeyChange(accountID: accountID, changeID: changeID)
     }
 
     // MARK: Conversation state

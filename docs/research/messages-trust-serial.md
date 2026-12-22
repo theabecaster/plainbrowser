@@ -95,17 +95,19 @@ them get the first row's number (fault 9).
 - While it waits for lists, or behind a kept list that needs some, it lives in its caller's own call. When
   the lists are in, it is decided again from the current state.
 - The session or the store gone meanwhile: it throws.
-- It does not need the record to be safe. When the stored record does not decode, its choice is made
-  against "nobody" (section 4), which never replaces another phone's check. A read that fails still fails
-  the act.
+- It does not need the record to be safe. When the stored record was read and does not decode, its choice is
+  made against this phone's own pending changes alone, else "nobody" (section 4), which never replaces
+  another phone's check. Once a sync brought a record that decodes, a check of another key there holds
+  this pin again (R5, R8). A read that fails still fails the act.
 
 **What fails closed is a hold.** Memory may only be stricter than the disk, never more trusting. The one
 exception to "memory follows the commit" is a refused hold.
 
 - It stops sends, and outlives a change of session on the same account.
-- It ends only when what it holds is settled: its own list or entry gets its final decision, a queue row
-  for that friend is decided, or a commit leaves the stored pin on that same change, held or taken. An act
-  or a look that changed nothing never ends it.
+- It ends only when that same change is settled: its own list or entry, or its own row, gets its final
+  decision, or a commit leaves the stored pin on that change, held or taken. A row about another change, and
+  an act or a look that changed nothing, never end it. A friend can have several; the newest one shows.
+- A deletion of the account that commits ends it too: nothing is ever sent to a deleted account.
 - Kept lists and entries run first, oldest first, in the next transaction for that account. At eight for
   one account a further one is not kept, but the pin stays held.
 - The retry is the one drafts and receipts have (`retryOwedWritesLater`, with its growing waits), so a full
@@ -134,7 +136,7 @@ Then memory is what the disk holds, and the rule needs nothing else.
 - **The record cannot be read (an I/O error):** the transaction fails. A new key is not taken, a first
   contact is not pinned, and the caller is told "not stored". It is never "nobody checked".
 - **The stored record does not decode:** it is dropped and a settings sync asked for. Decisions that need
-  it wait for that sync.
+  it wait for that sync; a person's act does not (2.3).
 - **The pending changes do not decode:** set aside and logged, as today; otherwise nothing could ever be
   decided again. Friends checked on this phone are still protected by their pins.
 
@@ -626,7 +628,14 @@ None changes an outcome a person sees, except the third.
 - **2.5:** the newest record seen is also what the next sync builds on, though the write that followed it
   failed. An older copy the server shows then is not taken.
 - **R5:** when the pin goes back to an earlier key, every removal it knows keeps its place in the queue, also
-  one from before the list the pin goes back to. Two devices dropped by one list both get the later place.
+  one from before the list the pin goes back to. **The limit:** two devices that the held list still has, and
+  that one later list dropped at different places, both get the earlier place. Some messages of the other
+  one, from between the two places, are then refused, as from any removed device. None is wrongly
+  accepted. A place for each of them would need a new stored value, right in every reader for good, for
+  that one case (lead, 2026-12-22).
+- **S1:** the contact made to remember a deletion has no name, no pin and no chat. No list, search, count,
+  settings record or other device gets it.
+- **2.5:** a record seen and not stored is what a sync builds on whether its write failed or was never tried.
 - **L5:** the pin's own newest list, out of band, is "no change" also while another list waits. The list
   rules alone called that "server behind".
 - **L8:** a gap in the server's own answer is final when the pin has not moved back since.

@@ -20,21 +20,55 @@ struct TrustCache: Sendable {
         var isDeleted = false
     }
 
-    /// An event that may not be lost, kept until the store takes it or it no longer fits.
+    /// A list or an entry that ends in a hold, kept until the store takes it. Never a person's act:
+    /// that one is stored in the call that made it, or it failed.
     fileprivate struct Kept: Sendable {
         let id: UUID
         let account: ID16
         var event: TrustEvent
         /// Its own call runs now: another call leaves it alone.
         var isUnderWay: Bool
-        var first: TrustFirst?
     }
 
-    /// A pin held in memory only. A queue row comes again by itself: until it does, nothing else
-    /// that leaves the stored pin as it was ends its hold.
+    /// A pin held in memory only. It ends when this same change is settled, and by nothing else.
     fileprivate struct Hold: Sendable {
+        enum Cause: Equatable, Sendable {
+            case list(Bytes32)
+            case record
+
+            init?(_ event: TrustEvent) {
+                switch event {
+                case .list(let list, _, _): self = .list(list.listHash)
+                case .record: self = .record
+                default: return nil
+                }
+            }
+        }
+
         var pin: ContactTrust
-        var isQueueRows: Bool
+        var cause: Cause
+        /// The newest list of the change that waits.
+        var change: Bytes32
+        /// The stored pin held that list already, trusted: finding it there says nothing.
+        var wasTaken: Bool
+
+        init?(_ pin: ContactTrust, over before: ContactTrust?, cause: Cause) {
+            guard let change = pin.candidate?.head.listHash else { return nil }
+            self.pin = pin
+            self.cause = cause
+            self.change = change
+            wasTaken = before.map { Self.holds(change, $0.history + $0.chain) } ?? false
+        }
+
+        private static func holds(_ change: Bytes32, _ lists: [SignedDeviceList]) -> Bool { lists.contains { $0.listHash == change } }
+
+        /// The pin just stored is on this change: held by it or by one that came after it, taken,
+        /// or of a deleted account, to which nothing is sent.
+        func isSettled(by stored: ContactTrust) -> Bool {
+            if stored.deleted { return true }
+            if stored.state == .changed { return stored.candidate.map { Self.holds(change, $0.chain) } ?? false }
+            return !wasTaken && Self.holds(change, stored.history + stored.chain)
+        }
     }
 
     /// A comparison with the account's record that is finished.
@@ -45,22 +79,16 @@ struct TrustCache: Sendable {
     }
 
     fileprivate var pins: [ID16: Pin] = [:]
-    /// Holds the store refused: memory may be stricter than the store, never more trusting.
-    fileprivate var holds: [ID16: Hold] = [:]
+    /// Holds the store refused, oldest first: memory may be stricter than the store, never more
+    /// trusting.
+    fileprivate var holds: [ID16: [Hold]] = [:]
     fileprivate var kept: [Kept] = []
     fileprivate var compared: [ID16: Comparison] = [:]
 
-    subscript(account: ID16) -> ContactTrust? { holds[account]?.pin ?? pins[account]?.value }
+    subscript(account: ID16) -> ContactTrust? { holds[account]?.last?.pin ?? pins[account]?.value }
 
-    /// The choices of a person's acts the store still refuses, for a Sign Out's leftovers.
-    func owedChoices() -> [MessagesEngine.SettingsOp] {
-        kept.compactMap { k in
-            if let first = k.first { return first.choice.map { MessagesEngine.trustOp($0, of: k.account) } }
-            // Never decided (the stored record is unreadable): it gives way to any mark there is.
-            guard case .code(let key, _, _, _, _) = k.event else { return nil }
-            return MessagesEngine.trustOp(TrustChoice(key: Base64URL.encode(key.raw), mark: .checked, basis: nil), of: k.account)
-        }
-    }
+    /// The store already says this account was deleted, and there is no pin to say it.
+    func isMarkedDeleted(_ account: ID16) -> Bool { pins[account]?.isDeleted ?? false }
 
     /// Something the store refused waits for another try.
     var owes: Bool { kept.contains { !$0.isUnderWay } }
@@ -69,10 +97,7 @@ struct TrustCache: Sendable {
     /// that store and stops, so what it had to do is kept.
     func interrupted() -> TrustCache {
         var out = self
-        for i in out.kept.indices where out.kept[i].isUnderWay {
-            out.kept[i].isUnderWay = false
-            out.kept[i].event = out.kept[i].event.asKept
-        }
+        for i in out.kept.indices { out.kept[i].isUnderWay = false }
         return out
     }
 
@@ -97,33 +122,20 @@ struct TrustCache: Sendable {
         if let id { kept.removeAll { $0.id == id } }
     }
 
-    /// Its call ended without an answer: a person's act stays for another try, the rest comes again.
-    fileprivate mutating func release(_ id: UUID?) {
-        guard let k = kept.firstIndex(where: { $0.id == id }) else { return }
-        guard kept[k].event.isPersons else {
-            kept.remove(at: k)
-            return
-        }
-        kept[k].isUnderWay = false
-        kept[k].event = kept[k].event.asKept
+    fileprivate mutating func hold(_ account: ID16, _ hold: Hold) {
+        holds[account, default: []].removeAll { $0.change == hold.change && $0.cause == hold.cause }
+        holds[account, default: []].append(hold)
     }
 }
 
 struct TrustItem: Sendable {
     let account: ID16
     var event: TrustEvent
-    /// A person's act kept since an earlier round of the same call.
-    fileprivate var kept: UUID?
-
-    init(account: ID16, event: TrustEvent) {
-        self.account = account
-        self.event = event
-    }
 }
 
 enum TrustAnswer: Sendable {
     case decided(TrustDecision)
-    /// The store did not take it. What may not be lost is kept and tried again.
+    /// The store did not take it. Nothing changed, but a hold counts in memory and is tried again.
     case notStored
     /// The server did not answer for lists it needed.
     case noAnswer(APIError)
@@ -136,13 +148,6 @@ enum TrustAnswer: Sendable {
         case .noAnswer(let error): throw error
         }
     }
-}
-
-/// What a person's act was decided against the first time, when the store refused it: a retry never
-/// takes a mark that came meanwhile for one the person saw.
-struct TrustFirst: Sendable {
-    var entry: TrustEntry?
-    var choice: TrustChoice?
 }
 
 /// The newest record from the server, until the store has it.
@@ -174,7 +179,6 @@ private struct TrustJob: Sendable {
         var id: UUID?
         var account: ID16
         var event: TrustEvent
-        var first: TrustFirst?
     }
 
     var work: [Work]
@@ -183,47 +187,35 @@ private struct TrustJob: Sendable {
     var nowMs: UInt64
     var signed: CheckedSignatures
     var seen: SeenSettingsBox
-    /// Nothing may be fetched: what needs lists waits, and holds no person's act up.
-    var isLast: Bool
 }
 
 private struct TrustLanded: Sendable {
-    /// By place in the job; nil: an earlier event of the account needs lists first.
+    /// By place in the job; nil: an earlier event of the account needs lists first, or the record
+    /// could not be read.
     var decisions: [TrustDecision?] = []
     var pins: [ID16: TrustCache.Pin] = [:]
     var compared: [ID16: TrustCache.Comparison] = [:]
     var noted: [String] = []
     var retriesHistory = false
     var hasChoices = false
+    var isRecordUnreadable = false
 }
 
 extension TrustEvent {
     var isPersons: Bool {
         switch self {
-        case .accept, .code: true
+        case .accept, .code, .add: true
         default: false
         }
     }
 
-    fileprivate var isQueueRow: Bool {
-        switch self {
-        case .list(_, .queueRow, _), .deleted: true
-        default: false
-        }
-    }
-
-    /// Whether a refused write of it is kept: a person's act always, a list or an entry when it
-    /// ends in a hold. A queue row comes again by itself.
+    /// Whether a refused write of it is kept when it ends in a hold. A queue row comes again by
+    /// itself; a person's act failed.
     fileprivate var mayBeKept: Bool {
         switch self {
-        case .accept, .code, .record, .list(_, .outOfBand, _): true
+        case .record, .list(_, .outOfBand, _): true
         default: false
         }
-    }
-
-    fileprivate var asKept: TrustEvent {
-        guard case .code(let key, let list, let shown, _, let evidence) = self else { return self }
-        return .code(key: key, list: list, shown: shown, isKept: true, evidence: evidence)
     }
 
     fileprivate var lists: [SignedDeviceList] {
@@ -233,8 +225,7 @@ extension TrustEvent {
         return switch self {
         case .list(let list, _, let e), .add(let list, let e): [list] + all(e)
         case .record(let e): all(e)
-        case .code(_, let list, _, _, let e): (list.map { [$0] } ?? []) + all(e)
-        case .deleted(let list): list.map { [$0] } ?? []
+        case .code(_, let list, _), .deleted(let list): list.map { [$0] } ?? []
         case .earlierLists(let lists): lists
         case .enrolled(let list): [list]
         case .accept, .look: []
@@ -255,7 +246,6 @@ extension TrustEvent {
         return switch self {
         case .list(let list, let source, let e): .list(list, source: source, evidence: with(e))
         case .record(let e): .record(evidence: with(e))
-        case .code(let key, let list, let shown, let isKept, let e): .code(key: key, list: list, shown: shown, isKept: isKept, evidence: with(e))
         case .add(let list, let e): .add(list, evidence: with(e))
         default: self
         }
@@ -276,7 +266,7 @@ extension MessagesEngine {
         guard let store = s.store, let read = try? await readPin(of: account, from: store) else { return nil }
         // A decision or another read may have put a newer one here meanwhile.
         guard scope === s, store.sameLease(s.store) else { return nil }
-        if s.trust.pins[account] == nil, read.value != nil { s.trust.pins[account] = read }
+        if s.trust.pins[account] == nil, read.value != nil || read.isDeleted { s.trust.pins[account] = read }
         return s.trust[account]
     }
 
@@ -353,7 +343,7 @@ extension MessagesEngine {
     /// `retrying`: accounts whose kept events run though no new one came.
     @discardableResult
     func settleTrust(
-        _ items: [TrustItem], retrying: Set<ID16> = [], fetches mayFetch: Bool = true, also: (@Sendable (Database) throws -> Void)? = nil
+        _ items: [TrustItem], retrying: Set<ID16> = [], also: (@Sendable (Database) throws -> Void)? = nil
     ) async -> [TrustAnswer] {
         assert(also == nil || items.count == 1)
         var items = items
@@ -361,13 +351,12 @@ extension MessagesEngine {
         for round in 0...3 {
             let open = items.indices.filter { answers[$0] == nil }
             guard !open.isEmpty || !retrying.isEmpty, let s = scope else { break }
-            let out = await decide(open.map { items[$0] }, retrying: retrying, mayFetch: mayFetch, also: also)
+            let out = await decide(open.map { items[$0] }, retrying: retrying, also: also)
             guard out.isStored else { break }
-            for (place, i) in open.enumerated() { items[i].kept = out.keptItems[place] }
             for (place, i) in open.enumerated() {
                 if let decision = out.decisions[place], decision.need == nil { answers[i] = .decided(decision) }
             }
-            guard mayFetch, round < 3, !retrying.isEmpty || open.contains(where: { answers[$0] == nil }) else { break }
+            guard round < 3, !retrying.isEmpty || open.contains(where: { answers[$0] == nil }) else { break }
             var fetches = false
             for (id, account, need) in out.keptNeeds {
                 guard case .success(let lists) = await fetchFor(need, of: account), scope === s else { continue }
@@ -387,7 +376,6 @@ extension MessagesEngine {
                         items[i].event = items[i].event.answered(need, .refused)
                     } else {
                         answers[i] = .noAnswer(error)
-                        s.trust.drop(items[i].kept)
                         continue
                     }
                 }
@@ -415,61 +403,48 @@ extension MessagesEngine {
 
     private struct Decided {
         var isStored = false
-        /// In the order of the items; nil: an earlier event of the account needs lists first.
+        /// In the order of the items; nil: an earlier event of the account needs lists first, or the
+        /// record could not be read.
         var decisions: [TrustDecision?] = []
-        /// A person's act without a final decision stays kept under this.
-        var keptItems: [UUID?] = []
         var keptNeeds: [(id: UUID, account: ID16, need: TrustDecision.Need)] = []
     }
 
     /// One turn: the accounts' kept events, oldest first, then `items`, in one transaction.
     private func decide(
-        _ items: [TrustItem], retrying: Set<ID16>, mayFetch: Bool, also: (@Sendable (Database) throws -> Void)?
+        _ items: [TrustItem], retrying: Set<ID16>, also: (@Sendable (Database) throws -> Void)?
     ) async -> Decided {
         guard let s = scope, let store = s.store else { return Decided() }
         // Kept before the wait and the write: a session that ends in the middle passes them on.
-        var ids = [UUID?]()
-        for item in items {
-            if let id = item.kept, let k = s.trust.kept.firstIndex(where: { $0.id == id && !$0.isUnderWay }) {
-                s.trust.kept[k].isUnderWay = true
-                ids.append(id)
-                continue
-            }
-            let id = also == nil && item.event.mayBeKept ? s.trust.keep(item.event, of: item.account, underWay: true) : nil
-            if id == nil, item.event.isPersons {
-                for id in ids { s.trust.release(id) }
-                return Decided()
-            }
-            ids.append(id)
-        }
+        let ids = items.map { also == nil && $0.event.mayBeKept ? s.trust.keep($0.event, of: $0.account, underWay: true) : nil }
         await takeTrustTurn(s)
         defer { endTrustTurn(s) }
-        // The session or its store ended meanwhile: this memory is not that store's any more.
-        func ended() -> Decided {
-            for id in ids { s.trust.release(id) }
-            return Decided()
-        }
-        guard s.live, store.sameLease(s.store) else { return ended() }
+        // The session or its store ended meanwhile: this memory is another store's now, and what was
+        // kept went on with it.
+        func isCurrent() -> Bool { s.live && store.sameLease(s.store) }
+        guard isCurrent() else { return Decided() }
 
         let accounts = retrying.union(items.map(\.account))
         var work = s.trust.kept.filter { !$0.isUnderWay && accounts.contains($0.account) }
-            .map { TrustJob.Work(index: nil, id: $0.id, account: $0.account, event: $0.event, first: $0.first) }
+            .map { TrustJob.Work(index: nil, id: $0.id, account: $0.account, event: $0.event) }
         for (i, item) in items.enumerated() { work.append(.init(index: i, id: ids[i], account: item.account, event: item.event)) }
         guard !work.isEmpty else { return Decided(isStored: true) }
 
-        var job = TrustJob(work: work, pins: [:], own: s.own?.account, nowMs: nowMs, signed: CheckedSignatures(work.flatMap(\.event.lists)), seen: s.seenBox, isLast: !mayFetch)
+        var job = TrustJob(work: work, pins: [:], own: s.own?.account, nowMs: nowMs, signed: CheckedSignatures(work.flatMap(\.event.lists)), seen: s.seenBox)
         let heard = TrustHeard()
         var landed: Result<TrustLanded, any Error> = .failure(StoreWriteFailed())
         for attempt in 0..<2 {
+            // An attempt that never reached the rule says nothing about a hold.
+            heard.reset()
             do {
                 for account in Set(work.map(\.account)) where job.pins[account] == nil {
                     if let known = s.trust.pins[account] { job.pins[account] = known; continue }
                     let read = try await readPin(of: account, from: store)
-                    guard s.live, store.sameLease(s.store) else { return ended() }
-                    if read.value != nil { s.trust.pins[account] = read }
+                    guard isCurrent() else { return Decided() }
+                    if read.value != nil || read.isDeleted { s.trust.pins[account] = read }
                     job.pins[account] = read
                 }
             } catch {
+                guard isCurrent() else { return Decided() }
                 landed = .failure(error)
                 break
             }
@@ -482,8 +457,8 @@ extension MessagesEngine {
                 if let also, out.decisions.allSatisfy({ $0 != nil && $0?.need == nil }) { try also(db) }
                 return out
             }
-            guard s.live, store.sameLease(s.store) else {
-                guard case .success(let out) = landed else { return ended() }
+            guard isCurrent() else {
+                guard case .success(let out) = landed else { return Decided() }
                 return answer(out, job: job)
             }
             guard case .failure(let error) = landed, let moved = error as? TrustPinMoved, attempt == 0 else { break }
@@ -493,19 +468,15 @@ extension MessagesEngine {
         }
         switch landed {
         case .success(let out): return finish(out, job: job, s)
-        case .failure(let error):
+        case .failure:
             keepRefused(heard.all, job: job, s)
-            if error is TrustRecordUnreadable, s.live {
-                Self.log.error("settings record unreadable; decisions that need it wait for a sync")
-                _ = Self.$bound.withValue(s.key) { Task { await self.syncSettings() } }
-            }
             return Decided()
         }
     }
 
     private func answer(_ out: TrustLanded, job: TrustJob) -> Decided {
         let count = job.work.count(where: { $0.index != nil })
-        var decided = Decided(isStored: true, decisions: Array(repeating: nil, count: count), keptItems: Array(repeating: nil, count: count))
+        var decided = Decided(isStored: true, decisions: Array(repeating: nil, count: count))
         for (work, decision) in zip(job.work, out.decisions) {
             if let index = work.index { decided.decisions[index] = decision }
         }
@@ -515,19 +486,12 @@ extension MessagesEngine {
     /// Memory after the commit, before the next turn; then what needs no order is started.
     private func finish(_ out: TrustLanded, job: TrustJob, _ s: AccountSession) -> Decided {
         var decided = answer(out, job: job)
-        var settledRows = Set<ID16>()
         var after = [(account: ID16, answer: TrustAnswer)]()
         for (work, decision) in zip(job.work, out.decisions) {
-            if let index = work.index {
-                let isFinal = decision.map { $0.need == nil } ?? false
-                if isFinal, work.event.isQueueRow || work.event.isPersons { settledRows.insert(work.account) }
-                if isFinal || !work.event.isPersons {
-                    s.trust.drop(work.id)
-                } else {
-                    // Kept through the fetch it waits for: a session that ends meanwhile passes it on.
-                    s.trust.release(work.id)
-                    decided.keptItems[index] = work.id
-                }
+            let isFinal = decision.map { $0.need == nil } ?? false
+            if isFinal, let cause = TrustCache.Hold.Cause(work.event) { s.trust.holds[work.account]?.removeAll { $0.cause == cause } }
+            if work.index != nil {
+                s.trust.drop(work.id)
             } else if let decision, let id = work.id {
                 if let need = decision.need {
                     decided.keptNeeds.append((id, work.account, need))
@@ -537,11 +501,10 @@ extension MessagesEngine {
                 }
             }
         }
-        for account in Set(job.work.map(\.account)) where !s.trust.kept.contains(where: { $0.account == account && !$0.isUnderWay }) {
-            guard let hold = s.trust.holds[account] else { continue }
-            if hold.isQueueRows, !settledRows.contains(account), out.pins[account]?.value?.state != .changed { continue }
-            s.trust.holds[account] = nil
+        for (account, pin) in out.pins {
+            if let stored = pin.value { s.trust.holds[account]?.removeAll { $0.isSettled(by: stored) } }
         }
+        for account in Set(job.work.map(\.account)) where s.trust.holds[account]?.isEmpty == true { s.trust.holds[account] = nil }
         for (account, pin) in out.pins {
             s.trust.pins[account] = pin
             s.trust.compared[account] = nil
@@ -553,6 +516,10 @@ extension MessagesEngine {
         for (account, mark) in out.compared { s.trust.compared[account] = mark }
         for conversation in Set(out.noted) { emit(.messagesChanged(conversationID: conversation)) }
         Self.$bound.withValue(s.key) {
+            if out.isRecordUnreadable {
+                Self.log.error("settings record unreadable; decisions that need it wait for a sync")
+                Task { await self.syncSettings() }
+            }
             if out.retriesHistory { Task { await self.readHistory() } }
             if out.hasChoices {
                 Task {
@@ -568,28 +535,24 @@ extension MessagesEngine {
         return decided
     }
 
-    /// The store refused the turn. A person's act stays kept; so does what ended in a hold, and its
-    /// pin counts as held meanwhile. The rest comes again with the next fetch.
-    private func keepRefused(_ heard: [TrustHeard.Item], job: TrustJob, _ s: AccountSession) {
+    /// The store refused the turn. What ended in a hold counts as held, and stays kept unless its row
+    /// brings it again. The rest comes with the next fetch, and a person's act failed.
+    private func keepRefused(_ heard: [TrustDecision?], job: TrustJob, _ s: AccountSession) {
         var before = job.pins.mapValues(\.value)
-        for (i, work) in job.work.enumerated() {
+        for (i, work) in job.work.enumerated() where !work.event.isPersons {
             var holds = false
-            if i < heard.count, let decision = heard[i].decision, decision.need == nil {
-                if let pin = decision.pin, pin.state == .changed, pin != before[work.account] ?? nil {
+            if i < heard.count, let decision = heard[i], decision.need == nil {
+                let known = before[work.account] ?? nil
+                if let pin = decision.pin, pin.state == .changed, pin != known, let cause = TrustCache.Hold.Cause(work.event),
+                   let hold = TrustCache.Hold(pin, over: job.pins[work.account]?.value, cause: cause)
+                {
                     holds = true
-                    s.trust.holds[work.account] = .init(pin: pin, isQueueRows: work.event.isQueueRow)
+                    s.trust.hold(work.account, hold)
                 }
                 before[work.account] = decision.pin
             }
-            guard let id = work.id, let k = s.trust.kept.firstIndex(where: { $0.id == id }) else { continue }
-            if s.trust.kept[k].first == nil, i < heard.count { s.trust.kept[k].first = heard[i].first }
-            guard work.index != nil else { continue }
-            if holds || work.event.isPersons {
-                s.trust.kept[k].isUnderWay = false
-                s.trust.kept[k].event = work.event.asKept
-            } else {
-                s.trust.kept.remove(at: k)
-            }
+            guard work.index != nil, let id = work.id, let k = s.trust.kept.firstIndex(where: { $0.id == id }) else { continue }
+            if holds { s.trust.kept[k].isUnderWay = false } else { s.trust.kept.remove(at: k) }
         }
     }
 
@@ -633,30 +596,23 @@ extension MessagesEngine {
         endTrustTurn(s)
     }
 
-    /// Tries once more what the store refused, and waits for the decisions under way: before the
-    /// account's data is captured (Sign Out, a switch, a recovery; `fetches` false: that waits for
-    /// no network), and as the owed writes' retry.
-    func settleKeptTrust(fetches: Bool = true) async {
+    /// Tries once more what the store refused: the owed writes' retry.
+    func settleKeptTrust() async {
         guard let s = scope else { return }
         // The ones under way first: what they leave refused is tried here too.
         await settleTrustTurns()
         let accounts = Set(s.trust.kept.filter { !$0.isUnderWay }.map(\.account))
-        if !accounts.isEmpty { await settleTrust([], retrying: accounts, fetches: fetches) }
+        if !accounts.isEmpty { await settleTrust([], retrying: accounts) }
     }
 
     // MARK: In the transaction
 
     /// What the rule said, for a turn whose transaction then failed.
     fileprivate final class TrustHeard: Sendable {
-        struct Item: Sendable {
-            var decision: TrustDecision?
-            var first: TrustFirst?
-        }
-
-        private let list = Mutex<[Item]>([])
-        var all: [Item] { list.withLock { $0 } }
+        private let list = Mutex<[TrustDecision?]>([])
+        var all: [TrustDecision?] { list.withLock { $0 } }
         func reset() { list.withLock { $0 = [] } }
-        func note(_ decision: TrustDecision?, first: TrustFirst? = nil) { list.withLock { $0.append(Item(decision: decision, first: first)) } }
+        func note(_ decision: TrustDecision?) { list.withLock { $0.append(decision) } }
     }
 
     private nonisolated static func runTrust(_ job: TrustJob, heard: TrustHeard, in db: Database) throws -> TrustLanded {
@@ -664,11 +620,13 @@ extension MessagesEngine {
         var record: [String: Any]?
         var choices = [SettingsOp]()
         var pins = [ID16: ContactTrust?]()
-        var blocked = Set<ID16>()
+        /// An earlier event of theirs needs lists: everything after it waits. One that only wants for
+        /// the record holds no person's act up.
+        var blocked = Set<ID16>(), unread = Set<ID16>()
+        var deleted = Set(job.pins.filter { $0.value.isDeleted }.keys)
         // Everything is decided before anything is written: when a write fails, every hold of the
         // turn is known and counts in memory.
         var writes = [(work: TrustJob.Work, before: ContactTrust?, decision: TrustDecision)]()
-        var unreadable: TrustRecordUnreadable?
         // Read once for every event of the turn, and only when a row asks.
         func entry(_ account: ID16) throws -> TrustEntry? {
             let known = try record ?? trustRecord(seen: job.seen.value, in: db)
@@ -676,8 +634,8 @@ extension MessagesEngine {
             return trustEntry((known["trust"] as? [String: Any])?[account.uuidString])
         }
         for work in job.work {
-            let account = work.account
-            guard !blocked.contains(account) else {
+            let account = work.account, isPersons = work.event.isPersons
+            guard !blocked.contains(account), isPersons || !unread.contains(account) else {
                 heard.note(nil)
                 out.decisions.append(nil)
                 continue
@@ -690,29 +648,31 @@ extension MessagesEngine {
             }
             let before = pins[account] ?? nil
             let context = TrustContext(
-                isOwn: account == job.own, nowMs: job.nowMs, signed: job.signed, entry: { try entry(account) },
+                isOwn: account == job.own, nowMs: job.nowMs, signed: job.signed,
+                entry: {
+                    do { return try entry(account) } catch let error as TrustRecordUnreadable {
+                        // It was read and says nothing: a person's act goes on as if nobody had
+                        // chosen, which never replaces another phone's check. A list does not.
+                        guard isPersons else { throw error }
+                        return trustEntry((try pendingTrust(in: db)["trust"] as? [String: Any])?[account.uuidString])
+                    }
+                },
                 sharesActiveChat: { try sharesActiveChat(account, in: db) }
             )
-            var decision: TrustDecision, first: TrustFirst?
-            do {
-                decision = try TrustRule.decide(pin: before, event: work.event, context: context)
-                if job.isLast, work.event.isPersons, let need = decision.need {
-                    decision = try TrustRule.decide(pin: before, event: work.event.answered(need, .refused), context: context)
-                }
-                if work.event.isPersons, decision.need == nil, account != job.own { first = TrustFirst(entry: try entry(account), choice: decision.choice) }
-            } catch let error as TrustRecordUnreadable {
-                unreadable = error
-                blocked.insert(account)
+            var decision: TrustDecision
+            do { decision = try TrustRule.decide(pin: before, event: work.event, context: context) } catch is TrustRecordUnreadable {
+                out.isRecordUnreadable = true
+                unread.insert(account)
                 heard.note(nil)
                 out.decisions.append(nil)
                 continue
             }
-            if job.pins[account]?.isDeleted == true, decision.pin?.deleted == false { decision.pin?.markDeleted() }
-            if let first = work.first { decision.choice?.basis = first.entry }
-            heard.note(decision, first: first)
+            if case .deleted = work.event { deleted.insert(account) }
+            if deleted.contains(account), decision.pin?.deleted == false { decision.pin?.markDeleted() }
+            heard.note(decision)
             out.decisions.append(decision)
             guard decision.need == nil else {
-                if !job.isLast { blocked.insert(account) }
+                blocked.insert(account)
                 continue
             }
             writes.append((work, before, decision))
@@ -731,7 +691,6 @@ extension MessagesEngine {
                 out.compared[account] = nil
             }
         }
-        if let unreadable { throw unreadable }
         for (work, before, decision) in writes {
             let account = work.account
             if let pin = decision.pin, pin != before || decision.notice != nil {
@@ -739,6 +698,11 @@ extension MessagesEngine {
                 out.noted += written.noted
                 out.retriesHistory = out.retriesHistory || written.retriesHistory
                 if let bytes = written.bytes { out.pins[account] = TrustCache.Pin(value: pin, bytes: bytes) }
+            }
+            if case .deleted = work.event, decision.pin == nil {
+                // No list of theirs ever came here: the mark waits for one, also over a relaunch.
+                try db.execute(sql: "UPDATE contact SET state = 3 WHERE id = ? AND state != 3", arguments: [try db.contactID(account, nowMs: job.nowMs)])
+                out.pins[account] = TrustCache.Pin(bytes: job.pins[account]?.bytes, isDeleted: true)
             }
             if case .code = work.event, !decision.isStale, decision.pin?.state == .verified {
                 try db.execute(
@@ -763,8 +727,13 @@ extension MessagesEngine {
         }
         if let seen, generation((stored ?? nil) ?? [:]) <= seen.generation { stored = .some(settingsJSON(seen.data)) }
         if let stored, stored == nil { throw TrustRecordUnreadable() }
+        return try pendingTrust(on: (stored ?? nil)?["trust"], in: db)
+    }
+
+    /// This phone's trust choices the server does not have yet, on top of `trust`.
+    private nonisolated static func pendingTrust(on trust: Any? = nil, in db: Database) throws -> [String: Any] {
         var record: [String: Any] = [:]
-        record["trust"] = (stored ?? nil)?["trust"]
+        record["trust"] = trust
         if let data = try db.engineValue("settings.pending") {
             do {
                 for op in try JSONDecoder().decode([SettingsOp].self, from: data) {

@@ -70,7 +70,7 @@ private struct Story: Sendable {
         case .list(let l, let source, let e): "list \(name(l)) \(source) full \(name(e.full))"
         case .record(let e): "record full \(name(e.full))"
         case .accept(let shown): "accept \(lists.first { $0.listHash == shown }.map(name) ?? "?")"
-        case .code(let key, let l, _, let kept, let e): "code K\(keys.firstIndex(of: key) ?? 9) \(l.map(name) ?? "-") kept \(kept) full \(name(e.full))"
+        case .code(let key, let l, _): "code K\(keys.firstIndex(of: key) ?? 9) \(l.map(name) ?? "-")"
         case .add(let l, _): "add \(name(l))"
         default: "\(event)".prefix(20).description
         }
@@ -89,15 +89,11 @@ private struct Story: Sendable {
         }
         for e in evidence() { out.append(.record(evidence: e)) }
         for key in keys {
-            out.append(.code(key: key, list: nil, shown: nil, isKept: false, evidence: TrustEvidence()))
+            out.append(.code(key: key, list: nil, shown: nil))
             for list in lists where list.list.accountKey == key {
-                out.append(.code(key: key, list: list, shown: list.listHash, isKept: false, evidence: TrustEvidence()))
-            }
-            for full in [FetchedLists.refused, .lists(main), .lists(keyFork)] {
-                out.append(.code(key: key, list: nil, shown: nil, isKept: true, evidence: TrustEvidence(full: full)))
+                out.append(.code(key: key, list: list, shown: list.listHash))
             }
         }
-        out.append(.code(key: keys[0], list: main[0], shown: nil, isKept: true, evidence: TrustEvidence()))
         return out
     }
 }
@@ -173,7 +169,7 @@ private struct Shape: Hashable {
                 found.pins[Shape(after)] = after
                 let (personKey, isPerson): (Bytes32?, Bool) = switch event {
                 case .accept(let shown): (normal?.candidate.flatMap { $0.head.listHash == shown ? $0.head.list.accountKey : nil }, true)
-                case .code(let key, _, _, _, _): (key, true)
+                case .code(let key, _, _): (key, true)
                 default: (nil, false)
                 }
                 if d.need != nil {
@@ -207,7 +203,7 @@ private struct Shape: Hashable {
                 check(normal == nil || after != nil, "a pin never goes", d.row)
                 // 3. A check starts only from a matched code, the record, or a hold that kept it.
                 if after?.state == .verified, !(normal?.state == .verified && normal?.pinnedKey == after?.pinnedKey) {
-                    let byCode = if case .code(let key, _, _, _, _) = event { key == after?.pinnedKey } else { false }
+                    let byCode = if case .code(let key, _, _) = event { key == after?.pinnedKey } else { false }
                     check(
                         byCode || entry == TrustEntry(after!.pinnedKey, .checked)
                             || (normal?.candidate?.pinWasVerified == true && normal?.pinnedKey == after?.pinnedKey),
@@ -215,7 +211,7 @@ private struct Shape: Hashable {
                     )
                 }
                 if after?.candidate?.pinWasVerified == true, normal?.candidate?.pinWasVerified != true {
-                    let byCode = if case .code(let key, _, _, _, _) = event { key == after?.pinnedKey } else { false }
+                    let byCode = if case .code(let key, _, _) = event { key == after?.pinnedKey } else { false }
                     check(normal?.state == .verified || byCode || entry == TrustEntry(after!.pinnedKey, .checked), "3 (hold)", d.row)
                 }
                 // 4. What is taken by itself never says checked, nor replaces what does.
@@ -266,7 +262,7 @@ private struct Shape: Hashable {
         // 8. Every row decides somewhere, and nothing falls outside them.
         let rows = ["L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "L10", "L11", "L12", "L13", "L14", "L15", "L16", "L17", "L18"]
             + ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9", "R9n", "R10", "R11", "R12", "R13", "R14", "R15", "R16"]
-            + ["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9", "P12", "P14", "P15", "P16", "P17", "S1", "S2", "S3", "S4", "fetch"]
+            + ["P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9", "P12", "P14", "P15", "S1", "S2", "S3", "S4", "fetch"]
         let odd = all.rows.symmetricDifference(rows).sorted()
         #expect(odd.isEmpty, "rows \(odd)")
         print("trust rule: \(seen.count) pins, \(all.combinations) combinations")

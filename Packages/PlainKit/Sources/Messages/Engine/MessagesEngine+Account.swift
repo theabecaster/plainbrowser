@@ -2738,8 +2738,8 @@ extension MessagesEngine {
         guard let store else {
             return nil
         }
-        // A check or an Accept the store refused is tried once more: its choice goes with these.
-        await settleKeptTrust(fetches: false)
+        // A check or an Accept under way ends first: stored, its choice goes with these.
+        await settleTrustTurns()
         let account: ID16
         if let own {
             account = own.account
@@ -2803,8 +2803,7 @@ extension MessagesEngine {
         var left = SignOutLeftovers(account: account.uuidString)
         left.accountKey = key.publicKey.raw
         left.listVersion = trust[account]?.head.list.version
-        // With what a full disk still refuses of the person's checks and Accepts.
-        left.settings = try await readPendingSettings() + trust.owedChoices()
+        left.settings = try await readPendingSettings()
         if !left.settings.isEmpty, let known = try await readKnownSettings() {
             left.settingsKnown = try JSONSerialization.data(withJSONObject: known, options: [.sortedKeys, .withoutEscapingSlashes])
         }

@@ -156,7 +156,7 @@ extension MessagesEngine {
                 // A deleted account's last list stays readable (protocol §10): a conversation that
                 // still holds its commits can verify them.
                 let pinned = await pin(of: account)
-                if pinned.map({ !$0.deleted }) ?? (list != nil) { items.append(TrustItem(account: account, event: .deleted(list))) }
+                if pinned.map({ !$0.deleted }) ?? (list != nil || scope?.trust.isMarkedDeleted(account) == false) { items.append(TrustItem(account: account, event: .deleted(list))) }
             } else if let list, !holdsList(list, of: account) {
                 items.append(TrustItem(account: account, event: .list(list, source: .outOfBand(nowMs: nowMs), evidence: .init())))
             }
@@ -373,15 +373,16 @@ extension MessagesEngine {
         await followTrust(settleTrust(items), of: items.map(\.account))
     }
 
-    /// The row's Accept (`MessagesBackend`): the plain Accept of protocol §6, unverified, of the
+    /// The row's Accept (`MessagesBackend`). Throws when it was not stored: the change still waits, and
+    /// nothing of the Accept is kept. The plain Accept of protocol §6, unverified, of the
     /// change the row showed. One that settled meanwhile (another device accepted, a code was
     /// checked) is left alone, and so is a later one: its row is there and asks again.
-    func acceptKeyChange(accountID: String, changeID: String) async {
-        await withSession(orElse: ()) {
+    func acceptKeyChange(accountID: String, changeID: String) async throws {
+        try await withSession {
             guard let account = ID16(uuidString: accountID), account != own?.account,
                   let shown = Base64URL.decode(changeID).flatMap(Bytes32.init)
             else { return }
-            await acceptChange(account, shown: shown)
+            do { _ = try await acceptChange(account, shown: shown).get() } catch { throw surfaced(error) }
         }
     }
 
@@ -422,7 +423,7 @@ extension MessagesEngine {
     }
 
     /// Makes sure a pin exists for each account, fetching the list of the ones never seen. False
-    /// when the store did not take one.
+    /// when the store did not take one, or the session ended.
     @discardableResult
     func loadPins(_ accounts: some Sequence<ID16>) async -> Bool {
         var missing: [ID16] = []
@@ -431,7 +432,7 @@ extension MessagesEngine {
         }
         guard !missing.isEmpty else { return true }
         let fetched = await fetchDevicesBatch(missing)
-        guard scope != nil else { return true }
+        guard scope != nil else { return false }
         return await applyDevicesResponses(Self.answered(fetched)).isEmpty
     }
 
@@ -451,7 +452,7 @@ extension MessagesEngine {
         }
         guard !missing.isEmpty else { return }
         let fetched = await fetchDevicesBatch(missing)
-        guard scope != nil else { return }
+        guard scope != nil else { throw .transport }
         let isStored = await applyDevicesResponses(Self.answered(fetched)).isEmpty
         for (_, result) in fetched {
             // No answer, a server error, a rate limit or a session to renew: wait. A refusal

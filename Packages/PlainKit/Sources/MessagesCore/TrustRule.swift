@@ -91,8 +91,8 @@ public enum TrustEvent: Sendable, Equatable {
     /// Accept of the change shown: the hash of its newest list.
     case accept(shown: Bytes32)
     /// A code matched `key`. `list`: the staged first list of someone new, or nil; `shown`: the
-    /// candidate's hash when a change waited. `isKept`: it could not be stored when it was made.
-    case code(key: Bytes32, list: SignedDeviceList?, shown: Bytes32?, isKept: Bool, evidence: TrustEvidence)
+    /// candidate's hash when a change waited.
+    case code(key: Bytes32, list: SignedDeviceList?, shown: Bytes32?)
     /// Add without a code.
     case add(SignedDeviceList, evidence: TrustEvidence)
     /// The account is gone; its last list, when the server still shows it.
@@ -182,8 +182,8 @@ public enum TrustRule {
             return try compare(t, with: entry, evidence: evidence, context)
         case .accept(let shown):
             return try accept(shown, pin: pin, context)
-        case .code(let key, let list, let shown, let isKept, let evidence):
-            return try matched(key, list: list, shown: shown, isKept: isKept, evidence: evidence, pin: pin, context)
+        case .code(let key, let list, let shown):
+            return try matched(key, list: list, shown: shown, pin: pin, context)
         case .add(let list, let evidence):
             guard let t = pin else { return try firstContact(list, source: .outOfBand(nowMs: context.nowMs), evidence: evidence, context) }
             var out = TrustDecision("P14", t)
@@ -229,6 +229,10 @@ public enum TrustRule {
     ) throws -> TrustDecision {
         guard let before = pin else {
             return context.isOwn ? own(first: list, context) : try firstContact(list, source: source, evidence: evidence, context)
+        }
+        // The newest list this phone holds, or the one that waits: nothing new, whatever else waits.
+        if case .outOfBand = source, list.listHash == before.head.listHash || list.listHash == before.candidate?.head.listHash {
+            return TrustDecision("L5", before)
         }
         var t = before
         let row: Bytes32? = if case .queueRow = source { list.listHash } else { nil }
@@ -462,8 +466,7 @@ public enum TrustRule {
     }
 
     private static func matched(
-        _ key: Bytes32, list: SignedDeviceList?, shown: Bytes32?, isKept: Bool, evidence: TrustEvidence, pin: ContactTrust?,
-        _ context: TrustContext
+        _ key: Bytes32, list: SignedDeviceList?, shown: Bytes32?, pin: ContactTrust?, _ context: TrustContext
     ) throws -> TrustDecision {
         let entry = try context.entry()
         let choice = chosen(Base64URL.encode(key.raw), .checked, entry)
@@ -476,7 +479,7 @@ public enum TrustRule {
             guard let list, list.list.accountKey == key, var t = try? ContactTrust(firstContact: list, signed: context.signed)
             else { return stale("P15") }
             t.markVerified()
-            var out = TrustDecision(isKept ? "P17" : "P12", t, .accepted(added: list.list.devices.map(\.deviceID), removed: []))
+            var out = TrustDecision("P12", t, .accepted(added: list.list.devices.map(\.deviceID), removed: []))
             out.choice = choice
             return out
         }
@@ -491,30 +494,7 @@ public enum TrustRule {
             out.choice = choice
             return out
         }
-        guard isKept else { return stale(t.state == .changed ? "P9" : "P15") }
-        // Made before the pin moved and never stored: it counts as the mark another phone would
-        // have left on the record.
-        var out: TrustDecision
-        if t.state == .changed {
-            // As R6: the person checked a later key since, and that one waits here with its change.
-            if t.candidate?.pinWasVerified == true, t.pinnedKey != key, t.retiredKeys.contains(key) || t.history.contains(where: { $0.list.accountKey == key }) {
-                return TrustDecision("P16", t)
-            }
-            if t.pinnedKey == key { t.noteHold(friendChecked: true, pinChecked: true) } else { t.noteHold(friendChecked: true, pinChecked: false) }
-            out = TrustDecision("P16", t)
-        } else {
-            out = try compare(t, with: TrustEntry(key, .checked), evidence: evidence, context)
-            guard out.need == nil else { return out }
-            // The person checked a later key since: that one stands.
-            if out.row == "R6" {
-                out.choice = nil
-                out.row = "P16"
-                return out
-            }
-            out.row = "P16"
-        }
-        out.choice = choice
-        return out
+        return stale(t.state == .changed ? "P9" : "P15")
     }
 
     private static func look(_ pin: ContactTrust?, _ context: TrustContext) throws -> TrustDecision {

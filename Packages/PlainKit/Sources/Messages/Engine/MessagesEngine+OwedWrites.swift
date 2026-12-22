@@ -7,8 +7,8 @@ import Synchronization
 // Writes the disk refused (full, an I/O error, a lock held too long) and that may not be lost:
 // drafts, receipts and the announcement of a new name or photo. Each is kept in memory by the
 // write that failed; one retry for all of them tries again, waiting longer each time
-// (`FixedChoices.messagesOwedWriteBackoff`). A write that lands costs nothing here. Checks, Accepts
-// and holds of a friend's key wait here too (`TrustCache.kept`).
+// (`FixedChoices.messagesOwedWriteBackoff`). A write that lands costs nothing here. Holds of
+// a friend's key wait here too (`TrustCache.kept`), a person's checks and Accepts never.
 extension MessagesEngine {
     struct UnsavedDraft: Sendable {
         var text: String

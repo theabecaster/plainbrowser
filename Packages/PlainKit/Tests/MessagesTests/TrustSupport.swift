@@ -53,7 +53,7 @@ extension MessagesEngine {
     /// A code of `key` matched for a friend already here.
     @discardableResult
     func matchCode(of account: ID16, key: Bytes32) async -> TrustAnswer {
-        let code = TrustEvent.code(key: key, list: nil, shown: nil, isKept: false, evidence: .init())
+        let code = TrustEvent.code(key: key, list: nil, shown: nil)
         return await settleTrust([TrustItem(account: account, event: code)])[0]
     }
 
@@ -74,7 +74,7 @@ extension MessagesEngine {
             await acceptChange(account, shown: list.listHash)
             return
         }
-        let code = TrustEvent.code(key: list.list.accountKey, list: nil, shown: list.listHash, isKept: false, evidence: .init())
+        let code = TrustEvent.code(key: list.list.accountKey, list: nil, shown: list.listHash)
         if case .decided(let d) = await settleTrust([TrustItem(account: account, event: code)])[0], d.tookChange { await afterAccept(account) }
     }
 
@@ -83,6 +83,6 @@ extension MessagesEngine {
         guard let account = ID16(uuidString: accountID), let candidate = await pin(of: account)?.candidate,
               (candidate.prompt == .devicesChanged) == devicesOnly
         else { return }
-        await acceptKeyChange(accountID: accountID, changeID: Base64URL.encode(candidate.head.listHash.raw))
+        try? await acceptKeyChange(accountID: accountID, changeID: Base64URL.encode(candidate.head.listHash.raw))
     }
 }

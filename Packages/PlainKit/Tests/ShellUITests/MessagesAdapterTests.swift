@@ -7,6 +7,7 @@ import MessagesCore
 import Observation
 @testable import ShellUI
 import Testing
+import UIKit
 
 /// The Messages adapter (`MessagesServiceModel`) on the engine's in-memory preview
 /// (docs/research/messages-review-2026-12-06.md §4).
@@ -101,6 +102,36 @@ struct MessagesAdapterTests {
         #expect(id != nil, "the start answered with the chat")
         #expect(listedThen, "the list had the chat when the start answered, so the screen opens it")
         #expect(model.failure == nil)
+    }
+
+    /// Accept on a key change that did not go through says so with the usual line, and its row still
+    /// asks; the next tap works.
+    @Test func aRefusedAcceptSaysSoAndStillAsks() async throws {
+        let service = MessagesService.preview()
+        let model = MessagesServiceModel(service: service, defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
+        await until { !model.conversations.isEmpty }
+        let chat = try #require(await service.debugPreviewKeyChange().flatMap(UUID.init(uuidString:)))
+        func row() -> ChatMessage? { model.messages(in: chat).last { $0.kind == .keyChange } }
+        await until { row()?.keyChange?.isPending == true }
+        let person = try #require(row()?.sender), change = try #require(row()?.keyChange)
+        await service.debugPreviewRefuseAccept(true)
+        let screen = MessagesViewController(model: model, style: .fullScreen)
+        screen.loadViewIfNeeded()
+        func said() -> String? {
+            func find(_ view: UIView) -> UILabel? {
+                if view.accessibilityIdentifier == "messages.notice" { return view as? UILabel }
+                return view.subviews.lazy.compactMap(find).first
+            }
+            return find(screen.view)?.text
+        }
+        model.acceptKeyChange(of: person.id, change: change, in: chat)
+        await until { said() != nil }
+        #expect(said() == MessagesWording.couldNot)
+        #expect(row()?.keyChange == change, "the row lost its Accept")
+        await service.debugPreviewRefuseAccept(false)
+        model.acceptKeyChange(of: person.id, change: change, in: chat)
+        await until { row()?.keyChange?.isPending == false }
+        #expect(row()?.keyChange?.isPending == false)
     }
 
     /// The list never gets the new DM in time: the sheet says it did not go through (the usual

@@ -23,6 +23,16 @@ extension MessagesService {
         await (backend as? PreviewBackend)?.heldNewDMList ?? false
     }
 
+    /// Preview only (tests): Accept on a key change row fails, as on a full disk, until `false`.
+    public func debugPreviewRefuseAccept(_ refuse: Bool) async {
+        await (backend as? PreviewBackend)?.debugRefuseAccept(refuse)
+    }
+
+    /// Preview only (tests): a friend's key change waits in a DM; its conversation id.
+    public func debugPreviewKeyChange() async -> String? {
+        await (backend as? PreviewBackend)?.debugKeyChange()
+    }
+
     /// Preview only (tests): a friend with no chat yet; its account id.
     public func debugPreviewFriendWithoutChat() async -> String? {
         await (backend as? PreviewBackend)?.debugFriendWithoutChat()
@@ -503,6 +513,24 @@ actor PreviewBackend: MessagesBackend {
     private(set) var heldNewDMList = false
     private var friendsWithoutChat: [Friend] = []
 
+    private var debugRefusesAccept = false
+
+    func debugRefuseAccept(_ refuse: Bool) { debugRefusesAccept = refuse }
+
+    /// A key change waits in the first DM: its conversation.
+    func debugKeyChange() -> String? {
+        guard let id = order.first(where: { byID[$0]?.summary.peer != nil && byID[$0]?.isRequest == false }), let peer = byID[id]?.summary.peer else { return nil }
+        byID[id]?.summary.keyChanged = [peer]
+        byID[id]?.messages.append(MessageItem(
+            id: UUID().uuidString.lowercased(), conversationID: id, sender: .init(accountID: peer.id, handle: peer.handle, name: peer.name, isMe: false),
+            sentAt: Date(), content: .notice(.keyChanged(.init(isPending: true, changeID: "change")))
+        ))
+        touch(id)
+        emit(.messagesChanged(conversationID: id))
+        publishLists()
+        return id
+    }
+
     func debugHoldNewDMList(_ hold: Bool) {
         holdsNewDMList = hold
         if !hold, heldNewDMList {
@@ -555,7 +583,10 @@ actor PreviewBackend: MessagesBackend {
         publishLists()
     }
 
-    func acceptKeyChange(accountID: String, changeID: String) {
+    func acceptKeyChange(accountID: String, changeID: String) throws {
+        #if DEBUG
+        if debugRefusesAccept { throw MessagesError.server(code: "internal") }
+        #endif
         for id in order {
             guard var entry = byID[id], entry.summary.keyChanged.contains(where: { $0.id == accountID }) else { continue }
             entry.summary.keyChanged.removeAll { $0.id == accountID }

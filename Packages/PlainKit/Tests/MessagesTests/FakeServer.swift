@@ -486,6 +486,11 @@ actor FakeServer: MessagesTransport {
     /// lists, and a `message` bundle that seals to them without naming them excluded is a 409
     /// `devices_changed` carrying the older list.
     var behind: [ID16: [String: Any]] = [:]
+    /// A bundle to the account is a 409 `devices_changed` with this list, until nil.
+    func changeDevices(of account: ID16, to list: SignedDeviceList?) {
+        behind[account] = list.map { ["dl": Base64URL.encode($0.dl), "sig": Base64URL.encode($0.sig)] }
+    }
+
     private var remembered: [String: [String: Any]] = [:]
 
     /// Every list each account published, by name, for `GET .../devices/history` (api §4).

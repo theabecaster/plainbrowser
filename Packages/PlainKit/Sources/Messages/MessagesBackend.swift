@@ -173,8 +173,8 @@ protocol MessagesBackend: Sendable {
     /// Accept on a key change row: the person's new key becomes the pinned one (protocol §6),
     /// held messages show, waiting ones go, and the account's other devices follow.
     /// `changeID` is the change the row showed (`MessageItem.KeyChange`): a later one is not
-    /// accepted with it.
-    func acceptKeyChange(accountID: String, changeID: String) async
+    /// accepted with it. Throws when it was not stored: the row still asks.
+    func acceptKeyChange(accountID: String, changeID: String) async throws
 
     func blockedPeople() async throws -> [Friend]
     func report(

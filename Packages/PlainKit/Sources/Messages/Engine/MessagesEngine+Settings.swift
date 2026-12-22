@@ -769,7 +769,7 @@ extension MessagesEngine {
             // becomes the account's (On is the default and needs no write).
             let receiptsOff = (try? await readStore.read({ db in try db.int("SELECT read_receipts FROM account WHERE id = 1") })) == 0
             let outcome = await settingsRound(
-                pending: persisted, known: await knownSettings(), keys: keys, token: token, receiptsOff: receiptsOff, mayEvictPins: true,
+                pending: persisted, known: await newestSettings(), keys: keys, token: token, receiptsOff: receiptsOff, mayEvictPins: true,
                 uses: unsentUses
             )
             guard s.live, s.token == token, let writeStore = s.store, startStore.sameLease(writeStore) else { return false }
@@ -825,7 +825,10 @@ extension MessagesEngine {
                 #endif
                 return await adoptSettings(record, revision: revision)
             case .conflict: continue
-            case .skipped: return false
+            case .skipped:
+                // The server shows an older copy than one seen here that never reached the store.
+                guard s.live, let seen = s.seenSettings else { return false }
+                return await adoptSettings(Self.settingsJSON(seen.data), revision: 0)
             case .failed(let error):
                 handleSessionError(error, token: token)
                 return false
@@ -984,8 +987,16 @@ extension MessagesEngine {
     nonisolated static func generation(_ record: [String: Any]) -> UInt64 { (record["gen"] as? NSNumber)?.uint64Value ?? 0 }
 
     private func knownGeneration() async -> UInt64 {
-        guard let last = await knownSettings() else { return 0 }
+        guard let last = await newestSettings() else { return 0 }
         return Self.generation(last)
+    }
+
+    /// The newest record this session has seen from the server, stored or not: what a sync builds
+    /// on, so a server that goes back to an older copy never takes a choice away.
+    private func newestSettings() async -> [String: Any]? {
+        let known = await knownSettings()
+        guard let seen = scope?.seenSettings, seen.generation > known.map(Self.generation) ?? 0 else { return known }
+        return Self.settingsJSON(seen.data)
     }
 
     /// A record from the server is on its way to the store: until it is there, decisions about a

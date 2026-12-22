@@ -485,15 +485,28 @@ public struct ContactTrust: Equatable, Sendable {
         return t
     }
 
-    /// Removals whose place in the queue `pin` knows keep it when the pin goes back to an earlier
-    /// key: their rows are done and never come again.
+    /// The removals `pin` knows keep their place when the pin goes back to an earlier key: their
+    /// rows are done and never come again.
     mutating func keepPlaces(of pin: ContactTrust) {
         guard let waiting = candidate?.chain else { return }
+        // A device the list held again still has: it leaves with the list that dropped it. Two that
+        // one list dropped at different places both leave at the earlier one, never later than known.
+        let live = Set(head.list.devices.map(\.deviceID))
         for (before, list) in zip(waiting, waiting.dropFirst()) {
             let left = Set(list.list.devices.map(\.deviceID))
-            for d in before.list.devices where !left.contains(d.deviceID) {
-                if case .atQueue(let q) = pin.removed[d.deviceID] { candidate?.positions[list.list.version] = .queueRow(q: q) }
+            let places = before.list.devices.compactMap { live.contains($0.deviceID) && !left.contains($0.deviceID) ? pin.removed[$0.deviceID] : nil }
+            let rows = places.compactMap { if case .atQueue(let q) = $0 { q } else { nil } }
+            let times = places.compactMap { if case .pending(let at) = $0 { at } else { nil } }
+            if let q = rows.min() {
+                candidate?.positions[list.list.version] = .queueRow(q: q)
+            } else if let at = times.min() {
+                candidate?.positions[list.list.version] = .outOfBand(nowMs: at)
             }
+        }
+        // Every other device is gone already, and keeps its own.
+        for (device, removal) in pin.removed where !live.contains(device) {
+            removed[device] = removal
+            if knownDevices[device] == nil { knownDevices[device] = pin.knownDevices[device] }
         }
     }
 

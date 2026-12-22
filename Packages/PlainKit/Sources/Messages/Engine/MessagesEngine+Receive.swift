@@ -951,10 +951,7 @@ extension MessagesEngine {
             if s.live, r.accountID == own.account, !before.isEmpty, !after.subtracting(before).isEmpty { Task { await self.repeatGroupPhotosToOwnPhones() } }
             return nil
         case .accountDeleted(let r):
-            _ = try await settleTrust([TrustItem(account: r.accountID, event: .deleted(nil))]) { db in
-                try db.execute(sql: "UPDATE contact SET state = 3 WHERE account_id = ?", arguments: [r.accountID.uuidString])
-                try Self.commitQueue(r.q, in: db)
-            }[0].get()
+            _ = try await settleTrust([TrustItem(account: r.accountID, event: .deleted(nil))]) { db in try Self.commitQueue(r.q, in: db) }[0].get()
             guard s.live, startStore.sameLease(s.store) else { return nil }
             return r.accountID
         case .conversationState(let r):

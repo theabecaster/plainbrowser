@@ -81,6 +81,38 @@ struct TopBarPairsTests {
         check("the field closed")
     }
 
+    /// The tab row goes with the last tab and comes back with the next one, so the bar's height
+    /// changes: the pill and the buttons stay where they are across it.
+    @Test(arguments: [landscape, portrait])
+    func theTabRowMovesNothingSideways(_ size: CGSize) async throws {
+        let (browser, window) = try Self.host(size, corner: Self.corner(size))
+        defer { Self.tearDown(browser, in: window) }
+        _ = await browser.session.tabs.restoreSession()
+        browser.tabsUI.isLaunchDone = true
+        func places() -> [CGRect] {
+            browser.view.setNeedsLayout()
+            browser.view.layoutIfNeeded()
+            let x = Self.frames(browser)
+            return PageButton.allCases.map { x[$0]! } + [Self.frame(browser.pill)]
+        }
+        func open() throws -> Tab {
+            let tab = browser.session.tabs.newTab(url: try #require(URL(string: "https://example.invalid/")), isPrivate: false)
+            browser.show(tab)
+            return tab
+        }
+        let tab = try open()
+        let withTab = places()
+        browser.closeTab(tab, offer: .undoOnly)
+        let without = places()
+        _ = try open()
+        let again = places()
+        for (index, frame) in withTab.enumerated() {
+            for other in [without[index], again[index]] {
+                #expect(abs(other.minX - frame.minX) <= 0.5 && abs(other.maxX - frame.maxX) <= 0.5, "\(index): \(other) was \(frame)")
+            }
+        }
+    }
+
     /// Beside the side pane: in the middle of the page on its side; upright the buttons leave 119 pt,
     /// as before the pairs, and the pill takes all of it.
     @Test(arguments: [landscape, portrait])

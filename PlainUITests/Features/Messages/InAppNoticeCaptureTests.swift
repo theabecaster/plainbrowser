@@ -77,9 +77,11 @@ final class InAppNoticeCaptureTests: XCTestCase {
         send.tap()
         pause(1)
         attachMainScreen("state-s-replied")
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.03)).tap()
+        // The margin beside the chat: outside it with the keyboard up or down, and not the status bar.
+        let beside = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.3))
+        beside.tap()
         pause(0.6)
-        if held.exists { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.03)).tap() }
+        if held.exists { beside.tap() }
         XCTAssertTrue(held.waitForNonExistence(timeout: 5), "outside: the keyboard, then the chat")
 
         // Someone typing an address is left alone; the card comes once they are done.

@@ -167,6 +167,7 @@ public final class InAppNoticeHeld: UIViewController {
             view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             browser.view.addSubview(view)
             didMove(toParent: browser)
+            arrive()
             return true
         }
         var top = sheet
@@ -178,10 +179,16 @@ public final class InAppNoticeHeld: UIViewController {
 
     public override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
-        guard !hasArrived else { return }
+        arrive()
+    }
+
+    private func arrive() {
+        guard !hasArrived, view.window != nil else { return }
         firstSize = view.bounds.size
         // The chat is laid out once, at its full size and in its place, before anything moves.
         UIView.performWithoutAnimation {
+            // The safe area and the keyboard's place are known once it is laid out.
+            view.layoutIfNeeded()
             scrim.frame = view.bounds
             settle(at: place())
             view.layoutIfNeeded()

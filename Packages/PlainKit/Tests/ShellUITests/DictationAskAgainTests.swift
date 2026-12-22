@@ -1,5 +1,6 @@
 #if canImport(UIKit) && DEBUG
 import BrowserCore
+import DesignSystem
 import Foundation
 import os
 @testable import ShellUI
@@ -81,6 +82,30 @@ struct DictationAskAgainTests {
         #expect(!Self.hasMicrophone(browser), "not into a moving field")
         Self.endMotion(browser)
         #expect(Self.hasMicrophone(browser))
+    }
+
+    /// The same with nobody ending the motion: it comes to rest by itself, and then the microphone
+    /// shows. The frames are counted, so a failure says whether the display sent none (the test's
+    /// window) or the motion ran and never ended (a fault of the app).
+    @Test func theMotionEndsByItselfAndTheMicrophoneShows() async throws {
+        let (browser, window, phone) = try Self.host()
+        defer { Self.tearDown(browser, in: window) }
+        try await Self.hearNo(browser, phone)
+        var frames = 0
+        SpringDriver.debugOnTick = { driver, _ in if driver === browser.sheetUI.driver { frames += 1 } }
+        defer { SpringDriver.debugOnTick = nil }
+        browser.applyEditingLayout(true, animated: true)
+        try #require(browser.sheetUI.morphInterval != nil, "the field moves")
+        browser.focusUI.dictation.answer(true)
+        let limit = ContinuousClock.now + .seconds(30)
+        while browser.sheetUI.morphInterval != nil, ContinuousClock.now < limit {
+            #expect(!Self.hasMicrophone(browser), "not into a moving field")
+            // A look every 50 ms, and the main thread free for the frames in between.
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let state = "\(frames) frames, at \(browser.sheetUI.driver.value), running \(browser.sheetUI.driver.isRunning)"
+        #expect(browser.sheetUI.morphInterval == nil, "the motion ended: \(state)")
+        #expect(Self.hasMicrophone(browser), "\(state)")
     }
 
     /// A rotation or a fold moves the field with the sheet itself at rest.

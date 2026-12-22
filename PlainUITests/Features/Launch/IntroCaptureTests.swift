@@ -86,7 +86,7 @@ final class IntroCaptureTests: XCTestCase {
         shot("9-search", app)
     }
 
-    /// The tour's last look at Skip Tour, the setup pages (the default page asking and answered, the
+    /// The tour's last look at Skip, the setup pages (the default page asking and answered, the
     /// account page) and Settings' row. `matrix.sh --record` shows the answer arriving.
     func testCaptureSetupPages() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
@@ -124,15 +124,15 @@ final class IntroCaptureTests: XCTestCase {
         XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 8))
         app.terminate()
 
-        // The largest plain text size, where "Skip Tour" is widest beside the music's glyph.
+        // The largest plain text size, where "Skip" is widest beside the music's glyph.
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"]
         app.launch()
         XCTAssertTrue(skip.waitFor(timeout: 10))
         pause(1.8)
         shot("setup-5-tour-xxxl", app)
         let music = app.descendants(matching: .any)["introMusicToggle"].firstMatch
-        XCTAssertLessThanOrEqual(music.frame.maxX, skip.frame.minX + 1, "the glyph runs into Skip Tour")
-        XCTAssertLessThanOrEqual(skip.frame.maxX, app.windows.firstMatch.frame.maxX, "Skip Tour runs off the screen")
+        XCTAssertLessThanOrEqual(music.frame.maxX, skip.frame.minX + 1, "the glyph runs into Skip")
+        XCTAssertLessThanOrEqual(skip.frame.maxX, app.windows.firstMatch.frame.maxX, "Skip runs off the screen")
         skip.tap()
         XCTAssertTrue(set.waitFor(timeout: 5))
         pause(3)

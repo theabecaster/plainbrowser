@@ -10,7 +10,7 @@ import UIKit
 /// The first-run intro: the Stem mark assembles on paper and the dawn opens behind it, then the steps (promise, what's
 /// inside, icon where it can change,
 /// blocking demo, Browse for Me where Apple Intelligence can run), then the setup pages: the
-/// default browser when its prompts are on, and the account. Skip Tour goes to the setup. The end
+/// default browser when its prompts are on, and the account. Skip goes to the setup. The end
 /// dissolves it into the search field. See docs/research/intro.md.
 ///
 /// Shown once (`IntroGate`). The app puts it in its own window above the browser's: on finish it
@@ -445,9 +445,8 @@ public final class IntroViewController: UIViewController {
         guard shown, !model.mode.isWide, view.effectiveUserInterfaceLayoutDirection == .leftToRight else { return 0 }
         // Skip's inset and width (which grows with the text size), then the glyph's target. An
         // update intro's last slide has no Skip: the inset alone.
-        // The words' width at the default size: "Skip Tour", or "Skip" (`StepView.skipButton`).
-        let words: CGFloat = model.showsTopNotNow ? 66
-            : model.isUpdate || traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? 33 : 77
+        // The words' width at the default size: "Not Now", or "Skip" (`StepView.skipButton`).
+        let words: CGFloat = model.showsTopNotNow ? 66 : 33
         let skip = model.showsSkip || model.showsTopNotNow ? max(44, UIFontMetrics(forTextStyle: .body).scaledValue(for: words) + 2 * IntroLayout.controlPadding) : 0
         let glyph = max(44, UIFontMetrics(forTextStyle: .body).scaledValue(for: 22) + 2 * IntroLayout.controlPadding)
         return IntroLayout.rowInset + skip + glyph

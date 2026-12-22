@@ -4,7 +4,7 @@ import Foundation
 import Testing
 @testable import FeatureUI
 
-/// The intro's setup pages (docs/decisions.md, "The intro ends in setup"): where Skip Tour and Not
+/// The intro's setup pages (docs/decisions.md, "The intro ends in setup"): where Skip and Not
 /// Now lead, what the default page may claim, and where an intro cut short goes on.
 @Suite @MainActor struct IntroSetupPagesTests {
     private func freshDefaults() -> UserDefaults {
@@ -44,7 +44,7 @@ import Testing
         #expect(model.rings(for: .messages) == [.defaultBrowser, .messages])
     }
 
-    /// Skip Tour leaves the tour from any of its pages, for the first setup page there is.
+    /// Skip leaves the tour from any of its pages, for the first setup page there is.
     @Test func skipLeavesTheTourForTheSetup() {
         for taps in 0..<4 {
             let model = intro()
@@ -227,7 +227,7 @@ import Testing
         let model = intro(defaultPage: false)
         model.start()
         model.formHidesNotNow = true
-        #expect(!model.showsTopNotNow, "the tour has Skip Tour")
+        #expect(!model.showsTopNotNow, "the tour has Skip")
         model.skip()
         #expect(model.step == .messages && !model.showsTopNotNow)
         model.formHidesNotNow = true

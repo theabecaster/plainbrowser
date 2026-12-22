@@ -2498,12 +2498,12 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "The first time you open Plain, a few screens show what it does. Tap Next to move on, or Skip Tour at the top right to go straight to setup.",
-    "es": "La primera vez que abres Plain, unas pantallas muestran lo que hace. Toca Next para seguir, o Skip Tour arriba a la derecha para ir a la configuración. Solo salen una vez."
+    "en": "The first time you open Plain, a few screens show what it does. Tap Next to move on, or Skip at the top right to go straight to setup.",
+    "es": "La primera vez que abres Plain, unas pantallas muestran lo que hace. Toca Next para seguir, o Skip arriba a la derecha para ir a la configuración. Solo salen una vez."
    },
    "body": {
-    "en": "The first time you open Plain, a few screens show what it does. Tap Next to move on, or Skip Tour at the top right to go straight to setup.\n\nThey cover blocking, tabs, the app icon and summaries. Then two setup pages: Set as Default Browser, which opens Settings, and signing in to Plain. Not Now goes on without either.\n\nThey show once, and I can't bring them back. The app icon and the default browser can be changed later in Settings.\n\nThe last button is Let’s Go (Done after an update). The Block Ads and Trackers switch on the blocking screen only shows the difference: blocking is always on.",
-    "es": "La primera vez que abres Plain, unas pantallas muestran lo que hace. Toca Next para seguir, o Skip Tour arriba a la derecha para ir a la configuración. Solo salen una vez.\n\nHablan del bloqueo, las pestañas, el icono y los resúmenes. Al final: Set as Default Browser, que abre Settings, y tu cuenta de Plain. Not Now sigue sin ellos.\n\nYo no puedo volver a mostrarlas. El icono de la app y el navegador por defecto se pueden cambiar después en Settings.\n\nEl último botón es Let’s Go (Done después de una actualización). El interruptor Block Ads and Trackers de la pantalla del bloqueo solo muestra la diferencia: el bloqueo siempre está activado."
+    "en": "The first time you open Plain, a few screens show what it does. Tap Next to move on, or Skip at the top right to go straight to setup.\n\nThey cover blocking, tabs, the app icon and summaries. Then two setup pages: Set as Default Browser, which opens Settings, and signing in to Plain. Not Now goes on without either.\n\nThey show once, and I can't bring them back. The app icon and the default browser can be changed later in Settings.\n\nThe last button is Let’s Go (Done after an update). The Block Ads and Trackers switch on the blocking screen only shows the difference: blocking is always on.",
+    "es": "La primera vez que abres Plain, unas pantallas muestran lo que hace. Toca Next para seguir, o Skip arriba a la derecha para ir a la configuración. Solo salen una vez.\n\nHablan del bloqueo, las pestañas, el icono y los resúmenes. Al final: Set as Default Browser, que abre Settings, y tu cuenta de Plain. Not Now sigue sin ellos.\n\nYo no puedo volver a mostrarlas. El icono de la app y el navegador por defecto se pueden cambiar después en Settings.\n\nEl último botón es Let’s Go (Done después de una actualización). El interruptor Block Ads and Trackers de la pantalla del bloqueo solo muestra la diferencia: el bloqueo siempre está activado."
    },
    "changed": []
   },
@@ -14170,14 +14170,13 @@
   },
   {
    "row": "Onboarding › Intro steps",
-   "name": "",
+   "name": "Skip",
    "where": "First launch",
    "does": "moves to the next intro screen, or goes straight to the setup screens",
-   "shows": "on the intro's screens at first launch, once; Skip Tour at the top until the setup, Next on most screens",
+   "shows": "on the intro's screens at first launch, once; Skip at the top until the setup, Next on most screens",
    "article": "first-launch-intro",
    "match": [
-    "Next",
-    "Skip Tour"
+    "Next"
    ]
   },
   {

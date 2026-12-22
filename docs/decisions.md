@@ -20131,8 +20131,8 @@ The owner asked that new people set Plain as their default browser and make an a
 every button do what its words say. The intro is now a tour, then up to two setup pages: the
 default browser, then the account.
 
-- **Skip Tour ends the tour, not the setup.** One tap on Skip used to lose both asks. "Skip" alone
-  read as "leave this", so the button names what it skips. A setup page has no Skip and none of the
+- **Skip ends the tour, not the setup.** One tap on Skip used to lose both asks. The button says
+  just "Skip" (owner, 2026-12-21); VoiceOver's hint says it skips the tour. A setup page has no Skip and none of the
   tour's rings: it says "Setup" and counts its own pages.
 - **Not Now means "not this one, go on"** on every page that has it. No account is ever needed (App
   Review 5.1.1(v)).
@@ -20153,7 +20153,7 @@ default browser, then the account.
 - **Settings has a Set as Default Browser row** while Plain is not the default, so an ask that was
   passed over can be found again.
 - **How far "no nags" is loosened:** someone who skips the tour still meets the two setup pages,
-  once; reaching the browser then takes Skip Tour, Not Now, Not Now. Still never: an alert, sheet,
+  once; reaching the browser then takes Skip, Not Now, Not Now. Still never: an alert, sheet,
   badge or notification for either, anything over a page, anything once Plain was ever the default,
   or an unprompted account ask after the intro.
 - **Existing testers see the pages they lack, once** (`UpdateIntro.setup`,

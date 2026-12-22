@@ -17,7 +17,7 @@ final class IntroModel {
         case packages
 
         /// The pages after the tour that set something up: Plain as the default browser, then the
-        /// account. Skip Tour leads to them, and Not Now is each one's own way on.
+        /// account. Skip leads to them, and Not Now is each one's own way on.
         var isSetup: Bool { self == .defaultBrowser || self == .messages }
     }
 
@@ -316,7 +316,7 @@ final class IntroModel {
     /// This launch goes on at the setup page an earlier one was killed on: no tour page comes.
     var resumes: Bool { resumeStep != nil }
 
-    /// Onboarding's Skip Tour goes to the first setup page, and with none ends the intro, as an
+    /// Onboarding's Skip goes to the first setup page, and with none ends the intro, as an
     /// update intro's Skip does.
     func skip() {
         Signposts.signposter.emitEvent(Signposts.introSkip, "\(self.step?.rawValue ?? "splash", privacy: .public)")

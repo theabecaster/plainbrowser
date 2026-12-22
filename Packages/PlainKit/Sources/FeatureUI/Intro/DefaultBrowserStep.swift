@@ -145,6 +145,8 @@ struct DefaultBrowserButtons: View {
                 .padding(.bottom, 8)
                 .opacity(asks ? 1 : 0)
                 .accessibilityHidden(!asks)
+                // The largest sizes on a short screen: two lines here leave the page's words room.
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             Button { model.defaultMainTapped() } label: {
                 ZStack {
                     // Large text wraps the longer words: their height stays when Next replaces them.
@@ -152,6 +154,8 @@ struct DefaultBrowserButtons: View {
                     IntroButtonLabel(title: asks ? "Set as Default Browser" : model.onwardTitle)
                         .contentTransition(.opacity)
                 }
+                // Smaller before cut short.
+                .minimumScaleFactor(0.6)
             }
             .introPrimaryButton()
             .accessibilityIdentifier(asks ? "introSetDefault" : model.onwardIdentifier)

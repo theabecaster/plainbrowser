@@ -1391,6 +1391,10 @@ public enum FixedChoices {
     /// (669 pt) 30% would be 200 pt, so it takes 250 and leaves the page 419, wider than the outer
     /// screen's 382.
     public static let sidePaneMinimumWidth: Double = 250
+    /// A list narrower than this puts a row's time after its address instead of beside its title.
+    /// Under the narrowest phone's 320 pt, so only a side pane does: there the time left the title
+    /// about 12 letters ("Web brows…" in the iPad mini's pane).
+    public static let timedRowOneLineWidth: Double = 320
     /// Find in the side pane lists at most this many matches (the count says how many there are):
     /// past a few hundred a list stops helping, and each match keeps a DOM range in the page.
     public static let findResultLimit = 300

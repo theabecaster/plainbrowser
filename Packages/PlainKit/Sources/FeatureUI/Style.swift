@@ -172,9 +172,9 @@ struct SheetHeader<Leading: View, Trailing: View>: View {
         #if DEBUG
         let _ = SheetDragTrace.body("header")
         #endif
-        // The two sides sit in the corners and the title is centered between them, kept clear
-        // of the wider side on both sides (`SheetHeaderLayout`): at the accessibility sizes it
-        // first scales down a little, then truncates, and never meets Done or Back.
+        // The two sides sit in the corners and the title is centered on the header, clear of both
+        // (`SheetHeaderLayout`): at the accessibility sizes it first leaves the center for the
+        // free room, then scales down a little, then truncates, and never meets Done or Back.
         SheetHeaderLayout(gap: Spacing.m) {
             side(leading)
             Text(title)
@@ -220,45 +220,66 @@ struct SheetHeader<Leading: View, Trailing: View>: View {
 }
 
 /// The header's three parts: leading in the leading corner, trailing in the trailing corner, the
-/// title centered on the header (not on the space between the sides) and given only the width
-/// that keeps `gap` from the wider side on both sides, so a long title or a large text size never
-/// pushes it off center or against a button. Laid out by the sides' natural widths.
+/// title centered on the header (not on the space between the sides) and never closer than `gap`
+/// to a side. A title too wide for that leaves the center for the free room beside it; one wider
+/// than all the room between the sides gets that room, and shrinks, then truncates, in it.
 struct SheetHeaderLayout: Layout {
     let gap: CGFloat
 
-    private func sideWidth(_ subviews: Subviews) -> CGFloat {
-        max(subviews[0].sizeThatFits(.unspecified).width, subviews[2].sizeThatFits(.unspecified).width)
+    /// The title's center and the width it gets, for its own full width `ideal`.
+    static func titlePlace(ideal: CGFloat, in width: CGFloat, leading: CGFloat, trailing: CGFloat, gap: CGFloat) -> (center: CGFloat, room: CGFloat) {
+        // An empty side has no control to keep clear of.
+        let start = leading > 0 ? leading + gap : 0
+        let end = width - (trailing > 0 ? trailing + gap : 0)
+        let room = max(0, end - start)
+        let half = min(ideal, room) / 2
+        return (min(max(width / 2, start + half), max(start, end) - half), room)
     }
 
-    private func titleWidth(in width: CGFloat, _ subviews: Subviews) -> CGFloat {
-        max(0, width - 2 * (sideWidth(subviews) + gap))
+    private func titlePlace(in width: CGFloat, _ subviews: Subviews) -> (center: CGFloat, room: CGFloat) {
+        Self.titlePlace(
+            ideal: subviews[1].sizeThatFits(.unspecified).width, in: width,
+            leading: subviews[0].sizeThatFits(.unspecified).width,
+            trailing: subviews[2].sizeThatFits(.unspecified).width, gap: gap
+        )
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard subviews.count == 3 else { return .zero }
         let width = proposal.width ?? (subviews.map { $0.sizeThatFits(.unspecified).width }.reduce(0, +) + 2 * gap)
-        let title = subviews[1].sizeThatFits(ProposedViewSize(width: titleWidth(in: width, subviews), height: nil))
+        let title = subviews[1].sizeThatFits(ProposedViewSize(width: titlePlace(in: width, subviews).room, height: nil))
         let height = max(title.height, subviews[0].sizeThatFits(.unspecified).height, subviews[2].sizeThatFits(.unspecified).height)
         return CGSize(width: width, height: height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard subviews.count == 3 else { return }
-        let titleProposal = ProposedViewSize(width: titleWidth(in: bounds.width, subviews), height: nil)
+        let title = titlePlace(in: bounds.width, subviews)
         subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: .unspecified)
-        subviews[1].place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center, proposal: titleProposal)
+        subviews[1].place(
+            at: CGPoint(x: bounds.minX + title.center, y: bounds.midY), anchor: .center,
+            proposal: ProposedViewSize(width: title.room, height: nil)
+        )
         subviews[2].place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing, proposal: .unspecified)
     }
 }
 
+extension EnvironmentValues {
+    /// The list is as narrow as a side pane (`FixedChoices.timedRowOneLineWidth`): its rows' times
+    /// go under the titles (`TimedRowLabel`). The list says it once, so no row measures itself.
+    @Entry var listIsNarrow = false
+}
+
 /// A list row's text: the title, the address under it and when, at the trailing end. From the
 /// first accessibility text size the time goes under the address and the title may take two
-/// lines: beside a large time the title was cut to a word ("The Verg…", clarity audit 14).
+/// lines: beside a large time the title was cut to a word ("The Verg…", clarity audit 14). In a
+/// narrow list (the side pane) the time follows the address, and the title has the whole width.
 struct TimedRowLabel: View {
     let title: String
     let detail: String
     let time: String
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.listIsNarrow) private var isNarrow
 
     var body: some View {
         if typeSize.isAccessibilitySize {
@@ -266,6 +287,15 @@ struct TimedRowLabel: View {
                 Text(title).foregroundStyle(.primary).lineLimit(2)
                 if !detail.isEmpty { detailText }
                 timeText
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else if isNarrow {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).foregroundStyle(.primary).lineLimit(1)
+                HStack(alignment: .firstTextBaseline, spacing: Spacing.s) {
+                    if !detail.isEmpty { detailText }
+                    timeText.lineLimit(1).fixedSize()
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
@@ -430,6 +460,7 @@ struct ValueLabel: View {
     let spokenValue: String?
     /// The row's leading symbol (an SF Symbol name), or none.
     let glyph: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     init(_ title: String, value: String?, spokenValue: String? = nil, glyph: String? = nil) {
         self.title = title
@@ -445,13 +476,44 @@ struct ValueLabel: View {
     private var words: some View {
         LabeledContent {
             if let value {
-                Text(value).monospacedDigit().foregroundStyle(.secondary)
+                // At the largest sizes a word can be wider than the row: it breaks at a syllable,
+                // with a hyphen, as the name beside it does ("rastreado / res" had none).
+                Text(typeSize.isAccessibilitySize ? Hyphenation.softened(value) : value)
+                    .monospacedDigit().foregroundStyle(.secondary)
                     .accessibilityLabel(spokenValue ?? value)
             }
         } label: {
             Text(title).foregroundStyle(Style.ink)
         }
     }
+}
+
+/// Where a long word may break, in the app's language.
+enum Hyphenation {
+    /// `text` with a soft hyphen at each syllable of its long words: it shows, as a hyphen, only
+    /// where a line breaks there. Words with anything but letters (an address, a handle, a number)
+    /// stay as they are.
+    static func softened(_ text: String, locale: Locale = Locale(identifier: Bundle.main.preferredLocalizations.first ?? "en")) -> String {
+        guard CFStringIsHyphenationAvailableForLocale(locale as CFLocale) else { return text }
+        return text.split(separator: " ", omittingEmptySubsequences: false).map { word in
+            guard word.count >= shortestWord, word.allSatisfy(\.isLetter) else { return String(word) }
+            let string = String(word) as CFString
+            let softened = NSMutableString(string: String(word))
+            let whole = CFRange(location: 0, length: CFStringGetLength(string))
+            var end = whole.length
+            // Last syllable first, so a hyphen put in never moves the places still to come.
+            while true {
+                let place = CFStringGetHyphenationLocationBeforeIndex(string, end, whole, 0, locale as CFLocale, nil)
+                guard place != kCFNotFound, place > 0, place < end else { break }
+                softened.insert("\u{00AD}", at: place)
+                end = place
+            }
+            return softened as String
+        }.joined(separator: " ")
+    }
+
+    /// Shorter words fit a line at every text size ("Sistema", "Original").
+    private static let shortestWord = 10
 }
 
 /// A row's leading symbol in its own column, and beside it whatever the row says. A value the

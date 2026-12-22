@@ -7490,6 +7490,7 @@ days, as Safari does. Research and sources: the lane's plan (WebKit SPI, DuckDuc
   header, giving it only the width that keeps 12 pt (`Spacing.m`) from the wider side on both
   sides. The title then scales down to 80% (`SheetHeader.titleScaleFloor`) and only then
   truncates; it stays one line, at most the accessibility1 size, as before. Every sheet uses it.
+  (2026-12-22, tidy-layouts: a title too wide for the center now leaves it for the free room first.)
 
 ## Import from another browser (2026-12-03)
 
@@ -20439,6 +20440,13 @@ hidden, its constraints still on.
 - **A row's symbol is outside the words it leads** (`GlyphRow`), so a value that wraps under its
   name (large text, Spanish on the closed Duo) starts at the name's edge. The Passport's rows use
   the same `ValueLabel` as Settings; a chevron or arrow stays at the row's edge at every size.
+- **A title leaves the center before it shrinks or is cut** (`SheetHeaderLayout.titlePlace`; this
+  replaces "centered at any cost" of 2026-12-03): "Nuevo mensaje" was cut on the SE at large text with
+  the header's right side empty. It keeps 12 pt from Done and Back as before.
+- **A long word in a value breaks at a syllable with a hyphen** at the accessibility sizes
+  (`Hyphenation.softened`, soft hyphens from the system's own table): "rastreado / res" had none.
+- **In a list under 320 pt a row's time follows the address** (`FixedChoices.timedRowOneLineWidth`).
+  The list measures itself once and tells its rows, so scrolling costs the same.
 - **Settings' four menu rows are `ChoiceRow`**, a `Menu` whose label is the whole row, not a
   menu-style `Picker`: the picker needed the symbol inside its label (the value wrapped back under
   it) or beside it (a tap on the symbol did nothing), and its button set the wrapped value in.

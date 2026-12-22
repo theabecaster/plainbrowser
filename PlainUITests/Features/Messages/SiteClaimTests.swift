@@ -103,7 +103,9 @@ final class SiteClaimTests: XCTestCase {
         XCTAssertTrue(app.buttons["Unhide"].firstMatch.waitFor(timeout: 5))
         attachEveryScreen("owner-hidden-menu")
         app.buttons["Unhide"].firstMatch.tap()
-        XCTAssertTrue(waitUntil(timeout: 10) { hidden.label == "3 comments hidden by nytimes.com" }, hidden.label)
+        XCTAssertTrue(app.buttons["Unhide"].firstMatch.waitForNonExistence(timeout: 5))
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(waitUntil(timeout: 10) { hidden.exists && hidden.label == "3 comments hidden by nytimes.com" }, "back in the thread")
     }
 
     /// Turn Off asks once; the owner can turn comments on again from the same place.

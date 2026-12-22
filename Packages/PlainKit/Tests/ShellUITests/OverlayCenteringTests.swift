@@ -21,21 +21,29 @@ struct OverlayCenteringTests {
             let (browser, window) = try Self.host(size, wide: true, direction: direction)
             defer { Self.tearDown(browser, in: window) }
             #expect(browser.duo.top.isPillOnTop)
+            if size.width < 1000 {
+                #expect(abs(browser.pill.center.x - size.width / 2) > 20, "the pill is off the middle, or this proves nothing")
+            }
             let (toast, card) = Self.showBoth(browser)
             #expect(abs(toast.midX - size.width / 2) <= 0.5, "toast \(toast) in \(size)")
             #expect(abs(card.midX - size.width / 2) <= 0.5, "card \(card) in \(size)")
         }
     }
 
-    @Test func centeredOnThePagesBesideTheSidePane() throws {
+    @Test(arguments: [UIContentSizeCategory.large, .accessibilityExtraLarge])
+    func centeredOnThePageBesideTheSidePane(_ text: UIContentSizeCategory) throws {
         let (browser, window) = try Self.host(CGSize(width: 951, height: 669), wide: true)
         defer { Self.tearDown(browser, in: window) }
         #expect(browser.openSidePane(.history, cause: .user))
         browser.settleSidePane()
-        let (toast, _) = Self.showBoth(browser)
+        browser.traitOverrides.preferredContentSizeCategory = text
+        browser.updateTraitsIfNeeded()
+        let (toast, card) = Self.showBoth(browser)
         let lane = browser.duo.chromeLane.layoutFrame
         #expect(lane.maxX < 951, "the pane took its share")
         #expect(abs(toast.midX - lane.midX) <= 0.5)
+        #expect(abs(card.midX - lane.midX) <= 0.5)
+        #expect(card.minX >= lane.minX && card.maxX <= lane.maxX)
     }
 
     /// A phone, and the Duo folded, opened and folded again: over the pill, as before.
@@ -48,9 +56,10 @@ struct OverlayCenteringTests {
             #expect(browser.duo.top.isPillOnTop == wide)
             #expect(browser.duo.top.overlayOnPill.isActive == !wide)
             #expect(browser.duo.top.overlayOnLane.isActive == wide)
-            let (toast, _) = Self.showBoth(browser)
+            let (toast, card) = Self.showBoth(browser)
             let middle = wide ? 951 / 2 : browser.pill.center.x
             #expect(abs(toast.midX - middle) <= 0.5)
+            #expect(abs(card.midX - middle) <= 0.5)
         }
     }
 

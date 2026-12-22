@@ -445,13 +445,14 @@ extension BrowserViewController {
     /// By the address bar, on the side away from the screen's edge: above the pill at the bottom,
     /// under it in the top bar (the Duo's inner screen, iPad), there centered on the page
     /// (`TopBarLayout.overlayCenter`). As wide as the pill, capped; at the accessibility text sizes
-    /// as wide as the window less its margins, or its words would break.
+    /// as wide as the window (the page under a top bar) less its margins, or its words would break.
     func placeDarkPagesSuggestion(_ card: DarkPagesSuggestionView) {
         NSLayoutConstraint.deactivate(darkPagesUI.placement)
         view.bringSubviewToFront(card)
         let onTop = duo.top.isPillOnTop
         let isLargeText = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        let room = view.safeAreaLayoutGuide
+        // Under a top bar, the lane: beside the side pane the window's middle is not the page's.
+        let room = onTop ? duo.chromeLane : view.safeAreaLayoutGuide
         let wide = isLargeText
             ? card.widthAnchor.constraint(equalTo: room.widthAnchor, constant: -2 * Spacing.l)
             : card.widthAnchor.constraint(equalTo: pill.widthAnchor)

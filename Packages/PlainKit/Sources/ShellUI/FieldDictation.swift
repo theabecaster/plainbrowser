@@ -45,12 +45,18 @@ final class FieldDictation {
     /// error code of the Speech framework's.
     struct Script {
         var failureCode: Int?
+        /// It hears the phrase and keeps listening, until something stops it.
+        var keepsListening = false
+        /// How long the recogniser takes to let go once stopped (nil: it never says so).
+        var release: Duration? = .zero
 
         init(failureCode: Int? = nil) { self.failureCode = failureCode }
 
-        /// `-PlainTestDictation`, and `-PlainTestDictationFails <code>` with it.
+        /// `-PlainTestDictation`, and with it `-PlainTestDictationFails <code>` or
+        /// `-PlainTestDictationKeepsListening`.
         init?(_ arguments: [String]) {
             guard arguments.contains("-PlainTestDictation") else { return nil }
+            keepsListening = arguments.contains("-PlainTestDictationKeepsListening")
             if let index = arguments.firstIndex(of: "-PlainTestDictationFails"), arguments.indices.contains(index + 1) {
                 failureCode = Int(arguments[index + 1])
             }
@@ -129,8 +135,9 @@ final class FieldDictation {
                 if let code = script.failureCode {
                     return self.ended(run, error: NSError(domain: DictationFailure.speechDomain, code: code))
                 }
+                self.hasHeard = true
                 self.onText("plain browser")
-                self.stop()
+                if !script.keepsListening { self.stop() }
             }
             return
         }
@@ -173,7 +180,9 @@ final class FieldDictation {
     }
 
     private func heard(_ text: String, run: Int) {
-        if !text.isEmpty { hasHeard = true }
+        // A last result can come empty: the words already in the field stay.
+        guard !text.isEmpty else { return }
+        hasHeard = true
         onText(text)
         armQuietEnd(run)
     }
@@ -194,8 +203,47 @@ final class FieldDictation {
         quiet?.cancel()
         quiet = nil
         isListening = false
-        audio.stop()
+        release()
         onChange()
+    }
+
+    /// The run that ended last still holds the recogniser and the microphone; nil once they are free.
+    private var releasing: Task<Void, Never>?
+
+    /// Returns once the run just ended has let go of the recogniser and the microphone, at most
+    /// `FixedChoices.dictationReleaseLimit` after its end. Nil when nothing holds them.
+    var released: (@MainActor () async -> Void)? {
+        releasing.map { releasing in { await releasing.value } }
+    }
+
+    /// Stops the audio (submitted now, in order with any later start) and follows its end.
+    private func release() {
+        let (signal, end) = AsyncStream<Void>.makeStream()
+        #if DEBUG
+        if let script {
+            if let time = script.release {
+                Task {
+                    try? await Task.sleep(for: time)
+                    end.finish()
+                }
+            }
+        } else {
+            audio.stop { end.finish() }
+        }
+        #else
+        audio.stop { end.finish() }
+        #endif
+        let run = generation
+        releasing = Task { [weak self] in
+            let limit = Task {
+                do { try await Task.sleep(for: FixedChoices.dictationReleaseLimit) } catch { return }
+                Self.logger.error("dictation: the recogniser did not say it ended")
+                end.finish()
+            }
+            for await _ in signal {}
+            limit.cancel()
+            if let self, self.generation == run { self.releasing = nil }
+        }
     }
 
     /// An input format a tap can be installed on: audio comes in at some rate, on some channel.
@@ -254,6 +302,20 @@ final class FieldDictation {
         private var engine: AVAudioEngine?
         private var request: SFSpeechAudioBufferRecognitionRequest?
         private var task: SFSpeechRecognitionTask?
+        /// The end of `task`, kept past the tear down: a cancelled task still says when it is over.
+        private var end: End?
+
+        /// When one recognition task is over. Used on the queue only.
+        final class End: @unchecked Sendable {
+            var isOver = false
+            var onOver: (@Sendable () -> Void)?
+
+            func over() {
+                isOver = true
+                onOver?()
+                onOver = nil
+            }
+        }
 
         func start(
             onResult: @escaping @Sendable (String?, Bool, NSError?) -> Void, completion: @escaping @Sendable (Bool) -> Void
@@ -290,7 +352,11 @@ final class FieldDictation {
                         engine.prepare()
                         try engine.start()
                         self.request = request
-                        task = recognizer.recognitionTask(with: request) { result, error in
+                        let end = End()
+                        self.end = end
+                        task = recognizer.recognitionTask(with: request) { [queue] result, error in
+                            // The last call: an error (a cancelled task's too) or the final result.
+                            if error != nil || result?.isFinal == true { queue.async { end.over() } }
                             let text = result?.bestTranscription.formattedString
                             onResult(text, result?.isFinal == true, error.map { $0 as NSError })
                         }
@@ -304,8 +370,13 @@ final class FieldDictation {
             }
         }
 
-        func stop() {
-            queue.async { [self] in tearDown() }
+        /// Stops listening; `then` runs once the audio session is inactive and the recogniser is over.
+        func stop(then: @escaping @Sendable () -> Void) {
+            queue.async { [self] in
+                tearDown()
+                guard let end, !end.isOver else { return then() }
+                end.onOver = then
+            }
         }
 
         private func tearDown() {

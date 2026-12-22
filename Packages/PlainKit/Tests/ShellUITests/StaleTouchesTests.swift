@@ -11,71 +11,174 @@ import UIKit.UIGestureRecognizerSubclass
         BarTouchWatcher(onBar: onBar, began: {}, ended: ended)
     }
 
-    @Test(arguments: [true, false]) func theBarWatcherFailsOnceItsTouchIsOver(cancelled: Bool) {
-        var ends: [Bool] = []
-        let watcher = Self.watcher(ended: { ends.append($0) })
-        let touch = UITouch()
-        watcher.touchesBegan([touch], with: UIEvent())
-        #expect(watcher.state == .possible)
-        if cancelled { watcher.touchesCancelled([touch], with: UIEvent()) } else { watcher.touchesEnded([touch], with: UIEvent()) }
-        #expect(watcher.state == .failed)
-        #expect(ends == [cancelled])
+    /// What the app needs of a watcher once its touches are over: it holds none, and it is ready
+    /// for the next press. (`.failed` itself passes: UIKit takes the watcher back to possible.)
+    private static func isReady(_ watcher: BarTouchWatcher) -> Bool {
+        watcher.received.isEmpty && watcher.isEnabled && watcher.state == .possible
     }
 
-    /// A touch on the page never holds the bar, and the watcher is done with it all the same.
-    @Test func aTouchOnThePageEndsTheWatcherToo() {
+    private static func window(with watcher: BarTouchWatcher) -> UIWindow {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 300))
+        window.addGestureRecognizer(watcher)
+        return window
+    }
+
+    /// Two presses one after the other: each one holds the bar once and lets go of it once.
+    @Test(arguments: [true, false]) func eachPressIsHeardAndLetGo(cancelled: Bool) {
+        var begins = 0, ends: [Bool] = []
+        let watcher = BarTouchWatcher(onBar: { _ in true }, began: { begins += 1 }, ended: { ends.append($0) })
+        let window = Self.window(with: watcher)
+        for press in 1 ... 2 {
+            let touch = UITouch()
+            watcher.touchesBegan([touch], with: UIEvent())
+            #expect(watcher.received == [touch])
+            if cancelled { watcher.touchesCancelled([touch], with: UIEvent()) } else { watcher.touchesEnded([touch], with: UIEvent()) }
+            #expect(Self.isReady(watcher))
+            #expect(begins == press && ends == Array(repeating: cancelled, count: press))
+        }
+        withExtendedLifetime(window) {}
+    }
+
+    /// A touch on the page never holds the bar, and the watcher keeps nothing of it.
+    @Test func aTouchOnThePageIsLetGoToo() {
         var ends = 0
         let watcher = Self.watcher(onBar: { _ in false }, ended: { _ in ends += 1 })
+        let window = Self.window(with: watcher)
         let touch = UITouch()
         watcher.touchesBegan([touch], with: UIEvent())
         watcher.touchesEnded([touch], with: UIEvent())
-        #expect(watcher.state == .failed && ends == 0)
+        #expect(Self.isReady(watcher))
+        #expect(ends == 0)
+        withExtendedLifetime(window) {}
     }
 
-    /// A finger on the bar and one on the page: the bar's hold ends with its own finger, the
-    /// watcher only with the last one.
-    @Test func theLastFingerEndsTheWatcher() {
+    /// A finger on the bar and one on the page: the bar's hold ends with its own finger, and the
+    /// page's is waited for.
+    @Test func eachFingerIsLetGoOnItsOwn() {
         let bar = UITouch(), page = UITouch()
         var ends = 0
         let watcher = Self.watcher(onBar: { $0 === bar }, ended: { _ in ends += 1 })
+        let window = Self.window(with: watcher)
         watcher.touchesBegan([bar], with: UIEvent())
         watcher.touchesBegan([page], with: UIEvent())
         watcher.touchesEnded([bar], with: UIEvent())
-        #expect(ends == 1 && watcher.state == .possible)
+        #expect(ends == 1 && watcher.received == [page])
         watcher.touchesEnded([page], with: UIEvent())
-        #expect(ends == 1 && watcher.state == .failed)
+        #expect(Self.isReady(watcher))
+        #expect(ends == 1)
+        withExtendedLifetime(window) {}
     }
 
-    /// Forgotten on leaving the front: the next press holds the bar again, and ends it once.
-    @Test func aForgottenTouchLeavesTheWatcherReady() {
+    /// Left without its end, then the app leaves the front: the watcher holds nothing, and the next
+    /// press holds the bar and ends once.
+    @Test func aLostTouchLeavesTheWatcherReady() {
         var ends = 0
         let watcher = Self.watcher(ended: { _ in ends += 1 })
+        let window = Self.window(with: watcher)
         watcher.touchesBegan([UITouch()], with: UIEvent())
         watcher.forget()
-        watcher.cancelTouches()
-        #expect(watcher.isEnabled && watcher.state == .possible && ends == 0)
+        watcher.letGo()
+        #expect(Self.isReady(watcher))
+        #expect(ends == 0)
         let next = UITouch()
         watcher.touchesBegan([next], with: UIEvent())
         watcher.touchesEnded([next], with: UIEvent())
-        #expect(ends == 1 && watcher.state == .failed)
+        #expect(ends == 1 && watcher.received.isEmpty)
+        withExtendedLifetime(window) {}
     }
 
-    /// The gate's hold limit forgets a finger still down: another finger's lift does not end the
-    /// watcher under it, so the next press on the bar still holds the gate.
+    /// The gate's hold limit forgets a finger still down: other presses are heard all the same, and
+    /// the resting finger is waited for.
     @Test func aFingerStillDownKeepsTheWatcherAfterTheHoldLimit() {
-        let resting = UITouch(), first = UITouch(), second = UITouch()
+        let resting = UITouch()
         var begins = 0, ends = 0
         let watcher = BarTouchWatcher(onBar: { $0 !== resting }, began: { begins += 1 }, ended: { _ in ends += 1 })
         watcher.touchesBegan([resting], with: UIEvent())
         watcher.forget()
-        for press in [first, second] {
+        for press in [UITouch(), UITouch()] {
             watcher.touchesBegan([press], with: UIEvent())
             watcher.touchesEnded([press], with: UIEvent())
-            #expect(watcher.state == .possible)
+            #expect(watcher.received == [resting])
         }
         #expect(begins == 2 && ends == 2)
         watcher.touchesEnded([resting], with: UIEvent())
-        #expect(watcher.state == .failed && ends == 2)
+        #expect(watcher.received.isEmpty && ends == 2)
+    }
+
+    // A finger still down when a watcher lets go (`letGo`), lifting later under a new one: the old
+    // lift changes nothing, whether UIKit still delivers it or not, and each end is heard once.
+
+    @Test func theBarWatcherDoesNotMistakeAnOldLiftForANewOne() {
+        let old = UITouch(), new = UITouch()
+        var begins = 0, ends: [Bool] = []
+        let watcher = BarTouchWatcher(onBar: { _ in true }, began: { begins += 1 }, ended: { ends.append($0) })
+        let window = Self.window(with: watcher)
+        watcher.touchesBegan([old], with: UIEvent())
+        watcher.letGo()
+        // UIKit's own reset, whenever it comes, says nothing more.
+        watcher.reset()
+        #expect(Self.isReady(watcher))
+        #expect(begins == 1 && ends == [true])
+        watcher.touchesBegan([new], with: UIEvent())
+        watcher.touchesEnded([old], with: UIEvent())
+        #expect(begins == 2 && ends == [true] && watcher.received == [new])
+        watcher.touchesEnded([new], with: UIEvent())
+        watcher.touchesEnded([old], with: UIEvent())
+        #expect(begins == 2 && ends == [true, false] && watcher.received.isEmpty)
+        withExtendedLifetime(window) {}
+    }
+
+    @Test func theBarTrackerDoesNotMistakeAnOldLiftForANewOne() {
+        let old = UITouch(), new = UITouch()
+        var downs = 0, lifts = 0, moved: [UITouch] = []
+        let tracker = BarTouchTracker()
+        tracker.onDown = { _ in downs += 1 }
+        tracker.onLift = { lifts += 1 }
+        tracker.onMove = { moved.append($0) }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 300))
+        window.addGestureRecognizer(tracker)
+        tracker.touchesBegan([old], with: UIEvent())
+        tracker.letGo()
+        tracker.reset()
+        #expect(downs == 1 && lifts == 1 && !tracker.isDown)
+        // Its lift with no finger known, then under a new one.
+        tracker.touchesEnded([old], with: UIEvent())
+        #expect(lifts == 1)
+        tracker.touchesBegan([new], with: UIEvent())
+        tracker.touchesMoved([old], with: UIEvent())
+        tracker.touchesEnded([old], with: UIEvent())
+        #expect(downs == 2 && lifts == 1 && tracker.isDown && moved.isEmpty)
+        tracker.touchesEnded([new], with: UIEvent())
+        #expect(lifts == 2 && !tracker.isDown)
+        withExtendedLifetime(window) {}
+    }
+
+    @Test func theScreenTrackerDoesNotMistakeAnOldLiftForANewOne() {
+        let old = UITouch(), new = UITouch()
+        let tracker = ScreenTouchTracker()
+        tracker.touchesBegan([old], with: UIEvent())
+        tracker.letGo()
+        #expect(!tracker.isDown)
+        tracker.touchesBegan([new], with: UIEvent())
+        tracker.touchesEnded([old], with: UIEvent())
+        #expect(tracker.isDown)
+        tracker.touchesEnded([new], with: UIEvent())
+        #expect(!tracker.isDown)
+    }
+
+    @Test func theActivityWatcherDoesNotCountAnOldLift() {
+        let old = UITouch(), new = UITouch()
+        var actions = 0
+        let watcher = PersonActivityWatcher()
+        watcher.onAction = { actions += 1 }
+        watcher.touchesBegan([old], with: UIEvent())
+        watcher.letGo()
+        #expect(actions == 0)
+        watcher.touchesBegan([new], with: UIEvent())
+        watcher.touchesEnded([old], with: UIEvent())
+        #expect(actions == 0)
+        watcher.touchesEnded([new], with: UIEvent())
+        #expect(actions == 1)
     }
 
     /// A watcher is reset without being called stuck, and a pointer's hover is left alone.

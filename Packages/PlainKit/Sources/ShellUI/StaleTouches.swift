@@ -2,10 +2,20 @@
 import OSLog
 import PerfSignposts
 import UIKit
+import UIKit.UIGestureRecognizerSubclass
 
 /// A recognizer of Plain's that only watches touches and keeps its own count of them. A touch
 /// whose end it never hears of would stay in that count for ever.
 protocol TouchWatching: UIGestureRecognizer {}
+
+extension TouchWatching {
+    /// Forgets every touch. The watcher's own `reset()` empties its count, and is called here too:
+    /// UIKit calls it only for a recognizer it knows has touches.
+    func letGo() {
+        cancelTouches()
+        reset()
+    }
+}
 
 /// Lets go of touches whose end never came (owner, 2026-12-17 and 12-22, iPhone Duo: after a fold
 /// and a lock no page scrolled or took a tap, in any tab, until a restart). A gesture that began
@@ -27,12 +37,12 @@ enum StaleTouches {
     static func drop(in window: UIWindow) -> [UIGestureRecognizer] {
         // Collected first: a cancelled gesture's handler may change the views.
         var stuck: [UIGestureRecognizer] = []
-        var watchers: [UIGestureRecognizer] = []
+        var watchers: [any TouchWatching] = []
         var views: [UIView] = [window]
         while let view = views.popLast() {
             for recognizer in view.gestureRecognizers ?? [] where recognizer.isEnabled {
-                if recognizer is any TouchWatching {
-                    watchers.append(recognizer)
+                if let watcher = recognizer as? any TouchWatching {
+                    watchers.append(watcher)
                 } else if isStuck(recognizer) {
                     stuck.append(recognizer)
                 }
@@ -40,7 +50,7 @@ enum StaleTouches {
             views.append(contentsOf: view.subviews)
         }
         (window as? BrowserWindow)?.forgetFingers()
-        watchers.forEach { $0.cancelTouches() }
+        watchers.forEach { $0.letGo() }
         for recognizer in stuck {
             logger.notice("stale gesture reset: \(String(describing: type(of: recognizer)), privacy: .public) on \(recognizer.view.map { String(describing: type(of: $0)) } ?? "-", privacy: .public), state \(recognizer.state.rawValue)")
             recognizer.cancelTouches()

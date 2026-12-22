@@ -742,7 +742,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             MainActor.assumeIsolated {
                 self?.barGate.appLeftFront()
                 // Its watchers wait for no touch from before, ended or not (`StaleTouches`).
-                self?.barWatchers.forEach { $0.cancelTouches() }
+                self?.barWatchers.forEach { $0.letGo() }
             }
         }
     }

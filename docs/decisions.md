@@ -7647,6 +7647,13 @@ entry's bullets).
   other kinds go on. A change to the file is a schema deploy for the lead (Development, then
   Deploy Schema Changes) before the TestFlight build that sends it. Found when `Package` (synced
   since TestFlight 2612191241) was in neither environment.
+- **Refused packages go once more (packages-requeue, 2026-12-22, 1.0.1):** the saves refused before
+  that deploy were dropped from the outbox for good. The migration `v20.requeuePackages` marks them
+  again, in each profile's database, stamped with the package's own date (saved or received): never
+  later than its last change, so a newer version elsewhere wins, and of two refused copies the later. Only packages iCloud never acknowledged (no system fields in `syncRecord`): the rest are
+  there, and a mark on one would undo its deletion on another device, because a deletion fetched
+  for a thing with a change waiting keeps it. Nothing for a database that does not sync (signing in
+  marks everything) or for what is kept from another account.
 - **Signposts:** `sync.fetch`, `sync.send`, `sync.apply`, `sync.initialUpload`, `sync.account`,
   `sync.openRemoteTab`.
 

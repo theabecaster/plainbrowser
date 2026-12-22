@@ -175,6 +175,33 @@ extension SyncSchema {
     }
 }
 
+extension SyncSchema {
+    /// Marks every saved package iCloud never acknowledged (migration "v20.requeuePackages").
+    /// Before Production's schema had the `Package` type, iCloud refused each one for good and its
+    /// outbox entry went, so nothing sent it again until it changed.
+    ///
+    /// Only those without the server's system fields: a package iCloud has needs no send, and a
+    /// mark would keep it here (and send it back) when another device had deleted it. Stamped with
+    /// its own latest date (saved or received), never later than its real last change: a newer
+    /// version from another device wins, and of two refused copies the later one does (at the
+    /// epoch they would tie, and an older one could win). A change already waiting keeps its date.
+    /// Nothing while this database does not sync: signing in marks everything.
+    static func requeuePackages(in db: Database) throws {
+        let kind = SyncKind.package.rawValue
+        try db.execute(
+            sql: """
+            INSERT OR IGNORE INTO \(Schema.syncOutbox) (kind, key, changedAt)
+            SELECT ?, p.key, max(p.savedAt, coalesce(p.receivedAt, p.savedAt)) FROM \(Schema.package.quotedDatabaseIdentifier) p
+            WHERE EXISTS (SELECT 1 FROM \(Schema.syncState) WHERE key = ?)
+            AND NOT EXISTS (
+                SELECT 1 FROM \(Schema.syncRecord) r WHERE r.kind = ? AND r.key = p.key AND r.systemFields IS NOT NULL)
+            AND NOT EXISTS (SELECT 1 FROM \(Schema.syncExcluded) x WHERE x.kind = ? AND x.key = p.key)
+            ORDER BY p.id
+            """,
+            arguments: [kind, trackingKey, kind, kind])
+    }
+}
+
 extension AppDatabase {
     static func readSyncTracking(_ db: Database) throws -> Bool {
         guard try db.tableExists(Schema.syncState) else { return false }

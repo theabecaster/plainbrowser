@@ -88,17 +88,22 @@ extension BrowserViewController {
     /// The scene stops being active: the private tabs are covered now, before the system takes
     /// the app switcher's snapshot.
     public func privateSceneWillResignActive() {
-        // A mode crossfade's picture may still show a private page just left: gone before the
-        // system's snapshot.
-        dropModeCrossfades()
-        // A leaving page's close cover may show a private page: gone before the system's snapshot.
-        // A closing pane's picture too.
-        tabsUI.closeCovers.removeAll()
-        dropPanePictures()
-        // A tab row's or sidebar's too: it names the private tabs it listed.
-        removeLeavingTabLists()
+        // Gone before the system's snapshot.
+        dropPrivatePictures()
         privateLockUI.isInactive = true
         updatePrivateShield(animated: false)
+    }
+
+    /// Ends every picture that may still show private tabs: a page just left (mode crossfade), a
+    /// closing page or pane, a tab row or sidebar on its way out. The rule: nothing private is
+    /// pictured while the shield is up, so nothing private shows as it fades. What crossfades by
+    /// itself (`Motion.crossfade`, `crossfadeMode`) changes without animation under the shield
+    /// (`setPrivateChrome`, `leavePrivateFromLock`).
+    private func dropPrivatePictures() {
+        dropModeCrossfades()
+        tabsUI.closeCovers.removeAll()
+        dropPanePictures()
+        removeLeavingTabLists()
     }
 
     /// Back in the foreground: the locked screen replaces the cover if the lock closed meanwhile.
@@ -138,6 +143,8 @@ extension BrowserViewController {
         }
         guard let look else {
             privateLockUI.askedThisAppearance = false
+            // Private left the screen under the shield: the shield fades over the regular tabs only.
+            if !shows, privateLockUI.shield != nil { dropPrivatePictures() }
             return removePrivateShield(animated: animated)
         }
         guard let scene = view.window?.windowScene else { return }
@@ -267,21 +274,11 @@ extension BrowserViewController {
     /// any private tab (the switcher, if up, gives way to it).
     func leavePrivateFromLock() {
         Signposts.signposter.emitEvent(Signposts.privateLock, "leave")
-        // The locked screen covers the change, so nothing of it moves: a crossfade of the tab row,
-        // the sidebar or the cards would still show private titles as the shield fades.
-        UIView.performWithoutAnimation {
-            showRegularTabsUnderTheLock()
-            view.layoutIfNeeded()
-        }
-        dropModeCrossfades()
-        removeLeavingTabLists()
-        updatePrivateShield(animated: true)
-    }
-
-    private func showRegularTabsUnderTheLock() {
         if !showsPrivateMode, isShowingGallery, let tabs = tabsUI.galleryTabs, tabs.isShowingPrivateTabs {
             tabs.setShowingPrivateTabs(false)
-            tabsUI.gallery?.showList(tick: true)
+            // No crossfade under the shield: its picture would show the private cards as the
+            // shield fades (`dropPrivatePictures`).
+            UIView.performWithoutAnimation { tabsUI.gallery?.showList(tick: true) }
         } else {
             // A private page's sheet (Share, the page sheet) goes first: nothing of it shows as
             // the shield leaves. The switcher's list turns regular too, so the new tab's field
@@ -289,9 +286,10 @@ extension BrowserViewController {
             let root = navigationController ?? self
             if root.presentedViewController != nil { root.dismiss(animated: false) }
             tabsUI.galleryTabs?.setShowingPrivateTabs(false)
-            if isShowingGallery { tabsUI.gallery?.showList(tick: false) }
+            if isShowingGallery { UIView.performWithoutAnimation { tabsUI.gallery?.showList(tick: false) } }
             leavePrivate()
         }
+        updatePrivateShield(animated: true)
     }
 }
 #endif

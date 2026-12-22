@@ -939,9 +939,14 @@ extension BrowserViewController {
             // The strip under the status bar too, so the whole screen says private, quietly.
             self.view.backgroundColor = isPrivate ? Palette.privateBackground : Paper.background
         }
-        // The tab lists swap to the mode's own tabs (one crossfade each, `reloadTabs`).
-        duo.sidebar?.reloadTabs()
-        duo.strip?.reloadTabs()
+        // The tab lists swap to the mode's own tabs (one crossfade each, `reloadTabs`). At once
+        // under the private shield, whichever way private is left (its button, a link from another
+        // app): the crossfade's picture would show the private titles as the shield fades.
+        let swapLists = {
+            self.duo.sidebar?.reloadTabs()
+            self.duo.strip?.reloadTabs()
+        }
+        if privateLockUI.shield == nil { swapLists() } else { UIView.performWithoutAnimation(swapLists) }
     }
 
     /// Follows the tab's observed state: the pill, the buttons, progress and the page's state.

@@ -123,27 +123,46 @@ struct PrivateFlowWalkTests {
         #expect(browser.tabsUI.start.showsButtons)
     }
 
-    /// Leave Private on the locked screen: as the shield starts to fade, nothing of the private tab
-    /// row is on its way out under it, whether the row goes (no regular tab) or lists regular tabs.
-    @Test(arguments: [0, 2])
-    func leavingTheLockLeavesNoPrivateRowBehind(regularTabs: Int) async throws {
-        let (browser, window) = try await Self.makeHost(width: .wide, layout: .above)
+    /// A way out of private while the shield is up.
+    enum WayOut: CaseIterable { case leaveButton, linkFromOutside, leaveButtonOverSwitcher }
+
+    /// Nothing private is pictured while the shield is up: as it starts to fade, no tab row, sidebar
+    /// or switcher under it is still crossfading from private tabs, whichever way private was left.
+    /// The shield is put up by hand: the test host has no window scene to make one in.
+    @Test(arguments: WayOut.allCases, [TabLayout.above, .left])
+    func noPrivatePictureUnderTheFadingShield(way: WayOut, layout: TabLayout) async throws {
+        let (browser, window) = try await Self.makeHost(width: .wide, layout: layout)
         defer { Self.tearDown(browser, in: window) }
-        for _ in 0..<regularTabs {
+        for _ in 0..<2 {
+            browser.openNewTab(private: true)
+            browser.load(URL(string: "https://example.invalid/private")!)
+        }
+        if way == .leaveButtonOverSwitcher {
+            // The switcher's private list over a regular screen.
             browser.openNewTab(private: false)
             browser.load(URL(string: "https://example.invalid/regular")!)
+            _ = await Self.chromeAtRest(browser)
+            browser.presentGallery(source: "test")
+            browser.tabsUI.galleryTabs?.setShowingPrivateTabs(true)
+            browser.tabsUI.gallery?.showList(tick: false)
         }
-        browser.openNewTab(private: true)
-        browser.load(URL(string: "https://example.invalid/private")!)
-        await Self.settle(browser)
-        try #require(browser.showsPrivateMode && browser.duo.strip?.items.count == 1)
-        browser.leavePrivateFromLock()
-        #expect(!browser.showsPrivateMode)
+        _ = await Self.chromeAtRest(browser)
+        // What ran before the lock is done: only what the way out starts counts.
+        browser.view.layer.removeTransitions()
+        try #require(browser.showsPrivateContent && Self.runningTransitions(in: browser.view.layer).isEmpty)
+        browser.privateLockUI.window = UIWindow()
+        browser.privateLockUI.shield = PrivateShield()
+        switch way {
+        case .leaveButton, .leaveButtonOverSwitcher: browser.leavePrivateFromLock()
+        case .linkFromOutside: browser.openNewTab(private: false)
+        }
+        #expect(!browser.showsPrivateContent && browser.privateLockUI.shield == nil)
         #expect(browser.duo.leavingTabLists.isEmpty)
-        // Leaving opens a regular tab, so the row stays, with regular tabs only.
-        let strip = try #require(browser.duo.strip)
-        #expect(!strip.items.isEmpty)
-        #expect(Self.runningTransitions(in: strip.view.layer).isEmpty)
+        #expect(!browser.isChangingMode)
+        for list in [browser.duo.strip?.view, browser.duo.sidebar?.view, browser.tabsUI.gallery?.view] {
+            guard let list else { continue }
+            #expect(Self.runningTransitions(in: list.layer).isEmpty)
+        }
     }
 
     /// The crossfades still running in `layer` and under it.
@@ -305,6 +324,13 @@ struct PrivateFlowWalkTests {
         browser.pill.textField.resignFirstResponder()
         window.isHidden = true
         window.rootViewController = nil
+    }
+}
+
+private extension CALayer {
+    func removeTransitions() {
+        for key in animationKeys() ?? [] where animation(forKey: key) is CATransition { removeAnimation(forKey: key) }
+        for layer in sublayers ?? [] { layer.removeTransitions() }
     }
 }
 #endif

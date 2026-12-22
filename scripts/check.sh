@@ -18,7 +18,7 @@
 #   --base <ref>    compare with this instead of dev
 #   --lint          check PlainUITests/features.json, the Check and Wide plans, quarantine.txt,
 #                   the fixed sleeps in tests (scripts/lib/test-sleeps.txt), Plain Team's help
-#                   (scripts/help-lint.py), no AI provider's name (scripts/provider-name-lint.py),
+#                   (scripts/help-lint.py), no AI provider's name (scripts/provider-name-lint.py), the String Catalog (scripts/l10n.py lint),
 #                   no unchecked bridged-animation completion (scripts/lib/bridged_completion_lint.py),
 #                   Plain Team's retrieval gate (Go; in a lane only when tools/plain-friends or
 #                   docs/help changed, always with --merge and --all), and run the job queue's own tests (scripts/lib/plain-remote-test.zsh: fake
@@ -135,6 +135,11 @@ elif ! (cd tools/plain-friends && go test -count=1 ./eval/ >/dev/null); then
 fi
 # Fixed sleeps in tests only go down: a sleep before a check fails on a loaded test Mac.
 python3 scripts/lib/test_sleeps.py || exit 2
+# Every word Plain shows goes through the String Catalog, with its Spanish (docs/localization.md).
+if ! python3 scripts/l10n.py lint; then
+  print -u2 "check.sh: fix the strings first (scripts/l10n.py sync, then the Spanish; docs/localization.md)"
+  exit 2
+fi
 # Site-setting stores and LiveBrowsingDataClearer in tests must not share NotificationCenter.default.
 python3 scripts/lib/test_notices.py || exit 2
 # A bridged animation's completion that does required work runs even when UIKit's SwiftUI bridge

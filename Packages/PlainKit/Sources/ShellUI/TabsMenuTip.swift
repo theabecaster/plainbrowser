@@ -18,9 +18,9 @@ struct TabsMenuTip: Tip {
 
     var title: Text { Text(namesNewTab ? "Touch and Hold for New Tab and More" : "Touch and Hold for More") }
     var message: Text? {
-        Text(namesNewTab
-            ? "New tab, new private tab, closed tabs and archived tabs are a long press on Tabs away."
-            : "New private tab, closed tabs and archived tabs are a long press on Tabs away.")
+        namesNewTab
+            ? Text("New tab, new private tab, closed tabs and archived tabs are a long press on Tabs away.")
+            : Text("New private tab, closed tabs and archived tabs are a long press on Tabs away.")
     }
     var image: Image? { Image(systemName: "hand.tap") }
 

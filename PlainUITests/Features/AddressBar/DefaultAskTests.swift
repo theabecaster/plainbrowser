@@ -70,7 +70,7 @@ final class DefaultAskTests: XCTestCase {
         XCTAssertTrue(ask(app).exists, "the row waits for the answer")
         app.leaveForSettingsAndReturn()
         XCTAssertTrue(done(app).waitFor(timeout: 5))
-        XCTAssertEqual(done(app).label, "Plain is your default")
+        XCTAssertEqual(done(app).label, L("Plain is your default"))
         assertFieldIsOpen(app, "the sheet that sent the person is still there")
         app.textFields["searchField"].typeText("a")
         XCTAssertTrue(done(app).waitForNonExistence(timeout: 2), "typing removes it")
@@ -105,7 +105,7 @@ final class DefaultAskTests: XCTestCase {
         XCTAssertTrue(ask(app).waitFor(timeout: 3), "back at the next one")
         app.buttons["field.mic"].tap()
         XCTAssertTrue(ask(app).waitForNonExistence(timeout: 2))
-        XCTAssertEqual(app.buttons["field.mic"].label, "Stop Dictation", "it goes on listening")
+        XCTAssertEqual(app.buttons["field.mic"].label, L("Stop Dictation"), "it goes on listening")
     }
 
     func testNeverOverAPageNorInAPrivateTab() throws {

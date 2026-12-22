@@ -24,6 +24,6 @@ extension BrowserViewController {
 
     /// Only in a build without the entitlement (Plain Dev, `WebBrowserEntitlement`): with it,
     /// WebKit handles passkeys for every site and this toast never shows.
-    static let passkeysUnavailableMessage = "Passkeys aren't available in Plain yet. Use your password."
+    static let passkeysUnavailableMessage = String(localized: "Passkeys aren't available in Plain yet. Use your password.")
 }
 #endif

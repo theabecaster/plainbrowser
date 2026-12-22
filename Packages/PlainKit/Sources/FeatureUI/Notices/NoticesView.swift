@@ -194,7 +194,7 @@ struct PendingNoticeRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s) {
             Text("Comment Removed").font(.headline)
-            Text("example.com").font(.subheadline)
+            Text(verbatim: "example.com").font(.subheadline)
         }
         .redacted(reason: .placeholder)
         .foregroundStyle(Style.inkSecondary)
@@ -275,14 +275,14 @@ struct NoticeEntryView: View {
         if let text = notice.text, !text.isEmpty {
             // Their own words, clipped to six lines; a tap shows them whole. Only words that do not
             // fit take the tap and the Show All action (six lines are past a 44-point target).
-            Text("“\(text)”")
+            Text(verbatim: "“\(text)”")
                 .font(.body)
                 .foregroundStyle(Style.ink)
                 .lineLimit(expanded ? nil : FixedChoices.noticesTextLines)
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { shownHeight = $0 }
                 .background {
-                    Text("“\(text)”")
+                    Text(verbatim: "“\(text)”")
                         .font(.body)
                         .fixedSize(horizontal: false, vertical: true)
                         .hidden()
@@ -325,7 +325,7 @@ struct RuleLine: View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: Spacing.xs) {
                 Text(rule).foregroundStyle(Style.ink).fixedSize()
-                Text("·").foregroundStyle(Style.inkSecondary).accessibilityHidden(true)
+                Text(verbatim: "·").foregroundStyle(Style.inkSecondary).accessibilityHidden(true)
                 rules
             }
             VStack(alignment: .leading, spacing: Spacing.xs) {
@@ -368,7 +368,7 @@ struct NoticeStandingView: View {
                         Text(line).font(.subheadline).foregroundStyle(Style.ink)
                     }
                     if let note = appeal.note, !note.isEmpty {
-                        Text("“\(note)”").font(.subheadline).foregroundStyle(Style.inkSecondary)
+                        Text(verbatim: "“\(note)”").font(.subheadline).foregroundStyle(Style.inkSecondary)
                             .accessibilityIdentifier("notice.note")
                     }
                     if NoticeRules.showsDeletedLine(notice) {
@@ -391,7 +391,7 @@ struct NoticeStandingView: View {
                             }
                         }
                         if let note = notice.appeal?.note, !note.isEmpty {
-                            Text("“\(note)”").font(.subheadline).foregroundStyle(Style.inkSecondary)
+                            Text(verbatim: "“\(note)”").font(.subheadline).foregroundStyle(Style.inkSecondary)
                                 .accessibilityIdentifier("notice.note")
                         }
                         if showsSupport {

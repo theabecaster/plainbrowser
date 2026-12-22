@@ -1023,13 +1023,13 @@ extension BrowserViewController {
         }
         if engineUI.crashedTabs.contains(tab.id) {
             hideDidYouMean()
-            state.show(.init(message: "This page stopped working.", button: "Reload") { [weak tab] in
+            state.show(.init(message: String(localized: "This page stopped working."), button: String(localized: "Reload")) { [weak tab] in
                 Signposts.signposter.emitEvent(Signposts.pageStateAction, "reload after crash")
                 tab?.reload()
             })
         } else if tab.isAwaitingResubmit {
             hideDidYouMean()
-            state.show(.init(message: "Reload to send the form again.", button: "Reload") { [weak tab] in
+            state.show(.init(message: String(localized: "Reload to send the form again."), button: String(localized: "Reload")) { [weak tab] in
                 Signposts.signposter.emitEvent(Signposts.pageStateAction, "resend form")
                 tab?.reload()
             })
@@ -1053,8 +1053,8 @@ extension BrowserViewController {
                 // A switch of Plain's, not the connection: say which, and where to turn it on.
                 engineUI.networkBlockedTab = tab.id
                 state.show(.init(
-                    message: block.notice.message, button: "Open Settings",
-                    action: { Self.openSettings() }, secondary: ("Try Again", tryAgain)
+                    message: block.notice.message, button: String(localized: "Open Settings"),
+                    action: { Self.openSettings() }, secondary: (String(localized: "Try Again"), tryAgain)
                 ))
             } else if error.failure == .blockedByPlain, let retry, let host = retry.host(),
                       !session.blocker.isPageOpenedAnyway(retry, isPrivate: tab.isPrivate) {
@@ -1071,7 +1071,7 @@ extension BrowserViewController {
                 // what Back does.
                 if tab.pageUnderFailedLoad != nil || canGoBack {
                     state.show(.init(
-                        message: PageStateView.message(for: error), button: "Go Back",
+                        message: PageStateView.message(for: error), button: String(localized: "Go Back"),
                         action: { [weak self, weak tab] in
                             Signposts.signposter.emitEvent(Signposts.pageStateAction, "go back")
                             guard let tab else { return }
@@ -1081,14 +1081,14 @@ extension BrowserViewController {
                                 self?.performBack()
                             }
                         },
-                        secondary: ("Open Anyway", openAnyway)
+                        secondary: (String(localized: "Open Anyway"), openAnyway)
                     ))
                 } else {
-                    state.show(.init(message: PageStateView.message(for: error), button: "Open Anyway", action: openAnyway))
+                    state.show(.init(message: PageStateView.message(for: error), button: String(localized: "Open Anyway"), action: openAnyway))
                 }
             } else {
                 let message = isOffline ? LoadFailure.offline.message : PageStateView.message(for: error)
-                state.show(.init(message: message, button: "Try Again", action: tryAgain))
+                state.show(.init(message: message, button: String(localized: "Try Again"), action: tryAgain))
             }
         } else {
             hideDidYouMean()
@@ -1277,7 +1277,7 @@ extension BrowserViewController {
         guard showsDesktop, let host = url.host() else { return [] }
         let isDesktop = tab.contentMode == .desktop
         let desktop = UIAction(
-            title: "Desktop Site", image: UIImage(systemName: "desktopcomputer"), state: isDesktop ? .on : .off
+            title: String(localized: "Desktop Site"), image: UIImage(systemName: "desktopcomputer"), state: isDesktop ? .on : .off
         ) { [weak self, weak tab] _ in
             Signposts.signposter.emitEvent(Signposts.desktopSite)
             // A tick: the state flipped, and the menu is gone before the reload shows (haptics
@@ -1293,7 +1293,7 @@ extension BrowserViewController {
         let blocking = session.isBlockingEnabled(for: url, isPrivate: tab.isPrivate)
         let isPrivate = tab.isPrivate
         let toggle = UIAction(
-            title: "Content Blocking", image: UIImage(glyph: .contentBlocking), state: blocking ? .on : .off
+            title: String(localized: "Content Blocking"), image: UIImage(glyph: .contentBlocking), state: blocking ? .on : .off
         ) { [weak self, weak tab] _ in
             Haptic.selection.play(in: self?.view)
             self?.session.blocker.setBlockingEnabled(!blocking, forHost: host, isPrivate: isPrivate)
@@ -1312,7 +1312,7 @@ extension BrowserViewController {
         let isPrivate = tab.isPrivate
         guard blocking, session.blocker.isPageOpenedAnyway(url, isPrivate: isPrivate) else { return [] }
         let item = UIAction(
-            title: "Open Blocked Pages", image: UIImage(glyph: .openBlockedPages), state: .on
+            title: String(localized: "Open Blocked Pages"), image: UIImage(glyph: .openBlockedPages), state: .on
         ) { [weak self, weak tab] _ in
             Haptic.selection.play(in: self?.view)
             self?.session.blocker.forgetOpenedPage(host: host, isPrivate: isPrivate)
@@ -1329,7 +1329,7 @@ extension BrowserViewController {
         let count = tab.blockedTrackers.count
         guard blocking, count > 0 else { return [] }
         let item = UIAction(
-            title: "Privacy Report", subtitle: count == 1 ? "1 tracker blocked" : "\(count) trackers blocked",
+            title: String(localized: "Privacy Report"), subtitle: String(localized: "\(count) trackers blocked"),
             image: UIImage(systemName: "checkmark.shield")
         ) { [weak self, weak tab] _ in
             guard let self, let tab else { return }
@@ -1356,7 +1356,7 @@ extension BrowserViewController {
         guard item != .hidden else { return [] }
         let isOff = item == .turnOn
         let action = UIAction(
-            title: "Cookie Banner Blocking", image: UIImage(systemName: "bubble.left.and.exclamationmark.bubble.right"),
+            title: String(localized: "Cookie Banner Blocking"), image: UIImage(systemName: "bubble.left.and.exclamationmark.bubble.right"),
             state: isOff ? .off : .on
         ) { [weak self, weak tab] _ in
             guard let self, let tab else { return }
@@ -1374,7 +1374,7 @@ extension BrowserViewController {
         case .hidden:
             return []
         case .hide:
-            let hide = UIAction(title: "Hide Reader", image: UIImage(systemName: "doc.plaintext")) { [weak self] _ in
+            let hide = UIAction(title: String(localized: "Hide Reader"), image: UIImage(systemName: "doc.plaintext")) { [weak self] _ in
                 Signposts.signposter.emitEvent(Signposts.readerToggle, "hide")
                 self?.closeReader(animated: true)
             }
@@ -1385,7 +1385,7 @@ extension BrowserViewController {
         case .show:
             break
         }
-        let show = UIAction(title: "Show Reader", image: UIImage(systemName: "doc.plaintext")) { [weak self] _ in
+        let show = UIAction(title: String(localized: "Show Reader"), image: UIImage(systemName: "doc.plaintext")) { [weak self] _ in
             Signposts.signposter.emitEvent(Signposts.readerToggle, "show")
             self?.openReader()
         }
@@ -1435,7 +1435,7 @@ extension BrowserViewController {
             // page again.
             await self.presentReader(article, over: tab) { [weak self, weak tab] in
                 self?.showToastWhenFree { [weak self, weak tab] in
-                    self?.tabsUI.toast.show(String(localized: "Showing your saved copy."), button: "Try Again") {
+                    self?.tabsUI.toast.show(String(localized: "Showing your saved copy."), button: String(localized: "Try Again")) {
                         guard let self, let tab, self.currentTab === tab else { return }
                         Signposts.signposter.emitEvent(Signposts.pageStateAction, "try again from saved copy")
                         self.closeReader(animated: true)

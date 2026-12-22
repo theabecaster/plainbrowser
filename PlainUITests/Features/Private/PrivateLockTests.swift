@@ -68,7 +68,7 @@ final class PrivateLockTests: XCTestCase {
         leaveAndReturn(app)
         let unlock = unlockButton(app)
         XCTAssertTrue(unlock.waitFor(timeout: 3), "locked after leaving")
-        XCTAssertTrue(app.staticTexts["Private Browsing is Locked"].exists)
+        XCTAssertTrue(app.staticTexts[L("Private Browsing is Locked")].exists)
         XCTAssertTrue(app.staticTexts["1 tab hidden"].exists, "the count of hidden tabs")
         XCTAssertEqual(unlock.label, "Unlock with Face ID")
         tapUnlock(app)

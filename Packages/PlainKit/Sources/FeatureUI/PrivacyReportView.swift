@@ -82,11 +82,11 @@ public struct PageTrackersReport: Sendable {
 }
 
 extension Wording {
-    /// "3 trackers", "1 tracker".
-    static func trackers(_ count: Int) -> String { count == 1 ? "1 tracker" : "\(count) trackers" }
-    static func sites(_ count: Int) -> String { count == 1 ? "1 site" : "\(count) sites" }
-    static let privacyReportEmpty = "No trackers blocked in the last 30 days."
-    static let privacyReportReadFailed = "Plain couldn't load the Privacy Report."
+    /// "3 trackers", "1 tracker": one plural key each.
+    static func trackers(_ count: Int) -> String { String(localized: "\(count) trackers") }
+    static func sites(_ count: Int) -> String { String(localized: "\(count) sites") }
+    static let privacyReportEmpty = String(localized: "No trackers blocked in the last 30 days.")
+    static let privacyReportReadFailed = String(localized: "Plain couldn't load the Privacy Report.")
 }
 
 /// Privacy Report for one page, opened from Site Settings: the trackers blocked on it, and (in a
@@ -119,7 +119,7 @@ public struct PagePrivacyReportView: View {
                             NavigationLink {
                                 PrivacyReportView(model: model)
                             } label: {
-                                ValueLabel("Last 30 Days", value: model.summary.map { Wording.trackers($0.trackerCount) } ?? "")
+                                ValueLabel(String(localized: "Last 30 Days"), value: model.summary.map { Wording.trackers($0.trackerCount) } ?? "")
                             }
                             .accessibilityIdentifier("privacyReport.last30Days")
                         }
@@ -128,7 +128,7 @@ public struct PagePrivacyReportView: View {
                 .paperRows()
             }
             .paperSheet()
-            .sheetTitle("Privacy Report", onDone: onDone)
+            .sheetTitle(String(localized: "Privacy Report"), onDone: onDone)
         }
         .tint(Style.accent)
         .task { await model?.load() }
@@ -157,10 +157,10 @@ public struct PrivacyReportView: View {
                 Group {
                     Section {
                         LabeledContent("Trackers Blocked") {
-                            Text(String(summary.trackerCount)).foregroundStyle(.secondary)
+                            Text(summary.trackerCount.formatted()).foregroundStyle(.secondary)
                         }
                         LabeledContent("Sites") {
-                            Text(String(summary.siteCount)).foregroundStyle(.secondary)
+                            Text(summary.siteCount.formatted()).foregroundStyle(.secondary)
                         }
                     }
                     Section("Trackers") {
@@ -185,7 +185,7 @@ public struct PrivacyReportView: View {
                 PaperEmptyState(message: Wording.privacyReportEmpty, systemImage: "shield.lefthalf.filled")
             }
         }
-        .sheetTitle("Last 30 Days")
+        .sheetTitle(String(localized: "Last 30 Days"))
         .task { await model.load() }
     }
 }

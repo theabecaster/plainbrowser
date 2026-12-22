@@ -24,7 +24,7 @@ final class PopupNoticeTests: XCTestCase {
         XCTAssertTrue(more.waitFor(timeout: 2))
         more.tap()
         XCTAssertTrue(app.buttons["menu.settings"].waitFor(timeout: 3))
-        let site = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Site Settings'")).firstMatch
+        let site = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", L("Site Settings"))).firstMatch
         XCTAssertTrue(site.waitFor(timeout: 2))
         site.tap()
     }

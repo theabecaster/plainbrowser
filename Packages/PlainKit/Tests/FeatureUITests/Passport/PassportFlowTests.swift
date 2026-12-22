@@ -434,7 +434,9 @@ final class RecordedMusic: PassportMusic {
         service.unsentCount = 2
         #expect(home.signOutMessage(device: "iPad") == "Messages on this iPad are deleted. 2 unsent messages are deleted.")
         service.unsentCount = 1
-        #expect(home.signOutMessage(device: "iPhone").hasSuffix("1 unsent message is deleted."))
+        // One plural key: without the catalog (package tests) it reads "1 unsent messages".
+        let device = "iPhone", one = 1
+        #expect(home.signOutMessage(device: device) == String(localized: "Messages on this \(device) are deleted. \(one) unsent messages are deleted."))
         await home.signOut()
         #expect(service.account == .signedOut)
     }

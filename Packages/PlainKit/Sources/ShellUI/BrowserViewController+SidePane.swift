@@ -467,13 +467,13 @@ extension BrowserViewController {
         case .hidden:
             return []
         case .show:
-            let show = UIAction(title: "Show Side Pane", image: UIImage(systemName: "sidebar.trailing")) { [weak self] _ in
+            let show = UIAction(title: String(localized: "Show Side Pane"), image: UIImage(systemName: "sidebar.trailing")) { [weak self] _ in
                 self?.openSidePane(cause: .user)
             }
             show.accessibilityIdentifier = "menu.sidePane"
             return [show]
         case .hide:
-            let hide = UIAction(title: "Hide Side Pane", image: UIImage(systemName: "sidebar.trailing")) { [weak self] _ in
+            let hide = UIAction(title: String(localized: "Hide Side Pane"), image: UIImage(systemName: "sidebar.trailing")) { [weak self] _ in
                 self?.closeSidePane(animated: true, cause: .user)
             }
             hide.accessibilityIdentifier = "menu.sidePane"
@@ -692,6 +692,8 @@ extension BrowserViewController {
     /// This window's scene left the screen: settle any side-pane slide in flight.
     @objc func sidePaneSceneDidEnterBackground(_ notification: Notification) {
         guard let scene = view.window?.windowScene, (notification.object as? UIScene) === scene else { return }
+        // A stuck gesture takes its cancelled path before the settles put everything at rest.
+        dropStaleTouches()
         // The divider's settle first: while it runs the pane's settle leaves the pane to it.
         sidePaneUI.divider?.settleNow()
         settleSidePane()

@@ -20,7 +20,7 @@ final class BrowserRootView: UIView {
 
 /// Knows whether a finger is anywhere on the browser's screen. It only watches: it never
 /// recognizes, never delays a touch and never takes one from the page, a button or a gesture.
-final class ScreenTouchTracker: UIGestureRecognizer, UIGestureRecognizerDelegate {
+final class ScreenTouchTracker: UIGestureRecognizer, UIGestureRecognizerDelegate, TouchWatching {
     private var touches = Set<UITouch>()
 
     var isDown: Bool { !touches.isEmpty }

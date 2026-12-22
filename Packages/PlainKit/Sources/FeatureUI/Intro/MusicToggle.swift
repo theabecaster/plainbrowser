@@ -59,7 +59,7 @@ public struct MusicToggle: View {
     }
 
     static func value(off: Bool) -> String {
-        off ? "Off" : "On"
+        off ? String(localized: "Off") : String(localized: "On")
     }
 
     /// What a tap does.

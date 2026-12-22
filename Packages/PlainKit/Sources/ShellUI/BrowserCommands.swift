@@ -27,7 +27,7 @@ public enum BrowserCommands {
 
         builder.insertChild(UIMenu(options: .displayInline, children: [
             command(.newTab), command(.newPrivateTab),
-            own("New Window", "n", .command, #selector(BrowserWindow.commandNewWindow)),
+            own(String(localized: "New Window"), "n", .command, #selector(BrowserWindow.commandNewWindow)),
             command(.openLocation),
         ]), atStartOfMenu: .file)
         // Close Tab takes ⌘W, as in Safari. The system's Close Window had it: it moves to ⇧⌘W.
@@ -66,19 +66,19 @@ public enum BrowserCommands {
         ]), atStartOfMenu: .view)
         // The side pane's own keys (`sidePaneKeyCommands`), the same actions.
         builder.insertChild(UIMenu(options: .displayInline, children: [
-            own("Show Side Pane", "s", [.control, .command], #selector(BrowserViewController.sidePaneKeyToggle)),
-            own("Wider Side Pane", "]", [.control, .command], #selector(BrowserViewController.sidePaneKeyWider)),
-            own("Narrower Side Pane", "[", [.control, .command], #selector(BrowserViewController.sidePaneKeyNarrower)),
+            own(String(localized: "Show Side Pane"), "s", [.control, .command], #selector(BrowserViewController.sidePaneKeyToggle)),
+            own(String(localized: "Wider Side Pane"), "]", [.control, .command], #selector(BrowserViewController.sidePaneKeyWider)),
+            own(String(localized: "Narrower Side Pane"), "[", [.control, .command], #selector(BrowserViewController.sidePaneKeyNarrower)),
         ]), atEndOfMenu: .view)
         builder.insertChild(UIMenu(options: .displayInline, children: [
             command(.zoomIn), command(.zoomOut), command(.actualSize),
         ]), atEndOfMenu: .view)
-        let history = UIMenu(title: "History", identifier: UIMenu.Identifier("dev.abrahamgonzalez.plainbrowser.history"), children: [
+        let history = UIMenu(title: String(localized: "History"), identifier: UIMenu.Identifier("dev.abrahamgonzalez.plainbrowser.history"), children: [
             command(.back), command(.forward),
             UIMenu(options: .displayInline, children: [command(.history)]),
         ])
         builder.insertSibling(history, afterMenu: .view)
-        let bookmarks = UIMenu(title: "Bookmarks", identifier: UIMenu.Identifier("dev.abrahamgonzalez.plainbrowser.bookmarks"), children: [
+        let bookmarks = UIMenu(title: String(localized: "Bookmarks"), identifier: UIMenu.Identifier("dev.abrahamgonzalez.plainbrowser.bookmarks"), children: [
             command(.addFavorite), command(.readLater),
         ])
         builder.insertSibling(bookmarks, afterMenu: history.identifier)
@@ -87,7 +87,7 @@ public enum BrowserCommands {
             UIMenu(options: .displayInline, children: (1...9).map { command(.selectTab($0)) }),
         ]), atStartOfMenu: .window)
         builder.insertChild(UIMenu(options: .displayInline, children: [
-            own("Settings…", ",", .command, #selector(BrowserWindow.commandSettings)),
+            own(String(localized: "Settings…"), ",", .command, #selector(BrowserWindow.commandSettings)),
         ]), atEndOfMenu: .application)
     }
 
@@ -213,6 +213,9 @@ public final class BrowserWindow: UIWindow {
     }
 
     override public func sendEvent(_ event: UIEvent) {
+        #if DEBUG
+        if Self.losesASwipesEnd, losesEnd(of: event) { return }
+        #endif
         // Background work that holds the main thread waits for touches to stop (`MainThreadQuiet`).
         if event.type == .touches {
             MainThreadQuiet.lastTouch = CACurrentMediaTime()
@@ -231,8 +234,36 @@ public final class BrowserWindow: UIWindow {
         super.sendEvent(event)
     }
 
+    #if DEBUG
+    /// Isolated test runs only (`-PlainTestLoseSwipeEnd`): the end of the first swipe that moves
+    /// the browser's view from an edge never reaches the window, as a touch the system loses.
+    private static var losesASwipesEnd =
+        TestIsolation.isActive && ProcessInfo.processInfo.arguments.contains("-PlainTestLoseSwipeEnd")
+
+    private func losesEnd(of event: UIEvent) -> Bool {
+        guard event.type == .touches, event.allTouches?.contains(where: { $0.phase == .ended }) == true,
+              browser?.view.gestureRecognizers?.contains(where: { $0 is UIScreenEdgePanGestureRecognizer && $0.state == .changed }) == true
+        else { return false }
+        Self.losesASwipesEnd = false
+        TestIsolation.note("swipeEndLost")
+        return true
+    }
+    #endif
+
     private func noteFingers(_ event: UIEvent) {
         fingersDown = event.allTouches?.contains { $0.phase != .ended && $0.phase != .cancelled } ?? false
+        fingersMayHaveLifted()
+    }
+
+    /// The window is off the screen: no finger is on it, whatever end never came (`StaleTouches`).
+    func forgetFingers() {
+        fingersDown = false
+        fingersMayHaveLifted()
+        isTouching = false
+        launchTouchesMayHaveLifted()
+    }
+
+    private func fingersMayHaveLifted() {
         guard !fingersDown, !fingerLiftWaiters.isEmpty else { return }
         let waiters = fingerLiftWaiters
         fingerLiftWaiters = []
@@ -243,6 +274,10 @@ public final class BrowserWindow: UIWindow {
     private func noteLaunchTouches(_ event: UIEvent) {
         hasBeenTouched = true
         isTouching = event.allTouches?.contains { $0.phase != .ended && $0.phase != .cancelled } ?? false
+        launchTouchesMayHaveLifted()
+    }
+
+    private func launchTouchesMayHaveLifted() {
         guard !isTouching, !liftWaiters.isEmpty else { return }
         let waiters = liftWaiters
         liftWaiters = []

@@ -541,6 +541,14 @@ def _app_names():
     return _app
 
 
+# Names rule 3 finds only since their words went through String(localized:). The bot's map keeps them
+# as it had them (picking the row, not naming it), because any change to the map changes the answer
+# hash, and Plain Team's AI answers in production only at the hash its evals ran on. Empty this set
+# with the next change to docs/help, when the evals run again.
+HELD_NAMES = {"Close All Private Tabs", "Close All Tabs", "Member since", "Name and Photo", "New in Plain", "Next",
+              "Open Anyway", "Send to the Team", "Turn On Apple Intelligence"}
+
+
 def map_names(line, cov):
     """(names, match) of a map line: the names it goes by that are strings the app shows (rule 3),
     and the other names a question may still call it by (a name filled in at run time, "Close N
@@ -549,7 +557,7 @@ def map_names(line, cov):
     raw = line["names"] or cov["names"]
     cands = [x for x in raw if not x.startswith("(")] + \
             [x.strip("()") for x in raw if x.startswith("(") and x[1:2].isupper()]
-    names = [x for x in cands if known(x)]
+    names = [x for x in cands if known(x) and x not in HELD_NAMES]
     return names, [x for x in cands if x not in names]
 
 

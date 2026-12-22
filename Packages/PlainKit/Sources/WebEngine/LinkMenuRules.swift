@@ -10,17 +10,17 @@ nonisolated public enum LinkMenuItem: String, Sendable, Equatable, CaseIterable 
 
     public var title: String {
         switch self {
-        case .openInNewTab: "Open in New Tab"
-        case .openInPrivateTab: "Open in Private Tab"
-        case .openInBackground: "Open in Background"
-        case .openInOtherPane: "Open in Other Pane"
-        case .openInNewWindow: "Open in New Window"
-        case .copyLink: "Copy Link"
-        case .share: "Share"
+        case .openInNewTab: String(localized: "Open in New Tab")
+        case .openInPrivateTab: String(localized: "Open in Private Tab")
+        case .openInBackground: String(localized: "Open in Background")
+        case .openInOtherPane: String(localized: "Open in Other Pane")
+        case .openInNewWindow: String(localized: "Open in New Window")
+        case .copyLink: String(localized: "Copy Link")
+        case .share: String(localized: "Share")
         // Short, so it never wraps in the menu beside a preview: the link is what was pressed.
-        case .downloadLinkedFile: "Download File"
-        case .saveImage: "Save Image"
-        case .copyImage: "Copy Image"
+        case .downloadLinkedFile: String(localized: "Download File")
+        case .saveImage: String(localized: "Save Image")
+        case .copyImage: String(localized: "Copy Image")
         }
     }
 

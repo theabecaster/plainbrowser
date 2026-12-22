@@ -10,8 +10,8 @@ import SwiftUI
 
 /// The words, one place for the sheet and the intro.
 enum PassportNotificationsWords {
-    static let title = "Notifications"
-    static let benefit = "Know when friends message you."
+    static let title = String(localized: "Notifications")
+    static let benefit = String(localized: "Know when friends message you.")
 }
 
 /// A friend's message as Plain's notification shows it (a communication notification: the
@@ -76,7 +76,7 @@ struct PassportNotificationsButtons: View {
     var body: some View {
         VStack(spacing: Spacing.s) {
             Button { Task { await flow.turnOnNotifications() } } label: {
-                PassportButtonLabel(title: "Turn On", isBusy: flow.isAskingNotifications)
+                PassportButtonLabel(title: String(localized: "Turn On"), isBusy: flow.isAskingNotifications)
             }
             .passportMainButton()
             .accessibilityHint(Text(PassportNotificationsWords.benefit))

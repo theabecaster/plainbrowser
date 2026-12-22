@@ -26,7 +26,7 @@ struct PassportBannedView: View {
         )
         // The support page and the rules in a tab, the Passport closing (a server with Notices).
         .environment(\.openURL, coordinator.notices == nil ? OpenURLAction { _ in .systemAction } : coordinator.noticesOpenURL)
-        .sheetTitle("Passport", onDone: onDone)
+        .sheetTitle(String(localized: "Passport"), onDone: onDone)
         // The rule by name: a ban met on a call may not have said which yet.
         .task { await coordinator.service.refreshBan() }
         // An email account confirms with a fresh code (docs/messages-auth.md §4A).

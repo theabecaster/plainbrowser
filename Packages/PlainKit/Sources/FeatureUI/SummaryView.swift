@@ -254,18 +254,18 @@ public struct SummaryView: View {
         case .reading:
             // What is left, as the rows show what is done or skipped.
             let left = progress.sources.filter { $0.state == .reading || $0.state == .waiting }.count
-            return left == 1 ? String(localized: "Reading, 1 page left…") : String(localized: "Reading, \(left) pages left…")
+            return String(localized: "Reading, \(left) pages left…")
         case .writing:
             switch progress.subject {
             case .search:
                 let count = progress.citedSources.count
-                return count == 1 ? String(localized: "Writing from 1 page…") : String(localized: "Writing from \(count) pages…")
+                return String(localized: "Writing from \(count) pages…")
             case .page: return String(localized: "Writing…")
             }
         case .done:
             guard case .search = progress.subject else { return String(localized: "Written on this \(DeviceWord.name)") }
             let count = progress.citedSources.count
-            return count == 1 ? String(localized: "From 1 page, written on this \(DeviceWord.name)") : String(localized: "From \(count) pages, written on this \(DeviceWord.name)")
+            return String(localized: "From \(count) pages, written on this \(DeviceWord.name)", comment: "The device word is iPhone or iPad")
         case .failed: return nil
         }
     }
@@ -412,7 +412,7 @@ private struct ReadingRow: View {
         switch source.state {
         case .waiting: String(localized: "Waiting")
         case .reading: String(localized: "Reading")
-        case .read: String(localized: "Read")
+        case .read: String(localized: "summary.source.read", defaultValue: "Read", comment: "A summary source's state: Plain read this page (a source)")
         case .skipped: String(localized: "Skipped")
         }
     }

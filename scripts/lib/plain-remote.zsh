@@ -5,7 +5,7 @@
 #
 # usage: plain-remote.zsh <host> <lane> '<command>'
 #   host: mac1 | mac2 -> that test Mac only (use when the job needs files that live only there)
-#         auto:<mac1|mac2> -> a slot on this Mac if free, else the first free slot on
+#         auto:<mac1|mac2> -> a slot on this Mac if free (not while the owner uses it), else the first free slot on
 #                             <preferred>, then on the other test Macs (shared queue)
 #         local -> wait for a slot on this Mac (in arrival order, polled every 20 s)
 #         device -> the test iPhone wired to this Mac (owner, 2026-12-07): one job at a time on
@@ -611,7 +611,18 @@ on_host() {
 # sync there failed), so a lane that cannot sync never holds up the jobs behind it.
 waiton=() ticketed=() round=0 tries=0 unmarked_off=() down=() withdrawn=()
 typeset -A backoff
-[[ $host == local || $host == auto:* ]] && waiton=(local)
+# While the owner is at this Mac (keyboard or mouse used in the last PLAIN_OWNER_IDLE seconds, 600
+# unless set; 0 turns this off), a new job that a test Mac can take does not line up here (owner,
+# 2026-12-22). Jobs that run only here (local, fold) still do, one at a time and nice'd. Asked once,
+# as the job arrives. Off in the queue's own tests: their result must not hang on who is typing.
+owner_idle=${PLAIN_OWNER_IDLE:-$([[ $qtmp == /tmp ]] && print 600 || print 0)}
+[[ $owner_idle == <0-> ]] || { echo "plain-remote: PLAIN_OWNER_IDLE is whole seconds" >&2; exit 2; }
+owner_here() {
+  (( owner_idle && ${#hosts} )) && [[ $host == auto:* && $host != auto:fold ]] || return 1
+  local idle=$(/usr/sbin/ioreg -c IOHIDSystem -d 4 2>/dev/null | awk '/"HIDIdleTime"/ { printf "%d", $NF / 1000000000; exit }')
+  [[ $idle == <0-> ]] && (( idle < owner_idle ))
+}
+[[ $host == local || $host == auto:* ]] && ! owner_here && waiton=(local)
 waiton+=($hosts)
 backed_off() { (( ${backoff[$1]:--1} >= round )); }
 # Puts (or refreshes) this job's ticket on every host it may use, the test Macs in parallel, and
@@ -713,7 +724,7 @@ if (( prio )); then
   # not answer never holds up a free slot here.
   # Counted before it is written, and the caller's alarm handled too: a signal meanwhile still
   # removes it (cleanup).
-  if [[ $host == auto:* || $host == local ]]; then waiting_traps; marked+=(local); on_host local "$mark_sh" $lane $ticket; fi
+  if (( ${waiton[(Ie)local]} )); then waiting_traps; marked+=(local); on_host local "$mark_sh" $lane $ticket; fi
 fi
 # This Mac's slots (plain-local.lock, logged as slot "local", and with PLAIN_LOCAL_SLOTS=2
 # plain-local-2.lock, slot "local-2"), nice'd, in the worktree itself: the first free one (a

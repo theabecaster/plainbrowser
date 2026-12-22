@@ -13,7 +13,14 @@ public nonisolated enum AppIconChoice: String, CaseIterable, Sendable, Identifia
     public var id: String { rawValue }
 
     /// The label under the icon.
-    public var title: String { rawValue }
+    public var title: String {
+        switch self {
+        case .dawn: String(localized: "Dawn", comment: "An app icon's name")
+        case .night: String(localized: "Night", comment: "An app icon's name")
+        case .coral: String(localized: "Coral", comment: "An app icon's name")
+        case .paper: String(localized: "Paper", comment: "An app icon's name")
+        }
+    }
 
     /// The name `UIApplication.setAlternateIconName` takes; nil is the app icon itself.
     public var alternateIconName: String? {
@@ -33,10 +40,10 @@ public nonisolated enum AppIconChoice: String, CaseIterable, Sendable, Identifia
     /// Words for VoiceOver: what the colorway looks like.
     public var accessibilityDescription: String {
         switch self {
-        case .dawn: "Dawn: paper ring on a blue lagoon, the default"
-        case .night: "Night: paper ring on deep blue, with a moonrise"
-        case .coral: "Coral: paper ring on coral, with a blue fold"
-        case .paper: "Paper: ink ring on cream paper"
+        case .dawn: String(localized: "Dawn: paper ring on a blue lagoon, the default")
+        case .night: String(localized: "Night: paper ring on deep blue, with a moonrise")
+        case .coral: String(localized: "Coral: paper ring on coral, with a blue fold")
+        case .paper: String(localized: "Paper: ink ring on cream paper")
         }
     }
 }

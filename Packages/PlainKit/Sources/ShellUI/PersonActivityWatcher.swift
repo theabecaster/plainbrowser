@@ -13,7 +13,7 @@ import WebKit
 /// (typed on either keyboard, pasted, dictated) count too, so no feature has to remember to. Like
 /// `BarTouchTracker` it only watches: it never recognizes, never takes a touch from anything, and
 /// nothing can end it early.
-final class PersonActivityWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate {
+final class PersonActivityWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate, TouchWatching {
     /// A touch that ended this far from where it began is a drag (points).
     static let slop: CGFloat = 10
 

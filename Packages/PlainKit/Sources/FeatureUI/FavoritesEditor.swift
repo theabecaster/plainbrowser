@@ -69,7 +69,7 @@ public struct FavoritesEditor: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .sheetTitle("Favorites") {
+            .sheetTitle(String(localized: "Favorites")) {
                 if !isEditing, !model.favorites.isEmpty {
                     Button("Edit") { editMode = .active }
                         .buttonStyle(SheetHeaderButtonStyle(alignment: .leading))
@@ -125,7 +125,7 @@ public struct FavoritesEditor: View {
         }
         .tint(.primary)
         .accessibilityIdentifier("favoriteRow")
-        .accessibilityHint(isEditing ? "Renames this favorite" : "Opens this page")
+        .accessibilityHint(isEditing ? String(localized: "Renames this favorite") : String(localized: "Opens this page"))
         .swipeActions(edge: .leading) {
             Button("Rename", systemImage: "pencil") { rename(favorite) }
                 .tint(Style.accent)

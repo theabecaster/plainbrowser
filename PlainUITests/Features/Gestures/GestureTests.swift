@@ -469,6 +469,46 @@ final class GestureTests: XCTestCase {
         XCTAssertEqual(fastWait(for: [one], timeout: 4), .completed, "the link's tab closed")
     }
 
+    /// An edge swipe whose end the system never delivers holds back every scroll and tap in every
+    /// tab, while the Duo's bar buttons work; leaving Plain and returning frees them (owner,
+    /// 2026-12-22, iPhone Duo: every page frozen after a fold and a lock, until a restart).
+    func testASwipeThatLostItsEndFreezesNothingAfterAReturn() throws {
+        let app = try launch(["-PlainTestLoseSwipeEnd"])
+        app.go(to: server.address("/opener-long"), heading: "Long Opener")
+        app.webViews.links["Open the long page"].tap()
+        app.waitForPage("Long Read")
+        let heading = app.webViews.staticTexts["Long Read"].firstMatch
+        let window = app.windows.firstMatch
+        let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 1, dy: 0))
+        edge.press(
+            forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)),
+            withVelocity: .slow, thenHoldForDuration: 0.4
+        )
+        XCTAssertTrue(app.waitForNote("swipeEndLost", after: 0, timeout: 5), "the swipe's end reached the app")
+        let scrollUp = {
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.65)).press(
+                forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.35))
+            )
+        }
+        // The freeze itself: the page takes no scroll.
+        let stuck = heading.frame.minY
+        scrollUp()
+        // Proves the page stays: nothing to wait for.
+        pause(0.8)
+        XCTAssertEqual(heading.frame.minY, stuck, accuracy: 2, "the lost end holds the page's scroll back")
+        // The Duo's system bar is outside the browser's view, so its buttons still work, as the
+        // owner saw. The phone bar is inside it, and as stuck as the page.
+        if !app.hasPhoneBar() {
+            app.buttons["more"].firstMatch.tap()
+            XCTAssertTrue(app.buttons["pageSheet.address"].firstMatch.waitFor(timeout: 3), "the bar's buttons work")
+            app.tapOutsideOverlay()
+        }
+        leaveAppAndReturn(app)
+        let top = heading.frame.minY
+        scrollUp()
+        wait({ heading.frame.minY < top - 50 }, "a page scrolls after the return")
+    }
+
     /// In a right-to-left layout the edges mirror with the reading direction: the swipe back to
     /// the opener and WebKit's swipe back come from the right edge (the leading one, where the
     /// system's swipe back is), and the bar swipe's previous tab is a swipe to the left. The side

@@ -477,6 +477,12 @@ extension BrowserViewController: GalleryHost {
         showStoreChoiceIfCurrentLeft()
         gallery.leavesToWhatItCovered = false
         setCoveredMessagesShown(true)
+        // What a new window size under the switcher left for now: a pane with no room lets go of
+        // its article, and a sidebar with none beside the bar opens over it.
+        if let layout = duo.layout {
+            if sidePaneUI.isRequested, layout.sidePaneColumn == nil { sidePaneUI.controller?.paneWillHide() }
+            if layout.sidebarFloats { applySidebarLayout(layout) }
+        }
         if currentTab == nil { setPrivateChrome(showsPrivateMode) }
         updatePrivateShield(animated: true)
         tabsUI.spareGallery = gallery

@@ -88,7 +88,7 @@ import UIKit
         for progress in [0.25, 0.5, 0.75, 0.4, 0] {
             run.update(progress: progress)
             browser.setChromeGalleryProgress(progress)
-            #expect(abs(stage.transform.tx - browser.sidePaneTravel(column) * progress) < 0.01)
+            #expect(abs(stage.transform.tx - browser.sidePaneTravelOut(column) * progress) < 0.01)
             #expect(!stage.isHidden)
         }
         run.land(at: .page)
@@ -179,7 +179,9 @@ import UIKit
         let composer = try #require(messages.openConversationControllerForTests?.composer)
         let field = try #require(Self.first(UITextView.self, in: composer))
         field.text = "Half a thought"
-        field.becomeFirstResponder()
+        world.window.makeKeyAndVisible()
+        #expect(field.becomeFirstResponder())
+        try #require(field.isFirstResponder)
         #expect(messages.isShown)
 
         browser.presentGallery(source: "test")
@@ -235,7 +237,108 @@ import UIKit
         #expect(world.paneIsOnScreen)
     }
 
+    /// The switcher opens (a key) while a finger is still bringing the pane in: the pane goes back,
+    /// and the finger's release opens nothing.
+    @Test func anEdgeSwipeStillDownOpensNothingUnderTheSwitcher() throws {
+        let world = try World()
+        defer { world.end() }
+        let browser = world.browser
+        let page = world.pageFrame
+        let pan = StubEdgePan()
+        pan.stubState = .began
+        browser.sidePaneEdgePanChanged(pan)
+        pan.stubState = .changed
+        pan.travel = -400
+        browser.sidePaneEdgePanChanged(pan)
+        try #require(world.paneIsOnScreen)
+
+        browser.presentGallery(source: "test")
+        world.landSwitcher(at: .gallery)
+        pan.stubState = .ended
+        browser.sidePaneEdgePanChanged(pan)
+        #expect(!browser.sidePaneUI.isRequested)
+        #expect(browser.sidePaneUI.dragColumn == nil)
+        #expect(world.pageFrame == page)
+        world.leave(by: .done)
+        #expect(!world.paneIsOnScreen)
+    }
+
+    /// Folded and unfolded under the switcher, the article is the one that was there, at its
+    /// place; folded for good, the pane lets go of it as the switcher leaves.
+    @Test func theArticleStaysThroughAFoldUnderTheSwitcher() throws {
+        let world = try World()
+        defer { world.end() }
+        let browser = world.browser
+        try world.openPane(.reader, width: .narrow)
+        let reader = try #require(browser.sidePaneUI.controller?.children.compactMap { $0 as? SidePaneReader }.first)
+        let profile = try #require(browser.currentTab).profileID
+        reader.presenter.prepare(
+            pool: browser.session.pool, isPrivate: false, profile: profile, in: reader.view, scrollDelegate: reader
+        )
+        let article = try #require(reader.presenter.webView)
+
+        browser.presentGallery(source: "test")
+        world.landSwitcher(at: .gallery)
+        world.fold()
+        world.unfold(CGSize(width: 1194, height: 834))
+        #expect(reader.presenter.webView === article)
+        world.fold()
+        world.leave(by: .done)
+        #expect(reader.presenter.webView == nil, "no room for the pane: the web view goes")
+    }
+
+    /// A tab rail on the right stands beyond the pane's column: the pane still leaves the window.
+    @Test func thePaneLeavesPastARailOnTheRight() throws {
+        let world = try World()
+        defer { world.end() }
+        let browser = world.browser
+        browser.duo.tabLayout = .right
+        world.layout()
+        try world.openPane(.history, width: .narrow)
+        let column = try #require(browser.duo.layout?.sidePaneColumn)
+        try #require(column.maxX < browser.view.bounds.maxX)
+        let run = try #require(browser.presentGallery(source: "test", interactive: true))
+        browser.setChromeGalleryProgress(1)
+        #expect(try #require(world.paneFrame).minX >= browser.view.bounds.maxX)
+        run.land(at: .page)
+        #expect(world.paneFrame == column)
+    }
+
+    /// A window made narrower under the switcher turns the open sidebar into a drawer over the
+    /// bar: never over the switcher.
+    @Test func aSidebarThatBecomesADrawerStaysUnderTheSwitcher() throws {
+        let world = try World()
+        defer { world.end() }
+        let browser = world.browser
+        browser.duo.tabLayout = .left
+        browser.duo.sidebarRequest = .expanded
+        world.layout()
+        try #require(browser.duo.layout?.sidebar == .expanded)
+        browser.presentGallery(source: "test")
+        world.landSwitcher(at: .gallery)
+        world.unfold(CGSize(width: 560, height: 834))
+        try #require(browser.duo.layout?.expandedSidebarCoversChrome == true)
+        #expect(!browser.duo.isSidebarOverChrome)
+        #expect(browser.duo.sidebarScrim == nil)
+        world.leave(by: .done)
+        #expect(browser.duo.isSidebarOverChrome, "open over the bar again once the switcher left")
+    }
+
     // MARK: Helpers
+
+    /// The swipe in from the edge, driven by hand.
+    private final class StubEdgePan: UIScreenEdgePanGestureRecognizer {
+        var stubState = UIGestureRecognizer.State.possible
+        var travel: CGFloat = 0
+
+        override var state: UIGestureRecognizer.State {
+            get { stubState }
+            set { stubState = newValue }
+        }
+
+        override func translation(in view: UIView?) -> CGPoint { CGPoint(x: travel, y: 0) }
+        override func velocity(in view: UIView?) -> CGPoint { CGPoint(x: -1000, y: 0) }
+    }
 
     static func first<V: UIView>(_ type: V.Type, in view: UIView) -> V? {
         if let found = view as? V { return found }
@@ -335,8 +438,8 @@ import UIKit
         /// The run to `end` is over, at once.
         func landSwitcher(at end: TabGalleryTransition.End) {
             if let run = browser.tabsUI.galleryTransition { return run.land(at: end) }
-            // It fades: put it where its fade ends.
-            browser.setChromeHiddenForGallery(end == .gallery, animated: false)
+            // It fades: its own end hides the page's bar, or takes the switcher away.
+            spin { end == .gallery ? browser.chromeGlass.isHidden : !browser.isShowingGallery }
         }
 
         func leave(by way: WayOut) {

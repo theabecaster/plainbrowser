@@ -336,7 +336,9 @@ extension BrowserViewController {
             updateButtons()
         }
         // The side pane left the screen with the layout (a fold to the outer screen).
-        if previous?.sidePaneColumn != nil, layout.sidePaneColumn == nil { sidePaneUI.controller?.paneWillHide() }
+        if previous?.sidePaneColumn != nil, layout.sidePaneColumn == nil {
+            sidePaneUI.controller?.paneWillHide(underSwitcher: isShowingGallery)
+        }
     }
 
     /// Puts the chrome's lane at `lane`, touching only the constants that differ.

@@ -20500,7 +20500,10 @@ views". The switcher opened under a pane beside the page, so the pane covered pa
 - **Full Width** keeps the rule of 2026-12-18: the switcher fades in over the pane and back to it.
   The pane stays drawn under the blur, as the page does elsewhere, and takes no touch or key.
 - **Messages asked for from outside** (a notification, a link) leaves the switcher first.
-- **The sidebar** was already under the switcher, as the page is: unchanged.
+- **The sidebar** was already under the switcher, as the page is. One that a narrower window turns
+  into a drawer meanwhile no longer rises over the switcher; it opens as the switcher leaves.
+- **A fold under the switcher** keeps the pane's article and matches until the switcher leaves, so
+  an unfold brings them back; if the pane has no room then, it lets go of them as on any fold.
 - **A split** is unchanged: both pages zoom as one card. With the pane over its second page, that
   page draws nothing, so its card's picture stands in for it under the leaving pane.
 - Rejected: closing and reopening the pane (two relayouts of the page, and its section, draft and

@@ -626,7 +626,9 @@ extension BrowserViewController {
         view.insertSubview(stage, aboveSubview: pageAreaTopView)
         stage.addSubview(controller.view)
         sidePaneUI.stage = stage
-        // Made while the switcher shows (an unfold): out of sight until it leaves.
+        // Made while the switcher shows (an unfold): over it, as a pane it opened beside is, and
+        // out of sight until it leaves.
+        if isSidePanePutAway, let gallery = tabsUI.gallery { view.insertSubview(stage, aboveSubview: gallery.view) }
         placeSidePane(away: 1)
         restSidePaneAway()
         let leading = controller.view.leadingAnchor.constraint(equalTo: stage.leadingAnchor)
@@ -1251,7 +1253,7 @@ extension BrowserViewController {
         }
     }
 
-    private func finishEdgeSwipeSlideBack(_ controller: SidePaneController) {
+    func finishEdgeSwipeSlideBack(_ controller: SidePaneController) {
         sidePaneUI.isAnimating = false
         sidePaneUI.dragColumn = nil
         // The swipe built the section to show it: it lets go of what it holds.

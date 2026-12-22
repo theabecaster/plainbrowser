@@ -38,6 +38,11 @@ extension BrowserViewController {
         sidePaneUI.divider?.settleNow()
         sidePaneUI.divider?.cancel()
         if sidePaneUI.isAnimating { settleSidePane() }
+        // An edge swipe still under the finger (Show All Tabs on a keyboard meanwhile): it goes
+        // back, and its release opens nothing under the switcher.
+        if sidePaneUI.dragColumn != nil, !sidePaneUI.isRequested, let controller = sidePaneUI.controller {
+            UIView.performWithoutAnimation { finishEdgeSwipeSlideBack(controller) }
+        }
         stage.endEditing(true)
     }
 
@@ -53,9 +58,16 @@ extension BrowserViewController {
         let fades = Motion.prefersCrossfade
         stage.alpha = fades ? 1 - away : 1
         let column = sidePaneUI.isRequested ? duo.layout?.sidePaneColumn : nil
-        let travel = fades ? 0 : column.map(sidePaneTravel) ?? 0
+        let travel = fades ? 0 : column.map(sidePaneTravelOut) ?? 0
         stage.transform = away * travel == 0
             ? .identity : CGAffineTransform(translationX: sidePaneDirection * away * travel, y: 0)
+    }
+
+    /// How far the pane goes to be past the window's edge: a tab rail on the right stands between
+    /// its column and that edge.
+    func sidePaneTravelOut(_ column: CGRect) -> CGFloat {
+        let beyond = sidePaneDirection > 0 ? view.bounds.maxX - column.maxX : column.minX - view.bounds.minX
+        return sidePaneTravel(column) + max(0, beyond)
     }
 
     /// The same as a motion of its own, on the zoom's spring, from where the pane shows.

@@ -79,12 +79,16 @@ struct MessagesPage: View {
                     }
                     // The room over the keyboard, where the scroll view says it.
                     .frame(minHeight: room > 0 ? min(room, proxy.size.height) : proxy.size.height)
+                    // Room beside the page for the end of the headline's underline, which reaches past
+                    // the words: the scroll view cut it on the iPhone SE.
+                    .padding(.horizontal, 12)
                     .animation(reduceMotion ? IntroMotion.crossfade : Motion.reveal, value: model.messagesEngaged)
                     .animation(reduceMotion ? IntroMotion.crossfade : Motion.reveal, value: model.messagesFlow?.stage == .notifications)
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.interactively)
                 .visibleRoom($room)
+                .padding(.horizontal, -12)
             }
         }
     }

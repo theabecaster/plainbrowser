@@ -104,9 +104,7 @@ final class IntroCaptureTests: XCTestCase {
         pause(4)
         shot("setup-1-default-asking", app)
         set.tap()
-        XCUIDevice.shared.press(.home)
-        _ = app.wait(for: .runningBackground, timeout: 10)
-        app.activate()
+        app.leaveForSettingsAndReturn()
         XCTAssertTrue(app.buttons["introNext"].waitFor(timeout: 8))
         pause(2)
         shot("setup-2-default-done", app)
@@ -290,6 +288,18 @@ final class IntroCaptureTests: XCTestCase {
             pause(1.2)
             shot("start-card-4-private", app)
         }
+    }
+}
+
+extension XCUIApplication {
+    /// To the system's Settings and back. Not the Home button: on the folded Duo's simulator it
+    /// does nothing (2026-12-21).
+    @MainActor func leaveForSettingsAndReturn() {
+        let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
+        settings.activate()
+        XCTAssertTrue(settings.wait(for: .runningForeground, timeout: 15), "Settings did not open")
+        activate()
+        XCTAssertTrue(wait(for: .runningForeground, timeout: 15), "Plain did not come back")
     }
 }
 

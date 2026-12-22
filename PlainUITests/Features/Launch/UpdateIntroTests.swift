@@ -342,7 +342,7 @@ final class UpdateIntroTests: XCTestCase {
         pause(1.2)
         shot("update-setup-default-\(tag)")
         app.buttons["introSetDefault"].tap()
-        leaveAndReturn(app)
+        app.leaveForSettingsAndReturn()
         XCTAssertTrue(app.buttons["introNext"].waitFor(timeout: 5), "the answer did not come")
         app.buttons["introNext"].tap()
         XCTAssertTrue(app.buttons["introMessagesApple"].waitFor(timeout: 5), "the account page did not follow")

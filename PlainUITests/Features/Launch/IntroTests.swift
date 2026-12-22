@@ -523,10 +523,9 @@ final class IntroTests: XCTestCase {
         XCTAssertLessThan(row.frame.minY, app.staticTexts["Search Engine"].firstMatch.frame.minY)
     }
 
+    /// To the system's Settings and back, as the trip goes.
     private func leaveAndReturn(_ app: XCUIApplication) {
-        XCUIDevice.shared.press(.home)
-        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
-        app.activate()
+        app.leaveForSettingsAndReturn()
     }
 
     // MARK: Browse for Me (Apple Intelligence)

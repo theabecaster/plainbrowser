@@ -16346,6 +16346,53 @@ itself, its re-authentication and the trust policy are unchanged.
   one account until step 2; a friend who never verified moves to the new key with the quiet row
   only (owner, 2026-12-06).
 
+## Site claims: a site's owner manages its comments, by a DNS record (2026-12-09, site-claim-design lane)
+
+For after 1.0: `docs/research/site-claim-design.md`. The owner's ask:
+"a way for users to claim a page domain so they can manage the comments themselves ... with some
+sort of DNS record verification". He decided its open questions the same day:
+
+- **Hidden is one tap away; only Plain removes.** A site owner can hide a comment, pin one, slow
+  the thread or turn it off. A hidden comment leaves the thread and stays readable under "3
+  Hidden by nytimes.com". Why: threads stay worth reading, Plain stays the one moderator (App
+  Review 1.2), and a wrong or stolen claim does little harm, since everything it did is undone
+  when it ends.
+- **The DNS record only**, no file on the site: `TXT _plain.<host>` = `plain-site=<token>`, the
+  token random per account and host. Why: a taken-over subdomain can serve a file but not that
+  record, and with DNS the server never connects to an address a stranger picks (it asks three
+  public resolvers over HTTPS and goes by two).
+- **One claim per thread**, the host key Site Comments already uses. The domain's DNS can add a
+  record for each subdomain it wants.
+- **Powers stop when Plain sees the record gone; the claim and its settings wait 7 days** for it
+  to return, 1 day if someone else has proven the site. A claim is a 72-hour lease renewed by
+  each confirmation and checked by the clock, so a late job keeps nobody in power.
+- **No approval by Plain.** A push per new claim, and `claims revoke`.
+- **Nobody ever learns which account owns a site** (owner: "the site comments should show no
+  indication of who the owner is, ever"). No mark on the owner's comments, no handle on the
+  thread, no field in any answer, no name in the record, in a push or to a rival claimant. Acts
+  are the site's. Only the account itself and `plain-server` can tell. Speaking as the site is
+  out of scope.
+- **Build order:** the server first, and a
+  build already on someone's phone never sees a difference (new fields and behaviour only for a
+  build whose `Plain-Client` version knows them).
+- **Reviewed** by Codex and by Neon (Gemini 4), adversarially, twice; findings, fixes and what was
+  rejected are in the document's "Review history".
+- **Round 3 (2026-12-09, site-claim lane): did not converge, so simplified.** Two Codex rounds (an
+  abuse brief and a builder brief; Neon's quota was out) found 26 blocking issues, mostly in the
+  round-2 fixes. Cut: one-tap add (its own design later), `claims grant`, `claims adopt-optout`,
+  the SOA lookup and provider detection at the start (step 10), the "no look until the Value is
+  copied" rule, the per-domain caps, lowering `effects_until` on replacement. Fixed: clock events
+  before proof events (expired settings never return), one `claimed` predicate, exact hidden-list
+  rules, a lock order for several accounts, leases with a sequence number. The doc's new §9 holds
+  the limits, the state machines and the edge-case table (one test per row).
+- **Phase 1 = steps 1, 2, 3 and 5**: prove a site and see it is yours; nothing public changes, so
+  "nytimes.com can hide comments." waits for Hide. Server steps 1 to 3 are built on branch
+  `site-claim`.
+- **2026-12-22, for 1.0.1:** brought up to `dev` as migration 0051, without `claims_mode` or
+  `claims_powers`: the owner's rule of 2026-12-11 (no feature flags, no off switches) is newer than
+  the design. Plain keeps `claims revoke` and `claims deny`. What else changed is in the design,
+  "Changed on 2026-12-22".
+
 ## Plain Team on the server: friendship, greeting, watchdog, sign-in (2026-12-09, team-friend-server)
 
 - **Chosen:** the server parts of `research/team-friend-design.md` §7, §8.2, §8.4, §8.6, §11 and
@@ -20227,6 +20274,37 @@ elegant, in 1.0. After the intro's page, Plain now asks at most twice more.
   opens and the system is not asked.
 - **People from before the asks.** A card they closed counts as the first ask, ended the day this
   build first runs. No ask shows until they have met the setup update intro, nor on the day it shows.
+
+## Site claims in the app (2026-12-22)
+
+A site's owner proves the site with a DNS record and manages its comments
+(`research/site-claim-design.md`; "Changed on 2026-12-22" there has the server's changes).
+
+- **Found fast.** The server looks again 5, 15, 30 and 60 minutes after a claim begins, every 30
+  minutes to 6 hours, every 2 hours to 72, then every 12. While the claim screen is open the app
+  asks for a look every 30 seconds, the server's shortest gap, for ten looks, then every 6 minutes.
+- **The first look waits two minutes.** DNS services remember "no such record" for as long as the
+  zone says, often 5 to 60 minutes. A look before the record can exist therefore delays the moment
+  it is seen. Coming back to Plain after Copy or Send to Someone looks at once: that is when a
+  record is likely there.
+- **Opening a thread says nothing new.** Reads carry no account. The phone keeps the account's own
+  claims in one small file and asks the server about them only on a thread whose site is in it, so
+  no signed-in request ever follows the reading of another site. Rejected: asking because the
+  thread says `claimed`; every reader of a managed site would then send one.
+- **Hidden is not deleted.** Anyone can open what an owner hid, from the count in the thread. The
+  list is the comments sheet over another read, so a hidden comment keeps every action: Report
+  still goes to Plain.
+- **Hide is optimistic and asks nothing.** The row leaves at the tap and Unhide is its undo. A refused
+  hide reads the thread again and says "Couldn't hide."
+- **The owner's acts go one after another,** in the order they were tapped, and no read is put on
+  screen while one is on its way. Rejected: sending each at once; two quick pins could reach the
+  server in the other order, and a read from before a hide brought the comment back.
+- **A link to a hidden comment opens the hidden list.** "This comment is no longer here." would be
+  untrue, and showing it in the thread would undo the owner's hide for whoever has the link.
+- **A pin is one comment,** repeated at the top of the first page and taken out of its own place on
+  the phone, so the server's pages and cursors stay as they were.
+- **"Remove Site"** puts away a claim nobody proved; "Stop Managing" would be untrue there.
+- **No off switch.** Plain's protection is `claims revoke` and `claims deny`, which are moderation.
 
 ## Localization: one String Catalog, Spanish first (2026-12-10, spanish lane)
 

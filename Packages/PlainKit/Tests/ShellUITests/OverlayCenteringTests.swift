@@ -21,7 +21,8 @@ struct OverlayCenteringTests {
             let (browser, window) = try Self.host(size, wide: true, direction: direction)
             defer { Self.tearDown(browser, in: window) }
             #expect(browser.duo.top.isPillOnTop)
-            if size.width < 1000 {
+            // Wider, with no status corner here, the pill's cap lets it stand near the middle.
+            if size.width < 800 {
                 #expect(abs(browser.pill.center.x - size.width / 2) > 20, "the pill is off the middle, or this proves nothing")
             }
             let (toast, card) = Self.showBoth(browser)

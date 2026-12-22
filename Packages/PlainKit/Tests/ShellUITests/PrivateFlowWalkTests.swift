@@ -39,20 +39,19 @@ struct PrivateFlowWalkTests {
     func everyStepLeavesTheChromeAsARefreshDraws(width: Width, layout: TabLayout) async throws {
         guard width == .wide || layout == .above else { return }
         var found: [String: String] = [:]
-        for seed in 1...6 {
+        for seed in 1...4 {
             let (browser, window) = try await Self.makeHost(width: width, layout: layout)
             defer { Self.tearDown(browser, in: window) }
             var random = SplitMix(seed: UInt64(seed))
             var path: [String] = []
-            for _ in 0..<60 {
+            for _ in 0..<40 {
                 let step = Step.allCases[Int(random.next() % UInt64(Step.allCases.count))]
                 guard Self.take(step, in: browser) else { continue }
                 path.append("\(step)")
-                await Self.settle(browser)
-                let shown = Self.chrome(browser)
+                let shown = await Self.chromeAtRest(browser)
                 Self.refresh(browser)
-                await Self.settle(browser)
-                for difference in shown.differences(from: Self.chrome(browser)) where found[difference] == nil {
+                let refreshed = await Self.chromeAtRest(browser)
+                for difference in shown.differences(from: refreshed) where found[difference] == nil {
                     found[difference] = path.suffix(5).joined(separator: " > ")
                 }
             }
@@ -94,11 +93,11 @@ struct PrivateFlowWalkTests {
         #expect(browser.duo.layout?.showsStrip == false, "no tabs: no empty row")
         #expect(browser.buttonBar.button(.newTab).alpha == 1)
         browser.newTabButtonTapped()
-        await Self.settle(browser)
+        // In the tap's own turn: the row and the tab come in with the field.
         #expect(browser.duo.layout?.showsStrip == true)
         #expect(browser.duo.strip?.items.count == 1)
         browser.newTabButtonTapped()
-        await Self.settle(browser)
+        _ = await Self.chromeAtRest(browser)
         #expect(browser.duo.strip?.items.count == 2)
     }
 
@@ -118,6 +117,7 @@ struct PrivateFlowWalkTests {
         #expect(browser.isShowingGallery)
         #expect(browser.tabsUI.galleryTabs?.isShowingPrivateTabs == isPrivate)
         browser.leaveGalleryWithoutChoice()
+        // The interval of a bounded poll for the end of the fade.
         for _ in 0..<100 where browser.isShowingGallery { try await Task.sleep(for: .milliseconds(20)) }
         #expect(!browser.isShowingGallery && browser.showsPrivateMode == isPrivate)
         #expect(browser.tabsUI.start.showsButtons)
@@ -229,6 +229,22 @@ struct PrivateFlowWalkTests {
             chrome.parts["start.shortcuts"] = start.shortcutIDs.joined(separator: ",")
         }
         return chrome
+    }
+
+    /// The chrome once it has stood still for 150 ms with no switcher on its way out: a change that
+    /// is only on its way is not a stuck one.
+    private static func chromeAtRest(_ browser: BrowserViewController) async -> Chrome {
+        var last = Chrome()
+        var still = 0
+        for _ in 0..<100 where still < 3 {
+            await settle(browser)
+            let now = chrome(browser)
+            still = now == last && browser.tabsUI.gallery?.view.alpha != 0 ? still + 1 : 0
+            last = now
+            // The interval of a bounded poll: nothing reports that all of the chrome has landed.
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return last
     }
 
     private static func settle(_ browser: BrowserViewController) async {

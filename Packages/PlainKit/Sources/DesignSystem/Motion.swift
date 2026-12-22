@@ -333,6 +333,9 @@ public enum Motion {
 
     /// Swaps `view`'s contents for another mode's in one `modeChangeDuration` crossfade.
     public static func crossfadeMode(_ view: UIView, changes: @escaping () -> Void) {
+        // `UIView.transition` runs inside `performWithoutAnimation` too, its picture of the old
+        // mode with it (Leave Private on the locked screen).
+        guard UIView.areAnimationsEnabled else { return changes() }
         UIView.transition(
             with: view, duration: modeChangeDuration,
             options: [.transitionCrossDissolve, .allowUserInteraction, .beginFromCurrentState],
@@ -343,6 +346,11 @@ public enum Motion {
     /// Applies `changes` at once inside a 0.2 s crossfade of `view`: the Reduce Motion form of a
     /// move, for motion that is not a `UIView` animation (a `SpringDriver`).
     public static func crossfade(_ view: UIView, changes: @escaping () -> Void, completion: (() -> Void)? = nil) {
+        guard UIView.areAnimationsEnabled else {
+            changes()
+            completion?()
+            return
+        }
         UIView.transition(
             with: view, duration: crossfadeDuration,
             options: [.transitionCrossDissolve, .allowUserInteraction, .beginFromCurrentState],

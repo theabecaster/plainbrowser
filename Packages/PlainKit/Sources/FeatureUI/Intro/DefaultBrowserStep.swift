@@ -157,7 +157,7 @@ struct DefaultBrowserButtons: View {
                 ZStack {
                     // Large text wraps the longer words: their height stays when Next replaces them.
                     IntroButtonLabel(title: String(localized: "Set as Default Browser")).hidden()
-                    IntroButtonLabel(title: asks ? "Set as Default Browser" : model.onwardTitle)
+                    IntroButtonLabel(title: asks ? String(localized: "Set as Default Browser") : model.onwardTitle)
                         .contentTransition(.opacity)
                 }
                 // The words stay whole on the smallest screen: capped as the route is, then smaller.

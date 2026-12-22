@@ -232,7 +232,7 @@ struct BrowseForMeButtons: View {
                     .accessibilityIdentifier(turnOn ? "introAITurnOnLine" : "")
             }
             Button { model.browseForMeMainTapped() } label: {
-                IntroButtonLabel(title: turnOn ? "Turn On Apple Intelligence" : model.onwardTitle)
+                IntroButtonLabel(title: turnOn ? String(localized: "Turn On Apple Intelligence") : model.onwardTitle)
                     .contentTransition(.opacity)
             }
             .introPrimaryButton()

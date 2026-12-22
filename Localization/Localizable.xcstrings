@@ -3133,7 +3133,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Después de 1 día"
+            "value" : "Tras 1 día"
           }
         }
       }
@@ -3143,7 +3143,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Después de 1 semana"
+            "value" : "Tras 1 semana"
           }
         }
       }
@@ -3153,7 +3153,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Después de 12 horas"
+            "value" : "Tras 12 horas"
           }
         }
       }
@@ -7547,7 +7547,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Los enlaces de cada app se abren aquí,\ncon el bloqueo activado."
+            "value" : "Los enlaces de cada app se abren aquí, con el bloqueo activado."
           }
         }
       }
@@ -9923,7 +9923,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aspecto de las páginas"
+            "value" : "Aspecto de páginas"
           }
         }
       }
@@ -9933,7 +9933,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aspecto de las páginas. %@"
+            "value" : "Aspecto de páginas. %@"
           }
         }
       }
@@ -10867,7 +10867,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "La navegación privada está bloqueada"
+            "value" : "Navegación privada bloqueada"
           }
         }
       }
@@ -10887,7 +10887,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pestaña privada"
+            "value" : "Privada"
           }
         }
       }
@@ -17238,6 +17238,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "la ubicación"
+          }
+        }
+      }
+    },
+    "menu.readingList" : {
+      "comment" : "Page menu row of five places: Reading List, as short as the language can say it",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reading List"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lectura"
           }
         }
       }

@@ -9,15 +9,22 @@ import SwiftUI
 /// its copy, Send to Someone, and one line that says where it stands. Laid out as a package's
 /// detail (`PackageDetailView`), under Site Comments' header.
 struct SiteClaimView: View {
-    let model: SiteClaimModel
+    /// The view's own: the list it was pushed from is drawn anew with every look, and makes
+    /// another model each time.
+    @State private var model: SiteClaimModel
     /// Nil: pushed from the Passport's Sites, with Back.
-    var onDone: (() -> Void)?
+    private let onDone: (() -> Void)?
     @State private var asksStop = false
     @State private var copied: String?
     @State private var anchor = PassportShareAnchor()
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(model: SiteClaimModel, onDone: (() -> Void)? = nil) {
+        _model = State(initialValue: model)
+        self.onDone = onDone
+    }
 
     var body: some View {
         @Bindable var model = model
@@ -47,8 +54,9 @@ struct SiteClaimView: View {
             .accessibilityIdentifier("siteClaim")
     }
 
-    /// A new claim, or Plain back in front, starts the looks again.
-    private var watchKey: String { "\(model.claim?.id.uuidString ?? "") \(scenePhase == .active)" }
+    /// A new claim, Plain back in front, or a push that says the record is missing starts the
+    /// looks again.
+    private var watchKey: String { "\(model.claim?.id.uuidString ?? "") \(scenePhase == .active) \(model.status?.isLooking == true)" }
 
     private var line: String? {
         guard let status = model.status else { return nil }
@@ -207,7 +215,7 @@ struct SitesView: View {
                 List {
                     Section {
                         ForEach(claims.list) { claim in
-                            NavigationLink { SiteClaimView(model: SiteClaimModel(host: claim.host, claims: claims, startsNew: false)) } label: {
+                            NavigationLink { SiteClaimView(model: SiteClaimModel(host: claim.host, claims: claims, startsNew: false, row: claim.id)) } label: {
                                 SiteRow(claim: claim)
                             }
                             .accessibilityIdentifier("sites.row")

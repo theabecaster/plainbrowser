@@ -42,6 +42,7 @@ import UserNotifications
         init(_ claims: [SiteClaim]) { self.claims = claims }
 
         func holdNextList() { holds = true }
+        func set(_ claims: [SiteClaim]) { self.claims = claims }
         func untilHeld() async { if hold == nil { await withCheckedContinuation { held = $0 } } }
         func letGo() { hold?.resume(); hold = nil }
 
@@ -61,6 +62,10 @@ import UserNotifications
         }
         func look(_ id: UUID) async throws(SiteClaimError) -> SiteClaim {
             guard let claim = claims.first(where: { $0.id == id }) else { throw .gone }
+            if holds {
+                holds = false
+                await withCheckedContinuation { hold = $0; held?.resume(); held = nil }
+            }
             return claim
         }
         func release(_ id: UUID) async throws(SiteClaimError) { claims.removeAll { $0.id == id } }
@@ -147,6 +152,26 @@ import UserNotifications
         #expect(!FileManager.default.fileExists(atPath: file.path))
     }
 
+    /// A list the server gave before the app's folder was known is kept once it is.
+    @Test func aListReadBeforeTheFolderIsKept() async throws {
+        let folder = Self.folder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let first = SiteClaims(account: Account("a"), calls: Calls([Self.claim("nytimes.com", .active)]))
+        await first.refresh()
+        await first.use(directory: folder)
+        let file = folder.appendingPathComponent("SiteComments/claims.json")
+        let deadline = ContinuousClock.now + .seconds(30)
+        while !FileManager.default.fileExists(atPath: file.path), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        // And a thread opened before the folder was known has its copy after it.
+        let again = SiteClaims(account: Account("a"), calls: Calls([]))
+        await again.prepare()
+        #expect(again.list.isEmpty)
+        await again.use(directory: folder)
+        #expect(again.list.map(\.host) == ["nytimes.com"])
+    }
+
     /// Opening a thread asks the server about the account's claims only for a site it claims:
     /// any other read stays without the account.
     @Test func aThreadOfAnotherSiteAsksNothing() async {
@@ -181,6 +206,35 @@ import UserNotifications
         _ = try await claims.start(host: "nytimes.com")
         await calls.letGo()
         _ = await refresh.value
+        #expect(claims.list.map(\.host) == ["nytimes.com"])
+    }
+
+    /// A look that ends after the site was let go never brings it back.
+    @Test func aLateLookNeverBringsAReleasedClaimBack() async throws {
+        let calls = Calls([Self.claim("nytimes.com", .pending)])
+        let claims = SiteClaims(account: Account("a"), calls: calls)
+        await claims.refresh()
+        let claim = try #require(claims.claim(for: "nytimes.com"))
+        await calls.holdNextList()
+        let look = Task { try? await claims.look(claim) }
+        await calls.untilHeld()
+        try await claims.release(claim)
+        await calls.letGo()
+        #expect(await look.value == nil)
+        #expect(claims.list.isEmpty)
+    }
+
+    /// Two lists at once: the older answer never keeps the newer one out.
+    @Test func theNewerListWins() async throws {
+        let calls = Calls([])
+        let claims = SiteClaims(account: Account("a"), calls: calls)
+        await calls.holdNextList()
+        let older = Task { await claims.refresh() }
+        await calls.untilHeld()
+        await calls.set([Self.claim("nytimes.com", .active)])
+        await claims.refresh()
+        await calls.letGo()
+        _ = await older.value
         #expect(claims.list.map(\.host) == ["nytimes.com"])
     }
 

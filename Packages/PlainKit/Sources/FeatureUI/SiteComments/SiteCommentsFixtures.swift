@@ -161,6 +161,14 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
         for scenario: SiteCommentsFixture, host: String = host, tintHold: Duration = FixedChoices.commentSharedTintHold,
         openAt routed: UUID? = nil, fixedTarget: UUID? = nil
     ) -> SiteCommentsModel {
+        model(for: scenario, host: host, tintHold: tintHold, openAt: routed, fixedTarget: fixedTarget) { _, _ in }
+    }
+
+    /// The same, with the scenario's script changed by a test.
+    static func model(
+        for scenario: SiteCommentsFixture, host: String = host, tintHold: Duration = FixedChoices.commentSharedTintHold,
+        openAt routed: UUID? = nil, fixedTarget: UUID? = nil, edit: (inout ScriptedSiteComments.Script, FakeThread) -> Void
+    ) -> SiteCommentsModel {
         let now = Date()
         let julesID = scenario == .sharedReply
             ? UUID()
@@ -205,6 +213,7 @@ public enum SiteCommentsFixture: String, CaseIterable, Sendable {
         case .ownerOff: script.read = .fails(.off(.optedOut))
         default: break
         }
+        edit(&script, data)
         if fixedTarget != nil { openAt = nil }
         if let routed { openAt = routed }
         let model = SiteCommentsModel(
@@ -437,6 +446,8 @@ actor ScriptedSiteComments: SiteCommentsClient {
         var read = Answer<SiteCommentsReadError>.succeeds
         var post = Answer<SiteCommentsPostFailure>.succeeds
         var likeFails = false
+        /// Hide and Pin are refused.
+        var ownerActFails = false
         var shared: (comment: SiteComment, parent: SiteComment?)?
         /// What the site's owner hid: a comment alone, or a reply under the comment it answers.
         var hidden: [(comment: SiteComment, parent: UUID?)] = []
@@ -508,6 +519,7 @@ actor ScriptedSiteComments: SiteCommentsClient {
 
     func setOwnerAct(_ act: CommentOwnerAct, _ on: Bool, comment: UUID) async throws(SiteCommentsActionError) -> Int {
         try? await Task.sleep(for: .milliseconds(300))
+        if script.ownerActFails { throw .server }
         switch act {
         case .pin:
             for index in script.page.comments.indices { script.page.comments[index].isPinned = on && script.page.comments[index].id == comment }
@@ -645,6 +657,9 @@ actor ScriptedSiteComments: SiteCommentsClient {
                 let parent = script.page.comments.first { $0.id == parentID }
                 return (reply, parent)
             }
+        }
+        if let entry = script.hidden.first(where: { $0.comment.id == comment }) {
+            return (entry.comment, entry.parent.flatMap { id in script.page.comments.first { $0.id == id } })
         }
         if let shared = script.shared, shared.comment.id == comment {
             return shared.parent == nil && shared.comment.state != .visible ? nil : shared

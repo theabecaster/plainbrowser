@@ -163,6 +163,95 @@ import Testing
         #expect(!model.threads.contains { $0.id == comment.id } && model.hiddenCount == 4)
     }
 
+    /// The comment a link opened the thread at, hidden: no read of it by itself brings it back.
+    @Test func aHiddenCardTargetStaysOut() async throws {
+        let id = UUID()
+        let model = SiteCommentsFixtures.model(for: .owner, openAt: id)
+        model.onFirstShown = nil
+        await model.claims?.refresh()
+        await model.load()
+        model.setHidden(true, try #require(model.threads.first { $0.id == id }?.root))
+        await settle { model.isIdleForTesting }
+        model.refreshWindow()
+        await settle { model.isIdleForTesting }
+        #expect(!model.threads.contains { $0.id == id } && model.hiddenList == nil && !model.showsGoneNotice)
+    }
+
+    /// A link to a comment its site's owner hid opens the list it is in.
+    @Test func aLinkToAHiddenCommentOpensTheHiddenList() async throws {
+        let id = UUID()
+        let model = SiteCommentsFixtures.model(for: .claimed, openAt: id) { script, data in
+            guard let index = script.page.comments.firstIndex(where: { $0.id == data.jules }) else { return }
+            var comment = script.page.comments.remove(at: index)
+            comment.isHidden = true
+            script.hidden.append((comment, nil))
+        }
+        model.onFirstShown = nil
+        await model.load()
+        #expect(!model.threads.contains { $0.id == id } && !model.showsGoneNotice)
+        let list = try #require(model.hiddenList?.model)
+        await list.load()
+        #expect(list.openedAt == id && list.threads.contains { $0.id == id })
+    }
+
+    /// The list stays until the server has the last comment back, and the thread is read after.
+    @Test func theLastUnhideReachesTheThread() async throws {
+        let model = SiteCommentsFixtures.model(for: .owner) { script, _ in script.hidden.removeAll { $0.parent != nil || $0.comment.handle == "nadia" } }
+        model.onFirstShown = nil
+        await model.claims?.refresh()
+        await model.load()
+        model.openHidden()
+        let list = try #require(model.hiddenList?.model)
+        await list.load()
+        let entry = try #require(list.threads.first?.root)
+        list.setHidden(false, entry)
+        #expect(list.threads.isEmpty && !list.didEmpty && list.emptyFoot == .loading)
+        // Closed by hand before the answer.
+        list.close()
+        model.hiddenList = nil
+        await settle { model.isIdleForTesting }
+        #expect(model.threads.contains { $0.id == entry.id } && model.hiddenCount == 0)
+    }
+
+    /// A refused hide puts the comment back with its open replies.
+    @Test func aRefusedHideChangesNothing() async throws {
+        let model = SiteCommentsFixtures.model(for: .owner) { script, _ in script.ownerActFails = true }
+        model.onFirstShown = nil
+        await model.claims?.refresh()
+        await model.load()
+        let thread = try #require(model.threads.first { $0.root.replyCount > 0 && $0.root.state == .visible })
+        model.toggleReplies(of: thread.id)
+        await settle { model.isIdleForTesting }
+        let replies = model.threads.first { $0.id == thread.id }?.replies.map(\.id)
+        model.setHidden(true, thread.root)
+        #expect(!model.threads.contains { $0.id == thread.id })
+        await settle { model.isIdleForTesting }
+        let back = try #require(model.threads.first { $0.id == thread.id })
+        #expect(back.isExpanded && back.replies.map(\.id) == replies && model.hiddenCount == 3)
+        #expect(model.toast == SiteCommentsWording.couldNotHide)
+    }
+
+    /// Two pins at once: the server hears them in order.
+    @Test func theLastPinWins() async throws {
+        let model = await thread(.owner)
+        let (one, two) = (model.threads[1].root, try #require(model.threads.last?.root))
+        model.setPinned(true, one)
+        model.setPinned(true, two)
+        await settle { model.isIdleForTesting }
+        model.refreshWindow()
+        await settle { model.isIdleForTesting }
+        #expect(model.threads.filter(\.root.isPinned).map(\.id) == [two.id])
+    }
+
+    /// A row of Sites opens its own claim, also an ended one beside a newer.
+    @Test func aRowOpensItsOwnClaim() async {
+        let ended = SiteClaimFixtures.claim(.ended, host: Self.host), active = SiteClaimFixtures.claim(.active, host: Self.host)
+        let claims = SiteClaimFixtures.claims([ended, active])
+        await claims.refresh()
+        #expect(SiteClaimModel(host: Self.host, claims: claims, startsNew: false, row: ended.id).status == .ended)
+        #expect(SiteClaimModel(host: Self.host, claims: claims, startsNew: false, row: active.id).status == .yours)
+    }
+
     /// A hidden reply shows under the comment it answers, which is not hidden itself.
     @Test func hiddenRepliesShowUnderTheirComment() async throws {
         let model = await thread(.claimed)

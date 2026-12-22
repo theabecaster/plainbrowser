@@ -85,6 +85,8 @@ nonisolated enum SiteCommentsWindow {
         case none
         case found(UUID)
         case pendingDelete(UUID)
+        /// The site's owner hid it, or the comment it answers.
+        case hidden(UUID)
         case gone
     }
 
@@ -213,7 +215,7 @@ nonisolated enum SiteCommentsWindow {
         }
 
         var (authorIDs, commentIDs) = (Set<String>(), Set<UUID>())
-        let allComments = topComments + replies.values.flatMap(\.comments) + (cardFound.map { [$0.comment] + ($0.parent.map { [$0] } ?? []) } ?? [])
+        let allComments = topComments + hiddenReplies.values.joined() + replies.values.flatMap(\.comments) + (cardFound.map { [$0.comment] + ($0.parent.map { [$0] } ?? []) } ?? [])
         for comment in allComments {
             commentIDs.insert(comment.id)
             if comment.state != .deleted, let author = comment.authorID?.lowercased() { authorIDs.insert(author) }
@@ -287,6 +289,7 @@ nonisolated enum SiteCommentsWindow {
             if let res = applyHiddenReplies(raw.hiddenReplies[thread.id], to: &thread, context: context) {
                 seenIDs.formUnion(res.presentIDs); hiddenByDelete.formUnion(res.hiddenByDelete)
             }
+            if thread.onlyHidden, thread.replies.isEmpty { continue }
             threads.append(thread)
         }
 
@@ -304,6 +307,8 @@ nonisolated enum SiteCommentsWindow {
                 readRootIDs.insert(found.parent?.id ?? found.comment.id)
                 if context.deleting.contains(found.comment.id) {
                     hiddenByDelete.insert(found.comment.id); cardOutcome = .pendingDelete(found.comment.id)
+                } else if found.comment.isHidden || found.parent?.isHidden == true {
+                    cardOutcome = .hidden(found.comment.id)
                 } else {
                     cardOutcome = .found(found.comment.id)
                     let placed = placeCard(found, into: &threads, repliesByParent: raw.replies, expandedIDs: plan.expandedIDs, context: context)
@@ -570,6 +575,7 @@ nonisolated enum SiteCommentsWindow {
                 if let res = applyHiddenReplies(page.hiddenReplies[comment.id], to: &thread, context: context) {
                     seenIDs.formUnion(res.presentIDs); hiddenByDelete.formUnion(res.hiddenByDelete)
                 }
+                if thread.onlyHidden, thread.replies.isEmpty { continue }
                 incoming.append(thread)
             }
         }

@@ -1387,7 +1387,8 @@ Spec: `docs/research/site-comments.md`, section 8. One predicate each, tested.
   undoes the other. Nobody else sees them.
 - **A managed site** says so in the thread's first line ("nytimes.com can hide comments."), for
   everyone. "3 Hidden by nytimes.com" shows under it while there are any; a tap opens them over
-  the thread, with a composer only while replying. The list closes when it is empty.
+  the thread, with a composer only while replying. A link to a hidden comment opens the list over the
+  thread. The list closes when it is empty and the server has the last change.
 - **The claim screen** (`SiteClaimStatus`) says one thing at a time. The record shows until the claim ends;
   the sentence and Send to Someone only until it is found. Stop Managing once the site was
   theirs, Remove Site before; Start Again when the claim ended.

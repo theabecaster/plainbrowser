@@ -181,6 +181,8 @@ public struct SiteCommentsView: View {
                     switch model.emptyFoot {
                     case nil:
                         PaperEmptyState(message: SiteCommentsWording.empty, systemImage: "text.bubble")
+                    case .loading where model.scope == .hidden:
+                        DelayedSpinner()
                     case .loading:
                         // The next page is on its way: not "no comments" yet.
                         ProgressView().controlSize(.small)
@@ -226,6 +228,11 @@ public struct SiteCommentsView: View {
                             }
                     }
                     if model.moreFailed { moreFailed.transition(.opacity) }
+                    // A page of the hidden list may only add replies to a comment that is
+                    // already on screen: the list's foot asks for the next one, page by page.
+                    if model.scope == .hidden, model.hasMore, !model.moreFailed {
+                        Color.clear.frame(height: 1).id(model.loadedTopPages).onAppear { model.loadMore() }
+                    }
                 }
                 .padding(.bottom, Spacing.s)
             }

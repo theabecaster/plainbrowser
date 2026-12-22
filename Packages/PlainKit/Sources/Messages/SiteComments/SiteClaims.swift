@@ -258,6 +258,13 @@ extension MessagesService: SiteClaimsAccount {}
     @ObservationIgnored private var loading: Task<Void, Never>?
     /// Raised by every answer that changed the claims: a list asked for before one is not taken.
     @ObservationIgnored private var generation = 0
+    /// Requests in the order they were made; an answer older than the one shown is not taken.
+    @ObservationIgnored private var asked = 0
+    @ObservationIgnored private var newestList = 0
+    @ObservationIgnored private var newest: [UUID: Int] = [:]
+    /// Let go here: no late answer brings one back.
+    @ObservationIgnored private var released: Set<UUID> = []
+    @ObservationIgnored private var writes = 0
 
     /// The site whose claim screen is up: its push says nothing the screen does not.
     @ObservationIgnored public var onScreen: String?
@@ -281,7 +288,14 @@ extension MessagesService: SiteClaimsAccount {}
     }
 
     /// The app's data folder, once known. Until then the claims are kept in memory only.
-    public func use(directory: URL) async { await file.use(directory: directory) }
+    public func use(directory: URL) async {
+        await file.use(directory: directory)
+        await loading?.value
+        guard let owner else { return }
+        // Asked for before the folder was known: what the server said is kept now, and a copy
+        // that could not be read then is read.
+        if isKnown { keep(stored, for: owner) } else { self.owner = nil; await prepare() }
+    }
 
     /// The signed-in account's claims: open ones first, by site.
     public var list: [SiteClaim] {
@@ -339,10 +353,15 @@ extension MessagesService: SiteClaimsAccount {}
         await prepare()
         guard let id = account.sessionAccountID else { return false }
         let mine = generation
+        asked += 1
+        let order = asked
         guard let answer = try? await calls.list(), account.sessionAccountID == id else { return false }
         // A claim changed while the list was on its way: that answer is the newer one.
-        guard mine == generation else { return true }
-        keep(answer, for: id)
+        guard mine == generation, order > newestList else { return true }
+        newestList = order
+        isKnown = true
+        // The server's order is by age: of a site's ended claims the newest comes first here.
+        keep(answer.reversed(), for: id)
         return true
     }
 
@@ -367,7 +386,10 @@ extension MessagesService: SiteClaimsAccount {}
         do throws(SiteClaimError) { try await calls.release(claim.id) } catch {
             guard error == .gone else { throw error }
         }
-        guard account.sessionAccountID == id else { return }
+        released.insert(claim.id)
+        await prepare()
+        guard account.sessionAccountID == id, owner == id else { return }
+        generation += 1
         keep(stored.filter { $0.id != claim.id }, for: id)
     }
 
@@ -375,40 +397,53 @@ extension MessagesService: SiteClaimsAccount {}
     public func erase() async {
         generation += 1
         (stored, owner, isKnown) = ([], nil, false)
-        await file.erase(generation)
+        writes += 1
+        await file.erase(writes)
     }
 
     /// One claim's answer, put in the list if the account that asked is still signed in.
     private func take(_ call: () async throws(SiteClaimError) -> SiteClaim) async throws(SiteClaimError) -> SiteClaim {
         await prepare()
         guard let id = account.sessionAccountID else { throw .notSignedIn }
+        asked += 1
+        let order = asked
         let claim: SiteClaim
         do throws(SiteClaimError) { claim = try await call() } catch {
             // The claim is gone on the server: the list says what is there.
             if error == .gone { Task { await self.refresh() } }
             throw error
         }
-        guard account.sessionAccountID == id else { throw .notSignedIn }
-        keep(stored.filter { $0.id != claim.id } + [claim], for: id)
+        // Another account may have come and gone meanwhile: its claims are not this one's.
+        await prepare()
+        guard account.sessionAccountID == id, owner == id else { throw .notSignedIn }
+        guard !released.contains(claim.id) else { throw .gone }
+        guard order > newest[claim.id] ?? 0 else { return stored.first { $0.id == claim.id } ?? claim }
+        newest[claim.id] = order
+        generation += 1
+        keep([claim] + stored.filter { $0.id != claim.id }, for: id)
+        // One claim is not the whole list.
+        if !isKnown { Task { await self.refresh() } }
         return claim
     }
 
     private func keep(_ claims: [SiteClaim], for id: String) {
-        generation += 1
         let claims = Self.ordered(claims)
         if stored != claims { stored = claims }
-        (owner, isKnown) = (id, true)
-        Task { [file, generation] in await file.write(claims, account: id, generation) }
+        owner = id
+        guard isKnown else { return }
+        writes += 1
+        Task { [file, writes] in await file.write(claims, account: id, writes) }
     }
 
-    /// Open claims first, each group by its site; the newest of a site's ended ones first.
+    /// Open claims first, each group by its site; a site's ended ones stay in the order given,
+    /// which is the newest first.
     private static func ordered(_ claims: [SiteClaim]) -> [SiteClaim] {
-        claims.sorted {
-            let ended = ($0.state == .ended, $1.state == .ended)
+        claims.enumerated().sorted { a, b in
+            let ended = (a.element.state == .ended, b.element.state == .ended)
             if ended.0 != ended.1 { return ended.1 }
-            if $0.host != $1.host { return $0.host < $1.host }
-            return $0.id.uuidString > $1.id.uuidString
-        }
+            if a.element.host != b.element.host { return a.element.host < b.element.host }
+            return a.offset < b.offset
+        }.map(\.element)
     }
 }
 

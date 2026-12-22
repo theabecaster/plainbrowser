@@ -74,19 +74,25 @@ nonisolated enum SiteClaimStatus: Equatable, Sendable {
     /// Looks made while the screen has been open: the gap grows after the first ones.
     @ObservationIgnored private var looks = 0
 
+    @ObservationIgnored private let row: UUID?
+
     init(
-        host: String, claims: SiteClaims, startsNew: Bool, clock: @escaping @Sendable () -> Date = { Date() },
+        host: String, claims: SiteClaims, startsNew: Bool, row: UUID? = nil, clock: @escaping @Sendable () -> Date = { Date() },
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.host = host
         self.claims = claims
         self.startsNew = startsNew
+        self.row = row
         self.clock = clock
         self.sleep = sleep
         now = clock()
     }
 
     var claim: SiteClaim? {
+        // A row of Sites opens its own claim, also an ended one beside a newer; Start Again
+        // leaves it for the new one.
+        if let row, !didStart { return claims.list.first { $0.id == row } }
         let claim = claims.claim(for: host)
         return startsNew && !didStart && claim?.state == .ended ? nil : claim
     }
@@ -132,7 +138,7 @@ nonisolated enum SiteClaimStatus: Equatable, Sendable {
         didHandOver = false
         while !Task.isCancelled, status?.isLooking == true {
             if wait > .zero { do { try await sleep(wait) } catch { return } }
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, status?.isLooking == true else { return }
             await look()
             wait = looks < FixedChoices.siteClaimQuickLooks ? FixedChoices.siteClaimLookGap : FixedChoices.siteClaimSlowLookGap
         }

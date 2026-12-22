@@ -20289,6 +20289,11 @@ A site's owner proves the site with a DNS record and manages its comments
   still goes to Plain.
 - **Hide is optimistic and asks nothing.** The row leaves at the tap and Unhide is its undo. A refused
   hide reads the thread again and says "Couldn't hide."
+- **The owner's acts go one after another,** in the order they were tapped, and no read is put on
+  screen while one is on its way. Rejected: sending each at once; two quick pins could reach the
+  server in the other order, and a read from before a hide brought the comment back.
+- **A link to a hidden comment opens the hidden list.** "This comment is no longer here." would be
+  untrue, and showing it in the thread would undo the owner's hide for whoever has the link.
 - **A pin is one comment,** repeated at the top of the first page and taken out of its own place on
   the phone, so the server's pages and cursors stay as they were.
 - **"Remove Site"** puts away a claim nobody proved; "Stop Managing" would be untrue there.

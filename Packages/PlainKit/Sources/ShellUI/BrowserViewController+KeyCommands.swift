@@ -28,6 +28,8 @@ final class GestureUIState {
     var pageBeforeUndo: UUID??
     /// A tab switch's key hand-off waits for its turn (`passKeysOn`).
     var keyHandOffPending = false
+    /// A claim of the keys waits for an open menu to go (`claimKeyFocusIfFree`).
+    var keyClaimWaitsForMenu = false
     /// The page that held the keys when that switch took it off screen.
     weak var keyHandOffFrom: UIView?
 }
@@ -140,6 +142,8 @@ extension BrowserViewController {
             default: return false
             }
         }
+        // Rarely one to redo: the rules are not read for it.
+        if shortcut == .redoTabChange, !gestureUI.closeUndo.canRedo { return false }
         let rules = currentRules()
         switch shortcut {
         case .undoCloseTab:
@@ -148,6 +152,9 @@ extension BrowserViewController {
             guard rules.allows(shortcut), gestureUI.closeUndo.canUndo else { return false }
             let focused = KeyFocusProbe.current()?.undoManager
             return focused == nil || focused === gestureUI.closeUndo || focused?.canUndo != true
+        case .redoTabChange:
+            guard rules.allows(shortcut) else { return false }
+            return TabUndoOffer.redoes(own: gestureUI.closeUndo, focused: KeyFocusProbe.current()?.undoManager)
         case .findNext, .findPrevious:
             // The find bar's matches, or the side pane's Find list beside the page.
             return rules.allows(shortcut) || (isSidePaneShown && sidePaneUI.controller?.findHasMatches == true)
@@ -170,10 +177,11 @@ extension BrowserViewController {
 
     /// Does what the control the shortcut stands for does, through the same path.
     func perform(_ shortcut: KeyShortcut) {
-        // ⌘Z gives way only if its undo brings a page (`browserUndoDidAct`).
+        // ⌘Z and ⇧⌘Z give way only if they bring a page (`browserUndoDidAct`).
         // Show All Tabs opens the switcher over Messages and comes back to it, as Tabs does
         // (design lead, 2026-12-18); under the switcher a tab it opens gives the page its room.
-        if messagesOwnsTheKeys, !isShowingGallery, shortcut.asksForAPage, shortcut != .undoCloseTab, shortcut != .showAllTabs {
+        if messagesOwnsTheKeys, !isShowingGallery, shortcut.asksForAPage, shortcut != .undoCloseTab,
+           shortcut != .redoTabChange, shortcut != .showAllTabs {
             givePageItsRoom(for: .outside, cause: .user)
         }
         switch shortcut {
@@ -189,6 +197,8 @@ extension BrowserViewController {
             }
         case .undoCloseTab:
             gestureUI.closeUndo.undo()
+        case .redoTabChange:
+            gestureUI.closeUndo.redo()
         case .closeTab:
             guard let tab = currentTab else { return }
             closeTab(tab, offer: .toast)
@@ -288,7 +298,16 @@ extension BrowserViewController {
                page.becomeFirstResponder() {
                 return
             }
-            becomeFirstResponder()
+            // A menu still up (a sidebar row's, as its tab is dropped to make a split) lets neither
+            // take the keys, and once it goes nothing holds them: asked again then.
+            if !becomeFirstResponder(), MenuPresence.isOpen, !gestureUI.keyClaimWaitsForMenu {
+                gestureUI.keyClaimWaitsForMenu = true
+                Task { [weak self] in
+                    await MenuPresence.untilClosed()
+                    self?.gestureUI.keyClaimWaitsForMenu = false
+                    self?.claimKeyFocusIfFree()
+                }
+            }
         }
     }
 
@@ -413,19 +432,25 @@ extension BrowserViewController {
 
     /// A shake while a web view holds the keys: its own undo manager (empty outside a form) is
     /// the one the system asks, so no "Undo Close Tab" would show. The browser offers it then,
-    /// in the system's words.
+    /// in the system's words; after an undone split change, its redo.
     override public func motionEnded(_ motion: UIEvent.EventSubtype, with event: UIEvent?) {
         super.motionEnded(motion, with: event)
         guard motion == .motionShake, UIApplication.shared.applicationSupportsShakeToEdit,
-              gestureUI.closeUndo.canUndo, presentedViewController == nil, !isEditingAddress,
-              !showsPrivateMode else { return }
-        let focused = KeyFocusProbe.current()?.undoManager
-        // The system's own alert already covers the browser's manager, and a form's typing wins.
-        guard let focused, focused !== gestureUI.closeUndo, !focused.canUndo else { return }
-        let alert = UIAlertController(title: gestureUI.closeUndo.undoMenuItemTitle, message: nil, preferredStyle: .alert)
+              presentedViewController == nil, !isEditingAddress, !showsPrivateMode else { return }
+        let own = gestureUI.closeUndo
+        guard let offer = TabUndoOffer.onShake(own: own, focused: KeyFocusProbe.current()?.undoManager) else { return }
+        let undoes = offer == .undo
+        // A split's redo acts on the pages, out of sight under the switcher, as ⇧⌘Z there.
+        guard undoes || !isShowingGallery else { return }
+        let alert = UIAlertController(
+            title: undoes ? own.undoMenuItemTitle : own.redoMenuItemTitle, message: nil, preferredStyle: .alert
+        )
         alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-        alert.addAction(UIAlertAction(title: String(localized: "Undo"), style: .default) { [weak self] _ in
-            self?.gestureUI.closeUndo.undo()
+        // The system's own word for Redo, in its language.
+        let action = undoes ? String(localized: "Undo") : TabUndoOffer.redoWord
+        alert.addAction(UIAlertAction(title: action, style: .default) { [weak self] _ in
+            guard let own = self?.gestureUI.closeUndo else { return }
+            if undoes { own.undo() } else { own.redo() }
         })
         present(alert, animated: true)
     }
@@ -490,8 +515,8 @@ private extension KeyShortcut {
     /// The key brings a page or the tabs to the screen (rather than acting on the page there).
     var asksForAPage: Bool {
         switch self {
-        case .newTab, .newPrivateTab, .reopenClosedTab, .undoCloseTab, .openLocation, .nextTab, .previousTab,
-             .selectTab, .showAllTabs:
+        case .newTab, .newPrivateTab, .reopenClosedTab, .undoCloseTab, .redoTabChange, .openLocation, .nextTab,
+             .previousTab, .selectTab, .showAllTabs:
             true
         case .closeTab, .closeOtherTabs, .reload, .stop, .reloadFromOrigin, .back, .forward, .find, .findNext,
              .findPrevious, .addFavorite, .readLater, .reader, .zoomIn, .zoomOut, .actualSize, .history, .dismiss:

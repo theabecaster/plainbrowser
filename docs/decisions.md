@@ -6957,6 +6957,14 @@ that are the runner's speed: a real hang still fails, only later.
   undo again, under the same name (`SplitUndo`). A redone combine shows the split again; a redone
   separate parts it with the panes' motion. The split is found by its tab, since each pairing
   makes a new split.
+- **⇧⌘Z is the browser's own key, as ⌘Z is (2026-12-22, split-redo).** It was left to the system,
+  which asks only the undo manager of whatever holds the keys. With a hardware keyboard that is the
+  page, whose own manager is empty, so ⇧⌘Z did nothing after ⌘Z; a shake offered no redo either
+  while a page held the keys. Now `KeyShortcut.redoTabChange` (not in the ⌘ overlay) and the
+  browser's shake alert ask `TabUndoOffer`; a page's form with typing to undo or redo still comes
+  first. Redo Separate Tabs parts only the pair it was made for. And a tab dropped while its row's menu is still up left the keys with no one (neither the
+  page nor the browser can take them under a menu): `claimKeyFocusIfFree` asks again once the menu
+  has gone.
 - **The Page Appearance offer waits for menus.** A menu reports its opening and end
   (`MenuPresence`: the sidebar's row menus and its own rows' menus); an offer whose moment comes
   while one is open waits for it to end, then gets its whole moment again. UIKit has no public

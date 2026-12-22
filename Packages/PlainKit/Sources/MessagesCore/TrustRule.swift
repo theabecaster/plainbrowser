@@ -183,7 +183,7 @@ public enum TrustRule {
         case .code(let key, let list, let shown, let isKept, let evidence):
             return try matched(key, list: list, shown: shown, isKept: isKept, evidence: evidence, pin: pin, context)
         case .add(let list, let evidence):
-            guard let t = pin else { return try firstContact(list, evidence: evidence, context) }
+            guard let t = pin else { return try firstContact(list, source: .outOfBand(nowMs: context.nowMs), evidence: evidence, context) }
             var out = TrustDecision("P14", t)
             if t.state == .changed || t.pinnedKey != list.list.accountKey {
                 out.row = "P15"
@@ -214,16 +214,22 @@ public enum TrustRule {
         }
     }
 
+    /// The record says what the pin says already (R2, R4, R15): nothing to decide.
+    public static func agrees(_ pin: ContactTrust, with entry: TrustEntry) -> Bool {
+        if pin.state == .changed { return pin.candidate != nil && settled(pin, by: entry, row: "R15") == nil }
+        return entry.names(pin.pinnedKey) && (entry.mark == .checked) == (pin.state == .verified)
+    }
+
     // MARK: Lists (§3.2)
 
     private static func decide(
         _ list: SignedDeviceList, source: ListSource, evidence: TrustEvidence, pin: ContactTrust?, _ context: TrustContext
     ) throws -> TrustDecision {
         guard let before = pin else {
-            return context.isOwn ? own(first: list, context) : try firstContact(list, evidence: evidence, context)
+            return context.isOwn ? own(first: list, context) : try firstContact(list, source: source, evidence: evidence, context)
         }
         var t = before
-        let row: UInt64? = if case .queueRow = source { list.list.version } else { nil }
+        let row: Bytes32? = if case .queueRow = source { list.listHash } else { nil }
         let places = ListPlaces(source: source, row: row, nowMs: context.nowMs)
         var outcome = t.offer([list], places: places, signed: context.signed)
         if case .refused(.missingVersions(let after)) = outcome {
@@ -296,7 +302,9 @@ public enum TrustRule {
         return out
     }
 
-    private static func firstContact(_ list: SignedDeviceList, evidence: TrustEvidence, _ context: TrustContext) throws -> TrustDecision {
+    private static func firstContact(
+        _ list: SignedDeviceList, source: ListSource, evidence: TrustEvidence, _ context: TrustContext
+    ) throws -> TrustDecision {
         guard var t = try? ContactTrust(firstContact: list, signed: context.signed) else {
             return TrustDecision("L1", nil, .refused(.badSignature))
         }
@@ -319,6 +327,8 @@ public enum TrustRule {
             return out
         }
         out.row = "L3"
+        // The lists around it came out of band; its own row gives this one its place.
+        if case .queueRow = source { _ = out.pin?.offer([list], places: ListPlaces(source: source, row: list.listHash, nowMs: context.nowMs), signed: context.signed) }
         out.outcome = out.pin?.state == .changed ? .changed(out.pin?.candidate?.prompt ?? .identityChanged) : outcome
         return out
     }
@@ -565,7 +575,7 @@ extension ContactTrust {
 
     /// Whether knowing the key settles the change that waits: a code matched, or the account's
     /// record. Not for another device list on the same key: the key says nothing about it.
-    var canSettleByKey: Bool {
+    public var canSettleByKey: Bool {
         guard let candidate, candidate.prompt == .identityChanged else { return false }
         if candidate.head.list.accountKey != pinnedKey { return true }
         return candidate.chain.contains { $0.listHash == head.listHash }

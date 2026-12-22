@@ -31,12 +31,13 @@ public enum ListSource: Equatable, Sendable {
 /// band until their own rows come.
 struct ListPlaces {
     let source: ListSource
-    /// The version the row carried; nil when every list has the one source.
-    var row: UInt64?
+    /// The hash of the list the row carried (the server can show another list at its version); nil
+    /// when every list has the one source.
+    var row: Bytes32?
     var nowMs: UInt64 = 0
 
     func callAsFunction(_ list: SignedDeviceList) -> ListSource {
-        guard let row, list.list.version != row else { return source }
+        guard let row, list.listHash != row else { return source }
         return .outOfBand(nowMs: nowMs)
     }
 }
@@ -255,15 +256,20 @@ public struct ContactTrust: Equatable, Sendable {
         let base = candidate?.chain ?? chain
         let baseHead = base[base.count - 1]
 
+        // The row of an accepted list gives its removals their place, whatever waits meanwhile: a
+        // chain that left the accepted one too, whose own removals are settled in `accept`.
+        if case .queueRow(let q) = places(target), (history + chain).contains(where: { $0.listHash == target.listHash }) {
+            settleRemovals(of: target, at: q)
+            return .unchanged
+        }
         if target.list.version <= baseHead.list.version {
             let mine = base.first { $0.list.version == target.list.version } ?? held(version: target.list.version)
             guard let mine else { return .refused(.rollback) }
             guard mine.listHash == target.listHash else { return .refused(.fork) }
             let source = places(target)
-            if case .queueRow(let q) = source {
-                settleRemovals(of: target, at: q)
+            if case .queueRow = source {
                 // The row of a candidate list first learned out of band gives it its queue position.
-                if candidate != nil { candidate?.positions[target.list.version] = source }
+                candidate?.positions[target.list.version] = source
                 return .unchanged
             }
             return target.list.version == baseHead.list.version ? .unchanged : .refused(.serverBehind)
@@ -388,8 +394,11 @@ public struct ContactTrust: Equatable, Sendable {
             return .refused(.removedDeviceReturned)
         }
         let prompt: ChangePrompt = serverHead.list.accountKey == pinnedKey ? .devicesChanged : .identityChanged
+        var positions = [serverHead.list.version: source]
+        // The list a row carried keeps that row's place, also when the server's chain goes on past it.
+        for list in full { if case .queueRow = places(list), places.row == list.listHash { positions[list.list.version] = places(list) } }
         candidate = Candidate(
-            chain: full, source: source, prompt: prompt, positions: [serverHead.list.version: source], baseVersion: serverHead.list.version,
+            chain: full, source: source, prompt: prompt, positions: positions, baseVersion: serverHead.list.version,
             wasVerified: (candidate?.wasVerified ?? false) || state == .verified,
             pinWasVerified: (candidate?.pinWasVerified ?? false) || state == .verified
         )
@@ -444,6 +453,10 @@ public struct ContactTrust: Equatable, Sendable {
         for d in oldDevices.union(candidate.chain.flatMap { $0.list.devices.map(\.deviceID) })
         where !kept.contains(d) && removed[d] == nil {
             removed[d] = basePosition
+        }
+        // A fork's own lists whose rows came while it waited: what each dropped left there.
+        for list in chain {
+            if case .queueRow(let q) = candidate.positions[list.list.version] { settleRemovals(of: list, at: q) }
         }
         state = verified ? .verified : .tofu
         self.candidate = nil

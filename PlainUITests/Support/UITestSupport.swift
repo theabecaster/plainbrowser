@@ -647,7 +647,7 @@ extension XCUIApplication {
         let settings = buttons["menu.settings"]
         XCTAssertTrue(settings.waitFor(timeout: 3), file: file, line: line)
         settings.tap()
-        let layout = buttons.matching(NSPredicate(format: "label BEGINSWITH 'Tab Layout'")).firstMatch
+        let layout = buttons.matching(NSPredicate(format: "label BEGINSWITH %@", L("Tab Layout"))).firstMatch
         XCTAssertTrue(layout.waitFor(timeout: 3), "Tab Layout is in Settings", file: file, line: line)
         XCTAssertTrue(waitUntil(timeout: 15) { layout.isEnabled },
                       "Tab Layout turns on once the stored settings are read", file: file, line: line)
@@ -655,6 +655,6 @@ extension XCUIApplication {
         let option = buttons[choice]
         XCTAssertTrue(option.waitFor(timeout: 2), "\"\(choice)\" is not a Tab Layout choice", file: file, line: line)
         option.tap()
-        buttons["Done"].tap()
+        buttons[L("Done")].tap()
     }
 }

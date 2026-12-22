@@ -238,7 +238,7 @@ final class AutoFillCaptureTests: XCTestCase {
         let app = try launch()
         open("/checkout", in: app)
         app.openTabsMenu()
-        let action = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'New Private Tab'")).firstMatch
+        let action = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", L("New Private Tab"))).firstMatch
         // The matrix's folded Duo row does not open the tabs button's menu on a press; the bar
         // in a private tab is the same view on every row, and the other rows capture it.
         guard action.waitFor(timeout: 3) else { throw XCTSkip("the tabs menu did not open on this row") }

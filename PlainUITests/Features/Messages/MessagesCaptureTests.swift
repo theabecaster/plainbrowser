@@ -104,7 +104,7 @@ final class MessagesCaptureTests: XCTestCase {
         let back = app.buttons["BackButton"].firstMatch
         if back.waitFor(timeout: 3) { back.tap() }
         pause(0.8)
-        app.buttons["Done"].firstMatch.tap()
+        app.buttons[L("Done")].firstMatch.tap()
         pause(0.8)
         app.buttons["chat.back"].firstMatch.tap()
         pause(1)
@@ -255,7 +255,7 @@ final class MessagesCaptureTests: XCTestCase {
         pause(1.2)
         // The sheet opens at its medium height: drag it up by its bar (no title at rest, the
         // middle of Done's line) to see every row.
-        let done = app.buttons["Done"].firstMatch
+        let done = app.buttons[L("Done")].firstMatch
         if done.waitFor(timeout: 5) {
             let window = app.windows.firstMatch.frame
             let from = app.coordinate(withNormalizedOffset: .zero)

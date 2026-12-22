@@ -58,10 +58,10 @@ final class PackagesPlaceTests: XCTestCase {
         XCTAssertTrue(row.waitFor(timeout: 5))
         XCTAssertTrue(row.label.contains("Speakers"), row.label)
         row.swipeRight()
-        let received = app.buttons["Received"].firstMatch
+        let received = app.buttons[L("Received")].firstMatch
         XCTAssertTrue(received.waitFor(timeout: 3))
         received.tap()
-        XCTAssertTrue(app.staticTexts["Received"].firstMatch.waitFor(timeout: 3), "a Received section")
+        XCTAssertTrue(app.staticTexts[L("Received")].firstMatch.waitFor(timeout: 3), "a Received section")
     }
 
     func testTheEmptyPlaceAddsAPackageByHand() throws {
@@ -127,11 +127,11 @@ final class PackagesPlaceTests: XCTestCase {
         code.typeText("C11031500001879")
         let unknown = app.descendants(matching: .any).matching(identifier: "packages.add.carrier").firstMatch
         XCTAssertTrue(unknown.waitFor(timeout: 5))
-        XCTAssertTrue(unknown.label.contains("Carrier unknown"), unknown.label)
+        XCTAssertTrue(unknown.label.contains(L("Carrier unknown")), unknown.label)
         app.buttons["packages.add.save"].tap()
         let generic = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'packages.row' AND label CONTAINS 'C110'")).firstMatch
         XCTAssertTrue(generic.waitFor(timeout: 5), "saved with its code")
-        XCTAssertTrue(generic.label.hasPrefix("Package"), generic.label)
+        XCTAssertTrue(generic.label.hasPrefix(L("Package")), generic.label)
     }
 
     /// Frame strips for the design lead (packages-polish): More with nothing saved, the empty
@@ -184,14 +184,14 @@ final class PackagesPlaceTests: XCTestCase {
         XCTAssertTrue(name.waitFor(timeout: 5))
         clear(name)
         name.typeText("Shoes\n")
-        let failed = app.staticTexts["Couldn't save."].firstMatch
+        let failed = app.staticTexts[L("Couldn't save.")].firstMatch
         XCTAssertTrue(failed.waitFor(timeout: 5), "it says the name was not saved")
         XCTAssertTrue(app.buttons["sheetTryAgain"].firstMatch.exists, "with Try Again")
         XCTAssertEqual(name.value as? String, "Shoes", "the typed name stays")
         pause(1)
         shot("rename-refused-detail")
         app.buttons["BackButton"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["Couldn't save."].firstMatch.waitFor(timeout: 5), "the list says it too")
+        XCTAssertTrue(app.staticTexts[L("Couldn't save.")].firstMatch.waitFor(timeout: 5), "the list says it too")
         XCTAssertTrue(row.label.contains("Shoes"), row.label)
         pause(1)
         shot("rename-refused-list")

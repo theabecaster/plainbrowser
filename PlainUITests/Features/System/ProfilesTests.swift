@@ -70,7 +70,7 @@ final class ProfilesTests: XCTestCase {
         let gallery = openGallery(app)
         XCTAssertFalse(profileButton(app).exists, "no switcher with Personal alone")
         app.buttons["galleryMenu"].tap()
-        pick(app, "New Profile")
+        pick(app, L("New Profile"))
         name(app, "Work", confirm: "Create")
 
         // The new profile's empty list, under the switcher; its New Tab opens a Work tab.
@@ -85,7 +85,7 @@ final class ProfilesTests: XCTestCase {
         _ = openGallery(app)
         XCTAssertEqual(profileButton(app).label, "Profile: Work")
         profileButton(app).tap()
-        pick(app, "Personal")
+        pick(app, L("Personal"))
         XCTAssertTrue(profileButton(app).waitFor(timeout: 2))
         XCTAssertEqual(profileButton(app).label, "Profile: Personal")
         let personalCard = gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
@@ -98,18 +98,18 @@ final class ProfilesTests: XCTestCase {
         profileButton(app).tap()
         pick(app, "Work")
         profileButton(app).tap()
-        pick(app, "Rename Profile")
+        pick(app, L("Rename Profile"))
         name(app, "Office", confirm: "Rename")
         XCTAssertTrue(app.buttons["Profile: Office"].waitFor(timeout: 2))
         profileButton(app).tap()
-        pick(app, "Delete Profile")
+        pick(app, L("Delete Profile"))
         let confirm = app.alerts.firstMatch
         XCTAssertTrue(confirm.waitFor(timeout: 3))
         XCTAssertTrue(confirm.label.contains("Office"))
         let message = confirm.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "can't be undone")).firstMatch
         XCTAssertTrue(message.exists, "the confirmation says it can't be undone")
         XCTAssertTrue(message.label.contains("open tab"), "and that the open tab goes")
-        confirm.buttons["Delete Profile"].tap()
+        confirm.buttons[L("Delete Profile")].tap()
 
         // Back to Personal alone: no switcher, Personal's card, the cookie still there.
         XCTAssertTrue(profileButton(app).waitForNonExistence(timeout: 3))
@@ -132,7 +132,7 @@ final class ProfilesTests: XCTestCase {
         app.buttons["galleryMenu"].tap()
         pause(1)
         shot("p1-more-menu")
-        pick(app, "New Profile")
+        pick(app, L("New Profile"))
         pause(1)
         shot("p2-new-profile")
         name(app, "Work", confirm: "Create")
@@ -149,17 +149,17 @@ final class ProfilesTests: XCTestCase {
         profileButton(app).tap()
         pause(1)
         shot("p6-switcher-menu")
-        pick(app, "Personal")
+        pick(app, L("Personal"))
         pause(1.5)
         shot("p7-personal-list")
         profileButton(app).tap()
         pick(app, "Work")
         pause(1)
         profileButton(app).tap()
-        pick(app, "Delete Profile")
+        pick(app, L("Delete Profile"))
         pause(1)
         shot("p8-delete-confirm")
-        app.alerts.firstMatch.buttons["Delete Profile"].tap()
+        app.alerts.firstMatch.buttons[L("Delete Profile")].tap()
         pause(1.5)
         shot("p9-after-delete")
     }
@@ -205,7 +205,7 @@ final class ProfilesTests: XCTestCase {
         // Work, with one page: New Tab in Work's list is the pick.
         _ = openGallery(app)
         app.buttons["galleryMenu"].tap()
-        pick(app, "New Profile")
+        pick(app, L("New Profile"))
         name(app, "Work", confirm: "Create")
         XCTAssertTrue(app.buttons["emptyNewTab"].waitFor(timeout: 3))
         app.buttons["emptyNewTab"].tap()
@@ -216,7 +216,7 @@ final class ProfilesTests: XCTestCase {
         // Personal's card, after the capsule pick: the window is Personal again.
         var gallery = openGallery(app)
         profileButton(app).tap()
-        pick(app, "Personal")
+        pick(app, L("Personal"))
         XCTAssertTrue(card(gallery, "Plain Test A").waitFor(timeout: 2))
         card(gallery, "Plain Test A").tap()
         app.waitForPage("Page A", timeout: 25)
@@ -244,7 +244,7 @@ final class ProfilesTests: XCTestCase {
         // Left without a pick (the capsule back to Personal, then Done, which a list without the
         // tab on screen does not offer): the page and the window's profile are as they were.
         profileButton(app).tap()
-        pick(app, "Personal")
+        pick(app, L("Personal"))
         XCTAssertTrue(app.buttons["galleryDone"].waitFor(timeout: 3))
         app.buttons["galleryDone"].tap()
         XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
@@ -257,7 +257,7 @@ final class ProfilesTests: XCTestCase {
         pick(app, "Work")
         closeWorkCard()
         profileButton(app).tap()
-        pick(app, "Personal")
+        pick(app, L("Personal"))
         XCTAssertTrue(card(gallery, "Plain Test A").waitFor(timeout: 3))
         card(gallery, "Plain Test A").tap()
         app.waitForPage("Page A", timeout: 25)
@@ -284,7 +284,7 @@ final class ProfilesTests: XCTestCase {
         profileButton(app).tap()
         pick(app, "Work")
         app.buttons["galleryMenu"].tap()
-        pick(app, "Reopen Closed Tab")
+        pick(app, L("Reopen Closed Tab"))
         XCTAssertTrue(card(gallery, "Plain Test B").waitFor(timeout: 3), "back in Work's list")
         card(gallery, "Plain Test B").tap()
         app.waitForPage("Page B", timeout: 25)
@@ -297,7 +297,7 @@ final class ProfilesTests: XCTestCase {
         app.waitForPage("Page A", timeout: 25)
         _ = openGallery(app)
         app.buttons["galleryMenu"].tap()
-        pick(app, "New Profile")
+        pick(app, L("New Profile"))
         name(app, "Work", confirm: "Create")
         XCTAssertTrue(app.buttons["emptyNewTab"].waitFor(timeout: 3))
         app.buttons["emptyNewTab"].tap()
@@ -315,7 +315,7 @@ final class ProfilesTests: XCTestCase {
         _ = openGallery(app)
         XCTAssertEqual(profileButton(app).label, "Profile: Work")
         profileButton(app).tap()
-        pick(app, "Personal")
+        pick(app, L("Personal"))
         XCTAssertTrue(app.scrollViews["tabGallery"].descendants(matching: .any).matching(identifier: "tabCard").firstMatch
             .waitFor(timeout: 2))
     }

@@ -402,7 +402,7 @@ final class FocusCaptureTests: XCTestCase {
         }
         go("/a", "Page A")
         app.openTabsMenu()
-        tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New Tab")).firstMatch, app)
+        tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", L("New Tab"))).firstMatch, app)
         go("/b", "Page B")
         pageMenu("menu.otherPane")
         focusShot("split")

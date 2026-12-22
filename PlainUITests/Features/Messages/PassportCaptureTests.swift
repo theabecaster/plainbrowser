@@ -101,7 +101,7 @@ final class PassportCaptureTests: XCTestCase {
             // The other account's question comes once the made-up sign-in has run, later on a
             // slower screen (duo-inner-ax5 caught the code step): the shot waits for it.
             if scene == "switch" {
-                let asked = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'This is a different account'")).firstMatch
+                let asked = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", L("This is a different account"))).firstMatch
                 XCTAssertTrue(asked.waitFor(timeout: 20), "the switch scene never asked")
                 pause(1)
             }

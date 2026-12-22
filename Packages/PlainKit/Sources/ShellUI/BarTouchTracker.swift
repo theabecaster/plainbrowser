@@ -7,7 +7,7 @@ import UIKit.UIGestureRecognizerSubclass
 /// and nothing may change width under a touch (docs/research/phone-bar.md). It only watches: it
 /// never recognizes, never takes a touch from a button, a menu or the bar's swipes, and no other
 /// recognizer can end it early.
-final class BarTouchTracker: UIGestureRecognizer, UIGestureRecognizerDelegate {
+final class BarTouchTracker: UIGestureRecognizer, UIGestureRecognizerDelegate, TouchWatching {
     /// The views whose touches count.
     var tracked: [UIView] = []
     /// The last finger lifted (or its touch was cancelled: a menu took it).

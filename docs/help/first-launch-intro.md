@@ -11,7 +11,7 @@ changed: {}
 ---
 The first time you open Plain, a few screens show what it does. Tap Next to move on, or Skip Tour at the top right to go straight to setup.
 
-They cover blocking, tabs, the app icon and summaries. Then two setup pages: Set as Default Browser, which opens Settings, and your Plain account. Not Now goes on without either.
+They cover blocking, tabs, the app icon and summaries. Then two setup pages: Set as Default Browser, which opens Settings, and signing in to Plain. Not Now goes on without either.
 
 They show once, and I can't bring them back. The app icon and the default browser can be changed later in Settings.
 

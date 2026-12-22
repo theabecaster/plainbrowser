@@ -718,3 +718,5 @@ adds only help text and Plain Team's welcome line to b0b8a7e77.
 - **Tab close and gallery card close** have no data: both tests fail on the baseline build itself in
   every round. The device gate measures them.
 | 2026-12-21 00:10 | 96a25589f | device | 318 | 260.9 | 0 | 291.5 | 295.9 | 230.2 | 533.7 | 8 | 60 | 308.1 | 543.5 | 465.1 | 548.2 | 99.2 | 0 | 0 | 0 | 0 | 0 | 0 | iOS 27.2.1 (24B156) | FAIL |
+| 2026-12-21 20:52 | 7ae2adeb | sim-ab | — | — | n/a | — | — | 354.6 | — | — | 67 | — | 505.7 | — | — | 62.9 | n/a | n/a | n/a | n/a | n/a | n/a | iOS 27.2 (24B91016s) | A/B base for fc6c2b71 (scripts/perf-ab.sh, 8 rounds on one test Mac, load 1.62-8.27) |
+| 2026-12-21 20:52 | fc6c2b71 | sim-ab | — | — | n/a | — | — | 361 | — | — | 68 | — | 505.3 | — | — | 65.7 | n/a | n/a | n/a | n/a | n/a | n/a | iOS 27.2 (24B91016s) | inconclusive (A/B against the row above, 8 rounds on one test Mac, load 1.62-8.27; inconclusive: memoryMB) |

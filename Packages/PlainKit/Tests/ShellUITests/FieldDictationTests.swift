@@ -124,12 +124,12 @@ struct FieldDictationTests {
     }
 
     /// A run with short clocks that ends by itself: what it did, in order.
-    private func quiet(_ steps: [FieldDictation.Script.Step]) async -> (run: Run, events: [String]) {
+    private func quiet(_ steps: [FieldDictation.Script.Step], end: Duration = .milliseconds(1500)) async -> (run: Run, events: [String]) {
         let run = Run([:])
         run.dictation.script?.steps = steps
         run.dictation.script?.keepsListening = true
-        run.dictation.nudgeAfter = .milliseconds(600)
-        run.dictation.quietEnd = .milliseconds(1500)
+        run.dictation.nudgeAfter = end * 0.4
+        run.dictation.quietEnd = end
         var events: [String] = []
         run.dictation.onText = { events.append($0) }
         run.dictation.onNudge = { events.append("nudge") }
@@ -165,7 +165,9 @@ struct FieldDictationTests {
     }
 
     @Test func aRecogniserThatKeepsEndingStops() async {
-        #expect(await quiet([.ended(), .ended()]).events == ["ended"])
+        let start = ContinuousClock.now
+        #expect(await quiet([.ended(), .ended()], end: .seconds(20)).events == ["ended"])
+        #expect(ContinuousClock.now - start < .seconds(20), "it stopped, and not for the silence")
     }
 
     /// The person's own end is not announced as Plain's.

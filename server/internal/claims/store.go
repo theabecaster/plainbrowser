@@ -86,8 +86,6 @@ type Service struct {
 	NewValue func() string
 	// Jitter returns a duration in [0, n); tests fix it.
 	Jitter func(time.Duration) time.Duration
-	// Wake asks the job runner to run check_site_claims soon. Nil: no-op.
-	Wake func()
 }
 
 func (s *Service) now() time.Time { return s.Clock.Now() }
@@ -296,6 +294,12 @@ func (s *Service) HandleStart(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		if d, err := denied(ctx, tx, req.Host, sess.Account); err != nil || d {
+			if err != nil {
+				return err
+			}
+			return errNotClaimable
+		}
 		existing, err := scanRow(tx.QueryRow(ctx, rowSelect+`WHERE host = $1 AND account_id = $2 AND state <> 'ended'`, req.Host, sess.Account))
 		if err == nil {
 			out, err = s.answer(ctx, tx, existing)
@@ -303,12 +307,6 @@ func (s *Service) HandleStart(w http.ResponseWriter, r *http.Request) error {
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
-		}
-		if d, err := denied(ctx, tx, req.Host, sess.Account); err != nil || d {
-			if err != nil {
-				return err
-			}
-			return errNotClaimable
 		}
 		var open, held int
 		if err := tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE state IN ('pending', 'waiting')),
@@ -461,8 +459,12 @@ func (s *Service) HandleLook(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE site_claims SET looked_at = $2 WHERE id = $1`, c.ID, now); err != nil {
+		tag, err := tx.Exec(ctx, `UPDATE site_claims SET looked_at = $2 WHERE id = $1 AND state <> 'ended'`, c.ID, now)
+		if err != nil {
 			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return errAsItStands // it ended before the host's lock
 		}
 		look = true
 		return nil
@@ -474,7 +476,9 @@ func (s *Service) HandleLook(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if look {
-		l := s.Checker.Check(ctx, c.Host)
+		// The lookup outlives the request: one dropped halfway would read as
+		// "every service failed" (Check ends by itself in 4 seconds).
+		l := s.Checker.Check(context.WithoutCancel(ctx), c.Host)
 		if err := s.apply(context.WithoutCancel(ctx), c.Host, seq, l, c.ID); err != nil {
 			return err
 		}
@@ -545,15 +549,13 @@ func lockHost(ctx context.Context, tx pgx.Tx, host string) error {
 }
 
 // endHeld ends claims for reason in a transaction that holds their hosts'
-// rows: each claim's row, its log, and for a holder a look at once (so a
+// rows: each claim's row, its log, and for a holder a look within a minute (so a
 // waiting claim can take over) and the claimant's push.
 func (s *Service) endHeld(ctx context.Context, tx pgx.Tx, now time.Time, cs []*row, reason string, actor *ids.ID, push bool) error {
-	freed := false
 	for _, c := range cs {
 		if c.State == Ended {
 			continue
 		}
-		freed = freed || c.Holds()
 		if _, err := tx.Exec(ctx, `UPDATE site_claims SET state = 'ended', end_reason = $2, ended_at = $3, expires_at = NULL
 			WHERE id = $1 AND state <> 'ended'`, c.ID, reason, now); err != nil {
 			return err
@@ -572,9 +574,6 @@ func (s *Service) endHeld(ctx context.Context, tx pgx.Tx, now time.Time, cs []*r
 			}
 		}
 		c.State, c.EndReason = Ended, reason
-	}
-	if freed && s.Wake != nil {
-		s.Wake()
 	}
 	return nil
 }
@@ -723,15 +722,15 @@ func (s *Service) apply(ctx context.Context, host string, seq int64, l Lookup, l
 			}
 		}
 		holderVerdict := Unknown
+		if o.Holder >= 0 {
+			holderVerdict = verdict(&o.Claims[o.Holder])
+		}
 		for i := range o.Claims {
 			c := &o.Claims[i]
 			if c.ID == looker && c.State != Ended {
 				if _, err := tx.Exec(ctx, `UPDATE site_claims SET problem = $2 WHERE id = $1`, c.ID, sptr(l.Problem(c.Value))); err != nil {
 					return err
 				}
-			}
-			if before[i].Holds() {
-				holderVerdict = verdict(&before[i])
 			}
 		}
 		for _, e := range o.Events {
@@ -767,7 +766,12 @@ func (s *Service) apply(ctx context.Context, host string, seq int64, l Lookup, l
 			retries = 0
 		}
 		retryOK := retries < retriesPerDay
-		if holderVerdict == Unknown && o.Holder >= 0 && retryOK {
+		// A look anyone's claim asked for that learned nothing about the
+		// holder changes nothing for the holder: it spends no retry and
+		// never puts the host's next look off, or a rival could keep a good
+		// record from being read until it lapses.
+		blind := looker != ids.Nil && o.Holder >= 0 && holderVerdict == Unknown
+		if holderVerdict == Unknown && o.Holder >= 0 && retryOK && !blind {
 			retries++
 		}
 		marks, err := pendingMarks(ctx, tx, host, now)
@@ -782,8 +786,8 @@ func (s *Service) apply(ctx context.Context, host string, seq int64, l Lookup, l
 		if o.Holder >= 0 {
 			heldUntil = tptr(o.Claims[o.Holder].ConfirmedUntil)
 		}
-		_, err = tx.Exec(ctx, `UPDATE site_claim_hosts SET next_check = $2, held_until = $3, leased_until = NULL, checked_at = $4,
-			retry_day = $5, retries = $6 WHERE host = $1`, host, next, heldUntil, now, today, retries)
+		_, err = tx.Exec(ctx, `UPDATE site_claim_hosts SET next_check = CASE WHEN $7 THEN least(next_check, $2) ELSE $2 END, held_until = $3, leased_until = NULL, checked_at = $4,
+			retry_day = $5, retries = $6 WHERE host = $1`, host, next, heldUntil, now, today, retries, blind)
 		return err
 	})
 }
@@ -828,14 +832,17 @@ func claimsOf(rows []*row) []Claim {
 // activationRefusal is §2.6's guards, read under the account's guard:
 // "cap", Denied, Banned or "".
 func activationRefusal(ctx context.Context, tx pgx.Tx, host string, account ids.ID) (string, error) {
-	var banned, isDenied bool
+	var banned *bool // nil: the account is gone
+	var isDenied bool
 	var held int
-	err := tx.QueryRow(ctx, `SELECT coalesce((SELECT banned_at IS NOT NULL FROM accounts WHERE id = $2), true), `+deniedSQL+`,
+	err := tx.QueryRow(ctx, `SELECT (SELECT banned_at IS NOT NULL FROM accounts WHERE id = $2), `+deniedSQL+`,
 		(SELECT count(*) FROM site_claims WHERE account_id = $2 AND state IN ('active', 'paused'))`, host, account).Scan(&banned, &isDenied, &held)
 	switch {
 	case err != nil:
 		return "", err
-	case banned:
+	case banned == nil:
+		return AccountDeleted, nil
+	case *banned:
 		return Banned, nil
 	case isDenied:
 		return Denied, nil
@@ -940,11 +947,33 @@ func (s *Service) expire(ctx context.Context) error {
 // run. A restore re-applies bans from the banned/ objects
 // (auth.ApplyBanObject), and a build from before site claims bans and
 // deletes without the step. Nobody is told: the account cannot sign in.
+// What is left of a gone account then loses it, as DeleteAccountTx does.
+// It also ends a claim on a denied host that a deny missed: one started
+// while the deny ran, or left when it failed halfway.
 func (s *Service) Reconcile(ctx context.Context) error {
-	return s.endWhere(ctx, []endRule{
-		{`EXISTS (SELECT 1 FROM accounts a WHERE a.id = site_claims.account_id AND a.banned_at <= $1)`, Banned},
+	if err := s.endWhere(ctx, []endRule{
+		{`$1::timestamptz IS NOT NULL AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = site_claims.account_id AND a.banned_at IS NOT NULL)`, Banned},
 		{`$1::timestamptz IS NOT NULL AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = site_claims.account_id)`, AccountDeleted},
-	}, false, 0)
+	}, false, 0); err != nil {
+		return err
+	}
+	if err := s.endWhere(ctx, []endRule{
+		{`$1::timestamptz IS NOT NULL AND EXISTS (SELECT 1 FROM site_claim_denied d WHERE (d.account_id IS NULL OR d.account_id = site_claims.account_id)
+			AND (d.host = site_claims.host OR (NOT d.exact AND right(site_claims.host, length(d.host) + 1) = '.' || d.host)))`, Denied},
+	}, true, 0); err != nil {
+		return err
+	}
+	for _, q := range []string{
+		`UPDATE site_claims c SET account_id = NULL, record_value = NULL WHERE state = 'ended' AND account_id IS NOT NULL
+			AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = c.account_id)`,
+		`UPDATE site_claim_log l SET actor = NULL WHERE actor IS NOT NULL AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = l.actor)`,
+		`DELETE FROM site_claim_denied d WHERE account_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = d.account_id)`,
+	} {
+		if _, err := s.Pool.Exec(ctx, q); err != nil {
+			return fmt.Errorf("claims reconcile: %w", err)
+		}
+	}
+	return nil
 }
 
 // endRule ends the live claims where selects ($1 is the time) for reason.
@@ -959,7 +988,7 @@ func (s *Service) endWhere(ctx context.Context, rules []endRule, push bool, most
 			err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 				now := s.now()
 				var err error
-				n, err = s.endBatch(ctx, tx, now, q.where, now, q.reason, push, batch)
+				n, _, err = s.endBatch(ctx, tx, now, q.where, now, q.reason, push, batch)
 				return err
 			})
 			if err != nil {
@@ -991,19 +1020,6 @@ func (s *Service) Sweep(ctx context.Context) error {
 			return fmt.Errorf("claims sweep: %w", err)
 		}
 	}
-	// A Delete Account by a build from before site claims left the ended
-	// claims, the log and the bars naming the account: they lose it, as
-	// DeleteAccountTx does.
-	for _, q := range []string{
-		`UPDATE site_claims c SET account_id = NULL, record_value = NULL WHERE state = 'ended' AND account_id IS NOT NULL
-			AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = c.account_id)`,
-		`UPDATE site_claim_log l SET actor = NULL WHERE actor IS NOT NULL AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = l.actor)`,
-		`DELETE FROM site_claim_denied d WHERE account_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM accounts a WHERE a.id = d.account_id)`,
-	} {
-		if _, err := s.Pool.Exec(ctx, q); err != nil {
-			return fmt.Errorf("claims sweep: %w", err)
-		}
-	}
 	// Host rows with no live claim go. The rows are locked first and the
 	// claims checked again in a later statement, so a claim started
 	// meanwhile (which holds its host's row) is always seen.
@@ -1030,35 +1046,37 @@ func (s *Service) Sweep(ctx context.Context) error {
 // endAll ends every live claim that where selects ($1 is the argument),
 // host rows first, for reason. It returns how many it ended.
 func (s *Service) endAll(ctx context.Context, tx pgx.Tx, now time.Time, where string, arg any, reason string, push bool) (int, error) {
-	return s.endBatch(ctx, tx, now, where, arg, reason, push, 0)
+	_, ended, err := s.endBatch(ctx, tx, now, where, arg, reason, push, 0)
+	return ended, err
 }
 
 // endBatch is endAll for at most limit claims (0: all). It picks one set
 // of ids, locks their hosts' rows, then locks those claims and checks them
 // again, so it never waits for a host while holding a claim. It returns
-// how many ids it picked.
-func (s *Service) endBatch(ctx context.Context, tx pgx.Tx, now time.Time, where string, arg any, reason string, push bool, limit int) (int, error) {
+// how many ids it picked (fewer than limit: none is left) and how many it
+// ended.
+func (s *Service) endBatch(ctx context.Context, tx pgx.Tx, now time.Time, where string, arg any, reason string, push bool, limit int) (picks, ended int, err error) {
 	q := `SELECT id FROM site_claims WHERE state <> 'ended' AND ` + where + ` ORDER BY id`
 	if limit > 0 {
 		q += fmt.Sprintf(" LIMIT %d", limit)
 	}
 	rows, err := tx.Query(ctx, q, arg)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	picked, err := pgx.CollectRows(rows, pgx.RowTo[ids.ID])
 	if err != nil || len(picked) == 0 {
-		return 0, err
+		return 0, 0, err
 	}
 	if _, err := tx.Exec(ctx, `SELECT 1 FROM site_claim_hosts WHERE host IN (SELECT host FROM site_claims WHERE id = ANY($1))
 		ORDER BY host FOR UPDATE`, picked); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	cs, err := scanRows(tx.Query(ctx, rowSelect+`WHERE id = ANY($2) AND state <> 'ended' AND `+where+` ORDER BY id FOR UPDATE`, arg, picked))
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	return len(picked), s.endHeld(ctx, tx, now, cs, reason, nil, push)
+	return len(picked), len(cs), s.endHeld(ctx, tx, now, cs, reason, nil, push)
 }
 
 // BanTx is the ban's step (moderation 7.1), after auth's locks: every
@@ -1243,16 +1261,16 @@ func (s *Service) Deny(ctx context.Context, host string, add, exact bool, note s
 	}
 	total := 0
 	for {
-		n := 0
+		n, ended := 0, 0
 		err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 			var err error
-			n, err = s.endBatch(ctx, tx, s.now(), where, host, Denied, true, batch)
+			n, ended, err = s.endBatch(ctx, tx, s.now(), where, host, Denied, true, batch)
 			return err
 		})
 		if err != nil {
 			return total, err
 		}
-		total += n
+		total += ended
 		if n < batch {
 			return total, nil
 		}

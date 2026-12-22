@@ -173,8 +173,8 @@ last_error)`. The rules marked with a spec are that spec's; this table is the ru
 | `expire_reports` | 1 day | Moderation 9, comment reports too |
 | `expire_comments` | 1 day | Site Comments threads past `expires_at`, in batches of 1,000; replies and likes go with their root. A thread stops being readable at `expires_at`, before the job |
 | `check_site_claims` | 60 s | Nothing. Ends claims whose clock ran out, then asks the three public DNS services about at most 120 due hosts (16 at once, none started after 20 s). It runs beside the other jobs (`Job.Leased`) with no connection, advisory lock or transaction held during a lookup, and never locks a comment row |
-| `reconcile_site_claims` | 1 h | Nothing. Ends the live claims of accounts that are banned or gone without the claims step having run (a restore, an older build) |
-| `sweep_site_claims` | 1 day | Ended claims, log rows and unused host rows (4.); clears a gone account from what is left |
+| `reconcile_site_claims` | 1 h | Nothing. Ends the live claims of accounts that are banned or gone without the claims step having run (a restore, an older build) and of denied hosts, and clears a gone account from what is left |
+| `sweep_site_claims` | 1 day | Ended claims, log rows and unused host rows (4.) |
 | `report_reminder` | 1 h | Nothing. Moderation 6.1's one "Report waiting" push per report |
 | `expire_history` | 1 day | Conversations (with their commits and counting rows) for which no account that was ever a member exists (every account in its member list, where deleted accounts stay, and every former member); then the list history, device rows and identity row of a deleted account that signed no remaining commit, is named in no remaining report, and was deleted more than 90 days ago. Built 2026-12-05 (M19, `devices/history.go`); attachment rows stay for section 8 |
 | `sweep` | 1 day | Bucket objects by age (8.2) |

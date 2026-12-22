@@ -48,6 +48,8 @@ type zone struct {
 	records map[string][]string
 	down    map[int]bool
 	asked   int
+	// hold, when set, is called by each question before it is answered.
+	hold func()
 }
 
 func (z *zone) set(name string, values ...string) {
@@ -85,7 +87,16 @@ type fakeResolver struct {
 	i int
 }
 
-func (f fakeResolver) Ask(_ context.Context, q []byte) ([]byte, error) {
+func (f fakeResolver) Ask(ctx context.Context, q []byte) ([]byte, error) {
+	f.z.mu.Lock()
+	hold := f.z.hold
+	f.z.mu.Unlock()
+	if hold != nil {
+		hold()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	var p dnsmessage.Parser
 	if _, err := p.Start(q); err != nil {
 		return nil, err
@@ -731,7 +742,7 @@ func TestReadUnchanged(t *testing.T) {
 				{"/v1/comments/read", map[string]any{"host": host}},
 				{"/v1/comments/replies", map[string]any{"host": host, "parent_id": root}},
 				{"/v1/comments/get", map[string]any{"host": host, "ids": eight}},
-				{"/v1/comments/one", map[string]any{"id": reply}},
+				{"/v1/comments/one", map[string]any{"host": host, "id": reply}},
 			} {
 				r := e.call("POST", q.path, u, q.body)
 				if r.Status != 200 {
@@ -802,7 +813,7 @@ func TestPushes(t *testing.T) {
 
 // A ban or a deletion that ran without this service's step (a restore's
 // ApplyBanObject, a build from before site claims) still ends the claims at
-// the next hourly reconcile, and the daily sweep takes a gone account's name away.
+// the next hourly reconcile, which also takes a gone account's name away.
 func TestBannedOrGoneElsewhere(t *testing.T) {
 	e := newEnv(t)
 	ana, ben := e.old("ana"), e.old("ben")
@@ -816,14 +827,101 @@ func TestBannedOrGoneElsewhere(t *testing.T) {
 	if e.reason(a) != "banned" || e.reason(b) != "account_deleted" {
 		t.Fatalf("%s %s / %s %s", e.state(a), e.reason(a), e.state(b), e.reason(b))
 	}
-	if err := e.app.Jobs.RunNow(context.Background(), "sweep_site_claims"); err != nil {
-		t.Fatal(err)
-	}
 	if n := e.count(`SELECT (SELECT count(*) FROM site_claims WHERE account_id = $1) + (SELECT count(*) FROM site_claim_log WHERE actor = $1)`, ben.id); n != 0 {
 		t.Fatalf("%d rows still name a gone account", n)
 	}
 	if n := e.count(`SELECT count(*) FROM site_claims WHERE account_id = $1`, ana.id); n != 1 {
 		t.Fatal("a banned account's claim lost its account")
+	}
+}
+
+// A site just proved is looked at next an hour later, not sooner: its own
+// answer was known, so no retry is due.
+func TestFirstRecheck(t *testing.T) {
+	e := newEnv(t)
+	e.prove(e.old("ana"), host)
+	var next, active time.Time
+	if err := e.app.Pool.QueryRow(context.Background(), `SELECT h.next_check, c.active_at FROM site_claim_hosts h JOIN site_claims c USING (host) WHERE host = $1`, host).Scan(&next, &active); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.count(`SELECT retries FROM site_claim_hosts WHERE host = $1`, host); n != 0 || next.Sub(active) != time.Hour {
+		t.Fatalf("%d retries, next look %s after", n, next.Sub(active))
+	}
+}
+
+// A rival's look that learns nothing never puts the holder's next look off
+// and spends none of its retries.
+func TestBlindLookKeepsHoldersSchedule(t *testing.T) {
+	e := newEnv(t)
+	ana, ben := e.old("ana"), e.old("ben")
+	e.prove(ana, host)
+	e.later(time.Hour)
+	b := e.start(ben, host)
+	e.clock.Advance(2 * time.Hour)
+	soon := e.clock.Now().Add(5 * time.Minute)
+	e.exec(`UPDATE site_claim_hosts SET next_check = $1, retries = 0`, soon)
+	for i := range 3 {
+		e.zone.setDown(i, true)
+	}
+	for range 6 {
+		e.want(e.call("POST", "/v1/sites/claims/"+b.id+"/check", ben, nil), 200, "")
+		e.clock.Advance(31 * time.Second)
+	}
+	if n := e.count(`SELECT count(*) FROM site_claim_hosts WHERE next_check <= $1 AND retries = 0`, soon); n != 1 {
+		t.Fatalf("the holder's look moved: %s", e.text(`SELECT next_check::text || ' ' || retries FROM site_claim_hosts`))
+	}
+}
+
+// A phone that hangs up during "look now" does not make the look fail.
+func TestLookOutlivesTheRequest(t *testing.T) {
+	e := newEnv(t)
+	ana := e.old("ana")
+	c := e.start(ana, host)
+	e.zone.add(name(host), c.value)
+	entered, release := make(chan struct{}, 8), make(chan struct{})
+	e.zone.mu.Lock()
+	e.zone.hold = func() { entered <- struct{}{}; <-release }
+	e.zone.mu.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "POST", e.base+"/v1/sites/claims/"+c.id+"/check", nil)
+	req.Header.Set("Plain-Client", "ios/412/1")
+	req.Header.Set("X-Real-IP", "10.8.0.1")
+	req.Header.Set("Authorization", "Bearer "+ana.token)
+	done := make(chan struct{})
+	go func() {
+		if res, err := http.DefaultClient.Do(req); err == nil {
+			res.Body.Close()
+		}
+		close(done)
+	}()
+	<-entered
+	cancel()
+	<-done
+	time.Sleep(200 * time.Millisecond) // the server sees the hang-up
+	close(release)
+	for i := 0; e.state(c) != "active"; i++ {
+		if i == 200 {
+			t.Fatalf("%s, problem %s", e.state(c), e.text(`SELECT problem FROM site_claims WHERE id = $1`, c.id))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// A claim that slipped past a deny ends at the next reconcile, and starting
+// it again is refused meanwhile.
+func TestReconcileDenied(t *testing.T) {
+	e := newEnv(t)
+	ana := e.old("ana")
+	a, b := e.prove(ana, "blog.example.org"), e.start(ana, "example.org")
+	c := e.start(ana, host)
+	e.exec(`INSERT INTO site_claim_denied (host, at) VALUES ('example.org', $1)`, t0)
+	e.want(e.call("POST", "/v1/sites/claims", ana, map[string]any{"host": "example.org"}), 403, "not_claimable")
+	if err := e.app.Jobs.RunNow(context.Background(), "reconcile_site_claims"); err != nil {
+		t.Fatal(err)
+	}
+	if e.reason(a) != "denied" || e.reason(b) != "denied" || e.state(c) != "pending" {
+		t.Fatalf("%s %s %s", e.state(a), e.state(b), e.state(c))
 	}
 }
 

@@ -208,9 +208,8 @@ func Classify(msg []byte, name string) Result {
 		return Result{Kind: Broken}
 	}
 	switch h.RCode {
-	case dnsmessage.RCodeSuccess:
-	case dnsmessage.RCodeNameError:
-		return Result{Kind: Absent, AD: h.AuthenticData}
+	case dnsmessage.RCodeSuccess, dnsmessage.RCodeNameError:
+		// NXDOMAIN may hold a CNAME that leads nowhere: an alias.
 	default:
 		return Result{Kind: Broken}
 	}
@@ -245,7 +244,7 @@ func Classify(msg []byte, name string) Result {
 			if total > maxTXTBytes {
 				return Result{Kind: Broken}
 			}
-			if rh.Class != dnsmessage.ClassINET || !strings.EqualFold(rh.Name.String(), want) {
+			if rh.Class != dnsmessage.ClassINET || !strings.EqualFold(rh.Name.String(), want) || h.RCode != dnsmessage.RCodeSuccess {
 				continue
 			}
 			values = append(values, normalize(joined))

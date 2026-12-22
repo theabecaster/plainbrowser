@@ -200,7 +200,9 @@ func Plan(now time.Time, claims []Claim, verdict func(*Claim) Verdict) *Outcome 
 		return string(ca.ID[:]) < string(cb.ID[:])
 	})
 	// 4. Replacement.
-	if h := o.Holder; h >= 0 && o.Claims[h].State == Paused && len(there) > 0 {
+	// The holder's record must be gone in this very look: one service that
+	// still, or again, sees it leaves the answer unknown.
+	if h := o.Holder; h >= 0 && o.Claims[h].State == Paused && vs[h] == Gone && len(there) > 0 {
 		c := &o.Claims[h]
 		if c.ReplaceAfter.IsZero() {
 			c.ReplaceAfter = now.Add(Notice)

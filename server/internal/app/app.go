@@ -540,8 +540,7 @@ func (a *App) buildAuth() error {
 		checker.Resolvers = deps.ClaimResolvers
 	}
 	a.Claims = &claims.Service{Pool: a.Pool, Clock: deps.Clock, Log: deps.Log, Auth: a.Auth, Checker: checker,
-		ValidKey: comments.ValidKey, NewValue: claims.NewValue, Jitter: claims.Jitter,
-		Wake: func() { a.Jobs.Wake("check_site_claims") }}
+		ValidKey: comments.ValidKey, NewValue: claims.NewValue, Jitter: claims.Jitter}
 	a.Devs.ClaimsDelete = a.Claims.DeleteAccountTx
 	a.Jobs.Add(jobs.Job{Name: "check_site_claims", Interval: time.Minute, Leased: true, Run: a.Claims.Run})
 	a.Jobs.Add(jobs.Job{Name: "reconcile_site_claims", Interval: time.Hour, Run: a.Claims.Reconcile})

@@ -138,6 +138,18 @@ func TestPlanReplacement(t *testing.T) {
 	}
 }
 
+// At the deadline a service that sees the holder's record again keeps the
+// holder: the look must say it is gone.
+func TestPlanReplacementNeedsHolderGone(t *testing.T) {
+	h := claim(1, Paused, m0)
+	h.ReplaceAfter = m0.Add(time.Hour)
+	r := claim(2, Waiting, m0)
+	o := Plan(m0.Add(2*time.Hour), []Claim{h, r}, verdicts(map[byte]Verdict{2: There}))
+	if o.Replace || len(o.Candidates) != 0 || o.Claims[0].State != Paused {
+		t.Fatalf("%+v", o.Claims[0])
+	}
+}
+
 // S13: at the deadline the rival is unknown: no change, then the holder
 // lapses at its own clock.
 func TestPlanReplacementNeedsRival(t *testing.T) {

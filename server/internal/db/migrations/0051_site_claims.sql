@@ -77,4 +77,5 @@ CREATE UNIQUE INDEX site_claim_denied_key ON site_claim_denied
 INSERT INTO site_claim_denied (host, note, at)
 SELECT h, 'seed: user-content host or shared DNS (design §2.1)', '2026-12-10T00:00:00Z'
 FROM unnest(ARRAY['substack.com', 'medium.com', 'wordpress.com', 'tumblr.com', 'squarespace.com',
-                  'weebly.com', 'neocities.org', 'glitch.me', 'afraid.org', 'mooo.com']) AS h;
+                  'weebly.com', 'neocities.org', 'glitch.me', 'afraid.org', 'mooo.com', 'us.to', 'uk.to',
+                  'chickenkiller.com', 'strangled.net', 'crabdance.com', 'ignorelist.com', 'jumpingcrab.com']) AS h;

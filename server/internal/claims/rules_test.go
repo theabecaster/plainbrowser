@@ -155,6 +155,8 @@ func TestClassify(t *testing.T) {
 		{"E15 a CNAME beside the value", answer(t, name, ok, rr{name: name, typ: dnsmessage.TypeCNAME, cname: "parked.example.net"}, rr{name: "parked.example.net", txt: []string{v}}), Alias, false},
 		{"E16 a DNAME", answer(t, name, ok, rr{name: "nytimes.com", typ: typeDNAME}), Alias, false},
 		{"E17 NXDOMAIN", answer(t, name, dnsmessage.Header{RCode: dnsmessage.RCodeNameError}), Absent, false},
+		{"E17a NXDOMAIN after a CNAME", answer(t, name, dnsmessage.Header{RCode: dnsmessage.RCodeNameError}, rr{name: name, typ: dnsmessage.TypeCNAME, cname: "nope.example.net"}), Alias, false},
+		{"E17c NXDOMAIN with the value", answer(t, name, dnsmessage.Header{RCode: dnsmessage.RCodeNameError}, rr{name: name, txt: []string{v}}), Absent, false},
 		{"E17b no records", answer(t, name, ok), Absent, false},
 		{"E18 SERVFAIL", answer(t, name, dnsmessage.Header{RCode: dnsmessage.RCodeServerFailure}), Broken, false},
 		{"E18b REFUSED", answer(t, name, dnsmessage.Header{RCode: dnsmessage.RCodeRefused}), Broken, false},

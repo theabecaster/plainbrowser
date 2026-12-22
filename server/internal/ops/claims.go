@@ -63,7 +63,7 @@ func (e *Env) claimsRun(ctx context.Context, pos []string, flags map[string]stri
 	case "deny":
 		host, op := arg(2), arg(3)
 		note := flags["note"]
-		if host == "" || (op != "add" && op != "remove") || note == "" || !noteOK(note) {
+		if host == "" || (op != "add" && op != "remove") || note == "" || !noteOK(note) || (flags["exact"] != "" && flags["exact"] != "yes") {
 			return errors.New("claims deny <host> add|remove [--exact yes] --note <text>")
 		}
 		n, err := e.Claims.Deny(ctx, host, op == "add", flags["exact"] == "yes", note, audit("claims deny "+host+" "+op))
@@ -136,12 +136,16 @@ func (e *Env) claimsShow(ctx context.Context, host string) error {
 // claimsProbe asks the three resolvers now and prints their answers. Live
 // DNS: run by hand only. It changes nothing.
 func (e *Env) claimsProbe(ctx context.Context, host string) error {
-	if siteclaims.Check(host, func(string) bool { return true }) != siteclaims.Claimable {
+	if siteclaims.Check(host, e.Claims.ValidKey) != siteclaims.Claimable {
 		return errors.New("claims probe <host>: not a claimable host")
 	}
 	l := e.Claims.Checker.Check(ctx, host)
 	for i, r := range l.Results {
-		e.printf("resolver %d: %s ad=%v values=%d\n", i+1, r.Kind, r.AD, len(r.Values))
+		kind := r.Kind.String()
+		if len(r.Values) > 0 {
+			kind = "txt"
+		}
+		e.printf("resolver %d: %s ad=%v values=%d\n", i+1, kind, r.AD, len(r.Values))
 	}
 	return nil
 }

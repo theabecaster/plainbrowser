@@ -58,6 +58,16 @@ cited as "comments §n"), `docs/messages-moderation.md` and `docs/messages-api.m
   replaces a "New report" alert. That kind says nothing about the site to the app, so a tap only
   opens Plain; §4.3's "a tap opens the site's thread" needs a new payload field, with step 5.
 - **`claims deny add`** takes a thread key only: `com` or a typo is refused.
+- **The hourly reconcile** also ends a claim on a denied host that a deny missed (one started while
+  the deny ran, or left when it failed halfway).
+- **The job** (§5.4) runs beside the server's other jobs and holds no connection, lock or
+  transaction while it waits for DNS. Nothing wakes it: a site that comes free is looked at within
+  a minute.
+- **A "look now"** outlives its request, so a phone that hangs up is not read as "every service
+  failed". A look that learns nothing about the holder spends none of the holder's retries and
+  never puts the holder's next look off (review, 2026-12-22: a rival could otherwise keep a good
+  record from being read until it lapsed).
+- **Replacing a holder** needs its record gone in that very look, not merely unconfirmed.
 
 ## 1. Research
 

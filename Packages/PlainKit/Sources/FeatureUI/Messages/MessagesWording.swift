@@ -272,6 +272,9 @@ nonisolated enum MessagesWording {
     static let couldNotRead = String(localized: "Couldn't open that item")
     static let tooMany = String(localized: "Up to 10 photos and videos go in one message.")
     static let playVideo = String(localized: "Play Video")
+    static let pauseVideo = String(localized: "Pause")
+    static let pictureInPicture = String(localized: "Picture in Picture")
+    static let videoTimeLine = String(localized: "Video Position")
     static let moreReactions = String(localized: "More Reactions")
 
     /// "Photo", "Video", "3 Photos", "2 Photos, 1 Video": what a message's photos and videos are.

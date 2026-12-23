@@ -147,12 +147,15 @@ struct PrivateFlowWalkTests {
             await Self.rest(browser)
             #expect(Self.open(browser, isPrivate).count == count)
         }
-        browser.setSidebar(.hidden, flicked: false)
+        // The request alone: `setSidebar` also keeps it in the test app's scene, for the next window.
+        browser.duo.sidebarRequest = .hidden
+        browser.updateDuoLayout()
         await Self.rest(browser)
+        #expect(browser.duo.layout?.sidebar == .hidden)
         #expect(browser.buttonBar.button(.tabs).alpha == 1 && browser.buttonBar.button(.tabs).isEnabled)
     }
 
-    private static func find(_ identifier: String, in view: UIView) -> UIView? {
+    static func find(_ identifier: String, in view: UIView) -> UIView? {
         if view.accessibilityIdentifier == identifier { return view }
         return view.subviews.lazy.compactMap { find(identifier, in: $0) }.first
     }
@@ -243,7 +246,7 @@ struct PrivateFlowWalkTests {
     }
 
     /// The field closed, the chrome still, and every reload asked for done.
-    private static func rest(_ browser: BrowserViewController) async {
+    static func rest(_ browser: BrowserViewController) async {
         browser.dismissSearchSheet(.escape)
         _ = await chromeAtRest(browser)
         await settle(browser)
@@ -409,6 +412,12 @@ struct PrivateFlowWalkTests {
         let browser = BrowserViewController(
             session: session, data: data, sheets: FeatureSheets(addressBar: data), launch: .search, onLaunchReady: {}
         )
+        // Offered, as in the app from its launch on; other suites give and take the process's offer
+        // while these tests run.
+        browser.messagesUI.offerForTest = true
+        // Nothing comes back from the test app's scene: what a window of another test kept there.
+        browser.sidePaneUI.didRestore = true
+        browser.duo.didRestoreSidebar = true
         let size = width == .wide ? CGSize(width: 669, height: 951) : CGSize(width: 402, height: 874)
         let window = UIWindow(frame: CGRect(origin: .zero, size: size))
         let horizontal: UIUserInterfaceSizeClass = width == .wide ? .regular : .compact

@@ -18,6 +18,9 @@ final class InAppNoticeUIState {
     weak var held: InAppNoticeHeld?
     /// Looks at the screen under the card and ends its time; only while a notice shows or waits.
     var watch: Task<Void, Never>?
+    /// The bottom of what hung under the top bar as the card came: it lies under that for all its
+    /// stay, so it never jumps when the other goes.
+    var hangsUnder: CGFloat = 0
     var isTouched = false
     /// The time left to read it, counted only while nothing holds it.
     var left: TimeInterval = 0
@@ -62,12 +65,14 @@ extension BrowserViewController {
     public func showInAppNotice(_ notice: InAppNotice, hooks: InAppNoticeHooks) {
         let ui = inAppNoticeUI
         ui.hooks = hooks
+        InAppNoticeLog.say("push \(notice.push.logName): \(ui.held != nil ? "DROPPED, a held chat is up" : whyInAppNotice(notice))")
         guard ui.held == nil, inAppNoticeForm(notice) != .nothing else { return }
         // Its picture first, decoded off the main thread, so nothing is made in a moving frame.
         let chat = inAppNoticeContent(notice, form: .full).chat, before = ui.preparing, visit = ui.visit
         ui.preparing = Task { [weak self] in
             await before?.value
             await InAppNoticeCard.prepare(chat)
+            if ui.visit != visit || self == nil { InAppNoticeLog.say("push \(notice.push.logName): DROPPED, the window left the screen while its drawing parts were made") }
             guard ui.visit == visit else { return }
             self?.queueInAppNotice(notice)
         }
@@ -77,11 +82,15 @@ extension BrowserViewController {
         let ui = inAppNoticeUI
         // A held chat has the screen: what comes in meanwhile is the unread mark's.
         // Signed out or hidden while its picture was made: it may not take a shown card's place either.
-        guard ui.held == nil, inAppNoticeForm(notice) != .nothing, ui.hooks?.standing(notice) != .gone else { return }
-        switch ui.queue.add(notice) {
+        guard ui.held == nil, inAppNoticeForm(notice) != .nothing, ui.hooks?.standing(notice) != .gone else {
+            return InAppNoticeLog.say("push \(notice.push.logName): DROPPED once its parts were ready: held \(ui.held != nil), \(whyInAppNotice(notice)), \(ui.hooks?.standing(notice) ?? .unread)")
+        }
+        let change = ui.queue.add(notice)
+        InAppNoticeLog.say("push \(notice.push.logName): parts ready, queue says \(change), \(ui.queue.waiting.count) waiting, a card up \(ui.card != nil)")
+        switch change {
         case .show: beginInAppNotice(notice)
         case .update: updateInAppNotice(notice)
-        case .wait: break
+        case .wait, .tooLate: break
         }
     }
 
@@ -111,8 +120,28 @@ extension BrowserViewController {
         for card in cards { card.removeFromSuperview() }
     }
 
+    /// For the log: the form, and what of the screen decided it.
+    private func whyInAppNotice(_ notice: InAppNotice, cardFrame: CGRect? = nil) -> String {
+        #if DEBUG
+        guard let screen = inAppNoticeScreen(notice, cardFrame: cardFrame) else { return "nothing (no window)" }
+        let why = [
+            screen.isFront ? nil : "not in front (scene \(view.window?.windowScene?.activationState.rawValue ?? -9), key \(view.window?.isKeyWindow == true))",
+            screen.isCovered ? "covered" : nil, screen.isFullScreen ? "full screen" : nil, screen.isPrivate ? "private" : nil,
+            screen.isCaptured ? "captured" : nil, screen.showsChat ? "chat open" : nil, screen.showsList ? "chat list" : nil,
+            screen.mustWait ? (isEditingAddress ? "typing an address" : "caret in its place") : nil,
+        ].compactMap { $0 }
+        return "\(InAppNoticeRules.form(of: notice, on: screen)) (\(why.isEmpty ? "clear" : why.joined(separator: ", ")))"
+        #else
+        return ""
+        #endif
+    }
+
     func inAppNoticeForm(_ notice: InAppNotice, cardFrame: CGRect? = nil) -> InAppNoticeRules.Form {
-        guard let window = view.window, let scene = window.windowScene else { return .nothing }
+        inAppNoticeScreen(notice, cardFrame: cardFrame).map { InAppNoticeRules.form(of: notice, on: $0) } ?? .nothing
+    }
+
+    private func inAppNoticeScreen(_ notice: InAppNotice, cardFrame: CGRect?) -> InAppNoticeRules.Screen? {
+        guard let window = view.window, let scene = window.windowScene else { return nil }
         var screen = InAppNoticeRules.Screen()
         screen.isFront = scene.activationState == .foregroundActive && window.isKeyWindow
         screen.isCovered = SceneCover.shared.isCovered(scene)
@@ -130,7 +159,7 @@ extension BrowserViewController {
         } else if let cardFrame, let caret = Self.caret(in: window) {
             screen.mustWait = caret.intersects(cardFrame.insetBy(dx: 0, dy: -Spacing.s))
         }
-        return InAppNoticeRules.form(of: notice, on: screen)
+        return screen
     }
 
     /// The caret (or the selection's end) of whatever is being typed in, a page's field included.
@@ -153,10 +182,16 @@ extension BrowserViewController {
             let area = page.intersection(safe)
             if area.width > 0 { (safe.origin.x, safe.size.width) = (area.minX, area.width) }
         }
-        var top = safe.minY + Spacing.xs
+        var top = safe.minY + Spacing.m
         if chromeOnTop, !isMessagesSurfaceOpen { top = max(top, view.convert(CGPoint(x: 0, y: duo.top.bandHeight.constant), to: window).y + Spacing.s) }
         let width = min(safe.width - 2 * Spacing.s, CGFloat(FixedChoices.inAppNoticeMaxWidth))
         let height = card.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        // The page's question about its appearance is read and answered first (seen on the open
+        // Duo in dark, 2026-12-23: the card lay over its words). At the largest text there may be
+        // no room under it.
+        if inAppNoticeUI.card == nil { inAppNoticeUI.hangsUnder = darkPagesQuestionBottom(in: window) }
+        let under = inAppNoticeUI.hangsUnder + Spacing.s
+        if inAppNoticeUI.hangsUnder > top, under + height < safe.maxY { top = under }
         return CGRect(x: (safe.midX - width / 2).rounded(), y: top, width: width, height: height)
     }
 
@@ -196,7 +231,8 @@ extension BrowserViewController {
         }
         ui.left = Self.readingTime(notice)
         // Heard as the first one was; until that one is spoken, it is the newer words' turn.
-        if ui.hasSpoken { announceInAppNotice(card) }
+        // The words of the one just heard are not a second one.
+        if ui.hasSpoken, !notice.isLate { announceInAppNotice(card) }
         Signposts.signposter.emitEvent(Signposts.inAppNotice, "update")
     }
 
@@ -218,7 +254,9 @@ extension BrowserViewController {
         let ui = inAppNoticeUI
         guard let notice = ui.queue.shown, let window = view.window else { return endInAppNotices(.atOnce, why: "screen") }
         // Read, unsent or muted somewhere else: the card has nothing left to say.
-        switch ui.hooks?.standing(notice) ?? .unread {
+        let standing = ui.hooks?.standing(notice) ?? .unread
+        if standing != .unread { InAppNoticeLog.say("look at \(notice.push.logName): \(standing)") }
+        switch standing {
         case .gone: return leaveInAppNotice(.atOnce, why: "screen")
         case .over: return leaveInAppNotice(.hurried, why: "screen")
         case .read where ui.wasUnread: return leaveInAppNotice(.hurried, why: "screen")
@@ -229,6 +267,7 @@ extension BrowserViewController {
         let card = ui.card ?? makeInAppNoticeCard(isPrivate: isPrivate)
         if ui.card == nil { card.show(inAppNoticeContent(notice, form: inAppNoticeForm(notice))) }
         let place = placeInAppNotice(card, in: window), form = inAppNoticeForm(notice, cardFrame: place)
+        if form == .nothing || form == .wait { InAppNoticeLog.say("look at \(notice.push.logName): \(whyInAppNotice(notice, cardFrame: place)), a card up \(ui.card != nil)") }
         switch form {
         case .nothing:
             leaveInAppNotice(.hurried, why: "screen")
@@ -308,6 +347,7 @@ extension BrowserViewController {
         guard ui.card === card else { return }
         // The screen, the account and the chat as they are now, not as they were before its drawing.
         tickInAppNotice(0)
+        if ui.card !== card { InAppNoticeLog.say("NOT SHOWN \(notice.push.logName): its card went as its picture was drawn") }
         guard ui.card === card else { return }
         // Its time starts now, not with the drawing of its picture.
         ui.left = Self.readingTime(notice)
@@ -316,6 +356,7 @@ extension BrowserViewController {
             if let card { self?.speakInAppNotice(card, notice: notice, press: press, began: began) }
         }
         card.arrive()
+        InAppNoticeLog.say("SHOWS \(notice.push.logName)")
         Signposts.signposter.emitEvent(Signposts.inAppNotice, "show")
     }
 
@@ -356,6 +397,7 @@ extension BrowserViewController {
     /// The card goes, and the next chat's comes.
     private func leaveInAppNotice(_ how: InAppNoticeCard.Leaving, why: StaticString) {
         let ui = inAppNoticeUI
+        InAppNoticeLog.say("leaves \(ui.queue.shown?.push.logName ?? "-"): \(how) (\(why)), a card up \(ui.card != nil), shown \(String(format: "%.2f", ui.shownFor)) s")
         if let card = ui.card {
             ui.leaving.append(card)
             card.leave(how) { [weak ui] in
@@ -437,6 +479,15 @@ extension BrowserViewController {
         let arguments = ProcessInfo.processInfo.arguments
         guard TestIsolation.isActive, arguments.contains("-PlainInAppNotices") else { return }
         InAppNoticeTestHook.browser = self
+        if InAppNoticeLog.isOn, let window = view.window {
+            let log = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+            log.isUserInteractionEnabled = false
+            log.isAccessibilityElement = true
+            log.accessibilityIdentifier = "plainNoticeLog"
+            window.addSubview(log)
+            InAppNoticeLog.changed = { [weak log] in log?.accessibilityValue = InAppNoticeLog.lines.joined(separator: "\n") }
+            InAppNoticeLog.say("listening")
+        }
         for n in Array(InAppNoticeTestHook.pushes.indices) + [98, 99] {
             CFNotificationCenterAddObserver(
                 CFNotificationCenterGetDarwinNotifyCenter(), nil, { _, _, name, _, _ in
@@ -456,7 +507,7 @@ private enum InAppNoticeTestHook {
 
     /// One push of each kind, in the words the notification extension gives it
     /// (`NotificationComposer`): the chat's title among the made-up ones, and the row's body.
-    enum Kind { case message, request, neutral, site }
+    enum Kind { case message, request, neutral, site, late }
     static let pushes: [(chat: String, body: String, kind: Kind)] = [
         ("Ana Reyes", "Are you at the station yet?", .message),
         ("Ana Reyes", "I got us the table by the window for eight, but they only hold it for ten minutes, so text me when you are on the train", .message),
@@ -474,15 +525,18 @@ private enum InAppNoticeTestHook {
         ("Leo Park", "Did you see the score?", .message),
         ("Alexandria Montgomery-Okonkwo y Fernández", "On my way", .message),
         ("Plain", "nytimes.com is yours to manage.", .site),
+        ("Ana Reyes", "The table is by the window, and they only hold it for ten minutes", .late),
     ]
 
     static func arrive(_ n: Int) {
-        guard let browser else { return }
+        InAppNoticeLog.say("post \(n) heard")
+        guard let browser else { return InAppNoticeLog.say("post \(n) DROPPED: no browser") }
         if n == 99 { return browser.clearInAppNoticeForTest() }
         if n == 98 { return browser.tabsUI.toast.show(String(localized: "Link copied")) }
-        guard let model = browser.messagesModel, pushes.indices.contains(n) else { return }
+        guard let model = browser.messagesModel, pushes.indices.contains(n) else { return InAppNoticeLog.say("post \(n) DROPPED: no Messages") }
         let push = pushes[n]
-        guard let chat = model.conversations.first(where: { $0.title == push.chat }) ?? model.conversations.first(where: { !$0.isGroup }) else { return }
+        guard let chat = model.conversations.first(where: { $0.title == push.chat }) ?? model.conversations.first(where: { !$0.isGroup })
+        else { return InAppNoticeLog.say("post \(n) DROPPED: no chat") }
         let id = chat.id.uuidString.lowercased()
         let isRequest = push.kind == .request, isSite = push.kind == .site
         let arrived = InAppPush(
@@ -490,10 +544,10 @@ private enum InAppNoticeTestHook {
             body: push.body.isEmpty ? NotificationChoices.genericBody : push.body, sounds: true, thread: id,
             userInfo: isSite ? ["site": "nytimes.com"] : isRequest ? [:] : [NotificationChoices.conversationKey: id], deliveredAt: Date()
         )
-        guard let notice = InAppNoticeRules.notice(
+        guard var notice = InAppNoticeRules.notice(
             for: arrived, app: .init(account: "test", previewsOff: push.kind == .neutral, conversation: isRequest || isSite ? nil : id)
-        ) else { return }
-        browser.showInAppNotice(notice, hooks: .init(
+        ) else { return InAppNoticeLog.say("post \(n) DROPPED: the rules") }
+        let hooks = InAppNoticeHooks(
             open: { [weak browser] notice, _ in
                 guard let browser else { return }
                 browser.openMessagesFromNotification(conversationID: notice.conversation, cause: .late(browser.sidePaneTicket(), door: "notification"))
@@ -503,7 +557,19 @@ private enum InAppNoticeTestHook {
                 let shown = browser.messagesShowsInPane ? browser.sidePaneUI.controller?.messages : browser.messagesUI.surface
                 return shown?.openConversation?.uuidString.lowercased() == id
             }
-        ))
+        )
+        if push.kind == .late {
+            // Its message is not here yet, then is.
+            var late = notice
+            late.isLate = true
+            notice.body = NotificationChoices.genericBody
+            notice.awaitsWords = true
+            Task { [weak browser] in
+                try? await Task.sleep(for: .seconds(2.5))
+                browser?.showInAppNotice(late, hooks: hooks)
+            }
+        }
+        browser.showInAppNotice(notice, hooks: hooks)
     }
 }
 #endif

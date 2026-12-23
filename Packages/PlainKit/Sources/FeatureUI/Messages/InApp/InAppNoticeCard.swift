@@ -338,6 +338,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
             isHidden = true
             return done()
         }
+        // Told when it is off the screen; the clock is for a sticker whose frames stopped.
         let ages = if case .time = how { isAging } else { false }
         let done = Motion.ensured(within: ages ? 4 : 0.6, done)
         if let sticker, isPressedOn, !Motion.prefersCrossfade {

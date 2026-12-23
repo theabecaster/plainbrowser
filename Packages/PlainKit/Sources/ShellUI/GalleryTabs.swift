@@ -310,5 +310,14 @@ final class GalleryTabs: TabGalleryDataSource {
     func returnToPage() {
         host?.galleryReturnToPage()
     }
+
+    /// The other mode's list goes to its own tab, never to the page of the mode on screen.
+    var emptySpaceExit: GalleryEmptySpaceExit {
+        guard let host, isShowingPrivateTabs != host.showsPrivateMode else { return .screen }
+        let list = engineTabs.entries(private: isShowingPrivateTabs, profile: shownProfile)
+        guard let last = list.max(by: { $0.lastActiveAt < $1.lastActiveAt })?.id else { return .nothing }
+        // A split left the screen as one: it comes back with the half that had the focus.
+        return .tab(engineTabs.split(of: last).map { $0.tabs[$0.focused] } ?? last)
+    }
 }
 #endif

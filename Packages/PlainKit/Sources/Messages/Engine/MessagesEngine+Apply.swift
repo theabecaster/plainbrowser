@@ -12,7 +12,6 @@ extension MessagesEngine {
         let own: OwnIdentity
         let ownShownName: String?
         let now: UInt64
-        let visible: Bool
         let waits: String
         let keys: AccountData.Keys?
         let countdownAccountTag: String?
@@ -27,7 +26,6 @@ extension MessagesEngine {
             own: OwnIdentity,
             ownShownName: String?,
             now: UInt64,
-            visible: Bool,
             waits: String,
             keys: AccountData.Keys?,
             countdownAccountTag: String? = nil,
@@ -38,7 +36,6 @@ extension MessagesEngine {
             self.own = own
             self.ownShownName = ownShownName
             self.now = now
-            self.visible = visible
             self.waits = waits
             self.keys = keys
             self.countdownAccountTag = countdownAccountTag
@@ -92,7 +89,6 @@ extension MessagesEngine {
             own: own,
             ownShownName: ownShownName,
             now: nowMs,
-            visible: active && visibleConversation == fields.conversationID,
             waits: waitsSQL(),
             keys: preloadedKeys ?? accountDataKeys(),
             countdownAccountTag: tag,
@@ -123,9 +119,6 @@ extension MessagesEngine {
         let own = context.own
         let now = context.now
         let header = opened.header
-        // On screen only while Plain is active: a message a background send's queue read takes
-        // is not read by anyone yet.
-        let visible = context.visible
         let metN: String? = if case .unknown(kind: "met") = opened.body { BodyEncoder.metNonce(opened.plaintext.body) } else { nil }
         let evidence = SignedBlob.encode(opened.plaintext.headerBytes, SignedBlob.encode(opened.plaintext.body, opened.plaintext.sig))
         let notify = opened.notify
@@ -533,7 +526,7 @@ extension MessagesEngine {
                 // (review N2). One from the log counts by the account's read position: the history
                 // pass reads it, then recounts (`recountRestored`).
                 try Self.bumpConversation(conversationID, seq: fields.seq, unread: counts && history == nil, in: db)
-                if !fromMe, visible, history == nil { result.readNow = true }
+                if !fromMe, history == nil { result.landed = true }
                 // Replies that arrived before their target now point at it.
                 try db.execute(
                     sql: "UPDATE message SET reply_to_id = ? WHERE conversation_id = ? AND reply_to_author_id = ? AND reply_to_client_id = ? AND reply_to_id IS NULL",
@@ -1073,11 +1066,16 @@ extension MessagesEngine {
         if let upload = result.ownPhotoLost { groupPhotoUploads[upload] = nil }
         if result.photoRemoved || result.groupPhotoGone { Task { await self.sweepAttachmentFiles() } }
         if result.photoOwed { retryOwedPhoto(fields.conversationID) }
+        // Decided now that it is stored, not before: a chat opened while its message was being
+        // stored found nothing to read, and the message stayed unread on screen (owner,
+        // 2026-12-23). On screen only while Plain is active: a message a background send's queue
+        // read takes is not read by anyone yet.
+        let readNow = result.landed && active && !signOutQuarantined && s.visibleConversations.contains(fields.conversationID)
         if let sender = result.deliveredTo {
             pendingDelivered[fields.conversationID, default: [:]][sender, default: []].append(fields.clientID)
             // Read as it landed in the conversation on screen: `read` goes with the batch's
             // receipts, one per sender (review N2).
-            if result.readNow {
+            if readNow {
                 pendingRead[fields.conversationID, default: [:]][sender, default: []].append(ReadTarget(client: fields.clientID, seq: fields.seq))
             }
         }
@@ -1085,7 +1083,7 @@ extension MessagesEngine {
         if let messageID = result.image { fetchCardImage(messageID: messageID, conversation: fields.conversationID) }
         if !result.loads.isEmpty { startLoads(result.loads, conversation: fields.conversationID) }
         // A held message released outside a queue batch (an Accept) is read now.
-        if result.readNow, heldID != nil { await flushReceipts() }
+        if readNow, heldID != nil { await flushReceipts() }
         if result.wake { wakeOutbox() }
         if result.erased {
             if case .sync(.deleteConversation) = body { notifyCountdownDeleteConversation() }
@@ -1302,7 +1300,8 @@ extension MessagesEngine {
         var photoRemoved = false
         var deliveredTo: ID16?
         var metFrom: ID16?
-        var readNow = false
+        /// A message of someone else's landed: read at once when its conversation shows.
+        var landed = false
         var parked: [ParkedEffect] = []
         var wake = false
         var erased = false

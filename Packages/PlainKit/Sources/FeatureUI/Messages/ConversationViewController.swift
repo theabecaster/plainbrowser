@@ -111,6 +111,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     isolated deinit {
         endLease()
+        // UIKit never said it left: a screen that is gone shows nothing.
+        if toldVisible { model.setVisible(false, conversation: conversationID, screen: leaseID) }
         #if DEBUG
         stopStillWatch()
         stopSendWatch(publish: false)
@@ -841,12 +843,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         MessagesObservation.track(self) { [weak self] in self?.modelChanged() }
         // Uploads and downloads move their rings only: nothing is measured again.
         MessagesObservation.track(self) { [weak self] in self?.updateTransfers() }
+        watchWindow()
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         header.crossfade(with: transitionCoordinator, appearing: true)
         isInNavigation = true
+        isWindowAway = false
         updateVisibility()
         reloadDraft()
         // Plain Team: its key and the kill switch are read again when the chat shows (§8.6).
@@ -858,6 +862,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        tellVisible()
         // Back from a place (Settings, a sheet): the cards show its value and state as they are
         // now (a value is not part of the context, so they redraw whatever it says).
         helpPlacesMayHaveChanged(force: true)
@@ -933,13 +938,76 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     private var isInNavigation = false
+    /// The window went to the background: with two, the other keeps Plain active, and nobody reads
+    /// this one.
+    private var isWindowAway = false
+    private var toldVisible = false
+    private var hasLeftNavigation = false
+
+    #if DEBUG
+    private static let placeLog = Logger(subsystem: Signposts.subsystem, category: "chatScreens")
+    #endif
+
+    /// In a window, and in front in its navigation.
+    private var isInPlace: Bool {
+        !hasLeftNavigation && viewIfLoaded?.window != nil
+            && ((parent as? UINavigationController).map { $0.topViewController === self } ?? true)
+    }
+
+    /// What the model hears: on screen by UIKit's word and in fact. A screen that UIKit never told
+    /// it left is in no window, or no longer the one its navigation shows: it reads nothing, and
+    /// no receipt goes out for it.
+    private func tellVisible() {
+        let shows = isVisible && !isWindowAway && isInPlace
+        guard shows != toldVisible else { return }
+        toldVisible = shows
+        model.setVisible(shows, conversation: conversationID, screen: leaseID)
+    }
+
+    /// Both ways back count: a missed one would leave the chat unread on screen.
+    private func watchWindow() {
+        (view as? ConversationRootView)?.onWindow = { [weak self] in self?.placeMoved() }
+        for name in [UIScene.didEnterBackgroundNotification, UIScene.willEnterForegroundNotification, UIScene.didActivateNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(windowMoved), name: name, object: nil)
+        }
+    }
+
+    override func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        hasLeftNavigation = parent == nil
+        placeMoved()
+    }
+
+    /// It came into its window or its navigation, or left one. A fold or a turn may take the screen
+    /// out and put it back in one pass: leaving counts once that pass is over, so the server hears
+    /// nothing and nothing is read twice.
+    private func placeMoved() {
+        guard !isInPlace else { return tellVisible() }
+        guard toldVisible else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.toldVisible, !self.isInPlace else { return }
+            #if DEBUG
+            // UIKit said it came and never that it left: the next one names its way here.
+            if self.isVisible {
+                Self.placeLog.notice("chat screen dropped: window \(self.viewIfLoaded?.window != nil), parent \(self.parent != nil), left \(self.hasLeftNavigation), surface \(self.isSurfaceShown)")
+            }
+            #endif
+            self.tellVisible()
+        }
+    }
+
+    @objc private func windowMoved(_ notification: Notification) {
+        guard let scene = viewIfLoaded?.window?.windowScene, scene === notification.object as? UIScene else { return }
+        isWindowAway = notification.name == UIScene.didEnterBackgroundNotification
+        tellVisible()
+    }
 
     /// The model reads what arrives at once only while the conversation really shows.
     private func updateVisibility() {
         let visible = isInNavigation && isSurfaceShown
         guard visible != isVisible else { return }
         isVisible = visible
-        model.setVisible(visible, conversation: conversationID)
+        tellVisible()
         // Off screen, a scroll is over (UIKit may never report its end). Back on screen, one whose
         // end UIKit never reported is over too. Where it rests decides the place.
         if !visible { fingerOn = false }
@@ -5925,6 +5993,13 @@ final class JumpToLatestButton: UIControl {
 final class ConversationRootView: UIView {
     weak var readFirst: UIView?
     weak var readLast: UIView?
+    /// It came into a window, or left one.
+    var onWindow: (() -> Void)?
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        onWindow?()
+    }
 
     override var accessibilityElements: [Any]? {
         get {

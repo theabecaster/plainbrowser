@@ -418,7 +418,7 @@ public final class TabGalleryTransition {
             // finger moved the bars apart already: `apply` maps them to the progress.)
             let changes = {
                 self.offset = .zero
-                self.apply(progress: self.progress(of: end), crossfade: false, setsRing: false, setsControls: false)
+                self.apply(progress: self.progress(of: end), crossfade: false, setsRing: false, setsControls: false, setsBackdrop: end == .gallery)
             }
             // A Core Animation spring, moving from the first frame after the tap
             // (`Motion.galleryZoomSpring`). A reversal mid-flight adds to it from where it shows,
@@ -434,6 +434,12 @@ public final class TabGalleryTransition {
             let alpha: CGFloat = end == .page ? 0 : 1
             UIView.animate(end == .page ? Motion.galleryChromeLeave : Motion.galleryChromeArrive) {
                 for view in controls { view.alpha = alpha }
+            }
+            // The backdrop on its way out has a clock of its own: inside the zoom's spring it
+            // faded from the first frame, and the live page read as a gray second copy of its
+            // text beside the landing card.
+            if end == .page {
+                UIView.animate(Motion.galleryBackdropLeave) { self.gallery.setBackdropFade(0) }
             }
             // Both ways the run ends when the motion is visibly over (`gallery.show`,
             // `gallery.openTab`), not when Core Animation finishes the spring's sub-point tail.
@@ -675,7 +681,7 @@ public final class TabGalleryTransition {
 
     /// Lays everything out for `progress` (0 = page, 1 = card). Under Reduce Motion `progress`
     /// is the page's opacity instead, and nothing moves.
-    private func apply(progress: CGFloat, crossfade: Bool, setsRing: Bool = true, setsControls: Bool = true) {
+    private func apply(progress: CGFloat, crossfade: Bool, setsRing: Bool = true, setsControls: Bool = true, setsBackdrop: Bool = true) {
         let content = gallery.transitionContent
         if crossfade {
             setFrame(pageFrame, progress: 0)
@@ -742,7 +748,8 @@ public final class TabGalleryTransition {
         // The blurred backdrop comes and goes with the zoom, over the third of the way nearest
         // the page (where the moving page still covers most of what is under it): no dark edge
         // is left beside a page that has landed, and the page under never shows through for long.
-        gallery.setBackdropFade(t * 3)
+        // (A tap's way to the page times it apart: `Motion.galleryBackdropLeave`.)
+        if setsBackdrop { gallery.setBackdropFade(t * 3) }
     }
 
     private static let ringKey = "selectionRing"

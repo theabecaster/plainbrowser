@@ -191,7 +191,7 @@ public final class TabGalleryViewController: UIViewController {
         scrollView = scroll
         root.addInteraction(UIDropInteraction(delegate: self))
         // Like the app switcher: a tap or a swipe up on the space around the cards goes back to
-        // the tab on screen.
+        // the tab on screen, never to another mode (`backgroundTapped`).
         let backgroundTap = UITapGestureRecognizer(target: self, action: #selector(backgroundTapped))
         backgroundTap.delegate = self
         scroll.addGestureRecognizer(backgroundTap)
@@ -917,7 +917,7 @@ public final class TabGalleryViewController: UIViewController {
         reloadTabs(animated: false)
     }
 
-    /// Done, or the empty space: back to the tab on screen, by its card when it has one here.
+    /// Done, or the empty space around that tab's card: back to the tab on screen, by its card when it has one here.
     /// Opened over something that covered the page (`leavesToWhatItCovered`), back to that, as
     /// it was: no card zooms into a page that would not show.
     private func done() {
@@ -1270,6 +1270,30 @@ public final class TabGalleryViewController: UIViewController {
         return frame.union(other.thumbnailContainer.convert(other.thumbnailContainer.bounds, to: target))
     }
 
+    /// The page picture `id`'s card shows, if it shows one.
+    public func shownPicture(for id: UUID) -> UIImage? { cards[id]?.picture }
+
+    /// The face of `id`'s card when it has no picture (`SiteFaceView`), on its paper, for a page of
+    /// `size` zooming out of the card: the card's own proportions at the page's width, `top` down
+    /// from the page's top, where a picture would sit. Nil for a tab with no page.
+    public func siteFace(for id: UUID, size: CGSize, top: CGFloat) -> UIView? {
+        guard let item = items[id], item.url != nil else { return nil }
+        let card = cardSize(for: id)
+        let preview = CGSize(width: card.width, height: card.height - metrics.headerHeight)
+        guard preview.width > 0, preview.height > 0, size.width > 0 else { return nil }
+        let ground = UIView(frame: CGRect(origin: .zero, size: size))
+        ground.clipsToBounds = true
+        SiteFaceView.applyPaper(to: ground, isPrivate: item.isPrivate, style: SiteFaceView.pageStyle(around: view))
+        let face = SiteFaceView()
+        face.setWords(of: item)
+        let iconKey = faviconKey(for: item)
+        face.setIcon(pipeline.cached(iconKey), style: iconStyles[iconKey], host: item.host, isPrivate: item.isPrivate, isBlank: false)
+        face.setSize(preview, column: metrics.siteColumnShare)
+        face.magnify(size.width / preview.width, from: CGPoint(x: 0, y: top))
+        ground.addSubview(face)
+        return ground
+    }
+
     /// Whether `id`'s card is half of a split card: the shell zooms the whole split for it.
     public func isSplitCard(_ id: UUID) -> Bool { pairs[id] != nil }
     func splitPartner(of id: UUID) -> UUID? { pairs[id]?.partner }
@@ -1551,10 +1575,22 @@ extension TabGalleryViewController: UIGestureRecognizerDelegate {
         return velocity.y < 0 && CardSwipe.isLift(velocity: velocity)
     }
 
+    /// The space around the cards never changes the mode (owner, 2026-12-23): only a control that
+    /// says so does. An empty list has nothing to go back to, so there it does nothing.
     @objc func backgroundTapped() {
-        guard reorder == nil else { return }
-        Signposts.signposter.emitEvent(Signposts.galleryBack)
-        done()
+        guard reorder == nil, !items.isEmpty else { return }
+        // Over something that covers the page there is no page to change the mode of: back to that.
+        let onScreen = leavesToWhatItCovered || selectedID.map { items[$0] != nil } ?? false
+        let exit: GalleryEmptySpaceExit = onScreen ? .screen : dataSource.emptySpaceExit
+        switch exit {
+        case .screen:
+            Signposts.signposter.emitEvent(Signposts.galleryBack)
+            done()
+        case .tab(let id) where items[id] != nil:
+            Signposts.signposter.emitEvent(Signposts.galleryBack)
+            open(id)
+        case .tab, .nothing: break
+        }
     }
 
     @objc func backgroundSwiped(_ pan: UIPanGestureRecognizer) {

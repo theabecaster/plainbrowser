@@ -746,13 +746,9 @@ actor MessagesEngine: MessagesBackend {
             if let s = scope { yield &s.visibleTask } else { var scratch: Task<Void, Never>? = nil; yield &scratch }
         }
     }
-    var visibleConversation: ID16? {
-        get { scope?.visibleConversation }
-        set { scope?.visibleConversation = newValue }
-        _modify {
-            if let s = scope { yield &s.visibleConversation } else { var scratch: ID16? = nil; yield &scratch }
-        }
-    }
+    /// The conversations on screen now; the last shown is the one the countdowns ask for.
+    var visibleConversations: [ID16] { scope?.visibleConversations ?? [] }
+    var visibleConversation: ID16? { visibleConversations.last }
     var connection: MessagesConnection = .offline
     var pushToken: (token: Data, sandbox: Bool)?
     /// The Live Activities push-to-start token as the app last read it (countdowns tier B): nil
@@ -3107,10 +3103,11 @@ actor MessagesEngine: MessagesBackend {
                 await resume()
                 // Back from the background with a conversation still on screen: what came meanwhile
                 // is read, and its signal runs again.
-                if let visible = visibleConversation {
+                // One may leave, or Plain go again, while another is read.
+                for visible in visibleConversations where active && visibleConversations.contains(visible) {
                     await markRead(conversationID: visible.uuidString)
-                    startVisibleSignal()
                 }
+                startVisibleSignal()
             }
         } else {
             await withSession(orElse: ()) {

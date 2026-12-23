@@ -261,6 +261,8 @@ protocol MessagesBackend: Sendable {
     /// engine at a cold launch, and reads the queue for a conversation not stored yet. Nil when
     /// this account holds no such conversation.
     func conversationID(forPushThread thread: String) async -> String?
+    /// The message a push names by its chat and its place there, as it may show now.
+    func pushedMessage(conversationID: String, seq: UInt64) async -> PushedMessage
     /// Keeps an inline reply that could not be stored as a message: the conversation's draft, or,
     /// for a conversation not found yet, kept until a connection finds it. False: nothing kept it.
     func keepNotificationReply(_ text: String, conversationID: String?, pushThread: String) async -> Bool
@@ -307,7 +309,8 @@ protocol MessagesBackend: Sendable {
     func setDraft(_ text: String, mentions: [OutgoingMention], conversationID: String) async
     func markRead(conversationID: String) async
     /// The conversation is on screen (or left it): reads follow, and the server holds its pushes.
-    func setVisible(_ visible: Bool, conversationID: String) async
+    /// `order` counts what was said, over all conversations: an older word never undoes a newer.
+    func setVisible(_ visible: Bool, conversationID: String, order: Int?) async
     /// The composer has text the person is writing (call on every change), or no longer does.
     /// The engine decides when a signal goes (`TypingRules`), and to whom.
     func setTyping(_ typing: Bool, conversationID: String) async

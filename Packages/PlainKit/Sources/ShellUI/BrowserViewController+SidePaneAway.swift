@@ -116,7 +116,8 @@ extension BrowserViewController {
         if tabsUI.switcherGround != nil {
             // On the way out it is the picked tab's, which can be of the other mode.
             if target == 0 { UIView.performWithoutAnimation { colorSwitcherGround() } }
-            Motion.animate(Motion.galleryZoom, changes: { self.placeSwitcherGround(target) })
+            // With the backdrop over it, which leaves late (`galleryBackdropLeave`).
+            Motion.animate(target > 0 ? Motion.galleryZoom : Motion.galleryBackdropLeave, changes: { self.placeSwitcherGround(target) })
         }
         guard let stage = sidePaneUI.stage else { return }
         // Back from out of sight: from the edge of the column it returns to (the window may have

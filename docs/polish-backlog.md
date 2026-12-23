@@ -27,22 +27,9 @@ New items go under "Open" or "New".
 
 ### Tab switcher zoom (2026-12-22, switcher-no-pane)
 
-Both are older than that lane and the same with or without a side pane: read in the code, seen in
-its film of the open Duo (light), not filmed on `dev`.
-
-- **A gray second copy of the page while the switcher closes by a tap:** for about ten frames the
-  live page shows through beside the landing card. Cause: `TabGalleryTransition.apply` fades the
-  blurred backdrop over the last third of the way (`setBackdropFade(t * 3)`), which holds only when
-  a finger sets the pose frame by frame. A tap sets the end value once, inside the zoom's spring,
-  so the backdrop fades over the whole way, and a half-faded blur no longer blurs. Fix: give the
-  backdrop its own late fade in the tap run, as the bars have (`Motion.galleryChromeLeave`), and
-  move the even ground beside a pane (`placeSwitcherGround`) with it.
-- **A card with no picture opens as an empty white sheet:** its card shows the site's icon, title
-  and host on paper, but `BrowserViewController.cardPicture` draws only a stored picture and falls
-  back to plain `Palette.surface`; the live page under it is blank too until it has painted. Seen
-  with tabs that were put to sleep before they had a picture. Fix, in two steps: one view for the
-  card's face, taken out of `TabCardView` (`siteCard`) and drawn by both; then hold it over the
-  page until its first paint with the existing `PictureHold`.
+- **A page picked out of the switcher after a sleep is blank until it paints:** the zoom lands on the
+  card's face or picture, then the live page takes over before it has drawn anything. Fix: hold the
+  face over the page until its first paint with the existing `PictureHold` (switcher-card-face).
 
 ### Motion (2026-12-21, motion-audit)
 
@@ -307,6 +294,21 @@ its film of the open Duo (light), not filmed on `dev`.
   duo-inner-portrait at 48f13f17f), never again: 18 menu opens on dev and on the lane head, with
   the first responder logged (`BrowserViewController`, no text input, keyboard down;
   build/menu-keyboard-diag-proof/runs/diag.log, diag-lane.log). Watch for it in the device pass.
+- **A keyboard shows over Settings when a row's menu opens, seen only on simulators; the cause is
+  open** (settings-keyboard, 2026-12-23). Opening Appearance's menu raised it on the closed and the
+  open iPhone Duo and on the iPhone 17, on both test Macs, on `dev` before and after the Settings rows
+  changed; it goes after a choice. It comes and goes: the same steps showed it in two runs and not
+  in the third.
+  - Not the cause: a field (none has the focus, and no responder asked for it between Settings
+    opening and the keyboard), the launch search (the same with `-PlainNoLaunchSearch`), our
+    test-only keyboard patch (`TestKeyboard`; the same without it).
+  - iOS does post keyboard-will-show for it here, unlike in the runs docs/testing.md describes
+    ("A keyboard with no first responder").
+  - Not settled: whether an app with nothing of Plain in it gets it too. A window with one button
+    and its menu showed none, but in that run Plain's own menu showed none either.
+  - Next time it shows on a simulator, run both in the same launch order. On a phone, open
+    Settings, then Appearance: a keyboard there makes it Plain's bug, in 1.0 too.
+  - Pictures and logs: build/tidy-layouts-proof/keyboard-bug/.
 
 ### Open Copied Link (2026-12-09, copied-link-row design round)
 
@@ -669,3 +671,25 @@ Kept for the record, not to pick up: nothing here can be done with what the plat
   the system's own backing for them. It was there in the old grey private look too. With the tab row shown the bar is taller and it does not show.
   Fix if wanted: a bar that ends a few points lower there. Proof:
   build/private-look-proof/round3-duo/pl-10-sidebar-private.png.
+
+- **A video whose preparation failed is called too large** (files-video, 2026-12-23, open; read in
+  the code, not reproduced): `MediaPreparer.prepareVideo` drops an export's error, tries the next
+  size and ends as `tooLarge`. An export iOS interrupts in the background would read as a size
+  refusal. Fix: keep the last export's error, and offer Retry for it. Lane: media-send-feel.
+- **A chat's "on screen" said just before an account switch can reach the next account** (unread-stuck
+  review, 2026-12-23, open; the same before that change): the word goes to the engine on a task of its
+  own, and one that runs after the switch counts for the new account. It matters only for a group both
+  accounts are in, until that chat's screen goes. Fix: the word carries the session it was said in, and
+  the engine drops one of another session.
+
+- **What first left a chat's screen counted is not found** (unread-stuck, 2026-12-23, open; it no longer
+  matters for reading: each opening reads, and a screen out of sight counts nowhere). On the code
+  before the fix, none of these left one: a tap on a notice or notification (twice, over a hidden
+  chat, during another chat's push, during Back, while Messages closes), a held notice closed or
+  opened, Back and in again, a fold and an unfold, the switcher (`MessagesReadingTests`). Not tried:
+  a notification from outside Plain on a phone, and a tap or a held notice over a sheet:
+  a package test's window puts no sheet up, and a UI test can post a notice over one
+  (`-PlainInAppNotices`), but on made-up Messages (`MessagesFixtureModel`) that read at each opening
+  and count no screens, so it could not fail. Fix: let that model count its screens and show the
+  number to a UI test. A Debug build logs "chat screen dropped" (category
+  `chatScreens`) when a screen goes that UIKit never said had left: start there.

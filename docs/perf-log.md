@@ -785,3 +785,17 @@ Test iPhone (14 Pro, 120 Hz, optimized build), three stickers with fixed seeds. 
 - 0 hitches in 5 scrolls while it leaves, and in 5 each with and without a sticker.
 - CPU per frame 0.1 to 0.2 ms. Its whole leaving is solved once, off the main thread, in 70 ms.
 - The cost follows the pixels of the drawn area, not the sheet's: about 1 ms for each million.
+
+## The sticker falls off the bottom (2026-12-23, lane `notice-fall`)
+
+GPU time of one frame of the fall, drawn by the app's shader on test Mac 1 (M6), two rounds, middle
+of five passes. The drawn area now reaches the window's bottom edge; before, it ended 190 pt under
+the sticker.
+
+| Screen | Before: middle / worst | Now: middle / worst |
+|---|---|---|
+| iPhone 17 (402 × 874 at 3×) | 0.24 / 0.60 ms | 0.51 / 0.78 ms |
+| Open Duo (600 × 669 at 3×) | 0.28 / 0.59 ms | 0.54 / 0.85 ms |
+| iPad (600 × 1376 at 2×) | 0.14 / 0.35 ms | 0.45 / 0.76 ms |
+
+About twice the time, on a Mac's GPU. A frame at 120 a second has 8.3 ms. Not measured on a phone yet.

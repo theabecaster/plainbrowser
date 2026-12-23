@@ -476,6 +476,7 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
             func made(_ u: NoticeStickerUniforms, _ name: String, _ points: [SIMD4<Float>]? = nil) -> Frame {
                 var u = u
                 u.bend.w = 1 - Float(min(max((time - s.changed) / Self.crossing, 0), 1))
+                u.made.w = u.sheet.y * Float(s.old.texture.height) / Float(max(s.picture.texture.height, 1))
                 return Frame(uniforms: u, points: points, picture: s.picture.texture, old: s.old.texture, name: name)
             }
             func made(_ phase: NoticeStickerMotion.Phase, _ name: String) -> Frame {

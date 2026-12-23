@@ -65,9 +65,27 @@ struct LargeTextFitTests {
         }
     }
 
-    @Test(arguments: [UIContentSizeCategory.large, .extraExtraExtraLarge])
-    func theQuestionKeepsItsIconAndRowOfAnswersAtNormalSizes(category: UIContentSizeCategory) throws {
-        let (window, card) = try card(category, width: 235)
+    /// Beside a side pane the open Duo's pill is 119 pt: the answers stand one over the other sooner
+    /// than one breaks inside. At the largest size, 353 pt is that pane's page: the answers
+    /// missed one row by a few points.
+    @Test(arguments: [(UIContentSizeCategory.large, CGFloat(160)), (.large, 235), (.large, 353), (.extraExtraExtraLarge, 160),
+                      (.extraExtraExtraLarge, 235), (.extraExtraExtraLarge, 300), (.accessibilityExtraLarge, 345),
+                      (.accessibilityExtraLarge, 349), (.accessibilityExtraLarge, 353), (.accessibilityExtraLarge, 357), (.accessibilityExtraLarge, 361)])
+    func theAnswersStayWhole(category: UIContentSizeCategory, width: CGFloat) throws {
+        let (window, card) = try card(category, width: width)
+        defer { window.isHidden = true }
+        for button in all(UIButton.self, in: card) {
+            let label = try #require(button.titleLabel)
+            let text = try #require(label.text)
+            let whole = NSAttributedString(string: text, attributes: [.font: label.font!]).size()
+            #expect(label.bounds.width + 0.5 >= whole.width && label.bounds.height < 1.5 * whole.height, "\(text) in \(label.bounds.size)")
+            #expect(card.bounds.contains(button.convert(button.bounds, to: card)), "\(text) is on the card")
+        }
+    }
+
+    @Test(arguments: [(UIContentSizeCategory.large, CGFloat(235)), (.extraExtraExtraLarge, 300)])
+    func theQuestionKeepsItsIconAndRowOfAnswersAtNormalSizes(category: UIContentSizeCategory, width: CGFloat) throws {
+        let (window, card) = try card(category, width: width)
         defer { window.isHidden = true }
         let buttons = all(UIButton.self, in: card)
         #expect(buttons.count == 2)

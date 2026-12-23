@@ -75,6 +75,28 @@ import UIKit
         #expect(browser.sidePaneUI.stage?.isUserInteractionEnabled == true)
     }
 
+    /// A tab with no picture leaves its card with the card's own face, never as an empty sheet.
+    @Test func aCardWithNoPictureZoomsWithItsOwnFace() async throws {
+        let world = try await World.make()
+        defer { world.end() }
+        let browser = world.browser
+        browser.presentGallery(source: "test")
+        await world.landSwitcher(at: .gallery)
+        #expect(browser.session.pool.thumbnails.cachedThumbnail(for: world.other) == nil)
+        browser.galleryOpenTab(world.other)
+        try #require(browser.tabsUI.galleryTransition != nil)
+        func words(in view: UIView) -> [String] {
+            ((view as? UILabel)?.text).map { [$0] } ?? view.subviews.flatMap(words)
+        }
+        // The moving page is a view of the window's own, beside the switcher's; the face held over
+        // the page at rest (`CardFaceHold`) is not it.
+        let moving = browser.view.subviews.filter {
+            $0 !== browser.tabsUI.gallery?.view && $0 !== browser.chromeGlass && !browser.webContainer.isDescendant(of: $0)
+        }
+        #expect(moving.flatMap(words).contains("example.com"))
+        await world.landSwitcher(at: .page)
+    }
+
     /// One motion: the pane is as far out as the switcher is in, under a finger too.
     @Test func thePaneFollowsTheSwitchersProgress() async throws {
         let world = try await World.make()
@@ -430,7 +452,7 @@ import UIKit
         let browser: BrowserViewController
         let window: BrowserWindow
         let first: TabID
-        private let other: TabID
+        let other: TabID
         private let previousModel = MessagesEntry.debugModelOverride
         private let previousService = MessagesEntry.service
 

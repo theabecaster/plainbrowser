@@ -43,6 +43,48 @@ import Testing
         await pair.stop()
     }
 
+    /// A push names its message by its place in the chat: that message's line, never another
+    /// unread one's, and no line at all while it is hidden (docs/research/in-app-notices.md).
+    @Test func aPushsMessageIsFoundByItsPlaceAndKeepsItsHide() async throws {
+        let pair = try await Pair.make()
+        let c = pair.conversation, ben = pair.ben.engine
+        func seq(_ id: String) async throws -> UInt64 {
+            let store = try #require(await ben.store), client = try #require(ID16(uuidString: id)).bytes
+            return UInt64(try #require(try await store.read { db in try db.int("SELECT seq FROM message WHERE client_id = ?", [client]) }))
+        }
+        let first = await pair.ana.send("first", in: c), second = await pair.ana.send("second", in: c)
+        let photo = Identifiers.makeClientID(nowMs: await pair.ana.engine.nowMs).uuidString
+        let card = MessageCard(url: URL(string: "https://example.com/post/1")!, title: "A post")
+        #expect(await pair.ana.engine.send(OutgoingMessage(text: "", card: card), id: photo, sentAt: Date(), conversationID: c))
+        try await eventually("ben has all three") { await ben.messages(conversationID: c, limit: 50).items.contains { $0.id == photo } }
+        let (one, two, three) = (try await seq(first), try await seq(second), try await seq(photo))
+        let firstID = try #require(ID16(uuidString: first)), secondID = try #require(ID16(uuidString: second)), cardID = try #require(ID16(uuidString: photo))
+
+        #expect(await ben.pushedMessage(conversationID: c, seq: one) == .message(firstID, line: "first", carriesMedia: false))
+        #expect(await ben.pushedMessage(conversationID: c, seq: two) == .message(secondID, line: "second", carriesMedia: false))
+        #expect(await ben.pushedMessage(conversationID: c, seq: three) == .message(cardID, line: "A post", carriesMedia: true))
+        #expect(await ben.pushedMessage(conversationID: c, seq: three + 1) == .missing)
+        #expect(await ben.pushedMessage(conversationID: "00000000-0000-7000-8000-00000000dead", seq: one) == .missing)
+
+        // Hide Media and a hidden message hold back their own message only.
+        await ben.setHidesMedia(true, conversationID: c)
+        await ben.setHidden(true, messageID: second, conversationID: c)
+        #expect(await ben.pushedMessage(conversationID: c, seq: three) == .message(cardID, line: nil, carriesMedia: true))
+        #expect(await ben.pushedMessage(conversationID: c, seq: two) == .message(secondID, line: nil, carriesMedia: false))
+        #expect(await ben.pushedMessage(conversationID: c, seq: one) == .message(firstID, line: "first", carriesMedia: false))
+
+        let own = await pair.ben.send("mine", in: c)
+        try await eventually("ana has it") { await pair.ana.texts(in: c).contains("mine") }
+        #expect(await ben.pushedMessage(conversationID: c, seq: try await seq(own)) == .over, "one's own")
+
+        // Read on any device: over.
+        let store = try #require(await ben.store)
+        try await store.write { db in try db.execute(sql: "UPDATE conversation SET read_seq = ?", arguments: [Int64(two)]) }
+        #expect(await ben.pushedMessage(conversationID: c, seq: two) == .over)
+        #expect(await ben.pushedMessage(conversationID: c, seq: three) != .over)
+        await pair.stop()
+    }
+
     @Test func hideMediaNamesTheKindInTheList() async throws {
         let pair = try await Pair.make()
         let c = pair.conversation

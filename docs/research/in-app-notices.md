@@ -114,7 +114,7 @@ The push path decides, once. The card reads the notification iOS hands the app a
 
 ## The sticker
 
-One sheet bent on the GPU (`NoticeStickerMotion`, `NoticeStickerShader`), lit as the splash's paper is. The words are drawn once on the main thread, their paper made on another, and every frame on the renderer's own. It is drawn only while something moves.
+One sheet bent on the GPU (`NoticeStickerMotion`, `NoticeStickerShader`), lit as the splash's paper is. The words are drawn once on the main thread, their paper made on another, and every frame on the renderer's own. It is drawn only while something moves. What all stickers share is built when a launch's first notice comes: on an iPhone 14 Pro that takes 0.19 s, and the first sticker shows 0.36 s after its push instead of 0.21 s (2026-12-23). Nobody can see that wait, so nothing is built ahead.
 
 | Moment | What happens | Why |
 |---|---|---|

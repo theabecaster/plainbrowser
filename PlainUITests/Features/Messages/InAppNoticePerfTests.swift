@@ -29,10 +29,13 @@ final class InAppNoticePerfTests: XCTestCase {
         XCTAssertTrue(page.staticTexts["Long Read"].firstMatch.waitForExistence(timeout: 20), "the page")
         let card = app.descendants(matching: .any)["inAppNotice"].firstMatch
 
-        // The first of a launch builds what every sticker shares, and may come after the flicks.
+        // A launch hears no notice until Messages has started: the first is asked for until it comes.
         if notice {
-            Self.post(4)
-            XCTAssertTrue(card.waitForExistence(timeout: 10))
+            for _ in 0..<20 where !card.exists {
+                Self.post(4)
+                _ = card.waitForExistence(timeout: 1)
+            }
+            XCTAssertTrue(card.exists, "the first notice")
             Self.post(99)
             XCTAssertTrue(card.waitForNonExistence(timeout: 5))
         }

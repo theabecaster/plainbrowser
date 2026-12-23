@@ -13,9 +13,9 @@ final class InAppNoticeCaptureTests: XCTestCase {
         executionTimeAllowance = 900
     }
 
-    func testCaptureStickerLight() throws { try film(.light) }
-    func testCaptureStickerDark() throws { try film(.dark) }
-    func testCaptureStickerPrivate() throws { try film(.light, isPrivate: true) }
+    // The row says the appearance: set from here, it does not reach the app.
+    func testCaptureSticker() throws { try film() }
+    func testCaptureStickerPrivate() throws { try film(isPrivate: true) }
 
     /// Every state of the card, for the state sheet. The row says the appearance, the text size
     /// and the language.
@@ -133,15 +133,11 @@ final class InAppNoticeCaptureTests: XCTestCase {
         pause(0.3)
     }
 
-    private func film(_ appearance: XCUIDevice.Appearance, isPrivate: Bool = false) throws {
+    private func film(isPrivate: Bool = false) throws {
         let server = try TestServer()
         try server.start()
         defer { server.stop() }
-        // Put back what the row set, or the tests after this one run in the wrong appearance.
-        let rowAppearance = XCUIDevice.shared.appearance
-        XCUIDevice.shared.appearance = appearance
-        defer { XCUIDevice.shared.appearance = rowAppearance }
-        let name = "sticker-\(isPrivate ? "private" : appearance == .dark ? "dark" : "light")"
+        let name = isPrivate ? "sticker-private" : "sticker"
         let app = XCUIApplication.introSeen()
         let page = "http://" + server.address("/article")
         app.launchArguments += [

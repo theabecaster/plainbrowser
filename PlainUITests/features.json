@@ -800,7 +800,8 @@
         "Packages/PlainKit/Sources/PerfSignposts/Signposts+InAppNotices.swift"
       ],
       "classes": [
-        "InAppNoticeCaptureTests"
+        "InAppNoticeCaptureTests",
+        "InAppNoticePerfTests"
       ]
     },
     "store-listing": {

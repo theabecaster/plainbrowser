@@ -157,7 +157,12 @@ import UniformTypeIdentifiers
         var now: URL?
         func viewerTile(for item: MediaViewerItem) -> ChatMediaTile? { nil }
         func viewerHide(_ item: MediaViewerItem?) {}
-        func viewerFile(for item: MediaViewerItem) -> URL? { now }
+        /// The pages that looked for their file.
+        var asked: Set<String> = []
+        func viewerFile(for item: MediaViewerItem) -> URL? {
+            asked.insert(item.media.id)
+            return now
+        }
         func viewerSetChrome(visible: Bool) {}
     }
 
@@ -256,6 +261,42 @@ import UniformTypeIdentifiers
         #expect(playback.time < playback.duration && playback.time > 9)
         try page(viewer).stop()
         #expect(!viewer.chromeShownForTest && viewer.view.subviews.contains { $0 is VideoRow && $0.isHidden })
+    }
+
+    /// The last of several pages: a turn keeps its page, and the video in it goes on. No page from
+    /// further back is made on the way: it could take the playing one's cell, which UIKit does only
+    /// some of the time, so the pages asked for are what is checked.
+    @Test func aPlayingVideoGoesOnWhenTheScreenTurns() async throws {
+        let folder = try Folder()
+        let film = try folder.copy(await FixtureMedia.video(), as: "film.mp4"), source = Source()
+        source.now = film
+        let items = (0..<8).map { at in
+            MediaViewerItem(
+                media: ChatMedia(id: "v\(at)/0", index: 0, kind: .video, aspect: 16.0 / 9, file: film, durationSeconds: 2),
+                message: UUID(), sender: "Ana", date: Date()
+            )
+        }
+        let viewer = MediaViewerController(items: items, index: 7, source: source, pictures: ChatMediaPictures())
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = viewer
+        window.isHidden = false
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        let last = { viewer.pagesView.cellForItem(at: IndexPath(item: 7, section: 0)) as? MediaViewerPage }
+        viewer.pagesView.layoutIfNeeded()
+        let playing = try #require(last())
+        playing.playForTest()
+        #expect(playing.isPlaying)
+        for size in [CGSize(width: 844, height: 390), CGSize(width: 390, height: 844)] {
+            source.asked = []
+            viewer.view.frame = CGRect(origin: .zero, size: size)
+            viewer.view.setNeedsLayout()
+            viewer.view.layoutIfNeeded()
+            #expect(viewer.pagesView.bounds.height == size.height, "it turned")
+            #expect(playing.isPlaying && last() === playing, "at \(size)")
+            #expect(source.asked.isSubset(of: ["v6/0", "v7/0"]), "at \(size): \(source.asked.sorted())")
+        }
+        playing.stop()
     }
 
     @Test func aVideoThatCannotPlaySaysSo() async throws {

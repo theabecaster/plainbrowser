@@ -35,9 +35,9 @@ nonisolated struct NoticeStickerMotion: Sendable {
     var middle: SIMD2<Float>
     var isDark = false
 
-    /// How far its free end stands off the page as it comes, bent from its backing sheet (points).
+    /// How far its free end is curled up as it comes, bent from its backing sheet (radians).
     /// 0: the first film's arrival, kept while the two are compared.
-    var bent: Float = 105
+    var bent: Float = 1.25
     /// It touches with one edge, is smoothed on toward the other, and its last corner sticks.
     static let lands = 0.12
     static let smoothed = 0.36
@@ -129,7 +129,8 @@ nonisolated struct NoticeStickerMotion: Sendable {
         var u = NoticeStickerUniforms(
             view: Self.four(area, 900, isDark ? (bent > 0 ? 0.55 : 0) : 1), sheet: Self.four(sheet, radius, 6), curl: .zero, curl2: SIMD4(0, 0.25, age, 1),
             bend: SIMD4(1, 0, 0, 0), press: Self.four(landsAt, 1000, 0), touch: SIMD4(touch, 0),
-            row0: .zero, row1: .zero, row2: .zero, light: SIMD4(-0.1 + 0.08 * age, -0.12, isDark ? 1.5 : 1, 1)
+            row0: .zero, row1: .zero, row2: .zero, light: SIMD4(-0.1 + 0.08 * age, -0.12, isDark ? 1.5 : 1, 1),
+            made: SIMD4(5, 0, bent > 0 ? 1 : 0, 0)
         )
         // The corner's lift: it reaches in as it ages, and stands up more.
         let old = age / Self.oldest
@@ -210,10 +211,13 @@ nonisolated struct NoticeStickerMotion: Sendable {
         let p = Float(min(max((t - Self.lands) / (Self.smoothed - Self.lands), 0), 1))
         let run = 1 - pow(1 - p, 1.7)
         depth = (whole - Self.lastCorner) * (1 - run) + Self.lastCorner * (1 - Self.ease((t - Self.smoothed) / (Self.stuck - Self.smoothed)))
-        // One even bend, as high at its free end as what is still loose allows.
-        let high = bent * pow(depth / whole, 0.85) * (1 + 0.2 * left)
-        roll = depth > 0.01 ? 2 * high / (depth * depth) : 1
-        most = 1.1
+        // Nearly flat by the line and curled up at its free end, however much is still loose; the
+        // last corner a little less.
+        let curled = bent * (0.65 + 0.35 * min(depth / 160, 1))
+        roll = depth > 0.01 ? 2 * curled / depth : 1
+        most = 1.5
+        u.made.x = max(depth, 1)
+        u.made.y = min(depth / Self.lastCorner, 1)
         at.z = 34 * left
         turnZ = tilt + (cameTilted - tilt) * left
         u.light.w = Float(min(t / 0.05, 1))

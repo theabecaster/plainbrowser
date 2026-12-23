@@ -10,7 +10,7 @@ let out = URL(fileURLWithPath: CommandLine.arguments[1])
 let device = MTLCreateSystemDefaultDevice()!, queue = device.makeCommandQueue()!
 let library = try device.makeLibrary(source: noticeStickerShaderSource, options: nil)
 let scale: CGFloat = 3
-let area = CGSize(width: 402, height: 250), card = CGSize(width: 386, height: 65), radius: CGFloat = 22
+let area = CGSize(width: 402, height: 340), card = CGSize(width: 386, height: 65), radius: CGFloat = 22
 let cardMiddle = CGPoint(x: 201, y: 66 + 32.5)
 
 func color(_ hex: Int, _ a: CGFloat = 1) -> NSColor {
@@ -195,7 +195,7 @@ func motion(_ look: Look, dark: Bool, seed: UInt64 = 11) -> NoticeStickerMotion 
         area: SIMD2(Float(area.width), Float(area.height)), sheet: SIMD2(Float(card.width), Float(card.height)), radius: Float(radius),
         middle: SIMD2(Float(cardMiddle.x - area.width / 2), Float(cardMiddle.y - area.height / 2)), isDark: dark, seed: seed
     )
-    m.bent = look == .today ? 0 : look == .gentle ? 55 : 105
+    m.bent = look == .today ? 0 : look == .gentle ? 0.95 : 1.25
     return m
 }
 

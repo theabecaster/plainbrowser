@@ -23,6 +23,9 @@ nonisolated struct NoticeStickerUniforms {
     var row2: SIMD4<Float>
     /// Where the sheen lies, how dark a shadow gets, how much of the sticker shows.
     var light: SIMD4<Float>
+    /// How long the lift takes to reach its even roll, how much its line shades as the sheet is
+    /// smoothed on, how clear the cut's edge is on a white page.
+    var made: SIMD4<Float>
 }
 
 nonisolated enum NoticeStickerMesh {
@@ -42,7 +45,7 @@ constant uint COLUMNS = \(NoticeStickerMesh.columns);
 constant uint ROWS = \(NoticeStickerMesh.rows);
 
 struct Uniforms {
-    float4 view, sheet, curl, curl2, bend, press, touch, row0, row1, row2, light;
+    float4 view, sheet, curl, curl2, bend, press, touch, row0, row1, row2, light, made;
 };
 
 // Where a point of the flat sheet is once the sheet has rolled, bent and turned.
@@ -59,9 +62,10 @@ static float3 placed(float2 q, constant Uniforms &u, thread float &turn) {
         float k = u.curl.w * (1.0 + u.curl2.y * clamp(t / (0.5 * dot(abs(along), u.sheet.xy)), -1.0, 1.0));
         // It leaves the page gently, the turn growing with s squared, then rolls evenly up to its
         // most, then runs straight. Only the gentle start needs steps.
-        const float ease = 5.0;
-        float x = 0.0, z = 0.0, from = min(s, ease), step = from / 8.0;
-        for (int i = 0; i < 8; i++) {
+        // As it comes the whole loose part is that start: nearly flat by the line, curled at its end.
+        float ease = u.made.x;
+        float x = 0.0, z = 0.0, from = min(s, ease), step = from / 12.0;
+        for (int i = 0; i < 12; i++) {
             float m = (float(i) + 0.5) * step, a = min(k * m * m / (2.0 * ease), u.curl2.x);
             x += cos(a) * step;
             z += sin(a) * step;
@@ -146,6 +150,7 @@ fragment float4 shade_fragment(Shade in [[stage_in]], constant Uniforms &u [[buf
     // Stuck: a dark hairline on the side away from the light. Lifted: wide, soft and lighter.
     float h = in.z;
     float stuck = soft(outline(in.q - float2(0.3, 0.55), u.sheet.xy, u.sheet.z), 0.75) * exp(-0.6 * h);
+    stuck = max(stuck, u.made.z * 0.5 * soft(outline(in.q, u.sheet.xy, u.sheet.z) - 0.35, 0.45) * exp(-0.6 * h));
     float wide = soft(outline(in.q, u.sheet.xy, u.sheet.z), 0.7 + 0.36 * h) * (1.0 - exp(-0.45 * h)) / (1.0 + 0.03 * h);
     wide *= smoothstep(0.0, 2.0 * (0.7 + 0.36 * h), in.fold);
     float a = 1.0 - (1.0 - 0.42 * stuck) * (1.0 - 0.26 * wide);
@@ -219,6 +224,10 @@ fragment float4 sheet_fragment(Sheet in [[stage_in]], bool facing_ [[front_facin
             float2 hangs = at + u.curl.xy * (M_PI_F * R - 2.0 * past);
             color *= 1.0 - 0.32 * soft(outline(hangs, u.sheet.xy, u.sheet.z), 0.5 * R) * (1.0 - smoothstep(0.2, 0.9, in.turn));
         }
+        // The valley the loose part rises from keeps some light; the rise catches it.
+        float valley = smoothstep(0.0, 0.16, in.turn) * (1.0 - smoothstep(0.16, 0.62, in.turn));
+        color *= 1.0 - u.made.y * 0.105 * valley * float3(0.9, 1.0, 1.2);
+        color *= 1.0 - u.made.y * 0.13 * smoothstep(0.85, 1.35, in.turn);
         // The room in a satin surface: a broad window, broken by the ripples, stronger where the
         // sheet turns to it.
         float3 r = reflect(float3(0.0, 0.0, -1.0), n);

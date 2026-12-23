@@ -37,6 +37,19 @@ enum SearchSheetGeometry {
         1 - min(max(progress / barFadeEnd, 0), 1)
     }
 
+    /// Cancel's opacity beside a top bar's field: it stands where the bar's buttons were, so it
+    /// comes once they are gone.
+    static func cancelAlpha(progress: CGFloat) -> CGFloat {
+        min(max((progress - barFadeEnd) / 0.3, 0), 1)
+    }
+
+    /// The resting site's name and the open field's text at `progress`: one goes, then the other
+    /// comes.
+    static func words(progress: CGFloat) -> (host: CGFloat, field: CGFloat) {
+        let turn: CGFloat = 0.2
+        return (1 - min(max(progress / turn, 0), 1), min(max((progress - turn) / 0.3, 0), 1))
+    }
+
     /// The progress under a finger that has moved `translation` points down from where it took
     /// the sheet at `start`, over a `travel`-point move. It never passes fully open: a pull up on
     /// the open sheet has nowhere to go.

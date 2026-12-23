@@ -378,7 +378,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         let inner = min(1, max(0, (p - 0.05) / 0.3))
         content.alpha = inner
         grabber.alpha = inner
-        cancelButton.alpha = inner
+        cancelButton.alpha = placement.style == .dropdown ? SearchSheetGeometry.cancelAlpha(progress: p) : inner
         switch placement.style {
         case .sheet:
             card.transform = CGAffineTransform(translationX: 0, y: placement.travel * (1 - p))

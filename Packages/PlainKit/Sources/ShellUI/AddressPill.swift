@@ -2454,7 +2454,7 @@ final class AddressPill: UIView {
     /// animation block to cross over with the move.
     func setEditing(_ editing: Bool) {
         isEditing = editing
-        // The host and the full address swap at once: crossfading them reads as doubled text.
+        // At once here; while the search sheet moves, `setFocusProgress` has them take turns.
         UIView.performWithoutAnimation {
             hostLabel.alpha = editing ? 0 : 1
             textField.alpha = editing ? 1 : 0
@@ -2750,9 +2750,14 @@ final class AddressPill: UIView {
     /// (`RenderedMotion`).
     var movingLayers: [CALayer] { [layer, rim.layer] + glass.contentView.subviews.filter { $0 !== rim }.map(\.layer) }
 
-    /// The focus rim follows the sheet's progress (0 resting, 1 open): alpha only.
+    /// The focus rim and the words follow the sheet's progress (0 resting, 1 open): alpha only.
+    /// The site's name goes, then the address comes, never both: over each other they read as
+    /// doubled text.
     func setFocusProgress(_ progress: CGFloat) {
         rim.alpha = min(max(progress, 0), 1)
+        let words = SearchSheetGeometry.words(progress: progress)
+        if hostLabel.alpha != words.host { hostLabel.alpha = words.host }
+        if textField.alpha != words.field { textField.alpha = words.field }
         // Drawn for the glass's size as it starts to show.
         updateRimShape()
     }

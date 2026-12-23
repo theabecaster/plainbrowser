@@ -275,14 +275,16 @@ public final class OnCircle: UIView {
         }
     }
 
-    /// The spring's values as keyframes, not a `CASpringAnimation`: a frame drawn before the commit's
-    /// own time shows a spring's end, whatever its `fillMode` (iOS 27.2: the outline flashed for one
-    /// frame as Messages turned off); keyframes show their start. The hole can undo a scale exactly too.
+    /// The spring's values as keyframes, begun at the tap's own moment. With no `beginTime` a turn
+    /// begins at its commit, and a frame drawn for a moment before that showed where it ends, spring
+    /// or keyframes, whatever the `fillMode` (iOS 27.2: the outline flashed for one frame as Messages
+    /// turned off beside a page). Keyframes, so the hole can undo a scale exactly.
     private func add(_ keyPath: String, _ values: [Any], to layer: CALayer, as key: String? = nil) {
         let turn = CAKeyframeAnimation(keyPath: keyPath)
         turn.values = values
         turn.duration = turning?.lasts ?? Self.turnLasts
         turn.fillMode = .backwards
+        turn.beginTime = layer.convertTime(turning?.began ?? CACurrentMediaTime(), from: nil)
         turn.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
         layer.add(turn, forKey: key ?? keyPath)
         turning?.parts.append((layer, key ?? keyPath, turn))

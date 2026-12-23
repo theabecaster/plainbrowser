@@ -61,8 +61,7 @@ import UIKit
         }
     }
 
-    /// The first frame of a turn is the look it starts from: nothing in it is a spring, which shows
-    /// its end in a frame drawn before it begins.
+    /// The first frame of a turn is the look it starts from: every part has begun by then.
     @Test func aTurnStartsWithTheLookItLeaves() throws {
         guard !Motion.prefersCrossfade else { return }
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
@@ -80,7 +79,7 @@ import UIKit
         #expect(Set(keys) == ["bounds", "cornerRadius", "position"])
         for key in keys {
             let turn = try #require(mask.animation(forKey: key) as? CAKeyframeAnimation, "\(key)")
-            #expect(turn.fillMode == .backwards)
+            #expect(turn.beginTime > 0 && turn.beginTime <= mask.convertTime(CACurrentMediaTime(), from: nil))
         }
         let radii = try #require((mask.animation(forKey: "cornerRadius") as? CAKeyframeAnimation)?.values as? [CGFloat])
         #expect(radii.first == circle.discFrame.width / 2)

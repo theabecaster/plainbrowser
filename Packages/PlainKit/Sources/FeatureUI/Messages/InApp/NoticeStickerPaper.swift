@@ -36,9 +36,9 @@ nonisolated struct NoticeStickerPaper: Sendable {
     /// The air: on its broad side by the square of its speed, along it a little, and never still.
     private static let broad: Float = 0.0045, along: Float = 1.05, draught: Float = 190
     /// The glue: how soft, how strong against lifting and sliding, how fast it gives when loaded.
-    private static let glueGive: Float = 2.5e-5, lifts: Float = 9, slides: Float = 60, gives: Float = 4
+    private static let glueGive: Float = 2.5e-5, lifts: Float = 9, slides: Float = 60, gives: Float = 4.6
     /// The more of it hangs, the harder it pulls at what still holds: the peel runs away.
-    private static let urges: Float = 18
+    private static let urges: Float = 38
     /// What the last corner holds, in weights of one point: more than the sheet's, so it swings.
     private static let holds: Float = 265
     /// How tightly a dry corner curls, how far in, and how lazily all loose paper does.
@@ -88,7 +88,7 @@ nonisolated struct NoticeStickerPaper: Sendable {
             dry[k] = simd_clamp(1 - from / Self.dryReach, .zero, .one)
             patch[k] = uneven() * spread[i]
             let near = simd_clamp(from / SIMD3(52, 42, 34), .zero, .one), tired = (SIMD3(0.22, 0.24, 0.12) + SIMD3(0.78, 0.76, 0.88) * near).min()
-            lift[k] = Self.lifts * g * patch[k] * (1.25 - 0.45 * (0.5 + far * q.x / sheet.x)) * tired
+            lift[k] = Self.lifts * g * patch[k] * (1.05 - 0.1 * (0.5 + far * q.x / sheet.x)) * tired
             slide[k] = Self.slides * g * patch[k]
             dried[k] = near.min() < 0.8
             rim[k] = (i == 0 || j == 0 || i == nx - 1 || j == ny - 1) && from.min() < 22
@@ -161,7 +161,7 @@ nonisolated struct NoticeStickerPaper: Sendable {
                         for i in stride(from: 1, to: nx - 1, by: 2) { keep(j * nx + i, j * nx + i + 1, hx, 0) }
                     }
                     var gone: [Int] = []
-                    let hangs = Float(n - left) / Float(n), gives = Self.gives * (1 + Self.urges * hangs * hangs)
+                    let hangs = Float(n - left) / Float(n), gives = Self.gives * (1 + Self.urges * hangs * hangs * hangs)
                     for k in 0..<n {
                         if stuck[k] {
                             x[k] -= (x[k] - rest[k]) * giveGlue

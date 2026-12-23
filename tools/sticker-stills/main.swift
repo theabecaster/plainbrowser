@@ -210,7 +210,7 @@ func film(dark: Bool) async throws {
     let writer = try AVAssetWriter(url: url, fileType: .mp4)
     let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
         AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: w, AVVideoHeightKey: full,
-        AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 30_000_000],
+        AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 6_200_000],
     ])
     let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
         kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: w, kCVPixelBufferHeightKey as String: full,

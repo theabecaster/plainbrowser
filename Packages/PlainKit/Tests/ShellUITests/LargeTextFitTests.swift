@@ -66,14 +66,28 @@ struct LargeTextFitTests {
     }
 
     /// Beside a side pane the open Duo's pill is 119 pt: the answers stand one over the other sooner
-    /// than one breaks inside. At the largest size, 353 pt is that pane's page: the answers
-    /// missed one row by a few points.
+    /// than one breaks inside. At the largest size the card is 387 pt there, a few points more than
+    /// the English answers need for one row.
     @Test(arguments: [(UIContentSizeCategory.large, CGFloat(160)), (.large, 235), (.large, 353), (.extraExtraExtraLarge, 160),
                       (.extraExtraExtraLarge, 235), (.extraExtraExtraLarge, 300), (.accessibilityExtraLarge, 345),
-                      (.accessibilityExtraLarge, 349), (.accessibilityExtraLarge, 353), (.accessibilityExtraLarge, 357), (.accessibilityExtraLarge, 361)])
+                      (.accessibilityExtraLarge, 349), (.accessibilityExtraLarge, 353), (.accessibilityExtraLarge, 357), (.accessibilityExtraLarge, 361), (.accessibilityExtraLarge, 371),
+                      (.accessibilityExtraLarge, 379), (.accessibilityExtraLarge, 387), (.accessibilityExtraLarge, 395)])
     func theAnswersStayWhole(category: UIContentSizeCategory, width: CGFloat) throws {
         let (window, card) = try card(category, width: width)
         defer { window.isHidden = true }
+        try expectWholeAnswers(card)
+        // The app lays it out more than once on its way to its width: no earlier one leaves a mark.
+        let across = try #require(card.constraints.first { $0.firstItem === card && $0.firstAttribute == .width && $0.secondItem == nil })
+        for other in [CGFloat(120), 250, 420] {
+            across.constant = other
+            window.layoutIfNeeded()
+            across.constant = width
+            window.layoutIfNeeded()
+            try expectWholeAnswers(card)
+        }
+    }
+
+    private func expectWholeAnswers(_ card: UIView) throws {
         for button in all(UIButton.self, in: card) {
             let label = try #require(button.titleLabel)
             let text = try #require(label.text)

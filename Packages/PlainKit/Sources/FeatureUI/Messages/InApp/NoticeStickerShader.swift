@@ -201,10 +201,12 @@ fragment float4 sheet_fragment(Sheet in [[stage_in]], bool facing_ [[front_facin
         float4 ink = picture.sample(s, uv, level(0.0));
         // The old words keep their size and their place from the top, so a name that stays does not
         // move as a second line makes the sheet taller. Only within the margins, where words are:
-        // the old sheet's edge never shows, and under it there was bare paper.
+        // the old sheet's edge never shows, and under it there was bare paper. A line the sheet no
+        // longer has room for ends with the last line it has, never cut through its letters.
         float y = in.q.y + 0.5 * u.sheet.y;
-        if (u.bend.w > 0.0 && abs(in.q.x) < 0.5 * u.sheet.x - 16.0 && y < u.sheet.y - 8.0) {
-            ink = mix(ink, before.sample(s, float2(uv.x, min(y, u.made.z - 8.0) / u.made.z), level(0.0)), u.bend.w);
+        if (u.bend.w > 0.0 && abs(in.q.x) < 0.5 * u.sheet.x - 16.0) {
+            float4 old = before.sample(s, float2(uv.x, min(y, u.made.z - 8.0) / u.made.z), level(0.0));
+            ink = mix(ink, old, u.bend.w * (1.0 - smoothstep(u.sheet.y - 15.0, u.sheet.y - 12.0, y)));
         }
         color = ink.rgb;
         // The paper alone dries and warms, never the words.

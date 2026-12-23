@@ -108,7 +108,8 @@ final class InAppNoticeCaptureTests: XCTestCase {
         report(app, card)
     }
 
-    /// "New message" under the chat's name, then the message's own words in the same sticker.
+    /// "New message" under the chat's name, then the message's own words in the same sticker: one
+    /// line to two. Then a shorter message: two lines to one. Run with `--record`.
     func testCaptureLateWords() throws {
         let (server, app, card) = try launch()
         defer { server.stop() }
@@ -122,6 +123,10 @@ final class InAppNoticeCaptureTests: XCTestCase {
         pause(0.8)
         attachMainScreen("late-after")
         report(app, card)
+        arrive(12)
+        XCTAssertTrue(card.wait(for: \.label, toEqual: "Ana Reyes, Platform 4, by the stairs", timeout: 5), card.label)
+        pause(0.8)
+        attachMainScreen("late-shorter")
     }
 
     /// Only the fall: over a page, then over a chat being typed in, with the keyboard up.

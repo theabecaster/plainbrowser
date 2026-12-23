@@ -71,7 +71,7 @@ nonisolated struct SplashImprintLook: Sendable, Equatable {
     private static func shade(_ c: SIMD3<Float>) -> SIMD3<Float> {
         let base = 1.3 - 0.5 * min(lightness(c) / 95, 1)
         let missing = 1 - c / max(c.max(), 0.01)
-        return (base * (1 + 2.2 * missing)).clamped(lowerBound: .zero, upperBound: SIMD3(repeating: 1.4))
+        return (base * (1 + 1.1 * missing)).clamped(lowerBound: .zero, upperBound: SIMD3(repeating: 1.35))
     }
 
     /// The light tone of a color: nearly white on a pale one, its own hue on a dark one.
@@ -241,7 +241,8 @@ nonisolated struct SplashImprintArt: Sendable {
 
     /// How much of the lit edge goes as the color comes in: as on the start screen's paper.
     static func sheenLeaves(_ theme: SplashTheme) -> Double {
-        (SplashGrain.isDark(theme) ? StartReliefArt.Look.night : .day).sheenLeaves
+        // A light that suits pale paper is too much on Paper's ink ring.
+        theme.hasInkRing ? 1 : (SplashGrain.isDark(theme) ? StartReliefArt.Look.night : .day).sheenLeaves
     }
 }
 

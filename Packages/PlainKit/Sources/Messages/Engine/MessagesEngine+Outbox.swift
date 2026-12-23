@@ -1112,6 +1112,8 @@ extension MessagesEngine {
         if changed {
             await publishAll()
             emit(.messagesChanged(conversationID: item.conversation.uuidString))
+            // Its upload's progress stood until the message itself said how it ended.
+            if item.kind == .message { emitTransfer(conversation: item.conversation.uuidString, message: item.clientID.uuidString, nil) }
             notifyCountdownDrained()
         }
         return true

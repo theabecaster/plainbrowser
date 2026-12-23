@@ -123,7 +123,7 @@ struct OverlayCenteringTests {
             })
             for held in browser.duo.top.pill where held.priority < .required { #expect(link.priority < held.priority, "\(held)") }
             #expect(abs(width(open: false) - rest) <= 0.5, "with the card")
-            #expect(abs(card.bounds.width - min(420, rest)) <= 0.5, "the card \(card.bounds.width), the pill \(rest)")
+            #expect(abs(card.bounds.width - min(420, max(rest, DarkPagesSuggestionView.narrowest))) <= 0.5, "the card \(card.bounds.width), the pill \(rest)")
             #expect(abs(width(open: true) - field) <= 0.5, "the field with the card")
             #expect(abs(width(open: false) - rest) <= 0.5)
             try expectMicrophone("with the card")

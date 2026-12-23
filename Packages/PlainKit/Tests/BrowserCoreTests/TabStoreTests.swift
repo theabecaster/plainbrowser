@@ -458,7 +458,7 @@ import Testing
         #expect(store.takeArchiveNotice(for: Profile.defaultID) == 0)
     }
 
-    /// The first pass after the default moved to a day: many tabs at once, all counted for the
+    /// A big pass: many tabs at once, all counted for the
     /// switcher's "N tabs archived · Show" notice, which says so once.
     @Test func aBigFirstPassIsCountedForTheNotice() async {
         let store = makeStore()

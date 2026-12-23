@@ -568,10 +568,59 @@ final class ChatMessageCell: UICollectionViewCell {
         // A row reused as a separator or a notice never shows the last bubble's spinner.
         footerSpinner.stopAnimating()
         footerGlyph.isHidden = true
+        sendingBarMessage = nil
+        sendingBar?.reset()
         bubbleView.alpha = 1
         body.alpha = 1
         alpha = 1
         transform = .identity
+    }
+
+    /// The bar under a photo, a video or a file on its way up, and the message it is of. When the
+    /// row says "Sent" or "Delivered" the bar fills and gives way to the word, in the same place.
+    private var sendingBar: ProgressBar?
+    private var sendingBarMessage: UUID?
+    #if DEBUG
+    var sendingBarForTest: ProgressBar? { sendingBar }
+    #endif
+
+    /// - Returns: whether the bar gives way now, so the word fades in.
+    private func showSendingBar(_ frame: CGRect?, message: ChatMessage, transfer: Double?) -> Bool {
+        guard let frame else {
+            if message.isCovered || coverPending {
+                // At once, a bar that fills and fades included.
+                sendingBarMessage = nil
+                sendingBar?.reset()
+            }
+            guard sendingBarMessage != nil else { return false }
+            // It fills only for a message the server has: one held for an accept, or waiting its
+            // turn again, never went.
+            let left = message.delivery == .sent || message.delivery == .delivered || message.delivery == .read
+            let gaveWay = sendingBarMessage == message.id && left && window != nil
+            sendingBarMessage = nil
+            if gaveWay { sendingBar?.finish() } else { sendingBar?.reset() }
+            return gaveWay
+        }
+        let bar = sendingBar ?? {
+            let bar = ProgressBar(track: Palette.paperHairline)
+            bar.layer.cornerRadius = CGFloat(FixedChoices.messagesSendingBarHeight) / 2
+            body.addSubview(bar)
+            sendingBar = bar
+            return bar
+        }()
+        bar.frame = frame
+        // A row that was a separator or a notice hid every part.
+        bar.isHidden = false
+        if sendingBarMessage != message.id {
+            sendingBarMessage = message.id
+            bar.begin()
+            // Where it stands already, for a row that comes into view: put there, not run there.
+            bar.setProgress(transfer ?? (message.itemsAreUp ? FixedChoices.messagesUploadedShare : 0), animated: false)
+        } else if let transfer {
+            // None: the transfer ended a moment before the message's own word for it came.
+            bar.setProgress(transfer)
+        }
+        return false
     }
 
     /// The message this row shows, nil for a separator or a notice. Covered by Hide before its
@@ -839,7 +888,8 @@ final class ChatMessageCell: UICollectionViewCell {
         } else {
             footerGlyph.isHidden = true
         }
-        if leftWaiting {
+        let barGaveWay = showSendingBar(message.isCovered || coverPending ? nil : layout.footerBar.map(placed), message: message, transfer: media.transfer(message.id))
+        if leftWaiting || barGaveWay {
             // A new status line in the same place (ui-motion §4.2): a crossfade, nothing moves.
             for layer in [footerLabel.layer, footerGlyph.layer] {
                 let fade = CATransition()
@@ -906,7 +956,7 @@ final class ChatMessageCell: UICollectionViewCell {
             accessibilityHint = MessagesWording.showHint
             accessibilityLabel = [
                 MessagesWording.hiddenMessage, own ? MessagesWording.youName : message.sender.name, layout.time ?? "",
-                layout.footerSpoken ?? layout.footerText ?? "", MessagesWording.seenBy(message.seenBy) ?? "",
+                (coverPending ? nil : layout.footerSpoken) ?? layout.footerText ?? "", MessagesWording.seenBy(message.seenBy) ?? "",
             ].filter { !$0.isEmpty }.joined(separator: ", ")
             accessibilityIdentifier = "chat.cover"
             return
@@ -1014,8 +1064,10 @@ final class ChatMessageCell: UICollectionViewCell {
     /// Hide: the cover is over the whole message at once, opaque from this frame on; nothing of
     /// the content fades. `settleCover` then closes it to its own size with the row.
     func beginCover() {
-        // Nothing of an answer's flight stays outside the cover.
+        // Nothing of an answer's flight stays outside the cover, nor of a send's bar.
         cancelFlights()
+        sendingBarMessage = nil
+        sendingBar?.reset()
         guard let layout, let content = layout.contentFrame, case .bubble(_, let bubble) = layout.row else { return }
         let own = bubble.message.isOwn
         // A reveal still opening: the cover closes from its outline as drawn (Codex round 50); its
@@ -1228,6 +1280,7 @@ final class ChatMessageCell: UICollectionViewCell {
 
     private func holdChrome() {
         var views: [UIView] = [nameLabel, avatar, footerLabel, footerGlyph, footerSpinner, timeLabel, replyGlyph]
+        if let sendingBar, sendingBar.alpha > 0 { views.append(sendingBar) }
         if hasSeenView { views.append(seenView) }
         // Only what is drawn now: a part that comes in with the new shape appears where it goes.
         // A part still on its way from the last move starts from where it is drawn.
@@ -1750,8 +1803,9 @@ final class ChatMessageCell: UICollectionViewCell {
         replyGlyph.transform = CGAffineTransform(scaleX: scale, y: scale)
     }
 
-    /// The user's upload or a download moved: only the ring changes, nothing is measured again.
+    /// The user's upload or a download moved: only the bar or the ring changes, nothing is measured again.
     func setTransfer(_ fraction: Double?) {
+        if sendingBarMessage != nil, sendingBarMessage == message?.id, let fraction { sendingBar?.setProgress(fraction) }
         guard hasMediaView, !mediaView.isHidden else { return }
         mediaView.setTransfer(fraction)
     }

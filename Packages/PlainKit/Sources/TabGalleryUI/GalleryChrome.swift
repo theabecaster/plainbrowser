@@ -582,12 +582,17 @@ extension UIFont {
 /// own (the Page Appearance offer) waits while the menu is open: the switcher's More and profile
 /// menus.
 final class MenuReportingButton: UIButton {
+    /// The menu is gone, its choice made.
+    var onMenuGone: (() -> Void)?
+    private(set) var isMenuOpen = false
+
     override func contextMenuInteraction(
         _ interaction: UIContextMenuInteraction, willDisplayMenuFor configuration: UIContextMenuConfiguration,
         animator: (any UIContextMenuInteractionAnimating)?
     ) {
         super.contextMenuInteraction(interaction, willDisplayMenuFor: configuration, animator: animator)
         MenuPresence.opened(configuration)
+        isMenuOpen = true
     }
 
     override func contextMenuInteraction(
@@ -596,6 +601,9 @@ final class MenuReportingButton: UIButton {
     ) {
         super.contextMenuInteraction(interaction, willEndFor: configuration, animator: animator)
         MenuPresence.ended(configuration, after: animator)
+        isMenuOpen = false
+        guard let animator else { onMenuGone?(); return }
+        animator.addCompletion { MainActor.assumeIsolated { self.onMenuGone?() } }
     }
 }
 #endif

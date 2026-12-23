@@ -151,6 +151,8 @@ kind fits, add one here with a reason, and a test in `MotionKindsTests` for the 
 |---|---|---|---|
 | Small state change: a highlight, an armed mark, a symbol's tint, a line under a field | `Motion.quick` | snappy 0.15 s | Answers in the next frames; too short to watch |
 | Selection pill or segment moving | `Motion.selection` | spring 0.32 s, bounce 0 (`content`'s) | A tap, not a flick; the leaving word fades in `selectionLabelOut` (0.06 s), the arriving one from `selectionLabelInDelay` (0.2 s, the pill nearly its width) over `selectionLabelIn` (0.12 s) |
+| A transfer's bar (`ProgressBar` with a track, no creep) | `Motion.quickSpring` for each step, `Motion.crossfadeDuration` for its end | the bar fills, then fades as the word fades in | The render server draws it; a step is a transform, never a layout. The same under Reduce Motion |
+| An upload's row closing above a newer message | `Motion.contentSpring` | spring 0.32 s, bounce 0 | What is looked at stays still; a crossfade under Reduce Motion |
 | A selection mark in a list (the strip's Lagoon ring, a checkmark) | `Motion.quick` + `.replace` | snappy 0.15 s | Nothing slides; the mark fades out on one and in on the other |
 | Content changing size or place in a screen: a message arriving, a card folding to a line, a section opening | `Motion.content` | spring 0.32 s, bounce 0 | Nothing threw it; the length Messages already used three times |
 | A new message rising from the composer | `Motion.content` + `Motion.rowRise` | 18 pt | Reads as coming from the field |
@@ -182,7 +184,9 @@ kind fits, add one here with a reason, and a test in `MotionKindsTests` for the 
 | A Plain Team device card after Share or Not Now (`TeamDeviceCardView`) | the rows and buttons out on `stepFadeOut`, then the capsule in over `crossfadeDuration`; the bubble and the rows below close up on `content` | 0.08 s, then 0.2 s; the spring 0.32 s | The card folds where it is, nothing slides; Reduce Motion: the chat crossfades it all (`Motion.crossfade`) |
 | A place a Plain Team card opened (the arrival mark, `PlaceMark`, `placeMarkRow`) | the target into view on `content`, then the pulse above with `Palette.pressed` in on `quick` and fading on `content`; a target over 60% of the window wide keeps the tint and does not scale; a menu item (UIKit draws menus) takes the accent on its glyph while the menu is open | 1.04; 0.45 s rest first (`FixedChoices.helpPlaceSettle`) | Once, after the screen has settled; Reduce Motion: the tint alone (docs/decisions.md, "Plain Team's places") |
 | A moment the user earned: an account made, the Passport printed, the first friend | `Motion.celebrate` | spring 0.5 s, bounce 0.15 | The one bounce no flick drives; at most one per flow |
-| A change of mode: into Private and out (Pine ⇄ paper) | `Motion.modeChange` (`modeChangeDuration`) | 0.35 s ease in and out, a crossfade | The whole screen at once: the page area from its picture, the chrome's material, the tab lists. A touch over Appearance's 0.3 s, since content changes too; the field opening with it rises inside it (2026-12-07) |
+| A change of mode: into Private and out | `PaperFold` (`Motion.paperDuration`); the bars change in one step as the page's edge passes them, the clock when it passes the clock | 0.5 s at most, bezier (0.4, 0.1, 0.35, 1) | The regular page is a sheet that folds away along a straight crease from the mark's corner, private under it, and folds back on the way out. The new mode takes taps from the first frame. A second change starts from where the first one is (docs/decisions.md, "Private folds") |
+| Another profile's cards in the switcher | `CardsTurn` (`Motion.paperDuration`) | 0.5 s at most | Two lists on one wheel, by the menu's order; back again turns back from where it is. The bar takes its new row in one step, with nothing fading |
+| Those two with Reduce Motion, Low Power Mode or a hot phone, and a mode change in the switcher | `Motion.modeChange` (`modeChangeDuration`) for the mode, `Motion.crossfade` for a list | 0.35 s ease in and out, a crossfade | The whole screen at once: the page area from its picture, the chrome's material, the tab lists. Another profile's cards fade alone, and the bar takes its new row in one step. A touch over Appearance's 0.3 s, since content changes too; the field opening with it rises inside it (2026-12-07) |
 | Crossfading two contents in one place (a photo over an initial, a new text) | `Motion.crossfadeDuration` or `suggestionFade` | 0.2 s / 0.12 s linear | Opacities add to one; nothing dims to empty |
 | Reduce Motion, any move | `Motion.animate(_:crossfading:)`, SwiftUI `Motion.orCrossfade(_:)` | 0.2 s crossfade | One fallback everywhere |
 
@@ -259,6 +263,12 @@ its place (`quickSpring`, no bounce), what is new fades in where it belongs (`su
 on from what is on screen. Reduce Motion: fades only. The disc is 40 pt at the default text size, 36 in the 44 pt field of a top bar (34
 at the smallest), always 4 pt or more inside the field's edge, and the glyphs are 0.41 of it.
 
+**Opening the field, what takes another's place comes once it is gone** (`SearchSheetGeometry`): the
+site's name fades out and then the address fades in, and under a top bar the bar's buttons fade out
+and then Cancel fades in. Its border grows from the finger with the sheet's progress (`FocusRim`).
+Closing runs the border, the bar and Cancel
+backwards; the site's name is back at once.
+
 ### 4.3 Interruptions
 
 - Every move starts from what is on screen (`.beginFromCurrentState`, `SpringDriver`, SwiftUI's
@@ -314,6 +324,9 @@ The rules are `docs/ui-reference.md`, "Haptics". For motion, in short:
 | The notice's sticker put on | its own two taps, as its first edge touches and as its last corner sticks (`NoticeStickerHaptics`) |
 | A round button turned on or off by a tap (`OnCircle`) | `tap` on, `selection` off, as the circle's edge passes the glyph's (`Motion.optionTurnFelt`, 0.09 s) |
 | System controls (menus, swipe actions, pickers, toggles) | theirs; never a second |
+| Private's fold, in | a soft low tap as the sheet starts to turn, a crisp one as the crease lands (`PaperHaptics`) |
+| Private's fold, out | the crisp tap as the crease opens, the soft one as the sheet lies flat |
+| Another profile's cards turn in | `selection`, once, as the turn passes its middle |
 
 Never decorative: no haptic for a crossfade, a scroll, a symbol effect or a list insert.
 

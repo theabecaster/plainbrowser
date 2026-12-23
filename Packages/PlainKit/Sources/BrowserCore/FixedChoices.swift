@@ -13,10 +13,11 @@ public enum FixedChoices {
     /// It hides with the bar while reading. Left and Right show a rail of site icons instead, in
     /// both orientations (`sidebarRailMinimumPageWidth`).
     public static let defaultTabLayout = TabLayout.above
-    /// A day keeps the list to what you are using today; the rest waits in the Archive for 30
-    /// days and comes back with one tap (owner's choice, 2026-12-09, after a week in 2026-11-27).
-    /// Someone who picked a value in Settings keeps it.
-    public static let defaultArchiveAfter = ArchiveAfter.oneDay
+    /// A week keeps the tabs people still mean to come back to; the rest waits in the Archive for
+    /// 30 days and comes back with one tap (owner's choice, 2026-12-23, after a day since
+    /// 2026-12-09). Every install made before 1.1 is set to it once, whatever it had chosen
+    /// (the migration `v21.archiveOneWeek`); a choice made after that stays.
+    public static let defaultArchiveAfter = ArchiveAfter.oneWeek
     /// Follow iOS: people set light or dark once for every app, often on a schedule, and Safari,
     /// Chrome and Firefox all start there. Light and Dark are for someone who wants the browser
     /// different from the rest of the phone.
@@ -145,6 +146,17 @@ public enum FixedChoices {
     /// The app starts this much larger under the hole and settles to its size as the hole opens,
     /// so the page comes up toward the viewer instead of sitting flat behind a growing circle.
     public static let splashContentZoom: Double = 1.08
+
+    // MARK: Private's fold, felt (docs/ui-reference.md, "Haptics", signature motions)
+
+    /// The sheet starts to turn (in) or lies flat again (out): the soft generator, low, like paper
+    /// lifted. The same both ways, so the two differ by order and not by strength.
+    public static let paperHapticSoft = 0.35
+    /// The crease lands (in) or opens (out): the rigid generator, the figure's one clear moment, as
+    /// strong as a card dropped in its place and no stronger, since it is felt many times a day.
+    public static let paperHapticCrisp = 0.6
+    /// Turned back within this share of the way, nothing is felt: nothing was seen to turn.
+    public static let paperHapticsMinimumWay = 0.1
 
     // MARK: Launch splash: the fold first (docs/decisions.md, "Launch splash: the fold first")
 

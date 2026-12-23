@@ -40,7 +40,7 @@ public final class PrivateLock {
 
     /// The ask, shared with hidden messages (`DeviceOwner`; its Debug flags are the private
     /// lock's `-PlainPrivateLock` and `-PlainPrivateLockAnswer`).
-    private let owner: DeviceOwner
+    var owner: DeviceOwner
 
     init(owner: DeviceOwner = .shared) {
         self.owner = owner
@@ -82,6 +82,15 @@ public final class PrivateLock {
                 if showing.isEmpty { lock(reason: "left private") }
             }
         }
+    }
+
+    /// Whether the lock is on for this person, as the last window has just left private: the device
+    /// can ask, and nothing private plays. True too when no private page is left to lock.
+    var closesOnLeaving: Bool {
+        guard showing.isEmpty else { return false }
+        if FixedChoices.privateLockWaitsForMedia, privateMediaPlays() { return false }
+        // One question to the system, at the tap; which biometry there is does not matter here.
+        return !owner.lacksPasscode()
     }
 
     /// A check that the window really left private waits for the end of this turn.

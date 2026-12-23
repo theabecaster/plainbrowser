@@ -235,6 +235,7 @@ public final class MessagesService {
                     plainTeamTrustKept = plainTeamTrustTickets
                     // Another account's emoji are not this one's: the defaults until its own come.
                     if quickReactions != .defaults { quickReactions = .defaults }
+                    if !transfers.isEmpty { transfers = [:] }
                 }
                 account = state
                 if case .signedOut = state { galleryRemovals.removeAll() }

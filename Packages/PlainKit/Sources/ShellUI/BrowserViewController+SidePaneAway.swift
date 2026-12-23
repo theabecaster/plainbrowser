@@ -46,6 +46,32 @@ extension BrowserViewController {
         stage.endEditing(true)
     }
 
+    /// The page keeps its narrower frame under the switcher, so where the pane or the sidebar stood
+    /// the blur showed a strip of another shade, as if something still stood there. The page's own
+    /// color fills the window under the blur instead, as far as the switcher is in (`progress`).
+    /// Not where the switcher fades in over the whole pane: that is one even ground already.
+    func placeSwitcherGround(_ progress: CGFloat) {
+        guard let gallery = tabsUI.gallery else {
+            tabsUI.switcherGround?.removeFromSuperview()
+            tabsUI.switcherGround = nil
+            return
+        }
+        if tabsUI.switcherGround == nil {
+            let hasNeighbour = (sidePaneUI.isRequested && duo.layout?.sidePaneColumn != nil) || duo.layout?.showsSidebar == true
+            guard hasNeighbour, !gallery.leavesToWhatItCovered else { return }
+            UIView.performWithoutAnimation {
+                let ground = UIView(frame: view.bounds)
+                ground.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                ground.isUserInteractionEnabled = false
+                ground.backgroundColor = sidePanePageBackground
+                ground.alpha = 0
+                view.insertSubview(ground, belowSubview: gallery.view)
+                tabsUI.switcherGround = ground
+            }
+        }
+        tabsUI.switcherGround?.alpha = min(max(progress, 0), 1)
+    }
+
     /// Puts the pane at `progress` of the way out: 0 in its column, 1 past the window's edge (the
     /// switcher's progress, from a finger or a run). Under Reduce Motion it fades in place.
     func placeSidePane(away progress: CGFloat) {
@@ -72,6 +98,11 @@ extension BrowserViewController {
 
     /// The same as a motion of its own, on the zoom's spring, from where the pane shows.
     func slideSidePane(away target: CGFloat) {
+        // Made before the motion, so it comes in with it.
+        if target > 0, tabsUI.switcherGround == nil { placeSwitcherGround(0) }
+        if tabsUI.switcherGround != nil {
+            Motion.animate(Motion.galleryZoom, changes: { self.placeSwitcherGround(target) })
+        }
         guard let stage = sidePaneUI.stage else { return }
         // Back from out of sight: from the edge of the column it returns to (the window may have
         // changed size meanwhile).

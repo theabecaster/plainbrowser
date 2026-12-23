@@ -324,6 +324,28 @@ import UIKit
         #expect(browser.duo.isSidebarOverChrome, "open over the bar again once the switcher left")
     }
 
+    /// Where the pane stood, the switcher's ground is the same as everywhere else; with nothing
+    /// beside the page there is none, and it goes with the switcher.
+    @Test(arguments: [true, false])
+    func theGroundUnderTheSwitcherIsEven(paneIsOpen: Bool) async throws {
+        let world = try await World.make()
+        defer { world.end() }
+        let browser = world.browser
+        if paneIsOpen { try world.openPane(.history, width: .narrow) }
+        browser.presentGallery(source: "test")
+        await world.landSwitcher(at: .gallery)
+        let ground = browser.tabsUI.switcherGround
+        #expect((ground != nil) == paneIsOpen)
+        if let ground {
+            #expect(ground.frame == browser.view.bounds)
+            #expect(ground.alpha == 1)
+            #expect(ground.backgroundColor == browser.sidePanePageBackground)
+        }
+        await world.leave(by: .done)
+        #expect(browser.tabsUI.switcherGround == nil)
+        #expect(ground?.superview == nil)
+    }
+
     // MARK: Helpers
 
     /// The swipe in from the edge, driven by hand.

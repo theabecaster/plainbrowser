@@ -339,6 +339,8 @@ extension BrowserViewController {
         if previous?.sidePaneColumn != nil, layout.sidePaneColumn == nil {
             sidePaneUI.controller?.paneWillHide(underSwitcher: isShowingGallery)
         }
+        // A pane or a sidebar that a new size brought beside the page under the switcher at rest.
+        if isShowingGallery, chromeGlass.isHidden { placeSwitcherGround(1) }
     }
 
     /// Puts the chrome's lane at `lane`, touching only the constants that differ.

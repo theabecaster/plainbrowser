@@ -42,6 +42,8 @@ final class TabsUIState: Observable {
     var isLaunchDone = false
     /// The page ↔ card transition running now, if any.
     var galleryTransition: TabGalleryTransition?
+    /// The even ground under the switcher's blur (`placeSwitcherGround`).
+    var switcherGround: UIView?
     /// Bumped whenever a running transition is replaced or dropped, and at each showing, so a
     /// late completion is ignored instead of removing the gallery a newer showing uses.
     var galleryGeneration = 0
@@ -392,6 +394,7 @@ extension BrowserViewController: GalleryHost {
         duo.top.galleryFade = chromeGlass.alpha
         updateTopBandAlpha()
         placeSidePane(away: t)
+        placeSwitcherGround(t)
     }
 
     /// A swipe's release: the run now moves the page's bar with the page, frame by frame

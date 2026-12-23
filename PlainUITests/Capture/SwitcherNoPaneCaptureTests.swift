@@ -18,7 +18,7 @@ final class SwitcherNoPaneCaptureTests: XCTestCase {
 
     private var pages: String { ["/a", "/b", "/pinch-article", "/article"].map { "http://" + server.address($0) }.joined(separator: ",") }
 
-    func testCapture1Reader() { walk("1-reader", ["-PlainSidePane", "reader"]) }
+    func testCapture1Reader() { walk("1-reader", ["-PlainSidePane", "reader"], waits: "sidePane.readerView") }
 
     func testCapture2Messages() {
         walk("2-chat", ["-PlainMessagesFixtures", "-PlainMessagesOpen", "conversation:0"], waits: "chat.conversation")
@@ -71,6 +71,8 @@ final class SwitcherNoPaneCaptureTests: XCTestCase {
             if sidebar, app.buttons["sideTabs.allTabs"].exists { app.buttons["sideTabs.allTabs"].tap() } else { app.openSwitcher() }
         }
         shot("\(name)-1-page")
+        // A chat fills a phone's window: there is no switcher to open from it.
+        guard !name.contains("chat") || app.windows.firstMatch.frame.width > 600 else { return }
         open()
         guard app.scrollViews["tabGallery"].waitFor(timeout: 5) else { return shot("\(name)-2-no-switcher") }
         pause(1)

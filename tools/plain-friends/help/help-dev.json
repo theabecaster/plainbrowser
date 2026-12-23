@@ -15796,6 +15796,16 @@
      "kind": "Changed",
      "article": "messages",
      "text": "A photo, video or file you send shows one progress bar under it, and a message behind it says that it waits."
+    },
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "What you pick shows above the field at once, and Send works while it still loads."
+    },
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "A long video is made to fit, and one that can't fit says so when you pick it."
     }
    ]
   },

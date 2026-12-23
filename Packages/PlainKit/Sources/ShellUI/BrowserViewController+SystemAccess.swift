@@ -49,7 +49,7 @@ extension BrowserViewController {
     /// The line as a toast over the chrome, with Settings when Plain's page there can help.
     func showNotice(_ notice: SystemAccessNotice, haptic: Haptic? = nil) {
         Signposts.signposter.emitEvent(Signposts.systemAccessNotice, "\(notice.message, privacy: .public)")
-        showToastWhenFree { [weak self] in
+        showToastWhenFree(isFailure: true) { [weak self] in
             guard let self else { return }
             if notice.opensSettings {
                 tabsUI.toast.show(notice.message, button: FixedChoices.switchedOffToastButton, haptic: haptic) { Self.openSettings() }
@@ -57,7 +57,7 @@ extension BrowserViewController {
                 let isDictationOff = notice == DictationFailure.dictationOff.notice(keyboardIsUp: true)
                 tabsUI.toast.show(
                     notice.message, haptic: haptic,
-                    duration: isDictationOff ? FixedChoices.dictationOffToastDuration : FixedChoices.toastDuration
+                    duration: isDictationOff ? FixedChoices.toastInstructionDuration : FixedChoices.toastDuration
                 )
             }
         }

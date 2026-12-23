@@ -396,7 +396,8 @@ public struct SiteCommentPerson: Identifiable {
     public private(set) var focusRequests = 0
 
     /// A like or a delete that failed, in one line.
-    public private(set) var toast: String?
+    var shownToast: Toast?
+    public var toast: String? { shownToast?.text }
     /// The comment the sheet was opened at (a card in Messages): its ground holds the accent.
     public private(set) var highlighted: UUID?
     /// The comment the sheet opened at, found in the thread (a card, a mention row's tap). Its
@@ -511,7 +512,6 @@ public struct SiteCommentPerson: Identifiable {
     /// The next page of top-level comments.
     @ObservationIgnored private var nextCursor: String?
     @ObservationIgnored private var spinner: Task<Void, Never>?
-    @ObservationIgnored private var toastTask: Task<Void, Never>?
     /// Everything on its way to or from the client, cancelled when the sheet closes.
     @ObservationIgnored private var work: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var isClosed = false
@@ -636,7 +636,6 @@ public struct SiteCommentPerson: Identifiable {
         pendingText = nil
         (ownPosts, snapshotParentIDs, cardPin) = ([:], [], .init())
         spinner?.cancel()
-        toastTask?.cancel()
         highlightTask?.cancel()
         windowDirty = false
         windowSleep?.cancel()
@@ -2686,20 +2685,12 @@ public struct SiteCommentPerson: Identifiable {
         scrollTarget = (id, atTop, (scrollTarget?.request ?? 0) + 1, reply)
     }
 
-    /// One line over the list's foot for `FixedChoices.toastDuration`; a newer one replaces it.
+    /// One line over the list's foot; a newer one takes its place.
     public func show(toast message: String) {
         // Seen where the person is: over the hidden list while it is up.
         if let hiddenList { return hiddenList.model.show(toast: message) }
         guard !isClosed else { return }
-        toastTask?.cancel()
-        withAnimation(SiteCommentsMotion.quick) { toast = message }
-        // Heard every time, the same line twice included, where it shows.
-        AccessibilityNotification.Announcement(message).post()
-        toastTask = Task { [weak self] in
-            try? await Task.sleep(for: FixedChoices.toastDuration)
-            guard !Task.isCancelled else { return }
-            withAnimation(SiteCommentsMotion.quick) { self?.toast = nil }
-        }
+        shownToast = Toast(Toast.line(message))
     }
 }
 #endif

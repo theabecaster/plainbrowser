@@ -106,7 +106,7 @@ public struct PassportView: View {
             }
         }
         .tint(Style.accent)
-        .overlay(alignment: .bottom) { toast }
+        .toast($coordinator.toast)
         .sheet(item: $coordinator.found) { model in
             FoundCardView(model: model, coordinator: coordinator, n: nil)
         }
@@ -138,26 +138,6 @@ public struct PassportView: View {
         }
         // One of Plain's places once signed in; the sign-up has the intro's score.
         .accessibilityIdentifier("passport")
-    }
-
-    @ViewBuilder private var toast: some View {
-        if let toast = coordinator.toast {
-            HStack(spacing: Spacing.s) {
-                Text(toast.message).font(.subheadline).foregroundStyle(Color(uiColor: Palette.textPrimary))
-                if toast.opensSettings {
-                    Button("Settings") { coordinator.openSettings() }
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color(uiColor: Palette.accentOnGlass))
-                        .accessibilityIdentifier("passportToastButton")
-                }
-            }
-            .padding(.horizontal, Spacing.l)
-            .frame(minHeight: Metrics.tapTarget)
-            .glassEffect(.regular.interactive(), in: .capsule)
-            .padding(.bottom, Spacing.xl)
-            .transition(.opacity.combined(with: .offset(y: 8)))
-            .accessibilityIdentifier("passportToast")
-        }
     }
 }
 

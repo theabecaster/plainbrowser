@@ -11941,7 +11941,7 @@
   },
   {
    "row": "Page features › Reader saved copy offline",
-   "name": "Showing your saved copy.",
+   "name": "Showing your saved copy",
    "where": "Open a Reading List page offline",
    "does": "opens your saved copy of a Reading List page when the site can't load",
    "shows": "when a saved page with a copy fails for want of internet or the site not answering; not on a certificate warning (by design); Try Again asks the site again",

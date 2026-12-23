@@ -198,7 +198,8 @@ The test Macs need Xcode with the iOS 27.2 runtimes (and the Duo's), XcodeGen an
 The queue's `actions` host runs a job on a GitHub-hosted Mac (what for: `docs/testing.md`, "CI").
 
 - **The line is here.** A job takes one of `PLAIN_ACTIONS_SLOTS` slots (1 to 4, default 4; the account
-  gets 5 Macs at once) on this Mac, in arrival order, one job per lane, and only then sends anything.
+  gets 5 Macs at once, shared with the owner's other repositories: when those run, a job may wait on
+  GitHub and end with 75) on this Mac, in arrival order, one job per lane, and only then sends anything.
   So use it from this Mac only.
 - **What goes up.** `scripts/ci.sh` pushes HEAD's tree as one commit with no parents and no person's
   name to `ci/queue/<lane>`, then starts `.github/workflows/ci.yml` on that branch with the command.

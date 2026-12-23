@@ -1119,7 +1119,8 @@ extension MessagesEngine {
     /// one live session from start to finish. A notification carrying no origin account, or made
     /// for another account, returns `.stale` at once without sending or keeping a draft.
     func replyFromNotification(
-        _ text: String, conversationID direct: String?, pushThread: String, originAccount: String?, within seconds: TimeInterval
+        _ text: String, conversationID direct: String?, pushThread: String, originAccount: String?, answering seq: UInt64? = nil,
+        within seconds: TimeInterval
     ) async -> NotificationReplyOutcome {
         await boot()
         return await withSession(orElse: .stale) {
@@ -1141,7 +1142,14 @@ extension MessagesEngine {
                 let id = Identifiers.makeClientID(nowMs: UInt64(max(0, now.timeIntervalSince1970 * 1000))).uuidString
                 if await send(OutgoingMessage(text: text), id: id, sentAt: now, conversationID: found) {
                     guard s.live else { return .stale }
-                    return await sendDueNow(within: seconds) ? .sent : .queued
+                    // The reply is stored, whether it leaves now or later: what it answers is read,
+                    // and what came after that is not.
+                    if let seq { await markRead(conversationID: found, through: seq) }
+                    guard s.live else { return .stale }
+                    guard await sendDueNow(within: seconds) else { return .queued }
+                    // After the reply, which it never holds up; not sent, the next connect says it.
+                    if seq != nil, s.live, let conversation = ID16(uuidString: found) { await sendReadPosition(conversation) }
+                    return .sent
                 }
             }
             guard s.live else { return .stale }

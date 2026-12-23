@@ -20890,6 +20890,10 @@ A chat opened many times stayed unread until Plain was opened again (owner, 2026
 - **Covered is not left** (2026-12-23): under a post that fills the window the chat reads nothing and lets
   its notices through (`isCovered`), but the visit goes on: hidden messages shown stay shown until the
   chat is left, and the draft stays. Beside a post, in the side pane, the chat is on screen as before.
+- **A reply from a notification reads up to the message it answers** (2026-12-23), from the moment the reply
+  is stored, sent or not. What came after it stays unread, and so does a chat marked unread by hand
+  while more waits. An answered message that this phone has not read from the server yet counts as read when
+  it comes, but its sender is told nothing: the reply says it.
 - **A window's return counts by its scene,** also while a fold has the chat in no window.
 - Tests: `OnScreenReadTests`, `MessagesReadingTests`, `ChatOnScreenTests` (the real app, folded).
 

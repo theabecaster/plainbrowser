@@ -878,7 +878,8 @@ actor PreviewBackend: MessagesBackend {
     func keepNotificationReply(_ text: String, conversationID: String?, pushThread: String) -> Bool { false }
 
     func replyFromNotification(
-        _ text: String, conversationID: String?, pushThread: String, originAccount: String?, within seconds: TimeInterval
+        _ text: String, conversationID: String?, pushThread: String, originAccount: String?, answering seq: UInt64?,
+        within seconds: TimeInterval
     ) -> NotificationReplyOutcome { .notKept }
 
     @discardableResult

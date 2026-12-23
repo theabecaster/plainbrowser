@@ -692,6 +692,16 @@ Kept for the record, not to pick up: nothing here can be done with what the plat
   and count no screens, so it could not fail. Fix: let that model count its screens and show the
   number to a UI test. A Debug build logs "chat screen dropped" (category
   `chatScreens`) when a screen goes that UIKit never said had left: start there.
+- **Leaving Plain and coming back at once could leave Messages in the wrong state** (messages-small-3,
+  2026-12-23, open; read in the code, not reproduced): `MessagesService.setActive` starts a task of its own
+  for each call, with no count of what was said last, so an older word could land after a newer one:
+  Messages connected in the background, or not while Plain is in front, until the next change. Fix: an
+  order, as `setVisible` has (`OnScreenReadTests.anOlderWordComesTooLate`).
+- **A card answered late opens its post behind the chat** (covered-chat, 2026-12-23, open; older than that
+  lane; shown by `MessagesReadingTests.aLatePostBehindTheChatCoversNothing`): tapped in the chat beside
+  the page on an open Duo and answered only after a fold, its post opens on the page, under the
+  full window's Messages, where nobody sees it. `openPostViewer` picks its place (`.pageArea`) from the
+  pane's controller, which no longer shows. Fix: pick the place from where Messages is now.
 - Open Duo, right-to-left layout, beside a pane: the address pill is only 28 pt wide upright, 55 on its
   side. Not seen today (Plain ships English and Spanish): fix before the first right-to-left language.
 - **The side pane's expand and close symbols touch at the largest text size** (duo-bar-pairs review,

@@ -608,7 +608,8 @@ extension PaneGateTests {
     }
 
     @Test(arguments: Way.taps) func noTapLeavesAScreenCounted(_ way: Way) async throws { try await walk(way) }
-    @Test(arguments: Way.others) func noScreenStaysCounted(_ way: Way) async throws { try await walk(way) }
+    /// `.ownMotion`: one of them turns Reduce Motion on, for the whole process.
+    @Test(.ownMotion, arguments: Way.others) func noScreenStaysCounted(_ way: Way) async throws { try await walk(way) }
 
     /// The pane asked again for what it shows, and laid out again: nothing new is said or read.
     @Test func aPaneAlreadyShownSaysNothingAgain() async throws {

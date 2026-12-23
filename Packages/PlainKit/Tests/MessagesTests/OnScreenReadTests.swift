@@ -105,6 +105,77 @@ import Testing
         await pair.stop()
     }
 
+    /// A reply typed on a notification reads the message it answers and what came before it, from
+    /// the moment it is stored: never what came after, and never a mark set by hand while more waits.
+    @MainActor @Test(arguments: [false, true]) func aReplyFromANotificationReadsUpToItsMessage(offline: Bool) async throws {
+        let pair = try await Pair.make(), ben = pair.ben.engine, chat = pair.conversation
+        for text in ["one", "two", "three"] { _ = await pair.ana.send(text, in: chat) }
+        try await eventually("all three") { await unread(pair.ben, chat) == 3 }
+        let store = try #require(await ben.store)
+        func seq(_ text: String) async throws -> Int64 {
+            try #require(try await store.read { db in try db.int("SELECT seq FROM message WHERE body = ?", [text]) })
+        }
+        let two = try await seq("two"), benID = await pair.ben.accountID
+        await ben.setMarkedUnread(true, conversationID: chat)
+        let delegate = MessagesNotifications(
+            service: MessagesService(backend: ben), secrets: nil, environment: nil, outbox: nil, registerForRemote: {}, keepAlive: { {} },
+            open: { _ in }
+        )
+        func reply(_ text: String, to seq: Int64) async {
+            await delegate.respond(to: .init(
+                category: NotificationChoices.category,
+                userInfo: [
+                    NotificationChoices.conversationKey: chat, NotificationChoices.originAccountKey: benID,
+                    "p": ["k": "m", "r": "ref", "s": seq, "rs": 0, "n": 1, "w": 0, "f": 9] as [String: Any],
+                ],
+                action: NotificationChoices.replyAction, text: text
+            ))
+        }
+        if offline {
+            // The reply is stored and does not leave: what it answers is read all the same.
+            await pair.server.hold("/v1/bundles", of: "ben")
+            let sent = Task { await reply("yes", to: two) }
+            try await eventually("read before it leaves") { await unread(pair.ben, chat) == 1 }
+            #expect(await pair.ana.texts(in: chat) == ["one", "two", "three"], "it left: this proves nothing")
+            await pair.server.release("/v1/bundles")
+            await sent.value
+        } else {
+            await reply("yes", to: two)
+        }
+        try await eventually("the reply") { await pair.ana.texts(in: chat).last == "yes" }
+        try await eventually("two is read") {
+            let one = await pair.ana.item("one", in: chat)?.delivery, two = await pair.ana.item("two", in: chat)?.delivery
+            return one == .read && two == .read
+        }
+        // Nothing must happen: a pause.
+        try await settle()
+        #expect(await unread(pair.ben, chat) == 1, "the message after it was read too")
+        #expect(await pair.ana.item("three", in: chat)?.delivery == .delivered)
+        #expect(await pair.ben.probe.conversations.first { $0.id == chat }?.isMarkedUnread == true)
+        func positions() async throws -> [Int64] {
+            try await store.read { db in
+                [try db.int("SELECT read_seq FROM conversation") ?? 0, try db.int("SELECT read_seq_sent FROM conversation") ?? 0]
+            }
+        }
+        // The server hears the same place; after a reply that took its time, on the next connect.
+        #expect(try await positions().first == two)
+        if !offline { #expect(try await positions() == [two, two]) }
+
+        // The newest answered: nothing waits, and the mark goes.
+        _ = await pair.ana.send("four", in: chat)
+        try await eventually("four came") { await unread(pair.ben, chat) == 2 }
+        let four = try await seq("four")
+        await reply("and yes", to: four)
+        try await eventually("all read") { await unread(pair.ben, chat) == 0 }
+        try await eventually("the mark is gone") { await pair.ben.probe.conversations.first { $0.id == chat }?.isMarkedUnread == false }
+        try await eventually("Ana sees it") { await pair.ana.item("four", in: chat)?.delivery == .read }
+        // An older notification answered later moves nothing back.
+        await reply("again", to: two)
+        #expect(await unread(pair.ben, chat) == 0)
+        #expect(try await positions().first == four)
+        await pair.stop()
+    }
+
     private actor Turned {
         private(set) var done = false
         func first() -> Bool { defer { done = true }; return !done }

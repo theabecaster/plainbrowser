@@ -604,7 +604,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             self.presented(isAccountUpdate: isAccountUpdate, site: site)
             defer { self.offerInApp(push) }
             // Not over its own chat on screen: the bubble's "Now" says it there.
-            let onScreen = chat != nil && MessagesNotifications.current?.service.visibleConversationID == chat
+            let onScreen = chat.map { self.service.isVisible($0) } ?? false
             done(reminder && !onScreen ? [.banner, .list, .sound] : [])
         }
     }
@@ -744,6 +744,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         let thread: String
         let action: String
         let text: String?
+        /// The place in the chat of the message the push is about.
+        var seq: UInt64?
         /// A countdown's row: its message (client id), key, sender account id, and account tag.
         var message: String?
         var countdownKey: String?
@@ -769,6 +771,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             self.thread = thread
             self.action = action
             self.text = text
+            seq = NotificationProcessor.info(userInfo: userInfo)?.s
             message = userInfo[CountdownNotifications.messageKey] as? String
             countdownKey = userInfo[CountdownNotifications.keyKey] as? String
             senderAccountID = userInfo[CountdownNotifications.senderKey] as? String
@@ -790,6 +793,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             thread = content.threadIdentifier
             action = response.actionIdentifier
             text = (response as? UNTextInputNotificationResponse)?.userText
+            seq = NotificationProcessor.info(userInfo: content.userInfo)?.s
             message = content.userInfo[CountdownNotifications.messageKey] as? String
             countdownKey = content.userInfo[CountdownNotifications.keyKey] as? String
             senderAccountID = content.userInfo[CountdownNotifications.senderKey] as? String
@@ -867,11 +871,13 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         }
         await handle(
             action: response.action, text: response.text, conversation: response.conversation,
-            originAccount: response.originAccount, thread: response.thread
+            originAccount: response.originAccount, thread: response.thread, seq: response.seq
         )
     }
 
-    private func handle(action: String, text: String?, conversation direct: String?, originAccount: String?, thread: String) async {
+    private func handle(
+        action: String, text: String?, conversation direct: String?, originAccount: String?, thread: String, seq: UInt64?
+    ) async {
         switch action {
         case NotificationChoices.replyAction:
             let text = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -886,7 +892,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             let end = keepAlive()
             defer { end() }
             let outcome = await service.replyFromNotification(
-                text, conversationID: direct, pushThread: thread, originAccount: originAccount,
+                text, conversationID: direct, pushThread: thread, originAccount: originAccount, answering: seq,
                 within: TimeInterval(NotificationChoices.replyWait)
             )
             await tellNotSent(outcome, text: text, originAccount: originAccount)

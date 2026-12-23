@@ -166,9 +166,6 @@ struct OverlayCenteringTests {
     @Test func lowOverTheOpenSearchOnAPhone() throws {
         let (browser, window) = try Self.host(CGSize(width: 375, height: 667), wide: false)
         defer { Self.tearDown(browser, in: window) }
-        // It starts in search.
-        browser.closeSearchSheet(animated: false)
-        browser.view.layoutIfNeeded()
         let rest = browser.pill.frame
         browser.openSearchSheet(animated: false)
         let toast = browser.tabsUI.toast
@@ -259,6 +256,9 @@ struct OverlayCenteringTests {
         window.makeKeyAndVisible()
         browser.view.semanticContentAttribute = direction
         resize(browser, window, to: size, wide: wide)
+        // It starts in search, whose panel would take the toast's middle.
+        browser.closeSearchSheet(animated: false)
+        browser.view.layoutIfNeeded()
         return (browser, window)
     }
 

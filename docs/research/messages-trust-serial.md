@@ -499,6 +499,20 @@ What runs inside the write, and how it is kept small:
 Measure before the merge, against today, on a simulator: first contact, a group of 20 new people, a new key,
 a pin with 100 lists that gets one more, and 200 pending changes. The two Messages cost suites must not move.
 
+**Measured** 2026-12-22 against dev `bf1dceec1`: iPhone 17 simulator, one test Mac, in the order new, dev,
+new, dev (`TrustCostTests`; ms per run, the lowest in brackets). The Mac was shared, and two runs of the same
+code differ by up to a factor of two or more, so this shows no large change and proves no small one.
+
+| Case | With this | dev |
+|---|---|---|
+| Pin with 100 lists, one more | 5.00, 3.38 (2.35, 2.44) | 3.24, 3.88 (2.31, 2.35) |
+| First contact | 0.64, 0.96 (0.32, 0.52) | 0.30, 0.70 (0.26, 0.38) |
+| Group of 20 new people | 16.85, 10.05 (9.30, 7.55) | 10.20, 13.66 (6.11, 7.90) |
+| New key | 1.76, 1.36 (0.57, 0.59) | 1.53, 1.60 (0.46, 0.63) |
+| New key, 200 pending changes | 4.25, 4.05 (2.14, 2.81) | 5.67, 4.64 (2.06, 1.60) |
+
+First contact was slower in both pairs, by about 0.3 ms: for the end-of-work perf pass.
+
 ## 9. Faults in 1.0
 
 Found by reading. The code is the same in 1.0, but none of these was run on 1.0. Number 1 was shown by a

@@ -42,7 +42,7 @@ import UniformTypeIdentifiers
         return out as Data
     }
 
-    private static func provider(_ data: Data, _ type: UTType) -> NSItemProvider {
+    private nonisolated static func provider(_ data: Data, _ type: UTType) -> sending NSItemProvider {
         let provider = NSItemProvider()
         provider.registerDataRepresentation(forTypeIdentifier: type.identifier, visibility: .all) { done in
             done(data, nil)
@@ -289,14 +289,17 @@ import UniformTypeIdentifiers
         #expect(sent == 0 && composer.text == "https://example.com/a" && composer.attachments.count == 1)
     }
 
+    private nonisolated static func comesToNothing(_ held: Held, _ load: PickLoad) async -> Bool {
+        (try? await ChatAttachmentPicking.mediaDraft(from: held.provider, load: load)) == nil
+    }
+
     /// Taken off while its picture is on the way: what still comes is not kept, and the tray and
     /// the person hear nothing of it.
     @Test(.timeLimit(.minutes(1))) func anItemWhosePlaceWentIsDropped() async throws {
         // As the picker reads it: nothing comes back, and no folder of it stays.
         let held = Held()
         let load = PickLoad()
-        let provider = held.provider
-        let reading = Task { () -> Bool in (try? await ChatAttachmentPicking.mediaDraft(from: provider, load: load)) == nil }
+        let reading = Task { await Self.comesToNothing(held, load) }
         let done = try #require(await held.whenAsked())
         load.cancel()
         done(Self.png(77, 33), nil)

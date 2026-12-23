@@ -596,6 +596,11 @@ public final class MessagesService {
         await backend.conversationID(forPushThread: thread)
     }
 
+    /// The message a push names by its chat and its place there.
+    func pushedMessage(conversationID: String, seq: UInt64) async -> PushedMessage {
+        await backend.pushedMessage(conversationID: conversationID, seq: seq)
+    }
+
     /// What became of an inline reply typed on a notification.
     public enum NotificationReply: Equatable, Sendable {
         /// It left the device.

@@ -39,7 +39,7 @@ The push path decides, once. The card reads the notification iOS hands the app a
 | A friend's "Mentioned you" (Site Comments) | Nothing | Card; a tap opens the comment as its notification does |
 | Friend request | Nothing | Card; tap and hold both open the request |
 | A site claim's answer ("nytimes.com is yours to manage.") | Its state read again | Card without the title "Plain"; tap and hold both open the site's comments |
-| "New message" the extension could not open | Nothing | The chat's own line once the app has it; nothing if it never does |
+| "New message" the extension could not open | Nothing | Its own message's words, found by the push's place in the chat. After 2 s without it, the chat's name and "New message"; the words take its place if they come while it shows. Nothing for a message that is read, unsent or from someone blocked, or in a chat this phone does not have |
 | Countdown at zero | System banner, with its sound and buttons | The same: one form, never both |
 | Account notice | Its own toast | The same: no card |
 | Clear, unsend, blocked asker | Nothing | Nothing; a card that is up leaves when its chat has nothing unread |
@@ -97,8 +97,8 @@ The push path decides, once. The card reads the notification iOS hands the app a
 | Case | Answer |
 |---|---|
 | The message is unsent, read elsewhere or its chat muted while the card is up | The card leaves within a quarter second |
-| The app takes the message before the extension can open it | The chat's own line is used, never a bare "New message" |
-| The chat is hidden or Hide Media is turned on after the push was judged | Judged again; "New message" |
+| The app takes the message before the extension can open it | That message's words are used, never another unread one's |
+| The chat is hidden or Hide Media is turned on after the push was judged | Judged again: the message it is about shows as "New message", others keep their words. A push that cannot say which message it is about stays "New message" |
 | The push is for an account signed out since | Nothing |
 | 40 messages in a group | One card, updated; one haptic |
 | Reading the card as it changes | Words cross over in place, and the time starts again |

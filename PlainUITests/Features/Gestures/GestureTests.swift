@@ -83,13 +83,16 @@ final class GestureTests: XCTestCase {
         // The page that will leave: it holds the keys, as the claim gives a page them with a
         // hardware keyboard.
         app.go(to: server.address("/key-count"), heading: "Key Count")
+        // The search sheet may still be on its way down: a swipe on a moving pill can miss it.
         let pill = app.buttons["addressPill"].firstMatch
+        pill.waitForStableFrame()
         pill.swipeRight(velocity: .fast)
         XCTAssertTrue(app.webViews.staticTexts["Key Count Two"].firstMatch.waitFor(timeout: 3),
                       "the swipe did not bring the first page back")
         if connectsAfter {
             XCTAssertEqual(app.noted("keysClaimedByPage"), 0, "no keyboard yet: the browser holds the keys")
             connectKeyboard(app)
+            XCTAssertEqual(app.noted("keysClaimedByPage"), 1, "the page on screen did not take the keys")
         }
         let settledBefore = app.noted("keyHandoffBeforeKey") ?? 0
         let onScreenBefore = app.noted("keyToPageOnScreen") ?? 0
@@ -99,8 +102,8 @@ final class GestureTests: XCTestCase {
             XCTAssertTrue(app.waitForNote("keyHandoffBeforeKey", after: settledBefore, timeout: 3),
                           "the key did not run the waiting hand-off itself")
         }
-        // Where UIKit sent the key, as the app saw its holder at dispatch (the simulator gives a
-        // page's scripts no typed key, so the pages' own counts can't say).
+        // Where UIKit sent the key, as the app saw its holder at dispatch. That the page's own script
+        // then receives it is not proven here: the simulator does not always give it a typed key.
         XCTAssertTrue(app.waitForNote("keyToPageOnScreen", after: onScreenBefore, timeout: 3),
                       "the key did not go to the page on screen")
         XCTAssertEqual(app.noted("keyToPageLeft") ?? 0, 0, "a key went to the page that left")

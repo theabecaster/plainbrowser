@@ -79,7 +79,7 @@ func grain() -> MTLTexture {
     return t
 }
 
-func pipeline(_ v: String, _ f: String) throws -> MTLRenderPipelineState {
+func pipeline(_ v: String, _ f: String, _ blend: MTLBlendOperation = .add) throws -> MTLRenderPipelineState {
     let d = MTLRenderPipelineDescriptor()
     d.vertexFunction = library.makeFunction(name: v)
     d.fragmentFunction = library.makeFunction(name: f)
@@ -88,12 +88,13 @@ func pipeline(_ v: String, _ f: String) throws -> MTLRenderPipelineState {
     let c = d.colorAttachments[0]!
     c.pixelFormat = .bgra8Unorm
     c.isBlendingEnabled = true
+    c.rgbBlendOperation = blend; c.alphaBlendOperation = blend
     c.sourceRGBBlendFactor = .one; c.sourceAlphaBlendFactor = .one
     c.destinationRGBBlendFactor = .oneMinusSourceAlpha; c.destinationAlphaBlendFactor = .oneMinusSourceAlpha
     return try device.makeRenderPipelineState(descriptor: d)
 }
 
-let shadePipe = try pipeline("shade_vertex", "shade_fragment"), sheetPipe = try pipeline("sheet_vertex", "sheet_fragment")
+let shadePipe = try pipeline("shade_vertex", "shade_fragment", .max), sheetPipe = try pipeline("sheet_vertex", "sheet_fragment")
 var indices: [UInt16] = []
 for row in 0..<(NoticeStickerMesh.rows - 1) { for col in 0..<(NoticeStickerMesh.columns - 1) {
     let i = UInt16(row * NoticeStickerMesh.columns + col), r = i + 1, d = i + UInt16(NoticeStickerMesh.columns)

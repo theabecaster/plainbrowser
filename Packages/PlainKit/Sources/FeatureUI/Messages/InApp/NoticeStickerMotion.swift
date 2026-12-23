@@ -156,11 +156,12 @@ nonisolated struct NoticeStickerMotion: Sendable {
             turnY = corner.x * 0.10 * swing
             at.y += 150 * down + 1350 * down * down
             at.x += corner.x * 10 * down
-            at.z = 5 * off + 26 * Self.ease(Double(down) / 0.3)
+            // High enough that no end of the bent sheet goes through the page.
+            at.z = 5 * off + 30 * swing + 26 * Self.ease(Double(down) / 0.3)
             // It never stops bending on its way: one slow wave through the sheet.
             let wave: Float = cos(Float(t) * 7 * sway)
-            u.bend = Self.four(simd_normalize(SIMD2(corner.x, -0.35)), 0.0022 * swing * wave, 0)
-            u.light.w = 1 - Self.ease((t - 0.36) / (Self.fallTime - 0.36))
+            u.bend = Self.four(simd_normalize(SIMD2(corner.x, -0.35)), 0.0014 * swing * wave, 0)
+            u.light.w = 1 - Self.ease((t - 0.42) / (Self.fallTime - 0.42))
             u.sheet.w = 40
         }
         if depth > 0.01, most > 0.001 { u.curl = Self.four(way, edge(way) - depth, roll) }

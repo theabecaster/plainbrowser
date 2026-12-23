@@ -34,7 +34,9 @@ nonisolated final class NoticeStickerKit: @unchecked Sendable {
         }
         let archive = url.flatMap { SplashPipelineCache.loadArchive(device: device, url: $0) }
         let library = try device.makeLibrary(source: noticeStickerShaderSource, options: nil)
-        let (shade, shadeDesc, shadeHit) = try PaperMetal.pipeline(device: device, library: library, vertex: "shade_vertex", fragment: "shade_fragment", archive: archive)
+        let (shade, shadeDesc, shadeHit) = try PaperMetal.pipeline(device: device, library: library, vertex: "shade_vertex", fragment: "shade_fragment", archive: archive,
+                                                                  // A sheet rolled over itself casts one shadow, not two.
+                                                                  blend: .max)
         let (sheet, sheetDesc, sheetHit) = try PaperMetal.pipeline(device: device, library: library, vertex: "sheet_vertex", fragment: "sheet_fragment", archive: archive)
         self.shade = shade
         self.sheet = sheet

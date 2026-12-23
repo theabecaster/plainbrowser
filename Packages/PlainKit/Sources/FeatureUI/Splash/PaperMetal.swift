@@ -27,7 +27,8 @@ nonisolated extension PaperMetal {
     /// A render pipeline as the splash makes them: 4x MSAA, depth, premultiplied blending into
     /// `bgra8Unorm` (gamma space, as Core Animation composes), from the archive when it has it.
     static func pipeline(
-        device: MTLDevice, library: MTLLibrary, vertex: String, fragment: String, archive: (any MTLBinaryArchive)?
+        device: MTLDevice, library: MTLLibrary, vertex: String, fragment: String, archive: (any MTLBinaryArchive)?,
+        blend: MTLBlendOperation = .add
     ) throws -> (MTLRenderPipelineState, MTLRenderPipelineDescriptor, Bool) {
         let d = MTLRenderPipelineDescriptor()
         d.vertexFunction = library.makeFunction(name: vertex)
@@ -37,6 +38,8 @@ nonisolated extension PaperMetal {
         let c = d.colorAttachments[0]!
         c.pixelFormat = .bgra8Unorm
         c.isBlendingEnabled = true
+        c.rgbBlendOperation = blend
+        c.alphaBlendOperation = blend
         c.sourceRGBBlendFactor = .one
         c.sourceAlphaBlendFactor = .one
         c.destinationRGBBlendFactor = .oneMinusSourceAlpha

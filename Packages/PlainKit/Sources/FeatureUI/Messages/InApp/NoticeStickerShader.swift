@@ -50,8 +50,9 @@ struct Uniforms {
 static float3 placed(float2 q, constant Uniforms &u, thread float &turn) {
     float2 d = u.curl.xy, along = float2(-d.y, d.x);
     float s = dot(q, d) - u.curl.z, t = dot(q, along);
-    // The line a lift stops at is never ruler-straight.
-    s += 0.7 * sin(t * 0.13 + 1.7) + 0.35 * sin(t * 0.31);
+    // The line a lift stops at is never ruler-straight. A peel's is: a finger pulls it taut, and a
+    // roll would double every wave.
+    s += 0.8 * sin(t * 0.045 + 1.7) * (1.0 - smoothstep(1.0, 1.6, u.curl2.x));
     float3 p = float3(q, 0.0);
     turn = 0.0;
     if (s > 0.0 && u.curl.w > 0.0) {
@@ -104,6 +105,8 @@ struct Shade {
     float4 position [[position]];
     float2 q;
     float z;
+    // How far inside the line where a roll's shadow folds back on itself.
+    float fold;
 };
 
 // The sheet laid on the page along the light. Past its outline the nearest point of the sheet
@@ -117,9 +120,15 @@ vertex Shade shade_vertex(uint vid [[vertex_id]], constant Uniforms &u [[buffer(
     float3 p = placed(near, u, turn);
     const float3 L = float3(-0.35, -0.55, 0.75);
     float z = max(p.z, 0.0);
-    float2 rest = q - near;
+    // What has turned over carries on the other way.
+    float2 d = u.curl.xy, rest = q - near;
+    rest += d * dot(rest, d) * (cos(turn) - 1.0);
+    float fold = 1000.0, lean = dot(-L.xy / L.z, d), most = atan2(1.0, -lean);
+    if (u.curl.w > 0.0 && u.curl2.x > most) {
+        fold = length(float2(1.0, lean)) / u.curl.w * (1.0 - cos(turn - most)) + max(u.curl.z - dot(near, d), 0.0);
+    }
     float2 at = p.xy - L.xy / L.z * z + float2(dot(u.row0.xy, rest), dot(u.row1.xy, rest));
-    return { float4(at.x * 2.0 / u.view.x, -at.y * 2.0 / u.view.y, 0.999, 1.0), q, z };
+    return { float4(at.x * 2.0 / u.view.x, -at.y * 2.0 / u.view.y, 0.999, 1.0), q, z, fold };
 }
 
 // An edge as soft as `s` wide.
@@ -130,6 +139,7 @@ fragment float4 shade_fragment(Shade in [[stage_in]], constant Uniforms &u [[buf
     float h = in.z;
     float stuck = soft(outline(in.q - float2(0.3, 0.55), u.sheet.xy, u.sheet.z), 0.75) * exp(-0.6 * h);
     float wide = soft(outline(in.q, u.sheet.xy, u.sheet.z), 0.7 + 0.36 * h) * (1.0 - exp(-0.45 * h)) / (1.0 + 0.03 * h);
+    wide *= smoothstep(0.0, 2.0 * (0.7 + 0.36 * h), in.fold);
     float a = 1.0 - (1.0 - 0.42 * stuck) * (1.0 - 0.26 * wide);
     return float4(0.0, 0.0, 0.0, a * u.light.z * u.light.w);
 }
@@ -211,9 +221,9 @@ fragment float4 sheet_fragment(Sheet in [[stage_in]], bool facing_ [[front_facin
     } else {
         // The back: matte, greyer, the glue mottled on it; darkest inside the roll.
         float glue = 0.6 * swell.r + 0.4 * fiber.g;
-        color = float3(0.865, 0.855, 0.825) * (0.93 + 0.14 * glue);
-        color *= mix(1.0, lit, 1.5);
-        color *= mix(0.72, 1.0, max(1.0 - smoothstep(0.0, 7.0, -e), smoothstep(1.7, 2.9, in.turn)));
+        color = float3(0.865, 0.855, 0.825) * (0.965 + 0.07 * glue);
+        color *= lit;
+        color *= mix(0.86, 1.0, max(1.0 - smoothstep(0.0, 7.0, -e), smoothstep(1.7, 2.9, in.turn)));
     }
     // The cut: the sheet's own thickness, bright toward the light and dark away from it.
     float2 g = normalize(float2(dfdx(e), dfdy(e)) + 1e-6);
@@ -221,7 +231,7 @@ fragment float4 sheet_fragment(Sheet in [[stage_in]], bool facing_ [[front_facin
     float facing = dot(g, normalize(float2(-0.35, -0.55)));
     color = mix(color, color * (facing > 0.0 ? 1.0 + 0.05 * facing : 1.0 + 0.20 * facing), cut);
     // A darker room dims the same sticker, a little more in the blue: never a grey one.
-    color *= mix(float3(0.80, 0.785, 0.76), float3(1.0), u.view.w);
+    color *= mix(float3(0.835, 0.825, 0.805), float3(1.0), u.view.w);
     a *= u.light.w;
     return float4(saturate(color) * a, a);
 }

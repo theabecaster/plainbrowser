@@ -51,6 +51,7 @@ extension Motion {
 public class PaperMotion: UIView {
     /// Carries the share, so a change that takes over can read where this one is.
     private let probe = CALayer()
+    private let starts = StartListener()
     private var shares: [CGFloat] = []
     private var start: CGFloat = 0
     private var end: CGFloat = 1
@@ -100,15 +101,13 @@ public class PaperMotion: UIView {
     /// Runs `body` as the motion's first frame goes to the screen, with the media clock's time of any
     /// of its moments: the work of the change comes before it, so the call to `play` is too early.
     public func onStart(_ body: @escaping @MainActor (_ time: (TimeInterval) -> CFTimeInterval) -> Void) {
-        CATransaction.addCommitHandler({ [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, self.superview != nil else { return }
-                let layer = self.probe
-                let begun = layer.animation(forKey: Self.key("position"))?.beginTime ?? 0
-                let start = begun > 0 ? begun : layer.convertTime(CACurrentMediaTime(), from: nil)
-                body { layer.convertTime(start + $0, to: nil) }
-            }
-        }, for: .postCommit)
+        starts.bodies.append { [weak self] in
+            guard let self, superview != nil else { return }
+            let layer = probe
+            let begun = layer.animation(forKey: Self.key("position"))?.beginTime ?? 0
+            let start = begun > 0 ? begun : layer.convertTime(CACurrentMediaTime(), from: nil)
+            body { layer.convertTime(start + $0, to: nil) }
+        }
     }
 
     /// Adds the motion's animations (`run`, `place`).
@@ -130,6 +129,7 @@ public class PaperMotion: UIView {
         animation.fillMode = .both
         animation.isRemovedOnCompletion = false
         animation.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+        if layer === probe { animation.delegate = starts }
         layer.add(animation, forKey: Self.key(keyPath))
     }
 
@@ -364,6 +364,17 @@ public final class CardsTurn: PaperMotion {
             let away = later ? 1 - share : share
             return max(0, 1 - away * look.fade)
         }
+    }
+}
+
+/// Hears that a motion's animations started: Core Animation says so once their first frame is sent.
+private final class StartListener: NSObject, CAAnimationDelegate {
+    var bodies: [@MainActor () -> Void] = []
+
+    func animationDidStart(_ anim: CAAnimation) {
+        let bodies = bodies
+        self.bodies = []
+        for body in bodies { body() }
     }
 }
 

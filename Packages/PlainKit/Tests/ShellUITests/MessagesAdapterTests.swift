@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import BrowserCore
+import DesignSystem
 @testable import FeatureUI
 import Foundation
 @testable import Messages
@@ -117,12 +118,13 @@ struct MessagesAdapterTests {
         await service.debugPreviewRefuseAccept(true)
         let screen = MessagesViewController(model: model, style: .fullScreen)
         screen.loadViewIfNeeded()
+        // The sentence the toast was given (`ToastView.fill`). Its label keeps it once the toast has
+        // gone, so a wait that comes back late on a loaded Mac still reads it.
         func said() -> String? {
-            func find(_ view: UIView) -> UILabel? {
-                if view.accessibilityIdentifier == "messages.notice" { return view as? UILabel }
-                return view.subviews.lazy.compactMap(find).first
+            func first<V: UIView>(_: V.Type, in view: UIView) -> V? {
+                (view as? V) ?? view.subviews.lazy.compactMap { first(V.self, in: $0) }.first
             }
-            return find(screen.view)?.text
+            return first(ToastView.self, in: screen.view).flatMap { first(UILabel.self, in: $0) }?.accessibilityLabel
         }
         model.acceptKeyChange(of: person.id, change: change, in: chat)
         await until { said() != nil }

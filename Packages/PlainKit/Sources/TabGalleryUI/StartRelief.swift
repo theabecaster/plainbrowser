@@ -238,6 +238,11 @@ final class StartRelief {
             for track in own { play(track, part, along: points, to: way.leg.to) }
         }
         CATransaction.commit()
+        #if DEBUG
+        if let log = StartReliefLog.shared, let host, let search = tracks[.button]?.first?.layer {
+            log.watch(search, up: up, in: host) { [weak self] in self?.isPlaying != true }
+        }
+        #endif
     }
 
     /// When the hand may feel `part` on the last way it was sent; nil where it does not pass there.

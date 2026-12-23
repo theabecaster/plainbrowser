@@ -132,6 +132,9 @@ final class MessagesShellState: Observable {
     #if DEBUG
     /// How often `settleMessagesSurface` ran (tests).
     var settlesForTest = 0
+    /// This window's own offer of Messages in place of the process's (tests): a test that reads the
+    /// bar twice is not changed by another suite's between.
+    var offerForTest: Bool?
     #endif
     var surface: MessagesViewController?
     private var _surfaceTarget = false

@@ -30,8 +30,9 @@ import Testing
 
     /// The highest places first: the fold before the ring before the sky.
     @Test func colorComesFromTheTop() {
+        #expect(Motion.through(0.2, rank: 1) > Motion.through(0.2, rank: 0.85))
         for cover in [0.2, 0.4, 0.6] {
-            #expect(Motion.through(cover, rank: 1) > Motion.through(cover, rank: 0.85))
+            #expect(Motion.through(cover, rank: 1) >= Motion.through(cover, rank: 0.85))
             #expect(Motion.through(cover, rank: 0.85) >= Motion.through(cover, rank: 0.58))
         }
     }

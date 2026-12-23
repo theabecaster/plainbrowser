@@ -114,7 +114,8 @@ nonisolated enum StartReliefMotion {
         var ends: TimeInterval { begins + length }
 
         func share(at time: TimeInterval) -> Double {
-            guard length > 0 else { return to }
+            // Exactly the end at the end: rounding must not leave a part a hair short of it.
+            guard length > 0, time < ends else { return to }
             return from + (to - from) * min(max((time - begins) / length, 0), 1)
         }
 

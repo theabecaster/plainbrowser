@@ -20815,3 +20815,21 @@ and More, until the bar was next filled.
 - **Not chosen:** a tint of Plain's own on the items. The system picks the ink that suits its glass
   (black on the pale capsule of a private tab too), and a fixed color would lose that.
 - Test: `SideCapsuleColorTests`.
+
+## A chat on screen is read every time it opens (2026-12-23, unread-stuck)
+
+A chat opened many times stayed unread until Plain was opened again (owner, 2026-12-23).
+
+- **Each opening reads.** Before, only the first screen on a chat did, by a count of screens. One screen
+  that never said it had left kept the count up, and no later opening read anything.
+- **Screens are kept by name, not by number,** and one that is let go takes its place with it.
+- **Whether a message is read as it lands is decided once it is stored,** by what shows then. Before, it
+  was decided while the message was made ready: a chat opened in between left it unread on screen, and
+  one closed in between was read with nobody there.
+- **On screen means in a window, and in front in its navigation.** UIKit's word alone is not enough: a
+  screen it never told that it left would read, and send receipts for, what nobody sees. A window in
+  the background shows nothing either. Taken out and put back in one pass, a screen says nothing.
+- **The engine knows every chat on screen,** and drops an older word on one that comes after a newer.
+- **A read the disk refused** is tried again while the chat shows, with the "visible" signal, and never
+  after it left.
+- Tests: `OnScreenReadTests`, `MessagesReadingTests`.

@@ -513,7 +513,7 @@ private final class CountingCountdownModel: MessagesUIModel {
     var capabilities: ChatCapabilities { base.capabilities }
     var failure: ChatFailure? { base.failure }
     func clearFailure() { base.clearFailure() }
-    func setVisible(_ visible: Bool, conversation: UUID) { base.setVisible(visible, conversation: conversation) }
+    func setVisible(_ visible: Bool, conversation: UUID, screen: UUID) { base.setVisible(visible, conversation: conversation, screen: screen) }
     /// The window at its cap while the store still has more: `hasEarlier` stays true and a load
     /// brings nothing (the real model stops at `capacity`).
     var earlierStuck = false

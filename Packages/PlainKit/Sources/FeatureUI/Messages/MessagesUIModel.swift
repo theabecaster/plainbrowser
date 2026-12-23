@@ -760,8 +760,9 @@ public protocol MessagesUIModel: ChatGalleryModel {
     /// no account (a banned account still removes its name, design §1.4).
     var removalAccount: UUID { get }
 
-    /// A conversation came on screen or left it: while it shows, what arrives is read at once.
-    func setVisible(_ visible: Bool, conversation: UUID)
+    /// A conversation came on screen `screen` or left it: it is read each time it comes, and while
+    /// it shows, what arrives is read at once.
+    func setVisible(_ visible: Bool, conversation: UUID, screen: UUID)
     /// Older messages exist that `messages(in:)` does not hold yet.
     func hasEarlier(in conversation: UUID) -> Bool
     /// Reads one more page of older messages; returns when they are in `messages(in:)`.
@@ -1064,3 +1065,10 @@ public extension MessagesUIModel {
 
     func setDraft(_ text: String, in conversation: UUID) { setDraft(text, mentions: [], in: conversation) }
 }
+
+#if DEBUG
+extension MessagesUIModel {
+    /// Tests with one screen a chat.
+    public func setVisible(_ visible: Bool, conversation: UUID) { setVisible(visible, conversation: conversation, screen: conversation) }
+}
+#endif

@@ -96,6 +96,8 @@ final class GalleryBottomBar: UIView {
         doneButton.tintColor = Palette.accentOnGlass
         for button in [menuButton, newTabButton, doneButton] {
             Pointer.highlight(button)
+            // Past it "+" and the check mark fill their targets and meet; a long press shows them large.
+            button.maximumContentSizeCategory = .extraExtraLarge
             button.showsLargeContentViewer = true
             button.largeContentTitle = button.accessibilityLabel
         }

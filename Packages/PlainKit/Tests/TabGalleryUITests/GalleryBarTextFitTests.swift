@@ -39,6 +39,11 @@ struct GalleryBarTextFitTests {
                 for target in [menu, newTab, done] { #expect(target.size == CGSize(width: 44, height: 44)) }
                 #expect(menu.minX == bar.bounds.maxX - done.maxX, "both ends alike")
                 #expect(menu.maxX + Spacing.s < toggle.minX && toggle.maxX + Spacing.s < newTab.minX && newTab.maxX <= done.minX)
+                let plus = try #require(bar.newTabButton.imageView), check = try #require(bar.doneButton.imageView)
+                bar.setNeedsLayout()
+                bar.layoutIfNeeded()
+                let between = check.convert(check.bounds, to: bar).minX - plus.convert(plus.bounds, to: bar).maxX
+                #expect(between >= Spacing.s, "\(between) pt between the two glyphs at \(category.rawValue)")
                 if bar.form.isCentered { #expect(abs(toggle.midX - bar.bounds.midX) < 0.01) }
                 for side in [bar.modeSwitch.privateSide, bar.modeSwitch.tabsSide] {
                     let words = try #require(side.attributedTitle(for: .normal)).size().width

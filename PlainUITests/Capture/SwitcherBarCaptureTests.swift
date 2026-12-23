@@ -34,7 +34,7 @@ final class SwitcherBarCaptureTests: XCTestCase {
 
         // A second profile with one tab: nothing for More to offer.
         app.buttons["galleryMenu"].tap()
-        let newProfile = app.buttons[L("New Profile")]
+        let newProfile = app.buttons[L("New Profile…")]
         XCTAssertTrue(newProfile.waitFor(timeout: 3))
         newProfile.tap()
         let field = app.alerts.textFields.firstMatch

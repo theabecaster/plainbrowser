@@ -276,7 +276,9 @@ do {
 for dark in [false, true] { for (n, seed) in seeds.enumerated() {
     let life = Life(seed, dark: dark), p = life.paper, back = page(dark: dark), fails = NoticeStickerPaper.dries
     // Four of the ageing, four while the glue fails and it hangs, four in the air.
-    let moments = [0.0, 0.45, 0.9, 1.28] + (1...4).map { fails + (p.free - fails) * Double($0) / 4 } + (1...4).map { p.free + (p.end - p.free) * Double($0) / 4.6 }
+    var moments: [Double] = [0, 0.45, 0.9, 1.28]
+    for k in 1...4 { moments.append(fails + (p.free - fails) * Double(k) / 4) }
+    for k in 1...4 { moments.append(p.free + (p.end - p.free) * Double(k) / 4.6) }
     for (k, t) in moments.enumerated() {
         let c = page(dark: dark)
         life.draw(Life.dries + t, over: back, into: c.data!.assumingMemoryBound(to: UInt8.self), row: c.bytesPerRow)

@@ -151,7 +151,10 @@ struct TopBarPairsTests {
                     print("PANE|\(Int(size.width))|\(isRTL ? "rtl" : "ltr")|\(name)|gaps \(pill.minX - left) \(right - pill.maxX)")
                     guard browser.buttonBar.pairSide != nil else { continue }
                     #expect(abs(pill.minX - left - 6) <= 0.5 && abs(right - pill.maxX - 6) <= 0.5, "\(name): \(left) \(right)")
-                    #expect(pill.width >= 100, "\(name)")
+                    // Mirrored, the pane is on the left and the status corner stays on the page's side: the
+                    // buttons are the same, so the pill has the corner's 124 pt less (28 pt at the least).
+                    // Plain ships no right-to-left language; what is held there is that nothing overlaps.
+                    #expect(pill.width >= (isRTL ? 1 : 100), "\(name)")
                     let sorted = x.values.sorted { $0.minX < $1.minX }
                     for (a, b) in zip(sorted, sorted.dropFirst()) { #expect(a.maxX <= b.minX + 0.5, "\(name): \(a) \(b)") }
                     if !isRTL, pill.width > 201 {

@@ -253,6 +253,9 @@ final class LaunchSplashView: UIView {
 
     // MARK: The rise
 
+    /// The field shows its grain.
+    var hasGrain: Bool { grain != nil }
+
     /// The mark is still in the paper.
     var hasImprint: Bool { imprint != nil }
 

@@ -332,9 +332,10 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
     /// chosen Core Animation): it is read before anything is made, and the frame goes to the GPU
     /// under it, so nothing is drawn for a splash that is gone or an app in the background.
     /// `folds`: a renderer whose first frame is the corner lying flat and which draws
+    /// `grained`: the still splash it takes over from shows the grain.
     /// the fold before the dive (`onLanded` once it has landed, from the render thread).
     static func make(surface: SplashLayer, kit: SplashKit, layout: SplashLayout, t0: CFTimeInterval, slow: Double, wanted: SplashFlag,
-                     folds: Bool = false, onLanded: (@Sendable () -> Void)? = nil,
+                     folds: Bool = false, grained: Bool = true, onLanded: (@Sendable () -> Void)? = nil,
                      onFinish: @escaping @Sendable (SplashStats) -> Void) throws -> SplashRenderer {
         guard wanted.isSet else { throw SplashError(description: "not wanted any more") }
         guard !folds || kit.fold != nil else { throw SplashError(description: "no fold kit") }
@@ -345,7 +346,7 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
                                                options: .storageModeShared) else {
             throw SplashError(description: "no mesh")
         }
-        let r = SplashRenderer(surface: surface, kit: kit, timeline: SplashTimeline(layout: layout, theme: kit.art.theme, textured: kit.grain != nil), mesh: mesh, t0: t0,
+        let r = SplashRenderer(surface: surface, kit: kit, timeline: SplashTimeline(layout: layout, theme: kit.art.theme, textured: grained && kit.grain != nil), mesh: mesh, t0: t0,
                                slow: slow, fold: folds ? kit.fold : nil, onLanded: onLanded, onFinish: onFinish)
         let begin = CACurrentMediaTime()
         guard let drawable = r.layer.nextDrawable(), let cb = r.encode(t: -1, into: drawable.texture) else {

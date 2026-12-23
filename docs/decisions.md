@@ -21000,6 +21000,10 @@ in `FeatureUI/Splash`; the relief is the start screen's (`StartReliefArt`, `Star
   main thread. One set serves all icons and only the chosen one's is read. A test fails when the files
   and the code drift apart. The renderer's shaders cannot ship the same way: a binary archive fits one
   GPU and one iOS version.
+- **Kept between starts.** The colored relief and the grain are kept beside the splash's other pictures
+  (`SplashDiskCache`) for the icon and the screen, and made anew when the icon is changed
+  (`LaunchSplash.prepare`), so a start only reads them. The splash's own pictures never wait for either:
+  the grain once sat on their way, and in a debug build a normal start then had no splash at all.
 - **The dive comes 0.17 s later**, not 0.2: the rise starts 0.17 s after the first frame
   (`splashRiseHandoff`), its first frames being the imprint that iOS's fade shows. The keyboard of a
   search-first start is seen that much later, on a start nobody touches. The field has focus, and takes

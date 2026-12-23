@@ -91,8 +91,8 @@ nonisolated struct SplashArt: Sendable {
     let field: SplashBitmap
     let mark: SplashBitmap
     let view: SplashBitmap
-    /// The paper's grain on the field (`SplashGrain`); nil: flat, as Plain's paper is under Increase
-    /// Contrast and Reduce Transparency.
+    /// The paper's grain on the field (`SplashGrain`), made apart from the pictures, which never wait
+    /// for it; nil: flat, as Plain's paper is under Increase Contrast and Reduce Transparency.
     var grain: SplashBitmap?
 
     /// The field's size in pixels. Its gradients turn slowly: stretched to the largest screen,
@@ -633,6 +633,23 @@ nonisolated enum SplashDiskCache {
         }
     }
 
+    /// Bitmaps of the opening's paper, which depend on the screen's size too: read back if kept, else
+    /// made and kept for the next start. Two screens (the Duo's) of the icon worn and the one before.
+    static func kept(
+        _ prefix: String, theme: SplashTheme, layout: SplashLayout, recipeVersion: UInt32, sizes: [(width: Int, height: Int)],
+        in directory: URL?, reads: Bool, make: () -> [SplashBitmap]?
+    ) -> [SplashBitmap]? {
+        let url = directory?.appending(path: artKey(
+            prefix: prefix, theme: theme, scale: layout.scale, recipeVersion: recipeVersion, metrics: [layout.size.width, layout.size.height]
+        ) + ".bin")
+        if reads, let url, let data = try? Data(contentsOf: url, options: .mappedIfSafe), let kept = decodeBitmaps(data, expectedSizes: sizes) {
+            return kept
+        }
+        guard let made = make() else { return nil }
+        if let url { saveBitmaps(made, to: url, prefix: prefix, recipeVersion: recipeVersion, synchronously: false, maxEntries: 4) }
+        return made
+    }
+
     static func encodeBitmaps(_ bitmaps: [SplashBitmap]) -> Data? {
         var total = bitmapHeaderBytes
         for bitmap in bitmaps {
@@ -723,14 +740,15 @@ nonisolated enum SplashDiskCache {
         to url: URL,
         prefix: String,
         recipeVersion: UInt32,
-        synchronously: Bool
+        synchronously: Bool,
+        maxEntries: Int = maxBitmapEntriesPerKind
     ) {
         let write: @Sendable () -> Void = {
             guard let data = encodeBitmaps(bitmaps) else { return }
             let dir = url.deletingLastPathComponent()
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             try? data.write(to: url, options: .atomic)
-            pruneBitmapCache(in: dir, keeping: url.lastPathComponent, prefix: prefix, recipeVersion: recipeVersion)
+            pruneBitmapCache(in: dir, keeping: url.lastPathComponent, prefix: prefix, recipeVersion: recipeVersion, maxEntries: maxEntries)
         }
         if synchronously {
             write()

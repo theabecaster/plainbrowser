@@ -14,6 +14,19 @@ nonisolated enum SplashGrain {
 
     static func isDark(_ theme: SplashTheme) -> Bool { (theme.field[0].luminance + theme.field[1].luminance) / 2 < 0.1 }
 
+    /// Bumped with the paper's recipe or the light on a field, so kept tiles are made again.
+    static let cacheRecipeVersion: UInt32 = 1
+
+    /// The tile of `theme`'s field on this screen, kept between starts in `directory`.
+    static func tile(theme: SplashTheme, layout: SplashLayout, in directory: URL? = nil, reads: Bool = true) -> SplashBitmap? {
+        SplashDiskCache.kept(
+            "grain", theme: theme, layout: layout, recipeVersion: cacheRecipeVersion, sizes: [(side, side)], in: directory, reads: reads
+        ) {
+            guard let field = SplashField(theme: theme) else { return nil }
+            return tile(sheet(for: theme), over: field.color(at: layout.center, in: layout.size)).map { [$0] }
+        }?.first
+    }
+
     /// The tile over a field whose color is about `field` (0 to 1). A lighter spot adds light
     /// (color with no opacity: premultiplied, so Core Animation and the renderer both add it), a
     /// darker one takes some of the field's own away, so the grain is never gray.
@@ -209,9 +222,29 @@ nonisolated struct SplashImprintMap: Sendable, Equatable {
 /// and the lit edge, as the start screen has them. Colored off the main thread as the scene connects.
 nonisolated struct SplashImprintArt: Sendable {
     let pictures: StartReliefArt.Pictures
+    /// Bumped with the shipped maps or the light on a field, so kept pictures are made again.
+    static let cacheRecipeVersion: UInt32 = 1
 
-    /// `size`: the screen's, which says how the field is stretched under the mark. Nil: no map for
-    /// this scale, or memory is short.
+    /// The pictures on this screen, kept between starts in `directory`.
+    static func draw(theme: SplashTheme, layout: SplashLayout, in directory: URL?, reads: Bool = true) -> SplashImprintArt? {
+        let frame = SplashImprintMap.part(SplashGrain.sheet(for: theme)).pictureFrame(scale: layout.scale)
+        let size = (width: Int((frame.width * layout.scale).rounded()), height: Int((frame.height * layout.scale).rounded()))
+        return SplashDiskCache.kept(
+            "imprint", theme: theme, layout: layout, recipeVersion: cacheRecipeVersion, sizes: [size, size], in: directory, reads: reads
+        ) {
+            draw(theme: theme, layout: layout)?.bitmaps
+        }.map { SplashImprintArt(frame: frame, bitmaps: $0) }
+    }
+
+    private let bitmaps: [SplashBitmap]
+
+    private init(frame: CGRect, bitmaps: [SplashBitmap]) {
+        self.bitmaps = bitmaps
+        pictures = StartReliefArt.Pictures(frame: frame, shade: bitmaps[0].image, sheen: bitmaps[1].image)
+    }
+
+    /// `layout`: its size says how the field is stretched under the mark. Nil: no map for this scale,
+    /// or memory is short.
     static func draw(theme: SplashTheme, layout: SplashLayout) -> SplashImprintArt? {
         let sheet = SplashGrain.sheet(for: theme)
         guard let map = SplashImprintMap.shipped(sheet, scale: layout.scale) ?? SplashImprintMap.make(sheet, scale: layout.scale) else { return nil }
@@ -262,8 +295,9 @@ nonisolated struct SplashImprintArt: Sendable {
                 }
             }
         }
-        guard let dark = StartReliefArt.image(shade, width, height), let bright = StartReliefArt.image(sheen, width, height) else { return nil }
-        return SplashImprintArt(pictures: StartReliefArt.Pictures(frame: frame, shade: dark, sheen: bright))
+        guard let dark = shade.withUnsafeBytes({ SplashBitmap(width: width, height: height, pixels: $0) }),
+              let bright = sheen.withUnsafeBytes({ SplashBitmap(width: width, height: height, pixels: $0) }) else { return nil }
+        return SplashImprintArt(frame: frame, bitmaps: [dark, bright])
     }
 
     /// How much of the lit edge goes as the color comes in: as on the start screen's paper.

@@ -48,6 +48,33 @@ import UniformTypeIdentifiers
         #expect(SplashImprintMap.shipped(.day, scale: 7) == nil)
     }
 
+    /// Made once for an icon on a screen, then read back the same.
+    @Test func thePaperIsKeptForTheNextStart() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "splash-paper-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func bytes(_ image: CGImage) -> Data { image.dataProvider!.data! as Data }
+        let made = try #require(SplashImprintArt.draw(theme: .dawn, layout: Self.phone, in: folder))
+        let grain = try #require(SplashGrain.tile(theme: .dawn, layout: Self.phone, in: folder))
+        // Written off the way of the start: nothing reports it, so a bounded poll.
+        var names: [String] = []
+        for _ in 0 ..< 250 where names.count < 2 {
+            try await Task.sleep(for: .milliseconds(20))
+            names = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasSuffix(".bin") }
+        }
+        try #require(names.count == 2)
+        let clock = ContinuousClock()
+        var read: SplashImprintArt?
+        let reading = clock.measure { read = SplashImprintArt.draw(theme: .dawn, layout: Self.phone, in: folder) }
+        let making = clock.measure { _ = SplashImprintArt.draw(theme: .dawn, layout: Self.phone) }
+        print("[imprint] read \(reading), made \(making)")
+        #expect(bytes(try #require(read).pictures.shade) == bytes(made.pictures.shade))
+        #expect(bytes(try #require(read).pictures.sheen) == bytes(made.pictures.sheen))
+        #expect(bytes(try #require(SplashGrain.tile(theme: .dawn, layout: Self.phone, in: folder)).image) == bytes(grain.image))
+        // Another screen's is another picture: the field is stretched another way.
+        let open = SplashLayout(size: CGSize(width: 950, height: 668), scale: 3)
+        #expect(bytes(try #require(SplashImprintArt.draw(theme: .dawn, layout: open, in: folder)).pictures.shade) != bytes(made.pictures.shade))
+    }
+
     // MARK: The light on each field
 
     /// The step from the shaded edge of the ring to the lit one, as seen (CIE L*).

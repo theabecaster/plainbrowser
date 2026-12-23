@@ -68,7 +68,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     /// It lies on the page: felt then. At once, when it is not a sticker.
     public var onContact: (() -> Void)?
 
-    static let radius: CGFloat = 22
+    nonisolated static let radius: CGFloat = 22
     /// The chat's header (`ChatHeaderView`, `ConversationTitleButton`): the picture, the name and
     /// their edges are where they will be when a hold opens the chat.
     private static let avatarSide: CGFloat = 32

@@ -42,7 +42,7 @@ final class NoticeStickerFace {
             context.restoreGState()
         }
         guard let data = context.data else { return }
-        let ink = Data(bytes: data, count: width * height * 4), kit = kit
+        let ink = Data(bytes: data, count: width * height * 4), kit = self.kit
         cost = max(cost, CACurrentMediaTime() - start)
         drawn += 1
         let number = drawn

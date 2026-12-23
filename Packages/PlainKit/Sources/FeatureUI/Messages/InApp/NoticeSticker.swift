@@ -153,7 +153,7 @@ nonisolated struct NoticeStickerPicture: @unchecked Sendable {
                 for x in 0..<width {
                     let i = y * bytesPerRow + x * 4, j = (y * width + x) * 4
                     let q = abs(SIMD2(Float(x) + 0.5, Float(y) + 0.5) - half) - (half - border) + r
-                    let out_ = simd_length(max(q, .zero)) + min(max(q.x, q.y), 0) - r
+                    let out_ = simd_length(simd_max(q, SIMD2<Float>(0, 0))) + min(max(q.x, q.y), 0) - r
                     let onPaper = min(max(0.5 - out_, 0), 1), bare = 1 - Float(ink[i + 3]) / 255
                     let ground = SIMD3<Float>(repeating: 1) * (1 - onPaper) + paper * onPaper
                     out[j] = UInt8(min(Float(ink[i]) + ground.z * bare * 255, 255))
@@ -363,7 +363,8 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
         CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, .defaultMode)
     }
 
-    private struct Frame {
+    /// `@unchecked Sendable`: Metal's textures are thread-safe; the rest are values.
+    private struct Frame: @unchecked Sendable {
         var uniforms: NoticeStickerUniforms
         var picture: MTLTexture
         var old: MTLTexture

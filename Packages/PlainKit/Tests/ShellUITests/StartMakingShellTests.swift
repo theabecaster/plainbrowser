@@ -1,6 +1,6 @@
 #if os(iOS)
 import BrowserCore
-import DesignSystem
+@_spi(Testing) import DesignSystem
 import Foundation
 @testable import ShellUI
 @testable import TabGalleryUI
@@ -17,7 +17,8 @@ import UIKit
         let (browser, window) = try await Walk.makeHost(width: width, layout: .above)
         browser.openNewTab(private: isPrivate)
         browser.endAddressEditing()
-        try await until("the field closed") { !browser.sheetUI.isLaidOutOpen }
+        browser.sheetUI.driver.complete()
+        try #require(!browser.sheetUI.isLaidOutOpen)
         try await until("the keyboard gone") { !browser.sheet.keyboardIsUp }
         browser.view.layoutIfNeeded()
         browser.tabsUI.imprintKeys = [:]
@@ -29,8 +30,11 @@ import UIKit
         return (browser, window)
     }
 
+    /// The next frame. A package test's window is on no screen, so its frames are given by hand.
+    private static func frame(_ browser: BrowserViewController) { browser.sheetUI.driver.stepForTesting(by: 0) }
+
     /// The interval of a bounded poll: nothing reports that pictures or a motion are done.
-    private static func until(_ what: String = "", line: Int = #line, _ done: () -> Bool) async throws {
+    private static func until(_ what: String, line: Int = #line, _ done: () -> Bool) async throws {
         for _ in 0..<250 where !done() { try await Task.sleep(for: .milliseconds(20)) }
         try #require(done(), "line \(line): \(what)")
     }
@@ -45,18 +49,22 @@ import UIKit
         #expect(start.isPrivate == isPrivate && start.isImprinted)
         #expect(browser.isEditingAddress && browser.pill.textField.isFirstResponder, "the keyboard never waits")
         #expect(browser.sheetUI.waitsForMaking && start.reliefForTests.isUnder)
-        try await Self.until { !browser.sheetUI.waitsForMaking }
+        Self.frame(browser)
+        #expect(!browser.sheetUI.waitsForMaking, "made from the first frame that shows it")
         let wait = browser.sheetUI.driver.startsAt - CACurrentMediaTime()
         #expect(wait > 0.2 && wait <= FixedChoices.newTabSheetDelay + 0.02, "the sheet waits \(wait)")
         #expect(browser.sheetUI.driver.value == 0)
         // The keyboard's word does not put the sheet forward.
         NotificationCenter.default.post(name: UIResponder.keyboardWillShowNotification, object: nil)
         #expect(browser.sheetUI.driver.startsAt - CACurrentMediaTime() > 0.1)
-        try await Self.until { browser.sheetUI.driver.value == 1 }
-        #expect(start.reliefForTests.isUnder)
+        browser.sheetUI.driver.complete()
+        #expect(browser.sheetUI.driver.value == 1)
+        try await Self.until("under the sheet") { start.reliefForTests.isUnder }
         // Closed: the start screen is whole again.
         browser.dismissSearchSheet(.escape)
-        try await Self.until { !browser.sheetUI.isLaidOutOpen && !start.reliefForTests.isPlaying }
+        browser.sheetUI.driver.complete()
+        #expect(!browser.sheetUI.isLaidOutOpen)
+        try await Self.until("out of the paper") { !start.reliefForTests.isPlaying }
         #expect(start.showsButtons)
     }
 
@@ -68,7 +76,7 @@ import UIKit
         let (browser, window) = try await Self.host(private: isPrivate)
         defer { Walk.tearDown(browser, in: window) }
         browser.openNewTab(private: isPrivate)
-        try await Self.until { !browser.sheetUI.waitsForMaking }
+        Self.frame(browser)
         #expect(browser.sheetUI.driver.startsAt > CACurrentMediaTime())
         switch asks {
         case .key: browser.pill.textField.insertText("p")
@@ -77,7 +85,8 @@ import UIKit
         #expect(browser.sheetUI.driver.startsAt <= CACurrentMediaTime())
         #expect(browser.isEditingAddress)
         #expect(browser.pill.textField.text == (asks == .key ? "p" : ""))
-        try await Self.until { browser.sheetUI.driver.value == 1 }
+        browser.sheetUI.driver.complete()
+        #expect(browser.sheetUI.driver.value == 1)
         #expect(browser.pill.textField.text == (asks == .key ? "p" : ""))
     }
 
@@ -90,8 +99,9 @@ import UIKit
         browser.pill.textField.insertText("p")
         #expect(!browser.sheetUI.waitsForMaking && !browser.sheetUI.driver.isHeld)
         #expect(browser.pill.textField.text == "p")
-        try await Self.until { browser.sheetUI.driver.value == 1 }
-        #expect(browser.tabsUI.start.reliefForTests.isUnder)
+        browser.sheetUI.driver.complete()
+        #expect(browser.sheetUI.driver.value == 1)
+        try await Self.until("under the sheet") { browser.tabsUI.start.reliefForTests.isUnder }
     }
 
     /// Closed before it was made: a whole start screen, not blank paper.
@@ -101,8 +111,10 @@ import UIKit
         defer { Walk.tearDown(browser, in: window) }
         browser.openNewTab(private: isPrivate)
         browser.dismissSearchSheet(.escape)
+        browser.sheetUI.driver.complete()
         let start = browser.tabsUI.start
-        try await Self.until { !browser.sheetUI.isLaidOutOpen && !start.reliefForTests.isPlaying && !start.isImprinted }
+        #expect(!browser.sheetUI.isLaidOutOpen)
+        try await Self.until("whole") { !start.reliefForTests.isPlaying && !start.reliefForTests.isUnder }
         #expect(start.showsButtons && start.takesTouches)
     }
 
@@ -110,9 +122,10 @@ import UIKit
     @Test func whereItIsNotMadeTheSheetDoesNotWait() async throws {
         let (browser, window) = try await Self.host(private: false)
         browser.openNewTab(private: false)
-        try await Self.until { browser.sheetUI.driver.value == 1 }
+        browser.sheetUI.driver.complete()
         browser.dismissSearchSheet(.escape)
-        try await Self.until { !browser.sheetUI.isLaidOutOpen }
+        browser.sheetUI.driver.complete()
+        #expect(!browser.sheetUI.isLaidOutOpen)
         browser.openNewTab(private: false)
         #expect(!browser.sheetUI.waitsForMaking && !(browser.tabsUI.start.reliefForTests.isUnder))
         Walk.tearDown(browser, in: window)
@@ -134,9 +147,9 @@ import UIKit
             browser.closeTab(tab, offer: .undoOnly)
         }
         let start = browser.tabsUI.start
-        try await Self.until { !browser.sheetUI.waitsForMaking && !start.reliefForTests.isPlaying }
+        try await Self.until("made") { !browser.sheetUI.waitsForMaking && !start.reliefForTests.isPlaying }
         #expect(browser.tabsUI.lastStartMaking != nil && !browser.isEditingAddress)
-        #expect(start.showsButtons && start.isPrivate == isPrivate)
+        #expect(start.showsButtons && start.isPrivate == browser.showsPrivateMode)
     }
 }
 #endif

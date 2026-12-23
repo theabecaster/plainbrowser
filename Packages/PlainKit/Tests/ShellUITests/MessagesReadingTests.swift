@@ -1,5 +1,6 @@
 #if canImport(UIKit) && DEBUG
 import BrowserCore
+@testable import DesignSystem
 @testable import FeatureUI
 import Foundation
 @testable import Messages
@@ -337,6 +338,7 @@ extension PaneGateTests {
         case leaveWhileBack, listAndBack, foldOpen, unfoldOpen, switcher
         case paneAgain, paneAgainOther, paneAgainPad, paneFoldUnfold, paneSectionAndBack, paneOtherSectionFirst, paneSwitcher
         case paneAgainList, paneListFirst, paneFoldOtherUnfold, paneSwitcherFold, paneDivider, paneDividerTurned, paneEdgeSwipeCancelled
+        case paneSwitcherOther, paneUnfoldUnderPost
         var isWide: Bool { self == .foldOpen || rawValue.hasPrefix("pane") }
         /// A tap on the sticker or on the system's notification: one way in.
         static let taps = allCases.filter { $0.rawValue.hasPrefix("tap") }
@@ -429,6 +431,25 @@ extension PaneGateTests {
             pan.stub = .began; s.browser.sidePaneEdgePanChanged(pan); note("swiping")
             pan.stub = .cancelled; s.browser.sidePaneEdgePanChanged(pan); await s.settle(1.2); note("let go")
             s.tap(a)
+        case .paneSwitcherOther:
+            // With Reduce Motion the switcher is gone at once, before the chat asked for is in.
+            Motion.debugReducesMotion = true
+            defer { Motion.debugReducesMotion = false }
+            s.tap(b); await s.settle(); s.browser.perform(.showTabs, cause: .user); await s.settle(1.2); note("switcher")
+            s.tap(a); await s.settle()
+        case .paneUnfoldUnderPost:
+            // An unfold while a post opens over the chat, and the post goes before its zoom ends.
+            s.size(wide: false); await s.settle(); s.tap(a); await s.settle(1.2)
+            let card = PostCard(
+                url: URL(string: "https://example.com/post")!, platform: nil, authorName: nil, handle: nil, caption: nil, title: "Post",
+                imageAspect: nil, isVideo: false, durationSeconds: nil
+            )
+            #expect(s.browser.openPostViewer(MessagesPost(conversation: a, message: UUID(), card: card), from: try surface(), cause: .user))
+            s.size(wide: true)
+            // The layout's own turn, which leaves Messages to the zoom.
+            await withCheckedContinuation { turn in DispatchQueue.main.async { turn.resume() } }
+            #expect(s.browser.messagesUI.zoom != nil, "the zoom is over: this proves nothing")
+            s.browser.dismissPostViewer()
         case .paneSwitcher:
             s.tap(a); await s.settle(); s.browser.perform(.showTabs, cause: .user); await s.settle(1.2); note("switcher")
             s.browser.dismissGalleryFading()
@@ -437,7 +458,7 @@ extension PaneGateTests {
         note("after")
         #expect(s.showing(b) == 0, "\(way): the other chat counts")
         // Asked for by its notice, one chat never marks the other read on its way in.
-        if way == .paneAgainOther { #expect(await s.said(b) == [true, false], "\(way): the other chat was read again") }
+        if way == .paneAgainOther || way == .paneSwitcherOther { #expect(await s.said(b) == [true, false], "\(way): the other chat was read again") }
         if way.rawValue.hasPrefix("pane") { #expect(s.browser.isMessagesInPane, "the pane is not what shows: this proves nothing") }
         if ![.holdClose, .holdCloseAtOnce, .leaveWhileBack, .switcher].contains(way) {
             await Self.until("\(way): the chat on screen") { s.showing(a) == 1 }

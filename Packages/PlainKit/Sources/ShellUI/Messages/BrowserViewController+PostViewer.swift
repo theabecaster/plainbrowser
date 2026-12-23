@@ -704,10 +704,14 @@ extension BrowserViewController {
     func dismissPostViewer() {
         let viewer = viewerUI
         guard viewer.rules.phase != .closed else { return }
+        // The window may have changed sides while the zoom ran: Messages follows, as at a zoom's end.
+        var followsLayout = false
+        defer { if followsLayout { messagesFollowLayout() } }
         if let zoom = messagesUI.zoom, viewer.closing === zoom || viewer.rules.phase == .opening {
             zoom.cancel()
             messagesUI.zoom = nil
             messagesUI.zoomSource = nil
+            followsLayout = true
         }
         viewer.generation += 1
         endPostViewerReady("left")

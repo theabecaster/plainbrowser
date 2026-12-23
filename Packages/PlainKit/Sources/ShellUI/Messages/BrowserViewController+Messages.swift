@@ -319,7 +319,7 @@ extension BrowserViewController {
         (model as? MessagesServiceModel).map(noteMessagesActive)
         if currentRules().messagesInSidePane {
             // While the pane is still out of sight: the chat it held is not read on the way.
-            if conversation != nil || resetToList, !isMessagesInPane { Self.messagesLand(sidePaneUI.controller?.messages, on: conversation) }
+            if conversation != nil || resetToList, sidePaneUI.controller?.messages?.isShown != true { Self.messagesLand(sidePaneUI.controller?.messages, on: conversation) }
             let opened: Bool
             switch pane {
             case .drop(let door):

@@ -20885,3 +20885,23 @@ would look good in it too"; then "all of these animations should get proper hapt
   At full size, 0.26 s in, it would feel late. Dictate and Browse for Me gave up the ones they played
   on the tap. Not `close` for off: that one says a tab or a pane is gone. Nothing for the pointer,
   for keys, or when the state changes by itself.
+
+## GitHub's Macs are one more test machine (2026-12-23, actions-queue)
+
+Owner: "we should make use of GitHub Actions as another machine, to run tests there when needed, tell
+the lanes that option is open, and it should have a proper queue as well"; "it is a public repo so we
+should have free hours on there." This lifts his stop of 2026-12-11, when lanes had started 19 runs,
+Mac jobs stopped starting and the API limit ran out once.
+
+- **The line is on this Mac, never on GitHub.** The job queue has a host `actions`: 4 slots, one job
+  per lane, and nothing is sent before a slot is held.
+- **`auto:` never picks it.** A job there builds from nothing on 3 cores, and its log is public. The
+  lane decides.
+- **Started by `workflow_dispatch`, not by a push.** GitHub needs the workflow's name on `main`, which
+  is there, and runs the branch's own file, so `main` does not move. A start is one call that answers
+  with the run's id; a push would need a search for it.
+- **One general job instead of shards, matrix rows and a request file.** A lane sends the command it
+  would send to a test Mac. The old jobs, `smoke-shards.zsh` and the pushes that started them are gone.
+@@CACHE@@
+- The account's 5 Macs are shared with the owner's other repositories. A job that gets none within 15
+  minutes ends with 75, and the lane uses a test Mac.

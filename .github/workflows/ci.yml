@@ -35,6 +35,21 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      # The lane's last build there (GitHub gives a cache back to the same branch name only). The
+      # compiler goes by a file's time, and a checkout is always new: each file's time comes from
+      # its content, so what did not change is not compiled again.
+      - name: File times
+        run: |
+          git ls-files -s | perl -ne '/^\d+ (\w{7})\w+ \d+\t(.*)$/ or next;
+            my $t = 1500000000 + hex($1) % 200000000; utime($t, $t, $2)'
+      - uses: actions/cache/restore@v6
+        with:
+          path: &builds |
+            Packages/PlainKit/.build
+            build/pkg
+            build/sim
+          key: ${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: ${{ github.ref_name }}-
       - name: Set up
         run: |
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/xcodegen.zip" "$XCODEGEN_URL"
@@ -68,3 +83,8 @@ jobs:
             build/test
             build/check
           retention-days: 2
+      - uses: actions/cache/save@v6
+        if: ${{ !cancelled() }}
+        with:
+          path: *builds
+          key: ${{ github.ref_name }}-${{ github.run_id }}

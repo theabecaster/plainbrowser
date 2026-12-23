@@ -54,6 +54,8 @@ struct OverlayCenteringTests {
         let (browser, window) = try Self.host(size, wide: true)
         defer { Self.tearDown(browser, in: window) }
         _ = await browser.session.tabs.restoreSession()
+        // Another suite's test may have run during the wait and put its own corner away or in place.
+        BrowserViewController.debugStatusCorner = CGRect(x: size.width - 124, y: 26, width: 124, height: 44)
         browser.tabsUI.isLaunchDone = true
         let tab = browser.session.tabs.newTab(url: try #require(URL(string: "https://example.invalid/")), isPrivate: false)
         browser.show(tab)

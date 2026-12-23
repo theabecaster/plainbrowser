@@ -94,6 +94,8 @@ struct TopBarPairsTests {
         let (browser, window) = try Self.host(size, corner: Self.corner(size))
         defer { Self.tearDown(browser, in: window) }
         _ = await browser.session.tabs.restoreSession()
+        // Another suite's test may have run during the wait and put its own corner away or in place.
+        BrowserViewController.debugStatusCorner = Self.corner(size)
         browser.tabsUI.isLaunchDone = true
         func places() -> [CGRect] {
             browser.view.setNeedsLayout()

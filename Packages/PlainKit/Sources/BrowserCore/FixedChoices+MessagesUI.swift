@@ -279,9 +279,12 @@ extension FixedChoices {
     /// How often, 0.1 s apart, a video that would not open looks for its file's new place before
     /// the viewer says so: the model has it well within a second of the move.
     public static let messagesViewerFileTries = 20
-    /// The foot of a playing video that belongs to its time line, not to the swipe that closes
-    /// (the system player's controls reach 110 pt up).
-    public static let messagesViewerTimeLine = 120.0
+    /// A playing video's controls leave this long after the last touch, in seconds.
+    public static let messagesVideoControlsStay = 3.0
+    /// A double tap on a playing video's side, and VoiceOver's step on its time line, in seconds.
+    public static let messagesVideoSkip = 10.0
+    /// The video row at its widest: past this a time line on a wide screen is a long reach.
+    public static let messagesVideoRowWidth = 520.0
     /// The composer's tray: a picked photo's side.
     public static let messagesTrayThumb = 64.0
     /// Decoded media pictures kept in memory (bubbles and grid tiles), in bytes: two screens of

@@ -684,3 +684,8 @@ Kept for the record, not to pick up: nothing here can be done with what the plat
   the system's own backing for them. It was there in the old grey private look too. With the tab row shown the bar is taller and it does not show.
   Fix if wanted: a bar that ends a few points lower there. Proof:
   build/private-look-proof/round3-duo/pl-10-sidebar-private.png.
+
+- **A video whose preparation failed is called too large** (files-video, 2026-12-23, open; read in
+  the code, not reproduced): `MediaPreparer.prepareVideo` drops an export's error, tries the next
+  size and ends as `tooLarge`. An export iOS interrupts in the background would read as a size
+  refusal. Fix: keep the last export's error, and offer Retry for it. Lane: media-send-feel.

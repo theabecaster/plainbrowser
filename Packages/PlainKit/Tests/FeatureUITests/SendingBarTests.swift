@@ -50,6 +50,30 @@ import UIKit
         #expect(statuses([video(1, .failed)]) == [.failed])
     }
 
+    /// An upload that ends above a message still waiting leaves its row for a moment; the message
+    /// after it says that it waits until it is sent, never nothing in between.
+    @Test func whatFollowsAnUploadNeverGoesBlank() throws {
+        let messages = [video(1, .delivered), text(2, .sending)]
+        func kept(_ messages: [ChatMessage]) -> ChatTimeline {
+            ChatTimeline(messages: messages, isGroup: false, now: date, keepsRow: [messages[0].id], waited: [text(2, .sending).id])
+        }
+        func statuses(_ timeline: ChatTimeline) -> [ChatTimeline.Status?] {
+            timeline.rows.compactMap { if case .bubble(_, let bubble) = $0 { bubble.status } else { nil } }
+        }
+        #expect(statuses(kept(messages)) == [.keptRow, .waitingTurn])
+        #expect(statuses(kept([video(1, .delivered), text(2, .sent)])) == [.keptRow, .delivery(.sent)])
+        #expect(statuses(kept([video(1, .failed), text(2, .sending)])) == [.failed, .waitingTurn])
+
+        let fonts = ChatFonts(category: .large)
+        func rows(_ timeline: ChatTimeline) -> [ChatRowLayout] { ChatMeasurer.measure(timeline.rows, width: 390, isGroup: false, fonts: fonts) }
+        let going = rows(ChatTimeline(messages: [video(1, .sending), text(2, .sending)], isGroup: false, now: date))
+        let ended = rows(kept(messages)), closed = rows(ChatTimeline(messages: messages, isGroup: false, now: date))
+        #expect(going.map(\.height) == ended.map(\.height))
+        #expect(ChatRowsPlan.make(old: going, new: ended, basis: 0).closesSendRow == false)
+        let plan = ChatRowsPlan.make(old: ended, new: closed, basis: 0)
+        #expect(plan.closesSendRow && plan.settles)
+    }
+
     /// A covered message shows no bar: it would say that there is a picture under the cover.
     @Test func aCoveredMessageShowsNoBar() {
         var hidden = video(1, .sending)

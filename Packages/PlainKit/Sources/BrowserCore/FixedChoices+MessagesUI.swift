@@ -273,9 +273,11 @@ extension FixedChoices {
     /// A file's bubble: at most this wide; its icon's side.
     public static let messagesFileMaxWidth = 280.0
     public static let messagesFileIcon = 40.0
-    /// The sending ring in the corner of the user's own photo or video: small beside the length,
-    /// so the picture plays from its middle while it goes (owner, 2026-12-22).
-    public static let messagesSendingRing = 28.0
+    /// The × that cancels a send, in the top left corner of the user's own photo or video: a small
+    /// disc, dark enough to read on a white picture, so the picture plays from its middle while
+    /// the bar under it fills (owner, 2026-12-22).
+    public static let messagesSendingCancel = 24.0
+    public static let messagesSendingCancelShade = 0.55
     /// How often, 0.1 s apart, a video that would not open looks for its file's new place before
     /// the viewer says so: the model has it well within a second of the move.
     public static let messagesViewerFileTries = 20

@@ -205,6 +205,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// The messages currently showing a `.delivery` footer or a `.waitingForAccept` line in `rows`
     /// (`ChatRowsPlan`), so the send-tail fast path includes them when a new send clears them.
     private var lastDeliveryMessage: UUID?
+    /// The user's messages on their way, as the rows shown have them.
+    private var sending = ChatRowsPlan.Sending()
     private var lastHeldLineMessage: UUID?
     /// Counts changes of the state a measure was told how to show the history with: the hidden
     /// visit (a show, Hide Again, the visit's end), a quote's message covered, a Retry's state,
@@ -1368,6 +1370,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let watchedIDs = sendsInFlight.union(retrying).union(failedAgain)
         let acceptName = acceptName
         let takesRetries = takesRetries
+        // Nothing closes under the person's finger, nor while the history moves: `runWaiting`.
+        let keepsRow = mayMove ? [] : sending.rows, waited = sending.waiting
         let firstWindow = FixedChoices.messagesMeasureWindow
         let expanded = expandedStacks, editsShown = editsShown
         pickCountdownIntro(in: messages, patches: patches)
@@ -1380,7 +1384,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             let recent = Self.withCountdownIntro(HiddenPatch.apply(patches, to: messages.suffix(firstWindow)), on: countdownIntroMessage)
             latestCountdowns = recent.compactMap(\.countdown)
             updateCountdownTicker()
-            let timeline = ChatTimeline(messages: recent, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName, takesRetries: takesRetries)
+            let timeline = ChatTimeline(messages: recent, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName, takesRetries: takesRetries, keepsRow: keepsRow, waited: waited)
             apply(ChatMeasurer.measure(
                 timeline.rows, width: width, isGroup: group, fonts: fonts, expanded: expanded, editsShown: editsShown, cache: &measureCache
             ), expanded: expanded, epoch: layoutEpoch, inputs: inputsVersion)
@@ -1405,7 +1409,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             let shownHere = Self.withCountdownIntro(HiddenPatch.apply(patches, to: messages), on: countdownIntroMessage)
             latestCountdowns = shownHere.compactMap(\.countdown)
             updateCountdownTicker()
-            let timeline = ChatTimeline(messages: shownHere, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName, takesRetries: takesRetries)
+            let timeline = ChatTimeline(messages: shownHere, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName, takesRetries: takesRetries, keepsRow: keepsRow, waited: waited)
             apply(ChatMeasurer.measure(
                 timeline.rows, width: width, isGroup: group, fonts: fonts, expanded: expanded, editsShown: editsShown, cache: &measureCache
             ), expanded: expanded, epoch: layoutEpoch, inputs: inputsVersion)
@@ -1459,7 +1463,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 defer { Signposts.signposter.endInterval(Signposts.messagesMeasure, interval) }
                 // Covers and covered quotes put in place here, off the main thread.
                 let shownAll = ConversationViewController.withCountdownIntro(HiddenPatch.apply(patches, to: messages), on: introMessage)
-                let timeline = ChatTimeline(messages: shownAll, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName, takesRetries: takesRetries)
+                let timeline = ChatTimeline(messages: shownAll, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName, takesRetries: takesRetries, keepsRow: keepsRow, waited: waited)
                 var cache = cache
                 let rows = ChatMeasurer.measure(
                     timeline.rows, width: width, isGroup: group, fonts: fonts, expanded: expanded, editsShown: editsShown, cache: &cache
@@ -1696,10 +1700,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let interval = Signposts.signposter.beginInterval(Signposts.messagesMeasure, "tail \(messages.count - tailStart)")
         defer { Signposts.signposter.endInterval(Signposts.messagesMeasure, interval) }
 
+        // An upload before the tail holds the new message back (a chat keeps its order).
+        let firstMeasured = oldCount == 0 ? 0 : indexByMessage[messages[contextStart].id] ?? 0
+        let uploadAhead = sending.uploads.contains { (indexByMessage[$0] ?? .max) < firstMeasured }
         let suffix = Self.withCountdownIntro(HiddenPatch.apply(patches, to: messages[contextStart..<messages.count]), on: countdownIntroMessage)
         let timeline = ChatTimeline(
             messages: suffix, isGroup: isGroup, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName,
-            takesRetries: takesRetries
+            takesRetries: takesRetries, uploadAhead: uploadAhead, keepsRow: mayMove ? [] : sending.rows, waited: sending.waiting
         )
         let firstTailMessage = messages[tailStart].id
         guard let timelineStart = timeline.rows.firstIndex(where: { $0.id.message == firstTailMessage }) else { return nil }
@@ -1792,6 +1799,11 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             freshOwn = splice.freshOwn
             expanded = splice.expanded
             resolvedPlan = nil
+        }
+        // The person took the history since these rows were measured: the row an upload leaves
+        // stays until they let go.
+        if resolvedPlan?.closesSendRow == true, !mayMove {
+            return measure(measuredMessages, patches: measuredPatches, width: measuredWidth)
         }
         #if DEBUG
         // Under the person's hold, the row at the eye must stay where it is through the change.
@@ -1946,6 +1958,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             moving = plan.moving
             lastDeliveryMessage = plan.lastDeliveryMessage
             lastHeldLineMessage = plan.lastHeldLineMessage
+            sending = plan.sending
             if let epoch { shownLayoutEpoch = epoch }
             if let inputs { shownInputsVersion = inputs }
         case .tail(let splice):
@@ -1954,6 +1967,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 let id = rows[index].id.message
                 indexByMessage.removeValue(forKey: id)
                 moving.remove(id)
+                sending.forget(id)
                 if lastDeliveryMessage == id { lastDeliveryMessage = nil }
                 if lastHeldLineMessage == id { lastHeldLineMessage = nil }
             }
@@ -1964,8 +1978,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 if row.id.part == .message { indexByMessage[row.id.message] = index }
                 if case .bubble(_, let bubble) = row.row {
                     if Self.moves(bubble.message) { moving.insert(bubble.message.id) }
+                    sending.note(bubble)
                     switch bubble.status {
-                    case .delivery: lastDeliveryMessage = bubble.message.id
+                    case .delivery, .waitingTurn: lastDeliveryMessage = bubble.message.id
                     case .waitingForAccept(_, showsLine: true): lastHeldLineMessage = bubble.message.id
                     default: break
                     }
@@ -2616,7 +2631,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         transferWatch.ids.remove(id)
     }
 
-    /// The rings of messages on their way up or down follow `transfer(of:)`. Reads each watched
+    /// The bars of messages on their way up and the rings of those on their way down follow `transfer(of:)`. Reads each watched
     /// message's (so a change to any of them, or to which are watched, runs this again), and
     /// touches only visible cells.
     private func updateTransfers() {
@@ -3687,6 +3702,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// With nothing waiting, at the newest message, the earlier pages go (`arrivedAtNewest`).
     private func runWaiting() {
         guard mayMove, hasShownFirstRows else { return }
+        // Uploads that ended meanwhile: their rows close now.
+        if !sending.kept.isEmpty { measure(measuredMessages, patches: measuredPatches, width: measuredWidth) }
         switch pending {
         case .jump(let id, let flash)? where indexByMessage[id] != nil:
             pending = nil
@@ -4258,6 +4275,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         beginSendInterval()
         let ids = model.send(text: message.text, mentions: message.mentions, attachments: attachments, replyingTo: replyingTo?.id, in: conversationID)
         sendsInFlight.formUnion(ids)
+        // The bubble's first frame has the tray's picture. Under Hide Media nothing is kept of it.
+        if !hidesMedia, let id = ids.first {
+            for (index, draft) in attachments.filter({ $0.kind != .file }).enumerated() {
+                if let picture = composer.trayPicture(of: draft.id) { mediaPictures.keepStandIn(picture, for: "\(id.uuidString)/\(index)") }
+            }
+        }
         if let last = ids.last { followSend(last) }
         if hiddenVisit.mayShow || hiddenVisit.showsAny || hidesMedia {
             let synced = shownInputsVersion == inputsVersion

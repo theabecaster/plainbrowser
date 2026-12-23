@@ -194,9 +194,17 @@ final class ChatMediaPictures {
         cache.totalCostLimit = cacheBytes
     }
 
-    /// The key a picture is cached under: the item and its file, so a file that arrives (an
-    /// upload's picked copy, then the download) decodes again.
-    nonisolated static func key(_ item: ChatMedia) -> String { item.id + "|" + (item.file?.lastPathComponent ?? "") }
+    /// The key a picture is cached under: the item, whatever its file is called now. An upload
+    /// moves from the picked copy to the prepared one, and both show the same picture: it is made
+    /// once, and stays through the send (owner, 2026-12-22).
+    nonisolated static func key(_ item: ChatMedia) -> String { item.id + "|" }
+
+    /// The item as asked for again while its picture was made: the picked copy goes once the
+    /// prepared one is there, perhaps from under the decode.
+    private var asked: [String: ChatMedia] = [:]
+
+    /// A picture shown elsewhere (the composer's tray) stands in for the item until its own is made.
+    func keepStandIn(_ image: UIImage, for mediaID: String) { thumbs.setObject(image, forKey: mediaID as NSString) }
 
     func cached(_ item: ChatMedia) -> UIImage? {
         guard item.file != nil, mayStart?(item.id) ?? true else { return nil }
@@ -388,6 +396,7 @@ final class ChatMediaPictures {
         if let image = cache.object(forKey: key as NSString) { return done(image) }
         if waiting[key] != nil {
             waiting[key]?.append(done)
+            asked[key] = item
             return
         }
         guard let ticket = authorize(item.id) else {
@@ -398,6 +407,7 @@ final class ChatMediaPictures {
             return done(nil)
         }
         waiting[key] = [done]
+        asked[key] = nil
         let video = item.kind == .video
         let pixels = maxPixels
         let signpost = decodeSignpost
@@ -504,7 +514,14 @@ final class ChatMediaPictures {
                     self.onDecodeEventForTest?()
                     #endif
                 }
-                for callback in self.waiting.removeValue(forKey: key) ?? [] { callback(delivered) }
+                let callbacks = self.waiting.removeValue(forKey: key) ?? []
+                // The file went from under the decode, and the item has another: that one is read.
+                if allowed, image == nil, let now = self.asked.removeValue(forKey: key), now.file != file {
+                    for callback in callbacks { self.load(now, then: callback) }
+                    return
+                }
+                self.asked[key] = nil
+                for callback in callbacks { callback(delivered) }
             }
         }
         if let limit, running >= limit {
@@ -576,18 +593,13 @@ final class ChatMediaPictures {
     }
 }
 
-/// How far an upload or a download has come: a thin ring on a dark veil, with × while the user's
-/// own upload can still be stopped. With no fraction yet (the video is being made smaller) a
-/// short arc turns, only while on screen.
+/// How far a download has come: a thin ring on a dark veil. With no fraction yet a short arc
+/// turns, only while on screen.
 final class ChatProgressRing: UIView {
     private let veil = UIView()
     private let track = CAShapeLayer()
     private let arc = CAShapeLayer()
-    private let glyph = UIImageView()
     private var spinning = false
-    var showsCancel = false {
-        didSet { glyph.isHidden = !showsCancel }
-    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -603,11 +615,6 @@ final class ChatProgressRing: UIView {
         track.strokeColor = UIColor.white.withAlphaComponent(0.3).cgColor
         arc.strokeColor = UIColor.white.cgColor
         arc.strokeEnd = 0
-        glyph.image = UIImage(glyph: .close)
-        glyph.tintColor = .white
-        glyph.contentMode = .center
-        glyph.isHidden = true
-        addSubview(glyph)
         isUserInteractionEnabled = false
         accessibilityElementsHidden = true
     }
@@ -627,9 +634,6 @@ final class ChatProgressRing: UIView {
             shape.frame = bounds
             shape.path = path
         }
-        glyph.frame = bounds
-        // A plate's share of the ring's inside (docs/ui-motion.md §2.2).
-        glyph.preferredSymbolConfiguration = GlyphSize.plate(diameter: Double(max(0, bounds.width - 10))).configuration
     }
 
     /// `nil` or 0: still starting (a short arc turns). Animates the arc forward only.
@@ -835,12 +839,6 @@ final class ChatMediaTile: UIView {
         return NSAttributedString(attachment: attachment)
     }
 
-    /// The width of the length label, 0 with none: the sending ring keeps clear of it.
-    var lengthWidth: CGFloat {
-        guard let duration, !duration.isHidden else { return 0 }
-        return duration.intrinsicContentSize.width
-    }
-
     override func layoutSubviews() {
         super.layoutSubviews()
         imageView.frame = bounds
@@ -898,6 +896,11 @@ final class ChatMediaView: UIView {
     private let fileName = UILabel()
     private let fileDetail = UILabel()
     private let fileRing = ChatProgressRing()
+    /// The × of a photo or video on its way up; a file's is its icon.
+    private let cancelDisc = UIView()
+    private let cancelGlyph = UIImageView(image: UIImage(glyph: .close))
+    /// The file's icon is the × now.
+    private var fileCancels = false
 
     private(set) var layout: ChatMediaLayout?
     private(set) var message: ChatMessage?
@@ -928,7 +931,18 @@ final class ChatMediaView: UIView {
         fileName.lineBreakMode = .byTruncatingMiddle
         // Two lines at the largest text sizes (`ChatMediaLayout`): the size keeps its unit.
         fileDetail.numberOfLines = 2
-        for view in [fileIcon, fileName, fileDetail, fileRing, ring, collapseButton, countBadge] { addSubview(view) }
+        let disc = CGFloat(FixedChoices.messagesSendingCancel)
+        cancelDisc.backgroundColor = UIColor.black.withAlphaComponent(FixedChoices.messagesSendingCancelShade)
+        cancelDisc.layer.cornerRadius = disc / 2
+        cancelDisc.bounds = CGRect(x: 0, y: 0, width: disc, height: disc)
+        cancelDisc.isUserInteractionEnabled = false
+        cancelDisc.isHidden = true
+        cancelGlyph.tintColor = .white
+        cancelGlyph.contentMode = .center
+        cancelGlyph.preferredSymbolConfiguration = GlyphSize.plate(diameter: Double(disc)).configuration
+        cancelGlyph.frame = cancelDisc.bounds
+        cancelDisc.addSubview(cancelGlyph)
+        for view in [fileIcon, fileName, fileDetail, fileRing, ring, collapseButton, countBadge, cancelDisc] { addSubview(view) }
         isAccessibilityElement = false
     }
 
@@ -1204,7 +1218,7 @@ final class ChatMediaView: UIView {
         fileIcon.backgroundColor = own ? MessagesDesign.ownText.withAlphaComponent(0.16) : Palette.accentOnPaper
         fileGlyph.tintColor = own ? MessagesDesign.ownText : .white
         fileGlyph.frame = fileIcon.bounds
-        fileGlyph.image = UIImage(systemName: Self.symbol(for: file))
+        fileGlyph.image = fileCancels ? UIImage(glyph: .close) : UIImage(systemName: Self.symbol(for: file))
         fileGlyph.preferredSymbolConfiguration = GlyphSize.plate(diameter: Double(layout.fileIcon.width)).configuration
         fileName.frame = layout.fileName
         fileName.font = fonts.cardAuthor
@@ -1237,64 +1251,63 @@ final class ChatMediaView: UIView {
 
     // MARK: Transfers
 
-    /// An upload (the user's own message on its way) or a download: the ring with its fraction,
-    /// and × on an upload. Nil hides it.
+    /// A download shows the ring with its fraction (nil hides it). The user's own message on its way
+    /// shows only the × that cancels it: how far it is stands in the bar under it
+    /// (`ChatMessageCell.showSendingBar`).
     func setTransfer(_ fraction: Double?) {
         guard let message, let layout else { return }
         let uploading = message.isOwn && message.delivery == .sending
         let loading = message.media.contains { $0.state == .loading } || message.file?.state == .loading
-        let shows = (uploading || loading) && (fraction != nil || uploading)
-        if layout.style == .file {
-            ring.isHidden = true
-            fileRing.isHidden = !shows
-            fileGlyph.isHidden = shows
-            fileRing.showsCancel = uploading
-            fileRing.frame = layout.fileIcon
-            if shows { fileRing.set(fraction) }
-            return
-        }
-        fileRing.isHidden = true
-        ring.isHidden = !shows
+        let shows = loading && !uploading && fraction != nil
+        let isFile = layout.style == .file
+        showCancel(uploading ? isFile ? .null : Self.cancelDisc(in: cancelAnchor) : nil, file: isFile)
+        ring.isHidden = isFile || !shows
+        fileRing.isHidden = !isFile || !shows
+        fileGlyph.isHidden = isFile && shows
         guard shows else { return }
-        if uploading {
-            // The user's own plays while it goes: its ring keeps to the corner, beside the length.
-            let tile = layout.style == .stack ? cards.first : layout.style == .grid ? tiles.prefix(layout.tiles.count).last : tiles.first
-            let place = Self.sendingRing(in: sendingAnchor, length: tile?.lengthWidth ?? 0)
-            ring.frame = place.ring
-            ring.showsCancel = place.cancels
-        } else {
-            ring.showsCancel = false
-            let side: CGFloat = 44
-            let anchor = layout.style == .stack ? (layout.tiles.first ?? bounds) : CGRect(origin: .zero, size: layout.size)
-            ring.frame = CGRect(x: anchor.midX - side / 2, y: anchor.midY - side / 2, width: side, height: side)
+        if isFile {
+            fileRing.frame = layout.fileIcon
+            return fileRing.set(fraction)
         }
+        let side: CGFloat = 44
+        let anchor = layout.style == .stack ? (layout.tiles.first ?? bounds) : CGRect(origin: .zero, size: layout.size)
+        ring.frame = CGRect(x: anchor.midX - side / 2, y: anchor.midY - side / 2, width: side, height: side)
         ring.set(fraction)
         bringSubviewToFront(ring)
     }
 
-    /// The picture whose corner has the sending ring: the top card, or the grid's last tile.
-    private var sendingAnchor: CGRect {
-        guard let layout else { return bounds }
-        return (layout.style == .stack ? layout.tiles.first : layout.tiles.last) ?? CGRect(origin: .zero, size: layout.size)
+    /// - Parameter disc: where the × goes, null on a picture too small for it (the menu cancels)
+    ///   and for a file, whose icon is the ×; nil when there is nothing to cancel.
+    private func showCancel(_ disc: CGRect?, file: Bool) {
+        if fileCancels != (file && disc != nil) {
+            fileCancels.toggle()
+            if let shown = message?.file { fileGlyph.image = fileCancels ? UIImage(glyph: .close) : UIImage(systemName: Self.symbol(for: shown)) }
+        }
+        let place = disc.flatMap { $0.isNull ? nil : $0 }
+        if let place { cancelDisc.center = CGPoint(x: place.midX, y: place.midY) }
+        guard cancelDisc.isHidden != (place == nil) else { return }
+        cancelDisc.isHidden = place == nil
+        if place != nil { bringSubviewToFront(cancelDisc) }
     }
 
-    /// Where the sending ring sits in `picture` (bottom trailing, before a video's length, which
-    /// never moves for it), and whether a tap on it cancels: only while its 44 pt target stays
-    /// clear of the middle, where a tap plays. Else the ring only shows; the menu cancels.
-    nonisolated static func sendingRing(in picture: CGRect, length: CGFloat) -> (ring: CGRect, cancels: Bool) {
-        let side = CGFloat(FixedChoices.messagesSendingRing), inset = CGFloat(8)
-        let x = picture.maxX - inset - (length > 0 ? length + 6 : 0) - side
-        let ring = CGRect(x: x, y: picture.maxY - inset - side, width: side, height: side)
+    /// The picture whose corner has the ×: the top card, or the first of a grid.
+    private var cancelAnchor: CGRect { layout?.tiles.first ?? CGRect(origin: .zero, size: layout?.size ?? .zero) }
+
+    /// The ×'s disc in the top left corner of `picture`; null where its 44 pt target would reach the
+    /// middle, where a tap plays.
+    nonisolated static func cancelDisc(in picture: CGRect) -> CGRect {
+        let side = CGFloat(FixedChoices.messagesSendingCancel), inset = CGFloat(8)
+        let disc = CGRect(x: picture.minX + inset, y: picture.minY + inset, width: side, height: side)
         let middle = CGRect(x: picture.midX - 22, y: picture.midY - 22, width: 44, height: 44)
-        return (ring, !target(of: ring).intersects(middle))
+        return target(of: disc).intersects(middle) ? .null : disc
     }
 
     #if DEBUG
-    var sendingRingForTest: CGRect { ring.isHidden ? .null : ring.frame }
+    var cancelForTest: CGRect { cancelDisc.isHidden ? .null : cancelDisc.frame }
     #endif
 
-    private nonisolated static func target(of ring: CGRect) -> CGRect {
-        ring.insetBy(dx: min(0, (ring.width - 44) / 2), dy: min(0, (ring.height - 44) / 2))
+    private nonisolated static func target(of disc: CGRect) -> CGRect {
+        disc.insetBy(dx: min(0, (disc.width - 44) / 2), dy: min(0, (disc.height - 44) / 2))
     }
 
     // MARK: Hit testing
@@ -1303,8 +1316,8 @@ final class ChatMediaView: UIView {
 
     func part(at point: CGPoint) -> Part {
         guard let layout, let message else { return .none }
-        if !ring.isHidden, ring.showsCancel, Self.target(of: ring.frame).contains(point) { return .cancel }
-        if !fileRing.isHidden, fileRing.showsCancel, fileRing.frame.insetBy(dx: -10, dy: -10).contains(point) { return .cancel }
+        if !cancelDisc.isHidden, Self.target(of: cancelDisc.frame).contains(point) { return .cancel }
+        if fileCancels, layout.fileIcon.insetBy(dx: -10, dy: -10).contains(point) { return .cancel }
         switch layout.style {
         case .file:
             return bounds.contains(point) ? .file : .none

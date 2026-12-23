@@ -421,6 +421,8 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     var footerWaits = false
     /// The sending bar: the picture's width, in the middle of the row `footer` keeps for it.
     var footerBar: CGRect?
+    /// The footer is the sending bar's row, with the bar or kept empty after it.
+    var footerIsSendRow = false
     /// What the footer says to VoiceOver when it differs from what it draws (a clock alone, a bar).
     var footerSpoken: String?
 
@@ -1147,18 +1149,23 @@ nonisolated enum ChatMeasurer {
             if showsLine { footerParts.append(line) } else { layout.footerSpoken = (footerParts + [line]).joined(separator: " · ") }
         case .waitingTurn:
             footerParts.append(MessagesWording.waitingToSend)
-        case .uploading:
-            layout.footerSpoken = (footerParts + [MessagesWording.sending]).joined(separator: " · ")
+        case .keptRow where !footerParts.isEmpty:
+            // "Edited" stands in it.
+            break
+        case .uploading, .keptRow:
+            let uploads = bubble.status == .uploading
+            if uploads { layout.footerSpoken = (footerParts + [MessagesWording.sending]).joined(separator: " · ") }
             // The row "Delivered" takes over, as tall: nothing moves when it does. An edited
             // caption's word comes back with it.
             footerParts = []
             layout.footerEdits = false
+            layout.footerIsSendRow = true
             let row = ceil((MessagesWording.delivered as NSString).size(withAttributes: fonts.footerStrongAttrs).height)
             let wide = (layout.media ?? layout.bubble)?.width ?? 0
             let height = CGFloat(FixedChoices.messagesSendingBarHeight)
             let frame = place(CGSize(width: wide, height: row), at: y + 3)
             layout.footer = frame
-            layout.footerBar = CGRect(x: frame.minX, y: frame.minY + ((row - height) / 2).rounded(), width: wide, height: height)
+            if uploads { layout.footerBar = CGRect(x: frame.minX, y: frame.minY + ((row - height) / 2).rounded(), width: wide, height: height) }
             y = frame.maxY
         case nil:
             break

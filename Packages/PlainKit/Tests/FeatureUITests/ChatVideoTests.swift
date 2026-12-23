@@ -117,7 +117,7 @@ import UniformTypeIdentifiers
         #expect(await ChatFile(name: "Doc.pdf", mimeType: "application/pdf", byteSize: 1, file: FixtureMedia.document(named: "Doc.pdf")).shown(in: id) == nil)
     }
 
-    // MARK: The sending ring
+    // MARK: The × of a send
 
     private func sending(_ media: [ChatMedia]) -> ChatMediaView {
         var message = ChatMessage(
@@ -132,23 +132,48 @@ import UniformTypeIdentifiers
         return view
     }
 
-    @Test func theMiddlePlaysAndOnlyTheSmallRingCancels() {
+    @Test func theMiddlePlaysAndOnlyTheCornerCancels() {
         for (kind, aspect) in [(ChatMedia.Kind.video, 16.0 / 9), (.video, 0.5625), (.photo, 0.75), (.photo, 1.5)] {
             let one = ChatMedia(id: "a/0", index: 0, kind: kind, aspect: aspect, durationSeconds: kind == .video ? 754 : nil)
             for media in [[one], [one, ChatMedia(id: "a/1", index: 1, kind: .photo, aspect: 1)]] {
                 let view = sending(media)
                 let size = view.bounds.size
                 #expect(view.part(at: CGPoint(x: size.width / 2, y: size.height / 2)) == .item(0), "\(kind) \(aspect) \(media.count)")
-                let ring = view.sendingRingForTest
-                #expect(ring.minX > size.width / 2 && ring.minY > size.height / 2 && view.bounds.contains(ring))
-                #expect(view.part(at: CGPoint(x: ring.midX, y: ring.midY)) == .cancel)
+                let disc = view.cancelForTest
+                #expect(disc.maxX < size.width / 2 && disc.maxY < size.height / 2 && view.bounds.contains(disc))
+                #expect(view.part(at: CGPoint(x: disc.midX, y: disc.midY)) == .cancel)
             }
         }
     }
 
-    @Test func aTinyPictureOnlyShowsItsRing() {
-        #expect(!ChatMediaView.sendingRing(in: CGRect(x: 0, y: 0, width: 90, height: 60), length: 0).cancels)
-        #expect(ChatMediaView.sendingRing(in: CGRect(x: 0, y: 0, width: 240, height: 135), length: 36).cancels)
+    @Test func aTinyPictureShowsNoCancel() {
+        #expect(ChatMediaView.cancelDisc(in: CGRect(x: 0, y: 0, width: 90, height: 60)).isNull)
+        #expect(!ChatMediaView.cancelDisc(in: CGRect(x: 0, y: 0, width: 240, height: 135)).isNull)
+    }
+
+    /// The picked copy goes once the prepared one is there: the bubble's picture is the same one.
+    @Test func thePictureStaysWhenItsFileMoves() async throws {
+        let folder = try Folder()
+        let pictures = ChatMediaPictures()
+        let picked = try folder.picture("picked.jpg", .jpeg), made = try folder.copy(picked, as: "made.jpg")
+        var item = ChatMedia(id: "m/0", index: 0, kind: .photo, aspect: 1, file: picked)
+        let first = try #require(await withCheckedContinuation { done in pictures.load(item) { done.resume(returning: $0) } })
+        item.file = made
+        #expect(pictures.cached(item) === first)
+        #expect(pictures.decodesStarted == 1)
+    }
+
+    /// It goes while the picture is still being made: the other file is read.
+    @Test func aPictureWhoseFileWentIsReadFromTheOther() async throws {
+        let folder = try Folder()
+        let pictures = ChatMediaPictures()
+        let made = try folder.picture("made.jpg", .jpeg)
+        var item = ChatMedia(id: "m/0", index: 0, kind: .photo, aspect: 1, file: made.deletingLastPathComponent().appending(path: "gone.jpg"))
+        var early: UIImage?
+        pictures.load(item) { early = $0 }
+        item.file = made
+        let late = await withCheckedContinuation { done in pictures.load(item) { done.resume(returning: $0) } }
+        #expect(late != nil && early === late)
     }
 
     // MARK: Playing

@@ -764,6 +764,65 @@ import UIKit
         #expect(screen.controller.followsNewest, "after the lift, the view no longer follows")
     }
 
+    /// A video that ends its way up above a message still waiting: its bar's row stays while a finger
+    /// is on the history, and closes once it lifts. What the person looks at never moves
+    /// (owner, 2026-12-22).
+    @Test(arguments: [0, 300] as [CGFloat])
+    func aSentVideosRowClosesOnlyOnceTheFingerLifts(distance: CGFloat) async throws {
+        var video = ChatMessage(id: MessagesFixtureModel.id(71_100), sender: me, isOwn: true, text: "", date: Date(), delivery: .sending)
+        video.media = [ChatMedia(id: "\(video.id.uuidString)/0", index: 0, kind: .video, aspect: 1.5, durationSeconds: 22)]
+        let text = ChatMessage(
+            id: MessagesFixtureModel.id(71_101), sender: me, isOwn: true, text: "Did it arrive?", date: Date().addingTimeInterval(1), delivery: .sending
+        )
+        let screen = try await open(history(60) + [video, text])
+        let controller = screen.controller
+        func row(_ id: UUID) throws -> ChatRowLayout { controller.rows[try #require(controller.indexByMessage[id])] }
+        let height = try row(video.id).height
+        #expect(try row(video.id).footerBar != nil)
+        #expect(try row(text.id).footerText == MessagesWording.waitingToSend)
+        if distance > 0 { scroll(screen, toDistanceFromEnd: distance) }
+
+        controller.fingerDown()
+        let eye = try rowUnderTheEye(screen)
+        screen.model.change(video.id, in: conversation) { $0.delivery = .delivered }
+        try await settle(screen) { (try? row(video.id).footerBar) == .some(nil) && $0.controller.rowCount > 0 }
+        #expect(try row(video.id).height == height, "the row closed under the finger")
+        #expect(try row(text.id).footerText == MessagesWording.waitingToSend, "the words left before the message was sent")
+        #expect(abs(try moved(screen, eye)) < 0.5, "\(describe(screen))")
+
+        controller.fingerUp()
+        landGlide(screen)
+        let last = try #require(controller.rows.last?.id)
+        func bottom() throws -> CGFloat { try #require(controller.layout.frame(at: controller.rows.count - 1)).maxY - screen.list.contentOffset.y }
+        let end = try bottom()
+        try await settle(screen) { _ in ((try? row(video.id).height) ?? height) < height }
+        #expect(controller.rows.last?.id == last)
+        // At the end the newest message stays; above it, the row under the eye.
+        if distance > 0 { #expect(abs(try moved(screen, eye)) < 0.5) } else { #expect(abs(try bottom() - end) < 0.5) }
+
+        screen.model.change(text.id, in: conversation) { $0.delivery = .sent }
+        try await settle(screen) { _ in (try? row(text.id).footerText) == MessagesWording.sent }
+    }
+
+    /// The new message knows of an upload further up than the few rows measured for its first frame.
+    @Test func aSendBehindAnUploadSaysItWaitsFromItsFirstFrame() async throws {
+        var video = ChatMessage(
+            id: MessagesFixtureModel.id(71_110), sender: me, isOwn: true, text: "", date: Date().addingTimeInterval(-40), delivery: .sending
+        )
+        video.media = [ChatMedia(id: "\(video.id.uuidString)/0", index: 0, kind: .video, aspect: 1.5, durationSeconds: 22)]
+        let between = (0..<30).map { incoming($0 - 31) }
+        let screen = try await open(history(40) + [video] + between)
+        var first: String?
+        screen.controller.onRowsShownForTests = { controller in
+            guard first == nil, case .bubble(_, let bubble)? = controller.rows.last?.row, bubble.message.text == "Did it arrive?" else { return }
+            first = controller.rows.last?.footerText ?? "nothing"
+        }
+        let id = try #require(send(screen, "Did it arrive?"))
+        try await settle(screen, until: lastRowIs(id))
+        screen.controller.onRowsShownForTests = nil
+        #expect(first == MessagesWording.waitingToSend)
+    }
+
     /// Holding a still finger while reading above the end, content above shrinks so the kept
     /// offset lies outside the content bounds, and the finger lifts: the corrective bounce back
     /// into bounds must claim scroll ownership (`glide` non-nil, `mayMove` false) and record the

@@ -46,6 +46,9 @@ nonisolated struct ChatTimeline: Sendable {
         /// Sent after an upload that still goes, and waiting for it (a chat keeps its order):
         /// "Waiting to send", under every photo, video or file that waits and the last message.
         case waitingTurn
+        /// An upload that ended above a newer message while the person moved the history: the bar's
+        /// row stays, empty, until they let go (`ConversationViewController.mayMove`).
+        case keptRow
     }
 
     nonisolated enum Row: Hashable, Sendable {
@@ -83,12 +86,14 @@ nonisolated struct ChatTimeline: Sendable {
     /// - Parameter acceptName: who a held message waits for (a DM's other person).
     /// - Parameter uploadAhead: an earlier message than `messages` has is still going up (the
     ///   tail of a chat measured alone).
+    /// - Parameter keepsRow: messages whose bar's row stays when its upload ends.
+    /// - Parameter waited: messages that said "Waiting to send": they say it until they are sent.
     /// - Parameter takesRetries: false in a chat that refuses every message for good (the chat
     ///   with Plain Team): a failed message there is `.refused`, with no Retry.
     init(
         messages: [ChatMessage], isGroup: Bool, now: Date, calendar: Calendar = .current,
         retrying: Set<UUID> = [], failedAgain: Set<UUID> = [], acceptName: String? = nil, takesRetries: Bool = true,
-        uploadAhead: Bool = false
+        uploadAhead: Bool = false, keepsRow: Set<UUID> = [], waited: Set<UUID> = []
     ) {
         guard !messages.isEmpty else { return }
         rows.reserveCapacity(messages.count + messages.count / 8)
@@ -192,12 +197,13 @@ nonisolated struct ChatTimeline: Sendable {
                         status = .notDelivered(message.notDeliveredTo)
                     } else if delivery == .waitingForAccept {
                         status = .waitingForAccept(name: acceptName, showsLine: index == lastHeld)
-                    } else if index == lastOwn, delivery == .sending, uploadAhead, !message.isCovered {
+                    } else if index == lastOwn, delivery == .sending, uploadAhead || waited.contains(message.id), !message.isCovered {
                         status = .waitingTurn
                     } else if index == lastOwn, !(isGroup && delivery == .read) {
                         // A group says who read it with faces, not a word (group-seen).
                         status = .delivery(delivery)
                     }
+                    if status == nil, !message.isCovered, keepsRow.contains(message.id) { status = .keptRow }
                     if uploads { uploadAhead = true }
                 }
                 rows.append(.bubble(id, Bubble(

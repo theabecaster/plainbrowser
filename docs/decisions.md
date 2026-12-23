@@ -20885,3 +20885,23 @@ would look good in it too"; then "all of these animations should get proper hapt
   At full size, 0.26 s in, it would feel late. Dictate and Browse for Me gave up the ones they played
   on the tap. Not `close` for off: that one says a tab or a pane is gone. Nothing for the pointer,
   for keys, or when the state changes by itself.
+
+## Sending a photo or a video, smooth from Send to Delivered (2026-12-22, media-send-feel, part A)
+
+Owner, on a 62 MB video from the photo library: "that whole UX needs to be reviewed. Sending it was
+kind of buggy and stuttery too, from when I picked it to it sending on the thread". He chose drawing C,
+the bar under the video. Parts B (the pick and long videos) and C (the receiver, leaving Plain) follow.
+
+- **One bar, one progress.** Making the video smaller, sealing it and uploading it were three counts,
+  each from 0, and the ring went back twice. They are now shares of one (`UploadProgress`), weighted by
+  size, and never move back, a try again included. The last 4% wait for the server's answer.
+- **The bar stands in the row "Delivered" takes over,** from the bubble's first frame. The row used to
+  appear at the end and push the chat up.
+- **Its color is the page bar's.** `ProgressBar` moved to DesignSystem; the creep that moves a page's
+  bar by itself is off for a transfer, which shows only what happened.
+- **The × left the bar for the picture's top left corner.** This replaces the 28 pt ring in the
+  bottom corner (files-video, the same day); the middle still plays.
+- **One picture from the tray to Delivered.** Pictures were kept by file name, so the smaller copy
+  dissolved in over the same picture. They are kept by item.
+- **A chat keeps its order,** so a message behind an upload waits, and says so.
+- **An earlier upload's row closes only while nobody touches the chat.**

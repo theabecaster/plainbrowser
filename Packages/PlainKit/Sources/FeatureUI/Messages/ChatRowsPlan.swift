@@ -57,6 +57,43 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
     /// The message currently showing a `.waitingForAccept` line (`showsLine == true`), if any: a
     /// new held send clears its line, so the send-tail fast path includes it when nearby.
     var lastHeldLineMessage: UUID?
+    /// The user's messages on their way, as the rows show them.
+    var sending = Sending()
+    /// `.same`: an upload ended above a newer message, and its bar's row goes.
+    var closesSendRow = false
+
+    /// Which of the user's messages are going up or wait for one that does.
+    struct Sending {
+        /// Rows with the sending bar, or its row kept empty.
+        var rows: Set<UUID> = []
+        /// Rows kept empty until the person lets the history go.
+        var kept: Set<UUID> = []
+        /// "Waiting to send".
+        var waiting: Set<UUID> = []
+        /// Photos, videos and files still going up, covered ones too: what later messages wait for.
+        var uploads: Set<UUID> = []
+
+        mutating func note(_ bubble: ChatTimeline.Bubble) {
+            guard bubble.message.isOwn else { return }
+            let id = bubble.message.id
+            if ChatTimeline.uploads(bubble.message) { uploads.insert(id) }
+            switch bubble.status {
+            case .uploading: rows.insert(id)
+            case .keptRow:
+                rows.insert(id)
+                kept.insert(id)
+            case .waitingTurn: waiting.insert(id)
+            default: break
+            }
+        }
+
+        mutating func forget(_ id: UUID) {
+            rows.remove(id)
+            kept.remove(id)
+            waiting.remove(id)
+            uploads.remove(id)
+        }
+    }
 
     /// Works out the plan for showing `new` where `old` shows now.
     static func make(old: [ChatRowLayout], new: [ChatRowLayout], basis: Int) -> ChatRowsPlan {
@@ -72,9 +109,11 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
         var moving: Set<UUID> = []
         var lastDeliveryMessage: UUID?
         var lastHeldLineMessage: UUID?
+        var sending = Sending()
         for (i, row) in new.enumerated() {
             if case .bubble(_, let bubble) = row.row {
                 if ConversationViewController.moves(bubble.message) { moving.insert(bubble.message.id) }
+                sending.note(bubble)
                 switch bubble.status {
                 case .delivery, .waitingTurn: lastDeliveryMessage = bubble.message.id
                 case .waitingForAccept(_, showsLine: true): lastHeldLineMessage = bubble.message.id
@@ -90,7 +129,7 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
         var plan = ChatRowsPlan(
             rows: new, heights: heights, tops: tops, rowsHeight: y, indexByMessage: index, basis: basis, shape: .other,
             keyChanges: keyChanges, moving: moving, firstRow: new.first?.id,
-            lastDeliveryMessage: lastDeliveryMessage, lastHeldLineMessage: lastHeldLineMessage
+            lastDeliveryMessage: lastDeliveryMessage, lastHeldLineMessage: lastHeldLineMessage, sending: sending
         )
         let sameIDs = old.count == new.count && zip(old, new).allSatisfy { $0.id == $1.id }
         if sameIDs {
@@ -103,6 +142,11 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
                 if seen { plan.seenMoved = true }
                 if (a.keyChange?.isPending == true && b.keyChange?.isPending == false) || (a.footerWaits && !b.footerWaits) {
                     plan.settles = true
+                }
+                // Its row closes with the thread's own motion, what is looked at staying still.
+                if a.footerIsSendRow, !b.footerIsSendRow, b.height < a.height {
+                    plan.settles = true
+                    plan.closesSendRow = true
                 }
             }
             return plan

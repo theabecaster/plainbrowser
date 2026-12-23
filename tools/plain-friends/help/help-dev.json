@@ -15590,6 +15590,11 @@
      "kind": "Fixed",
      "article": "address-suggestions",
      "text": "The address bar opens in one smooth movement when you tap it, without a stutter as the keyboard comes up."
+    },
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "A photo, video or file you send shows one progress bar under it, and a message behind it says that it waits."
     }
    ]
   },

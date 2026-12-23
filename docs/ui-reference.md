@@ -164,8 +164,14 @@ Every text field lays out on every screen Plain supports with the keyboard up
   opens as a grid. A tap on a photo zooms it out of its bubble into the viewer (ui-motion §4.1),
   which pages through the conversation's photos and videos, pinches, double-taps, and swipes down
   back into the bubble. A video opened by a tap plays by itself. The user's own plays from the
-  moment its bubble is there, whatever its send does: the sending ring is small, in the bottom
-  trailing corner before the length, and only a tap on it cancels. Files are bubbles with their
+  moment its bubble is there, whatever its send does: nothing of the
+  send stands in its middle. **The sending bar** (owner, 2026-12-22: "C") is 3 pt high and as wide as
+  the picture, under it, in the row "Delivered" takes over, so nothing moves when it does. It is one
+  bar from Send to the server's answer and only moves forward; it shows only what happened, with no
+  creep. A small × in the picture's top left corner cancels, as the message's menu does; on a file the
+  × is its icon. The bubble opens with the tray's picture and keeps its picture when the smaller copy
+  takes the picked one's place. A message sent behind an upload says "Waiting to send". An upload that
+  ends above a newer message closes its row once, only while nobody touches or scrolls the chat. Files are bubbles with their
   icon, name and size, opened in Quick Look.
 - **A photo or video picked in Files goes as what it is** (2026-12-22): by its content, the photo
   picker's way. What Plain can't show, an animated GIF, a picture of several pages, RAW and
@@ -433,7 +439,7 @@ Site Comments and Messages. Never a second one.
 ## Visual and motion
 
 - One accent color (Lagoon Blue, from `Brand/identity.md`) and semantic colors from `DesignSystem`. No hard-coded colors in features.
-- **One brand exception to the single accent: the focus rim.** The focused address field's rim and the load-progress bar run from Shallows Mint to Lagoon Blue (`Brand/identity.md`, "URL bar"), and the bar ends in a Coral tip. That gradient is the brand's own mark of "the page is live here", drawn only on those things; mint appears nowhere else as a control color. The third place, by the owner's order of 2026-12-15, is the countdown's Live Activity: its outline, ring, chosen answer and island time wear the same kind of gradient in the chosen app icon's colors (Dawn's is the rim itself), and Now takes the color of the icon's fold (`CountdownCardTheme`, docs/decisions.md, "The countdown card wears the app icon's colors"). A change that adds mint or a second gradient to any other control breaks this rule. Checked by `FocusCaptureTests` and `CountdownCardThemeTests`.
+- **One brand exception to the single accent: the focus rim.** The focused address field's rim and the progress bar (a page's load, and a photo, video or file on its way up in a chat) run from Shallows Mint to Lagoon Blue (`Brand/identity.md`, "URL bar"), and the bar ends in a Coral tip. That gradient is the brand's own mark of "the page is live here", drawn only on those things; mint appears nowhere else as a control color. The third place, by the owner's order of 2026-12-15, is the countdown's Live Activity: its outline, ring, chosen answer and island time wear the same kind of gradient in the chosen app icon's colors (Dawn's is the rim itself), and Now takes the color of the icon's fold (`CountdownCardTheme`, docs/decisions.md, "The countdown card wears the app icon's colors"). A change that adds mint or a second gradient to any other control breaks this rule. Checked by `FocusCaptureTests` and `CountdownCardThemeTests`.
 - A tab is shown by its site's icon on a small lifted tile (the sidebar, the strip, the switcher's cards), the same tile for every site; a site without an icon shows its first letter in New York on that tile. The tab on screen is marked in Lagoon.
 - System text styles with Dynamic Type. Tap targets are at least 44 pt (the tappable area, not only the frame around it).
 - Lists of pages with a time (History, Archived Tabs) put the time under the title from the

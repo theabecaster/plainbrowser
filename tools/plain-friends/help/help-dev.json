@@ -15709,6 +15709,11 @@
    "lines": [
     {
      "kind": "Fixed",
+     "article": "messages",
+     "text": "A chat open beside a page stays read after the side pane is closed and opened again, or the iPhone is folded, with no notice for it."
+    },
+    {
+     "kind": "Fixed",
      "article": "fix-page-wont-load",
      "text": "A page that iOS stops before it starts to show loads again by itself, not left empty."
     }

@@ -850,7 +850,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         super.viewWillAppear(animated)
         header.crossfade(with: transitionCoordinator, appearing: true)
         isInNavigation = true
-        isWindowAway = false
+        awayScene = nil
         updateVisibility()
         reloadDraft()
         // Plain Team: its key and the kill switch are read again when the chat shows (§8.6).
@@ -940,7 +940,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var isInNavigation = false
     /// The window went to the background: with two, the other keeps Plain active, and nobody reads
     /// this one.
-    private var isWindowAway = false
+    private var isWindowAway: Bool { awayScene != nil && awayScene === viewIfLoaded?.window?.windowScene }
+    /// The scene that went, kept by name: its return counts also while a fold has this view in no window.
+    private weak var awayScene: UIScene?
     private var toldVisible = false
     private var hasLeftNavigation = false
 
@@ -997,8 +999,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     @objc private func windowMoved(_ notification: Notification) {
-        guard let scene = viewIfLoaded?.window?.windowScene, scene === notification.object as? UIScene else { return }
-        isWindowAway = notification.name == UIScene.didEnterBackgroundNotification
+        guard let scene = notification.object as? UIScene, scene === awayScene || scene === viewIfLoaded?.window?.windowScene else { return }
+        awayScene = notification.name == UIScene.didEnterBackgroundNotification ? scene : nil
         tellVisible()
     }
 

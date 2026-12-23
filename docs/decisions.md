@@ -20840,7 +20840,12 @@ A chat opened many times stayed unread until Plain was opened again (owner, 2026
 - **The engine knows every chat on screen,** and drops an older word on one that comes after a newer.
 - **A read the disk refused** is tried again while the chat shows, with the "visible" signal, and never
   after it left.
-- Tests: `OnScreenReadTests`, `MessagesReadingTests`.
+- **One place says which Messages shows** (`updateWhichMessagesShows`, unread-stuck-2): the pane's or the
+  full window's, worked out from what the window shows now. Before, the pane had to be told each time
+  that it was back, and closed and opened again, or folded and unfolded, on the same section it was not:
+  every message in the open chat stayed unread, with a notice for each (owner, 2026-12-23).
+- **A window's return counts by its scene,** also while a fold has the chat in no window.
+- Tests: `OnScreenReadTests`, `MessagesReadingTests`, `ChatOnScreenTests` (the real app, folded).
 
 ## A tab opens with its card's own face (2026-12-23, switcher-card-face)
 

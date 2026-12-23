@@ -734,6 +734,7 @@
         "MentionsTests",
         "MentionsPerfTests",
         "GroupPhotoTests",
+        "ChatOnScreenTests",
         "MessagesButtonTapsTests",
         "MessagesOnCaptureTests",
         "GroupPhotoCaptureTests",

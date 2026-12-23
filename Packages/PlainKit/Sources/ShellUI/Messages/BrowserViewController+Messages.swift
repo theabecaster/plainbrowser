@@ -318,6 +318,8 @@ extension BrowserViewController {
         }
         (model as? MessagesServiceModel).map(noteMessagesActive)
         if currentRules().messagesInSidePane {
+            // While the pane is still out of sight: the chat it held is not read on the way.
+            if conversation != nil || resetToList, sidePaneUI.controller?.messages?.isShown != true { Self.messagesLand(sidePaneUI.controller?.messages, on: conversation) }
             let opened: Bool
             switch pane {
             case .drop(let door):
@@ -624,6 +626,18 @@ extension BrowserViewController {
         return messagesUI.surfaceTarget || !surface.view.isHidden
     }
 
+    /// Which Messages is on show, the pane's or the full window's: the one place that says it, from
+    /// what the window shows now, so a chat never stays out of sight because a move forgot to say
+    /// that it is back (owner, 2026-12-23: the pane closed and opened again, or the Duo folded and
+    /// unfolded, left every chat in it unread, with a notice for each message). Asked after each
+    /// change of the side request, the layout, the switcher and the surface; saying the same again
+    /// does nothing. While the surface still holds Messages after an unfold the pane is not on
+    /// show: the chat it held before the fold is never read on its way out.
+    func updateWhichMessagesShows() {
+        messagesUI.surface?.isShown = messagesUI.surfaceTarget && isMessagesSurfaceOpen && !isShowingGallery
+        sidePaneUI.controller?.messages?.isShown = isMessagesInPane && !messagesSurfaceHoldsMessages && !isShowingGallery
+    }
+
     /// Messages is open and fills the window (a phone, the Duo closed).
     var isMessagesSurfaceOpen: Bool { isMessagesOpen && duo.layout != nil && !messagesShowsInPane }
 
@@ -666,6 +680,7 @@ extension BrowserViewController {
         // Before the first layout nothing is on screen to draw; that layout draws it.
         guard isViewLoaded, duo.layout != nil else { return }
         renderMessagesSurface()
+        updateWhichMessagesShows()
         darkPagesFollowCover()
         if messagesShowsInPane {
             // Messages left the pane (another section, the pane closed): a post beside it goes.
@@ -705,7 +720,7 @@ extension BrowserViewController {
         guard let surface = state.surface else { return }
         let signposter = Signposts.signposter
         if changed {
-            surface.isShown = wanted
+            updateWhichMessagesShows()
             surface.view.accessibilityViewIsModal = wanted
             // Leaving, it lets touches through to the page at once.
             surface.view.isUserInteractionEnabled = wanted
@@ -1107,6 +1122,7 @@ extension BrowserViewController {
             }
             acted = true
         }
+        updateWhichMessagesShows()
         if acted { updateButtons() }
     }
 
@@ -1178,6 +1194,7 @@ extension BrowserViewController {
         MessagesUnreadWatch.add(self)
         #if DEBUG
         startInAppNoticeTestsIfAsked()
+        startOnScreenProbeIfAsked()
         #endif
         guard let request = MessagesEntry.openRequest, let model = messagesModel else { return }
         let parts = request.split(separator: ":")
@@ -1519,7 +1536,7 @@ extension BrowserViewController {
         surface.view.alpha = 1
         surface.view.transform = .identity
         // Under the page until the zoom lands: not on screen yet for what it reads.
-        surface.isShown = false
+        updateWhichMessagesShows()
         view.insertSubview(surface.view, belowSubview: chromeGlass)
         surface.view.frame = view.bounds
         // The card on screen (the conversation reopens at it): zoom. Gone: the page fades.
@@ -1911,8 +1928,6 @@ final class MessagesZoomSource: CardZoomSource {
 final class SidePaneMessages: UIViewController, SidePaneContent {
     private weak var browser: BrowserViewController?
     private(set) var messages: MessagesViewController?
-    /// The section is on screen (between `sectionDidShow` and `paneWillHide`).
-    private var isShown = false
 
     init(browser: BrowserViewController?) {
         self.browser = browser
@@ -1933,6 +1948,8 @@ final class SidePaneMessages: UIViewController, SidePaneContent {
     /// with a crossfade (`SidePaneController.messagesDidArrive`).
     func attachIfNeeded() {
         guard isViewLoaded, messages == nil, let messages = browser?.makeMessagesController(style: .pane) else { return }
+        // Until the window says that it shows.
+        messages.isShown = false
         self.messages = messages
         let fills = {
             self.addChild(messages)
@@ -1941,32 +1958,24 @@ final class SidePaneMessages: UIViewController, SidePaneContent {
             self.view.addSubview(messages.view)
             messages.didMove(toParent: self)
         }
-        if isShown, view.window != nil {
+        if browser?.isMessagesInPane == true, view.window != nil {
             UIView.transition(
                 with: view, duration: Motion.crossfadeDuration, options: [.transitionCrossDissolve, .allowUserInteraction], animations: fills
             )
         } else {
             fills()
         }
-        messages.isShown = isShown && !isUnderSwitcher
+        browser?.updateWhichMessagesShows()
     }
-
-    /// The switcher shows: the chat is out of sight, and is marked shown as the switcher leaves
-    /// (`setCoveredMessagesShown`).
-    private var isUnderSwitcher: Bool { browser?.isShowingGallery == true }
 
     func sectionDidShow() {
         Signposts.signposter.emitEvent(Signposts.messagesOpen, "pane")
-        isShown = true
-        messages?.isShown = !isUnderSwitcher
     }
 
     func pageDidChange() {}
 
     func paneWillHide() {
         view.endEditing(true)
-        isShown = false
-        messages?.isShown = false
     }
 
     func focus() {

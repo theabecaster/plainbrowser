@@ -107,6 +107,42 @@ struct PrivateFlowWalkTests {
         #expect(widths.count == 2 && widths.allSatisfy { $0 < strip.view.bounds.width / 2 }, "\(widths)")
     }
 
+    /// Every new tab reaches the row on its own, each press at rest before the next; the row follows
+    /// the tabs as they close, and as private is left and entered again.
+    @Test(arguments: [false, true])
+    func eachNewTabShowsInTheRow(isPrivate: Bool) async throws {
+        let (browser, window) = try await Self.makeHost(width: .wide, layout: .above)
+        defer { Self.tearDown(browser, in: window) }
+        func rest() async {
+            browser.dismissSearchSheet(.escape)
+            _ = await Self.chromeAtRest(browser)
+            await Self.settle(browser)
+        }
+        func row() -> Set<UUID> { browser.duo.layout?.showsStrip == true ? Set(browser.duo.strip?.items.keys.map { $0 } ?? []) : [] }
+        func open(private mode: Bool) -> Set<UUID> { Set(browser.session.tabs.galleryItems(private: mode).map(\.id)) }
+
+        browser.openNewTab(private: isPrivate)
+        await rest()
+        let before = open(private: isPrivate).count
+        #expect(row() == open(private: isPrivate))
+        for count in 1...3 {
+            browser.newTabButtonTapped()
+            await rest()
+            #expect(open(private: isPrivate).count == before + count)
+            #expect(row() == open(private: isPrivate), "new tab \(count)")
+        }
+        browser.closeTab(try #require(browser.currentTab), offer: .toast)
+        await rest()
+        #expect(open(private: isPrivate).count == before + 2 && row() == open(private: isPrivate), "one closed")
+
+        browser.openNewTab(private: !isPrivate)
+        await rest()
+        #expect(row() == open(private: !isPrivate), "the other mode's row")
+        browser.openNewTab(private: isPrivate)
+        await rest()
+        #expect(open(private: isPrivate).count == before + 3 && row() == open(private: isPrivate), "back again")
+    }
+
     /// With nothing open, Tabs in the wide top bar opens the switcher on its empty list, in the mode
     /// on screen, and leaving it comes back to the start screen (2026-12-22).
     @Test(arguments: [false, true])

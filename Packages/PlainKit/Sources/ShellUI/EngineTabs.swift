@@ -396,6 +396,8 @@ final class EngineTabs {
             profile: profile
         )
         checkProfile()
+        // The store shows a new tab itself, so `select` finds nothing to tell the lists.
+        scheduleChange()
         return tab(id)
     }
 
@@ -423,6 +425,7 @@ final class EngineTabs {
         adopt(child)
         store.open(child.url, in: window, opener: opener.id, isPrivate: child.isPrivate, id: child.id)
         checkProfile()
+        scheduleChange()
     }
 
     // MARK: The post viewer's page (docs/research/post-viewing.md)
@@ -444,6 +447,7 @@ final class EngineTabs {
         pool.adoptDetached(tab)
         store.open(tab.savedURL, title: tab.title.isEmpty ? nil : tab.title, in: window, profile: tab.profileID, id: tab.id)
         checkProfile()
+        scheduleChange()
     }
 
     /// The viewer closed its page for good: the pool releases everything it held for it.

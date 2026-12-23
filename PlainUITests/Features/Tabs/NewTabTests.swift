@@ -87,7 +87,7 @@ final class NewTabTests: XCTestCase {
 
     /// With no tabs New Tab is there and adds them, regular and private (owner, 2026-12-22: "when
     /// I close all tabs in regular mode, there's no way to add more empty tabs"): the first makes
-    /// the empty tab on screen the user's, the second adds one. The start screen keeps its buttons.
+    /// the empty tab on screen the user's, each next one adds a tab. The start screen keeps its buttons.
     func testNewTabWithNoTabsAddsTabs() throws {
         try addTabsFromNoTabs(launch(), leavingBy: "start.privateTab", name: "regular")
     }
@@ -109,7 +109,7 @@ final class NewTabTests: XCTestCase {
         let shortcut = app.buttons[shortcutID]
         XCTAssertTrue(shortcut.waitFor(timeout: 3) && shortcut.isHittable, "no tabs, at rest")
         attachShowingScreen("\(name)-no-tabs")
-        for count in 1...2 {
+        for count in 1...4 {
             app.tapNewTab()
             expectNewTabField(app)
             attachShowingScreen("\(name)-new-tab-\(count)-field")
@@ -124,7 +124,7 @@ final class NewTabTests: XCTestCase {
             let widest = tabs.allElementsBoundByIndex.map(\.frame.width).max() ?? 0
             XCTAssertLessThan(widest, strip.frame.width / CGFloat(count) + 1, "the tabs share the row")
         }
-        expectTabCount(app, 2)
+        expectTabCount(app, 4)
     }
 
     /// New Tab from Start adds a tab (owner, 2026-11-29: "we should be able to open many new tabs

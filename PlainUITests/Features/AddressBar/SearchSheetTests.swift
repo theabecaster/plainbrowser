@@ -292,12 +292,15 @@ final class SearchSheetTests: XCTestCase {
             field.typeText(XCUIKeyboardKey.delete.rawValue)
             let mic = app.buttons["field.mic"]
             XCTAssertTrue(mic.waitFor(timeout: 2))
-            if armed { app.buttons["field.browse"].tap() }
+            let browse = app.buttons["field.browse"]
+            let places = [mic.frame, browse.frame]
+            if armed { browse.tap() }
             mic.tap()
             let row = app.buttons["browseForMe"]
             XCTAssertTrue(row.waitFor(timeout: 3), name)
             XCTAssertEqual(row.value as? String, "plain browser", name)
             XCTAssertEqual(mic.label, "Stop Dictation", "\(name): still listening")
+            XCTAssertEqual([mic.frame, browse.frame], places, "\(name): both options keep their places while it listens")
             // The row, with a run that is 20 s old: a pause after words ends nothing.
             if !armed {
                 let ended = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in mic.label != "Stop Dictation" }, object: nil)

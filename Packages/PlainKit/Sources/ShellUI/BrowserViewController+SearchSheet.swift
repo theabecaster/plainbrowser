@@ -538,7 +538,7 @@ extension BrowserViewController {
     // MARK: The field's options
 
     /// What sits at the field's trailing end now: Copy on the page's own address, the empty
-    /// field's options (dictation, Browse for Me), or nothing (the clear button while typing).
+    /// field's options (dictation, Browse for Me), or Clear while typing.
     func updateFieldAccessory() {
         let text = pill.textField.text ?? ""
         let untouched = isEditingAddress && focusUI.intent == .pageAddress && !text.isEmpty
@@ -550,15 +550,18 @@ extension BrowserViewController {
         guard isEditingAddress else { return pill.setAccessory(.none) }
         if untouched { return pill.setAccessory(.copy) }
         let dictation = focusUI.dictation
-        // Listening: the microphone stays, filled, whatever was heard so far.
-        if dictation.isListening { return pill.setAccessory(.dictating) }
         let browse = session.summaries.isAvailable
         if !browse { focusUI.browseArmed = false }
+        // Listening: both options keep their places whatever was heard so far, the microphone in
+        // its listening look, and Browse for Me still arms and disarms.
+        if dictation.isListening {
+            return pill.setAccessory(.options(mic: .listening, browse: browse, armed: focusUI.browseArmed))
+        }
         // Armed, Browse for Me stays in the field while typing, so what Return does is in sight.
-        guard text.isEmpty || focusUI.browseArmed else { return pill.setAccessory(.none) }
+        guard text.isEmpty || focusUI.browseArmed else { return pill.setAccessory(.clear) }
         let mic = dictation.isAvailable && text.isEmpty && !focusUI.microphoneWaits
         guard mic || browse else { return pill.setAccessory(.none) }
-        pill.setAccessory(.options(mic: mic, browse: browse, armed: focusUI.browseArmed))
+        pill.setAccessory(.options(mic: mic ? .resting : nil, browse: browse, armed: focusUI.browseArmed))
     }
 
     /// The field's microphone: wires it once and finds out whether dictation can run here.
@@ -618,7 +621,7 @@ extension BrowserViewController {
         else { return }
         focusUI.microphoneWaits = false
         guard pill.textField.text?.isEmpty != false else { return }
-        Motion.crossfade(pill.textField, changes: { self.updateFieldAccessory() })
+        updateFieldAccessory()
     }
 
     @objc private func fieldChangedByHand() { focusUI.dictation.stop() }

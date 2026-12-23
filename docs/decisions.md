@@ -20905,3 +20905,7 @@ the bar under the video. Parts B (the pick and long videos) and C (the receiver,
   dissolved in over the same picture. They are kept by item.
 - **A chat keeps its order,** so a message behind an upload waits, and says so.
 - **An earlier upload's row closes only while nobody touches the chat.**
+- **What a tall message pushes away leaves with the move** (2026-12-23). The list drops a row's cell the
+  moment its place is off screen, so a video just sent made the chat go blank for a few frames and then
+  rose alone. The rows it pushes out now have a picture each that leaves with the same spring. A text
+  send never showed it: its small step keeps the rows on screen.

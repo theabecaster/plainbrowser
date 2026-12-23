@@ -258,6 +258,35 @@ import UIKit
         #expect(abs(screen.distanceFromEnd) < 0.5, "\(describe(screen))")
     }
 
+    /// A video just sent is taller than what is left on screen: the rows it pushes away leave with
+    /// the move, never in one frame with the chat blank until the video arrives (owner, 2026-12-22).
+    @Test func whatATallSendPushesAwayLeavesWithTheMove() async throws {
+        let screen = try await open(history(60))
+        let controller = screen.controller
+        let before = screen.list.contentOffset.y
+        let last = try #require(controller.rows.last?.id)
+        var video = ChatMessage(id: MessagesFixtureModel.id(71_120), sender: me, isOwn: true, text: "", date: Date(), delivery: .sending)
+        video.media = [ChatMedia(id: "\(video.id.uuidString)/0", index: 0, kind: .video, aspect: 0.5625, durationSeconds: 22)]
+        screen.model.replaceHistory(screen.model.messages(in: conversation) + [video], in: conversation)
+        try await settle(screen, until: lastRowIs(video.id))
+        let shift = screen.list.contentOffset.y - before
+        let top = screen.list.contentOffset.y
+        // Each row seen before and out of sight now has its picture, in its own place.
+        let gone = controller.rows.indices.filter {
+            guard controller.rows[$0].id.message != video.id, let frame = controller.layout.frame(at: $0) else { return false }
+            return frame.maxY > before && frame.maxY <= top && frame.minY < before + screen.list.bounds.height
+        }
+        #expect(shift > 0 && !gone.isEmpty, "\(describe(screen))")
+        #expect(controller.rows.contains { $0.id == last })
+        #expect(Motion.prefersCrossfade || Set(controller.leavingRowsForTests.keys) == Set(gone.map { controller.rows[$0].id }))
+        for (id, view) in controller.leavingRowsForTests {
+            #expect(view.center.y == controller.rows.firstIndex { $0.id == id }.flatMap { controller.layout.frame(at: $0)?.midY })
+        }
+        // A message covered meanwhile takes them away at once.
+        controller.dropLeavingRows()
+        #expect(controller.leavingRowsForTests.isEmpty)
+    }
+
     // MARK: The composer and the keyboard
 
     /// The field grows line by line, then empties on Send: the newest message stays over it.

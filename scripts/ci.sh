@@ -140,7 +140,7 @@ if [[ $rc != <1-> ]]; then
   if [[ $(jq -r '[.steps[]? | select(.name == "Command").conclusion][0]' <<<$job) == skipped ]]; then
     say "the hosted Mac failed before the command; nothing ran"; rc=75
   else say "the run ended ($result) with no result of the command"; rc=1; fi
-  actions jobs/$(jq -r .id <<<$job)/logs 2>/dev/null | tail -40
+  gh api --allow-escape-sequences "repos/{owner}/{repo}/actions/jobs/$(jq -r .id <<<$job)/logs" 2>/dev/null | tr -d '\033' | tail -40
 fi
 say "kept 2 days: $url"
 exit $rc

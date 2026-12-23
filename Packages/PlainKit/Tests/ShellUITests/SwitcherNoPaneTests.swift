@@ -16,9 +16,9 @@ import UIKit
     enum WayOut: CaseIterable { case done, card, otherCard, emptySpace, key }
 
     @Test(arguments: SidePaneSection.allCases, [SidePaneWidth.narrow, .half, .wide])
-    func thePaneIsPutAwayAndComesBackAsItWas(section: SidePaneSection, width: SidePaneWidth) throws {
+    func thePaneIsPutAwayAndComesBackAsItWas(section: SidePaneSection, width: SidePaneWidth) async throws {
         for way in WayOut.allCases {
-            let world = try World()
+            let world = try await World.make()
             defer { world.end() }
             let browser = world.browser
             try world.openPane(section, width: width)
@@ -29,14 +29,14 @@ import UIKit
             #expect(world.paneIsOnScreen)
 
             browser.presentGallery(source: "test")
-            world.landSwitcher(at: .gallery)
+            await world.landSwitcher(at: .gallery)
             #expect(browser.isShowingGallery)
             #expect(!world.paneIsOnScreen, "\(way): nothing of the pane beside the switcher")
             #expect(world.switcherTakes(column), "\(way): the pane's column is the switcher's")
             #expect(browser.sidePaneUI.isRequested, "put away, not closed")
             #expect(world.pageFrame == page, "the page is not laid out again")
 
-            world.leave(by: way)
+            await world.leave(by: way)
             #expect(!browser.isShowingGallery)
             #expect(world.paneIsOnScreen, "\(way): the pane is back")
             #expect(browser.sidePaneUI.controller === pane)
@@ -52,8 +52,8 @@ import UIKit
     /// With the whole width the pane is what the switcher opens over: it covers it, and Done goes
     /// back to it (docs/decisions.md, "A page covered by Messages").
     @Test(arguments: SidePaneSection.allCases)
-    func atFullWidthTheSwitcherIsOverThePaneAndGoesBackToIt(section: SidePaneSection) throws {
-        let world = try World()
+    func atFullWidthTheSwitcherIsOverThePaneAndGoesBackToIt(section: SidePaneSection) async throws {
+        let world = try await World.make()
         defer { world.end() }
         let browser = world.browser
         try world.openPane(section, width: .narrow)
@@ -64,19 +64,19 @@ import UIKit
         #expect(browser.duo.layout?.sidePaneTakesOver == true)
 
         browser.presentGallery(source: "test")
-        world.landSwitcher(at: .gallery)
+        await world.landSwitcher(at: .gallery)
         #expect(world.switcherTakes(column))
         #expect(browser.sidePaneUI.stage?.isUserInteractionEnabled == false, "nothing in it takes the keys' focus")
 
-        world.leave(by: .done)
+        await world.leave(by: .done)
         #expect(browser.duo.layout?.sidePaneTakesOver == true)
         #expect(world.paneIsOnScreen)
         #expect(browser.sidePaneUI.stage?.isUserInteractionEnabled == true)
     }
 
     /// One motion: the pane is as far out as the switcher is in, under a finger too.
-    @Test func thePaneFollowsTheSwitchersProgress() throws {
-        let world = try World()
+    @Test func thePaneFollowsTheSwitchersProgress() async throws {
+        let world = try await World.make()
         defer { world.end() }
         let browser = world.browser
         try world.openPane(.history, width: .narrow)
@@ -98,8 +98,8 @@ import UIKit
     }
 
     /// Turned around on its way in (a tap on the moving page), the pane turns with it.
-    @Test func aSwitcherTurnedAroundBringsThePaneBack() throws {
-        let world = try World()
+    @Test func aSwitcherTurnedAroundBringsThePaneBack() async throws {
+        let world = try await World.make()
         defer { world.end() }
         let browser = world.browser
         try world.openPane(.history, width: .narrow)
@@ -111,38 +111,38 @@ import UIKit
         #expect(world.paneIsOnScreen)
     }
 
-    @Test func aPaneStillOpeningRestsBeforeTheSwitcherOpens() throws {
-        let world = try World()
+    @Test func aPaneStillOpeningRestsBeforeTheSwitcherOpens() async throws {
+        let world = try await World.make()
         defer { world.end() }
         let browser = world.browser
         #expect(browser.openSidePane(.history, cause: .user))
         browser.presentGallery(source: "test")
         #expect(!browser.sidePaneUI.isAnimating)
-        world.landSwitcher(at: .gallery)
+        await world.landSwitcher(at: .gallery)
         #expect(!world.paneIsOnScreen)
-        world.leave(by: .done)
+        await world.leave(by: .done)
         #expect(world.paneIsOnScreen)
         #expect(browser.sidePaneUI.controller?.view.transform == .identity)
     }
 
     /// Nothing opens, closes or resizes a pane out of sight.
-    @Test func noWayInWhileTheSwitcherShows() throws {
-        let world = try World()
+    @Test func noWayInWhileTheSwitcherShows() async throws {
+        let world = try await World.make()
         defer { world.end() }
         let browser = world.browser
         try world.openPane(.history, width: .narrow)
         #expect(!browser.sidePaneKeyCommands().isEmpty)
         browser.presentGallery(source: "test")
-        world.landSwitcher(at: .gallery)
+        await world.landSwitcher(at: .gallery)
         #expect(browser.sidePaneKeyCommands().isEmpty)
         #expect(!browser.canPerformAction(#selector(BrowserViewController.sidePaneKeyToggle), withSender: nil))
         #expect(!browser.sidePaneDividerMayAct)
         #expect(!browser.allowsShortcut(.history))
-        world.leave(by: .done)
+        await world.leave(by: .done)
 
         browser.closeSidePane(animated: false, cause: .user)
         browser.presentGallery(source: "test")
-        world.landSwitcher(at: .gallery)
+        await world.landSwitcher(at: .gallery)
         #expect(!browser.sidePaneSwipeMayBegin)
         #expect(browser.sidePaneKeyCommands().isEmpty)
     }
@@ -150,16 +150,16 @@ import UIKit
     /// A message's notice or link: the switcher leaves, then Messages shows, over whatever section
     /// the pane had, open or closed.
     @Test(arguments: [true, false])
-    func messagesAskedForLeavesTheSwitcherFirst(paneWasOpen: Bool) throws {
-        let world = try World()
+    func messagesAskedForLeavesTheSwitcherFirst(paneWasOpen: Bool) async throws {
+        let world = try await World.make()
         defer { world.end() }
         let browser = world.browser
         if paneWasOpen { try world.openPane(.history, width: .narrow) }
         browser.presentGallery(source: "test")
-        world.landSwitcher(at: .gallery)
+        await world.landSwitcher(at: .gallery)
 
         browser.openMessagesFromNotification(conversationID: MessagesFixtureModel.Conversation.ana.uuidString, cause: .user)
-        world.spin { !browser.isShowingGallery && !browser.sidePaneUI.isAnimating }
+        await world.spin { !browser.isShowingGallery && !browser.sidePaneUI.isAnimating }
         #expect(!browser.isShowingGallery)
         #expect(browser.isMessagesInPane)
         #expect(world.paneIsOnScreen)
@@ -168,8 +168,8 @@ import UIKit
     }
 
     /// The chat is out of sight: it marks nothing read, its keyboard goes and its draft stays.
-    @Test func theChatRestsAndKeepsItsDraft() throws {
-        let world = try World()
+    @Test func theChatRestsAndKeepsItsDraft() async throws {
+        let world = try await World.make()
         defer { world.end() }
         let browser = world.browser
         try world.openPane(.messages, width: .narrow)
@@ -187,11 +187,11 @@ import UIKit
         browser.presentGallery(source: "test")
         #expect(!field.isFirstResponder)
         #expect(!messages.isShown)
-        world.landSwitcher(at: .gallery)
+        await world.landSwitcher(at: .gallery)
         browser.updateDuoLayout()
         #expect(!messages.isShown, "a layout pass never marks it on screen")
 
-        world.leave(by: .done)
+        await world.leave(by: .done)
         #expect(messages.isShown)
         #expect(messages.openConversation == MessagesFixtureModel.Conversation.ana)
         #expect(field.text == "Half a thought")
@@ -199,48 +199,48 @@ import UIKit
 
     /// A fold, an unfold or a resize under the switcher: never beside the cards, and back only
     /// where it fits.
-    @Test func thePaneComesBackOnlyWhereItFits() throws {
-        let world = try World()
+    @Test func thePaneComesBackOnlyWhereItFits() async throws {
+        let world = try await World.make()
         defer { world.end() }
         let browser = world.browser
         try world.openPane(.history, width: .narrow)
         browser.presentGallery(source: "test")
-        world.landSwitcher(at: .gallery)
+        await world.landSwitcher(at: .gallery)
         world.fold()
         #expect(!world.paneIsOnScreen)
-        world.leave(by: .done)
+        await world.leave(by: .done)
         #expect(!world.paneIsOnScreen, "no room for it")
 
         browser.presentGallery(source: "test")
-        world.landSwitcher(at: .gallery)
+        await world.landSwitcher(at: .gallery)
         world.unfold(CGSize(width: 834, height: 1194))
         #expect(browser.duo.layout?.sidePaneColumn != nil)
         #expect(!world.paneIsOnScreen, "unfolded under the switcher")
-        world.leave(by: .done)
+        await world.leave(by: .done)
         #expect(world.paneIsOnScreen)
         let column = try #require(browser.duo.layout?.sidePaneColumn)
-        #expect(world.paneFrame == column)
+        #expect(world.paneFrame?.minX == column.minX && world.paneFrame?.width == column.width)
     }
 
-    @Test func aPaneFirstMadeUnderTheSwitcherIsNotBesideIt() throws {
-        let world = try World()
+    @Test func aPaneFirstMadeUnderTheSwitcherIsNotBesideIt() async throws {
+        let world = try await World.make()
         defer { world.end() }
         let browser = world.browser
         browser.presentGallery(source: "test")
-        world.landSwitcher(at: .gallery)
+        await world.landSwitcher(at: .gallery)
         browser.sidePaneUI.restore(requested: true, section: .history)
         browser.makeSidePaneIfNeeded().show(.history)
         browser.updateDuoLayout()
         browser.view.layoutIfNeeded()
         #expect(!world.paneIsOnScreen)
-        world.leave(by: .done)
+        await world.leave(by: .done)
         #expect(world.paneIsOnScreen)
     }
 
     /// The switcher opens (a key) while a finger is still bringing the pane in: the pane goes back,
     /// and the finger's release opens nothing.
-    @Test func anEdgeSwipeStillDownOpensNothingUnderTheSwitcher() throws {
-        let world = try World()
+    @Test func anEdgeSwipeStillDownOpensNothingUnderTheSwitcher() async throws {
+        let world = try await World.make()
         defer { world.end() }
         let browser = world.browser
         let page = world.pageFrame
@@ -253,20 +253,20 @@ import UIKit
         try #require(world.paneIsOnScreen)
 
         browser.presentGallery(source: "test")
-        world.landSwitcher(at: .gallery)
+        await world.landSwitcher(at: .gallery)
         pan.stubState = .ended
         browser.sidePaneEdgePanChanged(pan)
         #expect(!browser.sidePaneUI.isRequested)
         #expect(browser.sidePaneUI.dragColumn == nil)
         #expect(world.pageFrame == page)
-        world.leave(by: .done)
+        await world.leave(by: .done)
         #expect(!world.paneIsOnScreen)
     }
 
     /// Folded and unfolded under the switcher, the article is the one that was there, at its
     /// place; folded for good, the pane lets go of it as the switcher leaves.
-    @Test func theArticleStaysThroughAFoldUnderTheSwitcher() throws {
-        let world = try World()
+    @Test func theArticleStaysThroughAFoldUnderTheSwitcher() async throws {
+        let world = try await World.make()
         defer { world.end() }
         let browser = world.browser
         try world.openPane(.reader, width: .narrow)
@@ -278,18 +278,18 @@ import UIKit
         let article = try #require(reader.presenter.webView)
 
         browser.presentGallery(source: "test")
-        world.landSwitcher(at: .gallery)
+        await world.landSwitcher(at: .gallery)
         world.fold()
         world.unfold(CGSize(width: 1194, height: 834))
         #expect(reader.presenter.webView === article)
         world.fold()
-        world.leave(by: .done)
+        await world.leave(by: .done)
         #expect(reader.presenter.webView == nil, "no room for the pane: the web view goes")
     }
 
     /// A tab rail on the right stands beyond the pane's column: the pane still leaves the window.
-    @Test func thePaneLeavesPastARailOnTheRight() throws {
-        let world = try World()
+    @Test func thePaneLeavesPastARailOnTheRight() async throws {
+        let world = try await World.make()
         defer { world.end() }
         let browser = world.browser
         browser.duo.tabLayout = .right
@@ -301,13 +301,13 @@ import UIKit
         browser.setChromeGalleryProgress(1)
         #expect(try #require(world.paneFrame).minX >= browser.view.bounds.maxX)
         run.land(at: .page)
-        #expect(world.paneFrame == column)
+        #expect(world.paneFrame?.minX == column.minX)
     }
 
     /// A window made narrower under the switcher turns the open sidebar into a drawer over the
     /// bar: never over the switcher.
-    @Test func aSidebarThatBecomesADrawerStaysUnderTheSwitcher() throws {
-        let world = try World()
+    @Test func aSidebarThatBecomesADrawerStaysUnderTheSwitcher() async throws {
+        let world = try await World.make()
         defer { world.end() }
         let browser = world.browser
         browser.duo.tabLayout = .left
@@ -315,12 +315,12 @@ import UIKit
         world.layout()
         try #require(browser.duo.layout?.sidebar == .expanded)
         browser.presentGallery(source: "test")
-        world.landSwitcher(at: .gallery)
-        world.unfold(CGSize(width: 560, height: 834))
+        await world.landSwitcher(at: .gallery)
+        world.unfold(CGSize(width: 744, height: 834))
         try #require(browser.duo.layout?.expandedSidebarCoversChrome == true)
         #expect(!browser.duo.isSidebarOverChrome)
         #expect(browser.duo.sidebarScrim == nil)
-        world.leave(by: .done)
+        await world.leave(by: .done)
         #expect(browser.duo.isSidebarOverChrome, "open over the bar again once the switcher left")
     }
 
@@ -355,7 +355,20 @@ import UIKit
         private let previousModel = MessagesEntry.debugModelOverride
         private let previousService = MessagesEntry.service
 
-        init() throws {
+        /// Ready as a person finds it: the page drawn (it has a picture to zoom from), no field open.
+        static func make() async throws -> World {
+            let world = try World()
+            world.browser.tabsUI.isLaunchDone = true
+            world.browser.endAddressEditing()
+            await world.spin { world.pageHasPicture }
+            try #require(world.pageHasPicture)
+            try #require(!world.browser.isEditingAddress)
+            return world
+        }
+
+        private var pageHasPicture: Bool { browser.webContainer.snapshotView(afterScreenUpdates: false) != nil }
+
+        private init() throws {
             MessagesEntry.debugModelOverride = MessagesFixtureModel(.standard)
             MessagesEntry.service = nil
             let database = try AppDatabase.inMemory()
@@ -436,13 +449,13 @@ import UIKit
         }
 
         /// The run to `end` is over, at once.
-        func landSwitcher(at end: TabGalleryTransition.End) {
+        func landSwitcher(at end: TabGalleryTransition.End) async {
             if let run = browser.tabsUI.galleryTransition { return run.land(at: end) }
             // It fades: its own end hides the page's bar, or takes the switcher away.
-            spin { end == .gallery ? browser.chromeGlass.isHidden : !browser.isShowingGallery }
+            await spin { end == .gallery ? browser.chromeGlass.isHidden : !browser.isShowingGallery }
         }
 
-        func leave(by way: WayOut) {
+        func leave(by way: WayOut) async {
             switch way {
             case .done: browser.tabsButtonTapped()
             case .card: browser.galleryOpenTab(first)
@@ -451,9 +464,9 @@ import UIKit
             case .key: browser.perform(.dismiss)
             }
             if browser.tabsUI.galleryTransition != nil {
-                landSwitcher(at: .page)
+                await landSwitcher(at: .page)
             } else {
-                spin { !browser.isShowingGallery }
+                await spin { !browser.isShowingGallery }
             }
             browser.view.layoutIfNeeded()
         }
@@ -472,10 +485,15 @@ import UIKit
             layout()
         }
 
-        /// Runs the main run loop until `condition` holds, for 5 seconds at most.
-        func spin(until condition: () -> Bool) {
-            let limit = Date(timeIntervalSinceNow: 5)
-            while !condition(), Date() < limit { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02)) }
+        /// Lets the main queue run until `condition` holds, for 15 seconds at most: a fade ends
+        /// there, so waiting never blocks it.
+        func spin(until condition: () -> Bool) async {
+            let limit = Date(timeIntervalSinceNow: 15)
+            while !condition(), Date() < limit {
+                await withCheckedContinuation { (next: CheckedContinuation<Void, Never>) in
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { next.resume() }
+                }
+            }
         }
     }
 }

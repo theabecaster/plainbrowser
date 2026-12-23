@@ -36,13 +36,13 @@ nonisolated struct NoticeStickerPaper: Sendable {
     /// The air: on its broad side by the square of its speed, along it a little, and never still.
     private static let broad: Float = 0.0045, along: Float = 1.05, draught: Float = 190
     /// The glue: how soft, how strong against lifting and sliding, how fast it gives when loaded.
-    private static let glueGive: Float = 2.5e-5, lifts: Float = 9, slides: Float = 60, gives: Float = 17
+    private static let glueGive: Float = 2.5e-5, lifts: Float = 9, slides: Float = 60, gives: Float = 4
     /// The more of it hangs, the harder it pulls at what still holds: the peel runs away.
-    private static let urges: Float = 7
+    private static let urges: Float = 18
     /// What the last corner holds, in weights of one point: more than the sheet's, so it swings.
     private static let holds: Float = 265
     /// How tightly a dry corner curls, how far in, and how lazily all loose paper does.
-    private static let dryCurl: Float = 1 / 30, dryReach = SIMD3<Float>(56, 46, 28), looseCurl: Float = 1 / 170
+    private static let dryCurl: Float = 1 / 30, dryReach = SIMD3<Float>(56, 48, 38), looseCurl: Float = 1 / 170
     private static let shear: Float = 4e-7, damping: Float = 0.05
 
     /// `room`: from the sheet's middle down to the bottom of the screen.
@@ -70,7 +70,7 @@ nonisolated struct NoticeStickerPaper: Sendable {
             let at = (0..<k).map { _ in from + random(0, span) }.sorted(), share = (0..<k).map { _ in random(0.6, 1.4) }, sum = share.reduce(0, +)
             return (0..<k).map { ($0 == 0 && from == 0 ? 0 : at[$0] * Float(Self.dries), whole * share[$0] / sum) }
         }
-        let dryings = [curls(5, from: 0, 0.85, of: 1), curls(4, from: 0.18, 0.7, of: 0.85), curls(3, from: 0.3, 0.6, of: 0.8)]
+        let dryings = [curls(5, from: 0, 0.85, of: 1), curls(4, from: 0.18, 0.7, of: 0.85), curls(3, from: 0.25, 0.55, of: 1.45)]
         let lazy = Self.looseCurl * random(0.8, 1.25), twist = random(-0.35, 0.35), hold = Self.holds * random(0.8, 1.18) * g
         let gust = SIMD2(random(0, 6.28), random(0, 6.28))
 
@@ -83,11 +83,11 @@ nonisolated struct NoticeStickerPaper: Sendable {
             rest[k] = SIMD3(q, 0)
             // How far each of the three is.
             let from = SIMD3(
-                simd_dot(first * half - q, ways[0]), simd_dot(second * half - q, ways[1]), half.y - edge.y * q.y + pow(abs(q.x - edge.x) / 42, 2) * 14
+                simd_dot(first * half - q, ways[0]), simd_dot(second * half - q, ways[1]), half.y - edge.y * q.y + pow(abs(q.x - edge.x) / 55, 2) * 14
             )
             dry[k] = simd_clamp(1 - from / Self.dryReach, .zero, .one)
             patch[k] = uneven() * spread[i]
-            let near = simd_clamp(from / SIMD3(52, 40, 26), .zero, .one), tired = (SIMD3(0.22, 0.32, 0.32) + SIMD3(0.78, 0.68, 0.68) * near).min()
+            let near = simd_clamp(from / SIMD3(52, 42, 34), .zero, .one), tired = (SIMD3(0.22, 0.24, 0.12) + SIMD3(0.78, 0.76, 0.88) * near).min()
             lift[k] = Self.lifts * g * patch[k] * (1.25 - 0.45 * (0.5 + far * q.x / sheet.x)) * tired
             slide[k] = Self.slides * g * patch[k]
             rim[k] = (i == 0 || j == 0 || i == nx - 1 || j == ny - 1) && from.min() < 22

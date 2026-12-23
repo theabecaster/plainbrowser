@@ -19,6 +19,7 @@ package main
 //	plain-team chats list [--who] [--operator <name>] [--json]
 //	plain-team chats show <account> [--json]
 //	plain-team chats reply <account> --text <base64url> [--operator <name>] [--json]
+//	plain-team announce --id <slug> --text <base64url> --welcomed-before <time> --dry-run | --expect <n> [--operator <name>] [--json]
 //	plain-team flags [--operator <name>] [--json]
 //	plain-team eval add-from <flag id> [--cases <dir>] [--operator <name>] [--json]
 //	plain-team new-device
@@ -54,7 +55,8 @@ type cliArgs struct {
 
 func parseCLI(args []string) (cliArgs, error) {
 	c := cliArgs{flags: map[string]string{}}
-	valued := map[string]bool{"text": true, "place": true, "fixed-in": true, "version": true, "db": true, "operator": true, "cases": true, "title": true}
+	valued := map[string]bool{"text": true, "place": true, "fixed-in": true, "version": true, "db": true, "operator": true, "cases": true, "title": true,
+		"id": true, "welcomed-before": true, "expect": true}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if !strings.HasPrefix(a, "-") || a == "-" {
@@ -71,11 +73,16 @@ func parseCLI(args []string) (cliArgs, error) {
 			}
 			i++
 			val = args[i]
+			// A forgotten value must not swallow the next flag: `--operator
+			// --dry-run` would send.
+			if strings.HasPrefix(val, "--") {
+				return c, fmt.Errorf("--%s needs a value", name)
+			}
 		}
 		switch name {
-		case "json", "all", "clear", "who":
+		case "json", "all", "clear", "who", "dry-run":
 			val = "1"
-		case "text", "place", "fixed-in", "version", "db", "operator", "cases", "title":
+		case "text", "place", "fixed-in", "version", "db", "operator", "cases", "title", "id", "welcomed-before", "expect":
 		default:
 			return c, fmt.Errorf("unknown flag --%s", name)
 		}
@@ -113,14 +120,19 @@ func teamMain(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		// No database, no network: the app's anchor from the seed.
 		return cmdPublicKey(c.flags["json"] == "1", getenv, stdout, stderr)
 	}
-	db, err := openDB(path)
+	open := openDB
+	if c.flags["dry-run"] == "1" {
+		// Whatever the command, a dry run cannot write.
+		open = openDBReadOnly
+	}
+	db, err := open(path)
 	if err != nil {
 		fmt.Fprintln(stderr, "open the state:", err)
 		return 1
 	}
 	defer db.Close()
 	gate := aiGate(getenv)
-	t := newTeam(TeamConfig{DBPath: path, Server: strings.TrimRight(getenv("PLAIN_TEAM_SERVER"), "/"), AIOff: gate.gated(),
+	t := newTeam(TeamConfig{DBPath: path, Server: teamServer(getenv), AIOff: gate.gated(),
 		ReplicaMetrics: replicaMetrics(getenv), HelpDir: getenv("PLAIN_TEAM_HELP_DIR"),
 		Mail: MailConfig{Daily: atoiOr(getenv("PLAIN_TEAM_MAIL_DAILY"), 2)}}, db, nil, nil, nil)
 	out := &cliOut{w: stdout, json: c.flags["json"] == "1"}
@@ -131,6 +143,8 @@ func teamMain(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		err = t.cmdFeedback(out, c)
 	case "chats":
 		err = t.cmdChats(out, c)
+	case "announce":
+		err = t.cmdAnnounce(out, c)
 	case "new-device":
 		err = t.cmdNewDevice(out)
 	case "flags":
@@ -138,7 +152,7 @@ func teamMain(args []string, stdout, stderr io.Writer, getenv func(string) strin
 	case "eval":
 		err = t.cmdEval(out, c)
 	default:
-		err = fmt.Errorf("unknown command %q (run, status, check-config, public-key, feedback, chats, flags, eval, new-device)", cmd)
+		err = fmt.Errorf("unknown command %q (run, status, check-config, public-key, feedback, chats, announce, flags, eval, new-device)", cmd)
 	}
 	if err != nil {
 		// As plain-server's commands (docs/moderation-cli.md, "Rules"):
@@ -589,20 +603,26 @@ func (t *Team) cmdNewDevice(o *cliOut) error {
 // it to that policy's date in the same commit; the sentences must carry
 // chatReadMarker (TestChatReadPolicyFollowsThePublishedPolicy holds the
 // three together). A var only so tests can set it.
-var chatReadPolicy = "2026-12-20"
+var chatReadPolicy = "2026-12-22"
 
 // chatReadMarker is a phrase the owner's reading-log sentences carry (approved
 // 2026-12-11: "... go encrypted to Plain Team, kept 30 days for him."). If the
 // wording changes, change the marker with chatReadPolicy.
 const chatReadMarker = "kept 30 days for him"
 
+// teamServer is the server the bot and its commands talk to. The variable is
+// left unset in production (docs/messages-prod-deploy.md, "Plain Team").
+func teamServer(getenv func(string) string) string {
+	if s := strings.TrimRight(getenv("PLAIN_TEAM_SERVER"), "/"); s != "" {
+		return s
+	}
+	return "https://api.plainbrowser.com"
+}
+
 // teamConfigFromEnv reads the host variables (docs/messages-prod-deploy.md,
 // "Plain Team"). Values are never printed.
 func teamConfigFromEnv(path string, getenv func(string) string) (TeamConfig, error) {
-	cfg := TeamConfig{DBPath: path, Server: strings.TrimRight(getenv("PLAIN_TEAM_SERVER"), "/")}
-	if cfg.Server == "" {
-		cfg.Server = "https://api.plainbrowser.com"
-	}
+	cfg := TeamConfig{DBPath: path, Server: teamServer(getenv)}
 	var missing []string
 	need := func(k string) string {
 		v := strings.TrimSpace(getenv(k))

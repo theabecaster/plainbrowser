@@ -119,9 +119,11 @@ One sheet bent on the GPU (`NoticeStickerMotion`, `NoticeStickerShader`), lit as
 | Moment | What happens | Why |
 |---|---|---|
 | Comes | Bent, as something just peeled from its backing sheet. The edge where the words begin touches first (0.12 s), the rest is smoothed on along a line that runs to the far side (0.36 s), and the last corner sticks (0.45 s). Its shadow closes in front of the line | How a hand puts one on. The name is down first, so it is read first |
-| Stays | One corner, on the side where the words end, lifts in three short gives. Nothing is drawn between them | It ages without being watched, and the GPU rests |
-| Its time is over | Silent, 0.52 s: the top edge lets go, it swings on its last lower corner, drops and fades. The page has the touches from the first frame | Tape that dried |
-| Finger on it | It gives by about a point, and its age waits | It is stuck to something |
+| Stays | Flat, and nothing is drawn | The words are the point, and the GPU rests |
+| Ages, the last 1.3 s of its time | Two corners and a stretch of one long edge dry and curl a little, in small uneven steps, each starting when it likes. The rim dulls a touch; the words stay flat | Old glue gives here and there, never evenly |
+| Its glue fails | Silent. The peel runs from the dry places, faster and faster (0.5 to 0.7 s); the last corner holds a moment (0.2 to 0.4 s of that) and the sheet swings on it; then it falls, the air tipping it, and is off a phone's screen in about 0.75 s. Solid all the way. The page has the touches from the moment the glue fails; the next chat's sticker comes once the last corner has let go | Paper whose glue gave up, and then gravity (owner, 2026-12-23) |
+| Something else needs its place (the caret comes under it, its chat is read elsewhere) | It goes up at once, as if thrown | Falling over what is being typed would be in the way |
+| Finger on it | It gives by about a point, and its time waits. If it was ageing it is flat and fresh again in 0.12 s, and stays at least 2.5 s more. Newer words do the same | It is stuck to something, and a finger presses it on again |
 | Swiped up or aside | Its far edge comes up and moves with the finger point for point; past 24 pt up, 60 pt aside or with a flick it goes; let go early and it lies down again. The threshold ticks are the card's; a flick too quick for them is one light peel (`close`) | Peeling is what one does to a sticker |
 | Pulled down or held | The chat, as on the card | One meaning for each gesture |
 | Newer words from the same chat | They cross over on the same sticker | A new sticker for each message would be noise |
@@ -129,6 +131,8 @@ One sheet bent on the GPU (`NoticeStickerMotion`, `NoticeStickerShader`), lit as
 | Reduce Motion | It fades in flat, does not age, and fades out | The words are the point |
 | Increase Contrast | A dark line along its cut | White on a white page has no edge |
 | No Metal, or its picture not made within a second | The same sticker as a still view, faded | Never a message lost for a drawing |
+
+The leaving is a small simulation, not poses (`NoticeStickerPaper`): a grid of 33 x 7 points with paper's stiffness, weight and damping, held by glue that wears and breaks under load. It is solved once, off the main thread, as the ageing begins (about 25 ms on a Mac), and each frame reads its points and bends the same mesh over them. A seed decides which corners go first, the steps and the drift, so no two leave alike. In Low Power Mode the same solution is read at 60 frames a second instead of 120: fewer moments of one fall, not a shorter or simpler one.
 
 What the photos of real stickers gave (Flickr, through Openverse; studied, none copied): the uncut white border has a thin bright edge toward the light and a dark one away from it; the shadow is a hairline where the sheet is stuck and wide and pale where it stands off; a lifted corner rolls round one line and shades itself; the back is a dull grey, not the front's color; no two lie quite level. Left out on purpose: stains, tears, dirt and creases.
 

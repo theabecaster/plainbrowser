@@ -20460,6 +20460,10 @@ show to the user within the app".
   films and chose the sticker, then asked for an arrival more like one: it comes bent from its sheet and
   is smoothed on. A bent sheet needs `PaperMetal`'s shading, so it has a renderer, which draws only while
   something moves and is let go when memory is short.
+- **It leaves as paper, by a simulation.** Three eased exits were drawn and turned down: "it feels
+  machine-like how it lifts and goes down [...] it ages and then it falls off" (owner, 2026-12-23). So the
+  last 1.3 s of its time dries it, its glue fails and it falls (`NoticeStickerPaper`). Keyframes would have been the
+  same every time; a solver frame by frame would have cost the main thread or the GPU. Solved once, read per frame.
 - **The held chat is a child of the browser**, presented only over a sheet: presenting made iOS
   lay out the Duo's status items again, and the top band moved.
 - **No setting.** Mute, Show Previews, Focus and Plain's own notifications switch already say it.

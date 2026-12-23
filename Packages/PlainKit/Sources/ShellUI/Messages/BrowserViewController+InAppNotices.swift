@@ -220,8 +220,8 @@ extension BrowserViewController {
         // Read, unsent or muted somewhere else: the card has nothing left to say.
         switch ui.hooks?.standing(notice) ?? .unread {
         case .gone: return leaveInAppNotice(.atOnce, why: "screen")
-        case .over: return leaveInAppNotice(.time, why: "screen")
-        case .read where ui.wasUnread: return leaveInAppNotice(.time, why: "screen")
+        case .over: return leaveInAppNotice(.hurried, why: "screen")
+        case .read where ui.wasUnread: return leaveInAppNotice(.hurried, why: "screen")
         case .read: break
         case .unread: ui.wasUnread = true
         }
@@ -231,15 +231,17 @@ extension BrowserViewController {
         let place = placeInAppNotice(card, in: window), form = inAppNoticeForm(notice, cardFrame: place)
         switch form {
         case .nothing:
-            leaveInAppNotice(.time, why: "screen")
+            leaveInAppNotice(.hurried, why: "screen")
         case .wait where ui.card == nil:
             ui.waited += step
-            if ui.waited >= FixedChoices.inAppNoticeTypingWait { leaveInAppNotice(.time, why: "screen") }
+            if ui.waited >= FixedChoices.inAppNoticeTypingWait { leaveInAppNotice(.hurried, why: "screen") }
         case .wait:
             // The caret came to it: it goes, and nothing covers what is being typed.
-            leaveInAppNotice(.time, why: "screen")
+            leaveInAppNotice(.hurried, why: "screen")
         case .neutral, .full:
             if ui.card == nil {
+                // The one before it still hangs by a corner there.
+                guard !ui.leaving.contains(where: \.holdsOn) else { return }
                 presentInAppNotice(card, notice: notice, form: form, in: window)
             } else if form != ui.form {
                 guard ui.form != .full else { return leaveInAppNotice(.atOnce, why: "screen") }
@@ -251,11 +253,16 @@ extension BrowserViewController {
                 card.center = CGPoint(x: place.midX, y: place.midY)
                 card.moved()
             }
-            guard !ui.isTouched, !card.accessibilityElementIsFocused() else { return }
+            guard !ui.isTouched, !card.accessibilityElementIsFocused() else { return card.freshen() }
+            guard !card.isAging else { return }
             ui.left -= step
             ui.shownFor += step
-            let givesWay = !ui.queue.waiting.isEmpty && ui.shownFor >= FixedChoices.inAppNoticeMinimum
-            if ui.left <= 0 || givesWay { leaveInAppNotice(.time, why: "time") }
+            // A sticker ages in the last part of its time, then says so itself (`onAged`).
+            func isOver(in more: TimeInterval) -> Bool {
+                ui.left <= more || (!ui.queue.waiting.isEmpty && ui.shownFor + more >= FixedChoices.inAppNoticeMinimum)
+            }
+            if isOver(in: InAppNoticeCard.dries), card.age() { return }
+            if isOver(in: 0) { leaveInAppNotice(.time, why: "time") }
         }
     }
 
@@ -273,7 +280,12 @@ extension BrowserViewController {
         card.onTap = { [weak self] in self?.openInAppNotice() }
         card.onLift = { [weak self] in self?.liftInAppNotice() }
         card.onThrow = { [weak self] velocity in self?.leaveInAppNotice(.thrown(velocity: velocity), why: "swipe") }
-        card.onTouch = { [weak ui] in ui?.isTouched = $0 }
+        card.onTouch = { [weak ui] in
+            ui?.isTouched = $0
+            // Let go, it is there a moment longer: a finger pressed it on again.
+            if !$0, let left = ui?.left { ui?.left = max(left, FixedChoices.inAppNoticeMinimum) }
+        }
+        card.onAged = { [weak self] in self?.leaveInAppNotice(.time, why: "time") }
         card.onCapture = { [weak self] in self?.inAppNoticeScreenChanged() }
         window.addSubview(card)
         card.frame = placeInAppNotice(card, in: window)
@@ -295,7 +307,7 @@ extension BrowserViewController {
         card.onArrive = { [weak self, weak card] press, began in
             if let card { self?.speakInAppNotice(card, notice: notice, press: press, began: began) }
         }
-        card.arrive(stays: ui.left)
+        card.arrive()
         Signposts.signposter.emitEvent(Signposts.inAppNotice, "show")
     }
 

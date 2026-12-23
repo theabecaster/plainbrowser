@@ -35,10 +35,10 @@ import UIKit
         #expect(held.show(over: browser))
         let controller = try #require(messages.openConversationControllerForTests)
         let list = controller.collectionView
-        // Its way in is over and its rows are there, however long that takes here: a poll's interval.
-        for _ in 0..<200 where list.visibleCells.isEmpty || messages.view.superview?.layer.animationKeys()?.isEmpty == false {
-            try await Task.sleep(for: .milliseconds(25))
+        // Its way in is over and its rows are there, however long that takes here.
+        try await until {
             window.layoutIfNeeded()
+            return !list.visibleCells.isEmpty && messages.view.superview?.layer.animationKeys()?.isEmpty != false
         }
         #expect(list.bounds.width == 386)
         #expect(controller.measuredWidth == list.bounds.width)
@@ -68,6 +68,43 @@ import UIKit
         #expect(window.hitTest(CGPoint(x: 200, y: 300), with: nil) === under)
         card.leave(.time) {}
         #expect(window.hitTest(point, with: nil) === under)
+    }
+
+    /// In the last of its time it ages, says so when its glue fails, and falls out of the page's way;
+    /// a finger or newer words before that make it fresh again.
+    @Test func itAgesAndAFingerMakesItFresh() async throws {
+        await NoticeStickerKit.load(within: 20)
+        let kit = try #require(NoticeStickerKit.ready)
+        try await until { kit.canLeave }
+        let (_, _, card) = shown()
+        await card.prepareToArrive()
+        var aged = 0
+        card.onAged = { aged += 1 }
+        card.arrive()
+        // Not while it is still being put on: the browser asks again at its next look.
+        try await until { card.isAging || !card.age() || card.isAging }
+        card.freshen()
+        #expect(!card.isAging)
+        try await until {
+            if !card.isAging { _ = card.age() }
+            return aged > 0
+        }
+        #expect(card.isAging && !card.holdsOn)
+        var isDone = false
+        card.leave(.time) { isDone = true }
+        #expect(card.holdsOn)
+        try await until { !card.holdsOn }
+        #expect(!isDone)
+        try await until { isDone }
+    }
+
+    /// A poll's interval, not a wait.
+    private func until(_ isTrue: () -> Bool) async throws {
+        let end = ContinuousClock.now + .seconds(20)
+        while !isTrue() {
+            try #require(ContinuousClock.now < end, "within 20 s")
+            try await Task.sleep(for: .milliseconds(20))
+        }
     }
 
     /// A private tab came up: no fade with its words in it.

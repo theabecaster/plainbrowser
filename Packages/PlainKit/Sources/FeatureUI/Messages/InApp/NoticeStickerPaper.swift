@@ -21,8 +21,8 @@ nonisolated struct NoticeStickerPaper: Sendable {
     private(set) var middle: [SIMD3<Float>] = []
     private(set) var height: [Float] = []
     private(set) var glue: [Int] = []
-    /// The lowest any of it has been.
-    private(set) var low: [Float] = []
+    /// The points as it lies.
+    let flat: [SIMD4<Float>]
     /// When its last corner let go, and when it is off the screen, from the start of the drying.
     private(set) var free = 0.0
     var end: Double { Double(middle.count - 1) * Self.frame }
@@ -37,8 +37,9 @@ nonisolated struct NoticeStickerPaper: Sendable {
     private static let broad: Float = 0.0045, along: Float = 1.05, draught: Float = 190
     /// The glue: how soft, how strong against lifting and sliding, how fast it gives when loaded.
     private static let glueGive: Float = 2.5e-5, lifts: Float = 9, slides: Float = 60, gives: Float = 4.6
-    /// The more of it hangs, the harder it pulls at what still holds: the peel runs away.
-    private static let urges: Float = 38
+    /// The more of it hangs, the harder it pulls at what still holds: the peel runs away, and the
+    /// last of it goes fastest.
+    private static let urges: Float = 38, last: Float = 150
     /// What the last corner holds, in weights of one point: more than the sheet's, so it swings.
     private static let holds: Float = 265
     /// How tightly a dry corner curls, how far in, and how lazily all loose paper does.
@@ -93,6 +94,7 @@ nonisolated struct NoticeStickerPaper: Sendable {
             dried[k] = near.min() < 0.8
             rim[k] = (i == 0 || j == 0 || i == nx - 1 || j == ny - 1) && from.min() < 22
         } }
+        flat = rest.map { SIMD4($0, 0) }
         let last = mirrored ? nx - 1 : 0
 
         // MARK: Solving it
@@ -161,7 +163,7 @@ nonisolated struct NoticeStickerPaper: Sendable {
                         for i in stride(from: 1, to: nx - 1, by: 2) { keep(j * nx + i, j * nx + i + 1, hx, 0) }
                     }
                     var gone: [Int] = []
-                    let hangs = Float(n - left) / Float(n), gives = Self.gives * (1 + Self.urges * hangs * hangs * hangs)
+                    let hangs = Float(n - left) / Float(n), gives = Self.gives * (1 + Self.urges * pow(hangs, 3) + Self.last * pow(hangs, 8))
                     for k in 0..<n {
                         if stuck[k] {
                             x[k] -= (x[k] - rest[k]) * giveGlue
@@ -196,37 +198,31 @@ nonisolated struct NoticeStickerPaper: Sendable {
                     } }
                     for k in 0..<n { v[k] = eased[k] }
                 }
-                var sum = SIMD3<Float>.zero, high: Float = 0, top = Float.infinity, deep = low.last ?? 0
+                var sum = SIMD3<Float>.zero, high: Float = 0, top = Float.infinity
                 for k in 0..<n {
                     points.append(SIMD4(x[k], 0))
                     sum += x[k]
                     high = max(high, x[k].z)
                     top = min(top, x[k].y)
-                    deep = max(deep, x[k].y)
                 }
                 middle.append(sum / Float(n))
                 height.append(high)
                 glue.append(left)
-                low.append(deep)
                 if top > room { break }
             }
         } } } } }
     }
 
-    /// The points `t` seconds after it began to dry.
-    func points(at t: Double) -> [SIMD4<Float>] {
+    /// The points `t` seconds after it began to dry, `laid` of the way back to flat.
+    func points(at t: Double, laid: Float = 0) -> [SIMD4<Float>] {
         let f = min(max(t / Self.frame - 1, 0), Double(middle.count - 1)), a = Int(f), b = min(a + 1, middle.count - 1), part = Float(f - Double(a)), n = Self.count
-        return points.withUnsafeBufferPointer { p in (0..<n).map { p[a * n + $0] + (p[b * n + $0] - p[a * n + $0]) * part } }
+        return points.withUnsafeBufferPointer { p in (0..<n).map {
+            let at = p[a * n + $0] + (p[b * n + $0] - p[a * n + $0]) * part
+            return laid == 0 ? at : at + (flat[$0] - at) * laid
+        } }
     }
 
     private func value<T>(_ v: [T], _ t: Double) -> T { v[min(max(Int((t / Self.frame).rounded()) - 1, 0), v.count - 1)] }
     func height(at t: Double) -> Float { value(height, t) }
     func glue(at t: Double) -> Int { value(glue, t) }
-
-    /// How far down its drawn area has gone with it: as far as keeps the lowest of it, and room for
-    /// its shadow, `reach` under the sheet's middle.
-    func carry(at t: Double, reach: Float) -> Float {
-        let f = min(max(t / Self.frame - 1, 0), Double(low.count - 1)), a = Int(f), b = min(a + 1, low.count - 1)
-        return max(low[a] + (low[b] - low[a]) * Float(f - Double(a)) + 90 - reach, 0)
-    }
 }

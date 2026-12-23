@@ -9,8 +9,10 @@ import XCTest
 final class InAppNoticePerfTests: XCTestCase {
     func testScrollWithoutNotice() throws { try scroll(notice: false) }
     func testScrollWithNotice() throws { try scroll(notice: true) }
+    /// Long enough for all of it: it comes, dries, its glue fails and it falls while the page moves.
+    func testScrollWhileItLeaves() throws { try scroll(notice: true, flicks: 8) }
 
-    private func scroll(notice: Bool) throws {
+    private func scroll(notice: Bool, flicks: Int = 2) throws {
         #if targetEnvironment(simulator)
         throw XCTSkip("hitches are measured on a phone only")
         #else
@@ -27,20 +29,26 @@ final class InAppNoticePerfTests: XCTestCase {
         XCTAssertTrue(page.staticTexts["Long Read"].firstMatch.waitForExistence(timeout: 20), "the page")
         let card = app.descendants(matching: .any)["inAppNotice"].firstMatch
 
+        // The first of a launch builds what every sticker shares, and may come after the flicks.
+        if notice {
+            Self.post(4)
+            XCTAssertTrue(card.waitForExistence(timeout: 10))
+            Self.post(99)
+            XCTAssertTrue(card.waitForNonExistence(timeout: 5))
+        }
+
         let options = XCTMeasureOptions()
         options.iterationCount = 5
         options.invocationOptions = [.manuallyStop]
         measure(metrics: [XCTHitchMetric(application: app), XCTCPUMetric(application: app)], options: options) {
             // Half way into the first flick, off the thread the flick is made on.
             if notice { DispatchQueue.global().asyncAfter(deadline: .now() + 0.4) { Self.post(4) } }
-            page.swipeUp(velocity: .fast)
-            page.swipeUp(velocity: .fast)
+            for _ in 0..<flicks { page.swipeUp(velocity: .fast) }
             stopMeasuring()
-            XCTAssertEqual(card.exists, notice, "the notice is there only when one was sent")
+            if flicks == 2 { XCTAssertEqual(card.exists, notice, "the notice is there only when one was sent") }
             Self.post(99)
             _ = card.waitForNonExistence(timeout: 3)
-            page.swipeDown(velocity: .fast)
-            page.swipeDown(velocity: .fast)
+            for _ in 0..<flicks { page.swipeDown(velocity: .fast) }
         }
         #endif
     }

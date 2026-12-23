@@ -5,7 +5,7 @@ import Synchronization
 import UIKit
 import simd
 
-/// What every sticker shares: two pipelines, the grain and the grid. Built off the main thread as
+/// What every sticker shares: its pipelines, the grain and the grid. Built off the main thread as
 /// the first notice is made ready, kept (under 1 MB), let go on a memory warning.
 ///
 /// `@unchecked Sendable`: `let`s set in `init`; Metal's objects are thread-safe.
@@ -14,6 +14,8 @@ nonisolated final class NoticeStickerKit: @unchecked Sendable {
     let queue: MTLCommandQueue
     let shade: MTLRenderPipelineState
     let sheet: MTLRenderPipelineState
+    /// The two for the sheet that leaves by itself. Built after the rest, which a notice waits for.
+    private let leaving = Mutex<(shade: MTLRenderPipelineState, sheet: MTLRenderPipelineState)?>(nil)
     let shadeDepth: MTLDepthStencilState
     let sheetDepth: MTLDepthStencilState
     let smooth: MTLSamplerState
@@ -40,9 +42,6 @@ nonisolated final class NoticeStickerKit: @unchecked Sendable {
         let (sheet, sheetDesc, sheetHit) = try PaperMetal.pipeline(device: device, library: library, vertex: "sheet_vertex", fragment: "sheet_fragment", archive: archive)
         self.shade = shade
         self.sheet = sheet
-        if !(shadeHit && sheetHit), let url {
-            SplashPipelineCache.saveAsync(device: device, descriptors: [shadeDesc, sheetDesc], url: url, kind: "sticker")
-        }
         shadeDepth = try PaperMetal.depthState(device: device, .always, write: false)
         sheetDepth = try PaperMetal.depthState(device: device, .lessEqual, write: true)
         smooth = try PaperMetal.sampler(device: device, .linear, .clampToEdge)
@@ -59,10 +58,24 @@ nonisolated final class NoticeStickerKit: @unchecked Sendable {
         indices = buffer
         indexCount = grid.count
         warmUp()
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let self,
+                  let shade = try? PaperMetal.pipeline(device: device, library: library, vertex: "paper_shade_vertex", fragment: "shade_fragment", archive: archive, blend: .max),
+                  let sheet = try? PaperMetal.pipeline(device: device, library: library, vertex: "paper_vertex", fragment: "sheet_fragment", archive: archive)
+            else { return }
+            self.leaving.withLock { $0 = (shade.0, sheet.0) }
+            self.warmUp(leaving: true)
+            if !(shadeHit && sheetHit && shade.2 && sheet.2), let url {
+                SplashPipelineCache.saveAsync(device: device, descriptors: [shadeDesc, sheetDesc, shade.1, sheet.1], url: url, kind: "sticker")
+            }
+        }
     }
 
+    /// Whether a sheet can leave by itself yet.
+    var canLeave: Bool { leaving.withLock { $0 != nil } }
+
     /// A pipeline finishes compiling on its first use: here, not in the first frame of a press.
-    private func warmUp() {
+    private func warmUp(leaving: Bool = false) {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 16, height: 16, mipmapped: false)
         d.usage = .renderTarget
         d.storageMode = .private
@@ -70,12 +83,14 @@ nonisolated final class NoticeStickerKit: @unchecked Sendable {
               let color = PaperMetal.multisampleTarget(device: device, .bgra8Unorm, like: target),
               let depth = PaperMetal.multisampleTarget(device: device, .depth32Float, like: target) else { return }
         let motion = NoticeStickerMotion(area: SIMD2(16, 16), sheet: SIMD2(12, 8), radius: 2, middle: .zero, seed: 1)
-        encode(motion.uniforms(.rest, age: 0), picture: grain, old: grain, color: color, depth: depth, into: target, with: cb)
+        let points = leaving ? [SIMD4<Float>](repeating: .zero, count: NoticeStickerPaper.count) : nil
+        encode(motion.uniforms(.rest), points: points, picture: grain, old: grain, color: color, depth: depth, into: target, with: cb)
         cb.commit()
         cb.waitUntilCompleted()
     }
 
-    func encode(_ uniforms: NoticeStickerUniforms, picture: MTLTexture, old: MTLTexture, color: MTLTexture, depth: MTLTexture,
+    /// `points`: the sheet they make, or the one its uniforms bend.
+    func encode(_ uniforms: NoticeStickerUniforms, points: [SIMD4<Float>]? = nil, picture: MTLTexture, old: MTLTexture, color: MTLTexture, depth: MTLTexture,
                 into target: MTLTexture, with cb: MTLCommandBuffer) {
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = color
@@ -99,7 +114,12 @@ nonisolated final class NoticeStickerKit: @unchecked Sendable {
         enc.setFragmentTexture(picture, index: 0)
         enc.setFragmentTexture(grain, index: 1)
         enc.setFragmentTexture(old, index: 2)
-        for (pipeline, state) in [(shade, shadeDepth), (sheet, sheetDepth)] {
+        var pipelines = (shade: shade, sheet: sheet)
+        if let points, let leaving = leaving.withLock({ $0 }) {
+            pipelines = leaving
+            enc.setVertexBytes(points, length: points.count * MemoryLayout<SIMD4<Float>>.stride, index: 1)
+        }
+        for (pipeline, state) in [(pipelines.shade, shadeDepth), (pipelines.sheet, sheetDepth)] {
             enc.setRenderPipelineState(pipeline)
             enc.setDepthStencilState(state)
             enc.drawIndexedPrimitives(type: .triangle, indexCount: indexCount, indexType: .uint16, indexBuffer: indices, indexBufferOffset: 0)
@@ -197,17 +217,20 @@ nonisolated struct NoticeStickerPicture: @unchecked Sendable {
     }
 }
 
-/// Draws one sticker from its own thread. Its display link runs only while something moves:
-/// between two gives of its age the link is paused, and a timer wakes it for the next.
+/// Draws one sticker from its own thread. Its display link runs only while something moves: while
+/// it lies flat the link is paused.
 ///
-/// `@unchecked Sendable`: what the main thread sets is behind `state`; the link, the timer and the
-/// targets belong to the render thread.
+/// `@unchecked Sendable`: what the main thread sets is behind `state`; the link and the targets
+/// belong to the render thread.
 nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
     private enum Mode {
         case waiting, pressing(Double?), resting
         case peeling(SIMD2<Float>)
         case thrown(SIMD2<Float>, Float, Double?)
-        case falling(Double?)
+        /// Drying, then falling, since then. `told`: the main thread knows its glue fails.
+        case leaving(NoticeStickerPaper, Double?, told: Bool)
+        /// Smoothed flat again from `at` of its leaving, since then; then peeled that way, if any.
+        case laying(NoticeStickerPaper, at: Double, since: Double, peel: SIMD2<Float>?)
         case gone
     }
 
@@ -217,9 +240,6 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
         var picture: NoticeStickerPicture
         var old: NoticeStickerPicture
         var changed = -1.0
-        /// The time it has aged, and since when the clock runs (nil: a finger holds it).
-        var aged = 0.0
-        var since: Double?
         var travel: Float = 0
         /// Caught as it came: the way and since when, and how far its arrival was.
         var caught: (way: SIMD2<Float>, at: Double, from: Double)?
@@ -231,10 +251,7 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
         /// The finger's give: where it was heading from, since when, toward 0 or 1.
         var give: (from: Float, at: Double, to: Float) = (0, 0, 0)
         var needsDraw = true
-        /// Under Reduce Motion it lies as it was put.
-        var ages = true
 
-        func age(at time: Double) -> Double { aged + (ages ? since.map { max(time - $0, 0) } ?? 0 : 0) }
         func pressed(at time: Double) -> Float {
             let t = Float(min(max((time - give.at) / 0.12, 0), 1))
             return give.from + (give.to - give.from) * t * (2 - t)
@@ -245,6 +262,8 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
     private static let crossing = 0.2
     /// Caught on its way in, it is flat in this long, and its edge at the finger in as long again.
     private static let catching = 0.07
+    /// A drying one is flat again this long after a finger landed on it.
+    private static let smoothing = 0.12
     /// The sheet lies down again in this long.
     private static let returning = 0.22
     /// How far a finger's push gives: a sheet on a wall has nowhere to go but its own thickness.
@@ -255,30 +274,33 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
     /// Nil once that thread is done.
     private(set) var layer: CAMetalLayer? = CAMetalLayer()
     private let kit: NoticeStickerKit
-    private let whole: Double
+    /// Pixels a point.
+    private let scale: Float
     private let state: Mutex<State>
     private let loop = Mutex<CFRunLoop?>(nil)
     private let wanted = Atomic(true)
     private let drawing = NSLock()
     private var link: CAMetalDisplayLink?
-    private var timer: CFRunLoopTimer?
     private var color: MTLTexture?
     private var depth: MTLTexture?
     /// The render thread: the press began, at this moment of the host clock.
     private let onPress: @Sendable (Double) -> Void
+    /// The render thread: it has dried, its glue fails from here on.
+    private let onDry: @Sendable () -> Void
     /// Main thread: it is out of sight.
     private let onGone: @MainActor @Sendable () -> Void
     #if DEBUG
     let probe = NoticeStickerProbe()
     #endif
 
-    init(kit: NoticeStickerKit, motion: NoticeStickerMotion, picture: NoticeStickerPicture, stays: Double,
-         onPress: @escaping @Sendable (Double) -> Void,
+    init(kit: NoticeStickerKit, scale: CGFloat, motion: NoticeStickerMotion, picture: NoticeStickerPicture,
+         onPress: @escaping @Sendable (Double) -> Void, onDry: @escaping @Sendable () -> Void,
          onGone: @escaping @MainActor @Sendable () -> Void) {
         self.kit = kit
-        whole = stays
+        self.scale = Float(scale)
         state = Mutex(State(motion: motion, picture: picture, old: picture))
         self.onPress = onPress
+        self.onDry = onDry
         self.onGone = onGone
         super.init()
         layer?.device = kit.device
@@ -308,10 +330,25 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
     }
 
     func press() { change { $0.mode = .pressing(nil) } }
-    func lay() {
+    func lay() { change { $0.mode = .resting } }
+
+    /// Its last part: it dries, its glue fails, it falls. Only from where it lies flat.
+    func leave(_ paper: NoticeStickerPaper) -> Bool {
+        var leaves = false
         change {
-            $0.ages = false
-            $0.mode = .resting
+            guard case .resting = $0.mode, $0.give.to == 0 else { return }
+            $0.mode = .leaving(paper, nil, told: false)
+            leaves = true
+        }
+        return leaves
+    }
+
+    /// Fresh again: pressed flat by a finger or a newer message.
+    func smooth() {
+        let now = CACurrentMediaTime()
+        change {
+            guard case let .leaving(paper, start, _) = $0.mode else { return }
+            $0.mode = start.map { .laying(paper, at: now - $0, since: now, peel: nil) } ?? .resting
         }
     }
 
@@ -331,11 +368,8 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
             if let point {
                 $0.touch = point
                 if $0.give.to == 0 { $0.give = ($0.pressed(at: now), now, 1) }
-                $0.aged = $0.age(at: now)
-                $0.since = nil
             } else {
                 $0.give = ($0.pressed(at: now), now, 0)
-                if case .resting = $0.mode, $0.since == nil { $0.since = now }
             }
         }
     }
@@ -351,6 +385,7 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
                 // It is down in a moment, and its edge goes to the finger.
                 let now = CACurrentMediaTime()
                 $0.caught = (direction, $0.caught?.at ?? now, $0.caught?.from ?? start.map { now - $0 } ?? 0)
+            case let .laying(paper, at, since, _): $0.mode = .laying(paper, at: at, since: since, peel: direction)
             default: return
             }
             $0.travel = travel
@@ -361,13 +396,13 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
     func layDown() {
         change {
             $0.caught = nil
+            if case let .laying(paper, at, since, _) = $0.mode { $0.mode = .laying(paper, at: at, since: since, peel: nil) }
             guard case .peeling = $0.mode else { return }
             $0.back = ($0.travel, CACurrentMediaTime())
         }
     }
 
     func throwAway(_ direction: SIMD2<Float>, speed: Float) { change { $0.mode = .thrown(direction, max(speed, 700), nil) } }
-    func fall() { change { $0.mode = .falling(nil) } }
 
     /// Nothing is drawn once this returns (the app leaving the front, the card gone).
     func stop() {
@@ -395,6 +430,8 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
         guard let layer else { return }
         let link = CAMetalDisplayLink(metalLayer: layer)
         link.preferredFrameLatency = 1
+        // Low Power Mode caps it at 60: the same leaving, read at fewer moments.
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
         link.delegate = self
         link.add(to: .current, forMode: .default)
         self.link = link
@@ -406,7 +443,6 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
         loop.withLock { $0 = CFRunLoopGetCurrent() }
         while wanted.load(ordering: .relaxed) { _ = RunLoop.current.run(mode: .default, before: .distantFuture) }
         loop.withLock { $0 = nil }
-        if let timer { CFRunLoopTimerInvalidate(timer) }
         autoreleasepool {
             link?.invalidate()
             link = nil
@@ -417,41 +453,36 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
         DispatchQueue.main.async { [self] in layer = nil }
     }
 
-    private func sleep(until time: Double?) {
-        link?.isPaused = true
-        if let timer { CFRunLoopTimerInvalidate(timer) }
-        timer = nil
-        guard let time else { return }
-        let fire = CFAbsoluteTimeGetCurrent() + max(time - CACurrentMediaTime(), 0)
-        timer = CFRunLoopTimerCreateWithHandler(nil, fire, 0, 0, 0) { [weak self] _ in self?.link?.isPaused = false }
-        CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, .defaultMode)
-    }
-
     /// `@unchecked Sendable`: Metal's textures are thread-safe; the rest are values.
     private struct Frame: @unchecked Sendable {
         var uniforms: NoticeStickerUniforms
+        var points: [SIMD4<Float>]?
         var picture: MTLTexture
         var old: MTLTexture
-        var isFast = true
         var began = false
+        var isDry = false
         var isLast = false
         var name = "rest"
     }
 
-    /// The next frame, or how long there is none.
-    private func frame(at time: Double) -> (Frame?, sleepUntil: Double?) {
+    /// The next frame, or none until something changes. `area`: what it is drawn on, which a change
+    /// of the layer reaches a frame or two late.
+    private func frame(at time: Double, area: SIMD2<Float>) -> Frame? {
         state.withLock { s in
             var travel = s.travel, frame: Frame
-            func made(_ phase: NoticeStickerMotion.Phase, _ name: String, fast: Bool = true) -> Frame {
-                let crossing = Float(min(max((time - s.changed) / Self.crossing, 0), 1)), give = s.pressed(at: time)
-                var u = s.motion.uniforms(phase, age: s.motion.age(at: s.age(at: time), of: whole),
-                                          touch: SIMD3(s.touch, Self.deep * give), travel: travel)
-                u.bend.w = 1 - crossing
-                return Frame(uniforms: u, picture: s.picture.texture, old: s.old.texture, isFast: fast, name: name)
+            s.motion.fit(area)
+            var touch: SIMD3<Float> { SIMD3(s.touch, Self.deep * s.pressed(at: time)) }
+            func made(_ u: NoticeStickerUniforms, _ name: String, _ points: [SIMD4<Float>]? = nil) -> Frame {
+                var u = u
+                u.bend.w = 1 - Float(min(max((time - s.changed) / Self.crossing, 0), 1))
+                return Frame(uniforms: u, points: points, picture: s.picture.texture, old: s.old.texture, name: name)
+            }
+            func made(_ phase: NoticeStickerMotion.Phase, _ name: String) -> Frame {
+                made(s.motion.uniforms(phase, touch: touch, travel: travel), name)
             }
             switch s.mode {
             case .waiting, .gone:
-                return (nil, nil)
+                return nil
             case let .pressing(start):
                 // Starts with the first frame that can show it: a late one skips nothing.
                 let from = start ?? time
@@ -466,15 +497,13 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
                     }
                 } else if t >= NoticeStickerMotion.stuck {
                     s.mode = .resting
-                    if s.since == nil, s.give.to == 0 { s.since = time }
                 }
                 frame = made(.press(t), "press")
                 frame.began = start == nil
             case .resting:
-                let age = s.age(at: time), next = s.since == nil || !s.ages ? nil : s.motion.nextChange(after: age, of: whole)
-                let isMoving = next == age || time - s.changed < Self.crossing + 0.02 || time - s.give.at < 0.14
-                if !isMoving, !s.needsDraw { return (nil, next.map { time + $0 - age }) }
-                frame = made(.rest, "age", fast: time - s.give.at < 0.14)
+                let isMoving = time - s.changed < Self.crossing + 0.02 || time - s.give.at < 0.14
+                if !isMoving, !s.needsDraw { return nil }
+                frame = made(.rest, "rest")
             case let .peeling(direction):
                 if let back = s.back {
                     let t = Float(min(max((time - back.at) / Self.returning, 0), 1))
@@ -483,14 +512,13 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
                     if t >= 1 {
                         s.back = nil
                         s.mode = .resting
-                        if s.give.to == 0, s.since == nil { s.since = time }
                     }
                 } else if let since = s.catchesUp {
                     let x = Float(min(max((time - since) / Self.catching, 0), 1))
                     travel *= x * (2 - x)
                     if x >= 1 { s.catchesUp = nil }
                 } else if !s.needsDraw, time - s.give.at > 0.14 {
-                    return (nil, nil)
+                    return nil
                 }
                 frame = made(.peel(direction), "peel")
             case let .thrown(direction, speed, start):
@@ -498,14 +526,22 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
                 s.mode = .thrown(direction, speed, from)
                 frame = made(.thrown(direction, speed: speed, time - from), "throw")
                 if time - from >= NoticeStickerMotion.thrownTime { s.mode = .gone; frame.isLast = true }
-            case let .falling(start):
-                let from = start ?? time
-                s.mode = .falling(from)
-                frame = made(.fall(time - from), "fall")
-                if time - from >= NoticeStickerMotion.fallTime { s.mode = .gone; frame.isLast = true }
+            case let .leaving(paper, start, told):
+                let from = start ?? time, t = time - from, isDry = t >= NoticeStickerPaper.dries
+                s.mode = .leaving(paper, from, told: told || isDry)
+                frame = made(s.motion.uniforms(leaving: paper, at: t, touch: touch), isDry ? "fall" : "age", paper.points(at: t))
+                frame.isDry = isDry && !told
+                if t >= paper.end { s.mode = .gone; frame.isLast = true }
+            case let .laying(paper, at, since, peel):
+                let x = Float(min(max((time - since) / Self.smoothing, 0), 1)), laid = x * (2 - x)
+                frame = made(s.motion.uniforms(leaving: paper, at: at, laid: laid, touch: touch), "age", paper.points(at: at, laid: laid))
+                if x >= 1 {
+                    s.mode = peel.map { .peeling($0) } ?? .resting
+                    s.catchesUp = peel == nil ? nil : time
+                }
             }
             s.needsDraw = false
-            return (frame, nil)
+            return frame
         }
     }
 
@@ -514,25 +550,24 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
         defer { drawing.unlock() }
         guard wanted.load(ordering: .relaxed) else { return }
         let time = update.targetPresentationTimestamp
-        let (next, until) = frame(at: time)
-        guard let frame = next else { return sleep(until: until) }
-        // A give of its age is slow enough for 30 frames a second.
-        let rate = frame.isFast ? CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120) : CAFrameRateRange(minimum: 24, maximum: 40, preferred: 30)
-        if link.preferredFrameRateRange != rate { link.preferredFrameRateRange = rate }
-        let start = CACurrentMediaTime()
-        let target = update.drawable.texture
+        let target = update.drawable.texture, start = CACurrentMediaTime()
+        guard let frame = frame(at: time, area: SIMD2(Float(target.width), Float(target.height)) / scale) else {
+            link.isPaused = true
+            return
+        }
         if color?.width != target.width || color?.height != target.height {
             color = PaperMetal.multisampleTarget(device: kit.device, .bgra8Unorm, like: target)
             depth = PaperMetal.multisampleTarget(device: kit.device, .depth32Float, like: target)
         }
         guard let color, let depth, let cb = kit.queue.makeCommandBuffer() else { return }
-        kit.encode(frame.uniforms, picture: frame.picture, old: frame.old, color: color, depth: depth, into: target, with: cb)
+        kit.encode(frame.uniforms, points: frame.points, picture: frame.picture, old: frame.old, color: color, depth: depth, into: target, with: cb)
         #if DEBUG
         probe.note(frame.name, at: time, cpu: CACurrentMediaTime() - start, cb)
         #endif
         cb.present(update.drawable)
         cb.commit()
         if frame.began { onPress(time) }
+        if frame.isDry { onDry() }
         if frame.isLast { DispatchQueue.main.async { [onGone] in MainActor.assumeIsolated { onGone() } } }
     }
 }

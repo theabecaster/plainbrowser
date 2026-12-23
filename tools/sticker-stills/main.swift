@@ -10,7 +10,7 @@ let out = URL(fileURLWithPath: CommandLine.arguments[1])
 let device = MTLCreateSystemDefaultDevice()!, queue = device.makeCommandQueue()!
 let library = try device.makeLibrary(source: noticeStickerShaderSource, options: nil)
 let scale: CGFloat = 3
-let area = CGSize(width: 402, height: 500), card = CGSize(width: 386, height: 65), radius: CGFloat = 22, border: CGFloat = 4
+let area = CGSize(width: 402, height: 874), card = CGSize(width: 386, height: 65), radius: CGFloat = 22, border: CGFloat = 4
 let cardMiddle = CGPoint(x: 201, y: 66 + 32.5)
 
 func color(_ hex: Int, _ a: CGFloat = 1) -> NSColor {
@@ -141,7 +141,7 @@ let full = Int(screen.height * scale)
 var gpu: [Double] = []
 
 /// One frame over the page, into `pixels` (BGRA, `row` bytes a row).
-func render(_ uniforms: NoticeStickerUniforms?, points: [SIMD4<Float>]? = nil, over back: CGContext, down: Float = 0, into pixels: UnsafeMutablePointer<UInt8>, row: Int) {
+func render(_ uniforms: NoticeStickerUniforms?, points: [SIMD4<Float>]? = nil, over back: CGContext, into pixels: UnsafeMutablePointer<UInt8>, row: Int) {
     for y in 0..<full { memcpy(pixels + y * row, back.data! + y * back.bytesPerRow, w * 4) }
     guard var u = uniforms else { return }
     let size = MemoryLayout<NoticeStickerUniforms>.stride
@@ -168,9 +168,8 @@ func render(_ uniforms: NoticeStickerUniforms?, points: [SIMD4<Float>]? = nil, o
     var top = [UInt8](repeating: 0, count: w * h * 4)
     color.getBytes(&top, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
     top.withUnsafeBufferPointer { top in
-        let shift = Int(down * Float(scale))
-        for y in 0..<min(h, max(full - shift, 0)) { for x in 0..<w {
-            let i = (y * w + x) * 4, j = (y + shift) * row + x * 4, a = Int(top[i + 3])
+        for y in 0..<min(h, full) { for x in 0..<w {
+            let i = (y * w + x) * 4, j = y * row + x * 4, a = Int(top[i + 3])
             if a == 0 { continue }
             for k in 0..<3 { pixels[j + k] = UInt8(min(255, Int(top[i + k]) + Int(pixels[j + k]) * (255 - a) / 255)) }
         } }
@@ -196,9 +195,9 @@ struct Life {
     func draw(_ t: Double, over back: CGContext, into pixels: UnsafeMutablePointer<UInt8>, row: Int) {
         let d = t - Self.dries
         if t < 0 || t > length { return render(nil, over: back, into: pixels, row: row) }
-        if t < NoticeStickerMotion.stuck { return render(motion.uniforms(.press(t), age: 0), over: back, into: pixels, row: row) }
-        if d < 0 { return render(motion.uniforms(.rest, age: 0), over: back, into: pixels, row: row) }
-        render(motion.uniforms(leaving: paper, at: d), points: paper.points(at: d), over: back, down: motion.carry(paper, at: d), into: pixels, row: row)
+        if t < NoticeStickerMotion.stuck { return render(motion.uniforms(.press(t)), over: back, into: pixels, row: row) }
+        if d < 0 { return render(motion.uniforms(.rest), over: back, into: pixels, row: row) }
+        render(motion.uniforms(leaving: paper, at: d), points: paper.points(at: d), over: back, into: pixels, row: row)
     }
 }
 func plainMotion(_ seed: UInt64, _ dark: Bool) -> NoticeStickerMotion { motion(seed, dark: dark) }
@@ -244,7 +243,7 @@ func save(_ c: CGContext, _ name: String) throws {
 try? FileManager.default.removeItem(at: out)
 try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
 
-// What it costs: solving once, and a frame of it beside a frame of today's fall.
+// What it costs: solving once, and a frame of it beside a frame of a throw.
 var solving: [Double] = []
 for seed in 1...20 as ClosedRange<UInt64> {
     let start = CACurrentMediaTime()
@@ -267,7 +266,7 @@ do {
         let s = gpu.sorted()
         print(name, String(format: "gpu ms middle %.2f, 95th %.2f", s[s.count / 2], s[s.count * 95 / 100]))
     }
-    line("today's fall", 62) { render(m.uniforms(.fall($0), age: 0.6), over: back, into: pixels, row: c.bytesPerRow) }
+    line("thrown", 28) { render(m.uniforms(.thrown([0, -1], speed: 700, $0)), over: back, into: pixels, row: c.bytesPerRow) }
     line("ages", 156) { life.draw(Life.dries + $0, over: back, into: pixels, row: c.bytesPerRow) }
     line("falls", Int((life.paper.end - NoticeStickerPaper.dries) * 120)) { life.draw(Life.dries + NoticeStickerPaper.dries + $0, over: back, into: pixels, row: c.bytesPerRow) }
     let start = CACurrentMediaTime()

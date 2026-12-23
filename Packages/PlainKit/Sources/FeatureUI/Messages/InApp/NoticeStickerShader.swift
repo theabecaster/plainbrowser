@@ -9,7 +9,7 @@ nonisolated struct NoticeStickerUniforms {
     var sheet: SIMD4<Float>
     /// The lift: the way it points, where its line lies from the centre, how tightly it rolls.
     var curl: SIMD4<Float>
-    /// The most the lift turns, how much tighter one end of it rolls, age 0 to 1, gloss 0 to 1.
+    /// The most the lift turns, how much tighter one end of it rolls, nothing, gloss 0 to 1.
     var curl2: SIMD4<Float>
     /// The whole sheet's bend: its direction, its curvature; how much of the old words still shows.
     var bend: SIMD4<Float>
@@ -191,6 +191,12 @@ static float3 paper(float2 q, constant Uniforms &u, constant float4 *points, thr
         dx += wy[b] * slope;
         dy += sy[b] * along;
     }
+    // A finger's give.
+    float2 f = q - u.touch.xy;
+    float give = u.touch.z * exp(-dot(f, f) / 1500.0);
+    p.z -= give;
+    dx.z += give * f.x / 750.0 * u.sheet.x / n.x;
+    dy.z += give * f.y / 750.0 * u.sheet.y / n.y;
     float3x3 turn = transpose(float3x3(u.row0.xyz, u.row1.xyz, u.row2.xyz));
     dx = turn * dx * n.x / u.sheet.x;
     dy = turn * dy * n.y / u.sheet.y;
@@ -251,14 +257,13 @@ fragment float4 sheet_fragment(Sheet in [[stage_in]], bool facing_ [[front_facin
     if (a <= 0.004) { discard_fragment(); }
     // The grid runs backwards when one of its ways does.
     bool front = facing_ == ((u.curl.x < 0.0) == (u.curl.y < 0.0));
-    float age = u.curl2.z;
     // Real scale: fibers a fraction of a point wide, and the slow unevenness of a hand-pressed sheet.
     // Both belong to the sheet, so they bend and fall with it.
     float4 fiber = grain.sample(tiled, in.q / 128.0);
     float4 swell = grain.sample(tiled, in.q / 900.0 + 0.37);
     float3 base = normalize(in.n);
     if (base.z < 0.0) { base = -base; }
-    float2 ripple = (swell.ba - 0.5) * (0.02 + 0.03 * age) + (fiber.ba - 0.5) * 0.05;
+    float2 ripple = (swell.ba - 0.5) * 0.02 + (fiber.ba - 0.5) * 0.05;
 
     float3 n = normalize(base + float3(ripple, 0.0));
 \(PaperMetal.lightSource)
@@ -268,9 +273,8 @@ fragment float4 sheet_fragment(Sheet in [[stage_in]], bool facing_ [[front_facin
         float4 ink = picture.sample(s, uv, level(0.0));
         if (u.bend.w > 0.0) { ink = mix(ink, before.sample(s, uv, level(0.0)), u.bend.w); }
         color = ink.rgb;
-        // The paper alone dries and warms, never the words.
+        // The paper alone has a grain and dries, never the words.
         float bare = ink.a;
-        color *= mix(float3(1.0), float3(0.992, 0.968, 0.915), age * bare);
         color *= 1.0 + (fiber.r - 0.5) * 0.05 * bare;
         // Dry: a breath less warmth. Not yellow, not grey.
         color = mix(color, float3(dot(color, float3(0.30, 0.59, 0.11))) * float3(1.012, 1.0, 0.978), 0.30 * u.made.z * bare);
@@ -301,7 +305,7 @@ fragment float4 sheet_fragment(Sheet in [[stage_in]], bool facing_ [[front_facin
         float2 w = r.xy - u.light.xy + in.p.xy * float2(0.0011, 0.0045);
         float window = exp(-dot(w * float2(1.5, 2.3), w * float2(1.5, 2.3)) * 5.0);
         float graze = pow(1.0 - saturate(n.z), 3.0);
-        color += (1.0 - color) * (0.10 * window * mix(0.25, 1.0, bare) + 0.45 * graze) * u.curl2.w * (1.0 - 0.55 * age);
+        color += (1.0 - color) * (0.10 * window * mix(0.25, 1.0, bare) + 0.45 * graze) * u.curl2.w;
     } else {
         // The back: matte, greyer, the glue mottled on it; darkest inside the roll.
         float glue = 0.6 * swell.r + 0.4 * fiber.g;

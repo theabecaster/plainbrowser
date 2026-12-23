@@ -155,6 +155,8 @@ python3 scripts/lib/pane_gate_lint_test.py || exit 2
 python3 scripts/lib/test_crashes_test.py >/dev/null || { python3 scripts/lib/test_crashes_test.py; exit 2; }
 # The TestFlight cut's phone gate: a failure stops the upload, a phone away goes on loudly.
 zsh scripts/lib/phone-gate-test.zsh >/dev/null || { zsh scripts/lib/phone-gate-test.zsh; exit 2; }
+# A 60 s wait on the simulator's SpringBoard restarts it; one on Plain never does (scripts/lib/system-stall.zsh).
+zsh scripts/lib/system-stall-test.zsh >/dev/null || { print -u2 "check.sh: scripts/lib/system-stall-test.zsh failed"; exit 2; }
 # Frameworks the app loads on first use, never at launch: an import in any app source links the
 # framework, and dyld then loads it before main on every launch (docs/decisions.md, "PassKit
 # loads on the first pass": 50 to 70 ms and 4 MB). They are called by name (`WalletPassKit`,

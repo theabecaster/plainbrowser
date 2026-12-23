@@ -15808,6 +15808,11 @@
      "kind": "Fixed",
      "article": "messages",
      "text": "What arrives in a chat while a post opened from it fills the screen stays unread and gives its notice, until you are back in the chat."
+    },
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "A message notification tapped just as the iPhone unfolds opens its own chat, never the one that was open before."
     }
    ]
   }

@@ -693,6 +693,5 @@ Kept for the record, not to pick up: nothing here can be done with what the plat
   and count no screens, so it could not fail. Fix: let that model count its screens and show the
   number to a UI test. A Debug build logs "chat screen dropped" (category
   `chatScreens`) when a screen goes that UIKit never said had left: start there.
-- **A notification tapped between an unfold and the layout that follows it can lose to the chat shown before** (unread-stuck-2 review, 2026-12-23, open; read in the code, not reproduced): `messagesFollowLayout` opens the carried chat over the newer one.
 - Open Duo, right-to-left layout, beside a pane: the address pill is only 28 pt wide upright, 55 on its
   side. Not seen today (Plain ships English and Spanish): fix before the first right-to-left language.

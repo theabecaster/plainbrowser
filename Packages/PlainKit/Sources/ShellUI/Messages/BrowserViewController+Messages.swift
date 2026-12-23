@@ -309,6 +309,12 @@ extension BrowserViewController {
             }
             return false
         }
+        // Just unfolded, Messages may still be the full window's until it follows the layout, which
+        // carries what the surface shows into the pane: that is what is asked for now. Before the
+        // viewer goes: the end of its zoom makes Messages follow at once.
+        if conversation != nil || resetToList, messagesShowsInPane, messagesSurfaceHoldsMessages {
+            Self.messagesLand(messagesUI.surface, on: conversation)
+        }
         // Another conversation was asked for (a notification's tap or link): the viewer over this one goes.
         if conversation != nil || resetToList { dismissPostViewer() }
         if let service = MessagesEntry.service, service.account.account?.handle == nil, let showPassport = MessagesEntry.showPassport {

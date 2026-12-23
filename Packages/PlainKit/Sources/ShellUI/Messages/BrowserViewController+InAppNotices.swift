@@ -119,6 +119,7 @@ extension BrowserViewController {
 
     /// For the log: the form, and what of the screen decided it.
     private func whyInAppNotice(_ notice: InAppNotice, cardFrame: CGRect? = nil) -> String {
+        #if DEBUG
         guard let screen = inAppNoticeScreen(notice, cardFrame: cardFrame) else { return "nothing (no window)" }
         let why = [
             screen.isFront ? nil : "not in front (scene \(view.window?.windowScene?.activationState.rawValue ?? -9), key \(view.window?.isKeyWindow == true))",
@@ -127,6 +128,9 @@ extension BrowserViewController {
             screen.mustWait ? (isEditingAddress ? "typing an address" : "caret in its place") : nil,
         ].compactMap { $0 }
         return "\(InAppNoticeRules.form(of: notice, on: screen)) (\(why.isEmpty ? "clear" : why.joined(separator: ", ")))"
+        #else
+        return ""
+        #endif
     }
 
     func inAppNoticeForm(_ notice: InAppNotice, cardFrame: CGRect? = nil) -> InAppNoticeRules.Form {
@@ -240,10 +244,9 @@ extension BrowserViewController {
         let ui = inAppNoticeUI
         guard let notice = ui.queue.shown, let window = view.window else { return endInAppNotices(.atOnce, why: "screen") }
         // Read, unsent or muted somewhere else: the card has nothing left to say.
-        switch ui.hooks?.standing(notice) ?? .unread {
-        case let standing where standing == .gone || standing == .over:
-            InAppNoticeLog.say("look at \(notice.push.logName): \(standing)")
-            return leaveInAppNotice(standing == .gone ? .atOnce : .time, why: "screen")
+        let standing = ui.hooks?.standing(notice) ?? .unread
+        if standing != .unread { InAppNoticeLog.say("look at \(notice.push.logName): \(standing)") }
+        switch standing {
         case .gone: return leaveInAppNotice(.atOnce, why: "screen")
         case .over: return leaveInAppNotice(.time, why: "screen")
         case .read where ui.wasUnread: return leaveInAppNotice(.time, why: "screen")

@@ -138,13 +138,18 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
                 let a = old[i], b = new[i]
                 let hasSeen = !a.seenFaces.isEmpty || a.seenMoreText != nil || !b.seenFaces.isEmpty || b.seenMoreText != nil
                 let seen = hasSeen && ConversationViewController.seenIDs(a) != ConversationViewController.seenIDs(b)
-                if a.height != b.height || a.cover != b.cover || seen { plan.changedInPlace.append(i) }
+                // A bar gives way to words as tall as it: a cell kept off screen must hear of it
+                // too, or it comes back with its bar and its × (review A3).
+                let barEnds = (a.footerBar == nil) != (b.footerBar == nil)
+                if a.height != b.height || a.cover != b.cover || seen || barEnds { plan.changedInPlace.append(i) }
                 if seen { plan.seenMoved = true }
                 if (a.keyChange?.isPending == true && b.keyChange?.isPending == false) || (a.footerWaits && !b.footerWaits) {
                     plan.settles = true
                 }
                 // Its row closes with the thread's own motion, what is looked at staying still.
-                if a.footerIsSendRow, !b.footerIsSendRow, b.height < a.height {
+                // Only a row that would have been kept (`keptRow`): a cover or a new status always
+                // shows at once, and measuring again would only give it again (review A1).
+                if a.footerIsSendRow, a.cover == nil, b.cover == nil, b.hasNoStatus, b.height < a.height {
                     plan.settles = true
                     plan.closesSendRow = true
                 }

@@ -609,8 +609,9 @@ final class ChatMessageCell: UICollectionViewCell {
             bar.begin()
             // Where it stands already, for a row that comes into view: put there, not run there.
             bar.setProgress(transfer ?? 0, animated: false)
-        } else {
-            bar.setProgress(transfer ?? 0)
+        } else if let transfer {
+            // None: the transfer ended a moment before the message's own word for it came.
+            bar.setProgress(transfer)
         }
         return false
     }
@@ -880,7 +881,7 @@ final class ChatMessageCell: UICollectionViewCell {
         } else {
             footerGlyph.isHidden = true
         }
-        let barGaveWay = showSendingBar(layout.footerBar.map(placed), message: message, transfer: media.transfer(message.id))
+        let barGaveWay = showSendingBar(message.isCovered ? nil : layout.footerBar.map(placed), message: message, transfer: media.transfer(message.id))
         if leftWaiting || barGaveWay {
             // A new status line in the same place (ui-motion §4.2): a crossfade, nothing moves.
             for layer in [footerLabel.layer, footerGlyph.layer] {

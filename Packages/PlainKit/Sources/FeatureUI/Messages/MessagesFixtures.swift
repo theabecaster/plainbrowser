@@ -1132,7 +1132,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
             change(id, in: conversation) { message in
                 message.media = media.enumerated().map { index, draft in
                     ChatMedia(
-                        id: "\(id.uuidString)/\(index)", index: index, kind: draft.kind == .video ? .video : .photo, aspect: draft.aspect ?? 1,
+                        id: ChatMedia.id(of: id, index: index), index: index, kind: draft.kind == .video ? .video : .photo, aspect: draft.aspect ?? 1,
                         thumb: draft.thumb, file: draft.file, durationSeconds: draft.durationSeconds
                     )
                 }

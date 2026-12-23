@@ -244,6 +244,10 @@ nonisolated public struct ChatMedia: Identifiable, Hashable, Sendable {
 
     /// The message's id and the item's place in it: stable for the bubble's life.
     public var id: String
+
+    /// `id` for item `index` of `message`, spelled as the engine spells ids (lowercase).
+    public static func id(of message: UUID, index: Int) -> String { "\(message.uuidString.lowercased())/\(index)" }
+
     public var index: Int
     public var kind: Kind
     /// Width over height, known before the picture (from the message), so the bubble never moves.

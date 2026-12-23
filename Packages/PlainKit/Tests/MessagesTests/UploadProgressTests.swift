@@ -107,12 +107,76 @@ import Testing
         }
         try await eventually("the bar's last step") { shown.withLock { $0.last == FixedChoices.messagesUploadedShare } }
         let way = shown.withLock { $0 }
-        #expect(!way.contains(nil), "never emptied while the message is on its way")
+        // It ends (nil) with the message's answer, never before.
+        #expect(!way.dropLast().contains(nil), "never emptied while the message is on its way")
         let values = way.compactMap { $0 }
         for (a, b) in zip(values, values.dropFirst()) { #expect(b > a, "only forward") }
         #expect(values.first == 0 && values.count > 4)
-        #expect(await ana.engine.transferShown[id] == nil, "nothing is kept once it is up")
+        try await eventually("nothing is kept once it is sent") { await ana.engine.transferShown[id] == nil }
+        try await eventually("the lists are told") { shown.withLock { $0.last == .some(nil) } }
         await ana.engine.setActive(false)
+        await ben.engine.setActive(false)
+    }
+
+    /// Every item up, the message itself not: Plain opened again shows the bar where it stood, not
+    /// an empty one (review A4).
+    @Test func theBarStandsWhereItStoodAfterARelaunch() async throws {
+        let server = FakeServer()
+        let secrets = InMemorySecretStore()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "plain-upload-progress-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let clock = TestClock()
+        let sleep: @Sendable (TimeInterval) async -> Void = { seconds in
+            clock.advance(seconds)
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        let ana = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: directory, sleep: sleep, now: { clock.now }
+        )
+        let ben = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", sleep: sleep, now: { clock.now })
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await ben.signUp(name: "ben", handle: "ben")
+        await ana.engine.setActive(true)
+        await ben.engine.setActive(true)
+        let friend = try await ana.engine.lookUp(handle: "ben")
+        let conversation = try await ana.engine.openConversation(withAccount: friend.id)
+        _ = await ana.send("hi", in: conversation)
+        try await eventually("Ben has it") { await ben.texts(in: conversation).contains("hi") }
+
+        await server.holdBundles(of: "ana", true)
+        let picks = MediaTests.Picks()
+        let id = Identifiers.makeClientID(nowMs: await ana.engine.nowMs).uuidString
+        let sent = await ana.engine.send(
+            OutgoingMessage(text: "", attachments: [OutgoingAttachment(kind: .photo, file: picks.photo())]), id: id, sentAt: Date(),
+            conversationID: conversation
+        )
+        #expect(sent)
+        try await eventually("every item is up", seconds: 30) { await ana.engine.transferShown[id] == FixedChoices.messagesUploadedShare }
+        try await ana.engine.closeForTest()
+        await ana.probe.stop()
+
+        let again = await TestDevice.make(
+            transport: server, baseURL: Pair.base, secret: "x", secrets: secrets, directory: directory, sleep: sleep, now: { clock.now }
+        )
+        let shown = Mutex<[Double?]>([])
+        let events = again.engine.events()
+        let watch = Task {
+            for await event in events {
+                if case .transfer(_, let message, let fraction) = event, message == id { shown.withLock { $0.append(fraction) } }
+            }
+        }
+        defer { watch.cancel() }
+        await again.engine.setActive(true)
+        try await eventually("the bar stands again", seconds: 30) { shown.withLock { !$0.isEmpty } }
+        #expect(shown.withLock { $0 } == [FixedChoices.messagesUploadedShare])
+        await server.holdBundles(of: "ana", false)
+        try await eventually("the photo arrives", seconds: 30) {
+            let items = await ben.engine.messages(conversationID: conversation, limit: 20).items
+            return MediaTests.media(items.first { $0.id == id }).first?.state == .ready
+        }
+        try await eventually("and it ends with the answer") { shown.withLock { $0 } == [FixedChoices.messagesUploadedShare, nil] }
+        await again.engine.setActive(false)
+        await again.probe.stop()
         await ben.engine.setActive(false)
     }
 

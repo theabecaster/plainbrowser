@@ -1059,6 +1059,7 @@ final class ChatMediaView: UIView {
         countBadge.layer.cornerRadius = countBadge.bounds.height / 2
         bringSubviewToFront(countBadge)
         bringSubviewToFront(ring)
+        bringSubviewToFront(cancelDisc)
     }
 
     /// The pile opening: each tile leaves the pile's place (its card's turn) for its own in the
@@ -1079,6 +1080,8 @@ final class ChatMediaView: UIView {
             // zero frame inside the spring, a blank card for the first frames (media-polish).
             tile.layoutIfNeeded()
         }
+        // The × stays over the card it cancels.
+        bringSubviewToFront(cancelDisc)
         bringSubviewToFront(collapseButton)
         collapseButton.alpha = 0
         Motion.animate(Motion.content, changes: {
@@ -1285,8 +1288,8 @@ final class ChatMediaView: UIView {
         }
         let place = disc.flatMap { $0.isNull ? nil : $0 }
         if let place { cancelDisc.center = CGPoint(x: place.midX, y: place.midY) }
-        guard cancelDisc.isHidden != (place == nil) else { return }
-        cancelDisc.isHidden = place == nil
+        if cancelDisc.isHidden != (place == nil) { cancelDisc.isHidden = place == nil }
+        // Every time: tiles and cards are put in front as they change places.
         if place != nil { bringSubviewToFront(cancelDisc) }
     }
 
@@ -1304,6 +1307,11 @@ final class ChatMediaView: UIView {
 
     #if DEBUG
     var cancelForTest: CGRect { cancelDisc.isHidden ? .null : cancelDisc.frame }
+    /// No picture stands over the ×.
+    var cancelIsOnTopForTest: Bool {
+        guard !cancelDisc.isHidden, let disc = subviews.firstIndex(of: cancelDisc) else { return false }
+        return (cards + tiles).allSatisfy { subviews.firstIndex(of: $0).map { $0 < disc } ?? true }
+    }
     #endif
 
     private nonisolated static func target(of disc: CGRect) -> CGRect {

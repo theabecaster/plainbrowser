@@ -81,6 +81,41 @@ import UIKit
         #expect(statuses([hidden]) == [.delivery(.sending)])
     }
 
+    /// Hide covers a message before its covered layout is measured: no bar stands under the cover,
+    /// and the shorter row shows at once, whatever the finger does (review A1, A2).
+    @Test func aCoverTakesTheBarAtOnce() throws {
+        let fonts = ChatFonts(category: .large)
+        let sending = try row([video(1, .sending)], fonts: fonts)
+        let covered = sending.coveredInPlace()
+        #expect(covered.footerBar == nil && covered.footerSpoken == nil && !covered.footerIsSendRow)
+        var hidden = video(1, .sending)
+        hidden.isCovered = true
+        let measured = try row([hidden], fonts: fonts)
+        for old in [sending, covered] {
+            #expect(!ChatRowsPlan.make(old: [old], new: [measured], basis: 0).closesSendRow)
+        }
+    }
+
+    /// Only a row that can be kept waits for the finger: with no line of its own.
+    @Test func onlyARowWithNothingToSayWaitsToClose() throws {
+        let fonts = ChatFonts(category: .large)
+        func rows(_ messages: [ChatMessage]) -> [ChatRowLayout] {
+            ChatMeasurer.measure(ChatTimeline(messages: messages, isGroup: false, now: date).rows, width: 390, isGroup: false, fonts: fonts)
+        }
+        let old = rows([video(1, .sending), text(2, .sending)])
+        #expect(ChatRowsPlan.make(old: old, new: rows([video(1, .sent), text(2, .sending)]), basis: 0).closesSendRow)
+        #expect(!ChatRowsPlan.make(old: old, new: rows([video(1, .waitingForAccept), text(2, .waitingForAccept)]), basis: 0).closesSendRow)
+        #expect(!ChatRowsPlan.make(old: old, new: rows([video(1, .failed), text(2, .sending)]), basis: 0).closesSendRow)
+    }
+
+    /// "Sent" is as tall as the bar: a cell kept off screen still has to be told (review A3).
+    @Test func aBarThatGoesReachesTheCellsKeptOffScreen() throws {
+        let fonts = ChatFonts(category: .large)
+        let sending = try row([video(1, .sending)], fonts: fonts), sent = try row([video(1, .sent)], fonts: fonts)
+        #expect(ChatRowsPlan.make(old: [sending], new: [sent], basis: 0).changedInPlace == [0])
+        #expect(ChatRowsPlan.make(old: [sending], new: [sending], basis: 0).changedInPlace.isEmpty)
+    }
+
     @Test(arguments: [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge])
     func theRowIsAsTallAsDelivered(size: UIContentSizeCategory) throws {
         let fonts = ChatFonts(category: size)

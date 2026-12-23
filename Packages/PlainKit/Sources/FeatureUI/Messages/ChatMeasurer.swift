@@ -485,6 +485,12 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
         return parts.dropFirst().reduce(first) { $0.union($1) }
     }
 
+    /// A message with no line under it.
+    var hasNoStatus: Bool {
+        guard case .bubble(_, let bubble) = row else { return false }
+        return bubble.status == nil
+    }
+
     /// Covered before its covered layout is measured (a long chat measures off the main thread):
     /// the same place and size, the cover over all of it, nothing of the message left to draw,
     /// decode, speak or act on. The measured covered layout then closes it to its own size.
@@ -521,6 +527,10 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
         covered.answerCapsules = []
         covered.answerIntro = nil
         covered.answerIntroText = nil
+        // On its way up: nothing under the cover says so.
+        covered.footerBar = nil
+        covered.footerIsSendRow = false
+        covered.footerSpoken = nil
         covered.cover = content
         return covered
     }

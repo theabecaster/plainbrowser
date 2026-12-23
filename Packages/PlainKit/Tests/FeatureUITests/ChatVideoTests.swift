@@ -146,6 +146,27 @@ import UniformTypeIdentifiers
         }
     }
 
+    /// Three photos opened from their pile while they go up: the × stays over the cards (review A7).
+    @Test func theCancelStaysOverThePileAndTheGrid() {
+        var message = ChatMessage(
+            id: UUID(), sender: ChatPerson(id: UUID(), name: "You", handle: "me"), isOwn: true, text: "", date: Date(), delivery: .sending
+        )
+        message.media = (0..<3).map { ChatMedia(id: "a/\($0)", index: $0, kind: .photo, aspect: 1) }
+        let fonts = ChatFonts(category: .large), pictures = ChatMediaPictures()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 800))
+        let view = ChatMediaView(frame: .zero)
+        window.addSubview(view)
+        window.isHidden = false
+        defer { withExtendedLifetime(window) {} }
+        for expanded in [false, true, false] {
+            let layout = ChatMediaLayout(message: message, maxWidth: 300, expanded: expanded, fonts: fonts)
+            view.frame.size = layout.size
+            view.configure(message, layout: layout, fonts: fonts, pictures: pictures, stackTop: 0, transfer: 0.4)
+            view.layoutIfNeeded()
+            #expect(view.cancelIsOnTopForTest, "expanded: \(expanded)")
+        }
+    }
+
     @Test func aTinyPictureShowsNoCancel() {
         #expect(ChatMediaView.cancelDisc(in: CGRect(x: 0, y: 0, width: 90, height: 60)).isNull)
         #expect(!ChatMediaView.cancelDisc(in: CGRect(x: 0, y: 0, width: 240, height: 135)).isNull)

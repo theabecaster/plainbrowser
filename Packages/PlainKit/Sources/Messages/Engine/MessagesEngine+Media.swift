@@ -343,6 +343,27 @@ extension MessagesEngine {
         }
     }
 
+    /// Messages whose items were all up when Plain ended and that the server does not have yet:
+    /// their bar stands where it stood, never empty again (review A4).
+    private func resumeUploadedBars(_ store: SessionStore) async {
+        let rows = try? await store.read { db in
+            try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT o.client_id AS client, c.server_id AS conversation FROM outbox o JOIN conversation c ON c.id = o.conversation_id
+                    WHERE o.kind = 0 AND o.state IN (1, 2)
+                      AND EXISTS (SELECT 1 FROM attachment a WHERE a.message_id = o.message_id AND a.direction = 1 AND a.state = 12)
+                    """
+            ).compactMap { row -> (client: ID16, conversation: String)? in
+                guard let client = ID16(row["client"] as Data) else { return nil }
+                return (client, row["conversation"])
+            }
+        }
+        for row in rows ?? [] {
+            emitTransfer(conversation: row.conversation, message: row.client.uuidString, FixedChoices.messagesUploadedShare)
+        }
+    }
+
     private func startDueTransfers() async {
         guard let s = scope, let startStore = s.store, s.token != nil else { return }
         if !s.transfersRecovered {
@@ -357,6 +378,7 @@ extension MessagesEngine {
                 s.transfersRecovered = false
                 return
             }
+            await resumeUploadedBars(startStore)
             await sweepAttachmentFiles()
             await resumeCardImages()
         }
@@ -665,9 +687,8 @@ extension MessagesEngine {
             return
         }
         // The bar stands here until the server has the message: the row stops sending then, and
-        // fills it. No nil, which would empty it with the message still on its way.
+        // fills it, and the outbox ends the transfer (nil) with the message's answer.
         emitTransfer(conversation: conversation.uuidString, message: messageID, FixedChoices.messagesUploadedShare)
-        s.transferShown[messageID] = nil
         emit(.messagesChanged(conversationID: conversation.uuidString))
         wakeOutbox()
     }

@@ -4278,7 +4278,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // The bubble's first frame has the tray's picture. Under Hide Media nothing is kept of it.
         if !hidesMedia, let id = ids.first {
             for (index, draft) in attachments.filter({ $0.kind != .file }).enumerated() {
-                if let picture = composer.trayPicture(of: draft.id) { mediaPictures.keepStandIn(picture, for: "\(id.uuidString)/\(index)") }
+                if let picture = composer.trayPicture(of: draft.id) { mediaPictures.keepStandIn(picture, for: ChatMedia.id(of: id, index: index)) }
             }
         }
         if let last = ids.last { followSend(last) }

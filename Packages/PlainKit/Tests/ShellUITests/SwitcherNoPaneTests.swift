@@ -392,7 +392,16 @@ import UIKit
 
         private var pageHasPicture: Bool { browser.webContainer.snapshotView(afterScreenUpdates: false) != nil }
 
+        /// What the test app's scene keeps of a window (`SceneState`): a world starts with none of
+        /// it, not with the pane or the sidebar an earlier test left open, and leaves none behind.
+        private static func forgetKeptState() {
+            for scene in UIApplication.shared.connectedScenes {
+                for key in ["plain.sidePane", "plain.sidebarState"] { SceneState.set("", forKey: key, in: scene.session) }
+            }
+        }
+
         private init() throws {
+            Self.forgetKeptState()
             MessagesEntry.debugModelOverride = MessagesFixtureModel(.standard)
             MessagesEntry.service = nil
             let database = try AppDatabase.inMemory()
@@ -429,6 +438,7 @@ import UIKit
             browser.messagesUI.surfaceDriver.jump(to: 0)
             window.isHidden = true
             window.rootViewController = nil
+            Self.forgetKeptState()
             MessagesEntry.debugModelOverride = previousModel
             MessagesEntry.service = previousService
         }
@@ -441,6 +451,7 @@ import UIKit
 
         func openPane(_ section: SidePaneSection, width: SidePaneWidth) throws {
             browser.sidePaneUI.set(restWidth: width, cause: .user)
+            try #require(!browser.sidePaneUI.isRequested, "a world starts with no pane")
             try #require(browser.openSidePane(section, cause: .user))
             browser.settleSidePane()
             browser.view.layoutIfNeeded()

@@ -477,10 +477,18 @@ extension MessagesEngine {
 
     func emitTransfer(conversation: String, message: String, _ fraction: Double?) {
         guard let s = scope else { return }
-        if let fraction, let shown = s.transferShown[message], fraction < 1, abs(fraction - shown) < 0.02 { return }
+        // Only forward: ticks can arrive out of order, and a try after a dropped connection starts
+        // its bytes again. What ends a transfer (nil) lets the next one start from the beginning.
+        if let fraction, let shown = s.transferShown[message], fraction <= shown || (fraction < 1 && fraction - shown < 0.02) { return }
         if fraction == nil, s.transferShown[message] == nil { return }
         s.transferShown[message] = fraction
         emit(.transfer(conversationID: conversation, messageID: message, fraction: fraction))
+    }
+
+    /// An upload's tick, unless its task has ended: a late one must not start the bar again.
+    private func uploadMoved(_ message: Int64, conversation: String, messageID: String, _ fraction: Double) {
+        guard let s = scope, s.uploadTasks[message] != nil else { return }
+        emitTransfer(conversation: conversation, message: messageID, fraction)
     }
 
     // MARK: Uploads
@@ -559,7 +567,7 @@ extension MessagesEngine {
             wakeTransfers(at: UInt64(wait))
             return
         }
-        let count = Double(max(1, read.items.count))
+        let way = UploadProgress(sizes: read.items.map(\.size))
         var refs: [UploadItem] = []
         for (index, item) in read.items.enumerated() {
             if Task.isCancelled || !s.live { return }
@@ -567,16 +575,18 @@ extension MessagesEngine {
                 refs.append(item)
                 continue
             }
-            let base = Double(index) / count
+            let kind = item.kind
             do {
-                let done = try await upload(item, message: message, folder: folder, conversation: conversation) { [weak self] fraction in
+                let done = try await upload(item, message: message, folder: folder, conversation: conversation) { [weak self] step in
                     Task {
                         guard let self else { return }
                         await self.inSession(sessionKey) {
-                            await self.emitTransfer(conversation: conversation.uuidString, message: messageID, base + fraction / count)
+                            await self.uploadMoved(
+                                message, conversation: conversation.uuidString, messageID: messageID, way.fraction(item: index, kind: kind, step)
+                            )
                         }
                         if let hook = await self.uploadProgressHandledForTest {
-                            await hook(fraction)
+                            await hook(UploadProgress.within(kind, step))
                         }
                     }
                 }
@@ -654,7 +664,10 @@ extension MessagesEngine {
             wakeTransfers(at: nowMs + UInt64(FixedChoices.messagesWriteRetryDelay * 1000))
             return
         }
-        emitTransfer(conversation: conversation.uuidString, message: messageID, nil)
+        // The bar stands here until the server has the message: the row stops sending then, and
+        // fills it. No nil, which would empty it with the message still on its way.
+        emitTransfer(conversation: conversation.uuidString, message: messageID, FixedChoices.messagesUploadedShare)
+        s.transferShown[messageID] = nil
         emit(.messagesChanged(conversationID: conversation.uuidString))
         wakeOutbox()
     }
@@ -662,7 +675,7 @@ extension MessagesEngine {
     /// One item: prepared (a photo or video still as picked), sealed to a file, reserved,
     /// uploaded and finalized. Returns the row as finalized.
     private func upload(
-        _ item: UploadItem, message: Int64, folder: URL, conversation: ID16, progress: @escaping @Sendable (Double) -> Void
+        _ item: UploadItem, message: Int64, folder: URL, conversation: ID16, progress: @escaping @Sendable (UploadProgress.Step) -> Void
     ) async throws -> UploadItem {
         guard let s = scope, let startStore = s.store, let token = s.token else { throw UploadError.transient }
         let sessionKey = s.key
@@ -686,7 +699,7 @@ extension MessagesEngine {
                 // Detached preparation writes only into this session's staging folder (design §5, C5/A6).
                 prepared = try await Task.detached(priority: .utility) {
                     kind == .video
-                        ? try await MediaPreparer.prepareVideo(source, into: staging)
+                        ? try await MediaPreparer.prepareVideo(source, into: staging) { progress(.preparing($0)) }
                         : try MediaPreparer.preparePhoto(
                             source, into: staging,
                             beforeCreateDestination: beforePrepare, afterCreateDestination: afterPrepare
@@ -747,7 +760,7 @@ extension MessagesEngine {
             )
             emit(.messagesChanged(conversationID: conversation.uuidString))
         }
-        progress(0.05)
+        progress(.sealing)
         // Sealed under a fresh key each try: a key is never reused (protocol §9).
         let key = Crypto.random32()
         let plain = folder.appending(path: item.fileName)
@@ -769,7 +782,7 @@ extension MessagesEngine {
             try db.execute(sql: "UPDATE attachment SET state = 11 WHERE id = ? AND file_name = ? AND state = 10", arguments: [rowID, current])
         }
         guard s.live else { throw CancellationError() }
-        progress(0.1)
+        progress(.uploading(0))
         let accepts = s.acceptCounts[conversation] ?? 0
         do {
             try Task.checkCancellation()
@@ -785,7 +798,7 @@ extension MessagesEngine {
             var put = URLRequest(url: url)
             put.httpMethod = reserved.upload.method
             for (name, value) in reserved.upload.headers { put.setValue(value, forHTTPHeaderField: name) }
-            let response = try await config.transport.upload(put, fromFile: sealedFile) { fraction in progress(0.1 + 0.9 * fraction) }
+            let response = try await config.transport.upload(put, fromFile: sealedFile) { fraction in progress(.uploading(fraction)) }
             // Cancelled while it went up (Undo Send, a delete): it is never finalized.
             try Task.checkCancellation()
             guard s.live else { throw CancellationError() }
@@ -810,7 +823,7 @@ extension MessagesEngine {
                 return true
             }
             guard finalized == true else { throw CancellationError() }
-            progress(1)
+            progress(.done)
             return UploadItem(
                 id: item.id, position: item.position, kind: item.kind, state: .finalized, fileName: item.fileName, mime: item.mime, width: item.width,
                 height: item.height, durationMs: item.durationMs, title: item.title, thumb: item.thumb, prepared: true, attempts: item.attempts,
@@ -893,7 +906,7 @@ extension MessagesEngine {
                 arguments: [attempts, Int64(next), message]
             )
         }
-        emitTransfer(conversation: conversation.uuidString, message: messageID, nil)
+        // The bar waits where it stood: the next try goes on from there (`emitTransfer`).
         wakeTransfers(at: next)
     }
 
@@ -933,8 +946,9 @@ extension MessagesEngine {
         // this task still listed skips the message. A held message is not due, so the look is free.
         defer { _ = Self.$bound.withValue(key) { Task { await self.kickTransfers() } } }
         if accepted { return }
-        emitTransfer(conversation: conversation.uuidString, message: client.uuidString, nil)
         await publishAll()
+        // Last, with nothing awaited after it: a late tick must not start the bar again.
+        emitTransfer(conversation: conversation.uuidString, message: client.uuidString, nil)
         emit(.messagesChanged(conversationID: conversation.uuidString))
     }
 
@@ -1137,8 +1151,9 @@ extension MessagesEngine {
             wakeTransfers(at: nowMs + UInt64(FixedChoices.messagesWriteRetryDelay * 1000))
             return
         }
-        emitTransfer(conversation: conversation.uuidString, message: client.uuidString, nil)
         await publishAll()
+        // Last, with nothing awaited after it: a late tick must not start the bar again.
+        emitTransfer(conversation: conversation.uuidString, message: client.uuidString, nil)
         emit(.messagesChanged(conversationID: conversation.uuidString))
     }
 

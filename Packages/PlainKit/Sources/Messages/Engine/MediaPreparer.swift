@@ -104,7 +104,10 @@ enum MediaPreparer {
     // MARK: Videos
 
     /// Compressed at 720p, then smaller sizes until it fits the server's 100 MiB.
-    static func prepareVideo(_ source: URL, into directory: URL) async throws -> Prepared {
+    /// - Parameter progress: how far the export is, 0 to 1, a few times a second.
+    static func prepareVideo(
+        _ source: URL, into directory: URL, progress: @escaping @Sendable (Double) -> Void = { _ in }
+    ) async throws -> Prepared {
         let asset = AVURLAsset(url: source)
         guard let track = try? await asset.loadTracks(withMediaType: .video).first,
               let (natural, transform) = try? await track.load(.naturalSize, .preferredTransform)
@@ -116,6 +119,13 @@ enum MediaPreparer {
             // Location and the camera's tags stay on the phone.
             session.metadataItemFilter = .forSharing()
             let out = directory.appending(path: Self.name("mp4"))
+            let states = session.states(updateInterval: 0.1)
+            let watch = Task {
+                for await state in states {
+                    if case .exporting(let done) = state { progress(done.fractionCompleted) }
+                }
+            }
+            defer { watch.cancel() }
             do {
                 try await session.export(to: out, as: .mp4)
             } catch {

@@ -15759,15 +15759,22 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2612231709,
+   "order": 2612231710,
    "version": "1.1.0",
    "lines": [
     {
      "kind": "Changed",
      "article": "archive-tabs",
      "text": "Tabs move to the archive after 1 week now, for everyone. You can change it in Settings › Archive Tabs."
-    },
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
     {
      "kind": "Fixed",
      "article": "chat-list",

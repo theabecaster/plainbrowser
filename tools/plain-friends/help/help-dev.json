@@ -15495,6 +15495,18 @@
      "text": "The microphone in the search field comes back without restarting Plain."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "windows",
+     "text": "The window list names a private window \"Private Tab\"."
+    }
+   ]
   }
  ]
 }

@@ -235,6 +235,9 @@ import UniformTypeIdentifiers
         await pair.stop()
     }
 
+    /// AVError.operationInterrupted, which has no name on the Mac.
+    private static let interrupted = NSError(domain: AVFoundationErrorDomain, code: -11847)
+
     /// iOS took the encoder away in the middle: the video is made again by itself and goes.
     @Test func anInterruptedExportIsTriedAgain() async throws {
         let pair = try await Pair.make()
@@ -242,7 +245,7 @@ import UniformTypeIdentifiers
         try await introduce(pair)
         let tries = Mutex(0)
         await pair.ana.engine.setPrepareVideoForTest { source, staging in
-            if tries.withLock({ $0 += 1; return $0 }) == 1 { throw AVError(.operationInterrupted) }
+            if tries.withLock({ $0 += 1; return $0 }) == 1 { throw Self.interrupted }
             return try Self.prepared(source, in: staging)
         }
         let id = await send([OutgoingAttachment(kind: .video, file: picks.file("clip.mov", bytes: 90_000))], from: pair.ana, in: pair.conversation)
@@ -261,7 +264,7 @@ import UniformTypeIdentifiers
         try await introduce(pair)
         let works = Mutex(false)
         await pair.ana.engine.setPrepareVideoForTest { source, staging in
-            guard works.withLock({ $0 }) else { throw AVError(.operationInterrupted) }
+            guard works.withLock({ $0 }) else { throw Self.interrupted }
             return try Self.prepared(source, in: staging)
         }
         let id = await send([OutgoingAttachment(kind: .video, file: picks.file("clip.mov", bytes: 90_000))], from: pair.ana, in: pair.conversation)

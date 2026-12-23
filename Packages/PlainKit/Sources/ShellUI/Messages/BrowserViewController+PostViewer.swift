@@ -23,21 +23,28 @@ final class PostViewerShellState: Observable {
         set {
             let phase = _rules.phase
             registrar.withMutation(of: self, keyPath: \.rules) { _rules = newValue }
-            if newValue.phase != phase { onPhaseChange() }
+            if newValue.phase != phase { onCoverChange() }
         }
     }
-    /// The viewer came or went: the chat it covers follows.
-    var onPhaseChange: () -> Void = {}
+    /// The viewer came, went or changed place: the chat it covers follows.
+    var onCoverChange: () -> Void = {}
+    /// It lies over the full window's Messages, or a fold is about to put it there. Not one opened
+    /// late for a pane that has gone since: that one is behind the chat.
+    var coversMessages: Bool { placement == .overMessages || leavesWithMessages }
     var view: PostViewerView?
     /// The page on screen.
     var tab: Tab?
     var post: MessagesPost?
     var content: PostViewerContent?
-    var placement = PostViewerPlacement.overMessages
+    var placement = PostViewerPlacement.overMessages {
+        didSet { if placement != oldValue { onCoverChange() } }
+    }
     /// True when the viewer opened beside Messages in the side pane (or was carried there on
     /// unfold), so it leaves when Messages leaves the pane. False when a late card answer opened
     /// the viewer in `.pageArea` after Messages had already left the pane.
-    var leavesWithMessages = false
+    var leavesWithMessages = false {
+        didSet { if leavesWithMessages != oldValue { onCoverChange() } }
+    }
     weak var source: MessagesViewController?
     var observation: TabObservation?
     /// Watches for the page having something to show (the cover drops, the ready interval ends).

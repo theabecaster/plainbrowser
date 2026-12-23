@@ -926,9 +926,15 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     /// A post fills the window over the conversation: it reads nothing and lets its notices come,
-    /// but nobody left it. Hidden messages shown on this visit stay shown, the draft stays.
+    /// but nobody left it. Hidden messages shown on this visit stay shown. The draft is kept as the
+    /// post comes and read again as it goes: the chat's own notice, held, may write it meanwhile.
     var isCovered = false {
-        didSet { tellVisible() }
+        willSet { if newValue, !isCovered { saveDraftNow() } }
+        didSet {
+            guard isCovered != oldValue else { return }
+            tellVisible()
+            if !isCovered { reloadDraft() }
+        }
     }
 
     /// The conversation comes on screen: its field shows the saved draft. The same conversation
@@ -4294,9 +4300,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     private func saveDraftNow() {
+        let isWaiting = draftTask != nil
         draftTask?.cancel()
         draftTask = nil
-        guard editingMessage == nil, isViewLoaded, summary?.isReadOnly != true else { return }
+        // Covered, it was kept already, and this text may be the older one, unless it changed here
+        // since (the keyboard's last word, as the post took it away).
+        guard editingMessage == nil, isViewLoaded, !isCovered || isWaiting, summary?.isReadOnly != true else { return }
         model.setDraft(composer.text, mentions: composer.mentions, in: conversationID)
     }
 

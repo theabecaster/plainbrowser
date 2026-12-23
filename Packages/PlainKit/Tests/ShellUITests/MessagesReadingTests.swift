@@ -390,8 +390,117 @@ extension PaneGateTests {
         #expect(!screen.hiddenVisit.mayShow && screen.hiddenVisit.shown.isEmpty, "leaving kept the visit")
     }
 
-    private static func post(in chat: UUID) -> MessagesPost {
-        MessagesPost(conversation: chat, message: UUID(), card: PostCard(
+    /// The post goes because its chat is left in the same moment (its page becomes a tab, or a
+    /// notification asks for another chat): the chat left behind is not read on the way.
+    @Test(arguments: ["tab", "other"]) func aChatLeftFromAPostIsNotRead(_ way: String) async throws {
+        let s = try await Screen()
+        defer { s.end() }
+        let chat = s.model.conversations[0].id, other = s.model.conversations[1].id
+        s.tap(chat)
+        await Self.until("the chat on screen") { s.showing(chat) == 1 }
+        await s.settle(1.2)
+        let surface = try #require(s.browser.messagesUI.surface)
+        #expect(s.browser.openPostViewer(Self.post(in: chat), from: surface, cause: .user))
+        await s.settle(1.2)
+        #expect(await s.said(chat) == [true, false], "no post covers the chat: this proves nothing")
+        if way == "tab" { #expect(s.browser.promotePostViewer(cause: .user)) } else { s.tap(other) }
+        await s.settle(1.2)
+        #expect(!s.browser.isShowingPostViewer)
+        #expect(await s.said(chat) == [true, false], "it was read on its way out")
+        #expect(s.showing(chat) == 0)
+        #expect(s.showing(other) == (way == "tab" ? 0 : 1))
+        // Back in the chat, it is read again.
+        s.tap(chat)
+        await Self.until("the chat on screen again") { s.showing(chat) == 1 }
+    }
+
+    /// The covered chat's own notice, held, can write its draft: that text stays, whether the post
+    /// closes or the chat is left from it.
+    @Test(arguments: ["close", "tab", "lastWord"]) func aDraftWrittenUnderAPostStays(_ way: String) async throws {
+        let s = try await Screen()
+        defer { s.end() }
+        let chat = s.model.conversations[0].id
+        s.tap(chat)
+        await Self.until("the chat on screen") { s.showing(chat) == 1 }
+        await s.settle(1.2)
+        let surface = try #require(s.browser.messagesUI.surface)
+        let screen = try #require(surface.openConversationControllerForTests)
+        screen.composer.setText("before", mentions: [], people: [])
+        #expect(s.browser.openPostViewer(Self.post(in: chat), from: surface, cause: .user))
+        await s.settle(1.2)
+        #expect(s.model.draft(in: chat) == "before", "the draft was not kept as the post came")
+        if way == "lastWord" {
+            // The keyboard's last word comes in this field, and the chat is left at once.
+            screen.composer.textView.text = "newer"
+            screen.composer.textChanged(byHand: true)
+        } else {
+            s.model.setDraft("newer", mentions: [], in: chat)
+        }
+        if way != "close" { #expect(s.browser.promotePostViewer(cause: .user)) } else { s.browser.closePostViewer() }
+        await s.settle(1.5)
+        #expect(!s.browser.isShowingPostViewer)
+        #expect(s.model.draft(in: chat) == "newer", "the older text came back over it")
+        #expect(screen.composer.text == "newer")
+    }
+
+    /// A card asked for beside the chat and answered only after a fold opens its post behind the
+    /// full window's Messages: the chat is what shows, and is read.
+    @Test func aLatePostBehindTheChatCoversNothing() async throws {
+        let s = try await Screen(wide: true)
+        defer { s.end() }
+        let chat = s.model.conversations[0].id
+        s.tap(chat)
+        await Self.until("the chat on screen") { s.showing(chat) == 1 }
+        await s.settle(1.2)
+        let pane = try #require(s.pane)
+        s.size(wide: false)
+        await s.settle(1.2)
+        #expect(s.browser.openPostViewer(Self.post(in: chat), from: pane, cause: .user))
+        await s.settle(1.2)
+        #expect(s.browser.isShowingPostViewer && !s.browser.postViewerCoversTheBar, "the post is not behind the chat: this proves nothing")
+        #expect(s.showing(chat) == 1, "the chat that shows is not read")
+        #expect(!s.noticeShows(for: chat))
+        s.browser.dismissPostViewer()
+    }
+
+    /// The app goes to the background with a post over the chat and comes back: nothing under it is
+    /// read, also when the post goes with its hidden message's visit; then the chat reads again.
+    @Test(arguments: [false, true]) func theBackgroundUnderAPostReadsNothing(hidden: Bool) async throws {
+        let s = try await Screen()
+        defer { s.end() }
+        let chat = s.model.conversations[0].id
+        s.tap(chat)
+        await Self.until("the chat on screen") { s.showing(chat) == 1 }
+        await s.settle(1.2)
+        let surface = try #require(s.browser.messagesUI.surface)
+        let screen = try #require(surface.openConversationControllerForTests)
+        let raw = s.model.messages(in: chat), card = try #require(raw.first(where: HiddenMessages.canHide)).id
+        if hidden {
+            screen.hiddenVisit.hide(card)
+            screen.hiddenVisit.confirm()
+            screen.hiddenVisit.show([card], in: raw)
+        }
+        #expect(s.browser.openPostViewer(Self.post(in: chat, message: card), from: surface, cause: .user))
+        await s.settle(1.2)
+        #expect(await s.said(chat) == [true, false], "no post covers the chat: this proves nothing")
+        let scene = try #require(s.window.windowScene)
+        NotificationCenter.default.post(name: UIScene.didEnterBackgroundNotification, object: scene)
+        #expect(s.browser.isShowingPostViewer == !hidden, "a hidden message's post goes with its visit, another stays")
+        await s.settle(0.3)
+        #expect(await s.said(chat) == [true, false], "read on the way to the background")
+        NotificationCenter.default.post(name: UIScene.willEnterForegroundNotification, object: scene)
+        NotificationCenter.default.post(name: UIScene.didActivateNotification, object: scene)
+        await s.settle(0.3)
+        if !hidden {
+            #expect(await s.said(chat) == [true, false], "read under the post, back from the background")
+            s.browser.closePostViewer()
+        }
+        await Self.until("the chat on screen again") { s.showing(chat) == 1 }
+        #expect(await s.said(chat) == [true, false, true])
+    }
+
+    private static func post(in chat: UUID, message: UUID = UUID()) -> MessagesPost {
+        MessagesPost(conversation: chat, message: message, card: PostCard(
             url: URL(string: "https://example.com/post")!, platform: nil, authorName: nil, handle: nil, caption: nil, title: "Post",
             imageAspect: nil, isVideo: false, durationSeconds: nil
         ))

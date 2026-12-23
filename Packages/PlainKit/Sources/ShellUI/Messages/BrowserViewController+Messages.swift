@@ -636,9 +636,18 @@ extension BrowserViewController {
     /// window's Messages covers its chat, which has not left: covered first, so a fold with a post
     /// open reads nothing on the way.
     func updateWhichMessagesShows() {
-        messagesUI.surface?.isCovered = isShowingPostViewer
+        let covered = isShowingPostViewer && messagesUI.viewer.coversMessages
+        if covered { messagesUI.surface?.isCovered = true }
         messagesUI.surface?.isShown = messagesUI.surfaceTarget && isMessagesSurfaceOpen && !isShowingGallery
         sidePaneUI.controller?.messages?.isShown = isMessagesInPane && !messagesSurfaceHoldsMessages && !isShowingGallery
+        // Uncovered a turn later: a post often goes because Messages leaves, or another chat was
+        // asked for, in this same turn (Open as Tab, a notification), and the chat left behind is
+        // not read on the way.
+        guard !covered, messagesUI.surface?.isCovered == true else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !(isShowingPostViewer && messagesUI.viewer.coversMessages) else { return }
+            messagesUI.surface?.isCovered = false
+        }
     }
 
     /// Messages is open and fills the window (a phone, the Duo closed).

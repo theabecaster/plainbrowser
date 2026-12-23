@@ -18,6 +18,8 @@ To change the width, drag the divider (double-tap it for the first width), or to
 On a keyboard, Control-Command-S opens and closes it, and Control-Command-] and Control-Command-[ make it wider or narrower.
 
 A swipe in from the pane's side of the screen opens it, and swiping the pane away closes it.
+
+The pane steps aside while the tab switcher is open, and comes back as it was.
 <!-- es -->
 El panel lateral pone Reader, Find, History y Messages junto a tu página. Toca More › Side Pane para abrirlo; vuelve a tocarlo, o toca la × del panel, para cerrarlo. Para cambiar el ancho, mantén pulsado el divisor: Narrow, Half, Two Thirds o Full Width. Solo en pantallas anchas.
 
@@ -28,3 +30,5 @@ Elige la sección arriba. Messages solo está si usas Messages. En una pantalla 
 Con un teclado, Control-Command-S lo abre y lo cierra, y Control-Command-] y Control-Command-[ lo ensanchan o lo estrechan.
 
 Deslizar desde el lado del panel en la pantalla lo abre, y deslizar el panel hacia fuera lo cierra.
+
+El panel se aparta mientras el selector de pestañas está abierto, y vuelve como estaba.

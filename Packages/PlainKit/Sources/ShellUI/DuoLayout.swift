@@ -176,8 +176,9 @@ struct DuoLayout: Equatable {
         // (owner, 2026-12-01; `FixedChoices.sidebarShowsWithOneTab`).
         showsSidebar = (tabLayout?.isSidebar ?? false) && (FixedChoices.sidebarShowsWithOneTab || listsTabs)
         sidebarOnRight = tabLayout == .right
-        // D7 A (owner, 2026-11-30): the row is part of the bar, so it shows with one tab too.
-        showsStrip = tabLayout == .above && (FixedChoices.tabRowShowsWithOneTab || listsTabs)
+        // D7 A (owner, 2026-11-30): the row is part of the bar, so it shows with one tab too. With
+        // no tabs it has nothing to list and goes (owner, 2026-12-07; an empty band, 2026-12-22).
+        showsStrip = tabLayout == .above && input.tabCount > 0 && (FixedChoices.tabRowShowsWithOneTab || listsTabs)
         stripHeight = showsStrip ? CGFloat(FixedChoices.tabStripHeight) : 0
 
         let vertical = input.division.flatMap { Self.verticalFold($0) }

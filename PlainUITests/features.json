@@ -254,6 +254,7 @@
         "Packages/PlainKit/Sources/ShellUI/SidePane.swift",
         "Packages/PlainKit/Sources/ShellUI/SidePaneDivider.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+SidePane.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+SidePaneAway.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+SidePaneDivider.swift"
       ],
       "classes": [
@@ -752,6 +753,7 @@
         "SafetyMenusTests",
         "MessagesMediaCaptureTests",
         "MessagesPasteTests",
+        "VideoViewerTests",
         "PostViewerCaptureTests",
         "MessagesTypingCaptureTests",
         "PlainTeamTests",

@@ -1935,13 +1935,17 @@ final class SidePaneMessages: UIViewController, SidePaneContent {
         } else {
             fills()
         }
-        messages.isShown = isShown
+        messages.isShown = isShown && !isUnderSwitcher
     }
+
+    /// The switcher shows: the chat is out of sight, and is marked shown as the switcher leaves
+    /// (`setCoveredMessagesShown`).
+    private var isUnderSwitcher: Bool { browser?.isShowingGallery == true }
 
     func sectionDidShow() {
         Signposts.signposter.emitEvent(Signposts.messagesOpen, "pane")
         isShown = true
-        messages?.isShown = true
+        messages?.isShown = !isUnderSwitcher
     }
 
     func pageDidChange() {}

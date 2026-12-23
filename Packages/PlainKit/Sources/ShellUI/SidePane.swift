@@ -404,8 +404,10 @@ final class SidePaneController: UIViewController {
     }
 
     /// The pane is leaving the screen: Find's marks come off the page, the keyboard goes.
-    func paneWillHide() {
-        for controller in sections.values { controller.paneWillHide() }
+    /// Folded under the switcher, the article and the matches wait: the window may unfold again
+    /// before the switcher leaves, which decides (`removeGallery`). Messages follows the layout.
+    func paneWillHide(underSwitcher: Bool = false) {
+        for (section, controller) in sections where !underSwitcher || section == .messages { controller.paneWillHide() }
     }
 
     #if DEBUG

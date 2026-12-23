@@ -393,8 +393,8 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
 
     // MARK: Tabs
 
-    /// The header's New Tab: hidden on an empty tab, which New Tab would only repeat
-    /// (docs/state-rules.md, principle 8). The shell decides from its state rules.
+    /// The header's New Tab: there with any number of tabs, none too, and hidden only while the bar
+    /// has its own (docs/state-rules.md, principle 8). The shell decides from its state rules.
     public func setNewTabShown(_ shown: Bool) {
         loadViewIfNeeded()
         newTabButton.isHidden = !shown

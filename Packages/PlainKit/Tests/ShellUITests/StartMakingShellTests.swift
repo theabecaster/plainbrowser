@@ -17,22 +17,22 @@ import UIKit
         let (browser, window) = try await Walk.makeHost(width: width, layout: .above)
         browser.openNewTab(private: isPrivate)
         browser.endAddressEditing()
-        try await until { !browser.sheetUI.isLaidOutOpen && !browser.sheet.keyboardIsUp }
+        try await until("the field closed") { !browser.sheetUI.isLaidOutOpen }
+        try await until("the keyboard gone") { !browser.sheet.keyboardIsUp }
         browser.view.layoutIfNeeded()
         browser.tabsUI.imprintKeys = [:]
         browser.prepareImprints()
-        try await until { browser.tabsUI.start.reliefForTests.bytes > 0 && browser.tabsUI.imprintKeys.count == 2 }
-        // Both kinds: the second one's pictures take about as long as the first one's.
-        let one = browser.tabsUI.start.reliefForTests.bytes
-        try await until { browser.tabsUI.start.reliefForTests.bytes > one || one > 3_000_000 }
+        let relief = browser.tabsUI.start.reliefForTests
+        try await until("the shown mode's pictures") { relief.isMade(private: isPrivate) }
+        try await until("the other mode's pictures") { relief.isMade(private: !isPrivate) }
         browser.tabsUI.lastStartMaking = nil
         return (browser, window)
     }
 
     /// The interval of a bounded poll: nothing reports that pictures or a motion are done.
-    private static func until(_ done: () -> Bool) async throws {
+    private static func until(_ what: String = "", line: Int = #line, _ done: () -> Bool) async throws {
         for _ in 0..<250 where !done() { try await Task.sleep(for: .milliseconds(20)) }
-        try #require(done())
+        try #require(done(), "line \(line): \(what)")
     }
 
     @Test(arguments: [false, true], [false, true])

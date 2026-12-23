@@ -214,8 +214,9 @@ import UIKit
         CATransaction.flush()
         let format = UIGraphicsImageRendererFormat()
         format.scale = 3
-        let image = UIGraphicsImageRenderer(size: view.bounds.size, format: format).image { _ in
-            view.drawHierarchy(in: view.bounds, afterScreenUpdates: true)
+        let image = UIGraphicsImageRenderer(size: view.bounds.size, format: format).image { context in
+            // The layers themselves: a package test has no scene, so the screen's own copy is blank.
+            view.layer.render(in: context.cgContext)
         }
         Attachment.record(try #require(image.pngData()), named: "relief-\(name).png")
     }

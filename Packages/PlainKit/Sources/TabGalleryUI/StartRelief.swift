@@ -260,6 +260,8 @@ final class StartRelief {
     }
 
     #if DEBUG
+    /// Tests: the pictures of that kind of paper are here.
+    func isMade(private isPrivate: Bool) -> Bool { made[isPrivate] != nil }
     /// Tests and stills: every part at one share.
     func debugPlace(_ share: Double) { place { _ in share } }
     #endif

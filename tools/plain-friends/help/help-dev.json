@@ -15519,6 +15519,18 @@
      "text": "Dictation and Browse for Me stay side by side while you speak, and each fills in a larger circle from where you tap."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "reopen-tab",
+     "text": "Short notices such as Tab closed share one paper look and stand in the middle, above the bar. Swipe one down to put it away."
+    }
+   ]
   }
  ]
 }

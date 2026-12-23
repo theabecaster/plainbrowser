@@ -51,14 +51,38 @@ import UIKit
         }
     }
 
-    /// The glyphs' size follows the circle's own spring, from where it stood to where it rests.
-    @Test func theGlyphShrinksWithTheCircle() {
-        for (start, end) in [(CGFloat(1), CGFloat(0.8)), (0.85, 1)] {
-            let scales = OnCircle.scales(from: start, to: end, over: 0.6)
-            #expect(abs(scales[0] - start) < 0.0001 && abs(scales[60] - end) < 0.001)
-            let middle = start + (end - start) * CGFloat(Motion.optionTurn.value(target: 1.0, time: 0.3))
-            #expect(abs(scales[30] - middle) < 0.0001)
+    /// Every part of a turn takes the same spring, from where it stood to where it rests.
+    @Test func aTurnGoesFromWhereItStoodToWhereItRests() {
+        for (start, end) in [(CGFloat(1), CGFloat(0.8)), (0.85, 1), (0, 22), (22, 0)] {
+            let values = OnCircle.values(from: start, to: end)
+            #expect(values[0] == start && abs(values[60] - end) < 0.05)
+            let down = end < start
+            #expect(zip(values, values.dropFirst()).allSatisfy { down ? $0 >= $1 : $0 <= $1 }, "no way back in it")
         }
+    }
+
+    /// The first frame of a turn is the look it starts from: nothing in it is a spring, which shows
+    /// its end in a frame drawn before it begins.
+    @Test func aTurnStartsWithTheLookItLeaves() throws {
+        guard !Motion.prefersCrossfade else { return }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let circle = OnCircle()
+        circle.frame = CGRect(x: 0, y: 0, width: 44, height: 44)
+        window.addSubview(circle)
+        circle.layoutIfNeeded()
+        circle.setOn(true, animated: false)
+        circle.setOn(false, animated: true)
+        let mask = try #require(circle.subviews.last?.layer.mask)
+        let keys = try #require(mask.animationKeys())
+        #expect(Set(keys) == ["bounds", "cornerRadius", "position"])
+        for key in keys {
+            let turn = try #require(mask.animation(forKey: key) as? CAKeyframeAnimation, "\(key)")
+            #expect(turn.fillMode == .backwards)
+        }
+        let radii = try #require((mask.animation(forKey: "cornerRadius") as? CAKeyframeAnimation)?.values as? [CGFloat])
+        #expect(radii.first == circle.discFrame.width / 2)
     }
 
     @Test func voiceOverHearsItsNameStateAndCount() throws {

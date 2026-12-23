@@ -208,56 +208,53 @@ public final class OnCircle: UIView {
         }
     }
 
-    /// The circle from what is on screen to where it stands, both masks by one spring.
+    /// The circle from what is on screen to where it stands, both masks and the glyph by one spring.
     private func turn(from isTurning: Bool) {
-        let starts = [circle, ring].map { layer -> [String: Any] in
-            let drawn = isTurning ? layer.presentation() ?? layer : layer
-            return [
-                "bounds": NSValue(cgRect: drawn.bounds), "cornerRadius": drawn.cornerRadius,
-                "borderWidth": drawn.borderWidth, "position": NSValue(cgPoint: drawn.position),
-            ]
-        }
-        let scale = isTurning
-            ? (onGlyph.layer.presentation() ?? onGlyph.layer).value(forKeyPath: "transform.scale.x") as? CGFloat ?? onScale
+        let starts = [circle, ring].map { drawn($0, isTurning) }.map { ($0.bounds.width / 2, $0.borderWidth, $0.position) }
+        let startScale = isTurning
+            ? drawn(onGlyph.layer, true).value(forKeyPath: "transform.scale.x") as? CGFloat ?? onScale
             : isOn ? 1 : onScale
         stand()
+        let radii = Self.values(from: starts[0].0, to: circle.bounds.width / 2)
+        add("bounds", radii.map { NSValue(cgRect: CGRect(x: 0, y: 0, width: 2 * $0, height: 2 * $0)) }, to: circle)
+        add("cornerRadius", radii, to: circle)
+        add("borderWidth", Self.values(from: starts[1].1, to: ring.borderWidth), to: ring)
         for (layer, start) in zip([circle, ring], starts) {
-            for key in layer === circle ? ["bounds", "cornerRadius", "position"] : ["borderWidth", "position"] {
-                layer.add(Self.spring(key, from: start[key]), forKey: key)
-            }
+            let x = Self.values(from: start.2.x, to: layer.position.x), y = Self.values(from: start.2.y, to: layer.position.y)
+            add("position", zip(x, y).map { NSValue(cgPoint: CGPoint(x: $0, y: $1)) }, to: layer)
         }
         guard onScale != 1 else { return }
         // The layers' own scale never changes: on, the outline is wholly masked; off, the filled one.
-        // Sampled, so the hole can undo the outline's scale exactly; and a spring with both its ends
-        // given shows its last one in a frame drawn before it begins (seen on iOS 27.2).
-        let duration = Self.spring("transform.scale", from: scale).settlingDuration
-        let scales = Self.scales(from: scale, to: isOn ? onScale : 1, over: duration)
+        let scales = Self.values(from: startScale, to: isOn ? onScale : 1)
         for (layer, values) in [(onGlyph.layer, scales), (offLook.layer, scales), (ringHost, scales.map { 1 / $0 })] {
-            let turn = CAKeyframeAnimation(keyPath: "transform.scale")
-            turn.values = values
-            turn.duration = duration
-            turn.fillMode = .backwards
-            layer.add(turn, forKey: "turnScale")
+            add("transform.scale", values, to: layer, as: "turnScale")
         }
     }
 
-    /// The scale `optionTurn` takes from `start` to `end`, in even steps.
-    static func scales(from start: CGFloat, to end: CGFloat, over duration: TimeInterval) -> [CGFloat] {
+    private func drawn(_ layer: CALayer, _ isTurning: Bool) -> CALayer {
+        isTurning ? layer.presentation() ?? layer : layer
+    }
+
+    /// How long `optionTurn` takes to come to rest.
+    private static let turnLasts = CASpringAnimation(perceptualDuration: Motion.optionTurn.duration, bounce: 0).settlingDuration
+
+    /// What `optionTurn` takes from `start` to `end`, in even steps.
+    static func values(from start: CGFloat, to end: CGFloat) -> [CGFloat] {
         (0...60).map { step in
-            start + (end - start) * CGFloat(Motion.optionTurn.value(target: 1.0, time: duration * Double(step) / 60))
+            start + (end - start) * CGFloat(Motion.optionTurn.value(target: 1.0, time: turnLasts * Double(step) / 60))
         }
     }
 
-    private static func spring(_ key: String, from start: Any?) -> CASpringAnimation {
-        let spring = CASpringAnimation(perceptualDuration: Motion.optionTurn.duration, bounce: 0)
-        spring.keyPath = key
-        spring.fromValue = start
-        spring.duration = spring.settlingDuration
-        // A frame drawn before the commit's own time shows the start, not where the turn ends (the
-        // outline flashed for one frame as Messages turned off, 2026-12-23).
-        spring.fillMode = .backwards
-        spring.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
-        return spring
+    /// The spring's values as keyframes, not a `CASpringAnimation`: a frame drawn before the commit's
+    /// own time shows a spring's end, whatever its `fillMode` (iOS 27.2: the outline flashed for one
+    /// frame as Messages turned off); keyframes show their start. The hole can undo a scale exactly too.
+    private func add(_ keyPath: String, _ values: [Any], to layer: CALayer, as key: String? = nil) {
+        let turn = CAKeyframeAnimation(keyPath: keyPath)
+        turn.values = values
+        turn.duration = Self.turnLasts
+        turn.fillMode = .backwards
+        turn.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+        layer.add(turn, forKey: key ?? keyPath)
     }
 
     /// Everything as `isOn` says. Reduce Motion: the circle is whole, and the two looks fade.

@@ -1448,7 +1448,8 @@ extension MessagesEngine {
 
     /// Read up to `seq` and no further (a reply from a notification): what came after stays
     /// unread. The server is told by the caller (`sendReadPosition`). Not stored, the chat stays
-    /// unread, as shown.
+    /// unread, as shown. A place past what this phone knows of the chat reads nothing: a rebuilt
+    /// notification's place comes from its sender, and a false one would hide all that comes.
     func markRead(conversationID: String, through seq: UInt64) async {
         guard let seq = Int64(exactly: seq) else { return }
         await withSession(orElse: ()) {
@@ -1465,14 +1466,14 @@ extension MessagesEngine {
         let session = scope
         let changed = await store.attempt("messages.markRead") { db -> Bool? in
             guard let row = try Row.fetchOne(
-                db, sql: "SELECT id, state, kind, read_seq, last_seq, unread_count, marked_unread FROM conversation WHERE server_id = ?", arguments: [conversationID]
+                db, sql: "SELECT id, state, kind, read_seq, last_seq, ingest_seq, unread_count, marked_unread FROM conversation WHERE server_id = ?", arguments: [conversationID]
             ) else { return nil }
             let id: Int64 = row["id"]
             let readSeq: Int64 = row["read_seq"], lastSeq: Int64 = row["last_seq"]
             // A mark set by hand stands for the whole chat: a read that stops before its end leaves it.
             let isMarked = (row["marked_unread"] as Int64) == 1, readsAll = through.map { $0 >= lastSeq } ?? true
             if let through {
-                guard through > readSeq || (isMarked && readsAll) else { return nil }
+                guard through <= max(lastSeq, row["ingest_seq"] as Int64), through > readSeq || (isMarked && readsAll) else { return nil }
             } else {
                 guard lastSeq > readSeq || (row["unread_count"] as Int64) > 0 || isMarked else { return nil }
             }

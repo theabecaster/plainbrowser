@@ -1146,9 +1146,21 @@ extension MessagesEngine {
                     // and what came after that is not.
                     if let seq { await markRead(conversationID: found, through: seq) }
                     guard s.live else { return .stale }
+                    let deadline = ContinuousClock.now + .seconds(seconds)
                     guard await sendDueNow(within: seconds) else { return .queued }
-                    // After the reply, which it never holds up; not sent, the next connect says it.
-                    if seq != nil, s.live, let conversation = ID16(uuidString: found) { await sendReadPosition(conversation) }
+                    if let seq, s.live, let conversation = ID16(uuidString: found) {
+                        // Again, for a message this phone has not read from the server yet: the
+                        // reply's own place now says that the one it answers is real.
+                        await markRead(conversationID: found, through: seq)
+                        // In the time the reply left over; not told, the next connect says it.
+                        let told = Task { await sendReadPosition(conversation) }
+                        let limit = Task {
+                            try? await Task.sleep(until: deadline, clock: .continuous)
+                            told.cancel()
+                        }
+                        await told.value
+                        limit.cancel()
+                    }
                     return .sent
                 }
             }

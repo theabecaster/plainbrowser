@@ -173,6 +173,28 @@ import Testing
         await reply("again", to: two)
         #expect(await unread(pair.ben, chat) == 0)
         #expect(try await positions().first == four)
+
+        // A false place (a rebuilt notification's comes from its sender) reads nothing, before or
+        // after the reply has left: what comes next still counts.
+        _ = await pair.ana.send("five", in: chat)
+        try await eventually("five came") { await unread(pair.ben, chat) == 1 }
+        await reply("sure", to: 1_000_000)
+        try await eventually("sent") { await pair.ana.texts(in: chat).last == "sure" }
+        #expect(await unread(pair.ben, chat) == 1)
+        #expect(try await positions().first == four)
+
+        // Plain never had the message it answers: read once the reply has its place.
+        await ben.setActive(false)
+        _ = await pair.ana.send("six", in: chat)
+        try await eventually("six waits") { await pair.server.queuedEnvelopes("ben") >= 1 }
+        let anas = try #require(await pair.ana.engine.store)
+        let six = try #require(try await anas.read { db in try db.int("SELECT seq FROM message WHERE body = 'six'") })
+        await reply("got it", to: six)
+        #expect(try await positions().first == six)
+        await ben.setActive(true)
+        try await eventually("six came") { await pair.ben.texts(in: chat).contains("six") }
+        try await settle()
+        #expect(await unread(pair.ben, chat) == 0, "answered, and unread again as it came")
         await pair.stop()
     }
 

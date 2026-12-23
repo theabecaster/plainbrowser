@@ -64,15 +64,26 @@ enum StaleTouches {
     /// A finger comes down (`BrowserWindow.sendEvent`, before any gesture hears of it): writes one
     /// line when an older touch still holds something, so the next freeze names its cause. It only
     /// looks, at the views under the finger. Kinds of gestures and views, never a page or a text.
-    static func noteHeld(at event: UIEvent) {
-        guard let touches = event.allTouches, let down = touches.first(where: { $0.phase == .began }) else { return }
-        let older = touches.filter { $0.phase != .began && $0.phase != .ended && $0.phase != .cancelled }
-        let silence = older.map { event.timestamp - $0.timestamp }.max()
-        var held: [UIGestureRecognizer] = []
-        if older.isEmpty || (silence ?? 0) > silentTouch {
-            held = heldGestures(over: down.view)
-        }
-        let line = heldLine(held, silence: silence)
+    static func touchesBegan(in event: UIEvent, of window: UIWindow) {
+        guard let found = held(at: event, of: window) else { return }
+        note(heldLine(found.gestures, silence: found.silence))
+    }
+
+    /// What older touches hold under the fingers that come down on `window` in `event`, and how long
+    /// the most silent older finger has been so (nil without one). Nil when no finger comes down.
+    static func held(at event: UIEvent, of window: UIWindow) -> (gestures: [UIGestureRecognizer], silence: TimeInterval?)? {
+        // An event can have touches of several windows: an older finger counts in any of them.
+        guard let touches = event.allTouches, touches.contains(where: { $0.phase == .began }) else { return nil }
+        let down = touches.filter { $0.phase == .began && $0.window === window }
+        guard !down.isEmpty else { return nil }
+        // One that lifts in this very event is still a finger to its gesture.
+        let silence = touches.filter { $0.phase != .began }.map { event.timestamp - $0.timestamp }.max()
+        // A second finger soon after the first: what the first holds is its own.
+        if let silence, silence <= silentTouch { return ([], silence) }
+        return (heldGestures(over: down.compactMap(\.view)), silence)
+    }
+
+    private static func note(_ line: String?) {
         defer { lastLine = line }
         guard let line, line != lastLine else { return }
         logger.notice("\(line, privacy: .public)")
@@ -85,12 +96,13 @@ enum StaleTouches {
     /// thumb at rest can do that too, so nothing is reset for it.
     private static let silentTouch: TimeInterval = 10
 
-    /// The gestures on `view` and the views it is in that an older touch still holds: in a gesture, or
-    /// over but waiting for that touch's end. A trackpad's scroll or pinch is in a gesture with no
-    /// touch at all: the line's `touches 0` tells it apart.
-    static func heldGestures(over view: UIView?) -> [UIGestureRecognizer] {
-        guard let view else { return [] }
-        return sequence(first: view, next: \.superview).flatMap { $0.gestureRecognizers ?? [] }.filter {
+    /// The gestures on `views` and the views they are in that an older touch still holds: in a
+    /// gesture, or over but waiting for that touch's end. A trackpad's scroll or pinch is in a gesture
+    /// with no touch at all: the line's `touches 0` tells it apart.
+    static func heldGestures(over views: [UIView]) -> [UIGestureRecognizer] {
+        var seen: Set<UIView> = []
+        let chain = views.flatMap { sequence(first: $0, next: \.superview).prefix { seen.insert($0).inserted } }
+        return chain.flatMap { $0.gestureRecognizers ?? [] }.filter {
             $0.isEnabled && !($0 is UIHoverGestureRecognizer) && !($0 is any TouchWatching)
                 && ($0.state == .began || $0.state == .changed || ($0.state != .possible && $0.numberOfTouches > 0))
         }

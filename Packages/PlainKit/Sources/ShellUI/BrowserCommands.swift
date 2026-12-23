@@ -220,7 +220,7 @@ public final class BrowserWindow: UIWindow {
         if event.type == .touches {
             MainThreadQuiet.lastTouch = CACurrentMediaTime()
             noteFingers(event)
-            StaleTouches.noteHeld(at: event)
+            StaleTouches.touchesBegan(in: event, of: self)
             if watchesLaunchInput { noteLaunchTouches(event) }
         }
         if let presses = event as? UIPressesEvent {

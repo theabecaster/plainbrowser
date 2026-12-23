@@ -3,9 +3,9 @@ import BrowserCore
 import DesignSystem
 import UIKit
 
-/// What covers a window's private tabs (docs/state-rules.md, "Private lock"): the private Night,
-/// drawn dark in both appearances, with the private mark in Horizon in a soft glowing disc and
-/// the private start screen's dawn low at the bottom.
+/// What covers a window's private tabs (docs/state-rules.md, "Private lock"): the private Pine,
+/// drawn dark in both appearances, with the private mark in Pine's ink in a soft glowing disc and
+/// the private start screen's glow low at the bottom.
 /// - `cover`: the disc alone, put up as the app stops being active, so the system's snapshot (the
 ///   app switcher) shows nothing of the private tabs.
 /// - `locked`: Safari's locked screen, "Buttons low": the disc, "Private Browsing is Locked" and
@@ -34,18 +34,18 @@ final class PrivateShield: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        overrideUserInterfaceStyle = .dark
-        backgroundColor = Palette.privateBackground
+        setPrivateLook(true)
+        Paper.apply(to: self, private: true)
         accessibilityIdentifier = "privateShield"
         accessibilityViewIsModal = true
 
-        // The private start screen's dawn, low at the bottom, under the buttons.
+        // The private start screen's glow, low at the bottom, under the buttons.
         glow.colors = [Palette.privateGlow.withAlphaComponent(0).cgColor, Palette.privateGlow.cgColor]
         glow.startPoint = CGPoint(x: 0.5, y: 0.5)
         glow.endPoint = CGPoint(x: 0.5, y: 1)
         layer.addSublayer(glow)
 
-        // The mark in a soft disc of its own light: Horizon, faint, with a glow around it.
+        // The mark in a soft disc of its own light: Pine's ink, faint, with a glow around it.
         disc.backgroundColor = Palette.privateAccent.withAlphaComponent(0.12)
         disc.layer.borderColor = Palette.privateAccent.withAlphaComponent(0.1).cgColor
         disc.layer.borderWidth = 0.5
@@ -54,7 +54,7 @@ final class PrivateShield: UIView {
         disc.layer.shadowRadius = 28
         disc.layer.shadowOffset = .zero
         disc.isAccessibilityElement = false
-        mark.image = UIImage(systemName: "hand.raised.fill")
+        mark.image = UIImage(glyph: .privateMark)
         mark.tintColor = Palette.privateAccent
         mark.contentMode = .center
         mark.translatesAutoresizingMaskIntoConstraints = false
@@ -244,7 +244,7 @@ final class PrivateShield: UIView {
         accessibilityLabel = look == .cover ? String(localized: "Private tabs hidden") : nil
     }
 
-    /// The disc, the words and the buttons fade in on the Night, which is already opaque
+    /// The disc, the words and the buttons fade in on the Pine, which is already opaque
     /// (`Motion.privateUncover`): the locked screen arriving while the user moves to private.
     func fadeContentsIn() {
         let parts: [UIView] = [disc, words, controls]

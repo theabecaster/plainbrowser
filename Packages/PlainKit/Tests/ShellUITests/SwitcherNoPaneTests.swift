@@ -380,6 +380,29 @@ import UIKit
         #expect(ground?.superview == nil)
     }
 
+    /// Over a private tab the ground is Pine, never the page's white; a regular tab picked from
+    /// there leaves over its own page's color.
+    @Test func theGroundOverAPrivateTabIsPine() async throws {
+        let world = try await World.make()
+        defer { world.end() }
+        let browser = world.browser
+        try world.openPane(.history, width: .narrow)
+        browser.show(browser.session.tabs.newTab(url: URL(string: "https://example.com/private")!, isPrivate: true))
+        world.layout()
+        browser.presentGallery(source: "test")
+        let ground = try #require(browser.tabsUI.switcherGround)
+        #expect(ground.backgroundColor == Paper.privateBackground)
+        // UIKit hands a new view its traits with the next layout.
+        ground.updateTraitsIfNeeded()
+        #expect(ground.traitCollection.userInterfaceStyle == .dark, "Pine itself, not its light step")
+        await world.landSwitcher(at: .gallery)
+        browser.galleryOpenTab(world.first)
+        #expect(ground.backgroundColor == browser.sidePanePageBackground)
+        #expect(browser.currentTab?.isPrivate == false)
+        await world.landSwitcher(at: .page)
+        #expect(browser.tabsUI.switcherGround == nil)
+    }
+
     // MARK: Helpers
 
     /// The swipe in from the edge, driven by hand.
@@ -406,7 +429,7 @@ import UIKit
     @MainActor final class World {
         let browser: BrowserViewController
         let window: BrowserWindow
-        private let first: TabID
+        let first: TabID
         private let other: TabID
         private let previousModel = MessagesEntry.debugModelOverride
         private let previousService = MessagesEntry.service

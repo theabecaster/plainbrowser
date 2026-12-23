@@ -4,13 +4,13 @@ import UIKit
 import XCTest
 
 /// An empty tab's card drawn off screen (docs/decisions.md, "Empty-tab cards are drawn at rest"):
-/// the resting copy takes the window's appearance it is given, Light, Dark and private Night,
+/// the resting copy takes the window's appearance it is given, Light, Dark and private Pine,
 /// drawn one after another as the shell does after an appearance change.
 @MainActor
 final class StartPictureTests: XCTestCase {
     private let size = CGSize(width: 402, height: 874)
 
-    private func lightness(private isPrivate: Bool, style: UIUserInterfaceStyle) -> Double {
+    private func paper(private isPrivate: Bool, style: UIUserInterfaceStyle) -> [Double] {
         let traits = UITraitCollection(userInterfaceStyle: style)
         let copy = BrowserViewController.restingStartCopy(private: isPrivate, traits: traits, size: size) { copy in
             copy.buttonTitle = "Search"
@@ -31,17 +31,19 @@ final class StartPictureTests: XCTestCase {
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )!
         context.draw(cg, in: CGRect(x: -20, y: -(Double(cg.height) - 100), width: Double(cg.width), height: Double(cg.height)))
-        return Double(Int(pixel[0]) + Int(pixel[1]) + Int(pixel[2])) / (3 * 255)
+        return pixel.prefix(3).map(Double.init)
     }
 
+    /// Each look's own paper, within its grain: navy and Pine are both dark, so brightness alone
+    /// would pass one for the other.
     func testRestingCopyTakesTheAppearanceItIsGiven() {
-        let light = lightness(private: false, style: .light)
-        let dark = lightness(private: false, style: .dark)
-        let lightAgain = lightness(private: false, style: .light)
-        let night = lightness(private: true, style: .light)
-        XCTAssertGreaterThan(light, 0.8, "Day paper")
-        XCTAssertLessThan(dark, 0.3, "Night paper after a switch to Dark")
-        XCTAssertGreaterThan(lightAgain, 0.8, "and back")
-        XCTAssertLessThan(night, 0.3, "private is always Night")
+        let day = [255.0, 246, 230], navy = [10.0, 33, 51], pine = [23.0, 54, 46]
+        for (isPrivate, style, expected, name) in [
+            (false, UIUserInterfaceStyle.light, day, "day paper"), (false, .dark, navy, "navy after a switch to Dark"),
+            (false, .light, day, "day paper again"), (true, .light, pine, "Pine in a light app"), (true, .dark, pine, "Pine in a dark app"),
+        ] {
+            let got = paper(private: isPrivate, style: style)
+            for (a, b) in zip(got, expected) { XCTAssertEqual(a, b, accuracy: 10, "\(name): \(got)") }
+        }
     }
 }

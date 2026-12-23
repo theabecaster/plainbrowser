@@ -46,7 +46,7 @@ final class SidePanePicker: UIControl {
         track.addSubview(pill)
         segments = sections.map(makeSegment)
         accessibilityElements = segments
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitUserInterfaceStyle.self]) {
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitUserInterfaceStyle.self, PrivateLook.self]) {
             (picker: SidePanePicker, _) in picker.restyle()
         }
         restyle()

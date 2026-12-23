@@ -22,7 +22,7 @@ final class PaperTextureTests: XCTestCase {
 
     /// The sheet averages to the flat Paper color, so it matches the launch screen.
     func testAveragesToThePaperColor() {
-        for (sheet, base) in [(PaperTexture.Sheet.day, (255.0, 246.0, 230.0)), (.night, (10.0, 33.0, 51.0))] {
+        for (sheet, base) in [(PaperTexture.Sheet.day, (255.0, 246.0, 230.0)), (.night, (10.0, 33.0, 51.0)), (.pine, (23.0, 54.0, 46.0))] {
             let p = PaperTexture.pixels(sheet)
             let count = Double(side * side)
             let mean = (0 ..< 3).map { c in (0 ..< side * side).reduce(0.0) { $0 + Double(p[$1 * 4 + c]) } / count }

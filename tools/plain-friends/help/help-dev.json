@@ -15578,6 +15578,11 @@
      "kind": "Changed",
      "article": "appearance",
      "text": "In Settings, a tap anywhere on a row with a menu opens it. Lists line up the same way across Plain."
+    },
+    {
+     "kind": "Changed",
+     "article": "private-tabs",
+     "text": "Private is now deep green, with its own mark: Plain's P with its eye closed. It was dark grey and orange, with a hand."
     }
    ]
   },

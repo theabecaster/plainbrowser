@@ -63,13 +63,26 @@ extension BrowserViewController {
                 let ground = UIView(frame: view.bounds)
                 ground.autoresizingMask = [.flexibleWidth, .flexibleHeight]
                 ground.isUserInteractionEnabled = false
-                ground.backgroundColor = sidePanePageBackground
                 ground.alpha = 0
                 view.insertSubview(ground, belowSubview: gallery.view)
                 tabsUI.switcherGround = ground
+                colorSwitcherGround()
             }
         }
         tabsUI.switcherGround?.alpha = min(max(progress, 0), 1)
+    }
+
+    /// The page's own color; Pine for a private tab, whose page is most often white: that showed
+    /// where the pane stood while the private switcher came and went.
+    private func colorSwitcherGround() {
+        guard let ground = tabsUI.switcherGround else { return }
+        let isPrivate = currentTab?.isPrivate == true
+        ground.setPrivateLook(isPrivate)
+        if isPrivate {
+            Paper.apply(to: ground, private: true)
+        } else {
+            ground.backgroundColor = sidePanePageBackground
+        }
     }
 
     /// Puts the pane at `progress` of the way out: 0 in its column, 1 past the window's edge (the
@@ -101,6 +114,8 @@ extension BrowserViewController {
         // Made before the motion, so it comes in with it.
         if target > 0, tabsUI.switcherGround == nil { placeSwitcherGround(0) }
         if tabsUI.switcherGround != nil {
+            // On the way out it is the picked tab's, which can be of the other mode.
+            if target == 0 { UIView.performWithoutAnimation { colorSwitcherGround() } }
             Motion.animate(Motion.galleryZoom, changes: { self.placeSwitcherGround(target) })
         }
         guard let stage = sidePaneUI.stage else { return }

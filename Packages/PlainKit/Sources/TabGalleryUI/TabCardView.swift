@@ -42,7 +42,7 @@ final class TabCardView: UIView {
     /// The site the card shows (its host), for the icon's letter until the icon arrives
     /// (`setFavicon`).
     private var siteHostName: String?
-    private let privateIcon = UIImageView(image: UIImage(systemName: "hand.raised.fill"))
+    private let privateIcon = UIImageView(image: UIImage(glyph: .privateMark))
     private let titleLabel = UILabel()
     /// The title row's text when the title doesn't fit (`ShortTitleBinding`).
     private lazy var titleBinding = ShortTitleBinding(label: titleLabel)
@@ -379,11 +379,12 @@ final class TabCardView: UIView {
         let drawsPaper = imageView.image == nil
         let drawsStart = isBlankTab && drawsPaper
         blankMark.isHidden = !drawsStart
+        blankMark.isPrivate = isPrivateTab
         siteCard.isHidden = isBlankTab || !drawsPaper
         imageView.isHidden = drawsPaper
         // A new tab's card shows its start screen as the tab shows it: in the window's own
         // appearance (the Appearance setting's override, else the system's), not the gallery's
-        // always-dark one; a private one on Night, drawn dark, as the private start screen.
+        // always-dark one; a private one on Pine, drawn dark, as the private start screen.
         let windowStyle = window?.overrideUserInterfaceStyle ?? .unspecified
         let pageStyle = windowStyle != .unspecified
             ? windowStyle : (window?.windowScene?.traitCollection ?? traitCollection).userInterfaceStyle
@@ -391,7 +392,7 @@ final class TabCardView: UIView {
         // docs/research/tab-model-2026-11-30.md): the mode's look, never a dark slab.
         if drawsPaper, isPrivateTab {
             thumbnailContainer.overrideUserInterfaceStyle = .dark
-            thumbnailContainer.backgroundColor = Palette.privateBackground
+            Paper.apply(to: thumbnailContainer, private: true)
         } else if drawsPaper {
             // Paper follows the page's appearance through the override, and stays current
             // (the tile arriving, Increase Contrast) like every other Paper surface.
@@ -409,7 +410,7 @@ final class TabCardView: UIView {
         // edge, so stacked dark pages stay apart.
         shadowView.layer.shadowColor = Palette.floatingShadow.resolvedColor(with: traitCollection).cgColor
         shadowView.layer.shadowOpacity = dark ? 0.5 : 0.16
-        // A quiet plate: a veil of ink on paper; private cards take the private chrome's Night.
+        // A quiet plate: a veil of ink on paper; private cards take the private chrome's Pine.
         closePlate.backgroundColor = isPrivateTab
             ? Palette.privateGlassTint
             : UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.16) : UIColor(white: 0, alpha: 0.07) }
@@ -433,7 +434,7 @@ final class TabCardView: UIView {
     /// the one in the middle, as in the app switcher); otherwise dark mode's hairline, none in
     /// light. A split card draws it once around both halves.
     var restingEdge: (width: CGFloat, color: CGColor?) {
-        if isSelectedTab, marksSelection { return (Self.selectionWidth, Palette.accent.cgColor) }
+        if isSelectedTab, marksSelection { return (Self.selectionWidth, (isPrivateTab ? Palette.privateAccent : Palette.lagoon).cgColor) }
         guard traitCollection.userInterfaceStyle == .dark else { return (0, nil) }
         return (1, Palette.cardEdge.resolvedColor(with: traitCollection).cgColor)
     }

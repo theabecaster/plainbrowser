@@ -20,7 +20,7 @@ import UIKit
 /// offers the other kind).
 ///
 /// Private is a mode (docs/decisions.md, "Private as a clear mode on wide screens"): the list shows
-/// the shown mode's tabs only, and while private the whole column is Night, drawn dark. The mode
+/// the shown mode's tabs only, and while private the whole column is Pine, drawn dark. The mode
 /// changes in the tab switcher (its Private | Tabs) or from a menu; the sidebar has no switch of
 /// its own (owner, 2026-11-28: keep the main interface plain).
 public final class SideTabsViewController: UIViewController, UICollectionViewDelegate, UICollectionViewDelegateFlowLayout,
@@ -45,7 +45,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
     /// above Show Titles.
     private let footer = UIStackView()
     private let footerRule = UIView()
-    private let privateButton = SideActionRow(symbolName: "hand.raised", title: GalleryModeSwitch.privateTitle, prominent: false)
+    private let privateButton = SideActionRow(symbolName: Glyph.privateBrowsing.rawValue, title: GalleryModeSwitch.privateTitle, prominent: false)
     private let allTabsButton = SideActionRow(symbolName: "square.on.square", title: String(localized: "All Tabs"), prominent: false)
     private let moreButton = SideActionRow(symbolName: "ellipsis", title: String(localized: "More"), prominent: false)
     /// Show Titles (or Hide Titles) was tapped: the host widens the rail or brings it back.
@@ -251,12 +251,12 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
                 let toPrivate = !showsPrivate
                 completion([UIAction(
                     title: toPrivate ? String(localized: "New Private Tab") : String(localized: "New Tab"),
-                    image: UIImage(systemName: toPrivate ? "hand.raised" : "plus")
+                    image: UIImage(symbol: toPrivate ? Glyph.privateBrowsing.rawValue : "plus")
                 ) { [weak self] _ in self?.dataSource.newTab(private: toPrivate) }])
             },
         ])
         // No Private and Tabs rows (owner, 2026-11-28: keep the main interface plain): the tab
-        // switcher's Private | Tabs is the mode control, and the column's Night says private.
+        // switcher's Private | Tabs is the mode control, and the column's Pine says private.
         titlesButton.accessibilityIdentifier = "sideTabs.titles"
         titlesButton.addAction(UIAction { [weak self] _ in self?.onToggleTitles?() }, for: .primaryActionTriggered)
         titlesButton.translatesAutoresizingMaskIntoConstraints = false
@@ -400,18 +400,14 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         newTabButton.isHidden = !shown
     }
 
-    /// The column's look: Paper, or Night drawn dark while private, as the top bar's glass, so the
+    /// The column's look: Paper, or Pine drawn dark while private, as the top bar's glass, so the
     /// whole screen says which mode it is in. Set inside the chrome's mode change (`Motion.quick`).
     public func setPrivate(_ isPrivate: Bool) {
         loadViewIfNeeded()
         let style: UIUserInterfaceStyle = isPrivate ? .dark : .unspecified
         guard view.overrideUserInterfaceStyle != style else { return }
-        view.overrideUserInterfaceStyle = style
-        if isPrivate {
-            view.backgroundColor = Palette.privateBackground
-        } else {
-            Paper.apply(to: view)
-        }
+        view.setPrivateLook(isPrivate)
+        Paper.apply(to: view, private: isPrivate)
     }
 
     /// Reads the tabs again (a title, a selection, a close elsewhere) and shows what changed. A
@@ -433,7 +429,7 @@ public final class SideTabsViewController: UIViewController, UICollectionViewDel
         newTabButton.set(
             symbolName: "plus", title: showsPrivate ? String(localized: "New Private Tab") : String(localized: "New Tab")
         )
-        privateButton.setOn(showsPrivate, symbolName: "hand.raised", onSymbolName: "hand.raised.fill")
+        privateButton.setOn(showsPrivate, symbolName: Glyph.privateBrowsing.rawValue, onSymbolName: Glyph.privateMark.rawValue)
 
         let order = shown.map(\.id)
         var snapshot = NSDiffableDataSourceSnapshot<Int, UUID>()

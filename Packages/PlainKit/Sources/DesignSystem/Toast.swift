@@ -202,6 +202,7 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
         addGestureRecognizer(swipe)
         registerForTraitChanges([
             UITraitUserInterfaceStyle.self, UITraitAccessibilityContrast.self, UITraitPreferredContentSizeCategory.self,
+            PrivateLook.self,
         ]) { (view: ToastView, _: UITraitCollection) in
             view.color()
             view.setNeedsLayout()
@@ -237,10 +238,10 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
         NSLayoutConstraint.activate(fit(in: host.safeAreaLayoutGuide) + [bottomAnchor.constraint(equalTo: bottom, constant: -Spacing.s)])
     }
 
-    /// Private paper while a private tab is on screen.
+    /// Pine paper with a mint button while a private tab is on screen.
     public func setPrivate(_ isPrivate: Bool) {
         self.isPrivate = isPrivate
-        overrideUserInterfaceStyle = isPrivate ? .dark : .unspecified
+        setPrivateLook(isPrivate)
         color()
     }
 
@@ -248,7 +249,8 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
         let high = traitCollection.accessibilityContrast == .high
         // In the dark a step over the cards and bubbles it can cover, which are `paperCard` too.
         let card = traitCollection.userInterfaceStyle == .dark && !high ? Palette.surface : Palette.paperCard
-        paper.backgroundColor = isPrivate ? Palette.privateBarGround : card
+        // In private a step over Pine, which the start screen and the switcher under it are.
+        paper.backgroundColor = isPrivate ? Palette.paperCard : card
         paper.layer.borderWidth = high ? 1 : 0.5
         paper.layer.borderColor = (high ? Palette.paperHairline : Palette.cardEdge).resolvedColor(with: traitCollection).cgColor
         paper.layer.shadowColor = Palette.floatingShadow.resolvedColor(with: traitCollection).cgColor

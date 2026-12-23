@@ -82,7 +82,7 @@ extension BrowserViewController {
         }
         guard !isPrivate else {
             if items.isEmpty, focusUI.content.favorites.isEmpty {
-                items.append(.hint(String(localized: "Private tab: Plain keeps no history of the pages you visit here.")))
+                items.append(.hint(String(localized: "Private tab: Plain keeps no history of the pages you visit here."), isPrivate: true))
             }
             return items
         }

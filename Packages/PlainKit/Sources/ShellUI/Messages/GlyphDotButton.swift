@@ -7,7 +7,7 @@ import UIKit
 ///
 /// The dot lives in another view (`setDot(_:host:)`), held to the button by constraints: inside
 /// the pill's interactive glass a button's own content is drawn in the glass's adaptive style,
-/// which on Night turned the system red to a dark maroon (captures, 2026-12-07). The dot's holder
+/// which on Pine turned the system red to a dark maroon (captures, 2026-12-07). The dot's holder
 /// takes the button's opacity, so it fades with it.
 final class GlyphDotButton: UIButton {
     private let holder = UIView()

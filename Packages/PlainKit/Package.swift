@@ -74,7 +74,11 @@ let package = Package(
         .target(name: "PlainShared", dependencies: ["BrowserCore"]),
         // PerfSignposts: the paper tile's generation shows up in Instruments. BrowserCore: how long
         // and how wide a toast is (`FixedChoices`).
-        .target(name: "DesignSystem", dependencies: ["BrowserCore", "PerfSignposts"], swiftSettings: mainActorByDefault),
+        // Resources: Plain's own symbols, the private mark (Brand/tools/gen_private_symbol.swift).
+        .target(
+            name: "DesignSystem", dependencies: ["BrowserCore", "PerfSignposts"],
+            resources: [.process("Resources/Symbols.xcassets")], swiftSettings: mainActorByDefault
+        ),
 
         // The intro's music (docs/research/intro-sound.md): AVFAudio only, off the main thread. A
         // leaf the UI calls. Resources: the rendered clips, their manifest and notes (score.json)
@@ -93,7 +97,8 @@ let package = Package(
         // Layer 2: the web engine and what plugs into it.
         .target(
             name: "WebEngine",
-            dependencies: ["Storage", "BrowserCore", "PerfSignposts"],
+            // DesignSystem: the link menu's private symbol is Plain's own.
+            dependencies: ["Storage", "BrowserCore", "PerfSignposts", "DesignSystem"],
             swiftSettings: mainActorByDefault
         ),
         .target(

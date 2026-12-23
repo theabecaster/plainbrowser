@@ -2509,7 +2509,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             if presentedViewController !== pageSheet { endPageSheetShow() }
             return
         }
-        let controller = PageSheetController { [weak self] in
+        let isPrivate = currentTab?.isPrivate == true
+        let controller = PageSheetController(isPrivate: isPrivate) { [weak self] in
             self?.pageSheetModel(marks: self?.lastPageMarks) ?? PageSheetModel()
         }
         controller.onEditAddress = { [weak self, weak controller] in
@@ -2533,7 +2534,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
                 popover.permittedArrowDirections = [.up, .down]
                 // Arrow and card as one paper surface (PaperPopoverBackground), not a glass arrow
                 // and rim around a paper card.
-                popover.popoverBackgroundViewClass = PaperPopoverBackground.self
+                popover.popoverBackgroundViewClass = isPrivate ? PinePopoverBackground.self : PaperPopoverBackground.self
                 popover.delegate = controller
                 controller.fit(popover.adaptiveSheetPresentationController)
             }

@@ -73,7 +73,7 @@ struct StartScreenPlacementTests {
         start.restingInsets = UIEdgeInsets(top: 20, left: 0, bottom: 0, right: 0)
         start.chromeInsets = UIEdgeInsets(top: 0, left: 0, bottom: 64, right: 0)
         window.addSubview(start)
-        start.setShortcuts([.init(id: "private", title: "Private Tab", symbol: "hand.raised") {}])
+        start.setShortcuts([.init(id: "private", title: "Private Tab", symbol: "plain.private") {}])
         start.setOffer(.init(
             message: DefaultBrowserPrompts.cardMessage, buttonTitle: DefaultBrowserPrompts.cardButtonTitle,
             buttonID: "offer", closeID: "close", action: {}, close: {}

@@ -152,7 +152,7 @@ final class TopBand: UIView {
         let text = NSMutableAttributedString()
         if isPrivate {
             let configuration = UIImage.SymbolConfiguration(font: font, scale: .small)
-            if let symbol = UIImage(systemName: "hand.raised.fill", withConfiguration: configuration)?
+            if let symbol = UIImage(symbol: Glyph.privateMark.rawValue, withConfiguration: configuration)?
                 .withTintColor(Palette.privateAccent, renderingMode: .alwaysOriginal) {
                 let mark = NSTextAttachment(image: symbol)
                 mark.bounds = CGRect(
@@ -181,9 +181,9 @@ final class TopBand: UIView {
         accessibilityValue = text.string.replacingOccurrences(of: "\u{FFFC} ", with: "")
     }
 
-    /// The glass tint: Paper, or Night while a private tab is on screen, drawn dark
+    /// The glass tint: Paper, or Pine while a private tab is on screen, drawn dark
     /// like the pill and the buttons (`AddressPill.setPrivate`): glass picks light or dark content
-    /// from what is behind it, so over a white page it would draw the host dark on Night.
+    /// from what is behind it, so over a white page it would draw the host dark on Pine.
     func setPrivate(_ isPrivate: Bool) {
         let effect = UIGlassEffect(style: .regular)
         effect.tintColor = isPrivate ? Palette.privateBandGlassTint : Palette.bandGlassTint
@@ -192,7 +192,7 @@ final class TopBand: UIView {
         capsule.tintColor = isPrivate ? Palette.privateGlassTint : Palette.glassTint
         hostCapsule.effect = capsule
         let style: UIUserInterfaceStyle = isPrivate ? .dark : .unspecified
-        overrideUserInterfaceStyle = style
+        setPrivateLook(isPrivate)
         glass.overrideUserInterfaceStyle = style
         hostCapsule.overrideUserInterfaceStyle = style
         accessibilityLabel = isPrivate ? Self.privateLabel : Self.label

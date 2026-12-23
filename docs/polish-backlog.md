@@ -660,3 +660,12 @@ Kept for the record, not to pick up: nothing here can be done with what the plat
   2026-12-23, open; the same before that change): where the pill rests is measured once, as the
   opening starts, so the rest of that one motion runs from the old screen's place. It ends right, and
   the close measures again. Fix: `layOutSearchSheet` measures again while opening, as while closing.
+
+- **A rounded shape under the clock with the sidebar open** (private-look, 2026-12-22, lead accepted):
+  on the Duo's inner screen, one row of chrome (74 pt), a capsule about 107 pt wide around the status
+  items (x 821-928) reaches about 1 pt below the bar's edge: a small dent in it, clear on Pine, faint on
+  Paper. Not Plain's: no view of ours is placed there (every glass view, the band and the page's edge
+  effect, which is off under the top bar, checked in code); it follows the status items, so it reads as
+  the system's own backing for them. It was there in the old grey private look too. With the tab row shown the bar is taller and it does not show.
+  Fix if wanted: a bar that ends a few points lower there. Proof:
+  build/private-look-proof/round3-duo/pl-10-sidebar-private.png.

@@ -230,7 +230,7 @@ public final class TabGalleryTransition {
 
         wrapper.clipsToBounds = true
         wrapper.layer.cornerCurve = .continuous
-        wrapper.layer.borderColor = border.color ?? Palette.accent.cgColor
+        wrapper.layer.borderColor = border.color ?? Palette.accent.resolvedColor(with: container.traitCollection).cgColor
         wrapper.backgroundColor = Palette.surface
         // The page keeps the page's appearance over the gallery's always-dark views: its paper is
         // the page's paper.

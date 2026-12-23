@@ -369,7 +369,7 @@ final class AddressPill: UIView {
         rim.alpha = 0
         addSubview(rim)
         resolveColors()
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (pill: AddressPill, _) in pill.resolveColors() }
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, PrivateLook.self]) { (pill: AddressPill, _) in pill.resolveColors() }
         registerForTraitChanges([UITraitDisplayScale.self]) { (pill: AddressPill, _) in pill.displayScaleChanged() }
 
         let radius = ChromeGeometry.pillHeight / 2
@@ -1277,7 +1277,7 @@ final class AddressPill: UIView {
         let keep = compact.map { Self.warningPrefixLength($0) } ?? 0
         // With the word, the host cut at its head; when that leaves fewer than ten of its
         // characters, or when even the shortest cut does not fit beside it, the word gives its
-        // room to the host (the mark and the Night glass still say private; design review, round 3).
+        // room to the host (the mark and the Pine glass still say private; design review, round 3).
         func fitted(_ plain: NSAttributedString, keep: Int, word: Bool) -> (text: NSAttributedString, kept: Int, fits: Bool) {
             let hostLength = plain.length - keep
             let characters = plain.string as NSString
@@ -1527,8 +1527,8 @@ final class AddressPill: UIView {
     /// Page Appearance shows for VoiceOver: placed, and whole (a tap reaches it only then).
     private var darkPagesShown: Bool { showsDarkPages && reloadFade == 1 }
 
-    /// Bubbles in the ink (Night: the private glyph's light), as Reload; selected, filled in the
-    /// accent (Horizon on Night), as the side pane's chosen segment is the section on screen.
+    /// Bubbles in the ink (Pine: the private glyph's light), as Reload; selected, filled in the
+    /// accent (Pine's mint ink), as the side pane's chosen segment is the section on screen.
     private func applyMessagesLook(_ button: UIButton) {
         let selected = messagesFace == .selected
         let color: UIColor = selected ? (isPrivateTint ? Palette.privateAccent : Palette.accentOnGlass) : reloadTint
@@ -1593,7 +1593,7 @@ final class AddressPill: UIView {
         applyCommentsTint(button)
     }
 
-    /// The ink, as Reload; on Night, fixed in every state.
+    /// The ink, as Reload; on Pine, fixed in every state.
     private func applyCommentsTint(_ button: UIButton) {
         let color = reloadTint
         button.configuration?.baseForegroundColor = color
@@ -1619,7 +1619,7 @@ final class AddressPill: UIView {
     }
 
     /// Outline in the ink while the code is not saved (an action, as Site Comments); filled in the
-    /// accent once saved (Horizon on Night), the state the save left, as Messages' selected glyph
+    /// accent once saved (Pine's mint ink), the state the save left, as Messages' selected glyph
     /// and the chat strip's saved glyph are. VoiceOver names the action or the state.
     private func applyPackageLook(_ button: UIButton) {
         // Leaving, it keeps the face it had (a saved box fades as a saved box).
@@ -1642,7 +1642,7 @@ final class AddressPill: UIView {
     // MARK: Listen to Page
 
     /// The Listen glyph (`ControlRules.pillListen`): `headphones`, the page sheet's row's symbol,
-    /// in the accent while the voice reads (Horizon on Night) and in the ink while it is paused. A
+    /// in the accent while the voice reads (Pine's mint ink) and in the ink while it is paused. A
     /// tap opens the controls (the shell's menu: Previous Paragraph, Pause or Play, Next Paragraph, Speed, Stop
     /// Listening). After Messages, before the page's own glyphs: it is about what the app is doing
     /// now, and it never yields its room (the voice must always be in reach).
@@ -1688,7 +1688,7 @@ final class AddressPill: UIView {
         applyListenTint(button)
     }
 
-    /// Accent while it reads (Horizon on Night: the private chrome's one warm light), the ink
+    /// Accent while it reads (Pine's mint ink: the private chrome's one light), the ink
     /// while paused, as Page Appearance's glyph is in the accent while Plain changes the page.
     private func applyListenTint(_ button: UIButton) {
         // Leaving, it keeps the face it had (a playing disc fades as a disc, not as paused).
@@ -1734,7 +1734,7 @@ final class AddressPill: UIView {
     }
 
     /// The glyph's colour: the ink for Off; while Plain changes the page, Lagoon on Paper glass
-    /// and Horizon on Night (a private tab), the private chrome's one warm light, never Lagoon's
+    /// and Pine's mint ink (a private tab), the private chrome's one light, never Lagoon's
     /// blue on it.
     private func applyPageAppearanceTint(_ appearance: PageAppearance) {
         darkPagesButton.configuration?.baseForegroundColor = appearance == .off
@@ -1964,7 +1964,7 @@ final class AddressPill: UIView {
     }
 
     private func resolveColors() {
-        // Private: one quiet Horizon rim, not the mint-to-Lagoon gradient (design review: the
+        // Private: one quiet rim of Pine's ink, not the mint-to-Lagoon gradient (design review: the
         // gradient was the one thing on the private chrome closest to a generic look).
         let colors = isPrivateTint ? Palette.privateFocusRim : Palette.focusRim
         rim.gradient.colors = colors.map { $0.resolvedColor(with: traitCollection).cgColor }
@@ -2070,7 +2070,7 @@ final class AddressPill: UIView {
         return privateMarked(text, onPage: url != nil, style: style)
     }
 
-    /// `text` after the private mark (and the word Private on a page), in the night's colors, at
+    /// `text` after the private mark (and the word Private on a page), in the dark style's colors, at
     /// the host's text style (`hostStyle`): the compact pill's subheadline, else the body.
     private static func privateMarked(_ text: NSAttributedString, onPage: Bool, style: UIFont.TextStyle) -> NSAttributedString {
         let marked = NSMutableAttributedString(attachment: privateMark(style: style))
@@ -2085,7 +2085,7 @@ final class AddressPill: UIView {
             ))
             marked.append(NSAttributedString(string: "  ", attributes: [.foregroundColor: Palette.privateAccent]))
         }
-        // The night's text colors, fixed: the private glass is always dark, whatever the glass
+        // The dark style's text colors, fixed: the private glass is always dark, whatever the glass
         // decides from the page behind it.
         let dark = UITraitCollection(userInterfaceStyle: .dark)
         let light = NSMutableAttributedString(attributedString: text)
@@ -2113,9 +2113,9 @@ final class AddressPill: UIView {
     /// The private mark at the pill's text size, in the private accent, centered on the capitals.
     private static func privateMark(style: UIFont.TextStyle) -> NSTextAttachment {
         let font = UIFont.preferredFont(forTextStyle: style, compatibleWith: cappedTraits)
-        return sharedAttachment("hand.raised.fill \(font.fontName) \(font.pointSize)") {
+        return sharedAttachment("\(Glyph.privateMark.rawValue) \(font.fontName) \(font.pointSize)") {
             let configuration = UIImage.SymbolConfiguration(font: font, scale: .small)
-            guard let symbol = UIImage(systemName: "hand.raised.fill", withConfiguration: configuration)?
+            guard let symbol = UIImage(symbol: Glyph.privateMark.rawValue, withConfiguration: configuration)?
                 .withTintColor(Palette.privateAccent, renderingMode: .alwaysOriginal) else { return NSTextAttachment() }
             let attachment = NSTextAttachment(image: symbol)
             attachment.bounds = CGRect(
@@ -2203,7 +2203,7 @@ final class AddressPill: UIView {
         texts.resting = Self.hostText(
             for: url, query: query, lead: lead, placeholder: placeholder, isPrivate: isPrivateTint, style: hostStyle, siteAlone: siteAlone
         )
-        let compact = Self.compactLeadText(for: url, lead: lead, font: hostLabel.font, onNight: isPrivateTint, siteAlone: siteAlone)
+        let compact = Self.compactLeadText(for: url, lead: lead, font: hostLabel.font, onPine: isPrivateTint, siteAlone: siteAlone)
         if isPrivateTint, url != nil {
             texts.privateUnmarked = Self.hostText(for: url, query: query, lead: lead, placeholder: placeholder, siteAlone: siteAlone)
             texts.privateCompactUnmarked = compact
@@ -2220,11 +2220,11 @@ final class AddressPill: UIView {
     /// words: the lead's symbol, then the host, so the mode stays said and the host whole (the
     /// head cut read "…ader — longwalk.example" beside the Messages glyph: store screenshots,
     /// 2026-12-07). The symbol is the lead's own (`Glyph.reader`, `.translate`, `.insecure`), as
-    /// its menu item shows it. Nil without a lead word. `onNight`: the symbol in the night's
+    /// its menu item shows it. Nil without a lead word. `onPine`: the symbol in the dark
     /// secondary colour, as `privateMarked` gives the text (an image keeps the colour it was
     /// drawn in, so the light one read dark on the private glass).
     static func compactLeadText(
-        for url: URL?, lead: PillLead?, font: UIFont, onNight: Bool = false, siteAlone: Bool = false
+        for url: URL?, lead: PillLead?, font: UIFont, onPine: Bool = false, siteAlone: Bool = false
     ) -> NSAttributedString? {
         let glyph: Glyph
         switch lead {
@@ -2239,12 +2239,12 @@ final class AddressPill: UIView {
         let symbol = UIImage(
             systemName: glyph.rawValue, withConfiguration: UIImage.SymbolConfiguration(font: font, scale: .small)
         )?.withTintColor(
-            onNight ? Palette.textSecondary.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark)) : Palette.textSecondary,
+            onPine ? Palette.textSecondary.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark)) : Palette.textSecondary,
             renderingMode: .alwaysOriginal
         )
         let text = NSMutableAttributedString()
         if let symbol {
-            let attachment = sharedAttachment("\(glyph.rawValue) \(font.fontName) \(font.pointSize) \(onNight)") { NSTextAttachment(image: symbol) }
+            let attachment = sharedAttachment("\(glyph.rawValue) \(font.fontName) \(font.pointSize) \(onPine)") { NSTextAttachment(image: symbol) }
             text.append(NSAttributedString(attachment: attachment))
         }
         text.append(NSAttributedString(string: " ", attributes: [.foregroundColor: Palette.textPrimary]))
@@ -2258,7 +2258,7 @@ final class AddressPill: UIView {
         if scrim.isHidden == shown { scrim.isHidden = !shown }
     }
 
-    /// Paper glass, or the private look while a private tab is on screen: Night glass drawn
+    /// Paper glass, or the private look while a private tab is on screen: Pine glass drawn
     /// dark (light text), the private mark before the host and in the field, and a dark keyboard
     /// that predicts and rewrites nothing (docs/decisions.md, "Private mode you can't miss").
     func setPrivate(_ isPrivate: Bool) {
@@ -2267,9 +2267,9 @@ final class AddressPill: UIView {
         effect.isInteractive = true
         glass.effect = effect
         scrim.isPrivate = isPrivate
-        overrideUserInterfaceStyle = isPrivate ? .dark : .unspecified
+        setPrivateLook(isPrivate)
         // On the effect view too: glass picks light or dark content from what is behind it, and
-        // over a white page it drew dark text on Night. Set there, it stays dark.
+        // over a white page it drew dark text on Pine. Set there, it stays dark.
         glass.overrideUserInterfaceStyle = overrideUserInterfaceStyle
         accessibilityLabel = isPrivate ? PillWords.privateAddress : PillWords.address
         resolveColors()
@@ -2280,7 +2280,7 @@ final class AddressPill: UIView {
         hostLabel.lineBreakMode = isPrivate ? .byTruncatingMiddle : .byTruncatingHead
         display(url: url, notSecure: notSecure)
         // The field itself too: on the search sheet it sits over the paper card, so its own
-        // controls (Dictate, Browse for Me) would take the card's light style on Night.
+        // controls (Dictate, Browse for Me) would take the card's light style on Pine.
         textField.overrideUserInterfaceStyle = isPrivate ? .dark : .unspecified
         // The field's text too, fixed light on the always-dark private glass.
         textField.textColor = isPrivate ? .white : Palette.textPrimary
@@ -2326,7 +2326,7 @@ final class AddressPill: UIView {
 
     /// The private mark at the field's leading edge while it edits in a private tab.
     private func makeFieldMark() -> UIView {
-        let mark = UIImageView(image: UIImage(systemName: "hand.raised.fill"))
+        let mark = UIImageView(image: UIImage(glyph: .privateMark))
         mark.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: hostStyle, scale: .small)
         mark.tintColor = Palette.privateAccent
         mark.contentMode = .center
@@ -2684,7 +2684,7 @@ final class AddressPill: UIView {
         if reloadButton.isUserInteractionEnabled != interactive { reloadButton.isUserInteractionEnabled = interactive }
     }
 
-    /// `reloadTint` as the glyph's colour; on Night, fixed in every state (`makeReloadButton`).
+    /// `reloadTint` as the glyph's colour; on Pine, fixed in every state (`makeReloadButton`).
     private func applyReloadTint(_ button: UIButton) {
         let color = reloadTint
         button.configuration?.baseForegroundColor = color
@@ -2694,7 +2694,7 @@ final class AddressPill: UIView {
     private func makeReloadButton() -> UIButton {
         var configuration = UIButton.Configuration.plain()
         // Semibold at the text size: the bar's glyphs are medium at 19 pt, and a medium stroke at
-        // the body size read thinner, so dimmer, than theirs beside it, most on Night (design
+        // the body size read thinner, so dimmer, than theirs beside it, most on Pine (design
         // review 2026-12-01). One stroke weight across the row.
         configuration.preferredSymbolConfigurationForImage = Self.reloadSymbol(compact: isSkinny)
         configuration.baseForegroundColor = reloadTint

@@ -62,4 +62,24 @@ struct SearchSheetGeometryTests {
         let move = SearchSheetGeometry.transform(open: open, rest: open.offsetBy(dx: 0, dy: 400), progress: 0)
         #expect(move.a == 1 && move.d == 1 && move.ty == 400)
     }
+
+    @Test func whatTakesAnothersPlaceComesOnceItIsGone() {
+        for step in 0...100 {
+            let p = CGFloat(step) / 100
+            let words = SearchSheetGeometry.words(progress: p)
+            #expect(words.host == 0 || words.field == 0, "the site and the address never both show: \(p)")
+            #expect(SearchSheetGeometry.barAlpha(progress: p) == 0 || SearchSheetGeometry.cancelAlpha(progress: p) == 0)
+            // Nor on the straight line to the curve's next point.
+            let next = p + 0.137
+            #expect(words.host == 0 || SearchSheetGeometry.words(progress: next).field == 0, "\(p)")
+            #expect(SearchSheetGeometry.barAlpha(progress: p) == 0 || SearchSheetGeometry.cancelAlpha(progress: next) == 0, "\(p)")
+            let handles = SearchSheetGeometry.handles(progress: p)
+            #expect(handles.bar == 0 || SearchSheetGeometry.handles(progress: next).sheet == 0, "one handle: \(p)")
+        }
+        #expect(SearchSheetGeometry.handles(progress: 0) == (1, 0))
+        #expect(SearchSheetGeometry.handles(progress: 1) == (0, 1))
+        #expect(SearchSheetGeometry.words(progress: 0) == (1, 0))
+        #expect(SearchSheetGeometry.words(progress: 1) == (0, 1))
+        #expect(SearchSheetGeometry.cancelAlpha(progress: 1) == 1)
+    }
 }

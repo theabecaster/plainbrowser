@@ -261,6 +261,12 @@ its place (`quickSpring`, no bounce), what is new fades in where it belongs (`su
 on from what is on screen. Reduce Motion: fades only. The disc is 40 pt at the default text size, 36 in the 44 pt field of a top bar (34
 at the smallest), always 4 pt or more inside the field's edge, and the glyphs are 0.41 of it.
 
+**Opening the field, what takes another's place comes once it is gone** (`SearchSheetGeometry`): the
+site's name fades out and then the address fades in, and under a top bar the bar's buttons fade out
+and then Cancel fades in. Its border grows from the finger with the sheet's progress (`FocusRim`).
+Closing runs the border, the bar and Cancel
+backwards; the site's name is back at once.
+
 ### 4.3 Interruptions
 
 - Every move starts from what is on screen (`.beginFromCurrentState`, `SpringDriver`, SwiftUI's

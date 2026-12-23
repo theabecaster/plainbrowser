@@ -20939,3 +20939,29 @@ Horizon's sideways turn for profiles.
   (`HapticCue`) stays with the splash and the intro: Apple documents no effect of that switch on it.
   Turned back, dropped or covered, the taps still ahead are cancelled; one the main thread is too late
   for is dropped.
+
+## The search field's border comes in from the finger (owner, 2026-12-22; field-focus-motion)
+
+Owner: he likes the gradient border and wants it to animate in like the "nice premium feeling
+borders". Three were filmed on iPhone 17 and both Duo screens, light, dark and private: a line drawn
+round the field, a soft bloom, and a glint running along the border.
+
+- **The bloom.** It comes out of the place touched, softly, to both ends, and is whole as the field
+  arrives. The drawn line's open gap catches the eye every time, and the glint is a hard white bar on
+  dark. This is seen many times a day, so the quiet one wins. No loop, no haptic, and at rest it is the
+  same plain stroke as before.
+- **It costs the opening nothing on the main thread.** The border is masked by a stretched one-row
+  picture made with the bar. `RenderedMotion` plays that mask with the sheet's own progress, so
+  closing runs it backwards from wherever it is. The mask is off at rest.
+- **Reduce Motion and Low Power:** the plain fade. **Increase Contrast:** the whole border at once.
+- **The words take turns.** The site's name goes, then the address comes; under a top bar the bar's
+  buttons go, then Cancel comes. Before, the address jumped in before anything moved, and Cancel
+  stood over the leaving buttons. Closing, the name is back at once: the address would run under the
+  page's glyphs.
+- **Stop fades in where it stands.** On a new tab's first load the button was made while the field
+  closed, with no place yet, and the next animated layout slid it over the name from the corner. It has
+  its place as it is made, and waits for the close to end.
+- **The leaving name keeps its resting form,** and Reload fades with it in its place. Reload's room, free
+  at once, let the phone's "⚠ host" become "Not Secure — host" for a few pictures.
+- **One handle.** The bar's goes before the sheet's comes, and back. The two stood over each other.
+- **Reduce Motion really fades.** The crossfade also animated the sheet's move, so it still rode up.

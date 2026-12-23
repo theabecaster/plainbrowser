@@ -266,7 +266,12 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         Paper.apply(to: view)
         view.tintColor = Palette.accent
         // The switcher shows the status items whatever the bar behind it is doing.
-        tabsUI.onGalleryChange = { [weak self] in self?.reconcileStatusItems() }
+        tabsUI.onGalleryChange = { [weak self] in
+            guard let self else { return }
+            reconcileStatusItems()
+            // The pane under the clock is put away, or back (`isSidePanePutAway`).
+            if sidePaneUI.holdsStatusItems { setNeedsStatusBarAppearanceUpdate() }
+        }
         startPrivateLock()
         installAutoFill()
         defer { updateStartScreen() }
@@ -1033,7 +1038,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// Light over the private start screen, which is always drawn dark; otherwise the system's,
     /// also where the side pane's paper is under the status items (`holdsStatusItems`).
     override public var preferredStatusBarStyle: UIStatusBarStyle {
-        tabsUI.prefersLightStatusBar && !sidePaneUI.holdsStatusItems ? .lightContent : .default
+        tabsUI.prefersLightStatusBar && !(sidePaneUI.holdsStatusItems && !isSidePanePutAway) ? .lightContent : .default
     }
 
     /// Hidden while the top bar is collapsed where the status items share its row (the Duo's

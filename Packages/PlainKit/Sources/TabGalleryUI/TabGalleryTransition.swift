@@ -266,6 +266,14 @@ public final class TabGalleryTransition {
         animate(to: destination)
     }
 
+    /// Puts what moves (the page, the cards held above it) under `sibling`, a view of the same
+    /// container: the shell's side pane, which leaves and comes back over the page.
+    public func moveBelow(_ sibling: UIView) {
+        guard !isFinished, sibling.superview === container else { return }
+        container.insertSubview(wrapper, belowSubview: sibling)
+        if let heldClip { container.insertSubview(heldClip, belowSubview: sibling) }
+    }
+
     /// Turns around mid-flight, from where it is on screen.
     public func reverse() {
         guard !isFinished else { return }

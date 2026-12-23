@@ -40,7 +40,7 @@ struct AddFriendsView: View {
         }
         .listStyle(.insetGrouped)
         .tint(Style.ink)
-        .paperSheet()
+        .paperList()
         .modifier(AddFriendsTitle(onDone: onDone))
         // Under Reduce Motion the rows take their places at once inside a crossfade, and nothing
         // slides (docs/ui-motion.md §4.4).

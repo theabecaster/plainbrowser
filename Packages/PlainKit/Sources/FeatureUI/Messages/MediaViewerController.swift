@@ -70,7 +70,8 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     private let pageGap: CGFloat = 20
     private var chromeHidden = false
     /// A playing video's controls, at the foot: they show and hide with the top bar.
-    private let videoRow = VideoRow()
+    /// Made at the first Play: opening a photo pays nothing for it.
+    private var videoRow: VideoRow?
     /// Hides the chrome a while after the last touch, as long as a video plays.
     private var chromeLeaves: Task<Void, Never>?
     private var didOpen = false
@@ -185,6 +186,19 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         titles.spacing = 1
         titles.isAccessibilityElement = true
         titles.accessibilityTraits = .header
+        // On a plate, as the buttons beside it: read over any picture, in light and dark.
+        titles.maximumContentSizeCategory = .accessibilityMedium
+        titles.isLayoutMarginsRelativeArrangement = true
+        titles.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 4, leading: 14, bottom: 4, trailing: 14)
+        titles.backgroundColor = Palette.paperCard
+        titles.layer.cornerCurve = .continuous
+        titles.layer.cornerRadius = Metrics.tapTarget / 2
+        titles.layer.borderWidth = 0.5
+        let rim = { [weak titles] (traits: UITraitCollection) in
+            titles?.layer.borderColor = Palette.paperHairline.resolvedColor(with: traits).cgColor
+        }
+        rim(traitCollection)
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (viewer: MediaViewerController, _) in rim(viewer.traitCollection) }
         let trailing = UIStackView(arrangedSubviews: [saveButton, shareButton])
         trailing.spacing = Spacing.s
         for view in [closeButton, titles, trailing] {
@@ -208,20 +222,9 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
             titles.leadingAnchor.constraint(greaterThanOrEqualTo: closeButton.trailingAnchor, constant: Spacing.s),
             titles.trailingAnchor.constraint(lessThanOrEqualTo: trailing.leadingAnchor, constant: -Spacing.s),
         ])
-        videoRow.translatesAutoresizingMaskIntoConstraints = false
-        videoRow.used = { [weak self] in self?.stayAWhile() }
         for name in [UIAccessibility.voiceOverStatusDidChangeNotification, UIAccessibility.switchControlStatusDidChangeNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(assistanceChanged), name: name, object: nil)
         }
-        view.addSubview(videoRow)
-        let width = videoRow.widthAnchor.constraint(equalTo: view.safeAreaLayoutGuide.widthAnchor, constant: -Spacing.m * 2)
-        width.priority = .defaultHigh
-        NSLayoutConstraint.activate([
-            width,
-            videoRow.widthAnchor.constraint(lessThanOrEqualToConstant: CGFloat(FixedChoices.messagesVideoRowWidth)),
-            videoRow.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
-            videoRow.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -Spacing.s),
-        ])
         closeButton.addAction(UIAction { [weak self] _ in self?.close() }, for: .primaryActionTriggered)
         shareButton.addAction(UIAction { [weak self] _ in self?.share() }, for: .primaryActionTriggered)
         saveButton.addAction(UIAction { [weak self] _ in self?.save() }, for: .primaryActionTriggered)
@@ -471,7 +474,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     }
 
     #if DEBUG
-    var chromeShownForTest: Bool { !chromeHidden && !videoRow.isHidden }
+    var chromeShownForTest: Bool { !chromeHidden && rowIsUp }
     func tapForTest() { tapped() }
     var chromeLeavesForTest: Bool { chromeLeaves != nil }
     var isOpeningForTest: Bool { opening || !didOpen }
@@ -631,8 +634,33 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         get { topBar.alpha }
         set {
             topBar.alpha = newValue
-            videoRow.alpha = newValue
+            videoRow?.alpha = newValue
         }
+    }
+
+    private func makeVideoRow() -> VideoRow {
+        let videoRow = VideoRow()
+        videoRow.translatesAutoresizingMaskIntoConstraints = false
+        videoRow.alpha = topBar.alpha
+        videoRow.used = { [weak self] in self?.stayAWhile() }
+        view.addSubview(videoRow)
+        let width = videoRow.widthAnchor.constraint(equalTo: view.safeAreaLayoutGuide.widthAnchor, constant: -Spacing.m * 2)
+        width.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            width,
+            videoRow.widthAnchor.constraint(lessThanOrEqualToConstant: CGFloat(FixedChoices.messagesVideoRowWidth)),
+            videoRow.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
+            videoRow.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -Spacing.s),
+        ])
+        self.videoRow = videoRow
+        return videoRow
+    }
+
+    /// The row is up (its video is open), whether the chrome shows or not.
+    private var rowIsUp: Bool { videoRow?.isHidden == false }
+    private func isOnRow(_ gesture: UIGestureRecognizer, slack: CGFloat = 0) -> Bool {
+        guard rowIsUp, let videoRow else { return false }
+        return videoRow.bounds.insetBy(dx: 0, dy: -slack).contains(gesture.location(in: videoRow))
     }
 
     @objc private func tapped() {
@@ -658,7 +686,9 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
             playingPage = nil
         }
         let playback = playingPage?.playback
-        if videoRow.playback !== playback { videoRow.playback = playback } else { videoRow.update() }
+        if let row = videoRow ?? (playback == nil ? nil : makeVideoRow()) {
+            if row.playback !== playback { row.playback = playback } else { row.update() }
+        }
         let runs = playback?.isRunning == true
         guard runs != videoRuns else { return }
         videoRuns = runs
@@ -675,7 +705,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         guard videoRuns, !chromeHidden else { return }
         chromeLeaves = Task { [weak self] in
             try? await Task.sleep(for: .seconds(FixedChoices.messagesVideoControlsStay))
-            guard !Task.isCancelled, let self, self.videoRuns, !self.closing, !self.videoRow.isDragging,
+            guard !Task.isCancelled, let self, self.videoRuns, !self.closing, self.videoRow?.isDragging != true,
                   self.presentedViewController == nil, !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isSwitchControlRunning else { return }
             self.showChrome(false)
         }
@@ -752,7 +782,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     }
 
     private lazy var toast = ToastView()
-    private var toastFoot: NSLayoutYAxisAnchor { videoRow.isHidden ? view.safeAreaLayoutGuide.bottomAnchor : videoRow.topAnchor }
+    private var toastFoot: NSLayoutYAxisAnchor { rowIsUp ? videoRow!.topAnchor : view.safeAreaLayoutGuide.bottomAnchor }
 
     // MARK: Swipe down to close (ui-motion §4.1, rule 7)
 
@@ -760,14 +790,14 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         if gestureRecognizer is UITapGestureRecognizer {
             // A tap on the chrome's buttons is theirs.
             return chromeHidden || !topBar.bounds.contains(gestureRecognizer.location(in: topBar))
-                && (videoRow.isHidden || !videoRow.bounds.contains(gestureRecognizer.location(in: videoRow)))
+                && !isOnRow(gestureRecognizer)
         }
         guard gestureRecognizer === dismissPan else { return true }
         guard !closing, !opening else { return false }
         let page = pages.cellForItem(at: IndexPath(item: index, section: 0)) as? MediaViewerPage
         guard page?.isZoomed != true else { return false }
         // A finger on the row moves the time.
-        if !videoRow.isHidden, !chromeHidden, videoRow.bounds.insetBy(dx: 0, dy: -Spacing.s).contains(dismissPan.location(in: videoRow)) { return false }
+        if !chromeHidden, isOnRow(dismissPan, slack: Spacing.s) { return false }
         let velocity = dismissPan.velocity(in: view)
         return velocity.y > 0 && abs(velocity.y) > abs(velocity.x) * 1.2
     }
@@ -1183,7 +1213,8 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
     }
 
     fileprivate func play() {
-        guard let item, let host = host as? MediaViewerController, let file = host.file(of: item), playback == nil, !isCovered else { return }
+        let viewer = host as? MediaViewerController
+        guard let item, let file = viewer?.file(of: item) ?? item.media.file, playback == nil, !isCovered else { return }
         // Covered since the page last asked: the tap plays nothing.
         guard mayStart?(item.media.id) ?? true else { return clearCovered() }
         let video = VideoPlayback(file: file, seconds: item.media.durationSeconds, pictureInPicture: !item.isHidden)
@@ -1197,7 +1228,7 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
         playButton.isHidden = true
         Signposts.signposter.emitEvent(Signposts.messagesViewerAction, "play")
         video.play()
-        host.playbackChanged(of: self)
+        viewer?.playbackChanged(of: self)
         if let movie = video.item { watch(movie, from: file) }
     }
 

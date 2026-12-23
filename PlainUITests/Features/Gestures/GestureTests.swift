@@ -549,17 +549,34 @@ final class GestureTests: XCTestCase {
         // Proves the page stays: nothing to wait for.
         pause(0.8)
         XCTAssertEqual(heading.frame.minY, stuck, accuracy: 2, "the lost end holds the page's scroll back")
-        // The Duo's system bar is outside the browser's view, so its buttons still work, as the
-        // owner saw. The phone bar is inside it, and as stuck as the page.
-        if !app.hasPhoneBar() {
-            app.buttons["more"].firstMatch.tap()
-            XCTAssertTrue(app.buttons["pageSheet.address"].firstMatch.waitFor(timeout: 3), "the bar's buttons work")
+        // The Duo's system bar (its buttons in a column) is outside the browser's view, so they
+        // still work, as the owner saw. The phone bar and the top bar are inside it, and as stuck
+        // as the page.
+        let more = app.buttons["more"].firstMatch, sheet = app.buttons["pageSheet.address"].firstMatch
+        let systemBar = app.tabsButton.exists && abs(app.tabsButton.frame.midX - more.frame.midX) < 2
+        more.tap()
+        if systemBar {
+            XCTAssertTrue(sheet.waitFor(timeout: 3), "the system bar's buttons work")
             app.tapOutsideOverlay()
+        } else {
+            // Proves nothing opens: nothing to wait for.
+            pause(0.8)
+            XCTAssertFalse(sheet.exists, "the lost end holds Plain's own bar back too")
         }
         leaveAppAndReturn(app)
         let top = heading.frame.minY
         scrollUp()
         wait({ heading.frame.minY < top - 50 }, "a page scrolls after the return")
+        app.buttons["more"].firstMatch.tap()
+        XCTAssertTrue(sheet.waitFor(timeout: 3), "the bar's buttons work after the return")
+        app.tapOutsideOverlay()
+        // The top bar's strip, where the screen has one: the opener's tab comes at a tap.
+        let strip = app.otherElements["tabStrip"].descendants(matching: .any).matching(identifier: "stripTab")
+        if strip.count > 1 {
+            XCTAssertTrue(sheet.waitForNonExistence(timeout: 3), "the sheet closes")
+            strip.element(boundBy: 0).tap()
+            app.waitForPage("Long Opener")
+        }
     }
 
     /// In a right-to-left layout the edges mirror with the reading direction: the swipe back to

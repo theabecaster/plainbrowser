@@ -42,13 +42,15 @@ struct SwitcherEmptySpaceTests {
         }
     }
 
-    /// No tabs in the mode on screen: the empty space does nothing, and Done goes back to its start
-    /// screen, in its mode.
+    /// No tabs in the mode on screen, and one in the other (with nothing open at all the phone has no
+    /// switcher): the empty space does nothing, and Done goes back to its start screen, in its mode.
     @Test(arguments: [false, true], Way.allCases)
     func noTabsInTheModeOnScreenStays(isPrivate: Bool, way: Way) async throws {
         for width in Walk.Width.allCases {
             let (browser, window) = try await Walk.makeHost(width: width, layout: .above)
             defer { Walk.tearDown(browser, in: window) }
+            browser.openNewTab(private: !isPrivate)
+            await rest(browser)
             browser.openNewTab(private: isPrivate)
             await rest(browser)
             browser.closeTab(try #require(browser.currentTab), offer: .toast)
@@ -150,6 +152,33 @@ struct SwitcherEmptySpaceTests {
         if hasPrivateTabs { await gone(browser) } else { await rest(browser) }
         #expect(browser.isShowingGallery == !hasPrivateTabs)
         #expect(browser.currentTab === tab)
+    }
+
+    /// Under the private shield (the cover here, the locked screen in the same window) the switcher's
+    /// empty space gets no touch: every point is the shield's, in a window over the browser's.
+    @Test func underTheShieldTheEmptySpaceGetsNoTouch() async throws {
+        let (browser, window) = try await Walk.makeHost(width: .phone, layout: .above)
+        defer { Walk.tearDown(browser, in: window) }
+        if window.windowScene == nil {
+            window.windowScene = UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first
+        }
+        browser.openNewTab(private: true)
+        await rest(browser)
+        browser.openNewTab(private: false)
+        await rest(browser)
+        _ = try openSwitcher(browser, private: true)
+        browser.privateSceneWillResignActive()
+        defer { browser.privateSceneDidBecomeActive() }
+        let shield = try #require(browser.privateLockUI.shield)
+        let over = try #require(browser.privateLockUI.window)
+        over.layoutIfNeeded()
+        #expect(!over.isHidden && over.windowLevel > window.windowLevel && over.bounds.contains(window.bounds))
+        for x in stride(from: 5, to: over.bounds.width, by: 40) {
+            for y in stride(from: 5, to: over.bounds.height, by: 40) {
+                let hit = over.hitTest(CGPoint(x: x, y: y), with: nil)
+                #expect(hit?.isDescendant(of: shield) == true, "\(x), \(y)")
+            }
+        }
     }
 
     // MARK: Steps

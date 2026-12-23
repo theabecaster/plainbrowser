@@ -12792,7 +12792,7 @@
    "name": "Done",
    "where": "Tab switcher, Done",
    "does": "closes the switcher and goes back to where you were: your tab, or a full-screen chat",
-   "shows": "when the tab you were on is in the list shown; tapping around the cards does the same",
+   "shows": "when the tab you were on is in the list shown; tapping around the cards does the same, and with no tabs in the list it does nothing",
    "article": ""
   },
   {
@@ -15646,6 +15646,11 @@
      "kind": "Changed",
      "article": "messages",
      "text": "A playing video has one close button and one row of controls; double-tap a side to go 10 seconds back or on."
+    },
+    {
+     "kind": "Fixed",
+     "article": "private-tabs",
+     "text": "In Private with no tabs, tapping the empty space no longer takes you back to your regular tabs."
     }
    ]
   }

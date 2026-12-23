@@ -404,6 +404,9 @@ nonisolated public struct ChatMessage: Identifiable, Hashable, Sendable {
     public var media: [ChatMedia] = []
     /// A document (a `file` message; its text is the caption).
     public var file: ChatFile?
+    /// The user's own: every item is on the server, the message itself is not yet. Its bar stands
+    /// near its end from here, whatever this run saw of the upload (a relaunch, a Retry).
+    public var itemsAreUp = false
     /// Whether the edit and unsend windows are still open (the service's rules, already applied).
     public var canEdit: Bool
     public var canUnsend: Bool

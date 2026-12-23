@@ -588,8 +588,14 @@ final class ChatMessageCell: UICollectionViewCell {
     /// - Returns: whether the bar gives way now, so the word fades in.
     private func showSendingBar(_ frame: CGRect?, message: ChatMessage, transfer: Double?) -> Bool {
         guard let frame else {
+            if message.isCovered {
+                // At once, a bar that fills and fades included.
+                sendingBarMessage = nil
+                sendingBar?.begin()
+                sendingBar?.reset()
+            }
             guard sendingBarMessage != nil else { return false }
-            let gaveWay = sendingBarMessage == message.id && !message.isCovered && message.delivery != .failed && window != nil
+            let gaveWay = sendingBarMessage == message.id && message.delivery != .failed && window != nil
             sendingBarMessage = nil
             if gaveWay { sendingBar?.finish() } else { sendingBar?.reset() }
             return gaveWay
@@ -608,7 +614,7 @@ final class ChatMessageCell: UICollectionViewCell {
             sendingBarMessage = message.id
             bar.begin()
             // Where it stands already, for a row that comes into view: put there, not run there.
-            bar.setProgress(transfer ?? 0, animated: false)
+            bar.setProgress(transfer ?? (message.itemsAreUp ? FixedChoices.messagesUploadedShare : 0), animated: false)
         } else if let transfer {
             // None: the transfer ended a moment before the message's own word for it came.
             bar.setProgress(transfer)

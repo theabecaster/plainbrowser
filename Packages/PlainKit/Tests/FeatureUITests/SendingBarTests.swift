@@ -155,6 +155,20 @@ import UIKit
         #expect(bar.alpha == 0 && bar.progress == 0)
     }
 
+    /// No fraction from this run (a relaunch, a Retry): the message says that its items are up.
+    @Test func theBarStandsNearItsEndOnceEveryItemIsUp() throws {
+        let fonts = ChatFonts(category: .large)
+        var up = video(1, .sending)
+        up.itemsAreUp = true
+        let cell = ChatMessageCell(frame: CGRect(x: 0, y: 0, width: 390, height: 400))
+        cell.configure(try row([up], fonts: fonts), fonts: fonts, pictures: ChatPictures(), media: .empty)
+        #expect(cell.sendingBarForTest?.progress == FixedChoices.messagesUploadedShare)
+        // Covered: gone at once.
+        up.isCovered = true
+        cell.configure(try row([up], fonts: fonts), fonts: fonts, pictures: ChatPictures(), media: .empty)
+        #expect(cell.sendingBarForTest?.alpha == 0)
+    }
+
     /// The message and its progress reach the list one after the other, in either order: whatever
     /// the pair, the row shows the bar or says how the send ended, never nothing.
     @Test func neverARowWithoutABarOrAWord() throws {

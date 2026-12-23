@@ -15,12 +15,15 @@ struct MessagesAdapterCostTests {
     @Test func aSentPicturesIDIsTheOneTheScreenLooksUp() throws {
         let id = UUID()
         let me = MessageItem.Sender(accountID: "a0000000-0000-0000-0000-000000000002", handle: "abe", name: "Abe", isMe: true)
-        let item = MessageItem(
+        func item(_ states: [MessageAttachment.State]) -> MessageItem { MessageItem(
             id: MessagesServiceModel.string(id), conversationID: "c0000000-0000-0000-0000-000000000001", sender: me, sentAt: Date(),
-            content: .media((0..<2).map { MessageAttachment(index: $0, kind: .photo, state: .uploading, mimeType: "image/jpeg") }, text: nil), reactions: [], delivery: .sending
-        )
-        let message = try #require(MessagesServiceModel.message(item))
+            content: .media(states.enumerated().map { MessageAttachment(index: $0, kind: .photo, state: $1, mimeType: "image/jpeg") }, text: nil), reactions: [], delivery: .sending
+        ) }
+        let message = try #require(MessagesServiceModel.message(item([.ready, .uploading])))
         #expect(message.media.map(\.id) == (0..<2).map { ChatMedia.id(of: id, index: $0) })
+        // Its bar stands near the end only once every item is up.
+        #expect(!message.itemsAreUp)
+        #expect(MessagesServiceModel.message(item([.ready, .ready]))?.itemsAreUp == true)
     }
 
     @Test func convertingTheWindow() {

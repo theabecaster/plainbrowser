@@ -12,6 +12,10 @@ import WebEngine
 /// A chat that comes on screen is read, whichever way it came there, and one that left counts
 /// nowhere: a screen that stayed counted left every later message of that chat unread until Plain
 /// was opened again (owner, 2026-12-23).
+///
+/// Inside `PaneGateTests`, so they run one at a time: both put a model of their own in
+/// `MessagesEntry`, which the whole process shares.
+extension PaneGateTests {
 @MainActor
 @Suite(.serialized) struct MessagesReadingTests {
     /// One window on the made-up Messages, with the real count of the screens showing each chat.
@@ -66,6 +70,12 @@ import WebEngine
             return await backend.visibilityCallsForTests.filter { $0.visible && $0.conversationID == chat.uuidString.lowercased() }.count
         }
 
+        /// Every word the engine heard about `chat`.
+        func said(_ chat: UUID) async -> [Bool] {
+            _ = await opened(chat)
+            return await backend.visibilityCallsForTests.filter { $0.conversationID == chat.uuidString.lowercased() }.map(\.visible)
+        }
+
         /// UIKit's moves have ended: a pause, for what must not be there after it.
         func settle(_ seconds: Double = 0.8) async {
             try? await Task.sleep(for: .seconds(seconds))
@@ -89,7 +99,8 @@ import WebEngine
             let sheet = UIViewController()
             sheet.modalPresentationStyle = .pageSheet
             browser.present(sheet, animated: false)
-            await settle()
+            await MessagesReadingTests.until("the sheet") { sheet.view.window != nil && !sheet.isBeingPresented }
+            await settle(0.1)
         }
 
         func leave() { _ = browser.setMessagesOpen(false, motion: .animated, cause: .user) }
@@ -134,15 +145,73 @@ import WebEngine
         defer { s.end() }
         let chat = s.model.conversations[0].id
         s.tap(chat)
+        await Self.until("the chat on screen") { s.showing(chat) == 1 }
         await s.settle()
         let scene = try #require(s.window.windowScene), before = await s.opened(chat)
-        #expect(s.showing(chat) == 1)
         NotificationCenter.default.post(name: UIScene.didEnterBackgroundNotification, object: scene)
         #expect(s.showing(chat) == 0)
         NotificationCenter.default.post(name: UIScene.willEnterForegroundNotification, object: scene)
         NotificationCenter.default.post(name: UIScene.didActivateNotification, object: scene)
         #expect(s.showing(chat) == 1)
         #expect(await s.opened(chat) == before + 1)
+    }
+
+    /// A screen kept by something and out of sight, though UIKit never said that it left: a message
+    /// that comes now is nobody's to read.
+    @Test(arguments: [false, true]) func aScreenOutOfSightReadsNothing(leavesItsNavigation: Bool) async throws {
+        let s = try await Screen()
+        defer { s.end() }
+        let chat = s.model.conversations[0].id
+        let host = MessagesViewController(model: s.model, style: .held)
+        let screen = ConversationViewController(conversation: chat, model: s.model, host: host, showsBack: false)
+        let navigation = UINavigationController(rootViewController: screen), quiet = Quiet()
+        quiet.addChild(navigation)
+        navigation.view.frame = s.window.bounds
+        quiet.view.addSubview(navigation.view)
+        navigation.didMove(toParent: quiet)
+        s.window.addSubview(quiet.view)
+        screen.beginAppearanceTransition(true, animated: false)
+        screen.endAppearanceTransition()
+        await s.settle()
+        #expect(s.showing(chat) == 1)
+        if leavesItsNavigation { navigation.setViewControllers([UIViewController()], animated: false) } else { quiet.view.removeFromSuperview() }
+        await s.settle()
+        #expect(screen.isShowing, "UIKit's word that it left got through: this proves nothing")
+        #expect(s.showing(chat) == 0)
+        // The engine heard that nothing shows it: what arrives then stays unread (`OnScreenReadTests`).
+        _ = await s.opened(chat)
+        #expect(await s.backend.visibilityCallsForTests.last { $0.conversationID == chat.uuidString.lowercased() }?.visible == false)
+        quiet.view.removeFromSuperview()
+    }
+
+    /// Taken out of its window and put back in one pass, as a fold or a turn may: nothing is said and
+    /// nothing is read again.
+    @Test func aScreenMovedInOnePassSaysNothing() async throws {
+        let s = try await Screen()
+        defer { s.end() }
+        let chat = s.model.conversations[0].id
+        let host = MessagesViewController(model: s.model, style: .held)
+        let screen = ConversationViewController(conversation: chat, model: s.model, host: host, showsBack: false), quiet = Quiet()
+        quiet.addChild(screen)
+        quiet.view.addSubview(screen.view)
+        screen.didMove(toParent: quiet)
+        s.window.addSubview(quiet.view)
+        screen.beginAppearanceTransition(true, animated: false)
+        screen.endAppearanceTransition()
+        await s.settle()
+        let before = await s.said(chat)
+        #expect(before == [true])
+        quiet.view.removeFromSuperview()
+        s.window.addSubview(quiet.view)
+        await s.settle()
+        #expect(s.showing(chat) == 1)
+        #expect(await s.said(chat) == before)
+        quiet.view.removeFromSuperview()
+    }
+
+    /// Its children never hear from UIKit that they came or left.
+    private final class Quiet: UIViewController {
+        override var shouldAutomaticallyForwardAppearanceMethods: Bool { false }
     }
 
     /// A screen that says it twice counts once, and one word is enough to leave.
@@ -166,6 +235,8 @@ import WebEngine
         weak var gone: ConversationViewController?
         autoreleasepool {
             let screen = ConversationViewController(conversation: chat, model: s.model, host: host, showsBack: false)
+            // Its view outlives it there.
+            s.window.addSubview(screen.view)
             screen.beginAppearanceTransition(true, animated: false)
             screen.endAppearanceTransition()
             #expect(s.showing(chat) == 1)
@@ -181,9 +252,15 @@ import WebEngine
         case holdClose, holdOpen, holdOpenHiddenSame, holdCloseOverSheet, holdOpenOverSheet, holdCloseAtOnce, holdOpenAtOnce
         case leaveWhileBack, listAndBack, foldOpen, unfoldOpen, switcher
         var isWide: Bool { self == .foldOpen }
+        /// A tap on the sticker or on the system's notification: one way in.
+        static let taps = allCases.filter { $0.rawValue.hasPrefix("tap") }
+        static let others = allCases.filter { !$0.rawValue.hasPrefix("tap") }
     }
 
-    @Test(arguments: Way.allCases) func noScreenStaysCounted(_ way: Way) async throws {
+    @Test(arguments: Way.taps) func noTapLeavesAScreenCounted(_ way: Way) async throws { try await walk(way) }
+    @Test(arguments: Way.others) func noScreenStaysCounted(_ way: Way) async throws { try await walk(way) }
+
+    private func walk(_ way: Way) async throws {
         let s = try await Screen(wide: way.isWide)
         defer { s.end() }
         let a = s.model.conversations[0].id, b = s.model.conversations[1].id
@@ -222,13 +299,19 @@ import WebEngine
         await s.settle(1.2)
         note("after")
         if ![.holdClose, .holdCloseAtOnce, .holdCloseOverSheet, .leaveWhileBack, .switcher].contains(way) {
+            await Self.until("\(way): the chat on screen") { s.showing(a) == 1 }
+            await s.settle(0.3)
             #expect(s.showing(a) == 1, "\(way): the chat on screen")
         }
+        print("READING \(way) said: \(await s.said(a))")
         s.leave()
         await s.settle(1.2)
+        // A slow Mac may still be closing it; one that stays counted never goes.
+        await Self.until("\(way): the chats gone") { s.showing(a) + s.showing(b) == 0 }
         note("left")
         #expect(s.showing(a) == 0, "\(way): the chat left the screen")
         #expect(s.showing(b) == 0, "\(way): the other chat")
     }
+}
 }
 #endif

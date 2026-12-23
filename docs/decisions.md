@@ -20826,6 +20826,9 @@ A chat opened many times stayed unread until Plain was opened again (owner, 2026
 - **Whether a message is read as it lands is decided once it is stored,** by what shows then. Before, it
   was decided while the message was made ready: a chat opened in between left it unread on screen, and
   one closed in between was read with nobody there.
+- **On screen means in a window, and in front in its navigation.** UIKit's word alone is not enough: a
+  screen it never told that it left would read, and send receipts for, what nobody sees. A window in
+  the background shows nothing either.
 - **The engine knows every chat on screen,** and drops an older word on one that comes after a newer.
 - **A read the disk refused** is tried again while the chat shows, with the "visible" signal, and never
   after it left.

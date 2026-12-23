@@ -689,3 +689,17 @@ Kept for the record, not to pick up: nothing here can be done with what the plat
   the code, not reproduced): `MediaPreparer.prepareVideo` drops an export's error, tries the next
   size and ends as `tooLarge`. An export iOS interrupts in the background would read as a size
   refusal. Fix: keep the last export's error, and offer Retry for it. Lane: media-send-feel.
+||||||| parent of bd488b617 (Messages: a chat's screen out of sight reads nothing)
+- **A chat's "on screen" said just before an account switch can reach the next account** (unread-stuck
+  review, 2026-12-23, open; the same before that change): the word goes to the engine on a task of its
+  own, and one that runs after the switch counts for the new account. It matters only for a group both
+  accounts are in, until that chat's screen goes. Fix: the word carries the session it was said in, and
+  the engine drops one of another session.
+
+- **What first left a chat's screen counted is not found** (unread-stuck, 2026-12-23, open; it no longer
+  matters for reading: each opening reads, and a screen out of sight counts nowhere). On the code
+  before the fix, none of these left one: a tap on a notice or notification (twice, over a hidden
+  chat, during another chat's push, during Back, while Messages closes), a held notice closed or
+  opened, Back and in again, a fold and an unfold, the switcher (`MessagesReadingTests`). Not tried:
+  a notification from outside Plain on a phone. A Debug build logs "chat screen dropped" (category
+  `chatScreens`) when a screen goes that UIKit never said had left: start there.

@@ -31,7 +31,8 @@ import UIKit
         // Awaited, not a run loop inside the test: the main queue, which settles it, waits for the test.
         await withCheckedContinuation { done in card.onSettled = { done.resume() } }
         #expect(card.isSettled)
-        #expect(window.hitTest(point, with: nil) === card)
+        // On the card or anything in it: its gestures hear those too.
+        #expect(window.hitTest(point, with: nil)?.isDescendant(of: card) == true)
         // Outside it, always the page's.
         #expect(window.hitTest(CGPoint(x: 200, y: 300), with: nil) === under)
         card.leave(.time) {}

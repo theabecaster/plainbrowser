@@ -23,4 +23,8 @@ extension FixedChoices {
     public static let inAppNoticeMessageWait: TimeInterval = 2
     /// The widest the card gets: a phone's width, so it reads the same on an iPad.
     public static let inAppNoticeMaxWidth: Double = 420
+    /// The first notice waits this long for the sticker's pipelines, out of sight; then the card shows.
+    public static let inAppNoticeKitWait: TimeInterval = 0.4
+    /// And each one this long for its words to be on their paper.
+    public static let inAppNoticePictureWait: TimeInterval = 0.12
 }

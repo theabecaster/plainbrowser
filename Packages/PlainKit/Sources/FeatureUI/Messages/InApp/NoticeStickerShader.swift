@@ -11,7 +11,7 @@ nonisolated struct NoticeStickerUniforms {
     var curl: SIMD4<Float>
     /// The most the lift turns, how much tighter one end of it rolls, age 0 to 1, gloss 0 to 1.
     var curl2: SIMD4<Float>
-    /// The whole sheet's bend: its direction, its curvature, unused.
+    /// The whole sheet's bend: its direction, its curvature; how much of the old words still shows.
     var bend: SIMD4<Float>
     /// Pressed flat from here outward: the middle, how far it is flat, how high the rest stands.
     var press: SIMD4<Float>
@@ -158,7 +158,7 @@ vertex Sheet sheet_vertex(uint vid [[vertex_id]], constant Uniforms &u [[buffer(
 }
 
 fragment float4 sheet_fragment(Sheet in [[stage_in]], bool facing_ [[front_facing]], texture2d<float> picture [[texture(0)]],
-                               texture2d<float> grain [[texture(1)]],
+                               texture2d<float> grain [[texture(1)]], texture2d<float> before [[texture(2)]],
                                sampler s [[sampler(0)]], sampler tiled [[sampler(1)]], constant Uniforms &u [[buffer(0)]]) {
     float e = outline(in.q, u.sheet.xy, u.sheet.z);
     float a = saturate(0.5 - e / max(fwidth(e), 1e-4));
@@ -180,6 +180,7 @@ fragment float4 sheet_fragment(Sheet in [[stage_in]], bool facing_ [[front_facin
     if (front) {
         float2 uv = in.q / u.sheet.xy + 0.5;
         float4 ink = picture.sample(s, uv, level(0.0));
+        if (u.bend.w > 0.0) { ink = mix(ink, before.sample(s, uv, level(0.0)), u.bend.w); }
         color = ink.rgb;
         // The paper alone dries and warms, never the words.
         float bare = ink.a;

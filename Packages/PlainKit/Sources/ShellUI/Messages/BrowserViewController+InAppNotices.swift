@@ -222,14 +222,19 @@ extension BrowserViewController {
         card.park()
         // One turn of the run loop out of sight, so the card is drawn before it moves.
         DispatchQueue.main.async { [weak self] in
-            DispatchQueue.main.async { self?.arriveInAppNotice(card, notice: notice) }
+            Task {
+                await card.prepareToArrive()
+                self?.arriveInAppNotice(card, notice: notice)
+            }
         }
     }
 
     private func arriveInAppNotice(_ card: InAppNoticeCard, notice: InAppNotice) {
         guard inAppNoticeUI.card === card else { return }
-        card.arrive()
-        speakInAppNotice(card, notice: notice)
+        card.onContact = { [weak self, weak card] in
+            if let card { self?.speakInAppNotice(card, notice: notice) }
+        }
+        card.arrive(stays: Self.readingTime(notice))
         Signposts.signposter.emitEvent(Signposts.inAppNotice, "show")
     }
 

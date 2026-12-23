@@ -1,5 +1,5 @@
 // Still frames of the notice sticker, drawn by the app's own shader without a simulator.
-// swiftc PaperMetal.swift NoticeStickerShader.swift NoticeStickerMotion.swift main.swift -o draw && ./draw <out folder>
+// swiftc PaperMetal.swift NoticeStickerShader.swift NoticeStickerMotion.swift NoticeStickerGrain.swift main.swift -o draw && ./draw <out folder>
 // Stills, strips of frames, and a film at 120 frames a second.
 import AVFoundation
 import AppKit
@@ -69,63 +69,14 @@ func picture() -> MTLTexture {
     return texture(c)
 }
 
-/// r, g: fibers and specks; b, a: the slope of the surface. Tiles.
 func grain() -> MTLTexture {
-    let n = 384
-    var rng = SystemRandomNumberGeneratorSeeded(seed: 7)
-    var h = [Float](repeating: 0, count: n * n)
-    for cell in [2, 3, 6, 12, 48, 96] {
-        let m = n / cell
-        let v = (0..<m * m).map { _ in Float.random(in: -1...1, using: &rng) }
-        let weight: Float = [2: 0.45, 3: 0.35, 6: 0.25, 12: 0.2, 48: 0.35, 96: 0.5][cell]!
-        for y in 0..<n { for x in 0..<n {
-            let fx = Float(x) / Float(cell), fy = Float(y) / Float(cell)
-            let ix = Int(fx), iy = Int(fy)
-            var tx = fx - Float(ix), ty = fy - Float(iy)
-            tx = tx * tx * (3 - 2 * tx); ty = ty * ty * (3 - 2 * ty)
-            func at(_ a: Int, _ b: Int) -> Float { v[(b % m) * m + a % m] }
-            let top = at(ix, iy) * (1 - tx) + at(ix + 1, iy) * tx, low = at(ix, iy + 1) * (1 - tx) + at(ix + 1, iy + 1) * tx
-            h[y * n + x] += weight * (top * (1 - ty) + low * ty)
-        } }
-    }
-    // Fibers: short, thin, every way.
-    for _ in 0..<900 {
-        var x = Float.random(in: 0..<Float(n), using: &rng), y = Float.random(in: 0..<Float(n), using: &rng)
-        var a = Float.random(in: 0..<(2 * .pi), using: &rng)
-        let bright = Float.random(in: -0.5...0.5, using: &rng)
-        for _ in 0..<Int.random(in: 8...26, using: &rng) {
-            h[(Int(y) % n) * n + Int(x) % n] += bright
-            a += Float.random(in: -0.25...0.25, using: &rng)
-            x = (x + cos(a) + Float(n)).truncatingRemainder(dividingBy: Float(n))
-            y = (y + sin(a) + Float(n)).truncatingRemainder(dividingBy: Float(n))
-        }
-    }
-    var px = [UInt8](repeating: 0, count: n * n * 4)
-    func byte(_ v: Float) -> UInt8 { UInt8(max(0, min(255, 127.5 + v * 127.5))) }
-    for y in 0..<n { for x in 0..<n {
-        let i = y * n + x, r = y * n + (x + 1) % n, d = ((y + 1) % n) * n + x
-        px[i * 4] = byte(h[i] * 0.7)
-        px[i * 4 + 1] = byte(h[((y + 131) % n) * n + (x + 57) % n] * 0.7)
-        px[i * 4 + 2] = byte(h[r] - h[i])
-        px[i * 4 + 3] = byte(h[d] - h[i])
-    } }
+    let n = NoticeStickerGrain.side
     let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: n, height: n, mipmapped: true)
     let t = device.makeTexture(descriptor: d)!
-    t.replace(region: MTLRegionMake2D(0, 0, n, n), mipmapLevel: 0, withBytes: px, bytesPerRow: n * 4)
+    t.replace(region: MTLRegionMake2D(0, 0, n, n), mipmapLevel: 0, withBytes: NoticeStickerGrain.pixels(), bytesPerRow: n * 4)
     let cb = queue.makeCommandBuffer()!, b = cb.makeBlitCommandEncoder()!
     b.generateMipmaps(for: t); b.endEncoding(); cb.commit(); cb.waitUntilCompleted()
     return t
-}
-
-struct SystemRandomNumberGeneratorSeeded: RandomNumberGenerator {
-    var seed: UInt64
-    mutating func next() -> UInt64 {
-        seed &+= 0x9E37_79B9_7F4A_7C15
-        var z = seed
-        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-        return z ^ (z >> 31)
-    }
 }
 
 func pipeline(_ v: String, _ f: String) throws -> MTLRenderPipelineState {
@@ -198,7 +149,7 @@ func render(_ uniforms: NoticeStickerUniforms?, dark: Bool, into pixels: UnsafeM
     let enc = cb.makeRenderCommandEncoder(descriptor: pass)!
     enc.setVertexBytes(&u, length: size, index: 0); enc.setFragmentBytes(&u, length: size, index: 0)
     enc.setFragmentSamplerState(clamp, index: 0); enc.setFragmentSamplerState(tiled, index: 1)
-    enc.setFragmentTexture(front, index: 0); enc.setFragmentTexture(fibers, index: 1)
+    enc.setFragmentTexture(front, index: 0); enc.setFragmentTexture(fibers, index: 1); enc.setFragmentTexture(front, index: 2)
     enc.setFrontFacing(.clockwise)
     for (pipe, state) in [(shadePipe, depthOff), (sheetPipe, depthOn)] {
         enc.setRenderPipelineState(pipe); enc.setDepthStencilState(state)

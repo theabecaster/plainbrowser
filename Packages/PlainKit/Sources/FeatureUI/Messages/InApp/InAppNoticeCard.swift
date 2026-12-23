@@ -60,6 +60,13 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     /// Depth and light under the finger: off in Low Power Mode, when the phone is hot, and under
     /// Reduce Motion. Read as the card is made.
     private let hasDepth: Bool
+    /// The card as a sticker, when it could be made in time; without it the card is as it was.
+    private var sticker: NoticeStickerFace?
+    /// Which way a finger is peeling it, once it has chosen.
+    private var peeling: SIMD2<Float>?
+    private var whenReady: Once?
+    /// It lies on the page: felt then. At once, when it is not a sticker.
+    public var onContact: (() -> Void)?
 
     static let radius: CGFloat = 22
     /// The chat's header (`ChatHeaderView`, `ConversationTitleButton`): the picture, the name and
@@ -67,12 +74,21 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     private static let avatarSide: CGFloat = 32
     /// How far a pull or a push goes before it means something.
     private static let threshold: CGFloat = 24
+    private static let asideThreshold: CGFloat = 90
+
+    #if DEBUG
+    /// For the films that show the two side by side.
+    private static let keepsPaper = ProcessInfo.processInfo.arguments.contains("-PlainPaperNotice")
+    #else
+    private static let keepsPaper = false
+    #endif
 
     public init(isPrivate: Bool) {
         let info = ProcessInfo.processInfo
         let isHot = info.thermalState == .serious || info.thermalState == .critical
         hasDepth = !Motion.prefersCrossfade && !info.isLowPowerModeEnabled && !isHot
         super.init(frame: .zero)
+        if hasDepth, !Self.keepsPaper { sticker = NoticeStickerFace() }
         if isPrivate { overrideUserInterfaceStyle = .dark }
         maximumContentSizeCategory = .accessibilityExtraLarge
         accessibilityIdentifier = "inAppNotice"
@@ -162,6 +178,13 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
             if let chat = new.chat { avatar.show(chat) }
             setNeedsLayout()
         }
+        if old != nil, sticker != nil {
+            apply()
+            // Drawn once it has its new size (`layoutSubviews`).
+            drawnSize = .zero
+            accessibilityLabel = [new.title, new.body].filter { !$0.isEmpty }.joined(separator: ", ")
+            return
+        }
         // A newer message in place: the words cross over, the card stays where it is.
         if old != nil, window != nil {
             Motion.crossfade(plate, changes: apply)
@@ -191,6 +214,41 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         light.frame = plate.bounds
         shade.frame = plate.bounds
         arrange(width: bounds.width, place: true)
+        if sticker != nil, isPressedOn { drawSticker() }
+    }
+
+    // MARK: The sticker
+
+    private var drawnSize = CGSize.zero
+    private var isPressedOn = false
+
+    private func drawSticker() {
+        guard let sticker, drawnSize != bounds.size else { return }
+        drawnSize = bounds.size
+        // Its paper is light by day and by night.
+        stage.overrideUserInterfaceStyle = .light
+        stage.layoutIfNeeded()
+        sticker.draw([avatar, glyph, title, body], in: self, scale: max(traitCollection.displayScale, 1)) { [weak self] in
+            self?.whenReady?.resume()
+            self?.whenReady = nil
+        }
+    }
+
+    /// Waits for the sticker's picture, never long enough to be late; without it, the card.
+    public func prepareToArrive() async {
+        guard sticker != nil else { return }
+        await withCheckedContinuation { waiting in
+            let once = Once(waiting)
+            whenReady = once
+            drawSticker()
+            DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.inAppNoticePictureWait) { once.resume() }
+        }
+        guard let sticker, sticker.isReady else {
+            sticker = nil
+            stage.overrideUserInterfaceStyle = .unspecified
+            return
+        }
+        for view in [stage, shadow, contact] { view.isHidden = true }
     }
 
     @discardableResult
@@ -244,6 +302,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     public static func prepare(_ chat: ChatSummary?) async {
         // The paper's tile, if nothing has shown Paper yet.
         _ = Paper.resolved(for: .current)
+        await NoticeStickerKit.load(within: FixedChoices.inAppNoticeKitWait)
         guard let chat else { return }
         let pixels = AvatarImages.pixels(for: avatarSide)
         if !chat.isGroup, let person = chat.people.first {
@@ -298,8 +357,18 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         shade.backgroundColor = light < 1 ? UIColor(white: 0, alpha: 1 - light) : UIColor(white: 1, alpha: light - 1)
     }
 
-    public func arrive() {
+    /// `stays`: how long it will be there if nobody touches it.
+    public func arrive(stays: TimeInterval = FixedChoices.inAppNoticeDuration) {
         layoutIfNeeded()
+        if let sticker {
+            transform = .identity
+            isPressedOn = true
+            settle(after: NoticeStickerMotion.pressed)
+            sticker.onContact = { [weak self] in self?.touchedDown() }
+            sticker.press(on: self, scale: max(traitCollection.displayScale, 1), stays: stays)
+            return
+        }
+        defer { touchedDown() }
         settle(after: Motion.prefersCrossfade ? Motion.crossfadeDuration : Motion.surfaceArriveSpring.duration)
         guard !Motion.prefersCrossfade else {
             alpha = 0
@@ -318,12 +387,32 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         }
     }
 
+    private func touchedDown() {
+        guard !isGone else { return }
+        onContact?()
+        onContact = nil
+    }
+
+    public override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil { sticker?.stop() }
+    }
+
     /// Leaves; `done` runs once, when it is out of sight.
     public func leave(_ how: Leaving, done: @escaping () -> Void) {
         guard !isGone else { return }
         isGone = true
         isUserInteractionEnabled = false
         let done = Motion.ensured(within: 0.6, done)
+        if let sticker, isPressedOn {
+            switch how {
+            case .time:
+                return sticker.fall(done: done)
+            case .thrown(let velocity):
+                return sticker.throwAway(peeling ?? SIMD2(0, -1), speed: abs(velocity), done: done)
+            case .opened: break
+            }
+        }
         if Motion.prefersCrossfade {
             UIView.animate(withDuration: Motion.crossfadeDuration, animations: { self.alpha = 0 }, completion: { _ in done() })
             return
@@ -362,6 +451,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     /// The card gives under the finger: the part pressed goes down, and its light runs to it.
     private func tilt(to point: CGPoint?) {
         guard hasDepth, !isGone else { return }
+        if let sticker { return sticker.touch(point, in: self) }
         guard let point, bounds.width > 0, bounds.height > 0 else {
             Motion.animate(spring: Motion.cardReturnSpring) {
                 self.turn(CATransform3DIdentity, x: 0, y: 0)
@@ -411,6 +501,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
 
     @objc private func panned(_ gesture: UIPanGestureRecognizer) {
         guard !isGone else { return }
+        if sticker != nil, peeled(gesture) { return }
         let y = gesture.translation(in: superview).y
         switch gesture.state {
         case .changed:
@@ -437,6 +528,38 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         case .cancelled, .failed: settle()
         default: break
         }
+    }
+
+    /// A sticker comes off up or to a side, its edge under the finger. Down is the pull that opens
+    /// the chat, as on the card.
+    private func peeled(_ gesture: UIPanGestureRecognizer) -> Bool {
+        let moved = gesture.translation(in: superview), speed = gesture.velocity(in: superview)
+        if gesture.state == .began { peeling = nil }
+        if peeling == nil, gesture.state == .began || gesture.state == .changed {
+            if abs(moved.x) > abs(moved.y) { peeling = SIMD2(moved.x < 0 ? -1 : 1, 0) } else if moved.y < 0 { peeling = SIMD2(0, -1) }
+        }
+        guard let way = peeling else { return false }
+        let isUp = way.y != 0
+        let travel = isUp ? -moved.y : moved.x * CGFloat(way.x), pace = isUp ? -speed.y : speed.x * CGFloat(way.x)
+        switch gesture.state {
+        case .began, .changed:
+            sticker?.peel(way, by: max(travel, 0))
+            // Aside it has further to go before half of it is up.
+            let armed = travel > (isUp ? Self.threshold : Self.asideThreshold)
+            if armed != isArmed {
+                isArmed = armed
+                (armed ? Haptic.threshold : Haptic.selection).play(in: self)
+            }
+        case .ended where (isArmed && pace > -100) || pace > (isUp ? 200 : 400):
+            if !isArmed { Haptic.threshold.play(in: self) }
+            onThrow?(-pace)
+        case .ended, .cancelled, .failed:
+            isArmed = false
+            peeling = nil
+            sticker?.layDown()
+        default: break
+        }
+        return true
     }
 
     private func settle() {

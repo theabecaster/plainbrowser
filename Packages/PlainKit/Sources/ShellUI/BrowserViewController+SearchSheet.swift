@@ -448,7 +448,7 @@ extension BrowserViewController {
         #endif
         sheet.setProgress(p)
         launchUI.frost.alpha = p
-        pill.setFocusProgress(p)
+        pill.setFocusProgress(p, moving: moving)
         pill.alpha = 1
         pill.isCompact = false
         let barAlpha = SearchSheetGeometry.barAlpha(progress: p)

@@ -42,8 +42,9 @@ final class AddressPill: UIView {
         feather: FixedChoices.chromeGlowFeather, inset: FixedChoices.chromeGlowInset, opacity: FixedChoices.chromeGlowOpacity
     )
     private let hostLabel = HostLabel()
-    private let rim = GradientView()
-    private let rimMask = CAShapeLayer()
+    private let rim = FocusRim()
+    /// Where the last tap landed, as a share of the width, until the field it opens takes it.
+    private var touched: CGFloat?
 
     /// A tap on the resting pill.
     var onTap: () -> Void = {}
@@ -135,6 +136,9 @@ final class AddressPill: UIView {
     var onReloadFromOrigin: () -> Void = {}
     private(set) var reloadFace = PillReloadFace.hidden
     private var reloadButton: UIButton?
+    /// The glyph is new as the field closes, or came while the sheet still scales the pill: it fades
+    /// in once that ends.
+    private var reloadWaits = false
     /// The bar's collapse fades the glyph (`setCollapse`): 1 at rest, 0 once it is gone.
     private var reloadFade: CGFloat = 1
     /// The host's ends: 16 pt in, and at the trailing end Reload's room while it shows.
@@ -286,7 +290,7 @@ final class AddressPill: UIView {
     /// How many times the two lines were compared to find what they share.
     private(set) var hostShareComparisonsForTest = 0
     #endif
-    var rimViewForTest: UIView { rim }
+    var rimViewForTest: FocusRim { rim }
     /// The width of the glass's content, where the host's drawings are placed.
     var glassContentWidthForTest: CGFloat { glass.contentView.bounds.width }
     #endif
@@ -359,14 +363,6 @@ final class AddressPill: UIView {
         grabber.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin]
         glass.contentView.addSubview(grabber)
 
-        rim.isUserInteractionEnabled = false
-        rim.gradient.startPoint = CGPoint(x: 0, y: 0.5)
-        rim.gradient.endPoint = CGPoint(x: 1, y: 0.5)
-        rimMask.fillColor = nil
-        rimMask.strokeColor = UIColor.black.cgColor
-        rimMask.lineWidth = 2
-        rim.layer.mask = rimMask
-        rim.alpha = 0
         addSubview(rim)
         resolveColors()
         registerForTraitChanges([UITraitUserInterfaceStyle.self, PrivateLook.self]) { (pill: AddressPill, _) in pill.resolveColors() }
@@ -404,7 +400,7 @@ final class AddressPill: UIView {
         ])
         hostClearsGlyphs = hostLabel.leadingAnchor.constraint(greaterThanOrEqualTo: glass.contentView.leadingAnchor, constant: Spacing.xxs)
 
-        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
+        addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped(_:))))
         addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(pressed(_:))))
 
         accessibilityIdentifier = Self.identifier
@@ -492,7 +488,7 @@ final class AddressPill: UIView {
             if textField.center != fieldCenter { textField.center = fieldCenter }
         }
         if rim.frame != drawn { rim.frame = drawn }
-        updateRimShape()
+        rim.drawStroke()
         scrim.shapes = [drawnBounds]
         addressElement.accessibilityFrameInContainerSpace = drawnBounds
     }
@@ -509,19 +505,6 @@ final class AddressPill: UIView {
     private func composeAccessibilityValue() {
         let value = [addressValue, tabCountValue].compactMap { $0 }.joined(separator: ", ")
         accessibilityValue = value.isEmpty ? nil : value
-    }
-
-    /// The rim's stroke follows the glass's size; drawn only while it shows (the focus), so the
-    /// collapse, which never shows it, never draws it.
-    private func updateRimShape() {
-        guard rim.alpha > 0, rimMask.frame != rim.bounds else { return }
-        let inset = rimMask.lineWidth / 2
-        let shape = rim.bounds.insetBy(dx: inset, dy: inset)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        rimMask.frame = rim.bounds
-        rimMask.path = UIBezierPath(roundedRect: shape, cornerRadius: shape.height / 2).cgPath
-        CATransaction.commit()
     }
 
     // MARK: The phone bar's collapse
@@ -1967,7 +1950,7 @@ final class AddressPill: UIView {
         // Private: one quiet rim of Pine's ink, not the mint-to-Lagoon gradient (design review: the
         // gradient was the one thing on the private chrome closest to a generic look).
         let colors = isPrivateTint ? Palette.privateFocusRim : Palette.focusRim
-        rim.gradient.colors = colors.map { $0.resolvedColor(with: traitCollection).cgColor }
+        rim.colors = colors.map { $0.resolvedColor(with: traitCollection).cgColor }
     }
 
     /// Shows `url`'s host while resting, or the placeholder when there is no page. A page that is
@@ -2454,7 +2437,12 @@ final class AddressPill: UIView {
     /// animation block to cross over with the move.
     func setEditing(_ editing: Bool) {
         isEditing = editing
-        // At once here; while the search sheet moves, `setFocusProgress` has them take turns.
+        if editing {
+            // Opened without a finger (a key, a new tab): from the middle.
+            rim.origin = touched ?? 0.5
+            touched = nil
+        }
+        // At once here; as the search sheet opens, `setFocusProgress` has them take turns.
         UIView.performWithoutAnimation {
             hostLabel.alpha = editing ? 0 : 1
             textField.alpha = editing ? 1 : 0
@@ -2611,6 +2599,7 @@ final class AddressPill: UIView {
         guard face != reloadFace else { return }
         let wasHidden = reloadFace == .hidden
         reloadFace = face
+        let isNew = reloadButton == nil
         if face != .hidden {
             let button = reloadButton ?? makeReloadButton()
             let reload = face == .reload
@@ -2629,7 +2618,8 @@ final class AddressPill: UIView {
         }
         // The host's room changes only between a page and none; Reload and Stop share the slot.
         if wasHidden != (face == .hidden), applyReloadRoom() { fitHostText() }
-        applyReloadShown()
+        reloadWaits = face != .hidden && (reloadWaits || (wasHidden && (morphRestWidth != nil || (isNew && isEditing))))
+        if wasHidden, face != .hidden, !reloadWaits { fadeReloadIn() } else { applyReloadShown() }
         updateAccessibilityElements()
     }
 
@@ -2675,9 +2665,17 @@ final class AddressPill: UIView {
     /// in from the capsule's end, and a 4 pt gap.
     private static let reloadReserve: CGFloat = Metrics.tapTarget + Spacing.xxs + Spacing.xs
 
+    /// Where it stands, whatever is animating around it: it never travels over the name.
+    private func fadeReloadIn() {
+        guard window != nil, UIView.areAnimationsEnabled else { return applyReloadShown() }
+        UIView.animate(withDuration: Motion.suggestionFade, delay: 0, options: [.allowUserInteraction, .curveLinear]) {
+            self.applyReloadShown()
+        }
+    }
+
     private func applyReloadShown() {
         guard let reloadButton else { return }
-        let alpha = reloadFace == .hidden || reloadYields || isEditing ? 0 : reloadFade
+        let alpha = reloadFace == .hidden || reloadYields || isEditing || reloadWaits ? 0 : reloadFade
         if reloadButton.alpha != alpha { reloadButton.alpha = alpha }
         // Only at rest: a tap on a collapsing pill brings the bar back, never reloads.
         let interactive = alpha == 1
@@ -2717,6 +2715,9 @@ final class AddressPill: UIView {
             button.centerYAnchor.constraint(equalTo: glass.contentView.centerYAnchor),
             button.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -Spacing.xxs),
         ])
+        // Its place now, not in the next layout: an animated one brought it in from the corner.
+        button.alpha = 0
+        UIView.performWithoutAnimation { glass.contentView.layoutIfNeeded() }
         reloadButton = button
         return button
     }
@@ -2748,18 +2749,18 @@ final class AddressPill: UIView {
 
     /// What the search sheet's progress moves and fades of the pill, for the render server
     /// (`RenderedMotion`).
-    var movingLayers: [CALayer] { [layer, rim.layer] + glass.contentView.subviews.filter { $0 !== rim }.map(\.layer) }
+    var movingLayers: [CALayer] { [layer] + rim.movingLayers + glass.contentView.subviews.filter { $0 !== rim }.map(\.layer) }
 
-    /// The focus rim and the words follow the sheet's progress (0 resting, 1 open): alpha only.
-    /// The site's name goes, then the address comes, never both: over each other they read as
-    /// doubled text.
-    func setFocusProgress(_ progress: CGFloat) {
-        rim.alpha = min(max(progress, 0), 1)
+    /// The focus rim and the words follow the sheet's progress (0 resting, 1 open).
+    /// Opening, the site's name goes, then the address comes, never both: over each other they read
+    /// as doubled text. Closing, the name is back at once with the page's glyphs (`setEditing`): the
+    /// address would run under them.
+    func setFocusProgress(_ progress: CGFloat, moving: Bool = false) {
+        rim.setProgress(progress, moving: moving)
+        guard isEditing else { return }
         let words = SearchSheetGeometry.words(progress: progress)
         if hostLabel.alpha != words.host { hostLabel.alpha = words.host }
         if textField.alpha != words.field { textField.alpha = words.field }
-        // Drawn for the glass's size as it starts to show.
-        updateRimShape()
     }
 
     // MARK: The search sheet's morph
@@ -2852,12 +2853,19 @@ final class AddressPill: UIView {
                 let rest = min(max(restWidth / 2, lead + w / 2), restWidth + hostTrailing.constant - w / 2)
                 let offset = (rest - restWidth / 2) * (rightToLeft ? -1 : 1)
                 shift = (offset - (x - bounds.midX) * sx) / sx
+            } else if view === grabber {
+                // In the middle all the way: pinned to an end it jumped there as the pill landed.
+                shift = 0
             } else {
                 // Pinned to its edge: the leading or trailing end it sits at.
                 let edge = view === textField ? (rightToLeft ? bounds.maxX : bounds.minX) : x < bounds.midX ? bounds.minX : bounds.maxX
                 shift = (x - edge) * (1 - sx) / sx
             }
             view.transform = CGAffineTransform(translationX: shift, y: 0).scaledBy(x: 1 / sx, y: 1 / sy)
+        }
+        if !morphing, reloadWaits {
+            reloadWaits = false
+            fadeReloadIn()
         }
     }
 
@@ -3053,9 +3061,13 @@ final class AddressPill: UIView {
         return gestureRecognizer is UITapGestureRecognizer && gestureRecognizer.view === self
     }
 
-    @objc private func tapped() {
+    @objc private func tapped(_ tap: UITapGestureRecognizer) {
         guard !isEditing else { return }
+        let drawn = drawnBounds
+        if drawn.width > 0 { touched = min(max((tap.location(in: self).x - drawn.minX) / drawn.width, 0), 1) }
         onTap()
+        // A tap that only brought the bar back opened no field.
+        touched = nil
     }
 
     @objc private func pressed(_ press: UILongPressGestureRecognizer) {

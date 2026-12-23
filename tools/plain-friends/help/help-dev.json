@@ -15612,6 +15612,11 @@
      "kind": "Changed",
      "article": "private-tabs",
      "text": "Private is now deep green, with its own mark: Plain's P with its eye closed. It was dark grey and orange, with a hand."
+    },
+    {
+     "kind": "Changed",
+     "article": "address-suggestions",
+     "text": "The address bar's colored border now grows from where you tap, and the address and Cancel fade in cleanly."
     }
    ]
   },

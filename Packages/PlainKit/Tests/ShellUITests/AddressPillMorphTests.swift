@@ -32,6 +32,8 @@ struct AddressPillMorphTests {
         #expect(abs(drawn.height - label.bounds.height) < 0.5, "no vertical stretch at \(sy)")
         let glass = pill.convert(pill.bounds, to: window)
         #expect(drawn.minX >= glass.minX - 0.5 && drawn.maxX <= glass.maxX + 0.5, "the host stays inside the scaled pill")
+        let handle = pill.grabber.convert(pill.grabber.bounds, to: window)
+        #expect(abs(handle.midX - glass.midX) < 0.5, "the handle stays in the middle")
         // Where it will rest: centered, or pushed toward the leading end by Reload.
         #expect(drawn.midX <= glass.midX + 0.5, "the host sits where it rests")
     }
@@ -45,6 +47,33 @@ struct AddressPillMorphTests {
         pill.layoutIfNeeded()
         #expect(pill.hostLabelView.transform == .identity)
         #expect(pill.textField.transform == .identity)
+    }
+
+    /// A new tab's first load makes Stop as the field closes. It slid over the site's name from the
+    /// corner: made inside an animation, it had no place yet.
+    @Test func stopHasItsPlaceFromTheStartAndWaitsForTheClose() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 440, height: 200))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let pill = AddressPill(frame: CGRect(x: 20, y: 80, width: 400, height: ChromeGeometry.pillHeight))
+        window.addSubview(pill)
+        pill.setEditing(true)
+        pill.layoutIfNeeded()
+        UIView.animate(withDuration: 0.3) {
+            pill.setReload(.stop)
+            pill.layoutIfNeeded()
+        }
+        func find(_ view: UIView) -> UIView? {
+            view.accessibilityIdentifier == "pill.stop" ? view : view.subviews.lazy.compactMap(find).first
+        }
+        let stop = try #require(find(pill))
+        #expect(stop.layer.animation(forKey: "position") == nil, "it travels nowhere")
+        #expect(stop.convert(stop.bounds, to: pill).maxX > 390)
+        pill.setEditing(false)
+        pill.setMorphScale(x: 0.9, y: 1, restWidth: 360, landing: true)
+        #expect(stop.alpha == 0, "the pill still shrinks")
+        pill.setMorphScale(x: 1, y: 1, restWidth: nil)
+        #expect(stop.alpha == 1 && stop.isUserInteractionEnabled)
     }
 
     @Test func theScaleMatchesTheTransform() {

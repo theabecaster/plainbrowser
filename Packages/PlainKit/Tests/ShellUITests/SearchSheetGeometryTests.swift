@@ -69,6 +69,10 @@ struct SearchSheetGeometryTests {
             let words = SearchSheetGeometry.words(progress: p)
             #expect(words.host == 0 || words.field == 0, "the site and the address never both show: \(p)")
             #expect(SearchSheetGeometry.barAlpha(progress: p) == 0 || SearchSheetGeometry.cancelAlpha(progress: p) == 0)
+            // Nor on the straight line to the curve's next point.
+            let next = p + 0.137
+            #expect(words.host == 0 || SearchSheetGeometry.words(progress: next).field == 0, "\(p)")
+            #expect(SearchSheetGeometry.barAlpha(progress: p) == 0 || SearchSheetGeometry.cancelAlpha(progress: next) == 0, "\(p)")
         }
         #expect(SearchSheetGeometry.words(progress: 0) == (1, 0))
         #expect(SearchSheetGeometry.words(progress: 1) == (0, 1))

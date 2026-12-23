@@ -77,14 +77,24 @@ import UIKit
             if row.bounds.contains(seen) { #expect(row.hitTest(seen, with: nil)?.isDescendant(of: pill) == true) }
         }
 
+        // The border comes in with it, in the render server too.
+        let rim = browser.pill.rimViewForTest
+        let grows = "plain.rendered.bounds"
+        if rim.entrance == .bloom { #expect(rim.veil.animation(forKey: grows) != nil) }
+
         // Turned around: a new motion from where it is, to the resting pill.
         browser.applyEditingLayout(false, animated: true)
         #expect(browser.sheetUI.driver.target == 0)
+        if rim.entrance == .bloom {
+            #expect(rim.veil.animation(forKey: grows) != nil, "it goes back the way it came")
+            #expect(rim.layer.mask === rim.veil, "and is seen through the veil until it has")
+        }
         browser.sheetUI.driver.complete()
         #expect(!browser.sheetUI.isPlaying)
         #expect(!browser.sheetUI.isLaidOutOpen)
         #expect(browser.pill.transform == .identity)
         #expect(browser.pill.layer.animation(forKey: key) == nil)
+        #expect(rim.layer.mask == nil && rim.alpha == 0)
     }
 
     /// A hardware keyboard, or a notice that never comes: the opening starts by itself, ends, and

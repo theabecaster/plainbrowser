@@ -48,6 +48,7 @@
       "paths": [
         "Packages/PlainKit/Sources/ShellUI/AddressBarData.swift",
         "Packages/PlainKit/Sources/ShellUI/AddressPill.swift",
+        "Packages/PlainKit/Sources/ShellUI/FocusRim.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+AddressFocus.swift",
         "Packages/PlainKit/Sources/ShellUI/FieldDictation.swift",
         "Packages/PlainKit/Sources/FeatureUI/Pasteboard.swift",

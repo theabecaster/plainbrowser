@@ -35,7 +35,7 @@ final class AddressPill: UIView {
         get { (textField as? AddressField)?.onEscape ?? {} }
         set { (textField as? AddressField)?.onEscape = newValue }
     }
-    let progressBar = ProgressBar()
+    let progressBar = ProgressBar.pageLoad()
     private let glass = Glass.makeView(shape: .capsule, interactive: true)
     /// The soft paper glow under the glass, so the host reads over any page.
     private let scrim = ChromeScrim(

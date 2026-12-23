@@ -150,6 +150,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
     func install(on views: [UIView]) {
         for view in views {
             let pan = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
+            pan.name = "bar swipe"
             pan.delegate = self
             pan.maximumNumberOfTouches = 1
             view.addGestureRecognizer(pan)

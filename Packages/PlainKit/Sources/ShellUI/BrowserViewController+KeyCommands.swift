@@ -298,6 +298,9 @@ extension BrowserViewController {
                page.becomeFirstResponder() {
                 // UI tests read it: a page got the keys by a claim (GestureTests).
                 TestIsolation.note("keysClaimedByPage")
+                #if DEBUG
+                KeyHandoff.lastBrowser = self
+                #endif
                 return
             }
             // A menu still up (a sidebar row's, as its tab is dropped to make a split) lets neither
@@ -571,9 +574,9 @@ private extension KeyShortcut {
     private struct WeakBrowser { weak var browser: BrowserViewController? }
 
     #if DEBUG
-    /// The window whose switch last passed a page's keys on: isolated test runs say where each key
-    /// goes from there (`noteKeyHolder`).
-    private static weak var lastBrowser: BrowserViewController?
+    /// The window whose switch last passed a page's keys on, or whose page last claimed them: isolated
+    /// test runs say where each key goes from there (`noteKeyHolder`).
+    fileprivate(set) static weak var lastBrowser: BrowserViewController?
     #endif
 
     static func waiting(_ browser: BrowserViewController) {

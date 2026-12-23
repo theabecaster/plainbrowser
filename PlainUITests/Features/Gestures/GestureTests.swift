@@ -9,7 +9,9 @@ import XCTest
 final class GestureTests: XCTestCase {
     private var server: TestServer!
 
-    private func launch(_ arguments: [String] = []) throws -> XCUIApplication {
+    /// - Parameter width: the test needs a window at least this wide, else it is skipped. Asked
+    ///   before the first screen is waited for: a launch into Messages covers it on a phone.
+    private func launch(_ arguments: [String] = [], atLeast width: CGFloat = 0) throws -> XCUIApplication {
         continueAfterFailure = false
         if server == nil {
             server = try startTestServer()
@@ -17,6 +19,11 @@ final class GestureTests: XCTestCase {
         let app = XCUIApplication.isolated()
         app.launchArguments += arguments
         app.launch()
+        if width > 0 {
+            let window = app.windows.firstMatch
+            XCTAssertTrue(window.waitFor(timeout: 5))
+            guard window.frame.width >= width else { throw XCTSkip("needs a window at least \(Int(width)) pt wide") }
+        }
         XCTAssertTrue(app.waitForFirstScreen())
         return app
     }
@@ -54,11 +61,21 @@ final class GestureTests: XCTestCase {
         try keyRightAfterABarSwipe(app, handOffWaits: true)
     }
 
-    private func keyRightAfterABarSwipe(_ app: XCUIApplication, handOffWaits: Bool = false) throws {
+    /// The keyboard connects only after the swipe: the browser held the keys through it, for want of
+    /// one, and the page now on screen takes them as it connects.
+    func testAKeyboardConnectedAfterABarSwipeGivesThePageOnScreenTheKeys() throws {
+        let app = try launch(["-PlainTestKeyboardConnects"])
+        try keyRightAfterABarSwipe(app, connectsAfter: true)
+    }
+
+    /// The keyboard is connected before the swipe, or with `connectsAfter` between it and the key.
+    private func keyRightAfterABarSwipe(_ app: XCUIApplication, handOffWaits: Bool = false, connectsAfter: Bool = false) throws {
         // Not a path /key-count starts: the field would complete that address to the one visited.
         app.go(to: server.address("/tally"), heading: "Key Count Two")
         // Without one the browser keeps the keys, by design, and the rest would say nothing.
-        XCTAssertTrue(app.waitForNote("hardwareKeyboard", after: 0, timeout: 5), "no hardware keyboard stands in: the test's setup, not the hand-off")
+        if !connectsAfter {
+            XCTAssertTrue(app.waitForNote("hardwareKeyboard", after: 0, timeout: 5), "no hardware keyboard stands in: the test's setup, not the hand-off")
+        }
         app.openTabsMenu()
         let newTab = app.buttons["menu.newTab"]
         XCTAssertTrue(newTab.waitFor(timeout: 3))
@@ -66,20 +83,27 @@ final class GestureTests: XCTestCase {
         // The page that will leave: it holds the keys, as the claim gives a page them with a
         // hardware keyboard.
         app.go(to: server.address("/key-count"), heading: "Key Count")
+        // The search sheet may still be on its way down: a swipe on a moving pill can miss it.
         let pill = app.buttons["addressPill"].firstMatch
+        pill.waitForStableFrame()
         pill.swipeRight(velocity: .fast)
         XCTAssertTrue(app.webViews.staticTexts["Key Count Two"].firstMatch.waitFor(timeout: 3),
                       "the swipe did not bring the first page back")
+        if connectsAfter {
+            XCTAssertEqual(app.noted("keysClaimedByPage"), 0, "no keyboard yet: the browser holds the keys")
+            connectKeyboard(app)
+            XCTAssertEqual(app.noted("keysClaimedByPage"), 1, "the page on screen did not take the keys")
+        }
         let settledBefore = app.noted("keyHandoffBeforeKey") ?? 0
         let onScreenBefore = app.noted("keyToPageOnScreen") ?? 0
-        // At once: no tap on the page first, nothing that would hand it the keys itself.
+        // No tap on the page first, nothing that would hand it the keys itself.
         try app.typeKeyReachingPlain("x", modifierFlags: [])
         if handOffWaits {
             XCTAssertTrue(app.waitForNote("keyHandoffBeforeKey", after: settledBefore, timeout: 3),
                           "the key did not run the waiting hand-off itself")
         }
-        // Where UIKit sent the key, as the app saw its holder at dispatch (the simulator gives a
-        // page's scripts no typed key, so the pages' own counts can't say).
+        // Where UIKit sent the key, as the app saw its holder at dispatch. That the page's own script
+        // then receives it is not proven here: the simulator does not always give it a typed key.
         XCTAssertTrue(app.waitForNote("keyToPageOnScreen", after: onScreenBefore, timeout: 3),
                       "the key did not go to the page on screen")
         XCTAssertEqual(app.noted("keyToPageLeft") ?? 0, 0, "a key went to the page that left")
@@ -572,9 +596,8 @@ final class GestureTests: XCTestCase {
     func testADividerDragThatLostItsEndFreezesNothingAfterAReturn() throws {
         let app = try launch([
             "-PlainTestLoseSwipeEnd", "-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list",
-        ])
+        ], atLeast: 900)
         let window = app.windows.firstMatch
-        guard window.frame.width >= 900 else { throw XCTSkip("the side pane needs a wide screen") }
         app.go(to: server.address("/long"), heading: "Long Read")
         // A chat of 1,000 messages in which nothing new comes in.
         let row = app.descendants(matching: .any).matching(identifier: "messages.row")
@@ -621,8 +644,10 @@ final class GestureTests: XCTestCase {
             withVelocity: .slow, thenHoldForDuration: 0.4
         )
         XCTAssertTrue(app.waitForNote("swipeEndLost", after: 0, timeout: 5), "the swipe's end reached the app")
+        let lines = app.noted("heldTouch") ?? 0
         checkBarWorks(app, "the bar beside the frozen Reader")
         checkScroll(of: line, at: CGVector(dx: 0.6, dy: 0.65), in: window, moves: false, "Reader, frozen")
+        XCTAssertTrue(app.waitForNote("heldTouch", after: lines, timeout: 3), "a touch over the held one writes the log line")
         leaveAndSettle(app)
         checkBarWorks(app, "the bar after the return")
         checkScroll(of: line, at: CGVector(dx: 0.6, dy: 0.65), in: window, moves: true, "Reader after the return")

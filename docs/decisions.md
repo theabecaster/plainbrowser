@@ -20439,6 +20439,10 @@ gesture that lost its end once Plain is left and opened again. It is not known t
   finger, leaving with a finger down and an idle lock all cancelled their touches in the simulator.
 - **A test of this must show the freeze as its last step before leaving, and fail with the reset off.**
   Two earlier versions passed because the gesture had already ended by itself.
+- **The next freeze names its cause.** A finger that comes down while an older touch still holds a
+  gesture over it, or while an older finger has been silent for 10 s, writes one line to the system log
+  (category `gestures`): the kind, its name (Plain's gestures have one), the view's kind, its state and
+  its touches, never a page or a text. It only looks; nothing is reset there.
 
 ## A message while Plain is in front shows as a sticker (2026-12-22, in-app-notices)
 

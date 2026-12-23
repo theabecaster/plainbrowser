@@ -333,6 +333,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
 
     func textChanged(byHand: Bool) {
         revision += 1
+        sendsWhenRead = false
         reconcileMentions()
         fitText()
         refresh(animated: byHand)
@@ -400,7 +401,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         // Past the limit Send stays in place, dimmed: the count above it says why.
         let over = left < 0
         let shows = canSend || over
-        sendButton.isEnabled = canSend
+        sendButton.isEnabled = canSend && !sendsWhenRead
         let counts = left <= FixedChoices.messagesComposerCountdownFrom
         if counts {
             // The number and what it means, stacked in Send's own column (words beside it would
@@ -501,6 +502,11 @@ final class ChatComposerView: UIView, UITextViewDelegate {
 
     func send() {
         guard canSend, !isReadOnly, sendWait == nil else { return }
+        // An item still on its way in: the tap counts, and the message goes as the last one is here.
+        if !isEditingMessage, attachments.contains(where: \.isReading) {
+            sendsWhenRead = true
+            return refresh(animated: true)
+        }
         let message = messageSnapshot()
         hideMentionSuggestions()
         if !attachments.isEmpty, !isEditingMessage {
@@ -559,14 +565,14 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         go(message, card)
     }
 
-    /// Counts the messages written here: it moves when the composer is emptied (a send, a
-    /// read-only chat) and when an edit begins. What is pasted is for the message being written
-    /// then, and photos that are ready after it moved are dropped.
-    private(set) var messageCount = 0
+    /// Send was tapped while an item was still being read. Whatever changes the message meanwhile
+    /// (typing, another item, an edit) ends that tap, as with a link's card.
+    private(set) var sendsWhenRead = false
 
     /// After a send: an empty field, nothing above it.
     func reset() {
-        messageCount += 1
+        sendsWhenRead = false
+        for draft in attachments where draft.isReading { onRemoveAttachment(draft) }
         textView.dropPendingWords()
         sendWait?.cancel()
         sendWait = nil
@@ -703,6 +709,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
             }
             attachments.append(draft)
         }
+        sendsWhenRead = false
         tray.show(attachments)
         setTray(shown: true)
         // The picked items take the place of a link's card: one or the other goes.
@@ -713,11 +720,25 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     func removeAttachment(_ id: UUID) {
         guard let draft = attachments.first(where: { $0.id == id }) else { return }
         attachments.removeAll { $0.id == id }
+        sendsWhenRead = false
         onRemoveAttachment(draft)
         tray.show(attachments)
         if attachments.isEmpty { setTray(shown: false) }
         refresh(animated: true)
     }
+
+    /// An item is here: it fills its place, and a Send that waited for it goes.
+    func fillAttachment(_ draft: ChatAttachmentDraft, picture: UIImage?) {
+        guard let index = attachments.firstIndex(where: { $0.id == draft.id }) else { return }
+        attachments[index] = draft
+        tray.fill(draft, picture: picture)
+        guard sendsWhenRead, !attachments.contains(where: \.isReading) else { return }
+        sendsWhenRead = false
+        send()
+    }
+
+    /// How far an item on its way in has come.
+    func setReadProgress(_ value: Double, of id: UUID) { tray.setProgress(value, of: id) }
 
     private func setTray(shown: Bool) {
         guard tray.isHidden == shown else { return }
@@ -737,9 +758,9 @@ final class ChatComposerView: UIView, UITextViewDelegate {
 
     func showEditing(_ original: String) {
         isEditingMessage = true
+        sendsWhenRead = false
         contextRow.show(symbol: "pencil", title: MessagesWording.editing, detail: original)
         sendButton.configuration?.image = UIImage(systemName: "checkmark")
-        messageCount += 1
         textView.dropPendingWords()
         // An edit changes words only: nothing to add.
         attachSlot.isHidden = true
@@ -951,11 +972,11 @@ final class ComposerAttachmentTray: UIView {
         guard drafts.map(\.id) != shown else { return }
         let added = drafts.count > shown.count
         shown = drafts.map(\.id)
-        for view in row.arrangedSubviews { view.removeFromSuperview() }
-        for draft in drafts {
-            let item = ComposerTrayItem(draft)
-            item.onRemove = { [weak self] in self?.onRemove(draft) }
-            row.addArrangedSubview(item)
+        // The items that stay keep their view, so their picture never blinks and their bar goes on.
+        let kept = items
+        for item in kept where !shown.contains(item.draft.id) { item.removeFromSuperview() }
+        for (index, draft) in drafts.enumerated() {
+            row.insertArrangedSubview(kept.first { $0.draft.id == draft.id } ?? item(draft), at: index)
         }
         if added {
             layoutIfNeeded()
@@ -967,10 +988,27 @@ final class ComposerAttachmentTray: UIView {
 }
 
 extension ComposerAttachmentTray {
-    /// The picture the tray shows of a picked item, nil while it is still read.
-    func picture(of draft: UUID) -> UIImage? {
-        row.arrangedSubviews.lazy.compactMap { $0 as? ComposerTrayItem }.first { $0.draft.id == draft }?.picture
+    private var items: [ComposerTrayItem] { row.arrangedSubviews.compactMap { $0 as? ComposerTrayItem } }
+
+    private func item(_ draft: ChatAttachmentDraft, picture: UIImage? = nil) -> ComposerTrayItem {
+        let item = ComposerTrayItem(draft, picture: picture)
+        item.onRemove = { [weak self] in self?.onRemove(draft) }
+        return item
     }
+
+    /// The picture the tray shows of a picked item, nil while it is still read.
+    func picture(of draft: UUID) -> UIImage? { items.first { $0.draft.id == draft }?.picture }
+
+    /// An item that was read takes its place's place.
+    func fill(_ draft: ChatAttachmentDraft, picture: UIImage?) {
+        guard let index = items.firstIndex(where: { $0.draft.id == draft.id }) else { return }
+        let old = items[index], new = item(draft, picture: picture)
+        old.removeFromSuperview()
+        row.insertArrangedSubview(new, at: index)
+        new.appear()
+    }
+
+    func setProgress(_ value: Double, of draft: UUID) { items.first { $0.draft.id == draft }?.setProgress(value) }
 }
 
 /// One picked item in the tray.
@@ -979,9 +1017,38 @@ private final class ComposerTrayItem: UIView {
     let draft: ChatAttachmentDraft
     /// Its picture as shown, once decoded.
     private(set) var picture: UIImage?
+    private weak var pictureView: UIImageView?
+    private weak var bar: ProgressBar?
 
-    init(_ draft: ChatAttachmentDraft) {
+    /// The picture comes up on the place that waited for it.
+    func appear() {
+        guard window != nil, let pictureView else { return }
+        pictureView.alpha = 0
+        UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: [.allowUserInteraction]) { pictureView.alpha = 1 }
+    }
+
+    func setProgress(_ value: Double) { bar?.setProgress(value) }
+
+    /// The sending bar, along the foot of an item still on its way in.
+    private func addBar() {
+        let bar = ProgressBar(track: Palette.paperHairline)
+        let height = CGFloat(FixedChoices.messagesSendingBarHeight)
+        bar.layer.cornerRadius = height / 2
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(bar)
+        NSLayoutConstraint.activate([
+            bar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Spacing.s),
+            bar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Spacing.s),
+            bar.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Spacing.s),
+            bar.heightAnchor.constraint(equalToConstant: height),
+        ])
+        bar.begin()
+        self.bar = bar
+    }
+
+    init(_ draft: ChatAttachmentDraft, picture: UIImage? = nil) {
         self.draft = draft
+        self.picture = picture
         super.init(frame: .zero)
         let side = CGFloat(FixedChoices.messagesTrayThumb)
         layer.cornerRadius = 12
@@ -1037,14 +1104,16 @@ private final class ComposerTrayItem: UIView {
                 image.topAnchor.constraint(equalTo: topAnchor), image.bottomAnchor.constraint(equalTo: bottomAnchor),
                 image.leadingAnchor.constraint(equalTo: leadingAnchor), image.trailingAnchor.constraint(equalTo: trailingAnchor),
             ])
-            if let data = draft.thumb {
+            pictureView = image
+            image.image = picture
+            if picture == nil, let data = draft.thumb {
                 Task { [weak self, weak image] in
                     let decoded = await Task.detached { ChatPictures.decodeSmall(data, maxPixels: Int(side * 3)) }.value
                     image?.image = decoded
                     self?.picture = decoded
                 }
             }
-            if draft.kind == .video {
+            if draft.kind == .video, !draft.isReading {
                 let length = PaddedLabel()
                 length.font = UIFontMetrics(forTextStyle: .caption2).scaledFont(for: .monospacedDigitSystemFont(ofSize: 10, weight: .semibold), maximumPointSize: 14)
                 length.textColor = .white
@@ -1061,10 +1130,11 @@ private final class ComposerTrayItem: UIView {
                 ])
             }
         }
+        if draft.isReading { addBar() }
         var close = UIButton.Configuration.plain()
         close.image = UIImage(glyph: .dismiss)
         close.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 18, weight: .regular)
-            .applying(UIImage.SymbolConfiguration(hierarchicalColor: draft.kind == .file ? Palette.inkSecondary : .white))
+            .applying(UIImage.SymbolConfiguration(hierarchicalColor: draft.kind == .file || draft.isReading ? Palette.inkSecondary : .white))
         close.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 4)
         let remove = UIButton(configuration: close)
         // A 44 pt target in the item's corner; the × stays small in its top trailing corner.

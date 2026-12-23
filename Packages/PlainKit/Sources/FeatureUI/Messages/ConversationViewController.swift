@@ -744,27 +744,27 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         composer.onMedia = { [weak self] providers, source in
             guard let self else { return }
-            let message = self.composer.messageCount
-            self.picking.take(providers, limit: self.composer.mediaSlotsLeft, source: source) { [weak self] in
-                guard let self else { return false }
-                return self.composer.takesMedia && self.composer.messageCount == message
-            }
+            self.picking.take(providers, limit: self.composer.mediaSlotsLeft, source: source)
         }
-        composer.onRemoveAttachment = { draft in
+        composer.onRemoveAttachment = { [weak self] draft in
+            self?.picking.cancel(draft.id)
             Task.detached(priority: .background) { try? FileManager.default.removeItem(at: draft.file.deletingLastPathComponent()) }
         }
-        picking.onPicked = { [weak self] drafts in
+        picking.onPlaces = { [weak self] places in
             guard let self else { return }
-            let before = self.composer.attachments.count
-            self.composer.addAttachments(drafts)
-            if self.composer.attachments.count - before < drafts.filter({ $0.kind != .file }).count + drafts.filter({ $0.kind == .file }).count {
-                self.host?.conversation(self, say: MessagesWording.tooMany)
-            }
-            // What the tray did not take (full, or nothing can be sent here now) is not kept.
+            self.composer.addAttachments(places)
+            // What the tray did not take (full, or nothing can be sent here now) is not read.
             let kept = Set(self.composer.attachments.map(\.id))
-            ChatAttachmentPicking.discard(drafts.filter { !kept.contains($0.id) })
-            // A long video may be ready only once the chat is out of sight (the tab switcher).
-            if self.isSurfaceShown { self.composer.textView.becomeFirstResponder() }
+            let out = places.filter { !kept.contains($0.id) }
+            for place in out { self.picking.cancel(place.id) }
+            if !out.isEmpty { self.host?.conversation(self, say: MessagesWording.tooMany) }
+        }
+        picking.onProgress = { [weak self] id, done in self?.composer.setReadProgress(done, of: id) }
+        picking.onRead = { [weak self] draft, picture in self?.composer.fillAttachment(draft, picture: picture) }
+        picking.onLeftOut = { [weak self] id in self?.composer.removeAttachment(id) }
+        picking.onClosed = { [weak self] in
+            guard let self, self.isSurfaceShown, !self.composer.attachments.isEmpty else { return }
+            self.composer.textView.becomeFirstResponder()
         }
         picking.onRefused = { [weak self] line in
             guard let self else { return }

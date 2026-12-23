@@ -620,9 +620,9 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         Task { [weak self] in
             // The viewer closed meanwhile (its message covered): nothing is saved.
             // Photos' question can outlast the picked file: where it is then is what is saved.
-            let saved = await MediaSaving.save(file, video: video, now: { [weak self] in self?.file(of: item) }) { [weak self] in
-                await self?.saveAllowed(item) ?? false
-            }
+            let saved = await MediaSaving.save(
+                file, video: video, allowed: { [weak self] in await self?.saveAllowed(item) ?? false }, now: { [weak self] in self?.file(of: item) }
+            )
             guard let self else { return }
             if saved {
                 Haptic.success.play(in: self.view)

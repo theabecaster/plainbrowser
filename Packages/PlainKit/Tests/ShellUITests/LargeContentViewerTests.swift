@@ -78,7 +78,7 @@ struct LargeContentViewerTests {
         let bar = ButtonBar(frame: CGRect(x: 0, y: 0, width: 300, height: 50))
         let messages = try #require(bar.button(.messages))
         bar.setMessages(selected: true, unread: .none)
-        #expect(messages.largeContentImage == messages.configuration?.image, "the filled bubbles while Messages shows")
+        #expect(messages.largeContentImage == UIImage(glyph: .messagesShown), "the filled bubbles while Messages shows")
         bar.setMessages(selected: false, unread: .none)
         #expect(messages.largeContentImage == messages.configuration?.image, "the outline bubbles again")
         let pill = pill()

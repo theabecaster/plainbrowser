@@ -736,6 +736,7 @@
         "GroupPhotoTests",
         "ChatOnScreenTests",
         "MessagesButtonTapsTests",
+        "MessagesOnCaptureTests",
         "GroupPhotoCaptureTests",
         "HiddenMessagesTests",
         "HiddenMessagesCaptureTests",

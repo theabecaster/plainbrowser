@@ -163,45 +163,29 @@ final class FieldOptions: UIView {
     }
 }
 
-/// One option: a glyph, and the disc behind it while it is on. Both come from one rule
-/// (`side(for:)`), so Browse for Me armed and the microphone listening are a pair, and the widest
-/// glyph (the binoculars) sits inside the disc with clear room at every side.
-///
-/// Turning on is one thing, not three: a circle grows out of the glyph from where the finger is.
-/// Inside it the glyph is filled and in the accent, outside it the outline is untouched. At rest
-/// that circle is the disc. Turning off runs the same circle back to the same point.
+/// One option: a glyph, and the disc behind it while it is on (`OnCircle`). Both come from one
+/// rule (`side(for:)`), so Browse for Me armed and the microphone listening are a pair, and the
+/// widest glyph (the binoculars) sits inside the disc with clear room at every side.
 final class FieldOptionButton: UIButton {
     /// The glyph's two looks, dimmed together under a finger.
-    private let art = UIView()
-    private let glyph = UIImageView()
-    /// The on look: the disc's color and the filled glyph, seen through `circle`.
-    private let onLook = UIView()
-    private let onGlyph = UIImageView()
-    private let circle = CALayer()
-    /// What `circle` leaves of the outline: a ring whose hole is the circle.
-    private let offLook = UIView()
-    private let ring = CALayer()
-    private static let ringRadius: CGFloat = 60
+    private let art = OnCircle()
     private(set) var face: FieldOptions.Face
     /// The microphone and Browse for Me: a tap turns them on or off.
     private let turnsOn: Bool
-    /// Where the finger came down, for the circle to start from.
-    private var touch: CGPoint?
     /// Where the circle starts, and ends when it goes: from the button's middle.
-    private(set) var origin = CGPoint.zero
+    var origin: CGPoint { art.origin }
 
     /// The room between a disc and the field's round end, all around.
     static let edgeRoom: CGFloat = 4
     var fieldHeight: CGFloat = Metrics.tapTarget {
         didSet { if fieldHeight != oldValue { fit() } }
     }
-    private var side: CGFloat = 40
 
     /// The disc's side: by the user's text size, never closer to the field's edge than `edgeRoom`,
     /// and with a gap to the disc in the next 44 pt target.
     static func side(for traits: UITraitCollection, fieldHeight: CGFloat) -> CGFloat {
-        let scaled = UIFontMetrics(forTextStyle: .body).scaledValue(for: 40, compatibleWith: traits)
-        return min(max(scaled.rounded(), 34), 40, max(fieldHeight - 2 * edgeRoom, 28))
+        let scaled = UIFontMetrics(forTextStyle: .body).scaledValue(for: OnCircle.side, compatibleWith: traits)
+        return min(max(scaled.rounded(), 34), OnCircle.side, max(fieldHeight - 2 * edgeRoom, 28))
     }
 
     /// The glyphs' point size in a disc of `side`: the binoculars, one and a half times as wide as
@@ -213,71 +197,56 @@ final class FieldOptionButton: UIButton {
         self.turnsOn = turnsOn
         super.init(frame: .zero)
         maximumContentSizeCategory = .extraExtraExtraLarge
-        art.isUserInteractionEnabled = false
         addSubview(art)
-        for image in [glyph, onGlyph] { image.contentMode = .center }
-        onLook.backgroundColor = Palette.accentOnGlass.withAlphaComponent(0.2)
-        onGlyph.tintColor = Palette.accentOnGlass
-        circle.backgroundColor = UIColor.black.cgColor
-        ring.borderColor = UIColor.black.cgColor
-        ring.bounds.size = CGSize(width: 2 * Self.ringRadius, height: 2 * Self.ringRadius)
-        ring.cornerRadius = Self.ringRadius
-        onLook.layer.mask = circle
-        offLook.layer.mask = ring
-        offLook.addSubview(glyph)
-        onLook.addSubview(onGlyph)
-        art.addSubview(offLook)
-        art.addSubview(onLook)
         setSymbol()
+        applyColor()
         fit()
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (button: Self, _) in button.fit() }
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(motionSettingChanged), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil
-        )
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    @objc private func motionSettingChanged() { stand() }
-
     private func setSymbol() {
-        glyph.image = UIImage(systemName: face.symbol)
-        onGlyph.image = UIImage(systemName: face.symbol + ".fill") ?? glyph.image
+        art.setImages(off: UIImage(systemName: face.symbol), on: UIImage(systemName: face.symbol + ".fill"))
     }
 
+    private func applyColor() { art.offColor = face.isAccent ? Palette.accentOnGlass : Palette.textSecondary }
+
     private func fit() {
-        side = Self.side(for: traitCollection, fieldHeight: fieldHeight)
-        let symbol = UIImage.SymbolConfiguration(pointSize: Self.pointSize(inDisc: side), weight: .regular)
-        glyph.preferredSymbolConfiguration = symbol
-        onGlyph.preferredSymbolConfiguration = symbol
-        stand()
+        art.discSide = Self.side(for: traitCollection, fieldHeight: fieldHeight)
+        art.symbolConfiguration = UIImage.SymbolConfiguration(pointSize: Self.pointSize(inDisc: art.discSide), weight: .regular)
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        for view in [art, offLook, glyph, onLook, onGlyph] where view.bounds.size != bounds.size {
-            // Not the frame: the nudge scales a glyph.
-            view.bounds.size = bounds.size
-            view.center = CGPoint(x: bounds.midX, y: bounds.midY)
-        }
-        stand()
+        if art.frame != bounds { art.frame = bounds }
+        art.layoutIfNeeded()
     }
 
     /// The disc and the glyphs as they stand on, in the button, for the tests.
-    var discFrame: CGRect { CGRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side) }
-    var glyphSizes: [CGSize] { [glyph, onGlyph].map(\.intrinsicContentSize) }
-    /// The circle's radius and the hole's it leaves, as they stand, for the tests.
-    var radii: [CGFloat] { [circle.bounds.width / 2, Self.ringRadius - ring.borderWidth] }
+    var discFrame: CGRect { art.discFrame }
+    var glyphSizes: [CGSize] { art.glyphSizes }
+    var radii: [CGFloat] { art.radii }
 
     override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
-        self.touch = touch.location(in: self)
+        if turnsOn { art.pressed(touch) }
         return super.beginTracking(touch, with: event)
     }
 
+    override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
+        art.pressEnded()
+        super.endTracking(touch, with: event)
+    }
+
     override func cancelTracking(with event: UIEvent?) {
-        touch = nil
+        art.pressCancelled()
         super.cancelTracking(with: event)
+    }
+
+    override func accessibilityActivate() -> Bool {
+        if turnsOn, UIAccessibility.isVoiceOverRunning { art.pressed(at: nil, isFelt: true) }
+        return super.accessibilityActivate()
     }
 
     /// Turns the button to `next` where it stands.
@@ -285,74 +254,13 @@ final class FieldOptionButton: UIButton {
         guard next != face else { return }
         let previous = face
         let moves = animated && window != nil && alpha > 0 && UIView.areAnimationsEnabled
-        let turns = next.isOn != previous.isOn
-        let isTurning = circle.animation(forKey: "bounds") != nil
-        if turns, next.isOn, !isTurning {
-            // Out of the glyph's own ink, not from beside it, however far off the finger is.
-            let ink = glyph.intrinsicContentSize
-            let reach = CGSize(width: ink.width * 0.3, height: ink.height * 0.3)
-            let from = touch.map { CGPoint(x: $0.x - bounds.midX, y: $0.y - bounds.midY) } ?? .zero
-            origin = CGPoint(x: min(max(from.x, -reach.width), reach.width), y: min(max(from.y, -reach.height), reach.height))
-            stand()
-        }
-        touch = nil
         face = next
         if next.symbol != previous.symbol {
             // The glyph itself changes (Copy to its check mark).
             if moves { Motion.crossfade(art, changes: { self.setSymbol() }) } else { setSymbol() }
         }
-        guard moves, turns else {
-            if turns { for layer in [circle, ring] { layer.removeAllAnimations() } }
-            return stand()
-        }
-        if Motion.prefersCrossfade {
-            UIView.animate(
-                withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction],
-                animations: stand
-            )
-        } else {
-            turn(from: isTurning)
-        }
-    }
-
-    /// The circle from what is on screen to `face`, both masks by one spring.
-    private func turn(from isTurning: Bool) {
-        let starts = [circle, ring].map { layer -> [String: Any] in
-            let drawn = isTurning ? layer.presentation() ?? layer : layer
-            return [
-                "bounds": NSValue(cgRect: drawn.bounds), "cornerRadius": drawn.cornerRadius,
-                "borderWidth": drawn.borderWidth, "position": NSValue(cgPoint: drawn.position),
-            ]
-        }
-        stand()
-        for (layer, start) in zip([circle, ring], starts) {
-            for key in layer === circle ? ["bounds", "cornerRadius", "position"] : ["borderWidth", "position"] {
-                let spring = CASpringAnimation(perceptualDuration: Motion.optionTurn.duration, bounce: 0)
-                spring.keyPath = key
-                spring.fromValue = start[key]
-                spring.duration = spring.settlingDuration
-                spring.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
-                layer.add(spring, forKey: key)
-            }
-        }
-    }
-
-    /// Everything as `face` says. Reduce Motion: the circle is whole, and the two looks fade.
-    private func stand() {
-        let fades = Motion.prefersCrossfade
-        glyph.tintColor = face.isAccent ? Palette.accentOnGlass : Palette.textSecondary
-        offLook.alpha = fades && face.isOn ? 0 : 1
-        onLook.alpha = fades && !face.isOn ? 0 : 1
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        let isWhole = fades || face.isOn
-        let radius = isWhole ? side / 2 : 0
-        let middle = CGPoint(x: bounds.midX + (isWhole ? 0 : origin.x), y: bounds.midY + (isWhole ? 0 : origin.y))
-        circle.bounds = CGRect(x: 0, y: 0, width: 2 * radius, height: 2 * radius)
-        circle.cornerRadius = radius
-        ring.borderWidth = Self.ringRadius - (fades ? 0 : radius)
-        for layer in [circle, ring] { layer.position = middle }
-        CATransaction.commit()
+        applyColor()
+        art.setOn(next.isOn, animated: moves)
     }
 
     override var isHighlighted: Bool {
@@ -366,20 +274,7 @@ final class FieldOptionButton: UIButton {
         }
     }
 
-    /// The glyph swells once inside its disc: it still listens. Reduce Motion: it dims and comes back.
-    func nudge() {
-        let reduced = Motion.prefersCrossfade
-        UIView.animateKeyframes(
-            withDuration: Motion.micNudgeDuration, delay: 0, options: [.allowUserInteraction, .calculationModeCubic]
-        ) {
-            UIView.addKeyframe(withRelativeStartTime: 0, relativeDuration: 0.4) {
-                if reduced { self.onGlyph.alpha = 0.35 } else { self.onGlyph.transform = CGAffineTransform(scaleX: 1.45, y: 1.45) }
-            }
-            UIView.addKeyframe(withRelativeStartTime: 0.4, relativeDuration: 0.6) {
-                self.onGlyph.alpha = 1
-                self.onGlyph.transform = .identity
-            }
-        }
-    }
+    /// The glyph swells once inside its disc: it still listens.
+    func nudge() { art.nudge() }
 }
 #endif

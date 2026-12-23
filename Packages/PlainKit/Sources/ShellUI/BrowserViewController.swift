@@ -697,7 +697,13 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
                     self.messagesEntryTapped(source: "bar", cause: .user)
                 }
                 button.addAction(action, for: .primaryActionTriggered)
-                item = UIBarButtonItem(primaryAction: action)
+                // Plain's own button in the system's bar too, so Messages turns on the same way
+                // everywhere (`OnCircle`): a system item draws its selected look itself, a small
+                // disc behind the outline. In the overflow menu, the system's row.
+                let vertical = BarButton.forVerticalBar()
+                vertical.addAction(action, for: .primaryActionTriggered)
+                item = UIBarButtonItem(customView: vertical)
+                item.menuRepresentation = action
             case .back, .forward:
                 let action = UIAction(title: kind.title, image: UIImage(systemName: kind.symbol)) { [weak self] _ in
                     kind == .back ? self?.goBack() : self?.goForward()

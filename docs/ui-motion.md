@@ -238,7 +238,7 @@ places, and "Ask Browse for Me" fades in within the same time. Buttons that come
 order: what leaves fades and shrinks to `closeScale` (`stepFadeOut`, 0.08 s), what stays slides to
 its place (`quickSpring`, no bounce), what is new fades in where it belongs (`suggestionFade`,
 0.12 s); a listening microphone turns off before it leaves. A change in the middle of another goes
-on from what is on screen. Reduce Motion: fades only. The disc is 40 pt at the default text size (34
+on from what is on screen. Reduce Motion: fades only. The disc is 40 pt at the default text size, 36 in the 44 pt field of a top bar (34
 at the smallest), always 4 pt or more inside the field's edge, and the glyphs are 0.41 of it.
 
 ### 4.3 Interruptions

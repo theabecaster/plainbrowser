@@ -20448,7 +20448,7 @@ Owner: "the circle clips the icon", again on the next build "still too small"; w
 - **One circle does it all.** Turning an option on is a circle that grows out of the glyph from the
   finger; inside it the glyph is filled, outside it the outline stands, and at rest it is the disc. Turning it off runs
   the same circle back. Before, the glyph, the disc and the color each changed on their own.
-- **40 pt, the most two neighbours allow** (44 pt targets), and glyphs of 0.41 of it: the binoculars
+- **40 pt, the most two neighbours allow** (44 pt targets; 36 in the lower field of a top bar), and glyphs of 0.41 of it: the binoculars
   keep more than 5 pt on every side at every text size. The microphone has the same disc.
 - **Both stay while dictation listens.** They answer two questions: how the words come, and what
   Return does with them. The narrowest phone keeps more than 120 pt for the words.

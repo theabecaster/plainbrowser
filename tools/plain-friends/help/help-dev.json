@@ -15545,8 +15545,8 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2612230113,
+   "order": 2612230113,
    "version": "1.1.0",
    "lines": [
     {
@@ -15578,7 +15578,14 @@
      "kind": "Changed",
      "article": "appearance",
      "text": "In Settings, a tap anywhere on a row with a menu opens it. Lists line up the same way across Plain."
-    },
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
     {
      "kind": "Fixed",
      "article": "address-suggestions",

@@ -1228,7 +1228,9 @@ below; its engine, suggestion and per-site memory stay.
   "dark mode on or off", is gone: it changed meaning by color.)
 - **The suggestion** stays one-time, before any default exists: "Page Appearance" / "Show every
   website dark, even ones made only in light?" / No Thanks, Use Dark, on a light page in dark
-  colors (and its mirror for Light, section above). Use Dark makes Dark the default.
+  colors (and its mirror for Light, section above). Use Dark makes Dark the default. Under a top
+  bar it is at least 300 pt wide, whatever the pill is, and its answers stand one over the other where
+  they do not fit whole side by side (2026-12-23: beside a side pane "No Thanks" broke inside a word).
 - **Settings:** the Dark Pages switch becomes **Page Appearance** (Off, Dark, Light), the default,
   under Appearance, footer "Shows websites dark, light or as they were made, apart from Plain's
   own colors. Change one site from the address bar." Appearance's footers now speak of Plain's own

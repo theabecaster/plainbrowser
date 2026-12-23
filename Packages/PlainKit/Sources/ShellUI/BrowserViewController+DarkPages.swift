@@ -450,7 +450,8 @@ extension BrowserViewController {
 
     /// By the address bar, on the side away from the screen's edge: above the pill at the bottom,
     /// under it in the top bar (the Duo's inner screen, iPad), there centered on the page
-    /// (`TopBarLayout.overlayCenter`). As wide as the pill, capped; at the accessibility text sizes
+    /// (`TopBarLayout.overlayCenter`). As wide as the pill, capped, and under a top bar never narrower
+    /// than its question reads well; at the accessibility text sizes
     /// as wide as the window (the page under a top bar) less its margins, or its words would break.
     func placeDarkPagesSuggestion(_ card: DarkPagesSuggestionView) {
         NSLayoutConstraint.deactivate(darkPagesUI.placement)
@@ -468,13 +469,17 @@ extension BrowserViewController {
         let centered = card.centerXAnchor.constraint(equalTo: duo.top.overlayCenter.centerXAnchor)
         if isLargeText { centered.priority = .defaultLow }
         darkPagesUI.placement = [centered, wide, card.widthAnchor.constraint(lessThanOrEqualToConstant: 420)]
-        darkPagesUI.placement += isLargeText
+        darkPagesUI.placement += isLargeText || onTop
             ? [
                 card.leadingAnchor.constraint(greaterThanOrEqualTo: room.leadingAnchor, constant: Spacing.l),
                 card.trailingAnchor.constraint(lessThanOrEqualTo: room.trailingAnchor, constant: -Spacing.l),
             ]
             : [card.widthAnchor.constraint(lessThanOrEqualTo: pill.widthAnchor)]
         if onTop {
+            // Never as narrow as a pill squeezed by a side pane; the lane's margins come first.
+            let readable = card.widthAnchor.constraint(greaterThanOrEqualToConstant: DarkPagesSuggestionView.narrowest)
+            readable.priority = .defaultHigh - 1
+            darkPagesUI.placement.append(readable)
             // Under the whole top chrome: the row (pill and button capsules), the glass band
             // behind them and the tab strip when they show, as close under the lowest as it can be.
             var above: [NSLayoutYAxisAnchor] = [pill.bottomAnchor]

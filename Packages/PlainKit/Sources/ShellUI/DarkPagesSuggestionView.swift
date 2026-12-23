@@ -110,21 +110,22 @@ final class DarkPagesSuggestionView: UIView {
         }
     }
 
-    /// At the accessibility sizes the words take the icon's room (beside it they broke mid-word),
-    /// and the buttons stand one over the other where they don't fit side by side.
+    /// The narrowest it is under a top bar, where the pill can be a third of this (beside a side
+    /// pane on the open Duo, upright): the question in two or three lines, its answers whole.
+    static let narrowest: CGFloat = 300
+
+    /// At the accessibility sizes the words take the icon's room (beside it they broke mid-word).
     private func fitTextSize() {
         icon.isHidden = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         for button in [noThanks, turnOn] { button.setNeedsUpdateConfiguration() }
         setNeedsLayout()
     }
 
+    /// The buttons stand one over the other where they don't fit whole side by side, at any size.
     private func stackButtonsIfNeeded() {
-        var stacked = false
-        if traitCollection.preferredContentSizeCategory.isAccessibilityCategory {
-            let open = CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
-            let needed = noThanks.sizeThatFits(open).width + turnOn.sizeThatFits(open).width + buttons.spacing
-            stacked = needed > bounds.width - Spacing.l - Spacing.s
-        }
+        let open = CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
+        let needed = noThanks.sizeThatFits(open).width + turnOn.sizeThatFits(open).width + buttons.spacing
+        let stacked = needed > bounds.width - Spacing.l - Spacing.s
         let axis: NSLayoutConstraint.Axis = stacked ? .vertical : .horizontal
         guard buttons.axis != axis else { return }
         buttons.axis = axis

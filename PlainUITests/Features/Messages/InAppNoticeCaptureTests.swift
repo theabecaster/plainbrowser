@@ -153,7 +153,7 @@ final class InAppNoticeCaptureTests: XCTestCase {
         // The first one of a launch is still being drawn when it is found.
         pause(2)
         attachMainScreen(name + "-card")
-        let question = app.descendants(matching: .any)["darkPagesSuggestion"].firstMatch
+        let question = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Page Appearance. ")).firstMatch
         if question.exists { XCTAssertFalse(card.frame.intersects(question.frame), "the page's question can be read") }
         XCTAssertTrue(card.waitForNonExistence(timeout: 12), "it left by itself")
         pause(1)

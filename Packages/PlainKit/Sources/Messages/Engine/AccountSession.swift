@@ -592,6 +592,8 @@ final class AccountSession {
     var prekeyUpkeep = false
     /// The last share-profile check, held until its `add` (share-profile §3 "Staging").
     var staged: [String: MessagesEngine.StagedCheck] = [:]
+    /// The checks an Add is acting on: a second tap does not act twice.
+    var addsUnderWay: Set<String> = []
     /// Conversations whose `request_accepted` row landed while `createDM` asked the server about
     /// them: the accept wins over the "Requested" mark that the answer would set.
     var acceptsWhileCreating: Set<ID16> = []

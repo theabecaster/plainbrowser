@@ -395,10 +395,18 @@ struct AddFriendsView: View {
 
     // MARK: Actions
 
+    private func openChat(_ check: PassportCheck) {
+        let deliver = coordinator.prepareConversationDelivery()
+        Task {
+            if let conversation = await model.openChat(check) { coordinator.open(conversation: conversation, deliver: deliver) }
+        }
+    }
+
     private func act(_ action: PersonRow.Action, friend: Friend, check: PassportCheck?) {
         switch action {
         case .add, .retry:
             guard let check else { return }
+            if action == .retry, model.isChatFailed(friend) { return openChat(check) }
             Task { await model.add(check) }
         case .accept:
             if case .wantsYou(let request) = model.relation(of: friend, state: check?.state) {
@@ -408,12 +416,7 @@ struct AddFriendsView: View {
             if let conversation { return coordinator.open(conversation: conversation) }
             // A changed identity is the conversation's to accept: never through an add.
             guard let check, check.state != .identityChanged else { return }
-            let deliver = coordinator.prepareConversationDelivery()
-            Task {
-                if let conversation = try? await coordinator.service.add(check, n: nil) {
-                    coordinator.open(conversation: conversation, deliver: deliver)
-                }
-            }
+            openChat(check)
         case .unblock:
             Task {
                 try? await coordinator.service.unblock(accountID: friend.id)

@@ -106,7 +106,14 @@ exception to "memory follows the commit" is a refused hold.
 - It stops sends, and outlives a change of session on the same account.
 - It ends only when that same change is settled: its own list or entry, or its own row, gets its final
   decision, or a commit leaves the stored pin on that change, held or taken. A row about another change, and
-  an act or a look that changed nothing, never end it. A friend can have several; the newest one shows.
+  an act or a look that changed nothing, never end it. A list the server did not explain (L8) is no
+  answer about it either. A friend can have several; the newest one shows.
+- An Accept or a code check that is stored and took a change also ends the holds on lists of the same or a
+  lower version: a fork can take the place of a held list, which is then never settled. Ending a hold takes
+  nothing and trusts nothing. It only stops the wait, and the same list, offered again, is judged anew
+  against the pin. A hold on a later list stays (lead, 2026-12-22).
+- A new setup of this phone ends every hold and kept event of the own account.
+- A write that fails after its session ended leaves its holds to the next session on the same store.
 - A deletion of the account that commits ends it too: nothing is ever sent to a deleted account.
 - Kept lists and entries run first, oldest first, in the next transaction for that account. At eight for
   one account a further one is not kept, but the pin stays held.
@@ -512,6 +519,11 @@ test on `134a67cb6`, whose `offerList` has the same waits.
 | 9 | Removals in fetched lists get an earlier row's place | Rare: a phone that was offline over several device changes | No: it touches the list rules |
 | 10 | A pin is read into the next session | Not shown: the code allows it, but I found no path in the app that does it | **Yes** |
 
+Fixed for 1.0.1: number 1, and the late disk read of number 5. The three places of number 3 stay in 1.0.1:
+the comparison after a first contact, the look at start (`applyKeyPolicyToHeld`) and the history fetch
+(`historySender`). Here all three are closed: each only offers an event to `settleTrust`, which reads the
+pin and the record again inside its own turn and write, so an old copy is never saved.
+
 **1. `offerList` takes a checked friend's new key** (`Trust` 414-459).
 
 1. Ana's list arrives with a new key, and versions between are missing. `offerList` copies the pin, T(K1),
@@ -601,7 +613,8 @@ added. 6 to 9 wait for this design. Nothing goes to `release/1.0.0` until 1.0 is
 5. Measure, then review.
 
 Out of scope: a message checked against the pin in memory just before a hold commits is stored as
-from before the hold, as today. The same holds for a send already on its way.
+from before the hold, as today. The same holds for a send already on its way: it is sealed to the key the
+person trusted, never to the held one, and the server may have it already, so it is repeated unchanged.
 
 ## 11. Where the code differs
 
@@ -632,7 +645,10 @@ None changes an outcome a person sees, except the third.
   that one later list dropped at different places, both get the earlier place. Some messages of the other
   one, from between the two places, are then refused, as from any removed device. None is wrongly
   accepted. A place for each of them would need a new stored value, right in every reader for good, for
-  that one case (lead, 2026-12-22).
+  that one case (lead, 2026-12-22). One place in the queue and one time together give the start of the
+  queue, because neither covers the other: more is refused, nothing wrongly accepted. A fork that takes
+  the place of the waiting change keeps the earlier place in the same way, on each of its lists that drops
+  such a device, also when that list's own row comes later.
 - **S1:** the contact made to remember a deletion has no name, no pin and no chat. No list, search, count,
   settings record or other device gets it.
 - **2.5:** a record seen and not stored is what a sync builds on whether its write failed or was never tried.

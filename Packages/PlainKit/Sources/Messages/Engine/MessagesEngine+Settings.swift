@@ -151,7 +151,8 @@ extension MessagesEngine {
             record["trust"] = trust
         case .trustAuto(let account, let key):
             var trust = (record["trust"] as? [String: Any]) ?? [:]
-            if let entry = trust[account] as? [String: Any], entry["verified"] as? Bool == true { break }
+            // Nor one the person accepted for this same key.
+            if let entry = trust[account] as? [String: Any], entry["verified"] as? Bool == true || entry["key"] as? String == key { break }
             trust[account] = ["key": key, "verified": false, "auto": true]
             record["trust"] = trust
         case .hideMedia(let conversation, let on):
@@ -825,7 +826,8 @@ extension MessagesEngine {
                 #endif
                 return await adoptSettings(record, revision: revision)
             case .conflict: continue
-            case .skipped:
+            case .skipped: return false
+            case .older:
                 // The server shows an older copy than one seen here that never reached the store.
                 guard s.live, let seen = s.seenSettings else { return false }
                 return await adoptSettings(Self.settingsJSON(seen.data), revision: 0)
@@ -849,6 +851,8 @@ extension MessagesEngine {
         /// the one it applied, with nothing to write; too large to seal; evicted pins could not be
         /// stored locally).
         case skipped
+        /// The server's copy is older than the one known here, and there is nothing to write.
+        case older
         case failed(APIError)
     }
 
@@ -892,7 +896,8 @@ extension MessagesEngine {
         let known = last.map(Self.generation) ?? 0
         if Self.generation(record) < known {
             Self.log.error("settings record older than the one applied here")
-            guard !pending.isEmpty || !uses.isEmpty, let last else { return .skipped }
+            // A copy that is missing or under another key is no older record: nothing was read.
+            guard !pending.isEmpty || !uses.isEmpty, let last else { return isServers ? .older : .skipped }
             record = last
         } else if isServers, mayEvictPins, let s = scope, s.live, s.token == token {
             // A friend's key that comes while this pass writes or stores is decided with it.
@@ -993,8 +998,9 @@ extension MessagesEngine {
 
     /// The newest record this session has seen from the server, stored or not: what a sync builds
     /// on, so a server that goes back to an older copy never takes a choice away.
-    private func newestSettings() async -> [String: Any]? {
-        let known = await knownSettings()
+    private func newestSettings() async -> [String: Any]? { newest(await knownSettings()) }
+
+    private func newest(_ known: [String: Any]?) -> [String: Any]? {
         guard let seen = scope?.seenSettings, seen.generation > known.map(Self.generation) ?? 0 else { return known }
         return Self.settingsJSON(seen.data)
     }
@@ -1007,17 +1013,18 @@ extension MessagesEngine {
         s.seenSettings = SeenSettings(data: data, generation: generation, isRefused: seen?.isRefused ?? false)
     }
 
-    /// The record as this device last applied it, throwing on store read or JSON decode failure
+    /// The newest record this session knows, seen or applied, throwing on store read or JSON decode failure
     /// so destructive callers (such as Sign Out leftovers capture) never treat an unreadable record
     /// as absent.
     func readKnownSettings() async throws -> [String: Any]? {
-        if let seen = seenRecord() ?? lastSettings { return seen }
+        if let seen = seenRecord() { return seen }
+        if let lastSettings { return newest(lastSettings) }
         guard let s = scope, let store = s.store else { return nil }
-        guard let data = try await store.read({ db in try db.engineValue("settings.record") }) else { return nil }
+        guard let data = try await store.read({ db in try db.engineValue("settings.record") }) else { return newest(nil) }
         guard let record = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw CocoaError(.fileReadCorruptFile)
         }
-        return cacheKnown(record, in: s)
+        return newest(cacheKnown(record, in: s))
     }
 
     /// The record as this device last applied it.

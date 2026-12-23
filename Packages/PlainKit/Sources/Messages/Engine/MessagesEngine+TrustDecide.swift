@@ -49,12 +49,15 @@ struct TrustCache: Sendable {
         var cause: Cause
         /// The newest list of the change that waits.
         var change: Bytes32
+        var version: UInt64
         /// The stored pin held that list already, trusted: finding it there says nothing.
         var wasTaken: Bool
 
         init?(_ pin: ContactTrust, over before: ContactTrust?, cause: Cause) {
-            guard let change = pin.candidate?.head.listHash else { return nil }
+            guard let head = pin.candidate?.head else { return nil }
+            let change = head.listHash
             self.pin = pin
+            version = head.list.version
             self.cause = cause
             self.change = change
             wasTaken = before.map { Self.holds(change, $0.history + $0.chain) } ?? false
@@ -78,6 +81,9 @@ struct TrustCache: Sendable {
         var entry: TrustEntry
     }
 
+    /// Another cache took this one's place (another store, for a while or for good): a call that
+    /// began on this one stops, also when the store it began with is back.
+    fileprivate private(set) var id = UUID()
     fileprivate var pins: [ID16: Pin] = [:]
     /// Holds the store refused, oldest first: memory may be stricter than the store, never more
     /// trusting.
@@ -97,6 +103,7 @@ struct TrustCache: Sendable {
     /// that store and stops, so what it had to do is kept.
     func interrupted() -> TrustCache {
         var out = self
+        out.id = UUID()
         for i in out.kept.indices { out.kept[i].isUnderWay = false }
         return out
     }
@@ -348,10 +355,14 @@ extension MessagesEngine {
         assert(also == nil || items.count == 1)
         var items = items
         var answers = [TrustAnswer?](repeating: nil, count: items.count)
+        guard let s = scope, let store = s.store else { return items.map { _ in .notStored } }
+        // Every round is for the store and the cache the call began with.
+        let cache = s.trust.id
+        func isCurrent() -> Bool { scope === s && s.trust.id == cache && store.sameLease(s.store) }
         for round in 0...3 {
             let open = items.indices.filter { answers[$0] == nil }
-            guard !open.isEmpty || !retrying.isEmpty, let s = scope else { break }
-            let out = await decide(open.map { items[$0] }, retrying: retrying, also: also)
+            guard !open.isEmpty || !retrying.isEmpty, isCurrent() else { break }
+            let out = await decide(open.map { items[$0] }, retrying: retrying, in: s, on: store, also: also)
             guard out.isStored else { break }
             for (place, i) in open.enumerated() {
                 if let decision = out.decisions[place], decision.need == nil { answers[i] = .decided(decision) }
@@ -359,7 +370,7 @@ extension MessagesEngine {
             guard round < 3, !retrying.isEmpty || open.contains(where: { answers[$0] == nil }) else { break }
             var fetches = false
             for (id, account, need) in out.keptNeeds {
-                guard case .success(let lists) = await fetchFor(need, of: account), scope === s else { continue }
+                guard case .success(let lists) = await fetchFor(need, of: account), isCurrent() else { continue }
                 if let k = s.trust.kept.firstIndex(where: { $0.id == id }) {
                     s.trust.kept[k].event = s.trust.kept[k].event.answered(need, lists)
                     fetches = true
@@ -383,7 +394,7 @@ extension MessagesEngine {
             }
             guard fetches else { break }
         }
-        if let s = scope, s.live, s.trust.owes { retryOwedWritesLater() }
+        if scope === s, s.live, s.trust.owes { retryOwedWritesLater() }
         let compared = zip(items, answers).compactMap { item, answer -> TrustItem? in
             guard case .decided(let d)? = answer, d.comparesRecord else { return nil }
             return TrustItem(account: item.account, event: .record(evidence: .init()))
@@ -411,16 +422,16 @@ extension MessagesEngine {
 
     /// One turn: the accounts' kept events, oldest first, then `items`, in one transaction.
     private func decide(
-        _ items: [TrustItem], retrying: Set<ID16>, also: (@Sendable (Database) throws -> Void)?
+        _ items: [TrustItem], retrying: Set<ID16>, in s: AccountSession, on store: SessionStore, also: (@Sendable (Database) throws -> Void)?
     ) async -> Decided {
-        guard let s = scope, let store = s.store else { return Decided() }
+        let cache = s.trust.id
         // Kept before the wait and the write: a session that ends in the middle passes them on.
         let ids = items.map { also == nil && $0.event.mayBeKept ? s.trust.keep($0.event, of: $0.account, underWay: true) : nil }
         await takeTrustTurn(s)
         defer { endTrustTurn(s) }
         // The session or its store ended meanwhile: this memory is another store's now, and what was
         // kept went on with it.
-        func isCurrent() -> Bool { s.live && store.sameLease(s.store) }
+        func isCurrent() -> Bool { s.live && s.trust.id == cache && store.sameLease(s.store) }
         guard isCurrent() else { return Decided() }
 
         let accounts = retrying.union(items.map(\.account))
@@ -458,7 +469,10 @@ extension MessagesEngine {
                 return out
             }
             guard isCurrent() else {
-                guard case .success(let out) = landed else { return Decided() }
+                guard case .success(let out) = landed else {
+                    passOn(heard.all, job: job, from: store)
+                    return Decided()
+                }
                 return answer(out, job: job)
             }
             guard case .failure(let error) = landed, let moved = error as? TrustPinMoved, attempt == 0 else { break }
@@ -488,8 +502,19 @@ extension MessagesEngine {
         var decided = answer(out, job: job)
         var after = [(account: ID16, answer: TrustAnswer)]()
         for (work, decision) in zip(job.work, out.decisions) {
-            let isFinal = decision.map { $0.need == nil } ?? false
+            // A list the server did not explain is no answer about the change that waits.
+            let isFinal = decision.map { $0.need == nil && $0.row != "L8" } ?? false
             if isFinal, let cause = TrustCache.Hold.Cause(work.event) { s.trust.holds[work.account]?.removeAll { $0.cause == cause } }
+            if let decision, decision.tookChange, work.event.isPersons, let taken = decision.pin?.head.list.version {
+                // The person answered: what waited on a list before theirs, or in its place, waits no
+                // more. This takes nothing: that list, offered again, is judged anew.
+                s.trust.holds[work.account]?.removeAll { $0.version <= taken }
+            }
+            if case .enrolled = work.event, isFinal {
+                // This phone just signed or read its own list: nothing before it counts.
+                s.trust.holds[work.account] = nil
+                s.trust.kept.removeAll { $0.account == work.account }
+            }
             if work.index != nil {
                 s.trust.drop(work.id)
             } else if let decision, let id = work.id {
@@ -502,6 +527,7 @@ extension MessagesEngine {
             }
         }
         for (account, pin) in out.pins {
+            if pin.isDeleted { s.trust.holds[account] = nil }
             if let stored = pin.value { s.trust.holds[account]?.removeAll { $0.isSettled(by: stored) } }
         }
         for account in Set(job.work.map(\.account)) where s.trust.holds[account]?.isEmpty == true { s.trust.holds[account] = nil }
@@ -553,6 +579,24 @@ extension MessagesEngine {
             }
             guard work.index != nil, let id = work.id, let k = s.trust.kept.firstIndex(where: { $0.id == id }) else { continue }
             if holds { s.trust.kept[k].isUnderWay = false } else { s.trust.kept.remove(at: k) }
+        }
+    }
+
+    /// The store refused the turn of a session that ended meanwhile: what ended in a hold holds in
+    /// the next one on the same store, unless the pin moved there.
+    private func passOn(_ heard: [TrustDecision?], job: TrustJob, from store: SessionStore) {
+        let next = current
+        guard next.live, next.store?.base === store.base else { return }
+        var before = job.pins.mapValues(\.value)
+        for (work, decision) in zip(job.work, heard) where !work.event.isPersons {
+            guard let decision, decision.need == nil else { continue }
+            let known = before[work.account] ?? nil, isSame = next.trust.pins[work.account].map { $0.bytes == job.pins[work.account]?.bytes } ?? true
+            if isSame, let pin = decision.pin, pin.state == .changed, pin != known, let cause = TrustCache.Hold.Cause(work.event),
+               let hold = TrustCache.Hold(pin, over: job.pins[work.account]?.value, cause: cause)
+            {
+                next.trust.hold(work.account, hold)
+            }
+            before[work.account] = decision.pin
         }
     }
 
@@ -654,6 +698,7 @@ extension MessagesEngine {
                         // It was read and says nothing: a person's act goes on as if nobody had
                         // chosen, which never replaces another phone's check. A list does not.
                         guard isPersons else { throw error }
+                        out.isRecordUnreadable = true
                         return trustEntry((try pendingTrust(in: db)["trust"] as? [String: Any])?[account.uuidString])
                     }
                 },

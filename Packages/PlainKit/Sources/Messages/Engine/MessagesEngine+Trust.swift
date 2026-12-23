@@ -148,6 +148,7 @@ extension MessagesEngine {
     /// prekey cache. Returns the accounts whose pin could not be brought up to them (a store that
     /// refused, a chain the server did not answer for): nothing may be taken as final from these.
     func applyDevicesResponses(_ answers: [(account: ID16, answer: Wire.DevicesResponse)]) async -> Set<ID16> {
+        let s = scope
         var items = [TrustItem]()
         for (account, answer) in answers {
             await noteHandle(answer.handle, of: account)
@@ -167,6 +168,8 @@ extension MessagesEngine {
             await followTrust(settled, of: items.map(\.account))
             for (item, answer) in zip(items, settled) { if case .decided = answer {} else { failed.insert(item.account) } }
         }
+        // The session ended meanwhile: nothing here says a pin is there.
+        guard let s, scope === s else { return Set(answers.map(\.account)) }
         for (account, answer) in answers where !answer.deleted && !failed.contains(account) {
             if (try? answer.list?.parsed())?.list.accountID == account { noteOffered(account, answer.devices ?? []) }
         }

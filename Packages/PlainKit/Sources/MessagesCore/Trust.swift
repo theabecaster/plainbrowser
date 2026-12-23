@@ -268,7 +268,9 @@ public struct ContactTrust: Equatable, Sendable {
             guard mine.listHash == target.listHash else { return .refused(.fork) }
             let source = places(target)
             if case .queueRow = source {
-                // The row of a candidate list first learned out of band gives it its queue position.
+                // The row of a candidate list first learned out of band gives it its queue position,
+                // unless an earlier one is known for what it drops (`earlierPlaces`, `keepPlaces`).
+                if case .queueRow(let new) = source, case .queueRow(let known)? = candidate?.positions[target.list.version], known < new { return .unchanged }
                 candidate?.positions[target.list.version] = source
                 return .unchanged
             }
@@ -397,6 +399,7 @@ public struct ContactTrust: Equatable, Sendable {
         var positions = [serverHead.list.version: source]
         // The list a row carried keeps that row's place, also when the server's chain goes on past it.
         for list in full { if case .queueRow = places(list), places.row == list.listHash { positions[list.list.version] = places(list) } }
+        for (version, place) in earlierPlaces(in: full, now: source, rows: positions) { positions[version] = place }
         candidate = Candidate(
             chain: full, source: source, prompt: prompt, positions: positions, baseVersion: serverHead.list.version,
             wasVerified: (candidate?.wasVerified ?? false) || state == .verified,
@@ -406,12 +409,46 @@ public struct ContactTrust: Equatable, Sendable {
         return .changed(prompt)
     }
 
+    /// A fork takes the place of a change that waits. The devices both of them drop keep the place
+    /// the first one gave them: that may be all this phone still knows of when they left. By the
+    /// version of the fork's list that drops them, and of its head for those none of its lists held.
+    private func earlierPlaces(in fork: [SignedDeviceList], now source: ListSource, rows: [UInt64: ListSource]) -> [UInt64: ListSource] {
+        guard candidate != nil, let last = fork.last else { return [:] }
+        var taken = self
+        taken.accept(verified: false)
+        let left = Set(last.list.devices.map(\.deviceID))
+        let known = taken.removed.filter { removed[$0.key] == nil && !left.contains($0.key) }
+        guard !known.isEmpty else { return [:] }
+        var places = [UInt64: ListSource]()
+        func note(_ removals: [Removal], at version: UInt64) {
+            guard !removals.isEmpty else { return }
+            places[version] = Self.strictest(removals + [(rows[version] ?? source).removal])
+        }
+        for (before, list) in zip(fork, fork.dropFirst()) {
+            let stays = Set(list.list.devices.map(\.deviceID))
+            note(before.list.devices.compactMap { stays.contains($0.deviceID) ? nil : known[$0.deviceID] }, at: list.list.version)
+        }
+        note(Array(known.values), at: last.list.version)
+        return places
+    }
+
+    /// One place for removals that a list can only give one: never later than any of them. A place in
+    /// the queue and a time do not compare (a time is final for every place after 30 days), so
+    /// together they are the start of the queue.
+    private static func strictest(_ removals: [Removal]) -> ListSource? {
+        let rows = removals.compactMap { if case .atQueue(let q) = $0 { q } else { nil } }
+        let times = removals.compactMap { if case .pending(let at) = $0 { at } else { nil } }
+        guard let row = rows.min() else { return times.min().map { .outOfBand(nowMs: $0) } }
+        return .queueRow(q: times.isEmpty ? row : 0)
+    }
+
     /// Accept (or Verify, after a code comparison): the candidate becomes the pin. Every device of
     /// the old chain that the new head lacks is removed, at the queue number of the row that
     /// carried the candidate, or pending if it came out of band (§6 rule 3). Device ids removed in
     /// either chain stay refused.
     public mutating func accept(verified: Bool) {
         guard let candidate else { return }
+        let known = removed
         let newHead = candidate.head
         let kept = Set(newHead.list.devices.map(\.deviceID))
         let oldDevices = Set(knownDevices.keys)
@@ -456,7 +493,13 @@ public struct ContactTrust: Equatable, Sendable {
         }
         // A fork's own lists whose rows came while it waited: what each dropped left there.
         for list in chain {
-            if case .queueRow(let q) = candidate.positions[list.list.version] { settleRemovals(of: list, at: q) }
+            guard case .queueRow(let q) = candidate.positions[list.list.version] else { continue }
+            settleRemovals(of: list, at: q)
+            // The fork's head came later than the place known for this list: never that late.
+            guard !continues, let before = chain.first(where: { $0.list.version == list.list.version - 1 }) else { continue }
+            for d in before.list.devices where known[d.deviceID] == nil && !list.list.devices.contains(where: { $0.deviceID == d.deviceID }) {
+                if case .atQueue(let late)? = removed[d.deviceID], q < late { removed[d.deviceID] = .atQueue(q) }
+            }
         }
         state = verified ? .verified : .tofu
         self.candidate = nil
@@ -495,13 +538,7 @@ public struct ContactTrust: Equatable, Sendable {
         for (before, list) in zip(waiting, waiting.dropFirst()) {
             let left = Set(list.list.devices.map(\.deviceID))
             let places = before.list.devices.compactMap { live.contains($0.deviceID) && !left.contains($0.deviceID) ? pin.removed[$0.deviceID] : nil }
-            let rows = places.compactMap { if case .atQueue(let q) = $0 { q } else { nil } }
-            let times = places.compactMap { if case .pending(let at) = $0 { at } else { nil } }
-            if let q = rows.min() {
-                candidate?.positions[list.list.version] = .queueRow(q: q)
-            } else if let at = times.min() {
-                candidate?.positions[list.list.version] = .outOfBand(nowMs: at)
-            }
+            if let place = Self.strictest(places) { candidate?.positions[list.list.version] = place }
         }
         // Every other device is gone already, and keeps its own.
         for (device, removal) in pin.removed where !live.contains(device) {

@@ -1394,6 +1394,10 @@ extension MessagesEngine {
             }
             throw error
         }
+        // The key this account had here: from the store, as a new session starts with no pin in memory.
+        let keyBefore = rawOpened != nil ? nil : (try? await store.read { db in
+            try Data.fetchOne(db, sql: "SELECT trust_record FROM contact WHERE account_id = ? AND trust_record IS NOT NULL", arguments: [account.uuidString])
+        }).flatMap { $0 }.flatMap { try? ContactTrust(record: $0) }?.pinnedKey
         if let hook = enrollAfterStoreWrite { await hook() }
         do { try s.checkLive() } catch {
             // Retired while the store was written: close only this enrollment's provisional handle
@@ -1416,7 +1420,9 @@ extension MessagesEngine {
         s.offered = [:]
         s.dataKeys = nil
         s.lastSettings = nil
-        s.seenSettings = nil
+        // On the same store, a record seen and not stored yet is still the newest one.
+        // One written under another key of the account is not.
+        if rawOpened != nil || replacing || keyBefore != signed.list.accountKey { s.seenSettings = nil }
         s.lastGalleryPinMs = 0
         // The own account's pin: the list this device just signed or found.
         guard case .decided = await settleTrust([TrustItem(account: account, event: .enrolled(chain[0]))])[0] else {

@@ -166,6 +166,35 @@ import Testing
         #expect(model.relation(of: check.friend, state: check.state) == .requested(conversationID: "conversation-ben"))
     }
 
+    /// Message on someone without a chat here: a failure shows in the row, and its Try Again makes the
+    /// chat, not a request.
+    @Test func aChatThatCouldNotBeMadeSaysSo() async {
+        let model = make()
+        model.setQuery("ben")
+        model.submit()
+        await settle { if case .found = model.search { true } else { false } }
+        guard case .found(_, let check) = model.search else { Issue.record("not found"); return }
+        service.script.nextFailure = .notAllowed
+        #expect(await model.openChat(check) == nil)
+        #expect(model.relation(of: check.friend, state: check.state) == .failed("Couldn't add @ben."))
+        #expect(model.isChatFailed(check.friend))
+        // The first tap waits in the service; the second does nothing.
+        var isWaiting = false
+        let (gate, open) = AsyncStream.makeStream(of: Void.self)
+        service.onStep = { _ in
+            guard !isWaiting else { return }
+            isWaiting = true
+            for await _ in gate {}
+        }
+        let first = Task { await model.openChat(check) }
+        await settle { isWaiting }
+        #expect(await model.openChat(check) == nil)
+        open.finish()
+        #expect(await first.value == "conversation-ben")
+        service.onStep = nil
+        #expect(!model.isChatFailed(check.friend))
+    }
+
     /// Someone who already asked: their row says Accept, and Add accepts.
     @Test func addOnSomeoneWhoAskedAccepts() async {
         let model = make()

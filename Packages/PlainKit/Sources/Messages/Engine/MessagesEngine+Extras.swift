@@ -67,8 +67,11 @@ extension MessagesEngine {
         let list: SignedDeviceList?
         let k: String?
         let scanned: Bool
-        let state: PersonCheck.State
+        var state: PersonCheck.State
         let verified: Bool
+        /// This Add found no chat with them: the same check, tried again after a failure, still
+        /// sends what a new chat sends.
+        var isNew: Bool? = nil
         /// What the check matched: the pinned key for a contact, the candidate's head list for an
         /// identity change. Add acts only while it is still that one, so "verified" is the key that
         /// was scanned, never one that arrived after the scan.
@@ -153,7 +156,10 @@ extension MessagesEngine {
     /// - Parameter nearby: Add from People Nearby: `n` is the person's meet code, sent as `met`
     ///   like a scanned code's number, so their phone shows the add live.
     private func add(_ check: PersonCheck, n: String?, nearby: Bool) async throws -> String {
-        guard let stagedCheck = staged[check.token], let own, let store else { throw MessagesError.notAllowed }
+        guard let stagedCheck = staged[check.token], let own, let s = scope, let store = s.store, s.addsUnderWay.insert(check.token).inserted else {
+            throw MessagesError.notAllowed
+        }
+        defer { _ = s.addsUnderWay.remove(check.token) }
         let account = stagedCheck.account
         let now = nowMs
         // The fence: blocked since the check, or a pin that changed under it, ends the attempt.
@@ -202,15 +208,19 @@ extension MessagesEngine {
             try await decide(
                 stagedCheck.verified ? .code(key: key, list: nil, shown: shown) : .accept(shown: shown)
             )
+            // Accepted: when what follows fails, the same check goes on as one of a contact.
+            staged[check.token]?.state = .contact
+            staged[check.token]?.matched = key
         case .devicesChanged:
             break
         case .mismatch, .notReady, .blocked:
             throw MessagesError.notAllowed
         }
-        staged[check.token] = nil
-        let isNew = (try? await store.read { db in
+        let hasNone = (try? await store.read { db in
             try db.conversationRowID(Identifiers.dmConversationID(own.account, account))
         } ?? nil) == nil
+        let isNew = stagedCheck.isNew ?? hasNone
+        staged[check.token]?.isNew = isNew
         let conversation = try await createDM(with: account, asksFirst: stagedCheck.state == .new)
         // `met`: a scan sends back the code's number (share-profile §5.4), an Add from People
         // Nearby the person's meet code. Any other Add that made the DM sends one too, with a
@@ -230,6 +240,8 @@ extension MessagesEngine {
             }
             wakeOutbox()
         }
+        // Done: until here a failure leaves the check, so Try Again can go on with it.
+        staged[check.token] = nil
         // Already friends both ways (they had asked, or accepted this account before): the name
         // goes now. A request still unanswered waits for their accept (`sendProfileIfNeeded`).
         await sendProfileIfNeeded(conversation)

@@ -3,12 +3,50 @@ import Foundation
 @testable import Messages
 import MessagesCore
 import PlainSQLite
+import Synchronization
 import Testing
 
 /// Every change of a friend's pin goes one way (docs/research/messages-trust-serial.md): what
 /// happens between a read and a save, and what a full disk refuses, never loses a person's choice
 /// and never trusts a key more than the disk does. The rule itself is `TrustRuleTests`.
 @Suite(.serialized) struct TrustSerialTests {
+    private actor Flag {
+        var isUp = false
+        func raise() { isUp = true }
+    }
+
+    /// Lets some waits of the engines pass and holds the others until it opens.
+    private actor Waits {
+        private var left = Int.max
+        private var held: [CheckedContinuation<Void, Never>] = []
+        var isHeld: Bool { !held.isEmpty }
+
+        func allow(_ count: Int) { left = count }
+
+        func take() async {
+            guard left <= 0 else { return left -= 1 }
+            await withCheckedContinuation { held.append($0) }
+        }
+
+        func open() {
+            left = Int.max
+            for one in held { one.resume() }
+            held = []
+        }
+    }
+
+    /// The store's one connection is busy from here until `release` is signalled.
+    private func occupy(_ store: SessionStore) async throws -> (release: DispatchSemaphore, busy: Task<Void, any Error>) {
+        let release = DispatchSemaphore(value: 0), (entered, isIn) = AsyncStream.makeStream(of: Void.self)
+        let busy = Task {
+            defer { isIn.finish() }
+            try await store.write { _ in isIn.yield(); release.wait() }
+        }
+        var signals = entered.makeAsyncIterator()
+        try #require(await signals.next() != nil, "the store is not busy")
+        return (release, busy)
+    }
+
     private struct Friends {
         let pair: Pair
         let ben: ID16
@@ -85,17 +123,18 @@ import Testing
     @Test func aHoldThatLandsDuringTheDiskReadStays() async throws {
         let f = try await friends(), engine = f.engine, ben = f.ben
         let store = try #require(await engine.store)
+        await engine.setActive(false)
+        await engine.matchCode(of: ben, key: f.first)
+        let next = try replacement(after: try #require(await engine.pin(of: ben)).head)
         await engine.forgetPins()
-        let release = DispatchSemaphore(value: 0)
         // The store's one connection is busy, so both wait for it.
-        let busy = Task { try await store.write { _ in release.wait() } }
+        let (release, busy) = try await occupy(store)
         let read = Task { await engine.pin(of: ben) }
-        let hold = Task { await engine.holdForReview(ben) }
-        try await Task.sleep(for: .milliseconds(50))
+        let hold = Task { await engine.settleTrust([TrustItem(account: ben, event: .list(next, source: .outOfBand(nowMs: 1), evidence: .init()))]) }
+        try await eventually("the hold is under way") { await engine.isDecidingTrust }
         release.signal()
         _ = try await busy.value
-        _ = await read.value
-        await hold.value
+        _ = await (read.value, hold.value)
         #expect(await engine.pin(of: ben)?.state == .changed)
         #expect(await f.pair.ana.storedKeyState(of: ben) == 2)
         await stop(f)
@@ -342,9 +381,7 @@ import Testing
         let ben2 = try await newKey(f)
         let next = try #require(await ben2.engine.pin(of: ben)).head
         let store = try #require(await engine.store)
-        let release = DispatchSemaphore(value: 0)
-        let busy = Task { try await store.write { _ in release.wait() } }
-        try await Task.sleep(for: .milliseconds(50))
+        let (release, busy) = try await occupy(store)
         let list = Task { await engine.settleTrust([TrustItem(account: ben, event: .list(next, source: .outOfBand(nowMs: 1), evidence: .init()))]) }
         try await eventually("the decision is under way") { await engine.isDecidingTrust }
         await engine.replaceStore()
@@ -365,6 +402,9 @@ import Testing
     @Test func pinsOfAnEndedSessionAreNotLoaded() async throws {
         let f = try await friends(), engine = f.engine
         #expect(await engine.loadPinsOfAnEndedSession(ID16.random()) == false)
+        let zoe = ID16.random()
+        let answer = try Wire.decode(Wire.DevicesResponse.self, from: Data(#"{"account_id":"\#(zoe.uuidString)","deleted":true,"list":null}"#.utf8))
+        #expect(await engine.applyInAnEndedSession(zoe, answer) == [zoe])
         await stop(f)
     }
 
@@ -398,6 +438,8 @@ import Testing
     @Test func aRefusedRowHoldsUntilItComesAgain() async throws {
         let (f, gate) = try await heldFriends()
         let engine = f.engine, ben = f.ben
+        // Not connected: the server's own row does not come first.
+        await engine.setActive(false)
         await engine.matchCode(of: ben, key: f.first)
         let before = try #require(await engine.pin(of: ben)).head
         let ben2 = try await newKey(f)
@@ -414,6 +456,235 @@ import Testing
         try await f.pair.ana.healWrites(.update, on: "contact")
         _ = await engine.settleTrust([row], also: { _ in })
         #expect(await f.pair.ana.storedKeyState(of: ben) == 2)
+        await gate.open()
+        await stop(f, ben2)
+    }
+
+    // MARK: While lists are fetched
+
+    /// The pin moves on while the lists are fetched: the ones that came are used, not asked for again.
+    @Test func listsAlreadyFetchedAreUsedAgain() async throws {
+        let f = try await friends(), engine = f.engine, ben = f.ben, server = f.pair.server
+        await engine.setActive(false)
+        await f.pair.ben.engine.setActive(false)
+        let signer = try #require(try f.pair.ben.secrets.accountKey(ben))
+        var lists = [try #require(await engine.pin(of: ben)).head]
+        for _ in 0..<3 {
+            let next = try DeviceListBuilder.next(after: lists[lists.count - 1], adding: [(ID16.random(), DeviceKey().publicKey)], nowMs: 1)
+            lists.append(try SignedDeviceList(signing: next, with: signer))
+        }
+        await server.publishLists("ben", Array(lists[1...]))
+        await server.hold("devices/history", of: "ana")
+        let asked = await server.count("devices/history"), second = lists[1], last = lists[3]
+        let offer = Task { try await engine.offerList(last, of: ben, source: .queueRow(q: 1 << 40)) }
+        try await eventually("it asked for the lists between") { await server.waitingCount("devices/history") > 0 }
+        try await engine.offerList(second, of: ben, source: .outOfBand(nowMs: 1))
+        #expect(await engine.pin(of: ben)?.head == second)
+        await server.release("devices/history")
+        _ = try await offer.value
+        #expect(await engine.pin(of: ben)?.head == last)
+        #expect(await server.count("devices/history") == asked + 1)
+        await stop(f)
+    }
+
+    /// Another key of theirs was checked on the account, and an Add pins them while a list of theirs
+    /// is compared with it: they wait all the same.
+    @Test func aPinThatComesFirstStillWaitsForACheckedFriend() async throws {
+        let f = try await friends(), engine = f.engine, server = f.pair.server, zoe = ID16.random(), key = AccountKey()
+        await engine.setActive(false)
+        let list = try SignedDeviceList(
+            signing: DeviceListBuilder.first(account: zoe, accountKey: key.publicKey, device: (.random(), DeviceKey().publicKey), nowMs: 1), with: key
+        )
+        #expect(await engine.noteSettings([.trust(zoe.uuidString, key: f.firstKey, verified: true)]))
+        await server.hold("devices/history", of: "ana")
+        let offer = Task { await engine.settleTrust([TrustItem(account: zoe, event: .list(list, source: .outOfBand(nowMs: 1), evidence: .init()))]) }
+        try await eventually("it asked for their lists") { await server.waitingCount("devices/history") == 1 }
+        // The Add pins nobody before it asked too.
+        let add = Task { await engine.settleTrust([TrustItem(account: zoe, event: .add(list, evidence: .init()))]) }
+        try await eventually("the Add asked too") { await server.waitingCount("devices/history") == 2 }
+        #expect(await engine.pin(of: zoe) == nil)
+        await server.release("devices/history")
+        _ = await (offer.value, add.value)
+        #expect(await engine.pin(of: zoe)?.state == .changed)
+        await stop(f)
+    }
+
+    /// A key taken by itself never takes the place of the person's own Accept of the same key.
+    @Test func aKeyTakenByItselfLeavesTheAccept() {
+        var record: [String: Any] = [:]
+        MessagesEngine.apply(.trust("ana", key: "K", verified: false), to: &record)
+        MessagesEngine.apply(.trustAuto("ana", key: "K"), to: &record)
+        let entry = (record["trust"] as? [String: Any])?["ana"] as? [String: Any]
+        #expect(entry?["key"] as? String == "K" && entry?["auto"] == nil)
+        MessagesEngine.apply(.trustAuto("ana", key: "L"), to: &record)
+        #expect(((record["trust"] as? [String: Any])?["ana"] as? [String: Any])?["key"] as? String == "L")
+    }
+
+    // MARK: What ends a hold
+
+    private func row(_ f: Friends, _ list: SignedDeviceList, _ q: UInt64) async {
+        _ = await f.engine.settleTrust([TrustItem(account: f.ben, event: .list(list, source: .queueRow(q: q), evidence: .init()))], also: { _ in })
+    }
+
+    /// Lists of Ben's that replace his key after `head`: each alone, so two of them are a fork.
+    private func replacement(after head: SignedDeviceList) throws -> SignedDeviceList {
+        let key = AccountKey()
+        return try SignedDeviceList(
+            signing: DeviceListBuilder.replacement(after: head, newAccountKey: key.publicKey, newDevice: (.random(), DeviceKey().publicKey), nowMs: 3), with: key
+        )
+    }
+
+    /// The server does not explain a list whose hold the disk refused: that is no answer, the hold stays.
+    @Test func aListWithoutItsLinksEndsNoHold() async throws {
+        let (f, gate) = try await heldFriends()
+        let engine = f.engine, ben = f.ben, server = f.pair.server
+        await engine.setActive(false)
+        await engine.matchCode(of: ben, key: f.first)
+        let ben2 = try await newKey(f)
+        await ben2.engine.setActive(false)
+        await ben2.probe.stop()
+        let ben3 = try await Pair.replaceKey(of: "ben", on: server)
+        let third = try #require(await ben3.engine.pin(of: ben)).head
+        try await f.pair.ana.failWrites(.update, on: "contact")
+        await row(f, third, 1 << 40)
+        #expect(await engine.pin(of: ben)?.state == .changed)
+        try await f.pair.ana.healWrites(.update, on: "contact")
+        await server.refuse("devices/history", times: 100, status: 404, code: "not_found")
+        try await engine.offerList(third, of: ben, source: .outOfBand(nowMs: 1))
+        #expect(await engine.pin(of: ben)?.state == .changed)
+        await server.refuse("devices/history", times: 0, status: 404, code: "not_found")
+        await row(f, third, 1 << 40)
+        #expect(await f.pair.ana.storedKeyState(of: ben) == 2)
+        await gate.open()
+        await stop(f, ben3)
+    }
+
+    /// A fork took the place of a list whose hold the disk refused, and the person accepted the fork:
+    /// the friend can be written to at once. The replaced list, offered again, does not get in.
+    @Test func anAcceptedForkEndsTheHoldOfTheListItReplaced() async throws {
+        let (f, gate) = try await heldFriends()
+        let engine = f.engine, ben = f.ben, server = f.pair.server
+        await engine.setActive(false)
+        await engine.matchCode(of: ben, key: f.first)
+        await f.pair.ben.engine.setActive(false)
+        let head = try #require(await engine.pin(of: ben)).head
+        let replaced = try replacement(after: head), fork = try replacement(after: head)
+        try await f.pair.ana.failWrites(.update, on: "contact")
+        await row(f, replaced, 1 << 40)
+        #expect(await engine.pin(of: ben)?.candidate?.head == replaced)
+        try await f.pair.ana.healWrites(.update, on: "contact")
+        await server.publishLists("ben", [fork])
+        try await engine.offerList(fork, of: ben, source: .outOfBand(nowMs: 1))
+        #expect(await f.pair.ana.storedKeyState(of: ben) == 2)
+        #expect(await engine.pin(of: ben)?.candidate?.head == replaced, "a list nobody answered ended the hold")
+        await engine.acceptChange(ben, shown: fork.listHash)
+        #expect(await engine.pin(of: ben)?.state == .tofu)
+        #expect(await engine.pin(of: ben)?.head == fork)
+        #expect(await engine.pin(of: ben)?.sendDevices?.isEmpty == false)
+        await row(f, replaced, 1 << 40)
+        #expect(await engine.pin(of: ben)?.head == fork)
+        #expect(await engine.pin(of: ben)?.state == .tofu)
+        await gate.open()
+        await stop(f)
+    }
+
+    /// A deletion that is stored ends a hold also when there is no pin to say it.
+    @Test func aStoredDeletionEndsAHoldWithoutAPin() async throws {
+        let (f, gate) = try await heldFriends()
+        let engine = f.engine, zoe = ID16.random(), key = AccountKey()
+        await engine.setActive(false)
+        let list = try SignedDeviceList(
+            signing: DeviceListBuilder.first(account: zoe, accountKey: key.publicKey, device: (.random(), DeviceKey().publicKey), nowMs: 1), with: key
+        )
+        #expect(await engine.noteSettings([.trust(zoe.uuidString, key: f.firstKey, verified: true)]))
+        await engine.noteHandle("zoe", of: zoe)
+        try await f.pair.ana.failWrites(.update, on: "contact")
+        _ = await engine.settleTrust([TrustItem(account: zoe, event: .list(list, source: .queueRow(q: 1 << 40), evidence: .init()))], also: { _ in })
+        #expect(await engine.pin(of: zoe)?.state == .changed)
+        try await f.pair.ana.healWrites(.update, on: "contact")
+        _ = await engine.settleTrust([TrustItem(account: zoe, event: .deleted(nil))])
+        #expect(await engine.isMarkedDeleted(zoe))
+        #expect(await engine.pin(of: zoe) == nil, "it still waits")
+        await gate.open()
+        await stop(f)
+    }
+
+    /// The own list this phone just set up with ends what waited on an own list before it.
+    @Test func aNewSetupEndsTheHoldOfTheOwnAccount() async throws {
+        let (f, gate) = try await heldFriends()
+        let engine = f.engine, ana = try #require(ID16(uuidString: await f.pair.ana.accountID))
+        await engine.setActive(false)
+        let head = try #require(await engine.pin(of: ana)).head
+        try await f.pair.ana.failWrites(.update, on: "contact")
+        _ = await engine.settleTrust([TrustItem(account: ana, event: .list(try replacement(after: head), source: .queueRow(q: 1 << 40), evidence: .init()))], also: { _ in })
+        #expect(await engine.pin(of: ana)?.state == .changed)
+        try await f.pair.ana.healWrites(.update, on: "contact")
+        _ = await engine.settleTrust([TrustItem(account: ana, event: .enrolled(head))])
+        #expect(await engine.pin(of: ana)?.state != .changed)
+        await gate.open()
+        await stop(f)
+    }
+
+    /// The session ends while a queue row's write is under way, and the write fails: the hold is the
+    /// next session's too.
+    @Test func aHoldRefusedAfterTheSessionEndedHolds() async throws {
+        let (f, gate) = try await heldFriends()
+        let engine = f.engine, ben = f.ben
+        await engine.setActive(false)
+        await engine.matchCode(of: ben, key: f.first)
+        let ben2 = try await newKey(f)
+        let next = try #require(await ben2.engine.pin(of: ben)).head
+        let release = DispatchSemaphore(value: 0), (entered, isIn) = AsyncStream.makeStream(of: Void.self)
+        let write = Task { () -> [TrustAnswer] in
+            defer { isIn.finish() }
+            // Decided and written, not committed: the session ends here, and the row's part fails.
+            return await engine.settleTrust([TrustItem(account: ben, event: .list(next, source: .queueRow(q: 1 << 40), evidence: .init()))], also: { _ in
+                isIn.yield()
+                release.wait()
+                throw CocoaError(.fileWriteOutOfSpace)
+            })
+        }
+        var signals = entered.makeAsyncIterator()
+        try #require(await signals.next() != nil, "the write never began")
+        await engine.succeedSession()
+        release.signal()
+        guard case .notStored = await write.value[0] else {
+            Issue.record("it was stored")
+            return
+        }
+        #expect(await f.pair.ana.storedKeyState(of: ben) != 2)
+        #expect(await engine.pin(of: ben)?.state == .changed)
+        await gate.open()
+        await stop(f, ben2)
+    }
+
+    /// Another store takes the place of this one while lists are fetched, and goes again: the call
+    /// that began before does not go on, and what it had to do is kept once.
+    @Test func aStoreThatCameBackIsNotTheSame() async throws {
+        let (f, gate) = try await heldFriends()
+        let engine = f.engine, ben = f.ben
+        await engine.setActive(false)
+        await engine.matchCode(of: ben, key: f.first)
+        let ben2 = try await newKey(f)
+        let next = try #require(await ben2.engine.pin(of: ben)).head
+        let store = try #require(await engine.store)
+        let (release, busy) = try await occupy(store)
+        let first = Task { await engine.matchCode(of: ben, key: f.first) }
+        try await eventually("a decision is under way") { await engine.isDecidingTrust }
+        let list = Task { await engine.settleTrust([TrustItem(account: ben, event: .list(next, source: .outOfBand(nowMs: 1), evidence: .init()))]) }
+        try await eventually("the list waits for its turn") { await engine.waitingTurns == 1 }
+        await engine.swapCacheAndBack()
+        release.signal()
+        _ = try? await busy.value
+        _ = await first.value
+        guard case .notStored = await list.value[0] else {
+            Issue.record("the call went on")
+            return
+        }
+        #expect(await engine.trust.owes)
+        await engine.settleKeptTrust()
+        #expect(await f.pair.ana.storedKeyState(of: ben) == 2)
+        #expect(await !engine.trust.owes)
         await gate.open()
         await stop(f, ben2)
     }
@@ -531,6 +802,8 @@ import Testing
         await engine.syncSettings()
         await server.rollBackSettings("ana")
         #expect(try await accountsMark(f)?.key != "later", "the older copy has it too")
+        // What a Sign Out would send its changes on top of.
+        #expect(try await engine.knownTrust(of: ben)?.key == "later")
         if diskIsFull {
             try await f.pair.ana.healWrites(.insert, on: "engine_value")
             try await f.pair.ana.healWrites(.update, on: "engine_value")
@@ -543,6 +816,121 @@ import Testing
         #expect(await engine.accountTrust(ben)?.verified == true)
         if !diskIsFull { #expect(try await accountsMark(f)?.key == "later", "this phone wrote over it") }
         await stop(f)
+    }
+
+    /// The server's copy cannot be read: a record seen before does not make that a fresh read.
+    @Test func aCopyThatCannotBeReadIsNoFreshRead() async throws {
+        let f = try await friends(), engine = f.engine
+        await engine.setActive(false)
+        await engine.syncSettings()
+        try await otherPhone(f, marks: "later")
+        try await f.pair.ana.failWrites(.insert, on: "engine_value")
+        try await f.pair.ana.failWrites(.update, on: "engine_value")
+        #expect(await engine.syncSettings() == false)
+        try await f.pair.ana.healWrites(.insert, on: "engine_value")
+        try await f.pair.ana.healWrites(.update, on: "engine_value")
+        await f.pair.server.writeSettings("ana", Data(repeating: 1, count: 80))
+        #expect(await engine.syncSettings() == false)
+        await stop(f)
+    }
+
+    /// A record seen and not stored is still the newest one after signing in again on this phone.
+    @Test func aSeenRecordOutlivesASignIn() async throws {
+        let f = try await friends(), engine = f.engine, ben = f.ben, server = f.pair.server
+        try await otherPhone(f, marks: nil)
+        await engine.syncSettings()
+        try await otherPhone(f, marks: "later")
+        #expect(await engine.noteSettings([.hideMedia(f.pair.conversation, true)]))
+        await server.refuse("PUT /v1/account/settings", times: 100, status: 503, code: "unavailable")
+        await engine.syncSettings()
+        await server.rollBackSettings("ana")
+        await server.expireSessions(of: "ana")
+        await server.dropStreams()
+        try await eventually("Ana is signed out") { await f.pair.ana.probe.account.isReady == false }
+        try await engine.signInForDevelopment(name: "ana")
+        try await eventually("Ana is back") { await f.pair.ana.probe.account.isReady }
+        await server.refuse("PUT /v1/account/settings", times: 0, status: 503, code: "unavailable")
+        await engine.syncSettings()
+        #expect(await engine.accountTrust(ben)?.key == "later")
+        #expect(try await accountsMark(f)?.key == "later", "this phone wrote over it")
+        await stop(f)
+    }
+
+    /// An Add of someone new while the stored record says nothing: it goes on, and a sync brings a
+    /// record that can be read.
+    @Test func anAddWithoutARecordAsksForOne() async throws {
+        let f = try await friends(), engine = f.engine, zoe = ID16.random(), key = AccountKey()
+        await engine.syncSettings()
+        try await otherPhone(f, marks: nil)
+        await engine.syncSettings()
+        await engine.setActive(false)
+        let list = try SignedDeviceList(
+            signing: DeviceListBuilder.first(account: zoe, accountKey: key.publicKey, device: (.random(), DeviceKey().publicKey), nowMs: 1), with: key
+        )
+        await engine.breakRecord()
+        guard case .decided = await engine.settleTrust([TrustItem(account: zoe, event: .add(list, evidence: .init()))])[0] else {
+            Issue.record("the Add failed")
+            return
+        }
+        try await eventually("a record that can be read") { await engine.hasReadableRecord() }
+        await stop(f)
+    }
+
+    /// Two taps on one Add are one Add.
+    @Test func aSecondTapDoesNotAddTwice() async throws {
+        let f = try await friends(), engine = f.engine
+        let check = try await engine.check(handle: "ben", k: SafetyNumber.codeFingerprint(accountKey: f.first), scanned: true)
+        // The store is busy, so the first is past its check of the token and waits.
+        let (release, busy) = try await occupy(try #require(await engine.store))
+        // Neither can end while the store is busy, but for the one that is refused.
+        let refused = Flag()
+        let taps = (0..<2).map { _ in
+            Task { () -> String? in
+                let done = try? await engine.add(check, n: nil)
+                if done == nil { await refused.raise() }
+                return done
+            }
+        }
+        do { try await eventually("one tap is refused", seconds: 5) { await refused.isUp } } catch {
+            release.signal()
+            throw error
+        }
+        release.signal()
+        _ = try? await busy.value
+        #expect(await [taps[0].value, taps[1].value].compactMap { $0 }.count == 1)
+        #expect(await isVerified(f))
+        await stop(f)
+    }
+
+    /// The server refuses the chat of an Add: the same check, tried again, makes it and says who asks.
+    @Test func anAddWhoseChatFailedGoesOnWithTheSameCheck() async throws {
+        let server = FakeServer()
+        await server.setDMRequestsAtCreate(true)
+        let ana = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x")
+        let ben = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x")
+        try await ana.signUp(name: "ana", handle: "ana")
+        try await ben.signUp(name: "ben", handle: "ben")
+        await ana.engine.setActive(true)
+        await ben.engine.setActive(true)
+        let engine = ana.engine
+        let check = try await engine.check(handle: "ben", k: nil, scanned: false)
+        await server.refuse("/commits", times: 1, status: 400, code: "bad_request")
+        await #expect(throws: (any Error).self) { try await engine.add(check, n: nil) }
+        #expect(await server.refusalsLeft("/commits") == 0)
+        await server.refuse("/commits", times: 0, status: 400, code: "bad_request")
+        // Now the chat is made, and its first message is refused by the disk.
+        try await ana.failWrites(.insert, on: "outbox")
+        await #expect(throws: (any Error).self) { try await engine.add(check, n: nil) }
+        try await ana.healWrites(.insert, on: "outbox")
+        let sent = await server.count("/v1/bundles")
+        let conversation = try await engine.add(check, n: nil)
+        try await eventually("the first message goes") { await server.count("/v1/bundles") > sent }
+        try await eventually("Ben hears of it") { await ben.probe.requests.contains { $0.id == conversation } }
+        await #expect(throws: (any Error).self, "the check is used up") { try await engine.add(check, n: nil) }
+        for d in [ana, ben] {
+            await d.engine.setActive(false)
+            await d.probe.stop()
+        }
     }
 
     /// A check made here and not sent yet outlives every copy of the record without it: one another
@@ -615,12 +1003,13 @@ import Testing
     /// Setup on a full disk says it failed; no account is ready without its own pin.
     @Test func setupNeedsItsOwnPinStored() async throws {
         let f = try await friends(), engine = f.engine
-        try await f.pair.ana.failWrites(.update, on: "contact")
+        let refusals = try await f.pair.ana.refuseContactUpdates()
         await f.pair.server.expireSessions(of: "ana")
         await f.pair.server.dropStreams()
         try await eventually("Ana is signed out") { await f.pair.ana.probe.account.isReady == false }
+        let earlier = refusals.count
         try? await engine.signInForDevelopment(name: "ana")
-        try await Task.sleep(for: .milliseconds(400))
+        try await eventually("setup was refused") { refusals.count > earlier }
         #expect(await f.pair.ana.probe.account.isReady == false)
         try await f.pair.ana.healWrites(.update, on: "contact")
         try await engine.signInForDevelopment(name: "ana")
@@ -634,10 +1023,10 @@ import Testing
         let zoe = await TestDevice.make(transport: server, baseURL: Pair.base, secret: "x", sleep: f.pair.sleep, now: { clock.now })
         try await zoe.signUp(name: "zoe", handle: "zoe")
         await zoe.engine.setActive(true)
-        try await f.pair.ana.failWrites(.update, on: "contact")
+        let refusals = try await f.pair.ana.refuseContactUpdates()
         let chat = try await zoe.engine.openConversation(withAccount: await f.pair.ana.accountID)
         _ = await zoe.send("hi", in: chat)
-        try await Task.sleep(for: .milliseconds(500))
+        try await eventually("the disk refused her") { refusals.count > 0 }
         #expect(await f.pair.ana.texts(in: chat).isEmpty)
         try await f.pair.ana.healWrites(.update, on: "contact")
         _ = await zoe.send("there", in: chat)
@@ -649,7 +1038,9 @@ import Testing
     /// between its tries, and goes once the disk takes it.
     @Test func aSendWhoseListIsRefusedWaits() async throws {
         // The test clock passes each wait whole: too many of them and the send gives up.
-        let f = try await friends(beforeSleep: { _ in try? await Task.sleep(for: .milliseconds(40)) }), engine = f.engine, server = f.pair.server, sleeps = f.pair.sleeps
+        // So only a few pass, and the next one stands until the disk is well.
+        let waits = Waits()
+        let f = try await friends(beforeSleep: { _ in await waits.take() }), engine = f.engine, server = f.pair.server, sleeps = f.pair.sleeps
         let key = try #require(try f.pair.ben.secrets.accountKey(f.ben))
         let head = try #require(await engine.pin(of: f.ben)).head
         let next = try SignedDeviceList(
@@ -658,13 +1049,15 @@ import Testing
         await server.changeDevices(of: f.ben, to: next)
         try await f.pair.ana.failWrites(.update, on: "contact")
         let sent = await server.count("POST /v1/bundles"), slept = sleeps.all.count
+        await waits.allow(3)
         _ = await f.pair.ana.send("three", in: f.pair.conversation)
         try await eventually("it was refused") { await server.count("POST /v1/bundles") > sent }
-        try await Task.sleep(for: .milliseconds(400))
+        try await eventually("it waited, and waits again") { await waits.isHeld }
         let tries = await server.count("POST /v1/bundles") - sent
         #expect(tries <= sleeps.all.count - slept + 2, "\(tries) tries without a wait between")
         #expect(await f.pair.ana.item("three", in: f.pair.conversation)?.delivery == .sending)
         try await f.pair.ana.healWrites(.update, on: "contact")
+        await waits.open()
         try await eventually("the list is taken") { await engine.pin(of: f.ben)?.head == next }
         await server.changeDevices(of: f.ben, to: nil)
         try await eventually("it goes") { await f.pair.ana.item("three", in: f.pair.conversation)?.delivery ?? .sending >= .sent }
@@ -685,14 +1078,15 @@ import Testing
             lists.append(try SignedDeviceList(signing: next, with: key))
         }
         await server.publishLists("ben", Array(lists[1...]))
-        if diskIsFull { try await f.pair.ana.failWrites(.update, on: "contact") } else { await server.fail("devices/history", times: 3) }
+        let refusals = diskIsFull ? try await f.pair.ana.refuseContactUpdates() : nil
+        if !diskIsFull { await server.fail("devices/history", times: 3) }
         let last = lists[2]
         await server.inject([
             "kind": "device_list", "at": f.pair.clock.now, "account_id": ben.uuidString,
             "list": ["dl": Base64URL.encode(last.dl), "sig": Base64URL.encode(last.sig)],
         ], to: "ana")
-        if diskIsFull {
-            try await Task.sleep(for: .milliseconds(600))
+        if let refusals {
+            try await eventually("the row was refused") { refusals.count > 0 }
             #expect(await engine.pin(of: ben)?.head.list.version == head.list.version)
             try await f.pair.ana.healWrites(.update, on: "contact")
             // The next row wakes the queue.
@@ -735,9 +1129,7 @@ import Testing
         let ben2 = try await newKey(f)
         let next = try #require(await ben2.engine.pin(of: ben)).head
         let store = try #require(await engine.store)
-        let release = DispatchSemaphore(value: 0)
-        let busy = Task { try await store.write { _ in release.wait() } }
-        try await Task.sleep(for: .milliseconds(50))
+        let (release, busy) = try await occupy(store)
         let check = Task { await engine.matchCode(of: ben, key: f.first) }
         try await eventually("the check is under way") { await engine.isDecidingTrust }
         let list = Task { try? await engine.offerList(next, of: ben, source: .outOfBand(nowMs: 1)) }
@@ -774,6 +1166,36 @@ extension MessagesEngine {
         old.lease.revoke()
     }
 
+    /// The next session of the same account on the same store, as when the server ends this one.
+    fileprivate func succeedSession() {
+        _ = replaceSession(.adoptSameAccount) { old, new in
+            new.stored = old.stored
+            new.token = old.token
+            new.own = old.own
+            new.deviceKey = old.deviceKey
+            new.store = old.store.map { SessionStore(base: $0.base) }
+            new.carryOwedWrites(from: old)
+        }
+    }
+
+    fileprivate func knownTrust(of account: ID16) async throws -> TrustEntry? {
+        Self.trustEntries(in: try await readKnownSettings() ?? [:])[account]
+    }
+
+    fileprivate var waitingTurns: Int { scope?.trustTurns.count ?? 0 }
+
+    /// As a ledger recovery does around its own store, which is gone again here.
+    fileprivate func swapCacheAndBack() {
+        guard let s = scope else { return }
+        let saved = s.trust.interrupted()
+        s.trust = saved.owed()
+        s.trust = s.trust.owed()
+    }
+
+    fileprivate func applyInAnEndedSession(_ account: ID16, _ answer: Wire.DevicesResponse) async -> Set<ID16> {
+        await Self.$bound.withValue(SessionKey(engine: UUID(), generation: 0)) { await applyDevicesResponses([(account, answer)]) }
+    }
+
     /// The session is another one by the time the lists are in.
     fileprivate func loadPinsOfAnEndedSession(_ account: ID16) async -> Bool {
         await Self.$bound.withValue(SessionKey(engine: UUID(), generation: 0)) { await loadPins([account]) }
@@ -793,4 +1215,29 @@ extension MessagesEngine {
     }
 
     fileprivate func hasReadableRecord() async -> Bool { (try? await trustEntries()) != nil }
+}
+
+/// How many writes the disk refused.
+private final class Refusals: Sendable {
+    private let counted = Mutex(0)
+    var count: Int { counted.withLock { $0 } }
+    func note() { counted.withLock { $0 += 1 } }
+}
+
+extension TestDevice {
+    /// `failWrites(.update, on: "contact")` that tells of each refusal, so a test waits for one.
+    /// `healWrites` ends it.
+    fileprivate func refuseContactUpdates() async throws -> Refusals {
+        let refusals = Refusals(), store = try #require(await engine.store)
+        try await store.write { db in
+            db.add(function: DatabaseFunction("note_refusal", argumentCount: 0) { _ in
+                refusals.note()
+                return nil
+            })
+            try db.execute(
+                sql: "CREATE TEMP TRIGGER fail_UPDATE_contact BEFORE UPDATE ON main.contact BEGIN SELECT note_refusal(); SELECT RAISE(ABORT, 'injected write failure'); END"
+            )
+        }
+        return refusals
+    }
 }

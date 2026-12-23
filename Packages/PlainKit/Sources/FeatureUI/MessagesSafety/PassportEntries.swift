@@ -147,7 +147,7 @@ private struct ReadReceiptsView: View {
             }
             .paperRows()
         }
-        .paperSheet()
+        .paperList()
         .sheetTitle(String(localized: "Read Receipts"), onDone: onDone)
         .task { if !model.readReceiptsLoaded { await model.load() } }
     }
@@ -181,7 +181,7 @@ private struct NotificationsView: View {
             }
             .paperRows()
         }
-        .paperSheet()
+        .paperList()
         .sheetTitle(String(localized: "Notifications"), onDone: onDone)
         .task { await model.refreshNotifications() }
         .onChange(of: scenePhase) { _, phase in

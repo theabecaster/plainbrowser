@@ -138,13 +138,13 @@ extension BrowserViewController: GalleryHost {
         let screenMode: Bool? = currentTab != nil || session.tabs.panes.count > 1 ? showsPrivateMode : nil
         // A list holding only its fallback has no tab (principle 1): opened from its "no tabs"
         // screen, the switcher shows that list empty, the other side one tap away.
-        guard currentRules().galleryHasCards,
-              let showsPrivate = GalleryRules.listToOpen(
-                  screenTabIsPrivate: screenMode,
-                  regularCount: session.tabs.userTabCount(private: false, profile: profile),
-                  privateCount: session.tabs.userTabCount(private: true)
-              )
-        else { return nil }
+        guard currentRules().opensGallery else { return nil }
+        // Nothing open at all: the empty list of the mode on screen.
+        let showsPrivate = GalleryRules.listToOpen(
+            screenTabIsPrivate: screenMode,
+            regularCount: session.tabs.userTabCount(private: false, profile: profile),
+            privateCount: session.tabs.userTabCount(private: true)
+        ) ?? screenMode ?? false
         return (profile, showsPrivate)
     }
 
@@ -356,10 +356,10 @@ extension BrowserViewController: GalleryHost {
         tabsUI.spareGallery = gallery
     }
 
-    /// The switcher can open (it has a card) and is the gallery, not the sidebar.
+    /// The switcher can open and is the gallery, not the sidebar.
     private var wantsSpareGallery: Bool {
         let rules = currentRules()
-        return rules.galleryHasCards && !rules.state.sideTabs
+        return rules.opensGallery && !rules.state.sideTabs
     }
 
     /// Drops the spare gallery (a memory warning).
@@ -699,7 +699,8 @@ extension BrowserViewController: GalleryHost {
         // and the fallback goes with no trace (`openNewTab`, principle 1 of the tab model).
         let fallback = currentTab.flatMap { session.tabs.isFallback($0.id) ? $0 : nil }
         if let current = fallback, current.isPrivate == isPrivate, isPrivate || current.profileID == profile {
-            session.tabs.store.endFallback(current.id)
+            session.tabs.takeFallback(current.id)
+            tabsDidChange()
             dismissGalleryFading()
             givePageItsRoom(for: .requestedTab, cause: .user)
             beginAddressEditing()
@@ -709,7 +710,7 @@ extension BrowserViewController: GalleryHost {
         // but its fallback off screen gets that one (`offscreenLoneFallback`).
         let tab: Tab
         if let lone = offscreenLoneFallback(private: isPrivate, profile: profile) {
-            session.tabs.store.endFallback(lone.id)
+            session.tabs.takeFallback(lone.id)
             tab = lone
         } else {
             tab = session.tabs.newTab(isPrivate: isPrivate, profile: profile)
@@ -912,9 +913,9 @@ extension BrowserViewController: GalleryHost {
         let start = tabsUI.start
         if let top = duo.topGeometry {
             start.chromeInsets = UIEdgeInsets(top: top.expandedInset, left: 0, bottom: view.safeAreaInsets.bottom, right: 0)
-            // The field opens from the bar: nothing of Plain's rests at the bottom. A row's height
-            // keeps the mark a little above the middle.
-            start.bottomReserve = Metrics.rowHeight
+            // The field opens from the bar: nothing of Plain's rests at the bottom, so the column
+            // sits in the middle of the room the bar leaves (lead, 2026-12-22).
+            start.bottomReserve = 0
         } else {
             let bottom = geometry.viewHeight > 0 ? geometry.expandedInset(pageBottom: geometry.viewHeight) : 0
             start.chromeInsets = UIEdgeInsets(top: 0, left: 0, bottom: bottom, right: 0)

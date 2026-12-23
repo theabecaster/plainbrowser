@@ -186,6 +186,7 @@ struct ReportView: View {
                 }
                 .paperRows()
             }
+            .paperListSpacing()
             .scrollDismissesKeyboard(.interactively)
         }
     }

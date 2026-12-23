@@ -34,7 +34,7 @@ public struct ReadingListView: View {
                     }
                 }
             }
-            .paperSheet()
+            .paperList()
             .animation(reduceMotion ? nil : Motion.reflow, value: model.unread)
             .animation(reduceMotion ? nil : Motion.reflow, value: model.read)
             .overlay {

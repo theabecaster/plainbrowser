@@ -30,6 +30,16 @@ import Testing
         #expect(ChatMessageMenuRules.removals(for: photo) == [.deleteForMe])
     }
 
+    /// A picture still going up past Undo Send's window, or never offering it: the menu cancels.
+    @Test func ownPhotoOnItsWayOffersUndoSendElseCancelUpload() {
+        let sent = Date()
+        var own = Self.message(own: true, delivery: .sending, sent: sent, canUnsend: true)
+        own.media = [ChatMedia(id: "m", index: 0, kind: .video, aspect: 1)]
+        #expect(ChatMessageMenuRules.removals(for: own, now: sent) == [.undoSend])
+        #expect(ChatMessageMenuRules.removals(for: own, now: sent.addingTimeInterval(FixedChoices.messagesUnsendWindow + 1)) == [.cancelUpload])
+        #expect(ChatMessageMenuRules.removals(for: Self.message(own: true, delivery: .sending)) == [])
+    }
+
     @Test func ownInsideUndoSendsWindowOffersBothUndoSendFirst() {
         let sent = Date()
         let own = Self.message(own: true, delivery: .delivered, sent: sent, canUnsend: true)

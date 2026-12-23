@@ -6,6 +6,7 @@
 1 Packages/PlainKit/Tests/DesignSystemTests/ToastTests.swift
 2 Packages/PlainKit/Tests/FeatureUITests/AvatarSteadyTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/ChatGalleryTests.swift
+1 Packages/PlainKit/Tests/FeatureUITests/ChoiceRowHitTests.swift
 3 Packages/PlainKit/Tests/FeatureUITests/ComposerMentionTests.swift
 7 Packages/PlainKit/Tests/FeatureUITests/ComposerPasteTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/ConversationCostTests.swift
@@ -105,6 +106,7 @@
 3 Packages/PlainKit/Tests/ShellUITests/FeatureTipsTests.swift
 1 Packages/PlainKit/Tests/ShellUITests/MessagesAdapterTests.swift
 1 Packages/PlainKit/Tests/ShellUITests/PagePopoverMotionTests.swift
+2 Packages/PlainKit/Tests/ShellUITests/PrivateFlowWalkTests.swift
 7 Packages/PlainKit/Tests/ShellUITests/PrivateShieldListTests.swift
 1 Packages/PlainKit/Tests/ShellUITests/SidebarShadowTests.swift
 1 Packages/PlainKit/Tests/ShellUITests/StaleLayoutTests.swift

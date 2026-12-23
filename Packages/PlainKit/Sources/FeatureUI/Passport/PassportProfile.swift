@@ -94,7 +94,7 @@ struct ProfileEditView: View {
             .paperRows()
         }
         .tint(Style.ink)
-        .paperSheet()
+        .paperList()
         .sheetTitle(Self.title) {
             Button { dismiss() } label: { Label("Back", systemImage: "chevron.backward").labelStyle(.iconOnly) }
                 .buttonStyle(SheetHeaderButtonStyle(font: .body.weight(.semibold), alignment: .leading))

@@ -971,6 +971,8 @@ case \$m:\$at in
 esac | jq -r "\$q"
 EOF
   chmod +x $T/bin/gh
+  # The job's login shell may put Homebrew's real gh first (path_helper): never that one here.
+  print "path=($T/bin \$path)" >$T/hosts/local/home/.zprofile
   export PLAIN_ACTIONS_UNIT=0.02
 }
 gh_runs() { local r=($T/gh/<->(N/)); print ${#r}; }

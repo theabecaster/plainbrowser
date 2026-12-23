@@ -198,7 +198,7 @@ import UIKit
         for sheet in Sheet.allCases {
             let (window, view) = Self.start(screen.size, sheet)
             defer { window.isHidden = true }
-            // The paper's tile is made off the main thread.
+            // The paper's tile is made off the main thread, and nothing reports it to a view.
             try await Task.sleep(for: .milliseconds(500))
             let relief = try await Self.ready(view)
             relief.hold(uncovered: 1)

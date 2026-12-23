@@ -89,6 +89,6 @@ import Testing
             return top - bottom
         }
         let cream = try depth(.day), night = try depth(.night), pine = try depth(.pine)
-        #expect(pine >= cream * 0.95, "Pine \(pine), cream \(cream), night \(night)")
+        #expect(pine >= cream, "Pine \(pine), cream \(cream), night \(night)")
     }
 }

@@ -98,7 +98,8 @@ import Testing
             }
             let points = way.points(step: 1 / 60)
             #expect(zip(points, points.dropFirst()).allSatisfy { $0.time <= $1.time })
-            #expect(points.last?.share == 0)
+            // None: words whose turn had not come when the sheet did.
+            #expect((points.last?.share ?? 0) == 0)
             for point in points { #expect(abs(way.share(at: point.time) - point.share) < 1e-6) }
         }
     }

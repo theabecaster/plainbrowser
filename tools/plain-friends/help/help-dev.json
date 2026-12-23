@@ -15696,16 +15696,6 @@
     {
      "kind": "Changed",
      "article": "messages",
-     "text": "A message sticker that leaves by itself now falls all the way off the bottom of the screen."
-    },
-    {
-     "kind": "Changed",
-     "article": "messages",
-     "text": "A playing video has one close button and one row of controls; double-tap a side to go 10 seconds back or on."
-    },
-    {
-     "kind": "Changed",
-     "article": "messages",
      "text": "A photo, video or file you send shows one progress bar under it, and a message behind it says that it waits."
     }
    ]

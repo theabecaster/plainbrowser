@@ -82,6 +82,9 @@ import UIKit
         case .key: browser.pill.textField.insertText("p")
         case .tap: browser.sheet.onDismiss(.outside)
         }
+        // UIKit tells of a key in a later turn. Its half second would run out by itself: only asking
+        // for the sheet clears `notBefore`.
+        try await Self.until("the sheet asked for") { browser.sheetUI.notBefore == nil }
         #expect(browser.sheetUI.driver.startsAt <= CACurrentMediaTime())
         #expect(browser.isEditingAddress)
         #expect(browser.pill.textField.text == (asks == .key ? "p" : ""))
@@ -97,7 +100,8 @@ import UIKit
         defer { Walk.tearDown(browser, in: window) }
         browser.openNewTab(private: false)
         browser.pill.textField.insertText("p")
-        #expect(!browser.sheetUI.waitsForMaking && !browser.sheetUI.driver.isHeld)
+        try await Self.until("the sheet asked for") { !browser.sheetUI.waitsForMaking }
+        #expect(!browser.sheetUI.driver.isHeld && browser.sheetUI.notBefore == nil)
         #expect(browser.pill.textField.text == "p")
         browser.sheetUI.driver.complete()
         #expect(browser.sheetUI.driver.value == 1)

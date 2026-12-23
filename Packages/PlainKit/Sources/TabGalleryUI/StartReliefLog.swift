@@ -36,7 +36,9 @@ final class StartReliefLog {
         self.layer = layer
         self.up = up
         self.isOver = isOver
-        drawn = []
+        // What is on screen as it starts: the keyboard's arrival can hold this thread past the first
+        // frames, which the render server draws all the same.
+        drawn = [layer.presentation()?.opacity ?? layer.opacity]
         framesOver = 0
         guard link == nil else { return }
         let link = CADisplayLink(target: self, selector: #selector(frame))

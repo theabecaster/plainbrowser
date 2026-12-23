@@ -179,7 +179,7 @@ extension BrowserViewController {
             let area = page.intersection(safe)
             if area.width > 0 { (safe.origin.x, safe.size.width) = (area.minX, area.width) }
         }
-        var top = safe.minY + Spacing.xs
+        var top = safe.minY + Spacing.m
         if chromeOnTop, !isMessagesSurfaceOpen { top = max(top, view.convert(CGPoint(x: 0, y: duo.top.bandHeight.constant), to: window).y + Spacing.s) }
         let width = min(safe.width - 2 * Spacing.s, CGFloat(FixedChoices.inAppNoticeMaxWidth))
         let height = card.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height

@@ -194,7 +194,7 @@ VERBATIM_BEFORE = re.compile(r'(?:Text\(\s*verbatim:|verbatim:)\s*$')
 NOT_SHOWN_BEFORE = re.compile(
     r'(?:\bcomment:|\bdefaultValue:|accessibilityIdentifier|\bidentifier:|\bid:|forKey:|forKeyPath:|systemName:|systemImage:|\bnamed:|'
     r'UserDefaults|URL\(string:|URLComponents\(string:|evaluateJavaScript\(|callAsyncJavaScript\(|NSPredicate\(format:|'
-    r'Notification\.Name\(|forResource:|ofType:|withExtension:|subsystem:|category:|\bLogger\(|\blogger\.|\blog\.|'
+    r'Notification\.Name\(|forResource:|ofType:|withExtension:|subsystem:|category:|\bLogger\(|\blogger\.|\blog\.|InAppNoticeLog\.say\(|'
     r'os_log\(|signpost|Signpost|print\(|debugPrint\(|NSLog\(|fatalError\(|precondition\(|preconditionFailure\(|'
     r'assert\(|assertionFailure\(|\bsql:|\.execute\(|\bselector:|#selector\(|forHTTPHeaderField:|httpMethod\s*=|'
     r'setValue\(|value\(forHTTPHeaderField:|contentType:|mimeType:|\bUTType\(|\bfileExtension:|appendingPathComponent\(|'

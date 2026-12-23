@@ -1326,6 +1326,9 @@ public enum FixedChoices {
     /// 12 make 40 and 28 pt between the glyphs. They stay beside a side pane, so no button there moves.
     public static let topBarPairLead: Double = 20
     public static let topBarPairGap: Double = 12
+    /// How small the resting placeholder may draw in that pill before it is cut. Upright, "Search or
+    /// enter address" after the private mark needs about 0.9.
+    public static let topBarPlaceholderMinScale: Double = 0.75
     /// `topBarPillCenteredMinWidth` for the open field: at least this wide before the sheet around
     /// it and Cancel leaves the middle. Only the narrow page feels it (the Duo upright, where the
     /// centered sheet is 405 pt, a phone's width, and the field 320); on its side the field has its

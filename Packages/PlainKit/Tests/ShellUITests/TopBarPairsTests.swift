@@ -409,6 +409,29 @@ struct TopBarPairsTests {
         }
     }
 
+    /// The empty tab's words are never cut in the upright pill, also after the private mark ("Search or
+    /// enter add…", 2026-12-23): there they draw a little smaller.
+    @Test(arguments: [false, true])
+    func thePlaceholderIsWhole(_ isPrivate: Bool) throws {
+        let (browser, window) = try Self.host(Self.portrait, corner: Self.corner(Self.portrait))
+        defer { Self.tearDown(browser, in: window) }
+        let pill = browser.pill
+        pill.isPrivateTint = isPrivate
+        pill.setPrivate(isPrivate)
+        pill.display(url: nil, notSecure: false)
+        browser.view.setNeedsLayout()
+        browser.view.layoutIfNeeded()
+        pill.layoutIfNeeded()
+        let label = pill.hostLabelView
+        let wanted = label.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: 44)).width
+        print("PLACEHOLDER|private \(isPrivate)|wants \(wanted) has \(label.bounds.width)")
+        #expect(label.adjustsFontSizeToFitWidth)
+        #expect(wanted * 0.85 <= label.bounds.width, "wants \(wanted), has \(label.bounds.width)")
+        pill.display(url: try #require(URL(string: "https://apple.com/")), notSecure: false)
+        pill.layoutIfNeeded()
+        #expect(!label.adjustsFontSizeToFitWidth, "an address keeps its own fitting")
+    }
+
     // MARK: Helpers
 
     private static func same(_ a: CGRect, _ b: CGRect) -> Bool {

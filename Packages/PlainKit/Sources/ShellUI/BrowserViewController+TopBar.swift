@@ -359,6 +359,7 @@ extension BrowserViewController {
         // The phone bar's pill and the one between the Duo's pairs are narrow enough to need the
         // narrow pill's fitting rules.
         pill.fitsNarrowRow = usesSingleRow || cornered
+        pill.shrinksPlaceholder = cornered
     }
 
     /// The band's opacity from everything that takes the bar away: the find bar, the gallery's

@@ -220,6 +220,12 @@ final class AddressPill: UIView {
             setNeedsLayout()
         }
     }
+    /// Between the pairs of the Duo's inner screen the placeholder draws a little smaller where the
+    /// private mark or a longer language leaves it short of room: it read "Search or enter add…"
+    /// upright. Whole at its own size it is as it was.
+    var shrinksPlaceholder = false {
+        didSet { if shrinksPlaceholder != oldValue { setNeedsLayout() } }
+    }
     /// The reader is open over the page, or the page is translated (`setMode`).
     private var isReader = false
     private var isTranslated = false
@@ -1161,6 +1167,12 @@ final class AddressPill: UIView {
     /// becomes its symbol and the host stays whole.
     private func fitHostText() {
         chooseHostForm()
+        let shrinks = shrinksPlaceholder && url == nil
+        if hostLabel.adjustsFontSizeToFitWidth != shrinks {
+            hostLabel.adjustsFontSizeToFitWidth = shrinks
+            hostLabel.minimumScaleFactor = shrinks ? CGFloat(FixedChoices.topBarPlaceholderMinScale) : 0
+            hostLabel.baselineAdjustment = shrinks ? .alignCenters : .alignBaselines
+        }
         // A private page with a known site takes the same fit on every pill, not only the phone
         // bar's: the word Private gives way before the site's name does.
         if fitsNarrowRow || hostParts?.isRegistrable == true, let plain = privateUnmarked, yieldWidth > 0 {

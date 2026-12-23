@@ -113,7 +113,7 @@ final class InAppNoticeCaptureTests: XCTestCase {
         try server.start()
         let app = XCUIApplication.introSeen()
         app.launchArguments += [
-            "-PlainNoLaunchSearch", "-PlainMessagesDesign", "standard", "-PlainInAppNotices", "-PlainHapticLog",
+            "-PlainNoLaunchSearch", "-PlainMessagesDesign", "standard", "-PlainInAppNotices", "-PlainHapticLog", "-PlainStickerSeed", "11", "-PlainStickerProbe",
             "-PlainOpen", "http://" + server.address("/article"),
         ] + extra
         app.launch()
@@ -145,7 +145,7 @@ final class InAppNoticeCaptureTests: XCTestCase {
         let app = XCUIApplication.introSeen()
         let page = "http://" + server.address("/article")
         app.launchArguments += [
-            "-PlainNoLaunchSearch", "-PlainMessagesDesign", "standard", "-PlainInAppNotices", "-PlainHapticLog",
+            "-PlainNoLaunchSearch", "-PlainMessagesDesign", "standard", "-PlainInAppNotices", "-PlainHapticLog", "-PlainStickerSeed", "11", "-PlainStickerProbe",
         ] + (isPrivate ? ["-PlainOpenPrivate", page] : ["-PlainOpen", page])
         app.launch()
         pause(6)

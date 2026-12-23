@@ -1,7 +1,6 @@
 #if os(iOS)
 import DesignSystem
 import QuartzCore
-import Soundtrack
 import UIKit
 import simd
 
@@ -11,19 +10,25 @@ import simd
 @MainActor
 final class NoticeStickerFace {
     private let kit: NoticeStickerKit
-    private let seed = UInt64.random(in: 1...(.max))
+    private let seed = NoticeStickerFace.newSeed()
     private var renderer: NoticeStickerRenderer?
     private var first: NoticeStickerPicture?
     private var drawn = 0
     /// Main-thread time to draw the words, for the probe.
     private var cost = 0.0
-    /// It touched the page.
-    var onContact: (() -> Void)?
     private var onGone: (() -> Void)?
 
     init?() {
         guard let kit = NoticeStickerKit.ready else { return nil }
         self.kit = kit
+    }
+
+    private static func newSeed() -> UInt64 {
+        #if DEBUG
+        // The recordings compare one sticker with its drawn film.
+        if let i = ProcessInfo.processInfo.arguments.firstIndex(of: "-PlainStickerSeed"), let seed = ProcessInfo.processInfo.arguments.dropFirst(i + 1).first.flatMap(UInt64.init) { return seed }
+        #endif
+        return UInt64.random(in: 1...(.max))
     }
 
     /// The words made into a picture; `done` once it can show.
@@ -49,11 +54,11 @@ final class NoticeStickerFace {
         let number = drawn
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0
         BrandArt.paperField.getRed(&r, green: &g, blue: &b, alpha: nil)
-        let paper = SIMD3(Float(r), Float(g), Float(b))
+        let paper = SIMD3(Float(r), Float(g), Float(b)), outlined = card.traitCollection.accessibilityContrast == .high
         Task { [weak self] in
             let picture = await Task.detached(priority: .userInitiated) {
                 NoticeStickerPicture(ink: ink, width: width, height: height, bytesPerRow: width * 4, scale: scale,
-                                     radius: InAppNoticeCard.radius, paper: paper, kit: kit)
+                                     radius: InAppNoticeCard.radius, paper: paper, outlined: outlined, kit: kit)
             }.value
             // Only the newest words show.
             guard let self, let picture, number == self.drawn else { return }
@@ -93,21 +98,28 @@ final class NoticeStickerFace {
         CATransaction.commit()
     }
 
-    /// Pressed on. `stays`: how long it will be there, which its age is spread over.
-    /// `haptics`: the figure's player, when this arrival is felt; `otherwise` if it cannot play.
-    func press(on card: UIView, scale: CGFloat, stays: TimeInterval, haptics: HapticCuePlayer?, otherwise: @escaping @MainActor @Sendable () -> Void) {
-        guard renderer == nil, let first else { return }
-        let area = area(of: card), motion = motion(in: card, area: area), cue = NoticeStickerHaptics.press(motion)
+    /// Put on. `stays`: how long it will be there, which its age is spread over. `began`: told with
+    /// what the hand feels and the moment of the first frame.
+    func press(on card: UIView, scale: CGFloat, stays: TimeInterval, began: @escaping @MainActor @Sendable (HapticFigure, CFTimeInterval) -> Void) {
+        begin(on: card, scale: scale, stays: stays) { time in
+            DispatchQueue.main.async { MainActor.assumeIsolated { began(NoticeStickerHaptics.press, time) } }
+        }?.press()
+    }
+
+    /// There, flat and still: Reduce Motion. The card fades it.
+    func lay(on card: UIView, scale: CGFloat) { begin(on: card, scale: scale, stays: .infinity) { _ in }?.lay() }
+
+    private func begin(on card: UIView, scale: CGFloat, stays: TimeInterval, onPress: @escaping @Sendable (Double) -> Void) -> NoticeStickerRenderer? {
+        guard renderer == nil, let first else { return nil }
+        let area = area(of: card)
         let renderer = NoticeStickerRenderer(
-            kit: kit, motion: motion, picture: first, stays: stays,
-            onPress: { haptics?.play(cue, atHost: $0, otherwise: otherwise) },
-            onContact: { [weak self] in self?.onContact?(); self?.onContact = nil },
+            kit: kit, motion: motion(in: card, area: area), picture: first, stays: stays, onPress: onPress,
             onGone: { [weak self] in self?.gone() }
         )
         self.renderer = renderer
         place(renderer.layer, area, scale: scale)
         card.layer.addSublayer(renderer.layer)
-        renderer.press()
+        return renderer
     }
 
     /// Newer words, or another size: the same sticker, never a new one.

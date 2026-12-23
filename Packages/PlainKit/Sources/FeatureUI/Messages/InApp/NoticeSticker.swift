@@ -111,11 +111,21 @@ nonisolated final class NoticeStickerKit: @unchecked Sendable {
 
     /// Nil until it has been built: a notice never waits for it.
     static var ready: NoticeStickerKit? { shared.withLock { $0 } }
-    static func letGo() { shared.withLock { $0 = nil } }
+
+    /// Let go when the phone is short of memory; what shows keeps its own.
+    @MainActor private static var isWatchingMemory = false
+    @MainActor private static func watchMemory() {
+        guard !isWatchingMemory else { return }
+        isWatchingMemory = true
+        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil) { _ in
+            shared.withLock { $0 = nil }
+        }
+    }
 
     /// Built, or `limit` seconds over, whichever is first; a build under way carries on for the next.
     static func load(within limit: TimeInterval) async {
         guard ready == nil else { return }
+        await watchMemory()
         await withCheckedContinuation { (waiting: CheckedContinuation<Void, Never>) in
             let done = Once(waiting)
             DispatchQueue.global().asyncAfter(deadline: .now() + limit) { done.resume() }
@@ -143,13 +153,15 @@ nonisolated struct NoticeStickerPicture: @unchecked Sendable {
     let size: SIMD2<Float>
 
     /// How wide the uncut white runs round the paper (points).
-    static let border: CGFloat = 2.5
+    static let border: CGFloat = 4
 
+    /// `outlined`: a dark line along its cut.
     /// `ink`: the words and the picture alone, premultiplied BGRA. Alpha comes out as how bare the
     /// paper is there, so the shader ages paper and never words.
-    init?(ink: Data, width: Int, height: Int, bytesPerRow: Int, scale: CGFloat, radius: CGFloat, paper: SIMD3<Float>, kit: NoticeStickerKit) {
+    init?(ink: Data, width: Int, height: Int, bytesPerRow: Int, scale: CGFloat, radius: CGFloat, paper: SIMD3<Float>,
+          outlined: Bool = false, kit: NoticeStickerKit) {
         var out = [UInt8](repeating: 0, count: width * height * 4)
-        let half = SIMD2(Float(width), Float(height)) / 2, border = Float(Self.border * scale), r = Float((radius - Self.border) * scale)
+        let half = SIMD2(Float(width), Float(height)) / 2, border = Float(Self.border * scale), r = Float((radius - Self.border) * scale), line = 1.25 * Float(scale)
         ink.withUnsafeBytes { (ink: UnsafeRawBufferPointer) in
             for y in 0..<height {
                 for x in 0..<width {
@@ -157,7 +169,9 @@ nonisolated struct NoticeStickerPicture: @unchecked Sendable {
                     let q = abs(SIMD2(Float(x) + 0.5, Float(y) + 0.5) - half) - (half - border) + r
                     let out_ = simd_length(simd_max(q, SIMD2<Float>(0, 0))) + min(max(q.x, q.y), 0) - r
                     let onPaper = min(max(0.5 - out_, 0), 1), bare = 1 - Float(ink[i + 3]) / 255
-                    let ground = SIMD3<Float>(repeating: 1) * (1 - onPaper) + paper * onPaper
+                    var ground = SIMD3<Float>(repeating: 1) * (1 - onPaper) + paper * onPaper
+                    // Increase Contrast: the cut has a line of its own, whatever the page.
+                    if outlined, out_ > border - line { ground = SIMD3(0.16, 0.2, 0.23) }
                     out[j] = UInt8(min(Float(ink[i]) + ground.z * bare * 255, 255))
                     out[j + 1] = UInt8(min(Float(ink[i + 1]) + ground.y * bare * 255, 255))
                     out[j + 2] = UInt8(min(Float(ink[i + 2]) + ground.x * bare * 255, 255))
@@ -203,9 +217,10 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
         /// The finger's give: where it was heading from, since when, toward 0 or 1.
         var give: (from: Float, at: Double, to: Float) = (0, 0, 0)
         var needsDraw = true
-        var hasTouchedDown = false
+        /// Under Reduce Motion it lies as it was put.
+        var ages = true
 
-        func age(at time: Double) -> Double { aged + (since.map { max(time - $0, 0) } ?? 0) }
+        func age(at time: Double) -> Double { aged + (ages ? since.map { max(time - $0, 0) } ?? 0 : 0) }
         func pressed(at time: Double) -> Float {
             let t = Float(min(max((time - give.at) / 0.12, 0), 1))
             return give.from + (give.to - give.from) * t * (2 - t)
@@ -232,8 +247,7 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
     private var depth: MTLTexture?
     /// The render thread: the press began, at this moment of the host clock.
     private let onPress: @Sendable (Double) -> Void
-    /// Main thread: it touched the page; it is out of sight.
-    private let onContact: @MainActor @Sendable () -> Void
+    /// Main thread: it is out of sight.
     private let onGone: @MainActor @Sendable () -> Void
     #if DEBUG
     let probe = NoticeStickerProbe()
@@ -241,12 +255,11 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
 
     init(kit: NoticeStickerKit, motion: NoticeStickerMotion, picture: NoticeStickerPicture, stays: Double,
          onPress: @escaping @Sendable (Double) -> Void,
-         onContact: @escaping @MainActor @Sendable () -> Void, onGone: @escaping @MainActor @Sendable () -> Void) {
+         onGone: @escaping @MainActor @Sendable () -> Void) {
         self.kit = kit
         whole = stays
         state = Mutex(State(motion: motion, picture: picture, old: picture))
         self.onPress = onPress
-        self.onContact = onContact
         self.onGone = onGone
         super.init()
         layer.device = kit.device
@@ -272,6 +285,12 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
     }
 
     func press() { change { $0.mode = .pressing(nil) } }
+    func lay() {
+        change {
+            $0.ages = false
+            $0.mode = .resting
+        }
+    }
 
     func show(_ picture: NoticeStickerPicture, motion: NoticeStickerMotion) {
         change {
@@ -376,7 +395,6 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
         var old: MTLTexture
         var isFast = true
         var began = false
-        var touchedDown = false
         var isLast = false
         var name = "rest"
     }
@@ -400,18 +418,14 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
                 let from = start ?? time
                 s.mode = .pressing(from)
                 let t = time - from
-                if t >= NoticeStickerMotion.pressed {
+                if t >= NoticeStickerMotion.stuck {
                     s.mode = .resting
                     if s.since == nil, s.give.to == 0 { s.since = time }
                 }
                 frame = made(.press(t), "press")
                 frame.began = start == nil
-                if t >= NoticeStickerMotion.contact, !s.hasTouchedDown {
-                    s.hasTouchedDown = true
-                    frame.touchedDown = true
-                }
             case .resting:
-                let age = s.age(at: time), next = s.since == nil ? nil : s.motion.nextChange(after: age, of: whole)
+                let age = s.age(at: time), next = s.since == nil || !s.ages ? nil : s.motion.nextChange(after: age, of: whole)
                 let isMoving = next == age || time - s.changed < Self.crossing + 0.02 || time - s.give.at < 0.14
                 if !isMoving, !s.needsDraw { return (nil, next.map { time + $0 - age }) }
                 frame = made(.rest, "age", fast: time - s.give.at < 0.14)
@@ -469,7 +483,6 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
         cb.present(update.drawable)
         cb.commit()
         if frame.began { onPress(time) }
-        if frame.touchedDown { DispatchQueue.main.async { [onContact] in MainActor.assumeIsolated { onContact() } } }
         if frame.isLast { DispatchQueue.main.async { [onGone] in MainActor.assumeIsolated { onGone() } } }
     }
 }

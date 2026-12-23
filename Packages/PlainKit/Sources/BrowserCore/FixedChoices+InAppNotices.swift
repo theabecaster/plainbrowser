@@ -23,12 +23,13 @@ extension FixedChoices {
     public static let inAppNoticeMessageWait: TimeInterval = 2
     /// The widest the card gets: a phone's width, so it reads the same on an iPad.
     public static let inAppNoticeMaxWidth: Double = 420
-    /// The first notice waits this long for the sticker's pipelines, out of sight; then the card shows.
-    public static let inAppNoticeKitWait: TimeInterval = 0.4
+    /// The first notice waits this long for the sticker's pipelines, out of sight: a second's
+    /// delay is not seen. Past it, the same sticker shows as a still view.
+    public static let inAppNoticeKitWait: TimeInterval = 2
     /// And each one this long for its words to be on their paper.
-    public static let inAppNoticePictureWait: TimeInterval = 0.12
-    /// The sticker touching the page: a thumb on paper, firm but not a click.
-    public static let inAppNoticeStickerTouch = (intensity: 0.7, sharpness: 0.35)
-    /// Its last edge sticking: lighter and crisper, so the two read as one press.
-    public static let inAppNoticeStickerEdge = (intensity: 0.4, sharpness: 0.75)
+    public static let inAppNoticePictureWait: TimeInterval = 1
+    /// The sticker's first edge touching the page, soft: a thumb on paper, firm but not a click.
+    public static let inAppNoticeStickerTouch: Double = 0.8
+    /// Its last corner sticking, rigid: lighter and crisper, so the two read as one press.
+    public static let inAppNoticeStickerEdge: Double = 0.45
 }

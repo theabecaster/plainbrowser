@@ -8,13 +8,29 @@ import simd
         NoticeStickerMotion(area: SIMD2(402, 330), sheet: SIMD2(386, 65), radius: 22, middle: SIMD2(0, -66), seed: seed)
     }
 
-    /// Level and in its place once pressed: under 3 pt from end to end, so the words read straight.
-    @Test(arguments: 1...40) func itLiesLevelOncePressed(seed: UInt64) {
-        let u = motion(seed).uniforms(.press(NoticeStickerMotion.pressed), age: 0)
+    /// Level and in its place once stuck: under 3 pt from end to end, so the words read straight.
+    @Test(arguments: 1...40) func itLiesLevelOnceStuck(seed: UInt64) {
+        let u = motion(seed).uniforms(.press(NoticeStickerMotion.stuck), age: 0)
         #expect(abs(u.row1.x) * 386 < 3)
         #expect(abs(u.row0.w) < 0.01 && abs(u.row1.w + 66) < 0.01 && abs(u.row2.w) < 0.01)
         #expect(u.press.w == 0)
         #expect(u.light.w == 1)
+    }
+
+    /// It is smoothed on in one go: what is still loose only gets less, the words' first half is
+    /// down before a third of a second, and it is still within half of one.
+    @Test(arguments: 1...40) func itIsSmoothedOnFromOneEdge(seed: UInt64) {
+        let motion = motion(seed)
+        var last = Float.infinity
+        for n in 0...60 {
+            let time = Double(n) / 120, u = motion.uniforms(.press(time), age: 0)
+            let loose = u.curl.w > 0 ? 193 - u.curl.z : 0
+            #expect(loose <= last + 0.01)
+            last = loose
+            if time >= 0.30 { #expect(loose < 193) }
+        }
+        #expect(last == 0)
+        #expect(NoticeStickerMotion.stuck <= 0.5)
     }
 
     /// It only ever gets older, is as old as it gets before it goes, and most of the time nothing

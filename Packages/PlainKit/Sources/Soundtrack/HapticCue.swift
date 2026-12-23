@@ -69,9 +69,6 @@ public final class HapticCuePlayer: @unchecked Sendable {
     private var players: [any CHHapticPatternPlayer] = []
     #endif
     private var stopped = false
-    /// The engine could not start; `wasStopped`: its owner ended it.
-    private var isUnavailable = false
-    private var wasStopped = false
     /// The last tap's time on the host clock, for the release.
     private var lastTap = 0.0
     /// The owner has sent its last cue: the engine goes once that has played.
@@ -106,18 +103,8 @@ public final class HapticCuePlayer: @unchecked Sendable {
     /// the host clock). Taps whose moment has passed are dropped, never played late.
     /// - Parameter last: the owner's last cue: the engine is released once it has played. Until
     ///   then it is kept however long the next cue takes (or until `stop`).
-    /// - Parameter otherwise: for a cue that reports something: called at the first tap's moment
-    ///   when this phone's engine cannot play (no engine, another app's audio). Not after `stop`.
-    public func play(_ cue: HapticCue, atHost host: Double, last: Bool = true, otherwise: (@MainActor @Sendable () -> Void)? = nil) {
+    public func play(_ cue: HapticCue, atHost host: Double, last: Bool = true) {
         queue.async { [self] in
-            if isUnavailable, let otherwise {
-                let wait = host + (cue.taps.first?.time ?? 0) - HostClock.seconds(forTicks: HostClock.now)
-                queue.asyncAfter(deadline: .now() + max(wait, 0)) { [self] in
-                    guard !wasStopped else { return }
-                    DispatchQueue.main.async { MainActor.assumeIsolated { otherwise() } }
-                }
-                return
-            }
             if last { finished = true }
             schedule(cue, at: host)
         }
@@ -127,7 +114,6 @@ public final class HapticCuePlayer: @unchecked Sendable {
     public func stop() {
         queue.async { [self] in
             stopped = true
-            wasStopped = true
             release()
         }
     }
@@ -150,7 +136,6 @@ public final class HapticCuePlayer: @unchecked Sendable {
         // Asked here, not on the main thread: both are calls into the system.
         guard CHHapticEngine.capabilitiesForHardware().supportsHaptics, !AVAudioSession.sharedInstance().isOtherAudioPlaying else {
             stopped = true
-            isUnavailable = true
             return
         }
         do {
@@ -163,7 +148,6 @@ public final class HapticCuePlayer: @unchecked Sendable {
             self.engine = engine
         } catch {
             stopped = true
-            isUnavailable = true
         }
     }
 
@@ -209,10 +193,7 @@ public final class HapticCuePlayer: @unchecked Sendable {
         engine.stop { _ in _ = stopping }
     }
     #else
-    private func startEngine() {
-        stopped = true
-        isUnavailable = true
-    }
+    private func startEngine() { stopped = true }
     private func schedule(_ cue: HapticCue, at host: Double) {}
     private func release() {}
     #endif

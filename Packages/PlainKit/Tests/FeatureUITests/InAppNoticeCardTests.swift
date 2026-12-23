@@ -15,7 +15,6 @@ import UIKit
         card.show(.init(title: "Ana", body: "See you at 7", chat: nil))
         window.addSubview(card)
         card.frame = CGRect(x: 8, y: 66, width: 386, height: 72)
-        card.park()
         return (window, under, card)
     }
 
@@ -37,13 +36,6 @@ import UIKit
         #expect(window.hitTest(CGPoint(x: 200, y: 300), with: nil) === under)
         card.leave(.time) {}
         #expect(window.hitTest(point, with: nil) === under)
-    }
-
-    /// The splash's light: flat paper is exactly 1, so the card at rest is its own picture.
-    @Test func flatPaperIsLitExactlyOnce() {
-        #expect(InAppNoticeCard.light(x: 0, y: 0) == 1)
-        #expect(InAppNoticeCard.light(x: -52, y: 0) < 0.7)
-        #expect(abs(InAppNoticeCard.light(x: 7, y: 0) - 1) < 0.05)
     }
 }
 #endif

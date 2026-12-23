@@ -23,6 +23,9 @@ final class InAppNoticeUIState {
     var waited: TimeInterval = 0
     var form = InAppNoticeRules.Form.wait
     var hooks: InAppNoticeHooks?
+    let haptics = HapticFigurePlayer()
+    /// The card's arrival: its picture, then its turn to be felt and heard.
+    var speech: Task<Void, Never>?
     /// The last notice being made ready: they show in the order they came.
     var preparing: Task<Void, Never>?
 }
@@ -213,39 +216,58 @@ extension BrowserViewController {
         ui.left = Self.readingTime(notice)
         ui.shownFor = 0
         card.show(inAppNoticeContent(notice, form: form))
-        card.isFelt = notice.push.sounds
         card.onTap = { [weak self] in self?.openInAppNotice() }
         card.onLift = { [weak self] in self?.liftInAppNotice() }
         card.onThrow = { [weak self] velocity in self?.leaveInAppNotice(.thrown(velocity: velocity), why: "swipe") }
         card.onTouch = { [weak ui] in ui?.isTouched = $0 }
         window.addSubview(card)
         card.frame = placeInAppNotice(card, in: window)
-        card.park()
-        // One turn of the run loop out of sight, so the card is drawn before it moves.
-        DispatchQueue.main.async { [weak self] in
-            Task {
-                await card.prepareToArrive()
-                self?.arriveInAppNotice(card, notice: notice)
-            }
+        ui.speech = Task { [weak self] in
+            await card.prepareToArrive()
+            self?.arriveInAppNotice(card, notice: notice)
         }
     }
 
     private func arriveInAppNotice(_ card: InAppNoticeCard, notice: InAppNotice) {
-        guard inAppNoticeUI.card === card else { return }
-        card.onContact = { [weak self, weak card] in
-            if let card { self?.speakInAppNotice(card, notice: notice) }
+        let ui = inAppNoticeUI
+        guard ui.card === card else { return }
+        // Its time starts now, not with the drawing of its picture.
+        ui.left = Self.readingTime(notice)
+        ui.shownFor = 0
+        card.onArrive = { [weak self, weak card] press, began in
+            if let card { self?.speakInAppNotice(card, notice: notice, press: press, began: began) }
         }
-        card.arrive(stays: Self.readingTime(notice))
+        card.arrive(stays: ui.left)
         Signposts.signposter.emitEvent(Signposts.inAppNotice, "show")
     }
 
     /// What is felt and spoken as a card arrives, in one place: a toast that is speaking has its
-    /// moment first (docs/state-rules.md, "The in-app notice").
-    private func speakInAppNotice(_ card: InAppNoticeCard, notice: InAppNotice) {
+    /// moment first (docs/state-rules.md, "The in-app notice"), and by then the press is over, so
+    /// one light tap stands for it.
+    private func speakInAppNotice(_ card: InAppNoticeCard, notice: InAppNotice, press: HapticFigure?, began: CFTimeInterval) {
+        let ui = inAppNoticeUI
+        guard ui.card === card else { return }
         // Felt only when its push would have been heard: the first of a run, never each one.
-        // A sticker's press is its own, played with its frames.
-        if notice.push.sounds, !card.playsItsOwnPress { Haptic.tap.play(in: card) }
+        guard ToastView.speaksUntil > .now else {
+            if notice.push.sounds {
+                if let press { ui.haptics.play(press, in: card, from: began) } else { Haptic.tap.play(in: card) }
+            }
+            return announceInAppNotice(card)
+        }
+        ui.speech = Task { [weak self, weak card] in
+            while ToastView.speaksUntil > .now {
+                try? await Task.sleep(until: ToastView.speaksUntil, clock: .continuous)
+                if Task.isCancelled { return }
+            }
+            guard let card, self?.inAppNoticeUI.card === card else { return }
+            if notice.push.sounds { Haptic.tap.play(in: card) }
+            self?.announceInAppNotice(card)
+        }
+    }
+
+    private func announceInAppNotice(_ card: InAppNoticeCard) {
         guard let label = card.accessibilityLabel else { return }
+        ToastView.speaksUntil = .now + ToastView.speech(of: label)
         // After what VoiceOver is saying, as the system's own notices are.
         UIAccessibility.post(notification: .announcement, argument: NSAttributedString(
             string: label, attributes: [.accessibilitySpeechQueueAnnouncement: true]
@@ -261,6 +283,9 @@ extension BrowserViewController {
         }
         ui.card = nil
         ui.isTouched = false
+        ui.speech?.cancel()
+        ui.speech = nil
+        ui.haptics.cancel()
         if let next = ui.queue.next() {
             beginInAppNotice(next)
         } else {

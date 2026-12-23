@@ -249,8 +249,8 @@ extension BrowserViewController {
         if standing != .unread { InAppNoticeLog.say("look at \(notice.push.logName): \(standing)") }
         switch standing {
         case .gone: return leaveInAppNotice(.atOnce, why: "screen")
-        case .over: return leaveInAppNotice(.time, why: "screen")
-        case .read where ui.wasUnread: return leaveInAppNotice(.time, why: "screen")
+        case .over: return leaveInAppNotice(.hurried, why: "screen")
+        case .read where ui.wasUnread: return leaveInAppNotice(.hurried, why: "screen")
         case .read: break
         case .unread: ui.wasUnread = true
         }
@@ -261,13 +261,13 @@ extension BrowserViewController {
         if form == .nothing || form == .wait { InAppNoticeLog.say("look at \(notice.push.logName): \(whyInAppNotice(notice, cardFrame: place)), a card up \(ui.card != nil)") }
         switch form {
         case .nothing:
-            leaveInAppNotice(.time, why: "screen")
+            leaveInAppNotice(.hurried, why: "screen")
         case .wait where ui.card == nil:
             ui.waited += step
-            if ui.waited >= FixedChoices.inAppNoticeTypingWait { leaveInAppNotice(.time, why: "screen") }
+            if ui.waited >= FixedChoices.inAppNoticeTypingWait { leaveInAppNotice(.hurried, why: "screen") }
         case .wait:
             // The caret came to it: it goes, and nothing covers what is being typed.
-            leaveInAppNotice(.time, why: "screen")
+            leaveInAppNotice(.hurried, why: "screen")
         case .neutral, .full:
             if ui.card == nil {
                 presentInAppNotice(card, notice: notice, form: form, in: window)

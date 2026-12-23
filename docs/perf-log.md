@@ -766,3 +766,17 @@ on these numbers: dev's own worst over both screens is 248 ms, and the 34 ms was
 openings. Not measured yet: the test iPhone, 20 openings per version. A late keyboard there is a hotfix.
 Main thread held for 300 ms after the tap (iPhone 17 simulator, 6 openings each): the keyboard is
 announced 60 ms after the field starts on dev (46 to 75), 65 ms with the change (46 to 82).
+
+## The sticker falls off the bottom (2026-12-23, lane `notice-fall`)
+
+GPU time of one frame of the fall, drawn by the app's shader on test Mac 1 (M6), two rounds, middle
+of five passes. The drawn area now reaches the window's bottom edge; before, it ended 190 pt under
+the sticker.
+
+| Screen | Before: middle / worst | Now: middle / worst |
+|---|---|---|
+| iPhone 17 (402 × 874 at 3×) | 0.24 / 0.60 ms | 0.51 / 0.78 ms |
+| Open Duo (600 × 669 at 3×) | 0.28 / 0.59 ms | 0.54 / 0.85 ms |
+| iPad (600 × 1376 at 2×) | 0.14 / 0.35 ms | 0.45 / 0.76 ms |
+
+About twice the time, on a Mac's GPU. A frame at 120 a second has 8.3 ms. Not measured on a phone yet.

@@ -78,6 +78,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// pane): a tap there brings the bar back. It takes touches only while the bar is hidden.
     private let revealEdge = UIView()
     var barItems: [PageButton: UIBarButtonItem] = [:]
+    /// The system bar's buttons as the rules last had them (`applyToolbarItems`).
+    var shownBarItems: Set<PageButton> = []
     /// Every change to the bars' items goes through it: held while a press is on a bar or one of
     /// its menus shows, so the press and the menu are never taken away (`BarItemGate`).
     let barGate = BarItemGate()

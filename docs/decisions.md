@@ -20985,7 +20985,8 @@ in `FeatureUI/Splash`; the relief is the start screen's (`StartReliefArt`, `Star
   times), where a grain that big would be a pattern. Only the mark moves.
 - **The grain is light, not gray.** `SplashGrain` turns `PaperTexture` into one 256-pixel tile that adds
   the field's own light tone or takes some of the field away. Where fibres cross, the strongest flecks
-  are held down: the eye finds a strong one again one tile over. Night takes the night paper's quiet
+  are held down, and the tile's broad light and dark patches are taken out: the eye finds both again one
+  tile over. Night takes the night paper's quiet
   grain.
 - **The relief is as deep on every icon.** The light from the top left is the start screen's. The shade
   takes the field's weakest channel first, so a shadow keeps the field's hue; the lit edge is the

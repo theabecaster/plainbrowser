@@ -24,10 +24,12 @@ nonisolated enum SplashGrain {
         let most: Float = sheet == .day ? 6 : 3.5
         let tint = SplashImprintLook.lit(field)
         let mean = max((field.x + field.y + field.z) / 3, 0.2)
+        // Where fibres cross, a fleck stands out that the eye finds again one tile over: held down. So
+        // does a patch a little darker than the next: only what is finer than a fibre's length stays.
+        let levels = fine((0 ..< side * side).map { min(max((Float(pixels[$0 * 4 + 1]) - base) / step, -most), most) })
         var bytes = [UInt8](repeating: 0, count: side * side * 4)
         for i in 0 ..< side * side {
-            // Where fibres cross, a fleck stands out that the eye finds again one tile over: held down.
-            let level = min(max((Float(pixels[i * 4 + 1]) - base) / step, -most), most)
+            let level = levels[i]
             if level > 0 {
                 let add = tint * level + 0.5
                 bytes[i * 4] = UInt8(max(add.z, 0))
@@ -38,6 +40,25 @@ nonisolated enum SplashGrain {
             }
         }
         return bytes.withUnsafeBytes { SplashBitmap(width: side, height: side, pixels: $0) }
+    }
+
+    /// `levels` less their mean over the `2 * reach + 1` pixels around, across the tile's edges.
+    private static func fine(_ levels: [Float], reach: Int = 10) -> [Float] {
+        let last = side - 1, width = Float(2 * reach + 1)
+        var soft = levels, line = [Float](repeating: 0, count: side)
+        // Along the rows, then along the columns.
+        for (step, next) in [(1, side), (side, 1)] {
+            for row in 0 ..< side {
+                let at = row * next
+                for i in 0 ..< side { line[i] = soft[at + i * step] }
+                var sum = (-reach ... reach).reduce(Float(0)) { $0 + line[$1 & last] }
+                for i in 0 ..< side {
+                    soft[at + i * step] = sum / width
+                    sum += line[(i + reach + 1) & last] - line[(i - reach) & last]
+                }
+            }
+        }
+        return zip(levels, soft).map { $0 - $1 }
     }
 }
 

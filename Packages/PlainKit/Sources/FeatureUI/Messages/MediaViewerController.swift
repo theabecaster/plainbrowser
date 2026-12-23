@@ -187,7 +187,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         titles.isAccessibilityElement = true
         titles.accessibilityTraits = .header
         // On a plate, as the buttons beside it: read over any picture, in light and dark.
-        titles.maximumContentSizeCategory = .accessibilityMedium
+        LargeContent.show(titles, title: nil, image: nil)
         titles.isLayoutMarginsRelativeArrangement = true
         titles.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 4, leading: 14, bottom: 4, trailing: 14)
         titles.backgroundColor = Palette.paperCard
@@ -206,6 +206,9 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
             topBar.addSubview(view)
         }
         topBar.translatesAutoresizingMaskIntoConstraints = false
+        // One bar's height, whatever the text size: past this a held finger shows it large, as on
+        // the system's bars.
+        topBar.maximumContentSizeCategory = .extraExtraLarge
         topBar.alpha = 0
         view.addSubview(topBar)
         NSLayoutConstraint.activate([
@@ -624,8 +627,9 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         detailLabel.text = MessagesDates.separator(item.date, now: Date(), calendar: .current)
         saveButton.isEnabled = item.media.file != nil
         shareButton.isEnabled = item.media.file != nil
-        topBar.subviews.first { $0 is UIStackView && $0.isAccessibilityElement }?.accessibilityLabel = [titleLabel.text, detailLabel.text]
-            .compactMap { $0 }.joined(separator: ", ")
+        let titles = topBar.subviews.first { $0 is UIStackView && $0.isAccessibilityElement }
+        titles?.accessibilityLabel = [titleLabel.text, detailLabel.text].compactMap { $0 }.joined(separator: ", ")
+        if let titles { LargeContent.set(titles, title: titles.accessibilityLabel, image: nil) }
     }
 
     // MARK: Chrome, share, save
@@ -1298,6 +1302,7 @@ private final class ViewerButton: UIButton {
         self.configuration = configuration
         accessibilityLabel = label
         accessibilityIdentifier = identifier
+        LargeContent.show(self, title: label, image: UIImage(systemName: symbol))
         translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: Metrics.tapTarget),

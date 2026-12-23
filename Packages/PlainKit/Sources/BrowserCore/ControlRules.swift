@@ -309,9 +309,10 @@ public struct ControlRules: Sendable, Equatable {
     /// one to add (owner, 2026-11-29: "we should be able to open many new tabs as we want"). Never
     /// in the phone bar (owner, 2026-11-29): there New Tab is the tabs menu's first item, the page
     /// sheet's chip (`moreNewTab`), the swipe past the last tab, the switcher's "+" and Command-T
-    /// (the pill searches in the tab on screen since 2026-11-30, owner: "Same tab"). With no tabs too, in both modes (owner, 2026-12-22: "when I close all tabs in
-    /// regular mode, there's no way to add more empty tabs if I wanted to"): the first tap makes
-    /// the empty tab on screen the user's, the next adds one.
+    /// (the pill searches in the tab on screen since 2026-11-30, owner: "Same tab"). With no tabs
+    /// too, in both modes (owner, 2026-12-22: "when I close all tabs in regular mode, there's no way
+    /// to add more empty tabs if I wanted to"): the first tap makes the empty tab on screen the
+    /// user's, the next adds one.
     public var newTab: ControlVisibility { usesPhoneBar || usesSkinnyBar ? .hidden : .shown }
 
     /// No tab of the user's on screen: none at all (before the saved tabs are in), or a fallback

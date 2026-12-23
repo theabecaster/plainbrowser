@@ -109,6 +109,38 @@ struct PrivateFlowWalkTests {
         #expect(widths.count == 2 && widths.allSatisfy { $0 < strip.view.bounds.width / 2 }, "\(widths)")
     }
 
+    /// With the tabs at the side the bar has no New Tab: the sidebar's own is there with no tabs, in
+    /// both modes, and adds one with each press. Hidden, the sidebar is one tap away, as with tabs.
+    @Test(arguments: [false, true])
+    func theSidebarHasNewTabWithNoTabs(isPrivate: Bool) async throws {
+        let (browser, window) = try await Self.makeHost(width: .wide, layout: .left)
+        defer { Self.tearDown(browser, in: window) }
+        browser.openNewTab(private: isPrivate)
+        await Self.rest(browser)
+        browser.closeTab(try #require(browser.currentTab), offer: .toast)
+        await Self.rest(browser)
+        #expect(Self.open(browser, isPrivate).isEmpty && browser.showsPrivateMode == isPrivate)
+        let layout = try #require(browser.duo.layout)
+        #expect(layout.showsSidebar && layout.sidebar != .hidden)
+        let sidebar = try #require(browser.duo.sidebar)
+        let button = try #require(Self.find("sideTabs.newTab", in: sidebar.view) as? UIControl)
+        #expect(!button.isHidden && button.isEnabled && button.bounds.height >= 44)
+        #expect(button.accessibilityLabel == (isPrivate ? "New Private Tab" : "New Tab"))
+        for count in 1...2 {
+            button.sendActions(for: .primaryActionTriggered)
+            await Self.rest(browser)
+            #expect(Self.open(browser, isPrivate).count == count)
+        }
+        browser.setSidebar(.hidden, flicked: false)
+        await Self.rest(browser)
+        #expect(browser.buttonBar.button(.tabs).alpha == 1 && browser.buttonBar.button(.tabs).isEnabled)
+    }
+
+    private static func find(_ identifier: String, in view: UIView) -> UIView? {
+        if view.accessibilityIdentifier == identifier { return view }
+        return view.subviews.lazy.compactMap { find(identifier, in: $0) }.first
+    }
+
     /// Every new tab reaches the row on its own, each press at rest before the next, in one reload;
     /// the row follows the tabs as they close, and as private is left and entered again.
     @Test(arguments: [false, true])

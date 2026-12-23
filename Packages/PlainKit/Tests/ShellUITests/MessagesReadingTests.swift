@@ -370,19 +370,24 @@ extension PaneGateTests {
         await s.settle(1.2)
         let surface = try #require(s.browser.messagesUI.surface)
         let screen = try #require(surface.openConversationControllerForTests)
+        // A hidden message, shown: a visit with none closes by itself.
+        let raw = s.model.messages(in: chat), secret = try #require(raw.first(where: HiddenMessages.canHide)).id
+        screen.hiddenVisit.hide(secret)
         screen.hiddenVisit.confirm()
-        #expect(screen.hiddenVisit.mayShow)
+        screen.hiddenVisit.show([secret], in: raw)
+        await s.settle(0.3)
+        #expect(screen.hiddenVisit.mayShow && screen.hiddenVisit.shown == [secret], "nothing hidden shows: this proves nothing")
         #expect(s.browser.openPostViewer(Self.post(in: chat), from: surface, cause: .user))
         await s.settle(1.2)
         #expect(s.browser.isShowingPostViewer, "no post is open: this proves nothing")
         #expect(s.showing(chat) == 0, "read under the post")
-        #expect(screen.hiddenVisit.mayShow, "the post ended the visit")
+        #expect(screen.hiddenVisit.mayShow && screen.hiddenVisit.shown == [secret], "the post ended the visit")
         s.browser.closePostViewer()
         await Self.until("the chat on screen again") { s.showing(chat) == 1 }
-        #expect(screen.hiddenVisit.mayShow, "the way back ended the visit")
+        #expect(screen.hiddenVisit.mayShow && screen.hiddenVisit.shown == [secret], "the way back ended the visit")
         s.leave()
         await Self.until("the chat gone") { s.showing(chat) == 0 }
-        #expect(!screen.hiddenVisit.mayShow, "leaving kept the visit")
+        #expect(!screen.hiddenVisit.mayShow && screen.hiddenVisit.shown.isEmpty, "leaving kept the visit")
     }
 
     private static func post(in chat: UUID) -> MessagesPost {

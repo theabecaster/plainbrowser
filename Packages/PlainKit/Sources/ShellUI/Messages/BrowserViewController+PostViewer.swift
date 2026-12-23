@@ -21,9 +21,13 @@ final class PostViewerShellState: Observable {
             return _rules
         }
         set {
+            let phase = _rules.phase
             registrar.withMutation(of: self, keyPath: \.rules) { _rules = newValue }
+            if newValue.phase != phase { onPhaseChange() }
         }
     }
+    /// The viewer came or went: the chat it covers follows.
+    var onPhaseChange: () -> Void = {}
     var view: PostViewerView?
     /// The page on screen.
     var tab: Tab?

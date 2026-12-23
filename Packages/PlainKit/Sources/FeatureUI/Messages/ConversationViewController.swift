@@ -925,6 +925,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
     }
 
+    /// A post fills the window over the conversation: it reads nothing and lets its notices come,
+    /// but nobody left it. Hidden messages shown on this visit stay shown, the draft stays.
+    var isCovered = false {
+        didSet { tellVisible() }
+    }
+
     /// The conversation comes on screen: its field shows the saved draft. The same conversation
     /// may have been written in elsewhere meanwhile (the Duo's other screen after a fold, the
     /// side pane), and this screen's older text must not come back over it.
@@ -960,7 +966,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// it left is in no window, or no longer the one its navigation shows: it reads nothing, and
     /// no receipt goes out for it.
     private func tellVisible() {
-        let shows = isVisible && !isWindowAway && isInPlace
+        let shows = isVisible && !isCovered && !isWindowAway && isInPlace
         guard shows != toldVisible else { return }
         toldVisible = shows
         model.setVisible(shows, conversation: conversationID, screen: leaseID)

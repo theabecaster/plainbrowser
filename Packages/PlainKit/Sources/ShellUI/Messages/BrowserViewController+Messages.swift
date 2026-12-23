@@ -632,8 +632,11 @@ extension BrowserViewController {
     /// unfolded, left every chat in it unread, with a notice for each message). Asked after each
     /// change of the side request, the layout, the switcher and the surface; saying the same again
     /// does nothing. While the surface still holds Messages after an unfold the pane is not on
-    /// show: the chat it held before the fold is never read on its way out.
+    /// show: the chat it held before the fold is never read on its way out. A post over the full
+    /// window's Messages covers its chat, which has not left: covered first, so a fold with a post
+    /// open reads nothing on the way.
     func updateWhichMessagesShows() {
+        messagesUI.surface?.isCovered = isShowingPostViewer
         messagesUI.surface?.isShown = messagesUI.surfaceTarget && isMessagesSurfaceOpen && !isShowingGallery
         sidePaneUI.controller?.messages?.isShown = isMessagesInPane && !messagesSurfaceHoldsMessages && !isShowingGallery
     }

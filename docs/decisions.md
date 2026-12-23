@@ -20815,3 +20815,15 @@ and More, until the bar was next filled.
 - **Not chosen:** a tint of Plain's own on the items. The system picks the ink that suits its glass
   (black on the pale capsule of a private tab too), and a fixed color would lose that.
 - Test: `SideCapsuleColorTests`.
+
+## A tab opens with its card's own face (2026-12-23, switcher-card-face)
+
+A card with no picture shows the site's icon, title and host. Picked, it turned into an empty white
+sheet for the zoom.
+
+- **One face.** `SiteFaceView` draws it for the card and for the zoom, so the two cannot differ.
+- **The backdrop leaves late.** A tap set the backdrop's end value inside the zoom's spring, so the
+  page showed through as a gray second copy. It has its own token now
+  (`Motion.galleryBackdropLeave`).
+- Rejected: a snapshot of the card, which blurs when it grows to the page's size.
+- Open: a tab that was asleep still lands blank until its page draws (`docs/polish-backlog.md`).

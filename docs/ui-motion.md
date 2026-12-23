@@ -205,6 +205,9 @@ For a thing that becomes its full view: a photo bubble into the viewer, a post c
 4. The backdrop fades in over the first 60% of the travel. The source's chrome leaves on
    `galleryChromeLeave` (gone in ~80 ms) and the destination's arrives on `galleryChromeArrive`
    (0.12 s later), so two sets of controls never show at once.
+   On the way back from a tap the backdrop leaves on its own token, `Motion.galleryBackdropLeave`,
+   over the last part of the travel. Set inside the zoom's spring it would fade over the whole way,
+   and a half-faded blur shows the page as a second copy beside the moving card (2026-12-23).
 5. At rest, swap the snapshot for the live view in the same frame. A sharper image crossfades in
    over `suggestionFade` only if it differs.
 6. Back is the same motion reversed. If the source is gone (scrolled away, deleted), the view
@@ -218,6 +221,8 @@ For a thing that becomes its full view: a photo bubble into the viewer, a post c
    A side pane beside the page leaves past its edge with the zoom, and comes back with it: one
    progress from a finger, `Motion.galleryZoomSpring` from a tap, turned around with it. The
    moving page goes under the pane. Reduce Motion: the pane fades in place (2026-12-22).
+   A card with no picture zooms with its own face (icon, title, host on paper), never as an empty
+   sheet (2026-12-23).
 7. Swipe down to dismiss: the view follows the finger 1:1, shrinking to at most 0.8 and fading
    the backdrop with distance. Release past 28% of the height or faster than 500 pt/s down
    commits, flying back into the source with the release velocity (`Motion.zoom`); else

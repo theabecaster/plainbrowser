@@ -15646,6 +15646,11 @@
      "kind": "Changed",
      "article": "messages",
      "text": "A playing video has one close button and one row of controls; double-tap a side to go 10 seconds back or on."
+    },
+    {
+     "kind": "Fixed",
+     "article": "tab-switcher",
+     "text": "A tab with no picture yet opens from its card's icon and title, not from a white page."
     }
    ]
   }

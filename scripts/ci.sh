@@ -33,8 +33,10 @@ private=(${(f)"$(source $main/scripts/local.env >/dev/null 2>&1
 if grep -qwF -f <(print -l -- $private $HOME $(hostname -s)) <<<$cmd; then
   say "the command names this Mac, a test machine or a phone; nothing was sent"; exit 2
 fi
-if (( ${#private} )) && git grep -qwF -f <(print -l -- $private) HEAD --; then
-  say "the commit names a test machine or a phone (scripts/local.env); nothing was sent"; exit 2
+# Only what the lane adds: dev is public already.
+public=$(git rev-parse -q --verify origin/dev) || public=$(git hash-object -t tree /dev/null)
+if (( ${#private} )) && git diff $public HEAD | grep '^+' | grep -qwF -f <(print -l -- $private); then
+  say "the lane's changes name a test machine or a phone (scripts/local.env); nothing was sent"; exit 2
 fi
 [[ -z $(git status --porcelain) ]] || say "uncommitted changes are not included: the job runs the last commit"
 

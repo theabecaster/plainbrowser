@@ -1,6 +1,6 @@
 #!/bin/zsh
 # UI tests on the Linux test box (x86sim on an x86-64 Linux PC; tests only, owner 2026-12-16), with
-# every red result checked on a Mac before it counts. Runs as the queue's `linux` host:
+# every red result left to a Mac before it counts. Runs as the queue's `linux` host:
 #
 #   ~/.claude/scripts/plain-remote.zsh linux <lane> 'scripts/linux-ui.sh --plan Check'
 #
@@ -14,20 +14,19 @@
 # 2. Copies the products and the lane's tracked sources to the box (tests read fixtures by
 #    #filePath). Only git-tracked files go: nothing local, no key, no scripts/local.env.
 # 3. Runs there, split over the box's phones, only what scripts/linux-sim/tests.txt allows.
-# 4. Runs on a Mac, through the queue in the same job: everything tests.txt keeps on the Macs, from
-#    the moment the box has split the work (at the same time as the box), then every red and every
-#    test the box did not reach.
-# 5. Writes build/test/summary.txt with test.sh's lines. A test red on the box counts as LINUX-ONLY
-#    (listed, not a failure) only when the Mac ran it and it passed there; red on both is a
-#    failure; red on the box with no Mac result is a failure too. Exit 0 only when nothing failed.
+# 4. Ends there. The queue holds the box's lock while this script runs, so it never waits for a Mac:
+#    what a Mac must still run (what tests.txt keeps on the Macs, every red, every test the box did
+#    not reach) is named in the result, with the exact command that queues it as a job of its own.
+# 5. Writes build/test/summary.txt. NEEDS-MAC is not a pass: the job exits 1, and only that Mac
+#    job's own result settles those tests. Exit 0 only when the box ran everything and none was red.
 #
-# When the box is away (in Windows, off), or stops answering before the run, the job goes to a test
-# Mac (PLAIN_LINUX_FALLBACK, default auto:mac1) and runs scripts/test.sh there for the same tests.
+# When the box is away (in Windows, off) the queue sends the job to a test Mac (PLAIN_LINUX_FALLBACK,
+# default auto:mac1), and this script runs scripts/test.sh there for the same tests. When it stops
+# answering during the job, nothing of its run counts: NEEDS-MAC names all of it.
 set -euo pipefail
 zmodload zsh/datetime
 source "${0:A:h}/lib/common.zsh"
 
-orig=("$@")
 plan=Check only=() skip=()
 while (( $# )); do
   case $1 in
@@ -58,17 +57,26 @@ fallback=${PLAIN_LINUX_FALLBACK:-auto:mac1}
 label="UI $plan on iPhone 17 (linux)"
 mkdir -p build/test
 summary=build/test/summary.txt
+rm -f $summary   # an earlier job's result is never this one's
 lines=()
 note() { lines+=("$*"); print -r -- "$*"; }
 t0=$EPOCHSECONDS
 ssh_l=(ssh -o ConnectTimeout=10 -o BatchMode=yes -o ServerAliveInterval=10 -o ServerAliveCountMax=6 $L)
 token=$$-$EPOCHSECONDS
 
-# The whole job on a Mac, as when the box is away: the queue's fallback, without PLAIN_ON_LINUX.
-to_mac() {
-  print -r -- "linux: $1: the job goes to $fallback" | tee $summary
-  exec env -u PLAIN_ON_LINUX zsh $queue $fallback $lane "scripts/linux-ui.sh ${(j: :)${(q)orig[@]}}"
+# The command that queues these ids (none: the plan's own selection) on a Mac, as its own job.
+mac_job() {
+  print -r -- "PLAIN_REMOTE_KIND=sim ${(q)queue} $fallback $lane ${(qq)$(print -r -- "scripts/test.sh $(mac_args "$@")")}"
 }
+# The end of a job that leaves tests to a Mac: $1 why, then their ids (none: the whole selection).
+needs_mac() {
+  local why=$1 i; shift
+  note "NEEDS-MAC $label: $why. Not a pass; queue this from the worktree:"
+  note "  $(mac_job "$@")"
+  print -l -- $lines >$summary
+  exit 1
+}
+to_mac() { needs_mac "$1, so nothing ran there" $only; }
 # The box may have gone (Windows, off) while this job waited for its lock.
 perl -e 'alarm shift; exec @ARGV' 20 $ssh_l 'test -x "$HOME/plain-linux-sim/bin/x86sim"' </dev/null >/dev/null 2>&1 \
   || to_mac "the Linux box is away"
@@ -122,22 +130,10 @@ rc=0
 : >$out
 $ssh_l "bash plain-linux-sim/jobs/$lane/remote-run.sh $lane $plan plain-linux-sim/jobs/$lane/${job:t}" >$out 2>build/test/linux-$plan.err &
 boxpid=$!
-# The Mac's part (what tests.txt keeps on the Macs) starts as soon as the box has split the work,
-# at the same time as the box's part: the job then ends with the slower of the two.
-while kill -0 $boxpid 2>/dev/null && ! grep -q -x -E 'PLANNED|END' $out; do sleep 2; done
-mac_cmd() { print -r -- "scripts/test.sh $1; rc=\$?; python3 scripts/linux-sim/mac-results.py build/test/$plan-17.xcresult build/test/$plan-17-rerun.xcresult; exit \$rc"; }
-first_ids=(${${(f)"$(awk '$1 == "MAC" {print $2}' $out)"}:#})
-mac_a=build/test/linux-$plan-mac-a.txt mac_b=build/test/linux-$plan-mac-b.txt
-: >$mac_a; : >$mac_b
-apid="" sent_a=()
-if grep -q -x PLANNED $out && (( ${#first_ids} )); then
-  env -u PLAIN_ON_LINUX zsh $queue $fallback $lane "$(mac_cmd "$(mac_args $first_ids)")" >$mac_a 2>&1 &
-  apid=$! sent_a=($first_ids)
-fi
 wait $boxpid || rc=$?
 grep '^NOTE ' $out | sed 's/^NOTE /linux: /' || true
 typeset -A res rank=(pass 0 skip 1 notrun 2 fail 3)
-mac_ids=() box_lost=() complete=0
+mac_ids=() complete=0
 while read -r w a b c; do
   case $w in
     # A test reported twice keeps its worst result (fail, notrun, skip, pass): a fail is never
@@ -147,12 +143,9 @@ while read -r w a b c; do
     END) complete=1 ;;
   esac
 done <$out
-all_on_mac=0
 if (( rc != 0 || ! complete )); then
-  # The box's run is incomplete: nothing of it counts, all of it runs on a Mac.
-  print -r -- "linux: the box's run did not finish (exit $rc, build/test/linux-$plan.err): all of it on a Mac"
-  res=() mac_ids=() box_lost=()
-  if (( ${#only} )); then box_lost=($only); else all_on_mac=1; fi
+  # The box's run is incomplete: nothing of it counts.
+  needs_mac "the box's run did not finish (exit $rc, build/test/linux-$plan.err), so none of it counts" $only
 fi
 red=() notrun=() passed=0 skipped=0
 for i in ${(ko)res}; do
@@ -164,74 +157,22 @@ for i in ${(ko)res}; do
   esac
 done
 
-# 4. A Mac runs the reds and the tests the box did not reach, after the Mac-only part (both are
-#    the lane's jobs, so they never share a Mac's lane folder at once); each reports every test's
-#    own outcome (scripts/linux-sim/mac-results.py).
-mac_rc=0 rc_a=0 rc_b=0
-[[ -z $apid ]] || { wait $apid || rc_a=$?; }
-# A box run that did not finish sends all it was asked for (box_lost) to the Mac, even what the
-# first Mac part already took; Mac-only ids the first part did not take go now.
-again=($red $notrun $box_lost)
-for i in $mac_ids; do (( ${sent_a[(Ie)$i]} )) || again+=($i); done
-if (( all_on_mac || ${#again} )); then
-  if (( all_on_mac )); then margs=$(mac_args); else margs=$(mac_args $again); fi
-  env -u PLAIN_ON_LINUX zsh $queue $fallback $lane "$(mac_cmd "$margs")" >$mac_b 2>&1 || rc_b=$?
-fi
-mac_rc=$(( rc_a ? rc_a : rc_b ))
-mac_out=build/test/linux-$plan-mac.txt
-cat $mac_a $mac_b >$mac_out
-typeset -A macres
-mac_end=0
-while read -r w a b; do
-  [[ $w == MACRESULT ]] && macres[$b]=$a
-  [[ $w == MACEND ]] && mac_end=1
-done <$mac_b
-
-# 5. The summary, written once (a test.sh run on this Mac may have written to it meanwhile).
+# 4 and 5. The result.
 secs=$(( EPOCHSECONDS - t0 ))
-linux_only=() confirmed=() unresolved=()
-for i in $red; do
-  case ${macres[$i]:-} in
-    pass) linux_only+=($i) ;;
-    fail) confirmed+=($i) ;;
-    *) unresolved+=($i) ;;
-  esac
-done
-if (( ! all_on_mac )); then
-  n=${#res}
-  if (( ${#red} == 0 && ${#notrun} == 0 && passed > 0 )); then
-    note "PASS $label: $passed passed, $skipped skipped, ${secs}s ($out)"
-  elif (( ${#red} == 0 && ${#notrun} == 0 && n > 0 )); then
-    note "SKIPPED $label: all $skipped tests skipped themselves, ${secs}s ($out)"
-  elif (( n > 0 )); then
-    note "RERUN $label: $passed passed, $skipped skipped, ${#red} red, ${#notrun} not reached here: those ran again on a Mac ($out)"
-  fi
+again=($red $notrun $mac_ids)
+if (( ${#again} )); then
+  note "BOX $label: $passed passed, $skipped skipped, ${#red} red, ${#notrun} not reached, ${#mac_ids} kept for a Mac, ${secs}s ($out)"
+  for i in $red; do note "  red: $i"; done
+  for i in $notrun; do note "  not reached: $i"; done
+  for i in $mac_ids; do note "  Mac only: $i"; done
+  needs_mac "${#again} of these need a Mac" $again
+elif (( passed > 0 )); then
+  note "PASS $label: $passed passed, $skipped skipped, ${secs}s ($out)"
+elif (( skipped > 0 )); then
+  note "SKIPPED $label: all $skipped tests skipped themselves, ${secs}s ($out)"
+else
+  note "FAIL $label: the box reported no test ($out)"
+  print -l -- $lines >$summary
+  exit 1
 fi
-if (( ${#linux_only} )); then
-  note "LINUX-ONLY $label: ${#linux_only} red on the box, passed on a Mac (not failures)"
-  for i in $linux_only; do note "  $i"; done
-fi
-if (( ${#confirmed} )); then
-  note "FAIL $label: ${#confirmed} red on the box and on a Mac"
-  for i in $confirmed; do note "  $i"; done
-fi
-if (( ${#unresolved} )); then
-  note "FAIL $label: ${#unresolved} red on the box with no Mac result (skipped or not run there)"
-  for i in $unresolved; do note "  $i"; done
-fi
-# The Mac's own lines, as test.sh wrote them (with the ids under each), once.
-mac_lines=(${${(f)"$(awk '/^(PASS|FAIL|FLAKY|SKIPPED) /{k=1; print; next} k && /^  /{print; next} {k=0}' $mac_out)"}:#})
-for l in $mac_lines; do
-  if [[ $l == "  "* ]]; then lines+=("$l"); else lines+=("${l%% *} (Mac) ${l#* }"); fi
-done
-for part in a b; do
-  f=build/test/linux-$plan-mac-$part.txt r=rc_$part
-  if (( ${(P)r} != 0 )) && ! grep -q -E '^(PASS|FAIL|FLAKY|SKIPPED) ' $f; then
-    note "FAIL $label: a Mac part failed (exit ${(P)r}) and did not report ($f)"
-  fi
-done
 print -l -- $lines >$summary
-cat $summary
-(( mac_rc == 0 && ${#confirmed} == 0 && ${#unresolved} == 0 )) || exit 1
-(( ${#red} == 0 || mac_end )) || exit 1
-exit 0

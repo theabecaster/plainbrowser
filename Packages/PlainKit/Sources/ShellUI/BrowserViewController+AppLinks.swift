@@ -106,7 +106,12 @@ extension BrowserViewController {
         // is what shows. A question closed unanswered gets its safe answer (cancel, deny): its
         // alert is released, and `PromptAnswer` answers with the fallback.
         let root = navigationController ?? self
-        if root.presentedViewController != nil { root.dismiss(animated: true) }
+        // Under the private shield at once: a sheet over the private list never outlives the shield.
+        if isUnderPrivateShield {
+            closeSheetAtOnce()
+        } else if root.presentedViewController != nil {
+            root.dismiss(animated: true)
+        }
         if isShowingGallery { dismissGalleryFading() }
         // A private window stays private: the link opens in a new private tab (owner D11 = B,
         // 2026-11-30; until then the window switched to regular for it). Private before the load,

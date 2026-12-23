@@ -171,7 +171,8 @@ New items go under "Open" or "New".
   host send those rows only to this Mac and the test Macs in `PLAIN_FOLD_HOSTS`. Since 2026-12-22
   test Mac 1 works: its Device Hub, up for a week with no menu bar, was restarted, and
   `duo-fold.sh` no longer needs the row's `selected` value, which it does not give. Test Mac 2 still
-  fails (no menu bar even after a restart; system prompts are open on its screen).
+  fails: after a restart and with its system prompts closed, Device Hub runs but shows Accessibility
+  no window and no menu bar. It has macOS 27.0.1, test Mac 1 has 27.2.1 (suspected, not proven).
 - **`IPadCaptureTests.shot(_:)` captures the Duo's closed outer display when open (2026-12-14,
   perf-batch).** `PlainUITests/Capture/IPadCaptureTests.swift` calls `attachMainScreen`, which
   reads `XCUIScreen.main.screenshot()`. On an open iPhone Duo simulator (`duo-inner`),

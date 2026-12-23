@@ -621,8 +621,7 @@ extension BrowserViewController {
         let focused = session.tabs.focusedPane
         Signposts.signposter.emitEvent(Signposts.paneFocus, "\(focused)")
         updatePaneLooks()
-        duo.sidebar?.reloadTabs()
-        duo.strip?.reloadTabs()
+        reloadTabLists()
         view.setNeedsLayout()
         Motion.animate(Motion.even(Motion.urlFocusSpring), changes: { self.view.layoutIfNeeded() })
         expandChrome(animated: true)
@@ -918,6 +917,7 @@ extension BrowserViewController {
         keepTurnAnchors()
         session.pool.panesDidChange()
         tabsUI.swipe.resumeQueuedSteps()
+        showWaitingMicrophone()
     }
 }
 

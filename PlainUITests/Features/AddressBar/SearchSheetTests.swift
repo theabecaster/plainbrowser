@@ -41,6 +41,86 @@ final class SearchSheetTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Page A"].exists, "the page is still there", file: file, line: line)
     }
 
+    /// While the address field is open the bar's Messages button is one more bar button (owner,
+    /// 2026-12-22): on every screen it is there, tappable and enabled exactly when its neighbour
+    /// is, and nothing else offers Messages. From the launch's own field and over a page, typed,
+    /// closed, closed half way, and in a private tab.
+    func testMessagesActsAsItsNeighboursWhileTheFieldIsOpen() throws {
+        server = try startTestServer()
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainInMemoryStore", "-PlainMessagesDesign"]
+        app.launch()
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitFor(timeout: 20))
+        field.waitForStableFrame()
+
+        func compare(_ state: String) {
+            let messages = app.buttons["bar.messages"].firstMatch
+            // The vertical bar sends More to its overflow first; Tabs shares Messages' priority.
+            let tabs = app.buttons["tabs"].firstMatch
+            let neighbour = tabs.exists ? tabs : app.buttons["more"].firstMatch
+            func face(_ element: XCUIElement) -> String {
+                element.exists ? "exists hittable=\(element.isHittable) enabled=\(element.isEnabled)" : "gone"
+            }
+            let shown = app.buttons.matching(NSPredicate(format: "label == 'Messages'"))
+                .allElementsBoundByIndex.filter { $0.identifier != "bar.messages" && $0.isHittable }
+            let same = face(messages) == face(neighbour) && shown.isEmpty
+            print("SAMEBAR \(state) same=\(same) messages[\(face(messages))] neighbour[\(face(neighbour))] "
+                + "others=\(shown.map(\.identifier))")
+            XCTAssertTrue(same, "\(state): Messages is not as its neighbour")
+            attachEveryScreen("messages-\(state)")
+        }
+        func open() {
+            app.buttons["addressPill"].tap()
+            XCTAssertTrue(field.waitFor(timeout: 5))
+            field.waitForStableFrame()
+        }
+        func close() {
+            app.closeSearchSheet()
+            XCTAssertTrue(app.buttons["addressPill"].waitFor(timeout: 5))
+            app.buttons["addressPill"].waitForStableFrame()
+        }
+
+        compare("empty-open")
+        field.typeText("abc")
+        compare("empty-typed")
+        close()
+        compare("empty-closed")
+        open()
+        let opened = field.value as? String ?? ""
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: opened.count + 1))
+        field.typeText(server.address("/a") + "\n")
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 15))
+        compare("page-rest")
+        open()
+        compare("page-open")
+        field.typeText("pag")
+        compare("page-typed")
+        close()
+        compare("page-closed")
+        // Cancelled half way: closed at once, and a short drag that springs back.
+        app.buttons["addressPill"].tap()
+        close()
+        compare("page-cancelled-at-once")
+        open()
+        if app.buttons["search.close"].exists {
+            let start = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1.6))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 40)),
+                        withVelocity: 120, thenHoldForDuration: 0.3)
+            field.waitForStableFrame()
+            compare("page-half-drag")
+        }
+        close()
+
+        app.openTabsMenu()
+        let newPrivate = app.buttons["New Private Tab"].firstMatch
+        XCTAssertTrue(newPrivate.waitFor(timeout: 3))
+        newPrivate.tap()
+        XCTAssertTrue(field.waitFor(timeout: 5), "the private tab opens with its field")
+        field.waitForStableFrame()
+        compare("private-empty-open")
+    }
+
     /// A tap on the pill: the field sits at the sheet's top, in the upper part of the screen, and
     /// the rows start right under it, top down.
     func testTapPutsTheFieldAtTheTopWithRowsUnderIt() throws {

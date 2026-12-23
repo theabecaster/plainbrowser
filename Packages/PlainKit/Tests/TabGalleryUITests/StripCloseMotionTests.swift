@@ -159,6 +159,38 @@ final class StripCloseMotionTests: XCTestCase {
         }
     }
 
+    /// A row whose width moves (the side pane opening) keeps its mask with it: a mask already at
+    /// the end width cut the tabs there in the first frame and left a hole before the pane.
+    func testTheMaskMovesWithTheRow() throws {
+        let data = FakeSideTabs(count: 2, cached: true)
+        let strip = TabStripViewController(dataSource: data)
+        let host = UIViewController()
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.addChild(strip)
+        host.view.addSubview(strip.view)
+        strip.didMove(toParent: host)
+        strip.view.frame = CGRect(x: 12, y: 80, width: 900, height: 34)
+        strip.view.layoutIfNeeded()
+        CATransaction.flush()
+
+        let row = try XCTUnwrap(strip.view.subviews.first { $0.mask != nil }), mask = try XCTUnwrap(row.mask)
+        XCTAssertEqual(mask.frame, row.bounds)
+        UIView.animate(withDuration: 5) {
+            strip.view.frame.size.width = 600
+            strip.view.layoutIfNeeded()
+        }
+        let moving = Set(row.layer.animationKeys() ?? []).filter { $0.hasPrefix("bounds") }
+        XCTAssertFalse(moving.isEmpty, "the row's width moves")
+        XCTAssertTrue(moving.isSubset(of: mask.layer.animationKeys() ?? []), "and the mask's with it")
+        XCTAssertEqual(mask.frame, row.bounds)
+
+        strip.view.layer.removeAllAnimations()
+        strip.view.frame.size.width = 700
+        strip.view.layoutIfNeeded()
+        XCTAssertEqual(mask.frame, row.bounds, "with no motion it is there at once")
+    }
+
     #if DEBUG
     /// Closing a tab in the strip fades the leaving cell's content (its title, icon, × and plate)
     /// ahead of `Motion.contentSpring` (`closingContentFade` < half the spring's duration) so the

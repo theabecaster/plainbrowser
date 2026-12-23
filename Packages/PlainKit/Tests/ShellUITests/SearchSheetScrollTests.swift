@@ -31,7 +31,6 @@ struct SearchSheetScrollTests {
         style: SheetPlacement.Style = .sheet,
         cardHeight: CGFloat = 220,
         showsCancel: Bool = false,
-        showsMessages: Bool = false,
         pan: UIPanGestureRecognizer = UIPanGestureRecognizer()
     ) -> (UIWindow, SearchSheet) {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
@@ -45,7 +44,7 @@ struct SearchSheetScrollTests {
         let card = CGRect(x: 0, y: cardY, width: 390, height: cardHeight)
         let fieldInsetX: CGFloat = style == .dropdown ? SearchSheet.dropdownMargin : Spacing.m
         let fieldInsetY: CGFloat = style == .dropdown ? SearchSheet.dropdownMargin : SearchSheet.fieldInset
-        let trailingRoom = (showsMessages ? SearchSheet.messagesRoom : 0) + (showsCancel ? sheet.cancelWidth : 0)
+        let trailingRoom = showsCancel ? sheet.cancelWidth : 0
         let field = CGRect(
             x: card.minX + fieldInsetX,
             y: card.minY + fieldInsetY,
@@ -58,8 +57,7 @@ struct SearchSheetScrollTests {
             field: field,
             travel: style == .sheet ? 400 : 0,
             closedHeight: style == .dropdown ? field.height + 2 * SearchSheet.dropdownMargin : 0,
-            showsCancel: showsCancel,
-            showsMessages: showsMessages
+            showsCancel: showsCancel
         ))
         sheet.setProgress(1)
         window.layoutIfNeeded()
@@ -141,45 +139,6 @@ struct SearchSheetScrollTests {
         pan.stubVelocity = CGPoint(x: 0, y: 400)
         #expect(sheet.isRowsAtTop)
         #expect(!sheet.gestureRecognizerShouldBegin(pan), "dropdown must never begin pull-to-close pan")
-    }
-
-    /// In a top-bar dropdown, Messages and Cancel share the trailing room without shrinking the
-    /// field: Cancel hides first when both do not fit, and Messages hides too when it alone does
-    /// not fit.
-    @Test func dropdownTrailingHidesCancelFirstThenMessages() {
-        let messages = SearchSheet.messagesRoom
-        let cancel: CGFloat = 70
-
-        let both = SearchSheetGeometry.dropdownTrailing(
-            wantsMessages: true, messagesWidth: messages, cancelWidth: cancel, available: messages + cancel
-        )
-        #expect(both.showsMessages && both.showsCancel)
-
-        let messagesOnly = SearchSheetGeometry.dropdownTrailing(
-            wantsMessages: true, messagesWidth: messages, cancelWidth: cancel, available: messages
-        )
-        #expect(messagesOnly.showsMessages && !messagesOnly.showsCancel)
-
-        let neither = SearchSheetGeometry.dropdownTrailing(
-            wantsMessages: true, messagesWidth: messages, cancelWidth: cancel, available: messages - 10
-        )
-        #expect(!neither.showsMessages && !neither.showsCancel)
-
-        let cancelFallback = SearchSheetGeometry.dropdownTrailing(
-            wantsMessages: true, messagesWidth: messages, cancelWidth: messages - 12, available: messages - 10
-        )
-        #expect(!cancelFallback.showsMessages && cancelFallback.showsCancel)
-
-        let (window, sheet) = makeSheet(
-            style: .dropdown, showsCancel: neither.showsCancel, showsMessages: neither.showsMessages
-        )
-        defer { window.isHidden = true }
-        #expect(sheet.messagesButton.isHidden)
-
-        let cancelOnly = SearchSheetGeometry.dropdownTrailing(
-            wantsMessages: false, messagesWidth: messages, cancelWidth: cancel, available: cancel
-        )
-        #expect(!cancelOnly.showsMessages && cancelOnly.showsCancel)
     }
 
     /// Keystrokes reset the scroll position to the top only when the top row changes identity.
@@ -536,74 +495,6 @@ struct SearchSheetScrollTests {
         let firstRowAfter = sheet.shownRows[0].convert(sheet.shownRows[0].bounds, to: sheet.rowsScroll)
         #expect(abs(firstRowAfter.minY) < 0.5, "Browse for Me's place must collapse without waiting for a new list")
         #expect(abs(sheet.rowsScroll.contentSize.height - (heightBefore - browseHeight)) < 0.5)
-    }
-
-    /// The empty-tab Messages button sits beside the field inside the card at 44 pt, fades with
-    /// the sheet's progress (never visible at 0), sits between field and Cancel in `.dropdown`,
-    /// and updates its VoiceOver value with unread messages.
-    @Test func messagesButtonFollowsPlacementProgressAndUnread() {
-        let (window, sheet) = makeSheet(style: .sheet, showsMessages: true)
-        defer { window.isHidden = true }
-
-        let button = sheet.messagesButton
-        #expect(button.accessibilityIdentifier == "search.messages")
-        #expect(button.accessibilityLabel == "Messages")
-        #expect(!button.isHidden)
-        #expect(button.frame.size == CGSize(width: Metrics.tapTarget, height: Metrics.tapTarget))
-        let fieldInCard = sheet.placement!.field.offsetBy(dx: -sheet.placement!.card.minX, dy: -sheet.placement!.card.minY)
-        #expect(abs(button.frame.midY - fieldInCard.midY) < 0.5)
-        #expect(button.frame.minX == fieldInCard.maxX + SearchSheet.messagesGap)
-        #expect(sheet.card.bounds.contains(button.frame))
-
-        sheet.setProgress(0)
-        #expect(button.alpha == 0)
-        sheet.setProgress(1)
-        #expect(button.alpha == 1)
-
-        func hasUnreadDot() -> Bool {
-            button.subviews.compactMap { $0 as? UnreadDot }.contains(where: \.isOn)
-        }
-
-        sheet.setMessages(selected: false, unread: MessagesUnread(3))
-        #expect(button.accessibilityValue == "3 unread")
-        #expect(!button.isActive)
-        #expect(!button.accessibilityTraits.contains(.selected))
-        #expect(hasUnreadDot())
-
-        sheet.setMessages(selected: true, unread: MessagesUnread(3))
-        button.updateConfiguration()
-        #expect(button.accessibilityValue == "3 unread")
-        #expect(button.isActive)
-        #expect(button.accessibilityTraits.contains(.selected))
-        #expect(!hasUnreadDot(), "selected face must not show the unread dot")
-        #expect(
-            button.configuration?.baseForegroundColor?.resolvedColor(with: button.traitCollection)
-                == Palette.accentOnPaper.resolvedColor(with: button.traitCollection)
-        )
-
-        sheet.setMessages(selected: false, unread: .none)
-        #expect(button.accessibilityValue == nil)
-        #expect(!button.isActive)
-        #expect(!hasUnreadDot())
-        #expect(SearchSheet.Dismissal.messages.rawValue == "messages")
-
-        let (dropdownWindow, dropdown) = makeSheet(style: .dropdown, showsCancel: true, showsMessages: true)
-        defer { dropdownWindow.isHidden = true }
-        let dropdownField = dropdown.placement!.field.offsetBy(
-            dx: -dropdown.placement!.card.minX, dy: -dropdown.placement!.card.minY
-        )
-        let cancelButton = dropdown.card.subviews.first { $0.accessibilityIdentifier == "search.cancel" }
-        #expect(!dropdown.messagesButton.isHidden)
-        #expect(dropdown.messagesButton.frame.minX >= dropdownField.maxX)
-        #expect(cancelButton != nil)
-        if let cancelButton {
-            #expect(dropdown.messagesButton.frame.maxX <= cancelButton.frame.minX)
-        }
-        #expect(dropdown.card.bounds.contains(dropdown.messagesButton.frame))
-
-        let (hiddenWindow, hidden) = makeSheet(style: .sheet, showsMessages: false)
-        defer { hiddenWindow.isHidden = true }
-        #expect(hidden.messagesButton.isHidden)
     }
 }
 #endif

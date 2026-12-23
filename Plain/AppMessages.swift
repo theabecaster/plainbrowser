@@ -116,6 +116,8 @@ extension AppServices {
                 guard let notices = self?.notices else { return }
                 Task { await notices.refresh(force: true) }
             },
+            openSite: { [weak self] host in self?.openSiteFromNotification(host, service: service) },
+            siteUpdated: { Task { await SiteClaims.shared(for: service).refresh() } },
             prepareOpen: { [weak self] in
                 // Register the pending notification target synchronously at receipt (before any
                 // async push-thread resolution or cold-launch window creation; F1, B2).
@@ -555,6 +557,26 @@ extension AppServices {
             case .notices: PassportHost.shared.present(route: .notices)
             case .passport: PassportHost.shared.present()
             }
+        }
+    }
+
+    /// A site claim's tap: the site's comments, once the window and the account are ready, with
+    /// the claim as the server has it now.
+    private func openSiteFromNotification(_ host: String, service: MessagesService) {
+        notificationOpen?.cancel()
+        commentMentionRoute?.cancel()
+        notificationOpen = Task { @MainActor [weak self] in
+            let deadline = ContinuousClock.now + .seconds(NotificationChoices.openWait)
+            @MainActor func waiting() -> Bool {
+                guard let browser = self?.frontBrowser, browser.canOpenMessages, browser.siteCommentsHooks.messages != nil else { return true }
+                return service.account == .loading
+            }
+            while waiting(), ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(100))
+                if Task.isCancelled { return }
+            }
+            Task { await SiteClaims.shared(for: service).refresh() }
+            self?.frontBrowser?.openSiteComments(host: host, comment: nil)
         }
     }
 

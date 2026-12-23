@@ -47,9 +47,8 @@ extension BrowserViewController {
         default:
             break
         }
-        let root = navigationController ?? self
         // Not animated: the app is coming forward, and the gallery checks for a sheet at once.
-        if root.presentedViewController != nil { root.dismiss(animated: false) }
+        closeSheetAtOnce()
         switch command {
         case .focusSearch, .newTab, .newPrivateTab:
             // New Tab and Search from outside act on the browser: Messages over it goes, at once,
@@ -108,8 +107,7 @@ extension BrowserViewController {
         let ticket = showTabsTicket ?? sidePaneUI.ticket()
         showTabsAwaitingSession = false
         showTabsTicket = nil
-        let root = navigationController ?? self
-        if root.presentedViewController != nil { root.dismiss(animated: false) }
+        closeSheetAtOnce()
         performShowTabs(cause: .late(ticket, door: "system.showTabs"))
     }
 }

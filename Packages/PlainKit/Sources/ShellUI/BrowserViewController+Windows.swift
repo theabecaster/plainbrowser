@@ -89,6 +89,14 @@ extension BrowserViewController {
         tab.load(url)
     }
 
+    /// How the menu names a window: the page it shows; a private one only by its mode, locked or
+    /// not (owner, 2026-12-22).
+    static func windowTitle(showing tab: TabEntry?) -> String {
+        guard let tab else { return String(localized: "Start Page") }
+        if tab.isPrivate { return String(localized: "Private Tab") }
+        return tab.title.flatMap { $0.isEmpty ? nil : $0 } ?? tab.url?.host().map(siteName) ?? String(localized: "Start Page")
+    }
+
     /// The tabs menu's window items: New Window where one can open, and the app's other windows,
     /// each by the page it shows, to bring it forward.
     func windowMenuItems() -> [UIMenuElement] {
@@ -104,8 +112,7 @@ extension BrowserViewController {
         for (index, other) in Windows.others(than: session.tabs.windowID).enumerated() {
             let selected = store.selectedTabID(in: other.window).flatMap { store.tabs[$0] }
             let count = store.tabs(in: other.window).count
-            let title = selected?.title.flatMap { $0.isEmpty ? nil : $0 }
-                ?? selected?.url?.host().map(Self.siteName) ?? String(localized: "Start Page")
+            let title = Self.windowTitle(showing: selected)
             let subtitle = String(localized: "\(count) tabs")
             let action = UIAction(title: title, subtitle: subtitle, image: UIImage(systemName: "macwindow")) { [weak self] _ in
                 Windows.activate(other.session) { [weak self] in

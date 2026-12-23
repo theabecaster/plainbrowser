@@ -57,7 +57,10 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     /// Holds the tabs and fades the edge a scrolled tab leaves under, so a cut-off tab reads as
     /// "more this way" rather than a broken fragment.
     private let fade = UIView()
-    private let fadeMask = CAGradientLayer()
+    /// A view, so a width change that moves (the side pane opening) moves the mask with the row; a
+    /// bare layer's frame was at its end in the first frame and cut the tabs there (2026-12-22).
+    private let fadeMaskView = StripMaskView()
+    private var fadeMask: CAGradientLayer { fadeMaskView.gradient }
     private var fadedEdges: (leading: Bool, trailing: Bool) = (false, false) {
         didSet { showReloadCounts() }
     }
@@ -241,7 +244,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         fadeMask.endPoint = CGPoint(x: 1, y: 0.5)
         // Solid until the first layout says which edges fade: a gradient with no colors hides all.
         fadeMask.colors = [UIColor.black.cgColor, UIColor.black.cgColor]
-        fade.layer.mask = fadeMask
+        fade.mask = fadeMaskView
         view.addSubview(fade)
         fade.addSubview(collectionView)
         for label in [moreLeading, moreTrailing] {
@@ -335,11 +338,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         updateItemWidth()
         collectionView.layoutIfNeeded()
         updateSnapInset()
-        if fadeMask.frame != fade.bounds {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            fadeMask.frame = fade.bounds
-            CATransaction.commit()
+        if fadeMaskView.frame != fade.bounds {
+            fadeMaskView.frame = fade.bounds
             updateFade(force: true)
         } else {
             // The tabs' width may have changed (a tab opened or closed).
@@ -1130,6 +1130,12 @@ private final class StripView: UIView {
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         bounds.insetBy(dx: 0, dy: -TabStripViewController.touchOutset).contains(point)
     }
+}
+
+/// The row's mask: solid, clear at an edge the tabs continue past (`updateFade`).
+final class StripMaskView: UIView {
+    override class var layerClass: AnyClass { CAGradientLayer.self }
+    var gradient: CAGradientLayer { layer as! CAGradientLayer }
 }
 
 /// The row's flow layout: a tab opened grows in from no width at its place, and a tab closed

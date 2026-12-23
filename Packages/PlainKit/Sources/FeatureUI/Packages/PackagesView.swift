@@ -1,5 +1,6 @@
 #if os(iOS)
 import BrowserCore
+import DesignSystem
 import os
 import PerfSignposts
 import Storage
@@ -258,9 +259,13 @@ struct PackageDetailView: View {
     @State private var mentions: [PackageMentionItem]?
     @State private var asksDelete = false
     @State private var copied = false
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismiss
 
     private var package: SavedPackage? { model.package(forKey: key) }
+    /// A filled button's label, as Site Comments' Try Again: white by day, the paper's deep tone
+    /// on the night's pale accent.
+    private var onAccent: Color { colorScheme == .dark ? Color(uiColor: Palette.background) : .white }
 
     var body: some View {
         List {
@@ -280,6 +285,7 @@ struct PackageDetailView: View {
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
+                        .foregroundStyle(onAccent)
                         .controlSize(.large)
                         .listRowSeparator(.hidden)
                         .accessibilityIdentifier("package.detail.track")

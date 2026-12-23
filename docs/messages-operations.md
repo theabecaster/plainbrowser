@@ -65,6 +65,9 @@ loses nothing (7.7).
 | `comments`, `comment_likes` (Site Comments) | Postgres | Until the thread expires (`expire_comments`), the author deletes it, or the account is deleted |
 | `comment_reports`, with a copy of the reported text | Postgres | 90 days, as reports (moderation 9) |
 | `comment_hosts`, `comment_optouts` (the owner's switches) | Postgres | Until changed |
+| `site_claims`, `site_claim_log`, `site_claim_hosts` (`research/site-claim-design.md` §5.1) | Postgres | `sweep_site_claims`: a claim that never held a site 30 days after it ended, any other 400 days after, log rows after 400 days. Delete Account ends the claims and clears the account and the record |
+| `site_claim_hides`, and `owner_mode`, `pinned` in `site_claims` (what a site's owner set) | Postgres | They count only while the claim holds the site; `sweep_site_claims` deletes the hides of an ended one. A deleted comment takes its row with it |
+| `site_claim_denied` (hosts nobody, or one account, may claim) | Postgres | Until changed; an account's own rows go with it |
 
 Never stored anywhere, report evidence apart (moderation 9): message text, card text,
 plaintext attachments, attachment keys, session tokens in the clear.
@@ -103,6 +106,8 @@ it:
      likes and its replies (each count follows). A root it wrote goes when it has no replies;
      with replies it loses its author, tag and text and becomes `deleted`, or `removed` when it
      was `held` or `removed` or the account is banned (`research/site-comments.md` §11).
+   - Site claims, after the comments: its live claims end (`account_deleted`); the account and the
+     record's value leave its claims, the account leaves the claim log, and its bars go.
    - Withdraw what it sent: every `envelope` row it sent that still sits in another device's
      queue becomes a `void` row in place (it keeps `q` and `at`; every other member is
      cleared), its `push_jobs` are deleted, and the `unread_items` rows for its messages are
@@ -168,6 +173,9 @@ last_error)`. The rules marked with a spec are that spec's; this table is the ru
 | `expire_ended_sessions` | 1 day | `ended_sessions` rows (why a session ended, auth §7.7) after 90 days, the longest a session lives; a deleted account's rows count from the deletion |
 | `expire_reports` | 1 day | Moderation 9, comment reports too |
 | `expire_comments` | 1 day | Site Comments threads past `expires_at`, in batches of 1,000; replies and likes go with their root. A thread stops being readable at `expires_at`, before the job |
+| `check_site_claims` | 60 s | Nothing. Ends claims whose clock ran out, then asks the three public DNS services about at most 120 due hosts (16 at once, none started after 20 s). It runs beside the other jobs (`Job.Leased`) with no connection, advisory lock or transaction held during a lookup, and never locks a comment row |
+| `reconcile_site_claims` | 1 h | Nothing. Ends the live claims of accounts that are banned or gone without the claims step having run (a restore, an older build) and of denied hosts, and clears a gone account from what is left |
+| `sweep_site_claims` | 1 day | Ended claims, log rows and unused host rows (4.) |
 | `report_reminder` | 1 h | Nothing. Moderation 6.1's one "Report waiting" push per report |
 | `expire_history` | 1 day | Conversations (with their commits and counting rows) for which no account that was ever a member exists (every account in its member list, where deleted accounts stay, and every former member); then the list history, device rows and identity row of a deleted account that signed no remaining commit, is named in no remaining report, and was deleted more than 90 days ago. Built 2026-12-05 (M19, `devices/history.go`); attachment rows stay for section 8 |
 | `sweep` | 1 day | Bucket objects by age (8.2) |
@@ -564,6 +572,7 @@ HTTP. `--database <url>` points a read-only subcommand at another database (7.6 
 | Subcommand | Does |
 |---|---|
 | `status` | Prints `/readyz`'s codes; each job's `last_ok_at` and `last_error`; `server_state` and the `restores` rows; counts of accounts, open reports, held reports, `failed` attachment rows; every `banned/` object whose account is not banned, every banned account without an object, and every tombstone whose account id has no object (a deleted account's half-finished unban), and every deleted ban whose object holds tags its tombstones lack (rows lost before migration 0044, or a stale object; the owner settles it) |
+| `claims list\|show\|probe\|revoke\|deny` | Site claims (`research/site-claim-design.md` §2.7). `probe` asks live DNS: by hand only |
 | `accounts cap [<n>]` | With no number, prints `max_accounts` and the count of active accounts. With a whole number from 1 to 1,000,000, sets `max_accounts` (refused below the active count), prints old -> new and writes an `ops_log` row (`accounts cap`, note `old -> new`) |
 | Moderation's subcommands | Moderation 6.2 |
 | `team status`, `team backfill [--dry-run] [--account <id>]` | Plain Team (9.7). `team status` takes `--database` |

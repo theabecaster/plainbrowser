@@ -162,9 +162,12 @@ func (c *Client) Me(ctx context.Context) (*Account, error) {
 
 // DeviceEntry is one device of GET …/devices.
 type DeviceEntry struct {
-	DeviceID proto.ID             `json:"device_id"`
-	Dormant  bool                 `json:"dormant"`
-	Prekeys  []proto.SignedPrekey `json:"prekeys"`
+	DeviceID proto.ID `json:"device_id"`
+	Dormant  bool     `json:"dormant"`
+	// SignedOut: the device's session ended for good. It stays in the list
+	// until the account's next enrollment.
+	SignedOut bool                 `json:"signed_out"`
+	Prekeys   []proto.SignedPrekey `json:"prekeys"`
 }
 
 // Devices is GET /v1/accounts/{id}/devices.

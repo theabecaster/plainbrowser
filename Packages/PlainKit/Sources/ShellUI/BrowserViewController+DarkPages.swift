@@ -456,7 +456,9 @@ extension BrowserViewController {
         let wide = isLargeText
             ? card.widthAnchor.constraint(equalTo: room.widthAnchor, constant: -2 * Spacing.l)
             : card.widthAnchor.constraint(equalTo: pill.widthAnchor)
-        wide.priority = .defaultHigh
+        // The card follows the pill, never the pill the card (2026-12-22: at the pill's own priority the
+        // card's cap narrowed the pill on the unfolded Duo).
+        wide.priority = isLargeText ? .defaultHigh : TopBarLayout.followsPill
         let centered = card.centerXAnchor.constraint(equalTo: duo.top.overlayCenter.centerXAnchor)
         if isLargeText { centered.priority = .defaultLow }
         darkPagesUI.placement = [centered, wide, card.widthAnchor.constraint(lessThanOrEqualToConstant: 420)]
@@ -485,6 +487,12 @@ extension BrowserViewController {
             darkPagesUI.placement.append(card.bottomAnchor.constraint(equalTo: pill.topAnchor, constant: -Spacing.s))
         }
         card.slideOffset = onTop ? -12 : 12
+        // Off the screen it holds nothing in the layout.
+        card.onHidden = { [weak self] in
+            guard let self else { return }
+            NSLayoutConstraint.deactivate(darkPagesUI.placement)
+            darkPagesUI.placement = []
+        }
         NSLayoutConstraint.activate(darkPagesUI.placement)
         view.layoutIfNeeded()
     }

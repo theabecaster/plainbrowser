@@ -21,6 +21,8 @@ final class DarkPagesSuggestionView: UIView {
 
     /// Called once per showing, after it starts leaving.
     var onFinish: (Outcome) -> Void = { _ in }
+    /// Called when it has left the screen, after its fade.
+    var onHidden: () -> Void = {}
 
     private let glass = Glass.makeView(shape: .rounded(22), interactive: true, tint: Palette.cardGlassTint)
     private let icon = UIImageView()
@@ -229,6 +231,7 @@ final class DarkPagesSuggestionView: UIView {
         }, completion: Motion.ensured(Motion.quickSpring) { [weak self] in
             guard let self, !self.isShowing else { return }
             self.isHidden = true
+            self.onHidden()
         })
         onFinish(outcome)
     }

@@ -561,3 +561,35 @@ func TestSupport(t *testing.T) {
 		}
 	}
 }
+
+// What a site claim's DNS record does, for the person asked to add it: the
+// same constant page for everyone, whatever the link carries.
+func TestSitePage(t *testing.T) {
+	s, _ := site(t, func(c *Config) { c.SupportEmail = "help@example.com" })
+	rec := do(s, "GET", "/site")
+	webHeaders(t, rec, false)
+	body := rec.Body.String()
+	for _, want := range []string{"<h1>Manage your site&#39;s comments</h1>", "It is one TXT record at your domain.",
+		"<strong>Add it only if you know who sent it.</strong>", `<a href="/get/go">Get Plain</a>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %s in %s", want, body)
+		}
+	}
+	if rec.Code != 200 || strings.Contains(body, "<script") || strings.Contains(body, "http-equiv") {
+		t.Fatalf("%d %s", rec.Code, body)
+	}
+	if got := do(s, "GET", "/site?host=example.com").Body.String(); got != body {
+		t.Error("the page follows its query")
+	}
+	// No GET_PLAIN_URL yet: no button at all, never a dead link.
+	early, _ := site(t, func(c *Config) { c.Target = "" })
+	if got := do(early, "GET", "/site").Body.String(); strings.Contains(got, "/get/go") || !strings.Contains(got, "Plain isn't available yet.") {
+		t.Errorf("without a target: %s", got)
+	}
+	if rec := do(s, "GET", "/site/x"); rec.Code != 404 {
+		t.Errorf("/site/x: %d", rec.Code)
+	}
+	if got := do(s, "GET", "/support").Body.String(); !strings.Contains(got, `Own a site? <a href="/site">Manage its comments in Plain</a>`) {
+		t.Errorf("/support has no link to /site: %s", got)
+	}
+}

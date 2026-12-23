@@ -153,6 +153,16 @@ import WebEngine
         #expect(data.archiveAfter == ArchiveAfter.never, "the saved setting applies after the retry")
     }
 
+    /// A database as 1.0 leaves it, archiving after a day. Off the main thread, as every open is.
+    @concurrent private nonisolated static func leaveDatabaseOf10(at url: URL) async throws {
+        let flags = SyncFlags()
+        let old = try DatabasePool(path: url.path, label: "1.0") { db in flags.register(in: db) }
+        try AppDatabase.migrator.migrate(old, upTo: "v19.downloadFileNumber")
+        try old.bootstrapWrite { db in
+            try db.execute(sql: "INSERT INTO setting (key, value) VALUES ('archiveAfter', 'oneDay'), ('archiveDayApplied', '1')")
+        }
+    }
+
     /// The first start after the update from 1.0: the shell has no archive interval, so runs no
     /// pass, until it read the updated database, and that already says a week. A tab idle for
     /// three days stays open; by 1.0's saved day it would have gone.
@@ -161,14 +171,7 @@ import WebEngine
         defer { try? FileManager.default.removeItem(at: folder) }
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let url = folder.appending(path: "Plain.sqlite")
-        do {
-            let flags = SyncFlags()
-            let old = try DatabasePool(path: url.path, label: "1.0") { db in flags.register(in: db) }
-            try AppDatabase.migrator.migrate(old, upTo: "v19.downloadFileNumber")
-            try old.bootstrapWrite { db in
-                try db.execute(sql: "INSERT INTO setting (key, value) VALUES ('archiveAfter', 'oneDay'), ('archiveDayApplied', '1')")
-            }
-        }
+        try await Self.leaveDatabaseOf10(at: url)
         let data = LiveAddressBarData()
         var seen: [ArchiveAfter?] = []
         data.observeSettings { seen.append(data.archiveAfter) }

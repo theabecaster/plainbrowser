@@ -160,6 +160,20 @@ import UIKit
         #expect(felt.allSatisfy { $0.keepsLimits() })
     }
 
+    /// A key at once: the taps of a start screen that never came up are off.
+    @Test(arguments: Sheet.allCases) func aSheetBroughtEarlySilencesTheMaking(_ sheet: Sheet) async throws {
+        guard EmptyTabView.imprintPlays else { return }
+        let (window, view, other) = try await Self.live(sheet)
+        defer { for w in [window, other] { w.isHidden = true } }
+        var felt: [HapticFigure?] = []
+        view.imprintFigures = { felt.append($0) }
+        #expect(view.takeImprint(blank: true))
+        let now = CACurrentMediaTime()
+        view.make(at: now)
+        view.sink(at: now + 0.05)
+        #expect(felt.count == 2 && felt.last == .some(nil), "cancelled: \(felt.map { $0?.name })")
+    }
+
     /// Its pictures gone while it is under the sheet, or its shortcuts changed: nothing shows there,
     /// and it comes back the plain way, whole.
     @Test(arguments: Sheet.allCases, [true, false]) func losingThePicturesUnderTheSheetShowsNothing(_ sheet: Sheet, dropped: Bool) async throws {

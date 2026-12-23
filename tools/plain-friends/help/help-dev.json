@@ -15689,6 +15689,18 @@
      "text": "A message sticker always shows the words of the message it is about; if they come late, they take the place of \"New message\"."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "A chat open beside a page stays read after the side pane is closed and opened again, or the iPhone is folded, with no notice for it."
+    }
+   ]
   }
  ]
 }

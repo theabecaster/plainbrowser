@@ -108,6 +108,7 @@ extension PaneGateTests {
             return held
         }
 
+        var pane: MessagesViewController? { browser.sidePaneUI.controller?.messages }
         func leave() { _ = browser.setMessagesOpen(false, motion: .animated, cause: .user) }
 
         func end() {
@@ -241,6 +242,17 @@ extension PaneGateTests {
         quiet.view.removeFromSuperview()
     }
 
+    /// The edge swipe's states, with no finger.
+    private final class StubEdgePan: UIScreenEdgePanGestureRecognizer {
+        var stub = UIGestureRecognizer.State.possible
+        override var state: UIGestureRecognizer.State {
+            get { stub }
+            set { stub = newValue }
+        }
+        override func translation(in view: UIView?) -> CGPoint { CGPoint(x: -60, y: 0) }
+        override func velocity(in view: UIView?) -> CGPoint { .zero }
+    }
+
     /// Its children never hear from UIKit that they came or left.
     private final class Quiet: UIViewController {
         override var shouldAutomaticallyForwardAppearanceMethods: Bool { false }
@@ -285,6 +297,7 @@ extension PaneGateTests {
         case holdClose, holdOpen, holdOpenHiddenSame, holdCloseAtOnce, holdOpenAtOnce
         case leaveWhileBack, listAndBack, foldOpen, unfoldOpen, switcher
         case paneAgain, paneAgainOther, paneAgainPad, paneFoldUnfold, paneSectionAndBack, paneOtherSectionFirst, paneSwitcher
+        case paneAgainList, paneListFirst, paneFoldOtherUnfold, paneSwitcherFold, paneDivider, paneDividerTurned, paneEdgeSwipeCancelled
         var isWide: Bool { self == .foldOpen || rawValue.hasPrefix("pane") }
         /// A tap on the sticker or on the system's notification: one way in.
         static let taps = allCases.filter { $0.rawValue.hasPrefix("tap") }
@@ -355,12 +368,37 @@ extension PaneGateTests {
             s.browser.closeSidePane(animated: true, cause: .user); await s.settle(); note("closed")
             s.browser.openSidePane(cause: .user); await s.settle(); note("history")
             s.browser.showSidePaneSection(.messages, cause: .user)
+        case .paneAgainList:
+            s.tap(a); await s.settle(); s.leave(); await s.settle(); s.tap(a); await s.settle()
+            s.pane?.showList(animated: true); await s.settle(); note("list"); s.pane?.open(a, animated: true)
+        case .paneListFirst:
+            _ = s.browser.showMessages(cause: .user); await s.settle(); s.leave(); await s.settle()
+            _ = s.browser.showMessages(cause: .user); await s.settle(); note("list"); s.pane?.open(a, animated: true)
+        case .paneFoldOtherUnfold:
+            s.tap(b); await s.settle(); s.size(wide: false); await s.settle(); s.tap(a); await s.settle(); note("folded"); s.size(wide: true)
+        case .paneSwitcherFold:
+            s.tap(a); await s.settle(); s.browser.perform(.showTabs, cause: .user); await s.settle(1.2)
+            s.size(wide: false); await s.settle(); s.browser.dismissGalleryFading(); await s.settle(1.2)
+            s.size(wide: true); await s.settle(); note("wide"); s.tap(a)
+        case .paneDivider, .paneDividerTurned:
+            s.tap(a); await s.settle(1.2)
+            #expect(s.browser.sidePaneUI.divider?.move(to: .close, cause: .user) == true)
+            await s.settle(way == .paneDivider ? 1.2 : 0.05); note("closing"); s.tap(a)
+        case .paneEdgeSwipeCancelled:
+            s.tap(a); await s.settle(); s.leave(); await s.settle()
+            let pan = StubEdgePan(target: nil, action: nil)
+            pan.stub = .began; s.browser.sidePaneEdgePanChanged(pan); note("swiping")
+            pan.stub = .cancelled; s.browser.sidePaneEdgePanChanged(pan); await s.settle(1.2); note("let go")
+            s.tap(a)
         case .paneSwitcher:
             s.tap(a); await s.settle(); s.browser.perform(.showTabs, cause: .user); await s.settle(1.2); note("switcher")
             s.browser.dismissGalleryFading()
         }
         await s.settle(1.2)
         note("after")
+        #expect(s.showing(b) == 0, "\(way): the other chat counts")
+        // Asked for by its notice, one chat never marks the other read on its way in.
+        if way == .paneAgainOther { #expect(await s.said(b) == [true, false], "\(way): the other chat was read again") }
         if way.rawValue.hasPrefix("pane") { #expect(s.browser.isMessagesInPane, "the pane is not what shows: this proves nothing") }
         if ![.holdClose, .holdCloseAtOnce, .leaveWhileBack, .switcher].contains(way) {
             await Self.until("\(way): the chat on screen") { s.showing(a) == 1 }

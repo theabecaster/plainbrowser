@@ -41,6 +41,9 @@ private enum OnScreenProbe {
         }
     }
 
+    /// The one behind the screens (a run on made-up Messages may have made another before it).
+    private static var service: MessagesService? { (browser?.messagesModel as? MessagesServiceModel)?.service }
+
     /// The chat in front, where Messages shows now; the newest one while none is open.
     private static var chat: UUID? {
         guard let browser else { return nil }
@@ -49,7 +52,7 @@ private enum OnScreenProbe {
     }
 
     fileprivate static func arrive() {
-        guard let browser, let service = MessagesEntry.service, let chat else { return }
+        guard let browser, let service, let chat else { return }
         let id = chat.uuidString.lowercased()
         let push = InAppPush(
             identifier: "probe-\(arrived)", category: NotificationChoices.category, title: "Ana", body: "Are you there?", sounds: true, thread: id,
@@ -72,10 +75,11 @@ private enum OnScreenProbe {
     }
 
     private static func say() {
-        guard let browser, let service = MessagesEntry.service, let chat else { return }
+        guard let browser, let service, let chat else { return }
         func word(_ messages: MessagesViewController?) -> String { messages.map { $0.isShown ? "1" : "0" } ?? "-" }
         let unread = browser.messagesModel?.summary(chat)?.unreadCount ?? -1
-        marker.accessibilityValue = "place=\(browser.messagesShowsInPane ? "pane" : "surface") open=\(browser.isMessagesOpen ? 1 : 0)"
+        let place = browser.messagesShowsInPane ? browser.sidePaneUI.controller?.messages : browser.messagesUI.surface
+        marker.accessibilityValue = "chat=\(place?.openConversation == nil ? 0 : 1) place=\(browser.messagesShowsInPane ? "pane" : "surface") open=\(browser.isMessagesOpen ? 1 : 0)"
             + " paneShown=\(word(browser.sidePaneUI.controller?.messages)) surfaceShown=\(word(browser.messagesUI.surface))"
             + " visible=\(service.isVisible(chat.uuidString) ? 1 : 0) arrived=\(arrived) unread=\(unread) notices=\(notices)"
     }

@@ -218,9 +218,6 @@ extension BrowserViewController: GalleryHost {
         let cover = overMessages ?? (overWholePane ? sidePaneUI.stage : nil)
         view.insertSubview(gallery.view, aboveSubview: cover ?? pageAreaTopView)
         gallery.leavesToWhatItCovered = cover != nil
-        // Messages under the switcher, or in the pane it puts away, is out of sight: it marks
-        // nothing read meanwhile.
-        setCoveredMessagesShown(false)
         gallery.pageTopInset = currentTab.map { session.pool.obscuredTop(for: $0) } ?? 0
         gallery.prepareToShow()
         // Tabs an archive pass moved since the switcher last said so: once, with the bar.
@@ -229,6 +226,9 @@ extension BrowserViewController: GalleryHost {
         // A new showing: an earlier one's late end (a fade out) no longer applies to it.
         tabsUI.galleryGeneration += 1
         tabsUI.gallery = gallery
+        // Messages under the switcher, or in the pane it puts away, is out of sight: it marks
+        // nothing read meanwhile.
+        updateWhichMessagesShows()
         if !isHint { notePersonAction() }
         updatePrivateShield(animated: true)
         // The gallery has its own bar: the system's vertical bar (Duo) empties rather than hides,
@@ -479,7 +479,7 @@ extension BrowserViewController: GalleryHost {
         // Left without a pick while another window's change took the tab under it.
         showStoreChoiceIfCurrentLeft()
         gallery.leavesToWhatItCovered = false
-        setCoveredMessagesShown(true)
+        updateWhichMessagesShows()
         // What a new window size under the switcher left for now: a pane with no room lets go of
         // its article, and a sidebar with none beside the bar opens over it.
         if let layout = duo.layout {
@@ -500,13 +500,6 @@ extension BrowserViewController: GalleryHost {
         // The browser held the keys under the switcher (or Back's zoom gave them to it): the
         // page back on screen gets them (Codex r63).
         claimKeyFocusIfFree()
-    }
-
-    /// Messages under the switcher, or in the pane it puts away, counts as out of sight: it marks
-    /// nothing read and lets notifications through; shown again only where it is still open.
-    private func setCoveredMessagesShown(_ shown: Bool) {
-        if let surface = messagesUI.surface { surface.isShown = shown && isMessagesSurfaceOpen }
-        if let pane = sidePaneUI.controller?.messages { pane.isShown = shown && isMessagesInPane && sidePaneUI.isRequested }
     }
 
     /// Ends a running transition where it was heading, without running its end (the caller

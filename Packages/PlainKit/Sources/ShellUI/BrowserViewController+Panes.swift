@@ -284,6 +284,7 @@ extension BrowserViewController {
         }
         guard layout != previous || shown != panes.shown else { return }
         duo.layout = layout
+        updateWhichMessagesShows()
         // Messages moves between its full-screen surface and the side pane with the window's
         // width (a fold, an unfold), after this layout pass.
         if layout.sidePaneAvailable != previous?.sidePaneAvailable {

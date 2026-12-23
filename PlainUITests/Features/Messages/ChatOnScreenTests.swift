@@ -11,6 +11,7 @@ import XCTest
 final class ChatOnScreenTests: XCTestCase {
     private var server: TestServer!
     private static var steps = 0
+    private var foldsByJob: Bool { isDuoDevice && ProcessInfo.processInfo.environment["PLAIN_DUO_STEPS"] == "1" }
 
     func testOpenedAtOnce() throws {
         let app = try launch()
@@ -35,11 +36,15 @@ final class ChatOnScreenTests: XCTestCase {
         XCTAssertTrue(card.waitForExistence(timeout: 5), "a chat out of sight gives a notice: \(said(app))")
         XCTAssertTrue(card.waitForStableFrame())
         card.tap()
-        XCTAssertTrue(wait(app, for: "open=1"), said(app))
+        XCTAssertTrue(wait(app, for: "chat=1"), said(app))
         arrive(app, "from its notice")
     }
 
     func testPaneClosedAndOpenedAgain() throws {
+        if foldsByJob {
+            fold("O")
+            addTeardownBlock { @MainActor in self.fold("C") }
+        }
         let app = try launch()
         try XCTSkipUnless(said(app).contains("place=pane"), "no side pane on this screen")
         for n in 1...2 {
@@ -49,10 +54,16 @@ final class ChatOnScreenTests: XCTestCase {
             XCTAssertTrue(wait(app, for: "open=1"), said(app))
             arrive(app, "pane again \(n)")
         }
+        leaveApp(app)
+        pause(3)
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        arrive(app, "pane again, back from another app")
+        nothingIsLeftUnread(app, "pane again")
     }
 
     func testFoldedAndUnfolded() throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_DUO_STEPS"] == "1", "the Duo, folded by the job through Device Hub")
+        try XCTSkipUnless(foldsByJob, "the Duo, folded by the job through Device Hub")
         fold("O")
         addTeardownBlock { @MainActor in self.fold("C") }
         let app = try launch()
@@ -64,6 +75,7 @@ final class ChatOnScreenTests: XCTestCase {
         fold("O")
         XCTAssertTrue(wait(app, for: "place=pane"), said(app))
         arrive(app, "unfolded")
+        nothingIsLeftUnread(app, "unfolded")
     }
 
     // MARK: Steps
@@ -76,7 +88,7 @@ final class ChatOnScreenTests: XCTestCase {
         if open { app.launchArguments += ["-PlainMessagesOpen", "conversation:0"] }
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["onScreenProbe"].firstMatch.waitForExistence(timeout: 20), "the probe")
-        XCTAssertTrue(wait(app, for: open ? "open=1" : "open=0"), said(app))
+        XCTAssertTrue(wait(app, for: open ? "chat=1" : "open=0"), said(app))
         return app
     }
 
@@ -102,6 +114,31 @@ final class ChatOnScreenTests: XCTestCase {
         print("DUOSTEP \(Self.steps) \(step)")
         // The job presses Device Hub outside this process: nothing here says when it is done.
         pause(12)
+    }
+
+    /// What the person sees next (owner, 2026-12-23): the pane closed, the Messages button has no
+    /// dot, and the chat's row counts nothing.
+    private func nothingIsLeftUnread(_ app: XCUIApplication, _ what: String) {
+        let name = what.replacingOccurrences(of: " ", with: "-"), button = app.buttons["bar.messages"].firstMatch
+        app.buttons["sidePane.close"].firstMatch.tap()
+        XCTAssertTrue(wait(app, for: "open=0"), said(app))
+        pause(1)
+        attachShowingScreen("on-screen-\(name)-closed")
+        let value = button.value as? String ?? ""
+        print("ONSCREEN \(what), closed: button '\(value)' \(said(app))")
+        XCTAssertFalse(value.contains("unread"), "\(what): the button still says '\(value)'")
+        button.tap()
+        XCTAssertTrue(wait(app, for: "open=1"), said(app))
+        let back = app.buttons["chat.back"].firstMatch
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        pause(1)
+        back.tap()
+        let row = app.descendants(matching: .any).matching(identifier: "messages.row").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "the list")
+        pause(1)
+        attachShowingScreen("on-screen-\(name)-list")
+        print("ONSCREEN \(what), list: \(row.label)")
+        XCTAssertFalse(row.label.localizedCaseInsensitiveContains("unread"), "\(what): the row still counts: \(row.label)")
     }
 
     private func said(_ app: XCUIApplication) -> String {

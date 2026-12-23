@@ -15616,18 +15616,6 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
-   "version": "1.1.0",
-   "lines": [
-    {
-     "kind": "Changed",
-     "article": "messages",
-     "text": "The Messages button fills in the same larger circle as Dictate and Browse for Me, and each gives a light tap as it turns on."
-    }
-   ]
-  },
-  {
    "build": 2612231001,
    "order": 2612231001,
    "version": "1.1.0",
@@ -15699,6 +15687,11 @@
      "kind": "Fixed",
      "article": "messages",
      "text": "A message sticker always shows the words of the message it is about; if they come late, they take the place of \"New message\"."
+    },
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "The Messages button fills in the same larger circle as Dictate and Browse for Me, and each gives a light tap as it turns on."
     }
    ]
   }

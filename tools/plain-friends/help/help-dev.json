@@ -15733,6 +15733,11 @@
      "kind": "Changed",
      "article": "profiles",
      "text": "Changing profiles in the tab switcher turns the cards sideways, the way the menu lists them."
+    },
+    {
+     "kind": "Fixed",
+     "article": "page-appearance-all",
+     "text": "The question about page appearance is readable beside the side pane, and a message notice never covers it."
     }
    ]
   }

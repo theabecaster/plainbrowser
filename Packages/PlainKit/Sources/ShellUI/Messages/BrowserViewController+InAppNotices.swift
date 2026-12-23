@@ -18,6 +18,9 @@ final class InAppNoticeUIState {
     weak var held: InAppNoticeHeld?
     /// Looks at the screen under the card and ends its time; only while a notice shows or waits.
     var watch: Task<Void, Never>?
+    /// The bottom of what hung under the top bar as the card came: it lies under that for all its
+    /// stay, so it never jumps when the other goes.
+    var hangsUnder: CGFloat = 0
     var isTouched = false
     /// The time left to read it, counted only while nothing holds it.
     var left: TimeInterval = 0
@@ -183,6 +186,12 @@ extension BrowserViewController {
         if chromeOnTop, !isMessagesSurfaceOpen { top = max(top, view.convert(CGPoint(x: 0, y: duo.top.bandHeight.constant), to: window).y + Spacing.s) }
         let width = min(safe.width - 2 * Spacing.s, CGFloat(FixedChoices.inAppNoticeMaxWidth))
         let height = card.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        // The page's question about its appearance is read and answered first (seen on the open
+        // Duo in dark, 2026-12-23: the card lay over its words). At the largest text there may be
+        // no room under it.
+        if inAppNoticeUI.card == nil { inAppNoticeUI.hangsUnder = darkPagesQuestionBottom(in: window) }
+        let under = inAppNoticeUI.hangsUnder + Spacing.s
+        if inAppNoticeUI.hangsUnder > top, under + height < safe.maxY { top = under }
         return CGRect(x: (safe.midX - width / 2).rounded(), y: top, width: width, height: height)
     }
 
@@ -478,7 +487,7 @@ private enum InAppNoticeTestHook {
 
     /// One push of each kind, in the words the notification extension gives it
     /// (`NotificationComposer`): the chat's title among the made-up ones, and the row's body.
-    enum Kind { case message, request, neutral, site }
+    enum Kind { case message, request, neutral, site, late }
     static let pushes: [(chat: String, body: String, kind: Kind)] = [
         ("Ana Reyes", "Are you at the station yet?", .message),
         ("Ana Reyes", "I got us the table by the window for eight, but they only hold it for ten minutes, so text me when you are on the train", .message),
@@ -496,6 +505,7 @@ private enum InAppNoticeTestHook {
         ("Leo Park", "Did you see the score?", .message),
         ("Alexandria Montgomery-Okonkwo y Fernández", "On my way", .message),
         ("Plain", "nytimes.com is yours to manage.", .site),
+        ("Ana Reyes", "The table is by the window, and they only hold it for ten minutes", .late),
     ]
 
     static func arrive(_ n: Int) {
@@ -514,10 +524,10 @@ private enum InAppNoticeTestHook {
             body: push.body.isEmpty ? NotificationChoices.genericBody : push.body, sounds: true, thread: id,
             userInfo: isSite ? ["site": "nytimes.com"] : isRequest ? [:] : [NotificationChoices.conversationKey: id], deliveredAt: Date()
         )
-        guard let notice = InAppNoticeRules.notice(
+        guard var notice = InAppNoticeRules.notice(
             for: arrived, app: .init(account: "test", previewsOff: push.kind == .neutral, conversation: isRequest || isSite ? nil : id)
         ) else { return InAppNoticeLog.say("post \(n) DROPPED: the rules") }
-        browser.showInAppNotice(notice, hooks: .init(
+        let hooks = InAppNoticeHooks(
             open: { [weak browser] notice, _ in
                 guard let browser else { return }
                 browser.openMessagesFromNotification(conversationID: notice.conversation, cause: .late(browser.sidePaneTicket(), door: "notification"))
@@ -527,7 +537,19 @@ private enum InAppNoticeTestHook {
                 let shown = browser.messagesShowsInPane ? browser.sidePaneUI.controller?.messages : browser.messagesUI.surface
                 return shown?.openConversation?.uuidString.lowercased() == id
             }
-        ))
+        )
+        if push.kind == .late {
+            // Its message is not here yet, then is.
+            var late = notice
+            late.isLate = true
+            notice.body = NotificationChoices.genericBody
+            notice.awaitsWords = true
+            Task { [weak browser] in
+                try? await Task.sleep(for: .seconds(2.5))
+                browser?.showInAppNotice(late, hooks: hooks)
+            }
+        }
+        browser.showInAppNotice(notice, hooks: hooks)
     }
 }
 #endif

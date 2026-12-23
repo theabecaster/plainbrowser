@@ -108,6 +108,33 @@ final class InAppNoticeCaptureTests: XCTestCase {
         report(app, card)
     }
 
+    /// "New message" under the chat's name, then the message's own words in the same sticker: one
+    /// line to two. Then a shorter message: two lines to one. Run with `--record`.
+    func testCaptureLateWords() throws {
+        let (server, app, card) = try launch()
+        defer { server.stop() }
+        // On a busy Mac the first one can come before the sticker's drawing is ready, and shows as a
+        // still view. It gets ready behind that one.
+        arrive(13)
+        XCTAssertTrue(card.waitForExistence(timeout: 8))
+        pause(4)
+        clear(card)
+        arrive(16)
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        pause(1)
+        attachMainScreen("late-before")
+        report(app, card)
+        XCTAssertTrue(card.wait(for: \.label, toEqual: "Ana Reyes, The table is by the window, and they only hold it for ten minutes", timeout: 5), card.label)
+        attachMainScreen("late-changing")
+        pause(0.8)
+        attachMainScreen("late-after")
+        report(app, card)
+        arrive(12)
+        XCTAssertTrue(card.wait(for: \.label, toEqual: "Ana Reyes, Platform 4, by the stairs", timeout: 5), card.label)
+        pause(0.8)
+        attachMainScreen("late-shorter")
+    }
+
     /// Only the fall: over a page, then over a chat being typed in, with the keyboard up.
     func testCaptureFall() throws {
         var (server, app, card) = try launch()
@@ -180,6 +207,8 @@ final class InAppNoticeCaptureTests: XCTestCase {
         // The first one of a launch is still being drawn when it is found.
         pause(2)
         attachMainScreen(name + "-card")
+        let question = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Page Appearance. ")).firstMatch
+        if question.exists { XCTAssertFalse(card.frame.intersects(question.frame), "the page's question can be read") }
         XCTAssertTrue(card.waitForNonExistence(timeout: 12), "it left by itself")
         pause(1)
 
@@ -208,7 +237,7 @@ final class InAppNoticeCaptureTests: XCTestCase {
         for id in ["inAppNotice.mute", "inAppNotice.open"] {
             XCTAssertTrue(app.frame.contains(app.buttons[id].frame), "\(id) is whole on the screen, at any text size")
         }
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).tap()
+        app.tapInWindow(CGVector(dx: 0.5, dy: 0.97))
         XCTAssertTrue(held.waitForNonExistence(timeout: 5), "a tap outside closed it")
         pause(1)
 

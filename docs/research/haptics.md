@@ -821,3 +821,12 @@ merged. Where the code had moved on:
 
 The same in private. A motion turned back cancels what it had not played. The times are computed from
 the motion's own constants (`StartReliefMotion.felt`).
+
+### The opening's imprint (2026-12-23, launch-relief)
+
+| Interaction | Haptic | Moment | Feel | Reduce Motion | Lane |
+|---|---|---|---|---|---|
+| The mark comes up out of the icon's paper | `SplashHaptics.rise`, two taps, Core Haptics like the fold and dive after it | 0.055 s into the rise, as the mark comes free; 0.200 s, as it lies flat | soft 0.45; light 0.50 | none: no rise | launch-relief |
+
+The fold's tap and the dive's build-up are untouched and follow on their own motions' clocks, so all of
+them come later by the rise's length together. A touch stops what has not played.

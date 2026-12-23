@@ -109,6 +109,13 @@ import UniformTypeIdentifiers
         let blank = SplashRise.pose(at: 0), flat = SplashRise.pose(at: SplashRise.duration)
         #expect(blank.cover == 0 && blank.relief > 0.75)
         #expect(flat.cover == 1 && flat.relief == 0)
+        // The light, and the fibres it shows on the mark, leave little by little: nothing is left to
+        // go in the landing's own frame, and no frame before it takes more than a third.
+        #expect(SplashRise.pose(at: SplashRise.duration - 1.0 / 60).relief < 0.05)
+        for frame in 1 ... 12 {
+            let t = Double(frame) / 60
+            #expect(SplashRise.pose(at: t - 1.0 / 60).relief - SplashRise.pose(at: t).relief < 0.34)
+        }
         #expect(StartReliefMotion.through(SplashRise.pose(at: SplashRise.crest).cover, rank: SplashRise.ring) > 0.3)
         for rank in [SplashRise.corner, SplashRise.ring, SplashRise.dawn] {
             #expect(StartReliefMotion.through(0, rank: rank) == 0 && StartReliefMotion.through(1, rank: rank) == 1)
@@ -171,24 +178,44 @@ import UniformTypeIdentifiers
         }
     }
 
+    /// `PLAIN_IMPRINT_SHEETS`: the first frame on a whole large screen, as it is and with the grain
+    /// eight times as strong, to find a tile that shows.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["PLAIN_IMPRINT_SHEETS"] != nil)) func wholeScreens() throws {
+        let folder = URL(filePath: ProcessInfo.processInfo.environment["PLAIN_IMPRINT_SHEETS"]!)
+        for (name, size, scale) in [("ipad", CGSize(width: 1032, height: 1376), CGFloat(2)), ("duo-open", CGSize(width: 950, height: 668), CGFloat(3))] {
+            let layout = SplashLayout(size: size, scale: scale)
+            for (icon, theme) in [("paper", SplashTheme.paper), ("night", .night), ("coral", .coral)] {
+                for strong in [false, true] {
+                    let sheet = try #require(SplashBitmap(width: Int(size.width * scale), height: Int(size.height * scale)) { ctx in
+                        Self.compose(ctx, theme: theme, layout: layout, at: 0, grains: strong ? 8 : 1)
+                    })
+                    let out = try #require(CGImageDestinationCreateWithURL(folder.appending(path: "screen-\(name)-\(icon)\(strong ? "-strong" : "").png") as CFURL, UTType.png.identifier as CFString, 1, nil))
+                    CGImageDestinationAddImage(out, sheet.image, nil)
+                    #expect(CGImageDestinationFinalize(out))
+                }
+            }
+        }
+    }
+
     /// The layers of `LaunchSplashView`, in pixels, y down. The grain's adding tile is laid with the
     /// same sum Core Animation makes.
-    private static func compose(_ ctx: CGContext, theme: SplashTheme, layout: SplashLayout, at time: Double) {
-        guard let art = SplashArt.draw(theme: theme, scale: 3), let fold = SplashFoldArt.draw(theme: theme, scale: 3),
+    private static func compose(_ ctx: CGContext, theme: SplashTheme, layout: SplashLayout, at time: Double, grains: CGFloat = 1) {
+        let k = layout.scale
+        guard let art = SplashArt.draw(theme: theme, scale: k), let fold = SplashFoldArt.draw(theme: theme, scale: k),
               let imprint = SplashImprintArt.draw(theme: theme, layout: layout), let field = SplashField(theme: theme),
               let tile = SplashGrain.tile(SplashGrain.sheet(for: theme), over: field.color(at: layout.center, in: layout.size)) else { return }
         func lay(_ image: CGImage, _ frame: CGRect, _ opacity: Double = 1) {
             ctx.saveGState()
             ctx.setAlpha(opacity)
-            ctx.translateBy(x: frame.minX * 3, y: frame.maxY * 3)
+            ctx.translateBy(x: frame.minX * k, y: frame.maxY * k)
             ctx.scaleBy(x: 1, y: -1)
-            ctx.draw(image, in: CGRect(x: 0, y: 0, width: frame.width * 3, height: frame.height * 3))
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: frame.width * k, height: frame.height * k))
             ctx.restoreGState()
         }
         ctx.interpolationQuality = .high
         lay(art.field.image, CGRect(origin: .zero, size: layout.size))
         ctx.interpolationQuality = .none
-        let side = CGFloat(SplashGrain.side) / 3, o = layout.markRect.origin
+        let side = CGFloat(SplashGrain.side) / k, o = layout.markRect.origin
         // Core Graphics clamps color to opacity: the light half is added, the dark half laid over.
         let grain = Pixels(tile.image)
         for adds in [true, false] {
@@ -196,13 +223,13 @@ import UniformTypeIdentifiers
                 for y in 0 ..< 256 { for x in 0 ..< 256 {
                     let p = grain.raw(x, y)
                     c.setFillColor(CGColor(colorSpace: SplashColor.space, components: adds
-                        ? [CGFloat(p.0) / 255, CGFloat(p.1) / 255, CGFloat(p.2) / 255, 1] : [0, 0, 0, CGFloat(p.3) / 255])!)
+                        ? [min(CGFloat(p.0) / 255 * grains, 1), min(CGFloat(p.1) / 255 * grains, 1), min(CGFloat(p.2) / 255 * grains, 1), 1] : [0, 0, 0, min(CGFloat(p.3) / 255 * grains, 1)])!)
                     c.fill(CGRect(x: x, y: y, width: 1, height: 1))
                 } }
             }) else { return }
             ctx.saveGState()
             if adds { ctx.setBlendMode(.plusLighter) }
-            for j in -6 ... 6 { for i in -4 ... 4 { lay(half.image, CGRect(x: o.x + CGFloat(i) * side, y: o.y + CGFloat(j) * side, width: side, height: side)) } }
+            for j in -9 ... 9 { for i in -7 ... 7 { lay(half.image, CGRect(x: o.x + CGFloat(i) * side, y: o.y + CGFloat(j) * side, width: side, height: side)) } }
             ctx.restoreGState()
         }
         let pose = SplashRise.pose(at: time)
@@ -210,7 +237,7 @@ import UniformTypeIdentifiers
         let from = layout.markRect.origin
         lay(art.view.image, layout.viewRect, through(SplashRise.dawn))
         lay(fold.base.image, layout.tileRect, through(SplashRise.ring))
-        lay(fold.front.image, SplashFoldArt.capFrame(scale: 3).offsetBy(dx: from.x, dy: from.y), through(SplashRise.corner))
+        lay(fold.front.image, SplashFoldArt.capFrame(scale: k).offsetBy(dx: from.x, dy: from.y), through(SplashRise.corner))
         let frame = imprint.pictures.frame.offsetBy(dx: from.x, dy: from.y)
         lay(imprint.pictures.shade, frame, pose.relief)
         lay(imprint.pictures.sheen, frame, pose.relief * (1 - SplashImprintArt.sheenLeaves(theme) * pose.cover))

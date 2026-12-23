@@ -293,7 +293,7 @@ at the smallest), always 4 pt or more inside the field's edge, and the glyphs ar
 - Haptics that report something stay, timed with the crossfade: `success`, `failed`, `close`,
   `nothingThere`, `threshold`, a celebration's outcome. They carry the meaning the motion no
   longer shows.
-- Haptics scored to a motion go with the motion. The splash's fold and dive taps are the
+- Haptics scored to a motion go with the motion. The splash's rise, fold and dive taps are the
   motion's own felt figure, frame by frame (Plain's haptic music, not UI feedback). With no fold
   and no dive there is nothing for them to describe, and a figure felt with nothing seen is
   decoration (§4.5). Someone who turned on Reduce Motion asked for less movement, felt or seen.

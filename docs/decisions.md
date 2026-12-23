@@ -20965,3 +20965,52 @@ effect needs to work the same in private tabs too".
 - **Where it does not play** (Reduce Motion, VoiceOver for a new tab's wait, Low Power Mode, a hot phone,
   Increase Contrast, Reduce Transparency, accessibility text sizes, the default-browser card, a spun mark,
   pictures not ready) today's motion plays, whole and with no delay. It never changes halfway.
+
+## Launch splash: out of the paper (owner, 2026-12-23, launch-relief)
+
+Owner: "It opens as it does now, and it doesn't need to look like plain paper. It just needs to look
+like a paper the color of the chosen icon ... It should just start like that, look like paper, and then
+the logo imprinted, then the logo bursts through and then we keep going with the rest". And: "the
+background is now that paper texture the whole time. It just never changes." Code: `SplashImprint.swift`
+in `FeatureUI/Splash`; the relief is the start screen's (`StartReliefArt`, `StartReliefMotion`, now in
+`DesignSystem`).
+
+- **What is new is one piece in front of today's splash.** The first frame is the icon's own field with
+  paper grain and the mark pressed up from under it: light only, no color, no line. The mark comes up
+  (0.2 s, the way up of a new tab's start screen), gets its colors, and lies where the splash's first
+  frame had it. The fold and the dive are the same code and the same times. iOS's launch screen and its
+  fade are as before.
+- **The field never changes.** Its grain stays through the fold and is carried by the dive, tied to the
+  mark's corner, so it neither jumps nor swims; it thins out as the camera comes close (1.2 to 3.5
+  times), where a grain that big would be a pattern. Only the mark moves.
+- **The grain is light, not gray.** `SplashGrain` turns `PaperTexture` into one 256-pixel tile that adds
+  the field's own light tone or takes some of the field away. Where fibres cross, the strongest flecks
+  are held down: the eye finds a strong one again one tile over. Night takes the night paper's quiet
+  grain.
+- **The relief is as deep on every icon.** The light from the top left is the start screen's. The shade
+  takes the field's weakest channel first, so a shadow keeps the field's hue; the lit edge is the
+  field's light tone; its strength is worked out so that the step from shade to light is as large to the
+  eye (CIE L*) as on the start screen's cream (`SplashImprintLook`). A test holds the four together.
+  On the paler three the window lies deeper and its sun and horizon stand higher than on the start
+  screen, where they were nearly lost; the ring stays the strongest line.
+- **The relief ships in the app.** Making it takes longer than a first start leaves. So what the light
+  does to the mark is made ahead without any color (`SplashImprintMap`, one file for each grain and
+  screen scale, about 1 MB in all, `scripts/make-splash-imprint.sh`), and a start only colors it, off the
+  main thread. One set serves all icons and only the chosen one's is read. A test fails when the files
+  and the code drift apart. The renderer's shaders cannot ship the same way: a binary archive fits one
+  GPU and one iOS version.
+- **The dive comes 0.17 s later**, not 0.2: the rise starts 0.17 s after the first frame
+  (`splashRiseHandoff`), its first frames being the imprint that iOS's fade shows. The keyboard of a
+  search-first start is seen that much later, on a start nobody touches. The field has focus, and takes
+  typing, when it did before, and a touch or a key ends the opening at once, in the rise too.
+- **Nothing waits for it.** Not drawn by the first frame: the splash opens as it did before, to the
+  millisecond (`SplashPlan.stillHold(rises: false)`). Low Power Mode and a hot phone get no imprint;
+  Reduce Motion keeps its still splash and crossfade; Increase Contrast and Reduce Transparency get no
+  grain. When a splash shows is unchanged (`SplashGate`).
+- **Felt:** a new tab's two taps, on the mark coming free and on its landing (`SplashHaptics.rise`), then
+  today's fold tap and build-up in their old order and gaps.
+- **Core Animation plays the rise.** It is only opacity on pictures that are already there, so it needs
+  no renderer; the GPU renderer takes over at the landing or before the fold, as it did.
+- **Not done:** the field opening out of cream paper (the lead's first plan; the owner: nothing fills
+  in), any other part of the start screen in the opening (owner: "Don't add any components").
+

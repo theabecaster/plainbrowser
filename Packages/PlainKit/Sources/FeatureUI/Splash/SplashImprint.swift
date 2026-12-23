@@ -21,11 +21,13 @@ nonisolated enum SplashGrain {
         let pixels = PaperTexture.pixels(sheet)
         // The green channel moves one level for one level of grain, less a little on night paper.
         let base: Float = sheet == .day ? 246 : 33, step: Float = sheet == .day ? 1 : 0.9
+        let most: Float = sheet == .day ? 6 : 3.5
         let tint = SplashImprintLook.lit(field)
         let mean = max((field.x + field.y + field.z) / 3, 0.2)
         var bytes = [UInt8](repeating: 0, count: side * side * 4)
         for i in 0 ..< side * side {
-            let level = (Float(pixels[i * 4 + 1]) - base) / step
+            // Where fibres cross, a fleck stands out that the eye finds again one tile over: held down.
+            let level = min(max((Float(pixels[i * 4 + 1]) - base) / step, -most), most)
             if level > 0 {
                 let add = tint * level + 0.5
                 bytes[i * 4] = UInt8(max(add.z, 0))
@@ -106,7 +108,11 @@ nonisolated struct SplashImprintMap: Sendable, Equatable {
     static let foot = (0 ..< 256).map { byte in mostFoot * pow(Float(byte) / 255, 2) }
 
     /// The mark as the splash's first frame has it, its corner lying flat, in points from its corner.
-    static var part: StartReliefArt.Part {
+    static func part(_ sheet: PaperTexture.Sheet) -> StartReliefArt.Part {
+        // Night's light shows every step. On a paler field the window lies deeper and the dawn in it
+        // stands higher than on the start screen, or its horizon is a scratch; the ring stays the
+        // strongest line.
+        let low: CGFloat = sheet == .day ? 0.12 : 0.30, sun: CGFloat = sheet == .day ? 0.62 : 0.34, land: CGFloat = sheet == .day ? 0.70 : 0.62
         let g = StemGeometry(), box = StemGeometry.box, u = SplashLayout.unit
         var place = CGAffineTransform(scaleX: u, y: u).translatedBy(x: -box.minX, y: -box.minY)
         func placed(_ path: CGPath) -> CGPath { path.copy(using: &place) ?? path }
@@ -117,9 +123,9 @@ nonisolated struct SplashImprintMap: Sendable, Equatable {
             frame: CGRect(x: 0, y: 0, width: box.width * u, height: box.height * u),
             stamps: [
                 // The start screen's levels (`MarkView.reliefStamps`), without the fold.
-                .fill(placed(window), level: 0.30),
-                .dome(center: SplashLayout.point(g.sunCenter), radius: inner * 0.28 * u, foot: 0.30, rise: 0.34),
-                .fill(placed(hill.intersection(window)), level: 0.62),
+                .fill(placed(window), level: low),
+                .dome(center: SplashLayout.point(g.sunCenter), radius: inner * 0.28 * u, foot: low, rise: sun),
+                .fill(placed(hill.intersection(window)), level: land),
                 .fill(placed(g.paper), level: 1),
                 // The ring whole, so the crease leaves no line.
                 .stroke(placed(disc(c, (inner + outer) / 2)), width: (outer - inner) * u, level: 1),
@@ -132,7 +138,7 @@ nonisolated struct SplashImprintMap: Sendable, Equatable {
         var bytes: [UInt8] = []
         func byte(_ value: Float, _ most: Float) -> UInt8 { UInt8(min((value / most).squareRoot(), 1) * 255 + 0.5) }
         let fibre = sheet == .day ? StartReliefArt.Look.day.fibre : StartReliefArt.Look.night.fibre
-        guard let size = StartReliefArt.light(on: part, sheet: sheet, fibre: fibre, scale: scale, begin: { count in
+        guard let size = StartReliefArt.light(on: part(sheet), sheet: sheet, fibre: fibre, scale: scale, begin: { count in
             bytes = [UInt8](repeating: 0, count: count * 3)
         }, pixel: { i, under, over, foot in
             bytes[i * 3] = byte(under, mostUnder)
@@ -192,7 +198,7 @@ nonisolated struct SplashImprintArt: Sendable {
     }
 
     static func draw(_ map: SplashImprintMap, theme: SplashTheme, layout: SplashLayout) -> SplashImprintArt? {
-        let frame = SplashImprintMap.part.pictureFrame(scale: layout.scale)
+        let sheet = SplashGrain.sheet(for: theme), frame = SplashImprintMap.part(sheet).pictureFrame(scale: layout.scale)
         let width = map.width, height = map.height
         guard width == Int((frame.width * layout.scale).rounded()), height == Int((frame.height * layout.scale).rounded()),
               let field = SplashField(theme: theme) else { return nil }

@@ -367,6 +367,46 @@ import UIKit
         screen.window.layer.speed = 1
     }
 
+    /// Send empties the composer a frame or two before the message's row is measured: what is on
+    /// screen stays where it is for them and rises once, with the message (the films of 2026-12-23:
+    /// it dropped by the tray's height, then came back up).
+    @Test(arguments: ["video", "long text"]) func theHistoryNeverDropsAsSendEmptiesTheComposer(_ what: String) async throws {
+        guard !Motion.prefersCrossfade else { return }
+        let screen = try await open(history(60))
+        let controller = screen.controller, list = screen.list
+        let newest = try #require(controller.rows.last?.id)
+        if what == "video" {
+            controller.composer.addAttachments([ChatAttachmentDraft(
+                kind: .video, file: URL(filePath: "/nowhere/item/film.mp4"), name: "film.mp4", aspect: 0.5625, durationSeconds: 22)])
+        } else {
+            controller.composer.text = Array(repeating: "line", count: 5).joined(separator: "\n")
+        }
+        controller.view.layoutIfNeeded()
+        /// Where the eye sees the foot of the row that was the newest: its cell, or its picture once it left.
+        func foot() throws -> CGFloat {
+            let index = try #require(controller.rows.firstIndex { $0.id == newest })
+            let view = try #require(controller.leavingRowsForTests[newest] ?? list.cellForItem(at: IndexPath(item: index, section: 0)))
+            return (view.layer.presentation() ?? view.layer).frame.maxY - list.contentOffset.y
+        }
+        let height = list.bounds.height
+        let before = try foot()
+        screen.window.layer.speed = 0.01
+        defer { screen.window.layer.speed = 1 }
+        controller.composer.send()
+        let id = try #require(screen.model.messages(in: conversation).last?.id)
+        controller.view.layoutIfNeeded()
+        #expect(list.bounds.height > height + 20, "the composer gave its room back")
+        #expect(controller.rows.last?.id == newest, "the message's row is still on its way")
+        let emptied = try foot()
+        #expect(abs(emptied - before) < 0.5, "it dropped: \(describe(screen))")
+        try await settle(screen, until: lastRowIs(id))
+        // At a hundredth of the speed the rise has only begun.
+        let rising = try foot()
+        #expect(abs(rising - before) < 12, "the rise begins where it was: \(rising), was \(before)")
+        #expect(shows(screen, id))
+        #expect(abs(screen.distanceFromEnd) < 0.5, "\(describe(screen))")
+    }
+
     // MARK: The composer and the keyboard
 
     /// The field grows line by line, then empties on Send: the newest message stays over it.

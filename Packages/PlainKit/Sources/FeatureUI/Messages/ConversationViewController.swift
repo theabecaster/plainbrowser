@@ -1062,6 +1062,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 // history back as any rubber band (Codex review on 9819fc7a6: a still finger near
                 // the end rode the composer as it grew with typing).
                 setOffset(layout.contentHeight - lastBoundsHeight - lastSeenDistance)
+            } else if mayMove, followsNewest, taken < 0, awaitsSentRow {
+                // Send emptied the composer, and the message's row is still being measured: the
+                // history stays where the eye has it, and rises once, with the message. Following
+                // the room down first made it drop by the tray's height and come back up.
+                setOffset(layout.contentHeight - lastBoundsHeight - lastSeenDistance)
+                cancelAutomaticOffsetAnimation()
             } else if mayMove, followsNewest {
                 // Following: the newest message stays over the composer.
                 setOffset(followOffset())
@@ -4324,6 +4330,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         replyingTo = nil
         composer.clearContext()
         composer.reset()
+        // The room it gives back is there before the message's row, never in the middle of its rise.
+        view.layoutIfNeeded()
         model.setDraft("", in: conversationID)
     }
 
@@ -4355,6 +4363,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // The earlier pages go once the view stands at the newest message (`apply`), not before:
         // a drag that begins first keeps what is under the finger.
     }
+
+    /// A message just sent from here has no row yet.
+    private var awaitsSentRow: Bool { sendIntervalMessage.map { indexByMessage[$0] == nil } ?? false }
 
     /// `messages.send` ends when the sent message's row is in sight, whatever shape the rows'
     /// change took (an append, a window that slid), or once a release or a glide brings it there.
@@ -4398,6 +4409,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         replyingTo = nil
         composer.clearContext()
         composer.reset()
+        // The room it gives back is there before the message's row, never in the middle of its rise.
+        view.layoutIfNeeded()
         model.setDraft("", in: conversationID)
     }
 

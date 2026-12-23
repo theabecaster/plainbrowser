@@ -20909,3 +20909,6 @@ the bar under the video. Parts B (the pick and long videos) and C (the receiver,
   moment its place is off screen, so a video just sent made the chat go blank for a few frames and then
   rose alone. The rows it pushes out now have a picture each that leaves with the same spring. A text
   send never showed it: its small step keeps the rows on screen.
+- **The chat stays still until the sent message's row is there** (2026-12-23). Send empties the field and
+  the tray at once, and the row is measured a frame or two later. The chat used to follow the freed room
+  down first, by the tray's height, and then came back up with the message.

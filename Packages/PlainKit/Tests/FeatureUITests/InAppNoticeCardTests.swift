@@ -76,7 +76,9 @@ import UIKit
         await NoticeStickerKit.load(within: 20)
         let kit = try #require(NoticeStickerKit.ready)
         try await until { kit.canLeave }
-        let (_, _, card) = shown()
+        // A card ages only in a window, and nothing else keeps this one.
+        let (window, _, card) = shown()
+        defer { window.isHidden = true }
         await card.prepareToArrive()
         var aged = 0
         card.onAged = { aged += 1 }

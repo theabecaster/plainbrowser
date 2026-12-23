@@ -21,6 +21,8 @@ nonisolated struct NoticeStickerPaper: Sendable {
     private(set) var middle: [SIMD3<Float>] = []
     private(set) var height: [Float] = []
     private(set) var glue: [Int] = []
+    /// The lowest any of it has been.
+    private(set) var low: [Float] = []
     /// When its last corner let go, and when it is off the screen, from the start of the drying.
     private(set) var free = 0.0
     var end: Double { Double(middle.count - 1) * Self.frame }
@@ -34,11 +36,13 @@ nonisolated struct NoticeStickerPaper: Sendable {
     /// The air: on its broad side by the square of its speed, along it a little, and never still.
     private static let broad: Float = 0.0045, along: Float = 1.05, draught: Float = 190
     /// The glue: how soft, how strong against lifting and sliding, how fast it gives when loaded.
-    private static let glueGive: Float = 2.5e-5, lifts: Float = 9, slides: Float = 60, gives: Float = 26
+    private static let glueGive: Float = 2.5e-5, lifts: Float = 9, slides: Float = 60, gives: Float = 17
+    /// The more of it hangs, the harder it pulls at what still holds: the peel runs away.
+    private static let urges: Float = 7
     /// What the last corner holds, in weights of one point: more than the sheet's, so it swings.
     private static let holds: Float = 265
     /// How tightly a dry corner curls, how far in, and how lazily all loose paper does.
-    private static let dryCurl: Float = 1 / 30, dryReach: Float = 56, looseCurl: Float = 1 / 170
+    private static let dryCurl: Float = 1 / 30, dryReach = SIMD3<Float>(56, 46, 28), looseCurl: Float = 1 / 170
     private static let shear: Float = 4e-7, damping: Float = 0.05
 
     /// `room`: from the sheet's middle down to the bottom of the screen.
@@ -57,29 +61,36 @@ nonisolated struct NoticeStickerPaper: Sendable {
         // It goes first where the words end, and holds last where they begin.
         let far: Float = mirrored ? -1 : 1, half = 0.5 * sheet
         let first = SIMD2(far, random(0, 1) < 0.65 ? -1 : 1), second = random(0, 1) < 0.7 ? SIMD2(far, -first.y) : SIMD2(-far, 1)
+        // And a stretch of one long edge, somewhere along it.
+        let edge = SIMD2(far * random(-0.24, 0.16) * sheet.x, random(0, 1) < 0.5 ? -1 : 1)
         func slope(_ c: SIMD2<Float>) -> SIMD2<Float> { let a = random(0.75, 1.10); return SIMD2(cos(a) * c.x, sin(a) * c.y) }
-        let ways = [slope(first), slope(second)], reaches = [Self.dryReach, 0.8 * Self.dryReach]
-        /// The curl comes in small uneven steps, the second corner's later.
+        let ways = [slope(first), slope(second), SIMD2(0, edge.y)]
+        /// The curl comes in small uneven steps, and not everywhere at once.
         func curls(_ k: Int, from: Float, _ span: Float, of whole: Float) -> [(at: Float, share: Float)] {
             let at = (0..<k).map { _ in from + random(0, span) }.sorted(), share = (0..<k).map { _ in random(0.6, 1.4) }, sum = share.reduce(0, +)
             return (0..<k).map { ($0 == 0 && from == 0 ? 0 : at[$0] * Float(Self.dries), whole * share[$0] / sum) }
         }
-        let dryings = [curls(5, from: 0, 0.85, of: 1), curls(3, from: 0.35, 0.55, of: 0.6)]
+        let dryings = [curls(5, from: 0, 0.85, of: 1), curls(4, from: 0.18, 0.7, of: 0.85), curls(3, from: 0.3, 0.6, of: 0.8)]
         let lazy = Self.looseCurl * random(0.8, 1.25), twist = random(-0.35, 0.35), hold = Self.holds * random(0.8, 1.18) * g
         let gust = SIMD2(random(0, 6.28), random(0, 6.28))
 
-        var rest = [SIMD3<Float>](repeating: .zero, count: n), dry = [SIMD2<Float>](repeating: .zero, count: n)
+        var rest = [SIMD3<Float>](repeating: .zero, count: n), dry = [SIMD3<Float>](repeating: .zero, count: n)
         var patch = [Float](repeating: 1, count: n), lift = patch, slide = patch, rim = [Bool](repeating: false, count: n)
+        // Spread unevenly along it too, so the peel hurries and hesitates.
+        let spread = (0..<nx).map { _ in uneven().squareRoot() }
         for j in 0..<ny { for i in 0..<nx {
             let k = j * nx + i, q = SIMD2(Float(i) * hx, Float(j) * hy) - half
             rest[k] = SIMD3(q, 0)
-            let from = SIMD2(simd_dot(SIMD2(first.x, first.y) * half - q, ways[0]), simd_dot(SIMD2(second.x, second.y) * half - q, ways[1]))
-            dry[k] = SIMD2(min(max(1 - from.x / reaches[0], 0), 1), min(max(1 - from.y / reaches[1], 0), 1))
-            patch[k] = uneven()
-            let tired = min(0.22 + 0.78 * min(max(from.x / 52, 0), 1), 0.45 + 0.55 * min(max(from.y / 40, 0), 1))
+            // How far each of the three is.
+            let from = SIMD3(
+                simd_dot(first * half - q, ways[0]), simd_dot(second * half - q, ways[1]), half.y - edge.y * q.y + pow(abs(q.x - edge.x) / 42, 2) * 14
+            )
+            dry[k] = simd_clamp(1 - from / Self.dryReach, .zero, .one)
+            patch[k] = uneven() * spread[i]
+            let near = simd_clamp(from / SIMD3(52, 40, 26), .zero, .one), tired = (SIMD3(0.22, 0.32, 0.32) + SIMD3(0.78, 0.68, 0.68) * near).min()
             lift[k] = Self.lifts * g * patch[k] * (1.25 - 0.45 * (0.5 + far * q.x / sheet.x)) * tired
             slide[k] = Self.slides * g * patch[k]
-            rim[k] = (i == 0 || j == 0 || i == nx - 1 || j == ny - 1) && min(from.x, from.y) < 22
+            rim[k] = (i == 0 || j == 0 || i == nx - 1 || j == ny - 1) && from.min() < 22
         } }
         let last = mirrored ? nx - 1 : 0
 
@@ -112,8 +123,8 @@ nonisolated struct NoticeStickerPaper: Sendable {
                 for _ in 0..<Self.steps {
                     time += dt
                     let late = time - Float(Self.dries)
-                    var curled = SIMD2<Float>.zero
-                    for c in 0..<2 { for s in dryings[c] { curled[c] += s.share * min(max((time - s.at) / 0.09, 0), 1) } }
+                    var curled = SIMD3<Float>.zero
+                    for c in 0..<3 { for s in dryings[c] { curled[c] += s.share * min(max((time - s.at) / 0.09, 0), 1) } }
                     curled *= Self.dryCurl
                     let air = late > 0 ? Self.draught * SIMD3(sin(5 * time + gust.x), 0, sin(7 * time + gust.y)) : .zero
                     for j in 0..<ny { for i in 0..<nx {
@@ -129,12 +140,12 @@ nonisolated struct NoticeStickerPaper: Sendable {
                         if !stuck[k] { loose[k] = min(loose[k] + dt / 0.12, 1) }
                     }
                     for k in 0..<n {
-                        let i = k % nx, j = k / nx, one = curled.x * dry[k].x, two = curled.y * dry[k].y, y = Float(j) / Float(ny - 1) * 2 - 1
+                        let i = k % nx, j = k / nx, one = curled.x * dry[k].x, two = curled.y * dry[k].y, three = curled.z * dry[k].z, y = Float(j) / Float(ny - 1) * 2 - 1
                         if i > 0, i < nx - 1 {
                             bend(k - 1, k, k + 1, one * ways[0].x * ways[0].x + two * ways[1].x * ways[1].x + loose[k] * lazy * (1 + twist * y), hx, giveX)
                         }
                         if j > 0, j < ny - 1 {
-                            bend(k - nx, k, k + nx, one * ways[0].y * ways[0].y + two * ways[1].y * ways[1].y + loose[k] * lazy * 0.25, hy, giveY)
+                            bend(k - nx, k, k + nx, one * ways[0].y * ways[0].y + two * ways[1].y * ways[1].y + three + loose[k] * lazy * 0.25, hy, giveY)
                         }
                     }
                     for j in 0..<(ny - 1) { for i in 0..<(nx - 1) {
@@ -149,6 +160,7 @@ nonisolated struct NoticeStickerPaper: Sendable {
                         for i in stride(from: 1, to: nx - 1, by: 2) { keep(j * nx + i, j * nx + i + 1, hx, 0) }
                     }
                     var gone: [Int] = []
+                    let hangs = Float(n - left) / Float(n), gives = Self.gives * (1 + Self.urges * hangs * hangs)
                     for k in 0..<n {
                         if stuck[k] {
                             x[k] -= (x[k] - rest[k]) * giveGlue
@@ -162,7 +174,7 @@ nonisolated struct NoticeStickerPaper: Sendable {
                             let open = (i > 0 && !stuck[k - 1]) || (i < nx - 1 && !stuck[k + 1]) || (j > 0 && !stuck[k - nx]) || (j < ny - 1 && !stuck[k + nx])
                             guard open || rim[k] else { continue }
                             let load = up / lift[k] + aside / slide[k]
-                            if late > 0 { worn[k] += Self.gives * dt * (1 + load) * (1 + load) * min(late / 0.1, 1) }
+                            if late > 0 { worn[k] += gives * dt * (1 + load) * (1 + load) * min(late / 0.1, 1) }
                             if load > 1 || worn[k] > patch[k] { gone.append(k) }
                         }
                         // The page is behind it.
@@ -182,16 +194,18 @@ nonisolated struct NoticeStickerPaper: Sendable {
                     } }
                     for k in 0..<n { v[k] = eased[k] }
                 }
-                var sum = SIMD3<Float>.zero, high: Float = 0, top = Float.infinity
+                var sum = SIMD3<Float>.zero, high: Float = 0, top = Float.infinity, deep = low.last ?? 0
                 for k in 0..<n {
                     points.append(SIMD4(x[k], 0))
                     sum += x[k]
                     high = max(high, x[k].z)
                     top = min(top, x[k].y)
+                    deep = max(deep, x[k].y)
                 }
                 middle.append(sum / Float(n))
                 height.append(high)
                 glue.append(left)
+                low.append(deep)
                 if top > room { break }
             }
         } } } } }
@@ -207,10 +221,10 @@ nonisolated struct NoticeStickerPaper: Sendable {
     func height(at t: Double) -> Float { value(height, t) }
     func glue(at t: Double) -> Int { value(glue, t) }
 
-    /// How far down its drawn area has gone with it: along with its middle once it is free.
-    func carry(at t: Double) -> Float {
-        guard t > free else { return 0 }
-        let f = min(max(t / Self.frame - 1, 0), Double(middle.count - 1)), a = Int(f), b = min(a + 1, middle.count - 1), from = max(Int(free / Self.frame) - 1, 0)
-        return max(middle[a].y + (middle[b].y - middle[a].y) * Float(f - Double(a)) - middle[from].y, 0)
+    /// How far down its drawn area has gone with it: as far as keeps the lowest of it, and room for
+    /// its shadow, `reach` under the sheet's middle.
+    func carry(at t: Double, reach: Float) -> Float {
+        let f = min(max(t / Self.frame - 1, 0), Double(low.count - 1)), a = Int(f), b = min(a + 1, low.count - 1)
+        return max(low[a] + (low[b] - low[a]) * Float(f - Double(a)) + 90 - reach, 0)
     }
 }

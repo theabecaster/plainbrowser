@@ -206,7 +206,9 @@ vertex Shade paper_shade_vertex(uint vid [[vertex_id]], constant Uniforms &u [[b
     const float3 L = float3(-0.35, -0.55, 0.75);
     float z = max(p.z, 0.0);
     float2 at = p.xy - L.xy / L.z * z + dx.xy * rest.x + dy.xy * rest.y;
-    return { float4(at.x * 2.0 / u.view.x, -at.y * 2.0 / u.view.y, 0.999, 1.0), q, z, 1000.0 };
+    // Never softer than there is room for past the outline, and gone before the drawn area ends.
+    float most = (u.sheet.w / 1.7 - 0.7) / 0.36;
+    return { float4(at.x * 2.0 / u.view.x, -at.y * 2.0 / u.view.y, 0.999, 1.0), q, min(z, max(most, 0.0)), 0.5 * u.view.y - at.y };
 }
 
 // MARK: The sheet
@@ -272,6 +274,8 @@ fragment float4 sheet_fragment(Sheet in [[stage_in]], bool facing_ [[front_facin
         color *= 1.0 + (fiber.r - 0.5) * 0.05 * bare;
         // Dry: a breath less warmth. Not yellow, not grey.
         color = mix(color, float3(dot(color, float3(0.30, 0.59, 0.11))) * float3(1.012, 1.0, 0.978), 0.30 * u.made.z * bare);
+        // The white rim dulls with it.
+        color *= 1.0 - 0.055 * u.made.z * smoothstep(-5.0, -3.0, e);
         // Less light, not another color: what the lamp loses the room gives back, a little cool, so
         // cream never turns khaki. More light goes toward white, or cream clips to yellow.
         float dim = 1.0 - min(lit, 1.0);

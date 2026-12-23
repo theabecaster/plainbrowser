@@ -203,9 +203,12 @@ nonisolated struct NoticeStickerMotion: Sendable {
         u.curl2.w = 1 - 0.4 * dry
         // Room for a shadow as soft as it is high.
         u.sheet.w = min(6 + 0.7 * paper.height(at: t), 60)
-        u.row1.w -= paper.carry(at: t)
+        u.row1.w -= carry(paper, at: t)
         return u
     }
+
+    /// How far down the drawn area is by then.
+    func carry(_ paper: NoticeStickerPaper, at t: Double) -> Float { paper.carry(at: t, reach: 0.5 * area.y - middle.y) }
 
     /// Put on as a sticker is: the edge where the words begin goes down first, a line runs from it to
     /// the far side with the sheet still bent up in front of it, and the last corner follows.

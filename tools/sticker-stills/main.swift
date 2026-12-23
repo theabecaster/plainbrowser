@@ -10,7 +10,7 @@ let out = URL(fileURLWithPath: CommandLine.arguments[1])
 let device = MTLCreateSystemDefaultDevice()!, queue = device.makeCommandQueue()!
 let library = try device.makeLibrary(source: noticeStickerShaderSource, options: nil)
 let scale: CGFloat = 3
-let area = CGSize(width: 402, height: 460), card = CGSize(width: 386, height: 65), radius: CGFloat = 22, border: CGFloat = 4
+let area = CGSize(width: 402, height: 500), card = CGSize(width: 386, height: 65), radius: CGFloat = 22, border: CGFloat = 4
 let cardMiddle = CGPoint(x: 201, y: 66 + 32.5)
 
 func color(_ hex: Int, _ a: CGFloat = 1) -> NSColor {
@@ -198,7 +198,7 @@ struct Life {
         if t < 0 || t > length { return render(nil, over: back, into: pixels, row: row) }
         if t < NoticeStickerMotion.stuck { return render(motion.uniforms(.press(t), age: 0), over: back, into: pixels, row: row) }
         if d < 0 { return render(motion.uniforms(.rest, age: 0), over: back, into: pixels, row: row) }
-        render(motion.uniforms(leaving: paper, at: d), points: paper.points(at: d), over: back, down: paper.carry(at: d), into: pixels, row: row)
+        render(motion.uniforms(leaving: paper, at: d), points: paper.points(at: d), over: back, down: motion.carry(paper, at: d), into: pixels, row: row)
     }
 }
 func plainMotion(_ seed: UInt64, _ dark: Bool) -> NoticeStickerMotion { motion(seed, dark: dark) }

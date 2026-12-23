@@ -61,6 +61,8 @@ import WebKit
             try #require(page.isLoading, "it is asked for again")
             #expect(!browser.engineUI.crashedTabs.contains(tab.id))
             let process = try #require(page.value(forKey: "_webProcessIdentifier") as? Int32)
+            // Never 0: that is this process's own group.
+            try #require(process > 0)
             #expect(Darwin.kill(process, SIGKILL) == 0)
             await world.spin { (page.value(forKey: "_webProcessIdentifier") as? Int32) != process }
         }

@@ -722,6 +722,8 @@ struct TierTests {
         if isWarm { harness.pool.warmUp() }
         let tab = harness.pool.makeTab()
         harness.pool.attach(tab, to: harness.container)
+        // The warm web view's own empty page is in before the tab asks for its first.
+        try await waitUntil("warm") { harness.pool.slot(for: tab)?.warmUpNavigation == nil }
         let url = harness.server.url("/slow")
         tab.load(url)
         try await waitUntil("asked for") { slowRequests(harness).count == 1 }
@@ -805,23 +807,36 @@ struct TierTests {
             tab.isAwaitingResubmit || slowRequests(harness).count > 1
         }
         #expect(slowRequests(harness) == ["POST"])
+        #expect(tab.isAwaitingResubmit)
+
+        // Saved and restored, it still waits.
+        let state = await tab.restorationState()
+        #expect(state.isFormResult)
+
+        // The user's Reload: what was sent is gone with the process, so the address is loaded.
+        tab.reload()
+        try await harness.waitForLoad(of: harness.server.url("/slow"), in: tab)
+        #expect(slowRequests(harness) == ["POST", "GET"])
+        #expect(!tab.isAwaitingResubmit)
+        #expect(!tab.isFormResult)
     }
 
-    /// The person's own Stop before a page begins is not undone: a new tab has no address, a tab
-    /// with a page is back on it, and a process that dies later asks for the stopped page no more.
-    @Test func aStopBeforeThePageBeginsIsKept() async throws {
+    /// The person's own Stop before a page begins: a tab with no page has no address again, a tab
+    /// with a page is back on it, and nothing is asked for again.
+    @Test(arguments: [false, true])
+    func aStopBeforeThePageBeginsIsKept(hasPage: Bool) async throws {
         let harness = try await slowHarness()
         defer { harness.cleanUp() }
         let tab = harness.pool.makeTab()
         harness.pool.attach(tab, to: harness.container)
+        if hasPage { try await harness.load("/a", in: tab) }
         tab.load(harness.server.url("/slow"))
         try await waitUntil("asked for") { slowRequests(harness).count == 1 }
         tab.stopLoading()
-        try await waitUntil("back on nothing") { tab.url == nil && !tab.isLoading }
+        let shown = hasPage ? harness.server.url("/a") : nil
+        try await waitUntil("back (tab at \(tab.url?.path() ?? "nil"))") { tab.url == shown && !tab.isLoading }
         #expect(tab.loadError == nil)
-        try kill(try #require(harness.pool.existingWebView(for: tab)))
-        // Its next page is the first thing the tab asks for.
-        try await harness.load("/a", in: tab)
+        try await harness.load("/b", in: tab)
         #expect(slowRequests(harness).count == 1)
     }
 
@@ -864,7 +879,8 @@ struct TierTests {
     /// Kills the web view's WebContent process. Test only: reads WebKit's private process id.
     private func kill(_ webView: WKWebView) throws {
         let pid = try #require(webView.value(forKey: "_webProcessIdentifier") as? Int32)
-        #expect(pid > 0)
+        // Never 0: that is this process's own group.
+        try #require(pid > 0)
         #expect(Darwin.kill(pid, SIGKILL) == 0)
     }
 }

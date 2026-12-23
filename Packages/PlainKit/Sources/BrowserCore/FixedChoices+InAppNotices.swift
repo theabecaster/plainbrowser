@@ -27,4 +27,8 @@ extension FixedChoices {
     public static let inAppNoticeKitWait: TimeInterval = 0.4
     /// And each one this long for its words to be on their paper.
     public static let inAppNoticePictureWait: TimeInterval = 0.12
+    /// The sticker touching the page: a thumb on paper, firm but not a click.
+    public static let inAppNoticeStickerTouch = (intensity: 0.7, sharpness: 0.35)
+    /// Its last edge sticking: lighter and crisper, so the two read as one press.
+    public static let inAppNoticeStickerEdge = (intensity: 0.4, sharpness: 0.75)
 }

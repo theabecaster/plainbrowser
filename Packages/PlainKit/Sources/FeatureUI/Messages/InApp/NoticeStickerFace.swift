@@ -1,6 +1,7 @@
 #if os(iOS)
 import DesignSystem
 import QuartzCore
+import Soundtrack
 import UIKit
 import simd
 
@@ -93,11 +94,13 @@ final class NoticeStickerFace {
     }
 
     /// Pressed on. `stays`: how long it will be there, which its age is spread over.
-    func press(on card: UIView, scale: CGFloat, stays: TimeInterval) {
+    /// `haptics`: the figure's player, when this arrival is felt; `otherwise` if it cannot play.
+    func press(on card: UIView, scale: CGFloat, stays: TimeInterval, haptics: HapticCuePlayer?, otherwise: @escaping @MainActor @Sendable () -> Void) {
         guard renderer == nil, let first else { return }
-        let area = area(of: card)
+        let area = area(of: card), motion = motion(in: card, area: area), cue = NoticeStickerHaptics.press(motion)
         let renderer = NoticeStickerRenderer(
-            kit: kit, motion: motion(in: card, area: area), picture: first, stays: stays,
+            kit: kit, motion: motion, picture: first, stays: stays,
+            onPress: { haptics?.play(cue, atHost: $0, otherwise: otherwise) },
             onContact: { [weak self] in self?.onContact?(); self?.onContact = nil },
             onGone: { [weak self] in self?.gone() }
         )

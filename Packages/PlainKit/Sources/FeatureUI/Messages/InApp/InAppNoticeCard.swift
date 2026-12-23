@@ -2,6 +2,7 @@
 import BrowserCore
 import DesignSystem
 import Messages
+import Soundtrack
 import UIKit
 
 /// The card for a message that arrives while Plain is in front (docs/research/in-app-notices.md):
@@ -67,6 +68,11 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     private var whenReady: Once?
     /// It lies on the page: felt then. At once, when it is not a sticker.
     public var onContact: (() -> Void)?
+    /// Its push would have been heard, so its arrival is felt. Set before `prepareToArrive`.
+    public var isFelt = false
+    /// The sticker's press, played with its frames. Nil: the arrival's haptic is the shell's.
+    private var pressHaptics: HapticCuePlayer?
+    public var playsItsOwnPress: Bool { pressHaptics != nil }
 
     nonisolated static let radius: CGFloat = 22
     /// The chat's header (`ChatHeaderView`, `ConversationTitleButton`): the picture, the name and
@@ -237,6 +243,8 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     /// Waits for the sticker's picture, never long enough to be late; without it, the card.
     public func prepareToArrive() async {
         guard sticker != nil else { return }
+        // Its engine starts now, off the main thread; the press never waits for it.
+        if isFelt { pressHaptics = HapticCuePlayer.make() }
         await withCheckedContinuation { waiting in
             let once = Once(waiting)
             whenReady = once
@@ -245,6 +253,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         }
         guard let sticker, sticker.isReady else {
             sticker = nil
+            endPressHaptics()
             stage.overrideUserInterfaceStyle = .unspecified
             return
         }
@@ -365,7 +374,9 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
             isPressedOn = true
             settle(after: NoticeStickerMotion.pressed)
             sticker.onContact = { [weak self] in self?.touchedDown() }
-            sticker.press(on: self, scale: max(traitCollection.displayScale, 1), stays: stays)
+            sticker.press(on: self, scale: max(traitCollection.displayScale, 1), stays: stays, haptics: pressHaptics) { [weak self] in
+                Haptic.tap.play(in: self)
+            }
             return
         }
         defer { touchedDown() }
@@ -395,13 +406,23 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
 
     public override func willMove(toWindow newWindow: UIWindow?) {
         super.willMove(toWindow: newWindow)
-        if newWindow == nil { sticker?.stop() }
+        if newWindow == nil {
+            sticker?.stop()
+            endPressHaptics()
+        }
+    }
+
+    /// Taps that have not played never do.
+    private func endPressHaptics() {
+        pressHaptics?.stop()
+        pressHaptics = nil
     }
 
     /// Leaves; `done` runs once, when it is out of sight.
     public func leave(_ how: Leaving, done: @escaping () -> Void) {
         guard !isGone else { return }
         isGone = true
+        endPressHaptics()
         isUserInteractionEnabled = false
         let done = Motion.ensured(within: 0.6, done)
         if let sticker, isPressedOn {
@@ -551,7 +572,8 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
                 (armed ? Haptic.threshold : Haptic.selection).play(in: self)
             }
         case .ended where (isArmed && pace > -100) || pace > (isUp ? 200 : 400):
-            if !isArmed { Haptic.threshold.play(in: self) }
+            // A quick flick is felt once, as it peels off. Past the tick it was announced already.
+            if !isArmed { Haptic.close.play(in: self) }
             onThrow?(-pace)
         case .ended, .cancelled, .failed:
             isArmed = false

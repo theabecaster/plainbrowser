@@ -213,6 +213,7 @@ extension BrowserViewController {
         ui.left = Self.readingTime(notice)
         ui.shownFor = 0
         card.show(inAppNoticeContent(notice, form: form))
+        card.isFelt = notice.push.sounds
         card.onTap = { [weak self] in self?.openInAppNotice() }
         card.onLift = { [weak self] in self?.liftInAppNotice() }
         card.onThrow = { [weak self] velocity in self?.leaveInAppNotice(.thrown(velocity: velocity), why: "swipe") }
@@ -242,7 +243,8 @@ extension BrowserViewController {
     /// moment first (docs/state-rules.md, "The in-app notice").
     private func speakInAppNotice(_ card: InAppNoticeCard, notice: InAppNotice) {
         // Felt only when its push would have been heard: the first of a run, never each one.
-        if notice.push.sounds { Haptic.tap.play(in: card) }
+        // A sticker's press is its own, played with its frames.
+        if notice.push.sounds, !card.playsItsOwnPress { Haptic.tap.play(in: card) }
         guard let label = card.accessibilityLabel else { return }
         // After what VoiceOver is saying, as the system's own notices are.
         UIAccessibility.post(notification: .announcement, argument: NSAttributedString(

@@ -230,6 +230,8 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
     private var timer: CFRunLoopTimer?
     private var color: MTLTexture?
     private var depth: MTLTexture?
+    /// The render thread: the press began, at this moment of the host clock.
+    private let onPress: @Sendable (Double) -> Void
     /// Main thread: it touched the page; it is out of sight.
     private let onContact: @MainActor @Sendable () -> Void
     private let onGone: @MainActor @Sendable () -> Void
@@ -238,10 +240,12 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
     #endif
 
     init(kit: NoticeStickerKit, motion: NoticeStickerMotion, picture: NoticeStickerPicture, stays: Double,
+         onPress: @escaping @Sendable (Double) -> Void,
          onContact: @escaping @MainActor @Sendable () -> Void, onGone: @escaping @MainActor @Sendable () -> Void) {
         self.kit = kit
         whole = stays
         state = Mutex(State(motion: motion, picture: picture, old: picture))
+        self.onPress = onPress
         self.onContact = onContact
         self.onGone = onGone
         super.init()
@@ -371,6 +375,7 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
         var picture: MTLTexture
         var old: MTLTexture
         var isFast = true
+        var began = false
         var touchedDown = false
         var isLast = false
         var name = "rest"
@@ -400,6 +405,7 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
                     if s.since == nil, s.give.to == 0 { s.since = time }
                 }
                 frame = made(.press(t), "press")
+                frame.began = start == nil
                 if t >= NoticeStickerMotion.contact, !s.hasTouchedDown {
                     s.hasTouchedDown = true
                     frame.touchedDown = true
@@ -462,6 +468,7 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
         #endif
         cb.present(update.drawable)
         cb.commit()
+        if frame.began { onPress(time) }
         if frame.touchedDown { DispatchQueue.main.async { [onContact] in MainActor.assumeIsolated { onContact() } } }
         if frame.isLast { DispatchQueue.main.async { [onGone] in MainActor.assumeIsolated { onGone() } } }
     }

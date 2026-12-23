@@ -90,6 +90,17 @@ nonisolated struct NoticeStickerMotion: Sendable {
         return nil
     }
 
+    /// How far from where it touched the sheet lies flat, `flat` (0 to 1) of the way through.
+    private static func front(_ flat: Float) -> Float { 60 * flat * flat + 440 * flat - 40 }
+
+    /// When its last edge sticks: the pressed-flat part reaches the corner furthest from where it
+    /// touched (`front`, solved for that distance). Seconds from the press's start.
+    var lastEdgeSticks: Double {
+        let furthest = simd_length(0.5 * sheet + abs(landsAt))
+        let flat = min((sqrt(440 * 440 + 240 * (furthest + 40)) - 440) / 120, 1)
+        return Self.contact + Double(flat) * (Self.pressed - Self.contact)
+    }
+
     /// How far the sheet reaches from its middle in direction `d`.
     private func edge(_ d: SIMD2<Float>) -> Float { simd_dot(abs(d), 0.5 * sheet - radius) + radius }
 
@@ -129,8 +140,7 @@ nonisolated struct NoticeStickerMotion: Sendable {
             u.light.w = Float(min(t / 0.05, 1))
             // Then pressed flat from where it touched, outward.
             let flat = Float(max(t - Self.contact, 0) / (Self.pressed - Self.contact))
-            let front: Float = flat * flat * 60 + flat * 440 - 40, high: Float = 8 * (1 - 0.6 * flat)
-            u.press = Self.four(landsAt, front, high)
+            u.press = Self.four(landsAt, Self.front(flat), 8 * (1 - 0.6 * flat))
             if flat >= 1 { u.press.w = 0 }
             size *= 1 - 0.006 * sin(.pi * min(flat * 1.4, 1))
             u.sheet.w = 24

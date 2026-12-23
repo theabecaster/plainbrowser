@@ -148,16 +148,15 @@ extension BrowserViewController {
         let onPage = !isShowingGallery
         // The phone bar draws the tabs slot as its grabber, not a button (`applyGrabber`).
         let tabsSlot = rules.tabsButton
-        // Beside the Duo's vertical bar, Messages filling the window rests nothing: each page
-        // button brings the page forward, then acts (`bringPageForwardForItsBar`; design lead,
-        // 2026-12-18, pending the owner). Until then they rested, dim.
+        // Beside the Duo's vertical bar, Messages filling the window rests the page's buttons, dim
+        // in their places (`ControlRules.barRestsForMessages`).
         let visibility: [PageButton: ControlVisibility] = [
-            .back: rules.back,
-            .forward: rules.forward,
+            .back: rules.resting(rules.back),
+            .forward: rules.resting(rules.forward),
             .messages: rules.messagesButton,
-            .tabs: tabsSlot,
-            .newTab: rules.newTab,
-            .more: rules.more,
+            .tabs: rules.resting(tabsSlot),
+            .newTab: rules.resting(rules.newTab),
+            .more: rules.resting(rules.more),
         ]
         let phoneBar = usesSingleRow
         var forwardInBar = ControlVisibility.hidden

@@ -58,8 +58,6 @@ import Testing
     }
 
     /// Selected while Messages is on screen: the side pane's section, or its full-screen surface.
-    /// The page's buttons never rest meanwhile: they bring the page forward, then act (design
-    /// lead, 2026-12-18): no rule of theirs reads Messages.
     @Test func theButtonIsSelectedWhileMessagesIsOnScreen() {
         var pane = Self.page()
         pane.usesTopBar = true
@@ -72,6 +70,45 @@ import Testing
         surface.isMessagesSurfaceOpen = true
         #expect(ControlRules(surface).messagesButtonSelected)
         #expect(!ControlRules(Self.page()).messagesButtonSelected)
+    }
+
+    /// Messages filling the window beside the Duo's vertical bar rests the page's buttons: one that
+    /// works is dim in its place, a dim one stays dim, a hidden one hidden. Messages stays on.
+    @Test func thePagesButtonsRestBesideMessages() {
+        var state = Self.page()
+        state.usesVerticalBar = true
+        state.canGoBack = true
+        let page = ControlRules(state)
+        #expect(!page.barRestsForMessages)
+        #expect(page.resting(page.back) == .shown)
+        #expect(page.resting(page.forward) == .dimmed)
+
+        state.isMessagesSurfaceOpen = true
+        let rules = ControlRules(state)
+        #expect(rules.barRestsForMessages)
+        for rule in [rules.back, rules.tabsButton, rules.newTab, rules.more] {
+            #expect(rule == .shown, "its own rule is as on the page")
+            #expect(rules.resting(rule) == .dimmed)
+        }
+        #expect(rules.resting(rules.forward) == .dimmed)
+        #expect(rules.resting(.hidden) == .hidden, "nothing comes in: the bar keeps its shape")
+        #expect(rules.messagesButton == .shown)
+        #expect(rules.messagesButtonSelected)
+    }
+
+    /// Unfolded, Messages is the side pane's, at Full Width too: the top bar's buttons work. On a
+    /// phone the surface hides the bar, so nothing rests there either.
+    @Test func onlyTheVerticalBarRestsForMessages() {
+        var open = Self.page()
+        open.usesTopBar = true
+        open.canShowSidePane = true
+        open.isSidePaneOpen = true
+        open.isMessagesInPane = true
+        #expect(!ControlRules(open).barRestsForMessages)
+        #expect(ControlRules(open).resting(.shown) == .shown)
+        var phone = Self.page()
+        phone.isMessagesSurfaceOpen = true
+        #expect(!ControlRules(phone).barRestsForMessages)
     }
 
     /// The start screen's shortcuts, without Messages: the bar's button is there.

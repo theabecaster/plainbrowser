@@ -4,7 +4,8 @@
 # within the wait, and a check that dies without a verdict goes on loudly. scripts/check.sh --lint
 # runs it (about 10 s).
 set -uo pipefail
-source "${0:A:h}/phone-gate.zsh"
+here=${0:A:h}
+source "$here/phone-gate.zsh"
 T=$(mktemp -d -t phone-gate-test) || exit 2
 trap 'rm -rf -- "$T"' EXIT
 bad=0
@@ -45,6 +46,34 @@ check "a verdict from another cut is never read" '[[ $(<$T/stale.rc) == 0 ]] && 
 
 run dead 'exit 7'
 check "a check that dies without a verdict goes on, loudly" '[[ $(<$T/dead.rc) == 0 ]] && grep -q "ended without a verdict (exit 7" $T/dead.out'
+
+# The phone check itself on made-up phones: a full one is not run (never failed) and nothing is
+# built for it; one with room, or one that does not say, goes on to the build (which ends at once).
+mkdir $T/bin
+print -r -- '#!/bin/sh
+case "$*" in *lockState*) exit 1 ;; esac' > $T/bin/xcrun
+print -r -- '#!/bin/sh
+echo "$*" > "$PHONE_TEST_BUILT"; exit 65' > $T/bin/xcodebuild
+print -r -- '#!/bin/sh
+echo "$PHONE_TEST_FREE"' > $T/bin/free
+print '#!/bin/sh' > $T/bin/xcodegen
+chmod +x $T/bin/*
+phone() {  # phone <name> <MB free>
+  PATH=$T/bin:$PATH PHONE_TEST_BUILT=$T/$1.built PHONE_TEST_FREE=$2 PLAIN_PHONE_FREE_CMD=$T/bin/free PLAIN_DEVICE=made-up \
+    zsh $here/../phone-check.sh --out $T/$1 --token t --no-reinstall > $T/$1.out 2>&1
+  print $? > $T/$1.rc
+}
+phone full 3
+check "a full phone is not run, says how much is free, and nothing is built" '[[ $(<$T/full.rc) == 3 && $(<$T/full/verdict) == "t away the test iPhone is full: 3 MB free" && ! -e $T/full.built ]]'
+run full-gate "cp $T/full/verdict \$1/verdict; sed -i '' \"s/^t /\$2 /\" \$1/verdict; exit 3"
+check "and the cut goes on, loudly" '[[ $(<$T/full-gate.rc) == 0 ]] && grep -q "!!! PHONE CHECK NOT RUN: the test iPhone is full: 3 MB free" $T/full-gate.out'
+phone room 1000
+check "a phone with room goes on to the build, without coverage" '[[ -e $T/room.built ]] && grep -q -- "-enableCodeCoverage NO" $T/room.built'
+phone silent ""
+check "so does a phone that does not say" '[[ -e $T/silent.built ]]'
+for plan in $here/../../PlainUITests/*.xctestplan; do
+  check "no coverage files from ${plan:t:r}" '[[ $(jq .defaultOptions.codeCoverage $plan) == false ]]'
+done
 
 print "phone gate: $( (( bad )) && print FAILED || print all passed)"
 exit $bad

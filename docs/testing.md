@@ -168,10 +168,12 @@ proves the hardware answered, from Debug's `-PlainHardwareProbe` counts:
 A crash or a failed check stops the upload, with the reason; the phone's crash reports, the
 evidence and the result bundle stay in `build/testflight-phone`. The phone away, locked or not
 paired, or no verdict in 10 minutes: the log says so loudly and the cut goes on, so a cut never hangs
-on the cable. On Xcode Cloud, which uploads by itself, the check is waited for before the cloud
-build starts. Each cut has a token, so a late run never answers another cut. A normal Plain Dev
-goes back on the phone after, read back by its build number; its account is never touched. The
-gate's self-test (`scripts/lib/phone-gate-test.zsh`) runs in `check.sh --lint`.
+on the cable. A phone with under 1 GB free is not run either: the log says how much is free.
+No build writes coverage files (every test plan has `codeCoverage` off): each launch left 5 MB in
+Plain Dev on the phone, 2.9 GB when it was full (2026-12-23). On Xcode Cloud, which uploads by
+itself, the check is waited for before the cloud build starts. Each cut has a token, so a late run
+never answers another cut. A normal Plain Dev goes back on the phone after, read back by its build
+number; its account is never touched. The gate's self-test (`scripts/lib/phone-gate-test.zsh`) runs in `check.sh --lint`.
 
 ## Flaky tests
 

@@ -51,14 +51,13 @@ import UIKit
         }
     }
 
-    /// The outline shrinks with the filled glyph during a turn, its hole does not: the two scales
-    /// undo each other all the way, a turn back from the middle too.
-    @Test func theHoleKeepsTheCirclesSizeWhileTheGlyphShrinks() {
+    /// The glyphs' size follows the circle's own spring, from where it stood to where it rests.
+    @Test func theGlyphShrinksWithTheCircle() {
         for (start, end) in [(CGFloat(1), CGFloat(0.8)), (0.85, 1)] {
-            let undone = OnCircle.undoing(from: start, to: end, over: 0.6)
-            #expect(abs(undone[0] * start - 1) < 0.0001 && abs(undone[60] * end - 1) < 0.001)
+            let scales = OnCircle.scales(from: start, to: end, over: 0.6)
+            #expect(abs(scales[0] - start) < 0.0001 && abs(scales[60] - end) < 0.001)
             let middle = start + (end - start) * CGFloat(Motion.optionTurn.value(target: 1.0, time: 0.3))
-            #expect(abs(undone[30] * middle - 1) < 0.0001)
+            #expect(abs(scales[30] - middle) < 0.0001)
         }
     }
 

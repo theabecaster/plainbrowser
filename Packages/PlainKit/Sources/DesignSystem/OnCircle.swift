@@ -228,23 +228,23 @@ public final class OnCircle: UIView {
         }
         guard onScale != 1 else { return }
         // The layers' own scale never changes: on, the outline is wholly masked; off, the filled one.
-        let end = isOn ? onScale : 1
-        for layer in [onGlyph.layer, offLook.layer] {
-            let spring = Self.spring("transform.scale", from: scale)
-            spring.toValue = end
-            layer.add(spring, forKey: "turnScale")
+        // Sampled, so the hole can undo the outline's scale exactly; and a spring with both its ends
+        // given shows its last one in a frame drawn before it begins (seen on iOS 27.2).
+        let duration = Self.spring("transform.scale", from: scale).settlingDuration
+        let scales = Self.scales(from: scale, to: isOn ? onScale : 1, over: duration)
+        for (layer, values) in [(onGlyph.layer, scales), (offLook.layer, scales), (ringHost, scales.map { 1 / $0 })] {
+            let turn = CAKeyframeAnimation(keyPath: "transform.scale")
+            turn.values = values
+            turn.duration = duration
+            turn.fillMode = .backwards
+            layer.add(turn, forKey: "turnScale")
         }
-        let undo = CAKeyframeAnimation(keyPath: "transform.scale")
-        undo.duration = Self.spring("transform.scale", from: scale).settlingDuration
-        undo.values = Self.undoing(from: scale, to: end, over: undo.duration)
-        undo.fillMode = .backwards
-        ringHost.add(undo, forKey: "turnScale")
     }
 
-    /// One over the scale `optionTurn` takes from `start` to `end`, in even steps.
-    static func undoing(from start: CGFloat, to end: CGFloat, over duration: TimeInterval) -> [CGFloat] {
+    /// The scale `optionTurn` takes from `start` to `end`, in even steps.
+    static func scales(from start: CGFloat, to end: CGFloat, over duration: TimeInterval) -> [CGFloat] {
         (0...60).map { step in
-            1 / (start + (end - start) * CGFloat(Motion.optionTurn.value(target: 1.0, time: duration * Double(step) / 60)))
+            start + (end - start) * CGFloat(Motion.optionTurn.value(target: 1.0, time: duration * Double(step) / 60))
         }
     }
 

@@ -42,9 +42,9 @@ final class FocusFadeTests: XCTestCase {
         return found
     }
 
-    private func checkFade(in view: UIView, change: () -> Void) async throws {
+    private func checkFade(in view: UIView, change: () -> Void) throws {
         try XCTSkipIf(Motion.prefersCrossfade, "Reduce Motion shows the change at once")
-        try await Task.sleep(for: .milliseconds(300))
+        CATransaction.flush()
         XCTAssertTrue(fades(under: view).isEmpty, "nothing fades at rest")
         change()
         let started = fades(under: view)
@@ -53,26 +53,26 @@ final class FocusFadeTests: XCTestCase {
         for fade in started {
             XCTAssertEqual(fade.duration, own.settlingDuration, accuracy: 0.001, "its own pace, not the list update's")
             XCTAssertEqual(fade.stiffness, own.stiffness, accuracy: 0.01)
+            XCTAssertEqual(fade.repeatCount, 0, "it runs once")
+            XCTAssertTrue(fade.isRemovedOnCompletion, "nothing stays on the layer")
         }
-        try await Task.sleep(for: .seconds(1))
-        XCTAssertTrue(fades(under: view).isEmpty, "the fade ends")
     }
 
-    func testTheRowsPlateFadesOnItsLayer() async throws {
+    func testTheRowsPlateFadesOnItsLayer() throws {
         let data = FakeSideTabs(count: 3, cached: true)
         let strip = TabStripViewController(dataSource: data)
         try show(strip, frame: CGRect(x: 0, y: 80, width: 951, height: 34))
-        try await checkFade(in: strip.view) {
+        try checkFade(in: strip.view) {
             data.focusedTabID = data.regularTabs[1].id
             strip.reloadTabs()
         }
     }
 
-    func testTheSidebarsMarkFadesOnItsLayer() async throws {
+    func testTheSidebarsMarkFadesOnItsLayer() throws {
         let data = FakeSideTabs(count: 3, cached: true)
         let sidebar = SideTabsViewController(dataSource: data)
         try show(sidebar, frame: CGRect(x: 0, y: 0, width: 300, height: 669))
-        try await checkFade(in: sidebar.view) {
+        try checkFade(in: sidebar.view) {
             data.focusedTabID = data.regularTabs[1].id
             sidebar.reloadTabs()
         }

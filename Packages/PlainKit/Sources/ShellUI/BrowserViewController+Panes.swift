@@ -916,6 +916,7 @@ extension BrowserViewController {
         keepTurnAnchors()
         session.pool.panesDidChange()
         tabsUI.swipe.resumeQueuedSteps()
+        showWaitingMicrophone()
     }
 }
 

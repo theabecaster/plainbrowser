@@ -15483,6 +15483,18 @@
      "text": "On iPad and the unfolded iPhone Duo, the address bar keeps its width after the Page Appearance card has shown."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "dictate",
+     "text": "The microphone in the search field comes back without restarting Plain."
+    }
+   ]
   }
  ]
 }

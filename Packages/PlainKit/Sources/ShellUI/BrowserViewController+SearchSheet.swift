@@ -218,6 +218,7 @@ extension BrowserViewController {
             focusUI.pendingSelection = nil
             if pill.textField.text == opened { pill.textField.selectAll(nil) }
         }
+        showWaitingMicrophone()
     }
 
     /// The close is over: the pill goes back to the resting layout, exactly where the motion
@@ -555,7 +556,7 @@ extension BrowserViewController {
         if !browse { focusUI.browseArmed = false }
         // Armed, Browse for Me stays in the field while typing, so what Return does is in sight.
         guard text.isEmpty || focusUI.browseArmed else { return pill.setAccessory(.none) }
-        let mic = dictation.isAvailable && text.isEmpty
+        let mic = dictation.isAvailable && text.isEmpty && !focusUI.microphoneWaits
         guard mic || browse else { return pill.setAccessory(.none) }
         pill.setAccessory(.options(mic: mic, browse: browse, armed: focusUI.browseArmed))
     }
@@ -568,6 +569,12 @@ extension BrowserViewController {
             updateFieldAccessory()
             // The field is in use: the default-browser ask gives way, as to typing.
             if focusUI.dictation.isListening { dropDefaultAskRow() }
+        }
+        dictation.onAvailable = { [weak self] in
+            // Closed: the next opening shows it from its first frame.
+            guard let self, isEditingAddress else { return }
+            focusUI.microphoneWaits = true
+            showWaitingMicrophone()
         }
         dictation.onText = { [weak self] text in
             guard let self, self.isEditingAddress else { return }
@@ -601,6 +608,17 @@ extension BrowserViewController {
         if dictation.script != nil { scriptDictationPermissions() }
         #endif
         dictation.prepare()
+    }
+
+    /// The microphone fades into the empty field once nothing moves it: the sheet's own motion, a
+    /// finger, a rotation or a fold. Called as each of them ends. The field keeps its size: its
+    /// options are the text's own business within it.
+    func showWaitingMicrophone() {
+        guard focusUI.microphoneWaits, sheetUI.morphInterval == nil, sheetUI.dragInterval == nil, !duo.isResizing
+        else { return }
+        focusUI.microphoneWaits = false
+        guard pill.textField.text?.isEmpty != false else { return }
+        Motion.crossfade(pill.textField, changes: { self.updateFieldAccessory() })
     }
 
     @objc private func fieldChangedByHand() { focusUI.dictation.stop() }

@@ -130,7 +130,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     private var cardBuilding = false
     /// Send was tapped while the card was being read: the wait for it, at most
     /// `FixedChoices.messagesCardSendWait`.
-    private var sendWait: Task<Void, Never>?
+    private(set) var sendWait: Task<Void, Never>?
     private var settleTask: Task<Void, Never>?
 
     override init(frame: CGRect) {
@@ -333,7 +333,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
 
     func textChanged(byHand: Bool) {
         revision += 1
-        sendsWhenRead = false
+        endWaitingSend()
         reconcileMentions()
         fitText()
         refresh(animated: byHand)
@@ -594,8 +594,20 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         didSet { sendButton.accessibilityValue = showsTaken ? MessagesWording.waitingToSend : nil }
     }
 
-    /// The chat is left: nothing goes later by itself. The items and the text stay.
-    func endWaitingSend() { sendsWhenRead = false }
+    /// The message changed, or its chat is left: nothing goes later by itself. The items and the
+    /// text stay. Who heard that it waits hears that it did not go.
+    func endWaitingSend() {
+        let told = showsTaken
+        sendsWhenRead = false
+        if told { UIAccessibility.post(notification: .announcement, argument: MessagesWording.notSent) }
+    }
+
+    /// What goes with the words changed: a Send that waits, for an item or for a link's card, is over.
+    private func endSendsThatWait() {
+        endWaitingSend()
+        sendWait?.cancel()
+        sendWait = nil
+    }
 
     /// After a send: an empty field, nothing above it.
     func reset() {
@@ -737,7 +749,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
             }
             attachments.append(draft)
         }
-        sendsWhenRead = false
+        endSendsThatWait()
         tray.show(attachments)
         setTray(shown: true)
         // The picked items take the place of a link's card: one or the other goes.
@@ -748,7 +760,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     func removeAttachment(_ id: UUID) {
         guard let draft = attachments.first(where: { $0.id == id }) else { return }
         attachments.removeAll { $0.id == id }
-        sendsWhenRead = false
+        endWaitingSend()
         onRemoveAttachment(draft)
         tray.show(attachments)
         if attachments.isEmpty { setTray(shown: false) }
@@ -780,13 +792,14 @@ final class ChatComposerView: UIView, UITextViewDelegate {
 
     func showReply(to author: String, text: String) {
         isEditingMessage = false
+        endSendsThatWait()
         contextRow.show(symbol: "arrowshape.turn.up.left.fill", title: author, detail: text)
         setContext(shown: true)
     }
 
     func showEditing(_ original: String) {
         isEditingMessage = true
-        sendsWhenRead = false
+        endWaitingSend()
         contextRow.show(symbol: "pencil", title: MessagesWording.editing, detail: original)
         sendButton.configuration?.image = UIImage(systemName: "checkmark")
         textView.dropPendingWords()
@@ -799,6 +812,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
 
     func clearContext() {
         isEditingMessage = false
+        endSendsThatWait()
         sendButton.configuration?.image = UIImage(glyph: .send)
         attachSlot.isHidden = isReadOnly || isHelpChat
         tray.isHidden = attachments.isEmpty
@@ -1112,7 +1126,8 @@ private final class ComposerTrayItem: UIView {
             let size = UILabel()
             size.font = .preferredFont(forTextStyle: .caption1)
             size.textColor = Palette.inkSecondary
-            size.text = MessagesWording.size(draft.byteSize)
+            // Not known before it is read; its line is there, so nothing moves.
+            size.text = draft.isReading ? " " : MessagesWording.size(draft.byteSize)
             let text = UIStackView(arrangedSubviews: [name, size])
             text.axis = .vertical
             text.spacing = 1

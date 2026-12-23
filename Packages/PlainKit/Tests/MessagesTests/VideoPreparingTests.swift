@@ -2,6 +2,7 @@ import AVFoundation
 import BrowserCore
 import Foundation
 @testable import Messages
+import MessagesCore
 import Testing
 
 /// A picked video made into what is sent (media-send-feel, part B).
@@ -10,7 +11,8 @@ struct VideoPreparingTests {
         let folder = FileManager.default.temporaryDirectory.appending(path: "video-preparing-\(UUID().uuidString)", directoryHint: .isDirectory)
         var file: URL { folder.appending(path: "clip.mov") }
 
-        /// `seconds` of moving noise at 60 frames a second: the hardest thing to make small.
+        /// `seconds` of moving noise at 60 frames a second, the hardest thing to make small, with a
+        /// tone, held upright as a phone's films are.
         init(seconds: Int, side: Int = 640) async throws {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let writer = try AVAssetWriter(outputURL: folder.appending(path: "clip.mov"), fileType: .mov)
@@ -21,11 +23,19 @@ struct VideoPreparingTests {
                 kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: side,
                 kCVPixelBufferHeightKey as String: side / 2,
             ])
+            input.transform = CGAffineTransform(rotationAngle: .pi / 2)
             writer.add(input)
-            #expect(writer.startWriting())
+            let sound = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 64_000,
+            ])
+            writer.add(sound)
+            try #require(writer.startWriting())
             writer.startSession(atSourceTime: .zero)
+            // All of it first, so the pictures never wait for it.
+            try #require(sound.append(Self.tone(seconds: seconds)))
+            sound.markAsFinished()
             for frame in 0 ..< seconds * 60 {
-                while !input.isReadyForMoreMediaData { await Task.yield() }
+                while !input.isReadyForMoreMediaData, writer.status == .writing { await Task.yield() }
                 var made: CVPixelBuffer?
                 CVPixelBufferCreate(nil, side, side / 2, kCVPixelFormatType_32BGRA, nil, &made)
                 let buffer = try #require(made)
@@ -34,16 +44,46 @@ struct VideoPreparingTests {
                     arc4random_buf(base, CVPixelBufferGetDataSize(buffer))
                 }
                 CVPixelBufferUnlockBaseAddress(buffer, [])
-                pixels.append(buffer, withPresentationTime: CMTime(value: Int64(frame), timescale: 60))
+                try #require(pixels.append(buffer, withPresentationTime: CMTime(value: Int64(frame), timescale: 60)))
             }
             input.markAsFinished()
             await writer.finishWriting()
+            try #require(writer.status == .completed)
+        }
+
+        /// A steady tone as one buffer of samples.
+        private static func tone(seconds: Int) throws -> CMSampleBuffer {
+            let count = seconds * 44_100
+            let wave = (0 ..< count).map { Int16(8_000 * sin(Double($0) * 2 * .pi * 440 / 44_100)) }
+            let bytes = count * 2
+            var block: CMBlockBuffer?
+            CMBlockBufferCreateWithMemoryBlock(
+                allocator: nil, memoryBlock: nil, blockLength: bytes, blockAllocator: nil, customBlockSource: nil, offsetToData: 0,
+                dataLength: bytes, flags: kCMBlockBufferAssureMemoryNowFlag, blockBufferOut: &block
+            )
+            let data = try #require(block)
+            _ = wave.withUnsafeBytes { CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: data, offsetIntoDestination: 0, dataLength: bytes) }
+            var kind = AudioStreamBasicDescription(
+                mSampleRate: 44_100, mFormatID: kAudioFormatLinearPCM, mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked,
+                mBytesPerPacket: 2, mFramesPerPacket: 1, mBytesPerFrame: 2, mChannelsPerFrame: 1, mBitsPerChannel: 16, mReserved: 0
+            )
+            var format: CMAudioFormatDescription?
+            CMAudioFormatDescriptionCreate(
+                allocator: nil, asbd: &kind, layoutSize: 0, layout: nil, magicCookieSize: 0, magicCookie: nil, extensions: nil,
+                formatDescriptionOut: &format
+            )
+            var made: CMSampleBuffer?
+            CMAudioSampleBufferCreateReadyWithPacketDescriptions(
+                allocator: nil, dataBuffer: data, formatDescription: try #require(format), sampleCount: count, presentationTimeStamp: .zero,
+                packetDescriptions: nil, sampleBufferOut: &made
+            )
+            return try #require(made)
         }
 
         deinit { try? FileManager.default.removeItem(at: folder) }
     }
 
-    @Test func aShrunkVideoKeepsItsLengthAndItsBitrate() async throws {
+    @Test func aShrunkVideoKeepsItsLengthItsSoundAndItsBitrate() async throws {
         guard #available(macOS 26.0, *) else { return }
         let clip = try await Clip(seconds: 4)
         let out = clip.folder.appending(path: "out.mp4")
@@ -53,6 +93,11 @@ struct VideoPreparingTests {
         #expect(try await track.load(.naturalSize) == CGSize(width: 320, height: 160))
         #expect(abs(CMTimeGetSeconds(try await made.load(.duration)) - 4) < 0.1)
         #expect(try await track.load(.nominalFrameRate) < 31)
+        // Upright still, and heard to its end.
+        let way = try await track.load(.preferredTransform)
+        #expect(abs(way.a) < 0.01 && abs(way.b - 1) < 0.01)
+        let voice = try #require(try await made.loadTracks(withMediaType: .audio).first)
+        #expect(abs(CMTimeGetSeconds(try await voice.load(.timeRange).duration) - 4) < 0.2)
         // Noise is the worst there is: a real clip runs closer to what was asked.
         #expect(try await track.load(.estimatedDataRate) < 600_000 * 1.25)
         #expect(MediaPreparer.size(of: out) < MediaPreparer.size(of: clip.file))
@@ -65,6 +110,29 @@ struct VideoPreparingTests {
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         await #expect(throws: MediaPreparer.Failure.unreadable) { _ = try await MediaPreparer.prepareVideo(words, into: out) }
         #expect(try FileManager.default.contentsOfDirectory(atPath: out.path).isEmpty)
+    }
+
+    /// The pictures stop in the middle: the sound, which waits for them in the writer, stops too
+    /// instead of waiting forever, and no half file stays.
+    @Test(.timeLimit(.minutes(1))) func whatStopsHalfWayStopsWhole() async throws {
+        guard #available(macOS 26.0, *) else { return }
+        let clip = try await Clip(seconds: 4)
+        let out = clip.folder.appending(path: "half.mp4")
+        await #expect(throws: CancellationError.self) {
+            // Told from the pictures' own task, past the first of them.
+            try await VideoShrinker.shrink(AVURLAsset(url: clip.file), to: out, fit: VideoFit(longSide: 320, bitrate: 600_000)) { done in
+                if done > 0.3 { withUnsafeCurrentTask { $0?.cancel() } }
+            }
+        }
+        #expect(!FileManager.default.fileExists(atPath: out.path))
+    }
+
+    /// The largest file that is let through as it is, sealed, is exactly the server's limit.
+    @Test func theRoomForSealingIsWhatSealingTakes() {
+        let largest = FixedChoices.messagesVideoMaxBytes - Int(FixedChoices.messagesSealingRoom)
+        #expect(AttachmentCipher.sealedLength(plaintextLength: largest) == FixedChoices.messagesVideoMaxBytes)
+        #expect(VideoFit.canSend(seconds: 3600, bytes: Int64(largest)))
+        #expect(!VideoFit.canSend(seconds: 3600, bytes: Int64(largest) + 1))
     }
 
     /// The × on a video being made smaller: the work ends as cancelled, never as "too large".
@@ -85,6 +153,8 @@ struct VideoPreparingTests {
         }
         #expect(MediaPreparer.isInterruption(error(AVError.Code.operationInterrupted.rawValue)))
         #expect(MediaPreparer.isInterruption(error(AVError.Code.unknown.rawValue, under: error(AVError.Code.operationInterrupted.rawValue))))
+        let several = NSError(domain: "export", code: 1, userInfo: [NSMultipleUnderlyingErrorsKey: [error(AVError.Code.operationInterrupted.rawValue)]])
+        #expect(MediaPreparer.isInterruption(several))
         #expect(!MediaPreparer.isInterruption(error(AVError.Code.decodeFailed.rawValue)))
         #expect(!MediaPreparer.isInterruption(MediaPreparer.Failure.tooLarge))
         #expect(!MediaPreparer.isInterruption(CancellationError()))

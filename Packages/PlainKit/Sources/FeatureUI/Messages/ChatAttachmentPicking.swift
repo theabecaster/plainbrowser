@@ -75,7 +75,6 @@ final class ChatAttachmentPicking: NSObject {
     private struct Pick {
         var kind: ChatAttachmentDraft.Kind
         var name = ""
-        var byteSize: Int64 = 0
         var read: @Sendable (PickLoad) async throws(PickRefusal) -> ChatAttachmentDraft
     }
 
@@ -94,7 +93,7 @@ final class ChatAttachmentPicking: NSObject {
             let id = UUID()
             return ChatAttachmentDraft(
                 id: id, kind: pick.kind, file: Self.folder.appending(path: id.uuidString).appending(path: "reading"), name: pick.name,
-                byteSize: pick.byteSize, isReading: true
+                isReading: true
             )
         }
         for place in places { loads[place.id] = PickLoad() }
@@ -117,16 +116,18 @@ final class ChatAttachmentPicking: NSObject {
                 }
             }
             let read = pick.read
+            let work = Task.detached(priority: .userInitiated) { () -> (Result<ChatAttachmentDraft, PickRefusal>, UIImage?) in
+                do throws(PickRefusal) {
+                    var draft = try await read(load)
+                    draft.id = id
+                    return (.success(draft), draft.thumb.flatMap { ChatPictures.decodeSmall($0, maxPixels: Int(FixedChoices.messagesTrayThumb * 3)) })
+                } catch {
+                    return (.failure(error), nil)
+                }
+            }
+            load.onCancel = { work.cancel() }
             Task { [weak self] in
-                let (result, picture) = await Task.detached(priority: .userInitiated) { () -> (Result<ChatAttachmentDraft, PickRefusal>, UIImage?) in
-                    do throws(PickRefusal) {
-                        var draft = try await read(load)
-                        draft.id = id
-                        return (.success(draft), draft.thumb.flatMap { ChatPictures.decodeSmall($0, maxPixels: Int(FixedChoices.messagesTrayThumb * 3)) })
-                    } catch {
-                        return (.failure(error), nil)
-                    }
-                }.value
+                let (result, picture) = await work.value
                 left -= 1
                 if left == 0 { Signposts.signposter.endInterval(Signposts.messagesPick, interval) }
                 guard let self, self.loads.removeValue(forKey: id) != nil else {
@@ -192,6 +193,7 @@ final class ChatAttachmentPicking: NSObject {
             if move { try FileManager.default.moveItem(at: source, to: target) } else { try FileManager.default.copyItem(at: source, to: target) }
             return target
         } catch {
+            try? FileManager.default.removeItem(at: folder)
             return nil
         }
     }
@@ -281,7 +283,7 @@ final class ChatAttachmentPicking: NSObject {
     }
 
     /// A file the server can never take: refused at the pick, with one line.
-    nonisolated static func fits(_ bytes: Int64) -> Bool { bytes <= Int64(FixedChoices.messagesVideoMaxBytes) - 65_536 }
+    nonisolated static func fits(_ bytes: Int64) -> Bool { bytes <= Int64(FixedChoices.messagesVideoMaxBytes) - FixedChoices.messagesSealingRoom }
 }
 
 /// Why an item was left out, in the words shown.
@@ -294,24 +296,32 @@ nonisolated final class PickLoad: @unchecked Sendable {
     private var progress: Progress?
     private var watch: NSKeyValueObservation?
     private var told = 0.0
-    private var isCancelled = false
+    private var cancelled = false
     /// Set before the load starts.
     var onProgress: (@Sendable (Double) -> Void)?
+    /// Stops what reads it. Set on the main thread, where `cancel` is called too.
+    var onCancel: (@Sendable () -> Void)?
+
+    /// Its place went: each step of the reading asks before it starts.
+    var isCancelled: Bool { lock.withLock { cancelled } }
 
     /// Follows the system's own progress, told in steps of a hundredth at least.
     func follow(_ progress: Progress) {
         let watch = progress.observe(\.fractionCompleted) { [weak self] progress, _ in self?.moved(to: progress.fractionCompleted) }
         let late = lock.withLock {
+            guard !cancelled else { return true }
             self.progress = progress
             self.watch = watch
-            return isCancelled
+            return false
         }
-        if late { progress.cancel() }
+        guard late else { return }
+        watch.invalidate()
+        progress.cancel()
     }
 
     private func moved(to done: Double) {
         let tell = lock.withLock {
-            guard !isCancelled, done - told >= 0.01 else { return false }
+            guard !cancelled, done - told >= 0.01 else { return false }
             told = done
             return true
         }
@@ -319,12 +329,15 @@ nonisolated final class PickLoad: @unchecked Sendable {
     }
 
     func cancel() {
-        let running = lock.withLock {
-            isCancelled = true
-            watch = nil
-            return progress
+        let (running, watch) = lock.withLock {
+            cancelled = true
+            defer { (self.progress, self.watch) = (nil, nil) }
+            return (self.progress, self.watch)
         }
+        // Outside the lock: a progress that moves right now holds its own and wants this one.
+        watch?.invalidate()
         running?.cancel()
+        onCancel?()
     }
 }
 
@@ -395,12 +408,12 @@ extension ChatAttachmentPicking {
         var kept: URL? = await withCheckedContinuation { continuation in
             // The provider's file lives only inside the handler: copied there.
             load.follow(provider.loadFileRepresentation(forTypeIdentifier: (video ? UTType.movie : .image).identifier) { url, _ in
-                continuation.resume(returning: url.flatMap { Self.keep($0) })
+                continuation.resume(returning: load.isCancelled ? nil : url.flatMap { Self.keep($0) })
             })
         }
-        if kept == nil, !video { kept = await imageData(from: provider) }
+        if kept == nil, !video, !load.isCancelled { kept = await imageData(from: provider, load: load) }
         guard let kept else { throw PickRefusal(line: MessagesWording.couldNotRead) }
-        guard let draft = video ? await videoDraft(kept) : await PhotoReading.shared.draft(kept) else {
+        guard !load.isCancelled, let draft = video ? await videoDraft(kept) : await PhotoReading.shared.draft(kept) else {
             try? FileManager.default.removeItem(at: kept.deletingLastPathComponent())
             throw PickRefusal(line: MessagesWording.couldNotRead)
         }
@@ -410,16 +423,16 @@ extension ChatAttachmentPicking {
     /// Photos are decoded one at a time: ten large ones at once would take the memory of ten.
     private actor PhotoReading {
         static let shared = PhotoReading()
-        func draft(_ file: URL) -> ChatAttachmentDraft? { photoDraft(file) }
+        func draft(_ file: URL) -> ChatAttachmentDraft? { ChatAttachmentPicking.photoDraft(file) }
     }
 
     /// A pasted picture that comes as data only (no file): written once, under its own type's name.
-    private nonisolated static func imageData(from provider: NSItemProvider) async -> URL? {
+    private nonisolated static func imageData(from provider: NSItemProvider, load: PickLoad) async -> URL? {
         guard let identifier = provider.registeredTypeIdentifiers.first(where: { UTType($0)?.conforms(to: .image) == true }) else { return nil }
         let data: Data? = await withCheckedContinuation { continuation in
-            _ = provider.loadDataRepresentation(forTypeIdentifier: identifier) { data, _ in continuation.resume(returning: data) }
+            load.follow(provider.loadDataRepresentation(forTypeIdentifier: identifier) { data, _ in continuation.resume(returning: data) })
         }
-        guard let data, !data.isEmpty, let folder = newFolder() else { return nil }
+        guard !load.isCancelled, let data, !data.isEmpty, let folder = newFolder() else { return nil }
         let file = folder.appending(path: "Image").appendingPathExtension(UTType(identifier)?.preferredFilenameExtension ?? "jpg")
         guard (try? data.write(to: file)) != nil else {
             try? FileManager.default.removeItem(at: folder)
@@ -464,17 +477,27 @@ extension ChatAttachmentPicking: UIImagePickerControllerDelegate, UINavigationCo
     func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
         picker.dismiss(animated: true)
         if let movie = info[.mediaURL] as? URL {
-            let kept = Self.keep(movie)
+            // The camera's own file goes with the camera: moved now, which copies nothing.
+            let kept = Self.keep(movie, move: true)
             begin([Pick(kind: .video) { (_) async throws(PickRefusal) in
-                guard let kept, let draft = await Self.videoDraft(kept) else { throw PickRefusal(line: MessagesWording.couldNotRead) }
+                guard let kept else { throw PickRefusal(line: MessagesWording.couldNotRead) }
+                guard let draft = await Self.videoDraft(kept) else {
+                    try? FileManager.default.removeItem(at: kept.deletingLastPathComponent())
+                    throw PickRefusal(line: MessagesWording.couldNotRead)
+                }
                 return try Self.sendable(draft)
             }])
         } else if let image = info[.originalImage] as? UIImage {
             begin([Pick(kind: .photo) { (_) async throws(PickRefusal) in
                 // Written once as JPEG here (the engine makes the sent size from it).
-                let file = Self.newFolder()?.appending(path: "Photo.jpg")
-                guard let file, let data = image.jpegData(compressionQuality: 0.92), (try? data.write(to: file)) != nil, let draft = Self.photoDraft(file)
-                else { throw PickRefusal(line: MessagesWording.couldNotRead) }
+                guard let data = image.jpegData(compressionQuality: 0.92), let folder = Self.newFolder() else {
+                    throw PickRefusal(line: MessagesWording.couldNotRead)
+                }
+                let file = folder.appending(path: "Photo.jpg")
+                guard (try? data.write(to: file)) != nil, let draft = Self.photoDraft(file) else {
+                    try? FileManager.default.removeItem(at: folder)
+                    throw PickRefusal(line: MessagesWording.couldNotRead)
+                }
                 return draft
             }])
         }
@@ -502,7 +525,7 @@ extension ChatAttachmentPicking: UIDocumentPickerDelegate {
             case .photo: .photo
             case nil: .file
             }
-            return Pick(kind: kind, name: url.lastPathComponent, byteSize: Self.size(of: url)) { (_) async throws(PickRefusal) in try await Self.draft(ofFile: url) }
+            return Pick(kind: kind, name: url.lastPathComponent) { (_) async throws(PickRefusal) in try await Self.draft(ofFile: url) }
         })
         if let picker { closed(picker) } else { onClosed() }
     }

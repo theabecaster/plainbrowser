@@ -34,13 +34,10 @@ enum MediaPreparer {
     /// iOS took the encoder away (Plain left the screen, a call), its media services restarted, or
     /// memory was short. Anything else is the file's own fault and would fail again.
     static func isInterruption(_ error: any Error) -> Bool {
-        var next: NSError? = error as NSError
-        while let error = next {
-            // operationInterrupted, sessionWasInterrupted, mediaServicesWereReset, outOfMemory
-            if error.domain == AVFoundationErrorDomain, [-11847, -11818, -11819, -11801].contains(error.code) { return true }
-            next = error.userInfo[NSUnderlyingErrorKey] as? NSError
-        }
-        return false
+        let error = error as NSError
+        // operationInterrupted, sessionWasInterrupted, mediaServicesWereReset, outOfMemory
+        if error.domain == AVFoundationErrorDomain, [-11847, -11818, -11819, -11801].contains(error.code) { return true }
+        return error.underlyingErrors.contains(where: isInterruption)
     }
 
     // MARK: Photos
@@ -125,16 +122,24 @@ enum MediaPreparer {
     ) async throws -> Prepared {
         try Task.checkCancellation()
         let asset = AVURLAsset(url: source)
-        guard let track = try? await asset.loadTracks(withMediaType: .video).first,
-              let (natural, transform) = try? await track.load(.naturalSize, .preferredTransform)
-        else { throw Failure.unreadable }
+        let natural: CGSize, transform: CGAffineTransform
+        do {
+            guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw Failure.unreadable }
+            (natural, transform) = try await track.load(.naturalSize, .preferredTransform)
+        } catch {
+            try Task.checkCancellation()
+            if isInterruption(error) { throw error }
+            throw Failure.unreadable
+        }
         let thumbImage = await firstFrame(asset)
         let out = directory.appending(path: Self.name("mp4"))
+        // The file is the caller's only once everything went well.
+        var isMade = false
+        defer { if !isMade { try? FileManager.default.removeItem(at: out) } }
         do {
             try await compress(asset, sourceBytes: size(of: source), to: out, progress: progress)
         } catch {
-            try? FileManager.default.removeItem(at: out)
-            if Task.isCancelled { throw CancellationError() }
+            try Task.checkCancellation()
             throw error
         }
         let result = AVURLAsset(url: out)
@@ -151,6 +156,8 @@ enum MediaPreparer {
             w = Int(abs(shown.width).rounded())
             h = Int(abs(shown.height).rounded())
         }
+        try Task.checkCancellation()
+        isMade = true
         return Prepared(
             file: out, mimeType: "video/mp4", width: max(1, w), height: max(1, h),
             durationMs: UInt64(max(0, seconds.isFinite ? seconds : 0) * 1000), thumb: thumbImage.flatMap(thumb(of:)), byteSize: size(of: out)
@@ -162,16 +169,22 @@ enum MediaPreparer {
     }
 
     private static func compress(_ asset: AVURLAsset, sourceBytes: Int, to out: URL, progress: @escaping @Sendable (Double) -> Void) async throws {
+        let seconds = CMTimeGetSeconds(try await asset.load(.duration))
         // The system's 720p, whenever its own estimate says it fits: most videos.
         if let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPreset1280x720) {
             let estimate = (try? await session.estimatedOutputFileLengthInBytes) ?? 0
-            if Double(estimate) <= Double(FixedChoices.messagesVideoMaxBytes) * FixedChoices.messagesVideoFill {
+            // 0 is "unknown": then only a video so short that no 720p of it could be too large.
+            let isSmall = if estimate > 0 {
+                Double(estimate) <= Double(FixedChoices.messagesVideoMaxBytes) * FixedChoices.messagesVideoFill
+            } else {
+                VideoFit.plan(seconds: seconds)?.bitrate == FixedChoices.messagesVideoSteps[0].most
+            }
+            if isSmall {
                 try await export(session, to: out, progress: progress)
                 if fits(out) { return }
                 try? FileManager.default.removeItem(at: out)
             }
         }
-        let seconds = CMTimeGetSeconds(try await asset.load(.duration))
         if #available(macOS 26.0, *), var fit = VideoFit.plan(seconds: seconds) {
             // An encoder that ran over gets what it missed by, once.
             for _ in 0..<2 {

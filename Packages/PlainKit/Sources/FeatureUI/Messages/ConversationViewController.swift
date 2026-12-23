@@ -757,7 +757,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             let kept = Set(self.composer.attachments.map(\.id))
             let out = places.filter { !kept.contains($0.id) }
             for place in out { self.picking.cancel(place.id) }
-            if !out.isEmpty { self.host?.conversation(self, say: MessagesWording.tooMany) }
+            if !out.isEmpty, !self.composer.isReadOnly, !self.composer.isEditingMessage { self.host?.conversation(self, say: MessagesWording.tooMany) }
         }
         picking.onProgress = { [weak self] id, done in self?.composer.setReadProgress(done, of: id) }
         picking.onRead = { [weak self] draft, picture in self?.composer.fillAttachment(draft, picture: picture) }
@@ -882,6 +882,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        // Not only once it is gone: an item could come in while the chat slides away.
+        composer.endWaitingSend()
         openWhenHere = nil
         openingFile = nil
         teamActions += 1

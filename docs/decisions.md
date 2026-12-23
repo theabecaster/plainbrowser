@@ -21104,8 +21104,9 @@ item was read, and a video over about eight minutes was prepared for minutes and
 - **Send tapped while an item is still read counts.** The message goes when the last item is here,
   because its bubble must arrive in its final shape and an item not read has none. Send stays lit and
   held in, and VoiceOver says "Waiting to send".
-- **Any change ends that wait and lights Send again:** typing, an item added, taken off or failed, and
-  leaving the chat. Nothing goes later from a chat the person left.
+- **Any change ends that wait and lights Send again:** typing, an item added, taken off or failed, a
+  reply begun or ended, and leaving the chat, from the moment it begins to slide away. Nothing goes later
+  from a chat the person left. Who heard "Waiting to send" hears "Not sent".
 - **Nothing shows for the first 100 ms** (`messagesReadingLookDelay`): a photo on the phone is mostly
   here sooner, and a look that comes and goes is a flicker.
 - **A long video's size and bitrate come from its length** (`VideoFit`). The system's exporter does not

@@ -130,27 +130,58 @@ import UniformTypeIdentifiers
         #expect(made.refused == MessagesWording.couldNotRead)
     }
 
-    /// Every item has its place before any is read, in the order picked, and Send waits for them.
-    @Test func itemsHaveTheirPlacesAtOnceAndSendWaitsForThem() async {
+    /// A picture whose provider hands it over only when the test says so.
+    private final class Held: @unchecked Sendable {
+        let provider = NSItemProvider()
+        private let asked = AsyncStream<@Sendable (Data?, (any Error)?) -> Void>.makeStream()
+
+        init(_ type: UTType = .png) {
+            provider.registerDataRepresentation(forTypeIdentifier: type.identifier, visibility: .all) { [asked] done in
+                asked.continuation.yield(done)
+                return Progress(totalUnitCount: 1)
+            }
+        }
+
+        /// Returns once it is asked for, with the way to hand it over.
+        func whenAsked() async -> (@Sendable (Data?, (any Error)?) -> Void)? {
+            for await done in asked.stream { return done }
+            return nil
+        }
+    }
+
+    /// Every item has its place before any is read, in the order picked. The second is here first
+    /// and waits in its own place; Send, tapped three times meanwhile, goes once, with both.
+    @Test(.timeLimit(.minutes(1))) func itemsHaveTheirPlacesAtOnceAndSendWaitsForThem() async throws {
         let composer = ChatComposerView(frame: CGRect(x: 0, y: 0, width: 390, height: 120))
         let picking = ChatAttachmentPicking()
+        defer { withExtendedLifetime(picking) {} }
+        let first = Held(), second = Held()
+        let (came, come) = AsyncStream<UUID>.makeStream()
+        var sends: [[ChatAttachmentDraft]] = []
+        composer.onSendAttachments = { _, drafts in sends.append(drafts) }
         picking.onPlaces = { composer.addAttachments($0) }
-        picking.onRead = { composer.fillAttachment($0, picture: $1) }
-        var sends = 0
-        var places: [ChatAttachmentDraft] = []
-        let went = await withCheckedContinuation { (sent: CheckedContinuation<[ChatAttachmentDraft], Never>) in
-            composer.onSendAttachments = { _, drafts in
-                sends += 1
-                if sends == 1 { sent.resume(returning: drafts) }
-            }
-            picking.take([Self.provider(Self.png(10, 20), .png), Self.provider(Self.png(30, 10), .png)], limit: 10, source: "paste")
-            places = composer.attachments
-            #expect(places.count == 2 && places.allSatisfy(\.isReading), "in the same turn as the pick")
-            composer.send()
-            #expect(sends == 0 && composer.sendsWhenRead)
+        picking.onRead = {
+            composer.fillAttachment($0, picture: $1)
+            come.yield($0.id)
         }
+        picking.onLeftOut = { come.yield($0) }
+        picking.take([first.provider, second.provider], limit: 10, source: "paste")
+        let places = composer.attachments
+        #expect(places.count == 2 && places.allSatisfy(\.isReading), "in the same turn as the pick")
+        for _ in 0 ..< 3 { composer.send() }
+        #expect(sends.isEmpty && composer.sendsWhenRead)
+
+        var arrivals = came.makeAsyncIterator()
+        try #require(await second.whenAsked())(Self.png(30, 10), nil)
+        #expect(await arrivals.next() == places[1].id)
+        #expect(composer.attachments.map(\.id) == places.map(\.id) && composer.attachments.map(\.isReading) == [true, false])
+        #expect(sends.isEmpty && composer.sendsWhenRead)
+        try #require(await first.whenAsked())(Self.png(10, 20), nil)
+        #expect(await arrivals.next() == places[0].id)
+
+        let went = try #require(sends.first)
         defer { Self.remove(went) }
-        #expect(sends == 1 && went.map(\.id) == places.map(\.id) && !went.contains(where: \.isReading))
+        #expect(sends.count == 1 && went.map(\.id) == places.map(\.id) && !went.contains(where: \.isReading))
         #expect((went[0].aspect ?? 0) < 1 && (went[1].aspect ?? 0) > 1)
         #expect(went.allSatisfy { composer.trayPicture(of: $0.id) != nil }, "their pictures are ready as they go")
     }
@@ -162,7 +193,7 @@ import UniformTypeIdentifiers
     }
 
     /// A composer whose Send was tapped with a caption and one item still on its way.
-    private func waiting(_ places: [ChatAttachmentDraft], sent: @escaping () -> Void) -> ChatComposerView {
+    private func waiting(_ places: [ChatAttachmentDraft], sent: @escaping @MainActor () -> Void) -> ChatComposerView {
         let composer = ChatComposerView(frame: CGRect(x: 0, y: 0, width: 390, height: 120))
         composer.onSendAttachments = { _, _ in sent() }
         composer.text = "Caption"
@@ -193,11 +224,15 @@ import UniformTypeIdentifiers
     }
 
     /// Whatever ends the wait lights Send again in the same step, and nothing goes by itself after:
-    /// typing, another item, an item taken off or one that failed, and leaving the chat.
-    @Test(arguments: ["typing", "added", "removed", "left"]) func whatEndsTheWaitLightsSendAgain(_ change: String) {
+    /// typing, another item, an item taken off (or one that failed), a reply begun or ended, an
+    /// edit, and leaving the chat; before the button is held in and after.
+    @Test(arguments: ["typing", "added", "removed", "reply", "reply ended", "editing", "left"], [false, true])
+    func whatEndsTheWaitLightsSendAgain(_ change: String, held: Bool) async {
         var sent = 0
         let places = [Self.place(), Self.place(.photo)]
         let composer = waiting(places) { sent += 1 }
+        if held { await composer.takenLook?.value }
+        #expect(composer.showsTaken == held)
         var kept = places.map(\.id)
         switch change {
         case "typing":
@@ -209,6 +244,12 @@ import UniformTypeIdentifiers
         case "removed":
             composer.removeAttachment(places[1].id)
             kept.removeLast()
+        case "reply":
+            composer.showReply(to: "Ana", text: "Which one?")
+        case "reply ended":
+            composer.clearContext()
+        case "editing":
+            composer.showEditing("Caption")
         default:
             composer.endWaitingSend()
         }
@@ -219,40 +260,72 @@ import UniformTypeIdentifiers
             composer.fillAttachment(ChatAttachmentDraft(id: id, kind: .photo, file: URL(filePath: "/nowhere/photo.jpg"), name: "photo.jpg"), picture: nil)
         }
         #expect(sent == 0)
+        if change == "editing" { composer.clearContext() }
         composer.send()
         #expect(sent == 1)
     }
 
-    @Test func anItemWhosePlaceWentIsDropped() async throws {
-        let before = Set((try? FileManager.default.contentsOfDirectory(atPath: ChatAttachmentPicking.folder.path)) ?? [])
-        let picking = ChatAttachmentPicking()
-        var heard = false
-        picking.onPlaces = { places in places.forEach { picking.cancel($0.id) } }
-        picking.onRead = { _, _ in heard = true }
-        picking.onLeftOut = { _ in heard = true }
-        picking.onRefused = { _ in heard = true }
-        picking.take([Self.provider(Self.png(77, 33), .png)], limit: 10, source: "paste")
-        picking.onPlaces = { _ in }
-        // One taken off while it is being read: its copy is deleted.
-        var place: UUID?
-        picking.onPlaces = { place = $0.first?.id }
-        picking.take([Self.provider(Self.png(77, 33), .png)], limit: 10, source: "paste")
-        picking.cancel(try #require(place))
-        try? await Task.sleep(for: .milliseconds(500))
-        #expect(!heard, "nothing for the tray, nothing said")
-        // Its copy goes (off the main thread): no new folder holds the 77 x 33 picture.
-        func left() -> [String] {
-            let after = Set((try? FileManager.default.contentsOfDirectory(atPath: ChatAttachmentPicking.folder.path)) ?? [])
-            return after.subtracting(before).filter { name in
-                let files = (try? FileManager.default.contentsOfDirectory(atPath: ChatAttachmentPicking.folder.appending(path: name).path)) ?? []
-                return files.contains { file in
-                    UIImage(contentsOfFile: ChatAttachmentPicking.folder.appending(path: name).appending(path: file).path)?.size == CGSize(width: 77, height: 33)
-                }
-            }
+    /// Send waits for a link's card, and a photo is picked meanwhile: the card's tap is over, so
+    /// the words never go without the photo.
+    @Test(.timeLimit(.minutes(1))) func anItemEndsASendThatWaitsForACard() async throws {
+        let composer = ChatComposerView(frame: CGRect(x: 0, y: 0, width: 390, height: 120))
+        let (open, opened) = AsyncStream<Void>.makeStream()
+        composer.cardProvider = { _, _ in
+            for await _ in open { break }
+            return nil
         }
-        // A background task: slow to start while other suites run.
-        for _ in 0 ..< 200 where !left().isEmpty { try? await Task.sleep(for: .milliseconds(50)) }
-        #expect(left().isEmpty)
+        var sent = 0
+        composer.onSend = { _, _ in sent += 1 }
+        composer.onSendAttachments = { _, _ in sent += 1 }
+        composer.text = "https://example.com/a"
+        composer.send()
+        let wait = try #require(composer.sendWait)
+        composer.addAttachments([Self.place(.photo)])
+        #expect(composer.sendWait == nil && wait.isCancelled)
+        opened.finish()
+        await wait.value
+        #expect(sent == 0 && composer.text == "https://example.com/a" && composer.attachments.count == 1)
+    }
+
+    /// Taken off while its picture is on the way: what still comes is not kept, and the tray and
+    /// the person hear nothing of it.
+    @Test(.timeLimit(.minutes(1))) func anItemWhosePlaceWentIsDropped() async throws {
+        // As the picker reads it: nothing comes back, and no folder of it stays.
+        let held = Held()
+        let load = PickLoad()
+        let provider = held.provider
+        let reading = Task { () -> Bool in (try? await ChatAttachmentPicking.mediaDraft(from: provider, load: load)) == nil }
+        let done = try #require(await held.whenAsked())
+        load.cancel()
+        done(Self.png(77, 33), nil)
+        #expect(await reading.value)
+        let folder = ChatAttachmentPicking.folder
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        #expect(!names.contains { name in
+            let files = (try? FileManager.default.contentsOfDirectory(atPath: folder.appending(path: name).path)) ?? []
+            return files.contains { UIImage(contentsOfFile: folder.appending(path: name).appending(path: $0).path)?.size == CGSize(width: 77, height: 33) }
+        })
+
+        // And by the picker: one the tray had no room for, beside one it took.
+        let picking = ChatAttachmentPicking()
+        defer { withExtendedLifetime(picking) {} }
+        let (came, come) = AsyncStream<UUID>.makeStream()
+        var places: [UUID] = []
+        var said = false
+        picking.onPlaces = {
+            places = $0.map(\.id)
+            picking.cancel(places[0])
+        }
+        picking.onRead = { draft, _ in
+            Self.remove([draft])
+            come.yield(draft.id)
+        }
+        picking.onLeftOut = { come.yield($0) }
+        picking.onRefused = { _ in said = true }
+        picking.take([Self.provider(Self.png(77, 33), .png), Self.provider(Self.png(), .png)], limit: 10, source: "paste")
+        var arrivals = came.makeAsyncIterator()
+        #expect(await arrivals.next() == places[1])
+        #expect(!said)
     }
 
     @Test func otherKindsAndNothingDoNothing() async throws {

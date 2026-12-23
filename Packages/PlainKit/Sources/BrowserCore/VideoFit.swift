@@ -51,6 +51,7 @@ extension FixedChoices {
     public static let messagesVideoSoundBitrate = 96_000
     /// How much of the limit a chosen bitrate aims for: encoders run a few percent over.
     public static let messagesVideoFill = 0.92
-    /// What encrypting adds to a file, with room to spare.
-    public static let messagesSealingRoom: Int64 = 65_536
+    /// What encrypting adds to the largest file that fits: 16 bytes for each of its 1,600 chunks
+    /// (`AttachmentCipher.sealedLength`; a test holds the two together).
+    public static let messagesSealingRoom: Int64 = 25_600
 }

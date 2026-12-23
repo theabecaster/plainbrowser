@@ -33,7 +33,7 @@ enum VideoShrinker {
             AVVideoCompressionPropertiesKey: [
                 AVVideoAverageBitRateKey: fit.bitrate, AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
                 AVVideoMaxKeyFrameIntervalDurationKey: 2, AVVideoAllowFrameReorderingKey: true,
-            ],
+            ] as [String: Any],
         ])
         picture.transform = transform
         picture.expectsMediaDataInRealTime = false
@@ -52,23 +52,31 @@ enum VideoShrinker {
             AVEncoderBitRateKey: FixedChoices.messagesVideoSoundBitrate,
         ])
         voice.expectsMediaDataInRealTime = false
-        let heard = sound.map { reader.outputProvider(for: $0) }
-        let written = sound == nil ? nil : writer.inputReceiver(for: voice)
+        // Never sent without its sound by surprise: one that can't be read or written says so.
+        if let sound, !reader.canAdd(sound) || !writer.canAdd(voice) { throw MediaPreparer.Failure.unreadable }
+        let heard: Source? = if let sound { reader.outputProvider(for: sound) } else { nil }
+        let written: AVAssetWriterInput.SampleBufferReceiver? = if sound != nil { writer.inputReceiver(for: voice) } else { nil }
 
         try reader.start()
         try writer.start()
         writer.startSession(atSourceTime: .zero)
         do {
-            // Both at once: the writer weaves them, and waits for the one that is behind.
+            // Both at once: the writer weaves them, and waits for the one that is behind. So each
+            // ends its own input however it stops (`copy`): the other is never left waiting for
+            // samples that no longer come. Nothing else stops them, as neither the reader nor the
+            // writer may be cancelled while one of them is in it.
             async let pictures: Void = copy(shown, to: drawn, length: length, progress: progress)
             if let heard, let written { try await copy(heard, to: written) }
             try await pictures
             try Task.checkCancellation()
+            if reader.status == .failed { throw reader.error ?? MediaPreparer.Failure.unreadable }
             await writer.finishWriting()
             if writer.status != .completed { throw writer.error ?? MediaPreparer.Failure.unreadable }
+            try Task.checkCancellation()
         } catch {
             reader.cancelReading()
             writer.cancelWriting()
+            try? FileManager.default.removeItem(at: out)
             throw error
         }
     }
@@ -78,29 +86,29 @@ enum VideoShrinker {
     private static func copy(
         _ source: sending Source, to target: sending AVAssetWriterInput.SampleBufferReceiver, length: Double, progress: @Sendable (Double) -> Void
     ) async throws {
-        var next = -Double.infinity
+        defer { target.finish() }
+        var next: Double?
         var told = 0.0
         while let sample = try await source.next() {
             try Task.checkCancellation()
             let time = CMTimeGetSeconds(sample.presentationTimeStamp)
             // 60 frames a second at a long video's bitrate only halve what each one gets.
-            guard time >= next - 0.004 else { continue }
-            next = max(next, time - 1 / 30) + 1 / 30
+            if let next, time < next - 0.004 { continue }
+            next = max(next ?? time, time - 1 / 30) + 1 / 30
             try await target.append(sample)
             if length > 0, time / length - told >= 0.01 {
                 told = time / length
                 progress(min(1, told))
             }
         }
-        target.finish()
     }
 
     private static func copy(_ source: sending Source, to target: sending AVAssetWriterInput.SampleBufferReceiver) async throws {
+        defer { target.finish() }
         while let sample = try await source.next() {
             try Task.checkCancellation()
             try await target.append(sample)
         }
-        target.finish()
     }
 
     /// Never larger than the source, both sides even as H.264 asks.

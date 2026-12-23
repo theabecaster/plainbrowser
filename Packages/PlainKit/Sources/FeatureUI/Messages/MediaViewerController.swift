@@ -238,14 +238,15 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         guard pages.frame != frame else { return }
         placingPages = true
         defer { placingPages = false }
+        let turned = pages.frame.width > 0
         pages.frame = frame
         layout.itemSize = view.bounds.size
         layout.sectionInset = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: pageGap)
         layout.minimumLineSpacing = pageGap
         layout.invalidateLayout()
-        // At its place before the cells are laid out: at the old offset another page showed for a
-        // moment, the playing one was reused, and its video stopped (a turn to the side).
-        pages.contentOffset.x = CGFloat(index) * frame.width
+        // A turn to the side: at its place before the cells are laid out. At the old offset another
+        // page showed for a moment, the playing one was reused, and its video stopped.
+        if turned { pages.contentOffset.x = CGFloat(index) * frame.width }
         pages.layoutIfNeeded()
         pages.contentOffset.x = CGFloat(index) * frame.width
         // Back on `index` (a rotation mid-swipe): the title names it again.

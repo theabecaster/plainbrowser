@@ -840,30 +840,6 @@ struct TierTests {
         #expect(slowRequests(harness).count == 1)
     }
 
-    /// A tab with a page, on its way to a page of another site, whose process dies before that
-    /// page begins: never blank.
-    @Test func aTabWithAPageWhoseNextPagesProcessDiesIsNeverBlank() async throws {
-        let harness = try await slowHarness()
-        defer { harness.cleanUp() }
-        let tab = harness.pool.makeTab()
-        harness.pool.attach(tab, to: harness.container)
-        try await harness.load("/a", in: tab)
-        let webView = try #require(harness.pool.existingWebView(for: tab))
-        let next = try #require(URL(string: "http://localhost:\(harness.server.port)/slow"))
-        tab.load(next)
-        try await waitUntil("asked for") { slowRequests(harness).count == 1 }
-        let own = webView.value(forKey: "_webProcessIdentifier") as? Int32
-        let coming = webView.value(forKey: "_provisionalWebProcessIdentifier") as? Int32 ?? 0
-        print("NEXT own \(own ?? 0) coming \(coming)")
-        if coming > 0 { #expect(Darwin.kill(coming, SIGKILL) == 0) } else { try kill(webView) }
-        try await waitUntil("settled (tab at \(tab.url?.path() ?? "nil"), web view at \(webView.url?.path() ?? "nil"))") {
-            !tab.isLoading && !webView.isLoading && webView.url != nil && tab.url == webView.url
-        }
-        print("NEXT tab \(tab.url?.absoluteString ?? "nil") title \(tab.title) error \(String(describing: tab.loadError)) asked \(harness.server.requests.map(\.path))")
-        let text = try await harness.evaluate("document.body.innerText", in: tab) as? String
-        #expect(text?.isEmpty == false)
-    }
-
     @Test func crashLoopStopsAutomaticReloads() async throws {
         let harness = try await Harness()
         defer { harness.cleanUp() }

@@ -43,6 +43,7 @@ final class FocusFadeTests: XCTestCase {
     }
 
     private func checkFade(in view: UIView, change: () -> Void) async throws {
+        try XCTSkipIf(Motion.prefersCrossfade, "Reduce Motion shows the change at once")
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertTrue(fades(under: view).isEmpty, "nothing fades at rest")
         change()

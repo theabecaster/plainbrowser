@@ -1424,10 +1424,10 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
         // The card fades from the tab left to the tab chosen; nothing moves. The close button fades
         // in only: the tab left hides it below, and a hidden layer never ends an animation.
         if sameTab, isFocused != isOnScreen, window != nil {
-            Motion.fade(
-                [highlight.layer] + (isFocused ? [closeButton.layer] : []), on: Motion.quickSpring, changes: changes
-            )
-        } else if !sameTab {
+            Motion.fade([highlight.layer], on: Motion.quickSpring) {
+                Motion.fade([closeButton.layer], on: Motion.quickSpring, animated: isFocused, changes: changes)
+            }
+        } else if !sameTab || isInOtherPane != self.isInOtherPane {
             Motion.fade([highlight.layer, closeButton.layer], on: Motion.quickSpring, animated: false, changes: changes)
         } else {
             UIView.performWithoutAnimation(changes)

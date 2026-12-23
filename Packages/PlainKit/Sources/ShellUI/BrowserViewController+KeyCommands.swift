@@ -324,10 +324,13 @@ extension BrowserViewController {
         #endif
     }
 
-    @objc private func hardwareKeyboardConnected() {
-        claimKeyFocusIfFree()
-        // UI tests read it: the claim above, on the next turn, has run.
-        DispatchQueue.main.async { TestIsolation.note("keyboardConnected") }
+    /// GameController promises no thread for its notification.
+    @objc nonisolated private func hardwareKeyboardConnected() {
+        DispatchQueue.main.async { [weak self] in
+            self?.claimKeyFocusIfFree()
+            // UI tests read it: the claim above, on the next turn, has run.
+            DispatchQueue.main.async { TestIsolation.note("keyboardConnected") }
+        }
     }
 
     /// A tab switch took off screen the page that held the keys, still holding them, hidden
@@ -611,7 +614,6 @@ private extension KeyShortcut {
     }
     #endif
 }
-#endif
 
 #if DEBUG
 /// Isolated test runs only: a hardware keyboard that is attached whatever GameController says.
@@ -629,8 +631,11 @@ private extension KeyShortcut {
         TestIsolation.isActive && ProcessInfo.processInfo.arguments.contains(argument)
     }
 
+    private static var isListening = false
+
     static func connectsWhenAsked() {
-        guard waits else { return }
+        guard waits, !isListening else { return }
+        isListening = true
         CFNotificationCenterAddObserver(
             CFNotificationCenterGetDarwinNotifyCenter(), nil,
             { _, _, _, _, _ in
@@ -643,4 +648,5 @@ private extension KeyShortcut {
         )
     }
 }
+#endif
 #endif

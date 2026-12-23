@@ -1146,6 +1146,16 @@ extension BrowserViewController {
         animateTabListPresence(fadeInPlace: modeChanged)
     }
 
+    /// The tab row and the sidebar read their tabs again. At once while the private shield is up or
+    /// fading (`isUnderPrivateShield`).
+    func reloadTabLists() {
+        let reload = {
+            self.duo.sidebar?.reloadTabs()
+            self.duo.strip?.reloadTabs()
+        }
+        if isUnderPrivateShield { UIView.performWithoutAnimation(reload) } else { reload() }
+    }
+
     /// The second tab opened, or the tab list went back to one tab: the strip or the sidebar comes
     /// in from its edge (or leaves to it) in one spring, and the page takes its new frame once,
     /// inside the same spring. The list is built at its resting frame and only its transform and
@@ -1155,6 +1165,17 @@ extension BrowserViewController {
     /// fade, where they rest, with nothing moving.
     private func animateTabListPresence(fadeInPlace: Bool = false) {
         let shows = { self.duo.layout.map { $0.showsStrip || $0.showsSidebar } ?? false }
+        guard !isUnderPrivateShield else {
+            // Under the shield, lists change at once.
+            removeLeavingTabLists()
+            view.setNeedsLayout()
+            UIView.performWithoutAnimation {
+                self.updateDuoLayout()
+                self.view.layoutIfNeeded()
+            }
+            Signposts.signposter.emitEvent(Signposts.tabListPresence, "\(shows() ? "shown" : "hidden")")
+            return
+        }
         guard !Motion.prefersCrossfade else {
             // Reduce Motion: the list is there or gone inside one crossfade; nothing moves.
             removeLeavingTabLists()

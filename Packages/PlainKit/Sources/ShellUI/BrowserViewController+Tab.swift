@@ -939,8 +939,7 @@ extension BrowserViewController {
             self.view.backgroundColor = isPrivate ? Palette.privateBackground : Paper.background
         }
         // The tab lists swap to the mode's own tabs (one crossfade each, `reloadTabs`).
-        duo.sidebar?.reloadTabs()
-        duo.strip?.reloadTabs()
+        reloadTabLists()
     }
 
     /// Follows the tab's observed state: the pill, the buttons, progress and the page's state.

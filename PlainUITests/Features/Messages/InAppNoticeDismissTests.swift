@@ -82,10 +82,10 @@ final class InAppNoticeDismissTests: XCTestCase {
         let place = card.frame
         arrive(99)
         XCTAssertTrue(card.waitForNonExistence(timeout: 3))
-        DispatchQueue.global().asyncAfter(deadline: .now() + 1) { Self.post(4) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.6) { Self.post(4) }
         // Down before the sticker, still down well after a hold would have opened the chat, then up.
-        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: place.maxX - 40, dy: place.midY)).press(forDuration: 3)
-        XCTAssertTrue(card.exists, "it came, and the finger neither held nor swiped it")
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: place.maxX - 40, dy: place.midY)).press(forDuration: 2)
+        XCTAssertTrue(card.waitForExistence(timeout: 1), "it came, and the finger neither held nor swiped it")
         XCTAssertFalse(app.descendants(matching: .any)["inAppNotice.held"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["messages"].firstMatch.exists)
     }

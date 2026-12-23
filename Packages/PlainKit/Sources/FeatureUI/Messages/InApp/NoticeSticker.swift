@@ -343,7 +343,10 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
     func peel(_ direction: SIMD2<Float>, travel: Float) {
         change {
             switch $0.mode {
-            case .resting, .peeling: $0.mode = .peeling(direction)
+            case .resting:
+                $0.mode = .peeling(direction)
+                $0.catchesUp = CACurrentMediaTime()
+            case .peeling: $0.mode = .peeling(direction)
             case let .pressing(start):
                 // It is down in a moment, and its edge goes to the finger.
                 let now = CACurrentMediaTime()

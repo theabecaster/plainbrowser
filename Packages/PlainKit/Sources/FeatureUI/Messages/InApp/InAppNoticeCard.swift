@@ -53,6 +53,8 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     /// time (owner and lead, 2026-12-22).
     private var stillAt = CFTimeInterval.infinity
     private var isTapMeant = false
+    /// Where the finger came down. A pan counts only from where it was recognized, some 10 pt later.
+    private var downAt: CGPoint?
     private var isGone = false
     private var sticker: NoticeStickerFace?
     /// Which way a finger is peeling it, once it has chosen.
@@ -338,6 +340,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     @objc private func pressed(_ gesture: UILongPressGestureRecognizer) {
         switch gesture.state {
         case .began:
+            downAt = gesture.location(in: superview)
             isTapMeant = CACurrentMediaTime() >= stillAt
             Haptic.threshold.prepare(in: self)
             onTouch?(true)
@@ -400,7 +403,8 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     /// A sticker comes off up or to a side, its edge under the finger. Down is the pull that opens
     /// the chat, as on the card.
     private func peeled(_ gesture: UIPanGestureRecognizer) -> Bool {
-        let moved = gesture.translation(in: superview), speed = gesture.velocity(in: superview)
+        let at = gesture.location(in: superview), from = downAt ?? at
+        let moved = CGPoint(x: at.x - from.x, y: at.y - from.y), speed = gesture.velocity(in: superview)
         if gesture.state == .began { peeling = nil }
         if peeling == nil, gesture.state == .began || gesture.state == .changed {
             if abs(moved.x) > abs(moved.y) { peeling = SIMD2(moved.x < 0 ? -1 : 1, 0) } else if moved.y < 0 { peeling = SIMD2(0, -1) }

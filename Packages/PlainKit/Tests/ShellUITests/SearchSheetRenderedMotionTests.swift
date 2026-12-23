@@ -22,6 +22,8 @@ import UIKit
         defer { Self.close(browser, in: window) }
         if page {
             _ = await browser.session.tabs.restoreSession()
+            // The scene may give the window the phone's own size while the test waits.
+            window.frame = CGRect(origin: .zero, size: size)
             browser.tabsUI.isLaunchDone = true
             let tab = browser.session.tabs.newTab(url: try #require(URL(string: "https://example.invalid/")), isPrivate: false)
             browser.show(tab)

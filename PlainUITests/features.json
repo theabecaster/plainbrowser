@@ -110,7 +110,7 @@
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+TopBar.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+VerticalBar.swift",
         "Packages/PlainKit/Sources/ShellUI/VerticalBarGround.swift",
-        "Packages/PlainKit/Sources/ShellUI/ProgressBar.swift",
+        "Packages/PlainKit/Sources/ShellUI/ProgressBar+PageLoad.swift",
         "Packages/PlainKit/Sources/ShellUI/PullIndicator.swift",
         "Packages/PlainKit/Sources/ShellUI/BarLog.swift",
         "Packages/PlainKit/Sources/ShellUI/BarTouchTracker.swift",

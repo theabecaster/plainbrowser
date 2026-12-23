@@ -205,6 +205,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// The messages currently showing a `.delivery` footer or a `.waitingForAccept` line in `rows`
     /// (`ChatRowsPlan`), so the send-tail fast path includes them when a new send clears them.
     private var lastDeliveryMessage: UUID?
+    /// The user's messages on their way, as the rows shown have them.
+    private var sending = ChatRowsPlan.Sending()
     private var lastHeldLineMessage: UUID?
     /// Counts changes of the state a measure was told how to show the history with: the hidden
     /// visit (a show, Hide Again, the visit's end), a quote's message covered, a Retry's state,
@@ -837,6 +839,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             controller.fonts = ChatFonts(category: controller.traitCollection.preferredContentSizeCategory)
             controller.measureCache = ChatMeasureCache()
             controller.layoutEpoch += 1
+            controller.dropLeavingRows()
             controller.measuredWidth = 0
             controller.view.setNeedsLayout()
         }
@@ -900,6 +903,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if hold != nil {
             dropHold()
             place = isNearEnd ? .newest(shown: nil) : .reading
+            closeKeptRows()
         } else {
             thawRowMotion()
         }
@@ -1016,6 +1020,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if hold != nil, !visible || (!collectionView.isDragging && !collectionView.isDecelerating && !fingerOn) {
             dropHold()
             place = isNearEnd ? .newest(shown: nil) : .reading
+            closeKeptRows()
         }
         // Leaving the screen ends the visit to its hidden messages.
         if !visible { endHiddenVisit("leave") }
@@ -1057,6 +1062,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 // history back as any rubber band (Codex review on 9819fc7a6: a still finger near
                 // the end rode the composer as it grew with typing).
                 setOffset(layout.contentHeight - lastBoundsHeight - lastSeenDistance)
+            } else if mayMove, followsNewest, taken < 0, awaitsSentRow {
+                // Send emptied the composer, and the message's row is still being measured: the
+                // history stays where the eye has it, and rises once, with the message. Following
+                // the room down first made it drop by the tray's height and come back up.
+                setOffset(layout.contentHeight - lastBoundsHeight - lastSeenDistance)
+                cancelAutomaticOffsetAnimation()
             } else if mayMove, followsNewest {
                 // Following: the newest message stays over the composer.
                 setOffset(followOffset())
@@ -1355,7 +1366,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     ///   that read "Hidden message"): applied to the rows made here on the main thread, and to the
     ///   whole history off it, so a long chat with something hidden is never copied here.
     func measure(_ messages: [ChatMessage], patches: [UUID: HiddenPatch] = [:], width: CGFloat) {
-        if width != measuredWidth { layoutEpoch += 1 }
+        if width != measuredWidth {
+            layoutEpoch += 1
+            dropLeavingRows()
+        }
         measuredWidth = width
         Self.swap(&measuredMessages, messages)
         measuredPatches = patches
@@ -1368,6 +1382,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let watchedIDs = sendsInFlight.union(retrying).union(failedAgain)
         let acceptName = acceptName
         let takesRetries = takesRetries
+        // Nothing closes under the person's finger, nor while the history moves: `runWaiting`.
+        let keepsRow = mayMove ? [] : sending.rows, waited = sending.waiting
         let firstWindow = FixedChoices.messagesMeasureWindow
         let expanded = expandedStacks, editsShown = editsShown
         pickCountdownIntro(in: messages, patches: patches)
@@ -1380,7 +1396,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             let recent = Self.withCountdownIntro(HiddenPatch.apply(patches, to: messages.suffix(firstWindow)), on: countdownIntroMessage)
             latestCountdowns = recent.compactMap(\.countdown)
             updateCountdownTicker()
-            let timeline = ChatTimeline(messages: recent, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName, takesRetries: takesRetries)
+            let timeline = ChatTimeline(messages: recent, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName, takesRetries: takesRetries, keepsRow: keepsRow, waited: waited)
             apply(ChatMeasurer.measure(
                 timeline.rows, width: width, isGroup: group, fonts: fonts, expanded: expanded, editsShown: editsShown, cache: &measureCache
             ), expanded: expanded, epoch: layoutEpoch, inputs: inputsVersion)
@@ -1405,7 +1421,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             let shownHere = Self.withCountdownIntro(HiddenPatch.apply(patches, to: messages), on: countdownIntroMessage)
             latestCountdowns = shownHere.compactMap(\.countdown)
             updateCountdownTicker()
-            let timeline = ChatTimeline(messages: shownHere, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName, takesRetries: takesRetries)
+            let timeline = ChatTimeline(messages: shownHere, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName, takesRetries: takesRetries, keepsRow: keepsRow, waited: waited)
             apply(ChatMeasurer.measure(
                 timeline.rows, width: width, isGroup: group, fonts: fonts, expanded: expanded, editsShown: editsShown, cache: &measureCache
             ), expanded: expanded, epoch: layoutEpoch, inputs: inputsVersion)
@@ -1459,7 +1475,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 defer { Signposts.signposter.endInterval(Signposts.messagesMeasure, interval) }
                 // Covers and covered quotes put in place here, off the main thread.
                 let shownAll = ConversationViewController.withCountdownIntro(HiddenPatch.apply(patches, to: messages), on: introMessage)
-                let timeline = ChatTimeline(messages: shownAll, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName, takesRetries: takesRetries)
+                let timeline = ChatTimeline(messages: shownAll, isGroup: group, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName, takesRetries: takesRetries, keepsRow: keepsRow, waited: waited)
                 var cache = cache
                 let rows = ChatMeasurer.measure(
                     timeline.rows, width: width, isGroup: group, fonts: fonts, expanded: expanded, editsShown: editsShown, cache: &cache
@@ -1505,6 +1521,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                     // here, where it would walk the history (Codex review on d01f5bc30).
                     #if DEBUG
                     self.measuresNotShownForTests.append("replanned")
+                    #endif
+                    Self.retire(plan)
+                    self.measureQueued = true
+                } else if plan.closesSendRow, !self.mayMove {
+                    // The person took the history since: the row an upload leaves stays until they
+                    // let go. Measured again with it, off the main thread too.
+                    #if DEBUG
+                    self.measuresNotShownForTests.append("row kept")
                     #endif
                     Self.retire(plan)
                     self.measureQueued = true
@@ -1696,10 +1720,13 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let interval = Signposts.signposter.beginInterval(Signposts.messagesMeasure, "tail \(messages.count - tailStart)")
         defer { Signposts.signposter.endInterval(Signposts.messagesMeasure, interval) }
 
+        // An upload before the tail holds the new message back (a chat keeps its order).
+        let firstMeasured = oldCount == 0 ? 0 : indexByMessage[messages[contextStart].id] ?? 0
+        let uploadAhead = sending.uploads.contains { (indexByMessage[$0] ?? .max) < firstMeasured }
         let suffix = Self.withCountdownIntro(HiddenPatch.apply(patches, to: messages[contextStart..<messages.count]), on: countdownIntroMessage)
         let timeline = ChatTimeline(
             messages: suffix, isGroup: isGroup, now: now, retrying: retrying, failedAgain: failedAgain, acceptName: acceptName,
-            takesRetries: takesRetries
+            takesRetries: takesRetries, uploadAhead: uploadAhead, keepsRow: mayMove ? [] : sending.rows, waited: sending.waiting
         )
         let firstTailMessage = messages[tailStart].id
         guard let timelineStart = timeline.rows.firstIndex(where: { $0.id.message == firstTailMessage }) else { return nil }
@@ -1792,6 +1819,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             freshOwn = splice.freshOwn
             expanded = splice.expanded
             resolvedPlan = nil
+        }
+        // The person took the history since these rows were measured: the row an upload leaves
+        // stays until they let go.
+        if let plan = resolvedPlan, plan.closesSendRow, !mayMove {
+            Self.retire(plan)
+            return measure(measuredMessages, patches: measuredPatches, width: measuredWidth)
         }
         #if DEBUG
         // Under the person's hold, the row at the eye must stay where it is through the change.
@@ -1946,6 +1979,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             moving = plan.moving
             lastDeliveryMessage = plan.lastDeliveryMessage
             lastHeldLineMessage = plan.lastHeldLineMessage
+            sending = plan.sending
             if let epoch { shownLayoutEpoch = epoch }
             if let inputs { shownInputsVersion = inputs }
         case .tail(let splice):
@@ -1954,6 +1988,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 let id = rows[index].id.message
                 indexByMessage.removeValue(forKey: id)
                 moving.remove(id)
+                sending.forget(id)
                 if lastDeliveryMessage == id { lastDeliveryMessage = nil }
                 if lastHeldLineMessage == id { lastHeldLineMessage = nil }
             }
@@ -1964,8 +1999,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 if row.id.part == .message { indexByMessage[row.id.message] = index }
                 if case .bubble(_, let bubble) = row.row {
                     if Self.moves(bubble.message) { moving.insert(bubble.message.id) }
+                    sending.note(bubble)
                     switch bubble.status {
-                    case .delivery: lastDeliveryMessage = bubble.message.id
+                    case .delivery, .waitingTurn: lastDeliveryMessage = bubble.message.id
                     case .waitingForAccept(_, showsLine: true): lastHeldLineMessage = bubble.message.id
                     default: break
                     }
@@ -1999,6 +2035,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             case .tail(let splice):
                 layout.replaceTail(from: splice.from, heights: splice.heights, width: width)
             }
+            dropOutdatedLeavingRows()
         }
 
         if !hasShownFirstRows {
@@ -2181,6 +2218,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 layout.footer = 0
             }
             setRowsLayout()
+            let leaving = follows && !Motion.prefersCrossfade ? standInsForLeavingRows(newOffset: followOffset()) : []
             #if DEBUG
             DebugTouchLog.note("chat reload 2036")
             #endif
@@ -2207,6 +2245,19 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                     if isNew { cell.alpha = 0 }
                     if !Motion.prefersCrossfade { cell.transform = CGAffineTransform(translationX: 0, y: shift + (isNew ? rise : 0)) }
                 }
+                // Stand-ins still on their way out go on from where they are drawn.
+                for old in leavingRows.values {
+                    _ = Self.stopTransformMotion(old.view)
+                    old.view.transform = old.view.transform.translatedBy(x: 0, y: shift)
+                }
+                for (id, picture) in leaving {
+                    leavingRows[id]?.view.removeFromSuperview()
+                    collectionView.insertSubview(picture.view, at: 0)
+                    picture.view.transform = CGAffineTransform(translationX: 0, y: shift)
+                    leavingRows[id] = picture
+                }
+                leavingMove += 1
+                let leavingMove = leavingMove
                 if handoff, !Motion.prefersCrossfade {
                     // The bubble keeps its frame, which is now the new row's place, and moves
                     // with the history from where it was on screen.
@@ -2228,12 +2279,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                         cell.alpha = 1
                         cell.transform = .identity
                     }
+                    for picture in self.leavingRows.values { picture.view.transform = .identity }
                     if handoff {
                         self.typingView.alpha = 0
                         self.typingView.transform = .identity
                     }
                     glide?.land()
                 } completion: {
+                    if leavingMove == self.leavingMove { self.dropLeavingRows() }
                     if let glide {
                         self.seenMovesRunning -= 1
                         glide.finish()
@@ -2261,6 +2314,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 }
             }
         } else {
+            dropLeavingRows()
             // A read-receipt glide still flying over the old frames finishes now so its copies do
             // not land on shifted rows after the reload.
             activeSeenGlide?.finish()
@@ -2601,6 +2655,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         if team != nil { teamNoticeWillDisplay(cell) }
+        // A drag brought back a row that was on its way out: the row itself shows, where its
+        // picture stood.
+        if !leavingRows.isEmpty, rows.indices.contains(indexPath.item), let picture = leavingRows[rows[indexPath.item].id] {
+            picture.view.isHidden = true
+            cell.transform = frozenRows[rows[indexPath.item].id] ?? .identity
+        }
         // A row a glide's copy flies to, scrolled in mid-glide: its answer face waits too.
         if let cell = cell as? ChatMessageCell {
             remeasureIfCountdownMovedOn(cell)
@@ -2612,11 +2672,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        if !leavingRows.isEmpty, rows.indices.contains(indexPath.item) { leavingRows[rows[indexPath.item].id]?.view.isHidden = false }
         guard let id = (cell as? ChatMessageCell)?.message?.id, transferWatch.ids.contains(id) else { return }
         transferWatch.ids.remove(id)
     }
 
-    /// The rings of messages on their way up or down follow `transfer(of:)`. Reads each watched
+    /// The bars of messages on their way up and the rings of those on their way down follow `transfer(of:)`. Reads each watched
     /// message's (so a change to any of them, or to which are watched, runs this again), and
     /// touches only visible cells.
     private func updateTransfers() {
@@ -3552,7 +3613,67 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private var frozenRows: [ChatTimeline.RowID: CGAffineTransform] = [:]
     private var typingFrozen = false
 
+    /// Pictures of rows that a tall new message pushes off screen in one step (a photo or a video
+    /// just sent): the list has no cell for them any longer, so the chat went blank until the
+    /// message arrived. They leave with the rows, then go (owner, 2026-12-22: "kind of buggy and
+    /// stuttery"). In the history's own coordinates, so a scroll carries them.
+    private var leavingRows: [ChatTimeline.RowID: LeavingRow] = [:]
+    /// A row's picture, and the message it shows: it goes the moment the row says something else.
+    private struct LeavingRow {
+        let view: UIView
+        /// Nil for a date or a notice.
+        let message: ChatMessage?
+    }
+    /// Bumped by every move that carries them: an older move's end leaves a newer one's alone.
+    private var leavingMove = 0
+    #if DEBUG
+    var leavingRowsForTests: [ChatTimeline.RowID: UIView] { leavingRows.mapValues(\.view) }
+    #endif
+
+    private func standInsForLeavingRows(newOffset: CGFloat) -> [(id: ChatTimeline.RowID, picture: LeavingRow)] {
+        // Only what the eye sees now: a picture costs a few milliseconds in the step of the send,
+        // and the list keeps cells past its edges too.
+        let seen = collectionView.bounds
+        return collectionView.visibleCells.compactMap { cell in
+            // Only a message drawn as its row says it now: one unsent, edited or covered in the
+            // same change is still drawn as it was.
+            guard let index = collectionView.indexPath(for: cell)?.item, rows.indices.contains(index), let frame = layout.frame(at: index),
+                  frame.maxY <= newOffset, frame.maxY > seen.minY, frame.minY < seen.maxY else { return nil }
+            let message = (cell as? ChatMessageCell)?.message
+            guard message == rows[index].shownMessage, let view = cell.snapshotView(afterScreenUpdates: false) else { return nil }
+            view.isUserInteractionEnabled = false
+            view.accessibilityElementsHidden = true
+            view.frame = frame
+            return (rows[index].id, LeavingRow(view: view, message: message))
+        }
+    }
+
+    /// They go at once when a message is covered, or the history takes another width or text size.
+    func dropLeavingRows() {
+        leavingMove += 1
+        for picture in leavingRows.values { picture.view.removeFromSuperview() }
+        leavingRows = [:]
+    }
+
+    /// Rows changed: a picture stays only while its row is there, in its place, with its message.
+    private func dropOutdatedLeavingRows() {
+        for (id, picture) in leavingRows {
+            // A date stands right above its message.
+            if let index = indexByMessage[id.message].map({ id.part == .separator ? $0 - 1 : $0 }), rows.indices.contains(index),
+               rows[index].id == id, rows[index].shownMessage == picture.message,
+               let frame = layout.frame(at: index), frame.size == picture.view.bounds.size,
+               abs(frame.midY - picture.view.center.y) < 0.5 { continue }
+            picture.view.removeFromSuperview()
+            leavingRows[id] = nil
+        }
+    }
+
     private func freezeRowMotion() {
+        for (id, picture) in leavingRows where Self.stopTransformMotion(picture.view) {
+            leavingMove += 1
+            // Its own row, if a drag brings it back, stands in the same place.
+            frozenRows[id] = picture.view.transform
+        }
         for cell in collectionView.visibleCells where Self.stopTransformMotion(cell) {
             if !cell.transform.isIdentity, let index = collectionView.indexPath(for: cell)?.item, rows.indices.contains(index) {
                 frozenRows[rows[index].id] = cell.transform
@@ -3595,9 +3716,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             !cell.transform.isIdentity
                 || (collectionView.indexPath(for: cell).map { rows.indices.contains($0.item) && ids[rows[$0.item].id] != nil } ?? false)
         }
+        leavingMove += 1
+        let leavingMove = leavingMove
         Motion.animate(spring: Motion.contentSpring) {
             for cell in cells { cell.transform = .identity }
+            for picture in self.leavingRows.values { picture.view.transform = .identity }
             if typing { self.typingView.transform = .identity }
+        } completion: {
+            if leavingMove == self.leavingMove { self.dropLeavingRows() }
         }
     }
 
@@ -3682,11 +3808,19 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         endScrollInterval()
     }
 
+    /// Uploads that ended under the person's hold: their rows close once it is over, or the screen
+    /// left.
+    private func closeKeptRows() {
+        guard mayMove, hasShownFirstRows, !sending.kept.isEmpty else { return }
+        measure(measuredMessages, patches: measuredPatches, width: measuredWidth)
+    }
+
     /// The moves that waited run once this screen may move the history (`mayMove`): a jump once
     /// its message's row is in, a grid's reveal once its rows were measured open, Jump to Latest.
     /// With nothing waiting, at the newest message, the earlier pages go (`arrivedAtNewest`).
     private func runWaiting() {
         guard mayMove, hasShownFirstRows else { return }
+        closeKeptRows()
         switch pending {
         case .jump(let id, let flash)? where indexByMessage[id] != nil:
             pending = nil
@@ -4199,6 +4333,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         replyingTo = nil
         composer.clearContext()
         composer.reset()
+        // The room it gives back is there before the message's row, never in the middle of its rise.
+        view.layoutIfNeeded()
         model.setDraft("", in: conversationID)
     }
 
@@ -4231,6 +4367,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // a drag that begins first keeps what is under the finger.
     }
 
+    /// A message just sent from here has no row yet.
+    private var awaitsSentRow: Bool { sendIntervalMessage.map { indexByMessage[$0] == nil } ?? false }
+
     /// `messages.send` ends when the sent message's row is in sight, whatever shape the rows'
     /// change took (an append, a window that slid), or once a release or a glide brings it there.
     private func endSendIntervalIfShown() {
@@ -4258,6 +4397,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         beginSendInterval()
         let ids = model.send(text: message.text, mentions: message.mentions, attachments: attachments, replyingTo: replyingTo?.id, in: conversationID)
         sendsInFlight.formUnion(ids)
+        // The bubble's first frame has the tray's picture. Under Hide Media nothing is kept of it.
+        if !hidesMedia, let id = ids.first {
+            for (index, draft) in attachments.filter({ $0.kind != .file }).enumerated() {
+                if let picture = composer.trayPicture(of: draft.id) { mediaPictures.keepStandIn(picture, for: ChatMedia.id(of: id, index: index)) }
+            }
+        }
         if let last = ids.last { followSend(last) }
         if hiddenVisit.mayShow || hiddenVisit.showsAny || hidesMedia {
             let synced = shownInputsVersion == inputsVersion
@@ -4267,6 +4412,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         replyingTo = nil
         composer.clearContext()
         composer.reset()
+        // The room it gives back is there before the message's row, never in the middle of its rise.
+        view.layoutIfNeeded()
         model.setDraft("", in: conversationID)
     }
 

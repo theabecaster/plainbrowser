@@ -1,5 +1,6 @@
 #if os(iOS)
 import BrowserCore
+import DesignSystem
 import Foundation
 import Testing
 import UIKit
@@ -255,6 +256,156 @@ import UIKit
         screen.model.replaceHistory(Array(window.dropFirst()) + [sent], in: conversation)
         try await settle(screen) { $0.controller.rows.first?.id.message != window.first?.id }
         #expect(shows(screen, id), "after the store's window: \(describe(screen))")
+        #expect(abs(screen.distanceFromEnd) < 0.5, "\(describe(screen))")
+    }
+
+    /// A video just sent is taller than what is left on screen: the rows it pushes away leave with
+    /// the move, never in one frame with the chat blank until the video arrives (owner, 2026-12-22).
+    @Test func whatATallSendPushesAwayLeavesWithTheMove() async throws {
+        let screen = try await open(history(60))
+        let controller = screen.controller
+        let before = screen.list.contentOffset.y
+        let last = try #require(controller.rows.last?.id)
+        var video = ChatMessage(id: MessagesFixtureModel.id(71_120), sender: me, isOwn: true, text: "", date: Date(), delivery: .sending)
+        video.media = [ChatMedia(id: "\(video.id.uuidString)/0", index: 0, kind: .video, aspect: 0.5625, durationSeconds: 22)]
+        // Read as the rows show: the move lasts a moment only.
+        var leaving: [ChatTimeline.RowID: CGFloat] = [:]
+        var attached = true
+        controller.onRowsShownForTests = { shown in
+            guard leaving.isEmpty else { return }
+            leaving = shown.leavingRowsForTests.mapValues(\.center.y)
+            // In the history, and on their way: they start where the eye saw them.
+            attached = shown.leavingRowsForTests.values.allSatisfy { $0.superview === screen.list && ConversationViewController.transformMoves($0) }
+        }
+        defer { controller.onRowsShownForTests = nil }
+        screen.model.replaceHistory(screen.model.messages(in: conversation) + [video], in: conversation)
+        try await settle(screen, until: lastRowIs(video.id))
+        let shift = screen.list.contentOffset.y - before
+        let top = screen.list.contentOffset.y
+        // Each row seen before and out of sight now has its picture, in its own place.
+        let gone = controller.rows.indices.filter {
+            guard controller.rows[$0].id.message != video.id, let frame = controller.layout.frame(at: $0) else { return false }
+            return frame.maxY > before && frame.maxY <= top && frame.minY < before + screen.list.bounds.height
+        }
+        #expect(shift > 0 && !gone.isEmpty, "\(describe(screen))")
+        #expect(controller.rows.contains { $0.id == last })
+        #expect(Motion.prefersCrossfade || Set(leaving.keys) == Set(gone.map { controller.rows[$0].id }))
+        for (id, place) in leaving {
+            #expect(place == controller.rows.firstIndex { $0.id == id }.flatMap { controller.layout.frame(at: $0)?.midY })
+        }
+        #expect(attached)
+        // They go by themselves once the move is over.
+        try await settle(screen) { $0.controller.leavingRowsForTests.isEmpty }
+    }
+
+    /// A row unsent or edited while its picture slides away under a finger: the picture goes with
+    /// the old words, at once (review of the leaving rows, 4).
+    @Test func aChangedMessagesPictureNeverStays() async throws {
+        let screen = try await open(history(60))
+        let controller = screen.controller
+        var video = ChatMessage(id: MessagesFixtureModel.id(71_121), sender: me, isOwn: true, text: "", date: Date(), delivery: .sending)
+        video.media = [ChatMedia(id: "\(video.id.uuidString)/0", index: 0, kind: .video, aspect: 0.5625, durationSeconds: 22)]
+        var held: Set<ChatTimeline.RowID> = []
+        controller.onRowsShownForTests = { shown in
+            guard held.isEmpty, !shown.leavingRowsForTests.isEmpty else { return }
+            // The finger comes down in the same frame: nothing moves on, nothing goes by itself.
+            shown.fingerDown()
+            held = Set(shown.leavingRowsForTests.keys)
+        }
+        defer { controller.onRowsShownForTests = nil }
+        screen.model.replaceHistory(screen.model.messages(in: conversation) + [video], in: conversation)
+        try await settle(screen, until: lastRowIs(video.id))
+        guard !Motion.prefersCrossfade else { return }
+        let id = try #require(held.first { $0.part == .message })
+        #expect(Set(controller.leavingRowsForTests.keys) == held)
+        screen.model.change(id.message, in: conversation) { $0.text = String($0.text.reversed()) }
+        try await settle(screen) { $0.controller.leavingRowsForTests[id] == nil }
+        controller.fingerUp()
+        try await settle(screen) { $0.controller.leavingRowsForTests.isEmpty }
+    }
+
+    /// A second Send while the first one's pictures still slide, the keyboard down in between: rows
+    /// that came back leave a second time, and no picture stays once the motion ends. A new width
+    /// takes them away at once (review of the leaving rows, 2 and 3).
+    @Test func aSecondSendLeavesNoPictureBehind() async throws {
+        guard !Motion.prefersCrossfade else { return }
+        let screen = try await open(history(60))
+        let controller = screen.controller
+        func sendVideo(_ number: Int) async throws {
+            var video = ChatMessage(
+                id: MessagesFixtureModel.id(71_130 + number), sender: me, isOwn: true, text: "", date: Date().addingTimeInterval(Double(number)), delivery: .sending)
+            video.media = [ChatMedia(id: "\(video.id.uuidString)/0", index: 0, kind: .video, aspect: 0.5625, durationSeconds: 22)]
+            screen.model.replaceHistory(screen.model.messages(in: conversation) + [video], in: conversation)
+            try await settle(screen, until: lastRowIs(video.id))
+        }
+        // Every picture there ever was. The slide is slowed a hundredfold, so it still runs at the next step.
+        var pictures: [UIView] = []
+        controller.onRowsShownForTests = { pictures += $0.leavingRowsForTests.values }
+        defer { controller.onRowsShownForTests = nil }
+        screen.window.layer.speed = 0.01
+        try await sendVideo(0)
+        let first = controller.leavingRowsForTests
+        #expect(!first.isEmpty)
+        screen.window.frame.size.height = Self.phoneHeight
+        controller.view.frame = screen.window.bounds
+        controller.view.layoutIfNeeded()
+        try await sendVideo(1)
+        let second = controller.leavingRowsForTests
+        #expect(first.contains { id, view in second[id].map { $0 !== view } ?? false }, "a row left twice")
+        screen.window.layer.speed = 1
+        try await settle(screen) { $0.controller.leavingRowsForTests.isEmpty }
+        #expect(pictures.allSatisfy { $0.superview == nil })
+
+        screen.window.layer.speed = 0.01
+        try await sendVideo(2)
+        #expect(!controller.leavingRowsForTests.isEmpty)
+        screen.window.frame.size.width = 320
+        controller.view.frame = screen.window.bounds
+        controller.view.layoutIfNeeded()
+        #expect(controller.leavingRowsForTests.isEmpty)
+        #expect(pictures.allSatisfy { $0.superview == nil })
+        screen.window.layer.speed = 1
+    }
+
+    /// Send empties the composer a frame or two before the message's row is measured: what is on
+    /// screen stays where it is for them and rises once, with the message (the films of 2026-12-23:
+    /// it dropped by the tray's height, then came back up).
+    @Test(arguments: ["video", "long text"]) func theHistoryNeverDropsAsSendEmptiesTheComposer(_ what: String) async throws {
+        guard !Motion.prefersCrossfade else { return }
+        let screen = try await open(history(60))
+        let controller = screen.controller, list = screen.list
+        let newest = try #require(controller.rows.last?.id)
+        if what == "video" {
+            controller.composer.addAttachments([ChatAttachmentDraft(
+                kind: .video, file: URL(filePath: "/nowhere/item/film.mp4"), name: "film.mp4", aspect: 0.5625, durationSeconds: 22)])
+        } else {
+            controller.composer.text = Array(repeating: "line", count: 5).joined(separator: "\n")
+        }
+        controller.view.layoutIfNeeded()
+        /// Where the eye sees the foot of the row that was the newest: its cell, or its picture once it left.
+        func foot() throws -> CGFloat {
+            let index = try #require(controller.rows.firstIndex { $0.id == newest })
+            let view = try #require(controller.leavingRowsForTests[newest] ?? list.cellForItem(at: IndexPath(item: index, section: 0)))
+            return (view.layer.presentation() ?? view.layer).frame.maxY - list.contentOffset.y
+        }
+        let height = list.bounds.height
+        let before = try foot()
+        screen.window.layer.speed = 0.01
+        defer { screen.window.layer.speed = 1 }
+        controller.composer.send()
+        let id = try #require(screen.model.messages(in: conversation).last?.id)
+        controller.view.layoutIfNeeded()
+        #expect(list.bounds.height > height + 20, "the composer gave its room back")
+        #expect(controller.rows.last?.id == newest, "the message's row is still on its way")
+        let emptied = try foot()
+        #expect(abs(emptied - before) < 0.5, "it dropped: \(describe(screen))")
+        try await settle(screen, until: lastRowIs(id))
+        // At a hundredth of the speed the rise has only begun.
+        let rising = try foot()
+        #expect(abs(rising - before) < 12, "the rise begins where it was: \(rising), was \(before)")
+        // An upright video with its bar is taller than what the keyboard leaves of the history: its
+        // foot is what stands over the composer (the check below).
+        if what != "video" { #expect(shows(screen, id)) }
         #expect(abs(screen.distanceFromEnd) < 0.5, "\(describe(screen))")
     }
 
@@ -762,6 +913,65 @@ import UIKit
         landGlide(screen)
         try await settle(screen) { abs($0.distanceFromEnd) < 0.5 }
         #expect(screen.controller.followsNewest, "after the lift, the view no longer follows")
+    }
+
+    /// A video that ends its way up above a message still waiting: its bar's row stays while a finger
+    /// is on the history, and closes once it lifts. What the person looks at never moves
+    /// (owner, 2026-12-22).
+    @Test(arguments: [0, 300] as [CGFloat])
+    func aSentVideosRowClosesOnlyOnceTheFingerLifts(distance: CGFloat) async throws {
+        var video = ChatMessage(id: MessagesFixtureModel.id(71_100), sender: me, isOwn: true, text: "", date: Date(), delivery: .sending)
+        video.media = [ChatMedia(id: "\(video.id.uuidString)/0", index: 0, kind: .video, aspect: 1.5, durationSeconds: 22)]
+        let text = ChatMessage(
+            id: MessagesFixtureModel.id(71_101), sender: me, isOwn: true, text: "Did it arrive?", date: Date().addingTimeInterval(1), delivery: .sending
+        )
+        let screen = try await open(history(60) + [video, text])
+        let controller = screen.controller
+        func row(_ id: UUID) throws -> ChatRowLayout { controller.rows[try #require(controller.indexByMessage[id])] }
+        let height = try row(video.id).height
+        #expect(try row(video.id).footerBar != nil)
+        #expect(try row(text.id).footerText == MessagesWording.waitingToSend)
+        if distance > 0 { scroll(screen, toDistanceFromEnd: distance) }
+
+        controller.fingerDown()
+        let eye = try rowUnderTheEye(screen)
+        screen.model.change(video.id, in: conversation) { $0.delivery = .delivered }
+        try await settle(screen) { (try? row(video.id).footerBar) == .some(nil) && $0.controller.rowCount > 0 }
+        #expect(try row(video.id).height == height, "the row closed under the finger")
+        #expect(try row(text.id).footerText == MessagesWording.waitingToSend, "the words left before the message was sent")
+        #expect(abs(try moved(screen, eye)) < 0.5, "\(describe(screen))")
+
+        controller.fingerUp()
+        landGlide(screen)
+        let last = try #require(controller.rows.last?.id)
+        func bottom() throws -> CGFloat { try #require(controller.layout.frame(at: controller.rows.count - 1)).maxY - screen.list.contentOffset.y }
+        let end = try bottom()
+        try await settle(screen) { _ in ((try? row(video.id).height) ?? height) < height }
+        #expect(controller.rows.last?.id == last)
+        // At the end the newest message stays; above it, the row under the eye.
+        if distance > 0 { #expect(abs(try moved(screen, eye)) < 0.5) } else { #expect(abs(try bottom() - end) < 0.5) }
+
+        screen.model.change(text.id, in: conversation) { $0.delivery = .sent }
+        try await settle(screen) { _ in (try? row(text.id).footerText) == MessagesWording.sent }
+    }
+
+    /// The new message knows of an upload further up than the few rows measured for its first frame.
+    @Test func aSendBehindAnUploadSaysItWaitsFromItsFirstFrame() async throws {
+        var video = ChatMessage(
+            id: MessagesFixtureModel.id(71_110), sender: me, isOwn: true, text: "", date: Date().addingTimeInterval(-40), delivery: .sending
+        )
+        video.media = [ChatMedia(id: "\(video.id.uuidString)/0", index: 0, kind: .video, aspect: 1.5, durationSeconds: 22)]
+        let between = (0..<30).map { incoming($0 - 31) }
+        let screen = try await open(history(40) + [video] + between)
+        var first: String?
+        screen.controller.onRowsShownForTests = { controller in
+            guard first == nil, case .bubble(_, let bubble)? = controller.rows.last?.row, bubble.message.text == "Did it arrive?" else { return }
+            first = controller.rows.last?.footerText ?? "nothing"
+        }
+        let id = try #require(send(screen, "Did it arrive?"))
+        try await settle(screen, until: lastRowIs(id))
+        screen.controller.onRowsShownForTests = nil
+        #expect(first == MessagesWording.waitingToSend)
     }
 
     /// Holding a still finger while reading above the end, content above shrinks so the kept

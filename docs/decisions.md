@@ -20965,3 +20965,31 @@ round the field, a soft bloom, and a glint running along the border.
   at once, let the phone's "⚠ host" become "Not Secure — host" for a few pictures.
 - **One handle.** The bar's goes before the sheet's comes, and back. The two stood over each other.
 - **Reduce Motion really fades.** The crossfade also animated the sheet's move, so it still rode up.
+||||||| 685a762d1
+
+## Sending a photo or a video, smooth from Send to Delivered (2026-12-22, media-send-feel, part A)
+
+Owner, on a 62 MB video from the photo library: "that whole UX needs to be reviewed. Sending it was
+kind of buggy and stuttery too, from when I picked it to it sending on the thread". He chose drawing C,
+the bar under the video. Parts B (the pick and long videos) and C (the receiver, leaving Plain) follow.
+
+- **One bar, one progress.** Making the video smaller, sealing it and uploading it were three counts,
+  each from 0, and the ring went back twice. They are now shares of one (`UploadProgress`), weighted by
+  size, and never move back, a try again included. The last 4% wait for the server's answer.
+- **The bar stands in the row "Delivered" takes over,** from the bubble's first frame. The row used to
+  appear at the end and push the chat up.
+- **Its color is the page bar's.** `ProgressBar` moved to DesignSystem; the creep that moves a page's
+  bar by itself is off for a transfer, which shows only what happened.
+- **The × left the bar for the picture's top left corner.** This replaces the 28 pt ring in the
+  bottom corner (files-video, the same day); the middle still plays.
+- **One picture from the tray to Delivered.** Pictures were kept by file name, so the smaller copy
+  dissolved in over the same picture. They are kept by item.
+- **A chat keeps its order,** so a message behind an upload waits, and says so.
+- **An earlier upload's row closes only while nobody touches the chat.**
+- **What a tall message pushes away leaves with the move** (2026-12-23). The list drops a row's cell the
+  moment its place is off screen, so a video just sent made the chat go blank for a few frames and then
+  rose alone. The rows it pushes out now have a picture each that leaves with the same spring. A text
+  send never showed it: its small step keeps the rows on screen.
+- **The chat stays still until the sent message's row is there** (2026-12-23). Send empties the field and
+  the tray at once, and the row is measured a frame or two later. The chat used to follow the freed room
+  down first, by the tray's height, and then came back up with the message.

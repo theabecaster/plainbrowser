@@ -51,65 +51,49 @@ final class AddressPill: UIView {
     var onLongPress: () -> Void = {}
     /// Copy inside the field, while it shows the page's own address untouched.
     var onCopy: () -> Void = {}
-    private lazy var copyButton: UIButton = {
-        var configuration = UIButton.Configuration.plain()
-        configuration.image = UIImage(systemName: "link")
-        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body)
-        configuration.baseForegroundColor = Palette.accentOnGlass
-        configuration.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: Spacing.s, bottom: 0, trailing: Spacing.s)
-        let button = UIButton(configuration: configuration)
-        button.frame = CGRect(x: 0, y: 0, width: Metrics.tapTarget, height: Metrics.tapTarget)
-        button.accessibilityLabel = String(localized: "Copy Link")
-        button.accessibilityIdentifier = "field.copy"
-        // Inside its 44 pt target at the accessibility sizes too, and large on a long press there.
-        button.maximumContentSizeCategory = .extraExtraExtraLarge
-        LargeContent.show(button, title: String(localized: "Copy Link"), image: UIImage(systemName: "link"))
-        button.addAction(UIAction { [weak self] _ in self?.copyTapped() }, for: .touchUpInside)
-        return button
-    }()
     private var copyToken = 0
 
     /// What sits at the field's trailing end (docs/research/arc-address-expand.md): Arc Search's
     /// field shows a microphone and a second option while empty, and a clear button once typed in.
     enum Accessory: Equatable {
-        /// Nothing of Plain's: the system's clear button shows while there is text.
         case none
         /// Copy, while the field shows the page's own address untouched.
         case copy
-        /// The empty field's options: dictation, and Browse for Me (armed: Return browses).
-        case options(mic: Bool, browse: Bool, armed: Bool)
-        /// Dictation is listening: the microphone, filled; a tap stops it.
-        case dictating
+        /// Dictation, and Browse for Me (armed: Return browses). Both keep their places while
+        /// dictation listens: the microphone turns to its listening look, and a tap stops it.
+        case options(mic: Microphone?, browse: Bool, armed: Bool)
+        /// Clear, while there is typed text.
+        case clear
     }
 
+    enum Microphone { case resting, listening }
+
     private(set) var accessory = Accessory.none
-    /// Counts the changes, so a delayed one knows it is out of date.
-    private var accessoryToken = 0
     /// The microphone in the field: start dictation, or stop it.
     var onMic: () -> Void = {}
     /// Browse for Me in the empty field: arm it, or disarm it.
     var onBrowse: () -> Void = {}
-    private lazy var micButton = makeOption(symbol: "mic", identifier: "field.mic", label: String(localized: "Dictate")) { [weak self] in
-        self?.onMic()
-    }
-    private lazy var browseButton = makeOption(
-        symbol: "binoculars", identifier: "field.browse", label: String(localized: "Browse for Me")
-    ) { [weak self] in
-        self?.onBrowse()
-    }
-    private lazy var optionsView = UIView()
-    /// Behind the binoculars while Browse for Me is armed: the state stays plain while typing, when
-    /// the placeholder that names it is gone.
-    private lazy var armedBacking: UIView = {
-        let side: CGFloat = 28
-        let backing = UIView(frame: CGRect(x: 0, y: 0, width: side, height: side))
-        backing.backgroundColor = Palette.accentOnGlass.withAlphaComponent(0.2)
-        backing.layer.cornerRadius = side / 2
-        backing.isUserInteractionEnabled = false
-        backing.isHidden = true
-        backing.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin, .flexibleTopMargin, .flexibleBottomMargin]
-        return backing
+    /// The field's one trailing view (`FieldOptions`), there from the start.
+    private(set) lazy var fieldOptions: FieldOptions = {
+        let options = FieldOptions()
+        self.name(options.copyLink, "field.copy", String(localized: "Copy Link")) { [weak self] in self?.copyTapped() }
+        self.name(options.mic, "field.mic", String(localized: "Dictate")) { [weak self] in self?.onMic() }
+        self.name(options.browse, "field.browse", String(localized: "Browse for Me")) { [weak self] in self?.onBrowse() }
+        self.name(options.clearText, "field.clear", String(localized: "Clear text")) { [weak self] in self?.clearTapped() }
+        return options
     }()
+
+    private func name(_ button: FieldOptionButton, _ identifier: String, _ label: String, action: @escaping () -> Void) {
+        button.accessibilityIdentifier = identifier
+        button.addAction(UIAction { _ in action() }, for: .touchUpInside)
+        LargeContent.show(button, title: label, image: UIImage(systemName: button.face.symbol))
+        relabel(button, label)
+    }
+
+    private func relabel(_ button: FieldOptionButton, _ label: String) {
+        button.accessibilityLabel = label
+        LargeContent.set(button, title: label, image: UIImage(systemName: button.face.symbol))
+    }
 
     /// The page appearance control: the glyph of what the page shows (a moon for Dark, a sun for
     /// Light, a slashed circle for Off), in the accent while Plain changes the page and in the ink
@@ -352,7 +336,9 @@ final class AddressPill: UIView {
         textField.spellCheckingType = .no
         textField.smartInsertDeleteType = .no
         if Self.leanFieldExperiment { applyPredictionTraits(lean: true) }
-        textField.clearButtonMode = .whileEditing
+        textField.clearButtonMode = .never
+        textField.rightView = fieldOptions
+        textField.rightViewMode = .always
         textField.enablesReturnKeyAutomatically = false
         // The field takes its frame in the same pass as the glass (`placeGlass`), not by
         // constraints: a field bound to a hand-framed glass by constraints lags a pass behind it,
@@ -487,7 +473,10 @@ final class AddressPill: UIView {
         // left its text off-centre for good.
         let contentBounds = CGRect(origin: .zero, size: drawn.size)
         let leading = Spacing.l + Spacing.xs
-        let trailing = Spacing.s
+        // The options' last target is centred on the glass's round end, so a disc in it is
+        // concentric with the pill.
+        let trailing = max(0, (contentBounds.height - Metrics.tapTarget) / 2)
+        fieldOptions.fieldHeight = contentBounds.height
         let x = effectiveUserInterfaceLayoutDirection == .rightToLeft ? trailing : leading
         let fieldFrame = CGRect(
             x: x, y: 0,
@@ -2862,146 +2851,122 @@ final class AddressPill: UIView {
     }
 
     /// Shows `accessory` at the field's trailing end. No layout outside the field: its text area
-    /// is the field's own business within the pill.
+    /// is the field's own business within the pill. While the field is in use the change moves
+    /// (`FieldOptions.show`); before it opens and as it closes it is simply so.
     func setAccessory(_ next: Accessory) {
+        // Typing goes on: room held back from a long text is given with the edit.
+        addressField.takeHeldRoomAfterEdit()
         guard next != accessory else { return }
-        let stopsDictating = accessory == .dictating && textField.isFirstResponder && window != nil
         accessory = next
-        accessoryToken += 1
-        optionsView.isUserInteractionEnabled = true
-        if stopsDictating { fadeMicrophoneToRest() }
+        // Seen, and not only in use: as the field closes they change on the way out too.
+        let animated = textField.alpha > 0 && window != nil
+        let options = fieldOptions
+        let leaves = options.shown
+        var shown: [FieldOptions.Option] = []
         switch next {
-        case .none where stopsDictating:
-            // The microphone is seen to stop before the clear button takes its place.
-            optionsView.isUserInteractionEnabled = false
-            DispatchQueue.main.asyncAfter(deadline: .now() + Motion.crossfadeDuration) { [weak self, accessoryToken] in
-                guard let self, self.accessoryToken == accessoryToken, textField.rightView === optionsView else { return }
-                Motion.crossfade(textField, changes: { self.showClearButton() })
-            }
-        case .none:
-            showClearButton()
+        case .none: break
+        case .clear: shown = [.clear]
         case .copy:
             copyToken += 1
-            setCopyGlyph(copied: false)
-            show(rightView: copyButton)
+            setCopyGlyph(copied: false, animated: false)
+            shown = [.copy]
         case .options(let mic, let browse, let armed):
-            setGlyph(micButton, "mic", tint: Palette.textSecondary)
-            micButton.accessibilityLabel = String(localized: "Dictate")
-            LargeContent.set(micButton, title: micButton.accessibilityLabel, image: micButton.configuration?.image)
-            setGlyph(browseButton, "binoculars", tint: armed ? Palette.accentOnGlass : Palette.textSecondary)
-            browseButton.accessibilityValue = armed ? String(localized: "On") : nil
-            layOutOptions([mic ? micButton : nil, browse ? browseButton : nil].compactMap { $0 })
-            if armedBacking.superview == nil { browseButton.insertSubview(armedBacking, at: 0) }
-            armedBacking.center = CGPoint(x: Metrics.tapTarget / 2, y: Metrics.tapTarget / 2)
-            armedBacking.isHidden = !armed
-            show(rightView: optionsView)
-        case .dictating:
-            setGlyph(micButton, "mic.fill", tint: Palette.accentOnGlass)
-            micButton.accessibilityLabel = String(localized: "Stop Dictation")
-            LargeContent.set(micButton, title: micButton.accessibilityLabel, image: micButton.configuration?.image)
-            layOutOptions([micButton])
-            show(rightView: optionsView)
+            if browse { shown.append(.browse) }
+            if let mic {
+                shown.append(.mic)
+                let listens = mic == .listening
+                options.mic.setFace(.init(symbol: "mic", isOn: listens), animated: animated)
+                relabel(options.mic, listens ? String(localized: "Stop Dictation") : String(localized: "Dictate"))
+            }
+            if browse {
+                options.browse.setFace(.init(symbol: "binoculars", isOn: armed), animated: animated)
+                options.browse.accessibilityValue = armed ? String(localized: "On") : nil
+            }
         }
+        // An option that is on is seen to turn off before Clear takes its place; its own fade out
+        // ends with the circle.
+        var stops: TimeInterval = 0
+        for (option, button) in [(FieldOptions.Option.mic, options.mic), (.browse, options.browse)]
+        where button.face.isOn && !shown.contains(option) {
+            button.setFace(.init(symbol: button.face.symbol), animated: animated)
+            if animated { stops = Motion.prefersCrossfade ? Motion.crossfadeDuration : Motion.optionTurn.duration - Motion.stepFadeOut }
+        }
+        if !shown.contains(.mic) { relabel(options.mic, String(localized: "Dictate")) }
+        if !shown.contains(.browse) { options.browse.accessibilityValue = nil }
+        options.show(shown, animated: animated, after: stops)
+        addressField.setTrailingRoom(
+            options.room, after: animated && leaves.contains { !shown.contains($0) } ? stops + Motion.stepFadeOut : 0
+        )
         // The placeholder says what Return will do.
         let armed = if case .options(_, _, true) = next { true } else { false }
         let placeholder = armed ? PillWords.askBrowseForMe : PillWords.placeholder
         if textField.placeholder != placeholder {
+            if animated, (textField.text ?? "").isEmpty { turnPlaceholder(textField.placeholder) }
             textField.attributedPlaceholder = NSAttributedString(
                 string: placeholder, attributes: [.foregroundColor: Palette.placeholderInk]
             )
         }
     }
 
-    private func showClearButton() {
-        textField.rightView = nil
-        textField.rightViewMode = .never
-        textField.clearButtonMode = .whileEditing
+    /// The placeholder's words change while the circle grows: the old ones fade out, then the new
+    /// ones in, never over each other. The words' own label, not the field: a fade of the field
+    /// would show the options twice.
+    private func turnPlaceholder(_ old: String?) {
+        guard let words = textField.subviews.lazy.compactMap({ $0 as? UILabel }).first(where: { $0.text == old }) else { return }
+        if let leaving = words.snapshotView(afterScreenUpdates: false) {
+            leaving.frame = words.frame
+            leaving.alpha = CGFloat(words.layer.presentation()?.opacity ?? 1)
+            leaving.isUserInteractionEnabled = false
+            textField.insertSubview(leaving, belowSubview: words)
+            UIView.animate(withDuration: Motion.stepFadeOut, delay: 0, options: .curveLinear) {
+                leaving.alpha = 0
+            } completion: { _ in leaving.removeFromSuperview() }
+        }
+        let arrive = CABasicAnimation(keyPath: "opacity")
+        arrive.fromValue = 0
+        arrive.toValue = 1
+        arrive.duration = Motion.suggestionFade
+        arrive.beginTime = words.layer.convertTime(CACurrentMediaTime(), from: nil) + Motion.stepFadeOut
+        arrive.fillMode = .backwards
+        words.layer.add(arrive, forKey: "placeholder")
     }
 
-    /// The filled microphone fades to its resting look.
-    private func fadeMicrophoneToRest() {
-        Motion.crossfade(micButton, changes: {
-            self.setGlyph(self.micButton, "mic", tint: Palette.textSecondary)
-            self.micButton.updateConfiguration()
-        })
-    }
-
-    /// The listening microphone swells once: it still listens. Reduce Motion: it dims and comes back.
+    /// The listening microphone swells once: it still listens.
     func nudgeMicrophone() {
-        guard accessory == .dictating else { return }
-        let reduced = Motion.prefersCrossfade
-        let button = micButton
-        UIView.animateKeyframes(
-            withDuration: Motion.micNudgeDuration, delay: 0, options: [.allowUserInteraction, .calculationModeCubic]
-        ) {
-            UIView.addKeyframe(withRelativeStartTime: 0, relativeDuration: 0.4) {
-                if reduced { button.alpha = 0.35 } else { button.transform = CGAffineTransform(scaleX: 1.45, y: 1.45) }
-            }
-            UIView.addKeyframe(withRelativeStartTime: 0.4, relativeDuration: 0.6) {
-                button.alpha = 1
-                button.transform = .identity
-            }
-        }
+        guard case .options(.listening?, _, _) = accessory else { return }
+        fieldOptions.mic.nudge()
     }
 
-    private func show(rightView view: UIView) {
-        if textField.rightView !== view { textField.rightView = view }
-        textField.rightViewMode = .always
-        textField.clearButtonMode = .never
-    }
-
-    private func layOutOptions(_ buttons: [UIButton]) {
-        let size = Metrics.tapTarget
-        for view in optionsView.subviews where !buttons.contains(where: { $0 === view }) { view.removeFromSuperview() }
-        for (index, button) in buttons.enumerated() {
-            button.frame = CGRect(x: CGFloat(index) * size, y: 0, width: size, height: size)
-            if button.superview !== optionsView { optionsView.addSubview(button) }
-        }
-        let frame = CGRect(x: 0, y: 0, width: CGFloat(buttons.count) * size, height: size)
-        if optionsView.frame != frame {
-            optionsView.frame = frame
-            // A right view that changed size is measured again.
-            if textField.rightView === optionsView { textField.rightView = nil }
-        }
-    }
-
-    private func makeOption(symbol: String, identifier: String, label: String, action: @escaping () -> Void) -> UIButton {
-        var configuration = UIButton.Configuration.plain()
-        configuration.image = UIImage(systemName: symbol)
-        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body)
-        configuration.baseForegroundColor = Palette.textSecondary
-        configuration.contentInsets = .zero
-        let button = UIButton(configuration: configuration)
-        button.accessibilityLabel = label
-        button.accessibilityIdentifier = identifier
-        button.maximumContentSizeCategory = .extraExtraExtraLarge
-        LargeContent.show(button, title: label, image: configuration.image)
-        button.addAction(UIAction { _ in action() }, for: .touchUpInside)
-        return button
-    }
-
-    private func setGlyph(_ button: UIButton, _ symbol: String, tint: UIColor) {
-        button.configuration?.image = UIImage(systemName: symbol)
-        button.configuration?.baseForegroundColor = tint
+    /// Clear, as the system's own clear button: the delegate is asked, and the field says it changed.
+    private func clearTapped() {
+        guard textField.delegate?.textFieldShouldClear?(textField) ?? true else { return }
+        textField.unmarkText()
+        guard let all = textField.textRange(from: textField.beginningOfDocument, to: textField.endOfDocument) else { return }
+        // As an edit, so undo brings the text back; the field may or may not tell of it itself.
+        var told = false
+        let listener = UIAction { _ in told = true }
+        textField.addAction(listener, for: .editingChanged)
+        textField.replace(all, withText: "")
+        textField.removeAction(listener, for: .editingChanged)
+        if !told { textField.sendActions(for: .editingChanged) }
     }
 
     private func copyTapped() {
         onCopy()
         copyToken += 1
         let token = copyToken
-        setCopyGlyph(copied: true)
+        setCopyGlyph(copied: true, animated: true)
         UIAccessibility.post(notification: .announcement, argument: String(localized: "Copied"))
         DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.copiedConfirmation) { [weak self] in
             guard let self, self.copyToken == token else { return }
-            self.setCopyGlyph(copied: false)
+            self.setCopyGlyph(copied: false, animated: true)
         }
     }
 
     /// The copy glyph, or a check mark for a moment after a copy: same size, so nothing moves.
-    private func setCopyGlyph(copied: Bool) {
-        copyButton.configuration?.image = UIImage(systemName: copied ? "checkmark" : "link")
-        copyButton.accessibilityLabel = copied ? String(localized: "Copied") : String(localized: "Copy Link")
-        LargeContent.set(copyButton, title: copyButton.accessibilityLabel, image: copyButton.configuration?.image)
+    private func setCopyGlyph(copied: Bool, animated: Bool) {
+        fieldOptions.copyLink.setFace(.init(symbol: copied ? "checkmark" : "link", isAccent: true), animated: animated)
+        relabel(fieldOptions.copyLink, copied ? String(localized: "Copied") : String(localized: "Copy Link"))
     }
 
     /// Hides the field's caret while the sheet grows (`true`), and shows it once it is at rest
@@ -3994,6 +3959,69 @@ private final class AddressField: UITextField, InlineCompletionField {
         super.pasteAndSearch(sender)
     }
 
+    // MARK: The trailing options
+
+    /// What the options take of the field's width (`FieldOptions.room`).
+    private var trailingRoom: CGFloat = 0
+    /// Room for the text that waits: a text longer than the field stands scrolled to its caret,
+    /// and more room would move it all in one frame.
+    private var heldRoom: CGFloat?
+    private var heldText: String?
+    /// Until then a button that leaves is still seen in the held room.
+    private var heldUntil: CFTimeInterval = 0
+    private var heldWidth: CGFloat = 0
+
+    /// `leaving`: how long what gives its room away still shows there.
+    func setTrailingRoom(_ room: CGFloat, after leaving: TimeInterval) {
+        heldRoom = nil
+        guard room != trailingRoom else { return }
+        guard room < trailingRoom, isFirstResponder, !(text ?? "").isEmpty else {
+            trailingRoom = room
+            return setNeedsLayout()
+        }
+        heldRoom = room
+        heldText = text
+        heldUntil = CACurrentMediaTime() + leaving
+        heldWidth = bounds.width
+        guard leaving > 0 else { return takeRoomUnlessScrolled() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + leaving) { [weak self] in self?.takeRoomUnlessScrolled() }
+    }
+
+    private func takeRoomUnlessScrolled() {
+        guard attributedText?.size().width ?? 0 <= textRect(forBounds: bounds).width else { return }
+        takeHeldRoom()
+    }
+
+    /// The text changed: what was held back shows with it.
+    func takeHeldRoomAfterEdit() {
+        if text != heldText { takeHeldRoom() }
+    }
+
+    func takeHeldRoom() {
+        guard let heldRoom, CACurrentMediaTime() >= heldUntil else { return }
+        self.heldRoom = nil
+        trailingRoom = heldRoom
+        setNeedsLayout()
+    }
+
+    override func rightViewRect(forBounds bounds: CGRect) -> CGRect {
+        let size = FieldOptions.size
+        let isRTL = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        return CGRect(x: isRTL ? bounds.minX : bounds.maxX - size.width, y: bounds.midY - size.height / 2, width: size.width, height: size.height)
+    }
+
+    /// The system's own rect up to the options that show, not up to the whole trailing view: its
+    /// leading edge keeps clear of the private tab's hand.
+    private func besideOptions(_ own: CGRect, _ bounds: CGRect) -> CGRect {
+        let isRTL = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let minX = isRTL ? bounds.minX + trailingRoom : own.minX
+        let maxX = isRTL ? own.maxX : bounds.maxX - trailingRoom
+        return CGRect(x: minX, y: own.minY, width: max(0, maxX - minX), height: own.height)
+    }
+
+    override func textRect(forBounds bounds: CGRect) -> CGRect { besideOptions(super.textRect(forBounds: bounds), bounds) }
+    override func editingRect(forBounds bounds: CGRect) -> CGRect { besideOptions(super.editingRect(forBounds: bounds), bounds) }
+
     // MARK: InlineCompletionField
 
     var hasMarkedText: Bool { markedTextRange != nil }
@@ -4075,6 +4103,8 @@ private final class AddressField: UITextField, InlineCompletionField {
     }
 
     override func layoutSubviews() {
+        // Another width lays the text out again anyway.
+        if heldRoom != nil, bounds.width != heldWidth { takeHeldRoom() }
         super.layoutSubviews()
         if isFirstResponder { logLayoutIfChanged() }
         guard completion != nil else { return }

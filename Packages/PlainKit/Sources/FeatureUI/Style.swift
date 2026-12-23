@@ -539,9 +539,10 @@ struct GlyphRow<Content: View>: View {
 }
 
 /// A row that picks one of a few values from a menu: `ValueLabel`'s row with the value in the
-/// accent. The whole row opens the menu, its symbol too. Not a menu-style `Picker`: with the symbol
-/// inside its label a wrapped value went back under the symbol, with the symbol beside it a tap
-/// there did nothing, and the system's own button set the wrapped value in from the name.
+/// accent. The whole row opens the menu, from the card's edge to its other edge. Not a menu-style
+/// `Picker`: with the symbol inside its label a wrapped value went back under the symbol, with the
+/// symbol beside it a tap there did nothing, and the system's own button set the wrapped value in
+/// from the name.
 struct ChoiceRow<Choice: Hashable>: View {
     let name: String
     let glyph: String
@@ -576,10 +577,24 @@ struct ChoiceRow<Choice: Hashable>: View {
                     Text(name).foregroundStyle(Style.ink)
                 }
             }
+            // A menu centers its label's lines.
+            .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
+            // The menu's button is only as large as its label, and the list keeps its margins
+            // around that: a touch in them (20 pt at the ends, 16 over and under the words) went to
+            // the cell and did nothing. The label takes the margins in; the row's layout does not
+            // see it. What reaches past the card is the cell's to cut.
+            .padding(.horizontal, Self.reachAcross)
+            .padding(.vertical, Self.reachDown)
             .contentShape(Rectangle())
         }
+        .padding(.horizontal, -Self.reachAcross)
+        .padding(.vertical, -Self.reachDown)
     }
+
+    /// At least the list's margins around a row's content.
+    private static var reachAcross: CGFloat { Spacing.xl }
+    private static var reachDown: CGFloat { Spacing.l }
 }
 
 /// A Settings row's name with its leading symbol: the row glyph of docs/ui-motion.md §2.2 (body

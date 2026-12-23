@@ -185,7 +185,8 @@ and compile to nothing on macOS.
   2026-11-29): it stays when left, New Tab always adds one, and the gallery lists it as a card. A
   list's last close leaves its fallback tab, which counts as no tab (`TabStore.loneFallback`;
   "No tabs in either list", 2026-12-07).
-- **Toast.** `ShellToast` floats above the pill for a few seconds: Reopen after Close Tab, a
+- **Toast.** `ToastView` (DesignSystem; the page's, the switcher's, the Passport's, Site Comments' and
+  Messages' are the same view) floats above the pill for a few seconds: Reopen after Close Tab, a
   finished or failed download (Show opens Downloads), a link opened in the background (Show).
 
 ### Sheets and settings

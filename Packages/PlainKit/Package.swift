@@ -72,8 +72,9 @@ let package = Package(
         // BrowserCore (Foundation only too): TestIsolation, so an isolated run never uses the
         // owner's App Group.
         .target(name: "PlainShared", dependencies: ["BrowserCore"]),
-        // PerfSignposts: the paper tile's generation shows up in Instruments.
-        .target(name: "DesignSystem", dependencies: ["PerfSignposts"], swiftSettings: mainActorByDefault),
+        // PerfSignposts: the paper tile's generation shows up in Instruments. BrowserCore: how long
+        // and how wide a toast is (`FixedChoices`).
+        .target(name: "DesignSystem", dependencies: ["BrowserCore", "PerfSignposts"], swiftSettings: mainActorByDefault),
 
         // The intro's music (docs/research/intro-sound.md): AVFAudio only, off the main thread. A
         // leaf the UI calls. Resources: the rendered clips, their manifest and notes (score.json)

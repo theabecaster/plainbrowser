@@ -181,7 +181,7 @@ extension BrowserViewController {
             offerReopen(batch, message: String(localized: "Tabs closed"))
         } else {
             // An earlier offer must not read as this close's undo.
-            tabsUI.toast.hide(animated: true)
+            tabsUI.toast.hideOffer()
         }
         updateButtons()
     }

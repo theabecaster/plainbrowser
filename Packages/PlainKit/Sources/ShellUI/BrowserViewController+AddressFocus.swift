@@ -35,6 +35,8 @@ final class AddressFocusState {
     var browseArmed = false
     /// The field's microphone: speech to text on the phone only.
     let dictation = FieldDictation()
+    /// Dictation became available while the field moved: its microphone shows once it is at rest.
+    var microphoneWaits = false
     /// Bumped by every visit noted in memory, so a read that started before it never replaces it.
     var visitGeneration = 0
     /// The open tabs' folded words for "Switch to Tab" rows (`OpenTabSearch.Index`): a tab is

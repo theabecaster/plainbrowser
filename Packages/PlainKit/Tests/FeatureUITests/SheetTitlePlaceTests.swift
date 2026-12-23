@@ -18,16 +18,16 @@ import Testing
     @Test func aWiderTitleTakesTheFreeRoom() {
         // Cancel alone: the title slides right, 12 pt from it.
         let besideCancel = place(200, leading: 107)
-        #expect(besideCancel.center == 107 + 12 + 100)
-        #expect(besideCancel.room == 340 - 119)
+        #expect(besideCancel.center == 219)
+        #expect(besideCancel.room == 221)
         // Done alone: left, its end 12 pt from Done.
-        #expect(place(240, trailing: 70).center == 340 - 82 - 120)
+        #expect(place(240, trailing: 70).center == 138)
     }
 
     @Test func oneWiderThanTheRoomGetsAllOfIt() {
         let title = place(400, leading: 44, trailing: 70)
-        #expect(title.room == 340 - 56 - 82)
-        #expect(title.center == 56 + title.room / 2)
+        #expect(title.room == 202)
+        #expect(title.center == 157)
         #expect(place(100, leading: 200, trailing: 200).room == 0, "never negative")
     }
 

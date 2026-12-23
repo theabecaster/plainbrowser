@@ -27,6 +27,7 @@ protocol ConversationHost: AnyObject {
     func conversationGoBack(_ conversation: ConversationViewController)
     /// One quiet line for a moment (a quote whose original is gone).
     func conversation(_ conversation: ConversationViewController, say text: String)
+    func conversation(_ conversation: ConversationViewController, show toast: Toast)
     /// A message the user sent from this screen has left, with the conversation still on screen.
     func conversationDidDeliverSend(_ conversation: ConversationViewController)
     /// More items for a message's menu (Report, Block), from whoever shows Messages.
@@ -50,6 +51,7 @@ protocol ConversationHost: AnyObject {
 }
 
 extension ConversationHost {
+    func conversation(_ conversation: ConversationViewController, show toast: Toast) { self.conversation(conversation, say: toast.text) }
     var conversationOffersReactionMenu: Bool { false }
     func conversation(
         _ conversation: ConversationViewController, menuItemsForReaction emoji: String, by person: ChatPerson, on message: ChatMessage
@@ -4029,7 +4031,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // Still more history: the row is further back. None: it was accepted meanwhile (on
             // another device), and the footer follows shortly.
             let more = self.model.hasEarlier(in: self.conversationID)
-            self.host?.conversation(self, say: more ? MessagesWording.keyChangeFarBack : MessagesWording.keyChangeSettled)
+            guard more else { self.host?.conversation(self, say: MessagesWording.keyChangeSettled); return }
+            self.host?.conversation(self, show: Toast(MessagesWording.keyChangeFarBack, stay: .timed(FixedChoices.toastInstructionDuration)))
         }
     }
 
@@ -4635,7 +4638,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 }
                 guard let self else { return }
                 (saved ? Haptic.success : Haptic.failed).play(in: self.view)
-                self.host?.conversation(self, say: saved ? MessagesWording.saved : MessagesWording.couldNotSave)
+                self.host?.conversation(self, show: MediaSaving.toast(saved: saved))
             }
         }
         action.accessibilityIdentifier = "chat.menu.save"
@@ -5607,8 +5610,6 @@ extension ConversationViewController: MediaViewerSource, QLPreviewControllerData
             cell.mediaViewIfLoaded?.setItemHidden(item != nil && cell.message?.id == item?.message ? item?.media.index : nil)
         }
     }
-
-    func viewerSay(_ text: String) { host?.conversation(self, say: text) }
 
     func viewerSetChrome(visible: Bool) {
         let alpha: CGFloat = visible ? 1 : 0

@@ -164,8 +164,7 @@ control Tab gallery | Empty regular list = tab-switcher
 control Tab gallery | Card menu = tab-switcher
 control Tab gallery | A split's card - wide-screen layout detail (iPad); the articles name the controls a person uses
 control Links that belong to an app | "Open this link in another app?" = post-view
-control Links that belong to an app | Toast "Couldn't open this link." = post-view
-control Links that belong to an app | Toast "No app opened this link." = post-view
+control Links that belong to an app | Toast "Couldn't open this link" = post-view
 control Links that belong to an app | A new tab for a link from another app = post-view
 control Links that belong to an app | A tab Plain made for an outside link closes by itself = post-view
 control Messages: typing | Typing bubble - a passing state the screen explains in place

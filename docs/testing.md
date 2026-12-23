@@ -460,12 +460,13 @@ GitHub's hosted Macs are one more test machine, for when the test Macs have a lo
 2026-12-23). They are free because the repository is public. Use them only through the queue:
 
 ```sh
-git commit ...    # the job runs the lane's last commit, never uncommitted changes
+git commit ...    # the job runs the commit it was queued with, never uncommitted changes
 ~/.claude/scripts/plain-remote.zsh actions <lane> 'scripts/test.sh --swift StorageTests --no-ui'
 ```
 
 The job waits here for one of 4 slots, runs the command on a fresh Mac, prints its output and ends
-with its exit status. `build/test`, `build/check` and `build/*.log` come back to `build/actions/`.
+with its exit status. `build/test`, `build/check` and `build/*.log` come back to
+`build/actions/<lane>/`.
 Every job builds from nothing.
 
 - **Good for:** package tests (`--swift`, `--package-ios`), builds, lint, the server's Go tests, and

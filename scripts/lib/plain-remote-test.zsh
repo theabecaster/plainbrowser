@@ -947,7 +947,7 @@ G=$T/gh
 print -r -- "\$*" >>\$G/calls
 if [[ \$1 == run ]]; then [[ -e \$G/\$3/exit ]] && cp \$G/\$3/{exit,output.log} \$7/; exit; fi
 at=\${2#*/actions/}; shift 2; q=. m=GET; typeset -A f
-while (( \$# )); do case \$1 in -q) q=\$2 ;; -X) m=\$2 ;; -f|-F) f[\${2%%=*}]=\${2#*=} ;; esac; shift 2; done
+while (( \$# )); do case \$1 in --paginate) shift; continue ;; -q) q=\$2 ;; -X) m=\$2 ;; -f|-F) f[\${2%%=*}]=\${2#*=} ;; esac; shift 2; done
 state() { [[ -e \$1/result ]] && print completed || { [[ -e \$1/started ]] && print in_progress || print queued; }; }
 case \$m:\$at in
   GET:rate_limit) print "{\"resources\":{\"core\":{\"remaining\":\$(cat \$G/left 2>/dev/null || print 5000)}}}" ;;
@@ -959,10 +959,11 @@ case \$m:\$at in
       /bin/sh -c "\${f[inputs[command]]}" >\$r/output.log 2>&1 & p=\$!; print \$p >\$r/pid; wait \$p; c=\$?
       [[ -e \$r/result ]] && exit; print \$c >\$r/exit
       (( c )) && print failure >\$r/result || print success >\$r/result ) </dev/null >/dev/null 2>&1 &!
-    print "{\"workflow_run_id\":\$id}" ;;
+    [[ -e \$G/lose ]] && { rm \$G/lose; exit 1; }; print "{\"workflow_run_id\":\$id}" ;;
   GET:workflows/*)
     for r in \$G/<->(N/); do print "{\"id\":\${r:t},\"head_branch\":\"\$(<\$r/branch)\",\"head_sha\":\"\$(<\$r/sha)\",\"status\":\"\$(state \$r)\",\"conclusion\":\"\$(cat \$r/result 2>/dev/null)\",\"created_at\":\"\$(date -u -r \$(<\$r/made) +%Y-%m-%dT%H:%M:%SZ)\"}"
     done | jq -s '{workflow_runs: .}' ;;
+  GET:runs\?*) for r in \$G/<->(N/); do [[ \$at == *head_sha=\$(<\$r/sha) ]] && print "{\"id\":\${r:t}}"; done | jq -s '{workflow_runs: .}' ;;
   GET:runs/*/jobs) r=\$G/\${\${at#runs/}%/jobs}; print "{\"jobs\":[{\"id\":1,\"status\":\"\$(state \$r)\",\"conclusion\":\"\$(cat \$r/result 2>/dev/null)\"}]}" ;;
   POST:runs/*/force-cancel) r=\$G/\${\${at#runs/}%/*}; print cancelled >\$r/result; [[ -e \$r/pid ]] && kill \$(<\$r/pid) 2>/dev/null; print '{}' ;;
   DELETE:runs/*) r=\$G/\${at#runs/}; [[ -e \$r/result ]] || exit 1; rm -rf \$r; print '{}' ;;
@@ -1016,6 +1017,20 @@ test_actions() {
   go s; job s actions DIR=$T/lane
   check "the next job clears what dead clients left" wait_for "finished s && [[ \$(rc_of s) == 0 && \$(cat $T/gh/1/result) == cancelled && ! -e $T/gh/2 ]] && ! gh_branch dead1 && ! gh_branch dead2" 30
   check "and keeps new failures" eval "gh_branch b && gh_branch e"
+  # GitHub starts the job but its answer is lost: the run is found, and ends as any other.
+  : >$T/gh/lose; go z; job z actions DIR=$T/lane
+  check "a lost answer to the start loses no run" wait_for "finished z && [[ \$(rc_of z) == 0 && ! -e $T/gh/lose && \$(ran_count z) == 1 ]] && ! gh_branch z" 30
+  # The commit is the one the job was queued with, and a name from local.env never goes up.
+  export PLAIN_ACTIONS_SLOTS=1
+  job q actions DIR=$T/lane; check "a job holds the one slot" wait_for "started q" 30
+  go h; job h actions DIR=$T/lane; sleep 2
+  print "ssh fake2.example" >$T/lane/note; git -C $T/lane add note; git -C $T/lane -c user.name=t -c user.email=t@t commit -qm y
+  mkdir -p $T/lane/scripts; print 'PLAIN_BUILD_HOSTS="mac1=me@fake2.example"' >$T/lane/scripts/local.env; print scripts/local.env >>$T/lane/.git/info/exclude
+  go q
+  check "a commit made while it waits stays here" wait_for "finished h && [[ \$(rc_of h) == 0 ]]" 30
+  job g actions DIR=$T/lane
+  check "a commit that names a test machine is refused" wait_for "finished g && [[ \$(rc_of g) == 2 ]] && ! gh_branch g && ! started g" 30
+  rm $T/lane/scripts/local.env; git -C $T/lane reset -q --hard HEAD~1; export PLAIN_ACTIONS_SLOTS=2
   # Nothing ran: 75.
   : >$T/gh/away
   job w actions DIR=$T/lane PLAIN_ACTIONS_UNIT=0.004

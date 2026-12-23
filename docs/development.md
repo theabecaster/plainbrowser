@@ -201,10 +201,10 @@ The queue's `actions` host runs a job on a GitHub-hosted Mac (what for: `docs/te
   gets 5 Macs at once, shared with the owner's other repositories: when those run, a job may wait on
   GitHub and end with 75) on this Mac, in arrival order, one job per lane, and only then sends anything.
   So use it from this Mac only.
-- **What goes up.** `scripts/ci.sh` pushes HEAD's tree as one commit with no parents and no person's
+- **What goes up.** `scripts/ci.sh` pushes the tree committed when the job was queued, as one commit with no parents and no person's
   name to `ci/queue/<lane>`, then starts `.github/workflows/ci.yml` on that branch with the command.
   It refuses a commit with `scripts/local.env` or the signing config, and a change or a command that
-  names a test machine or a phone.
+  names this Mac, a test machine or a phone.
 - **`main` stays as it is.** GitHub starts a workflow by hand only when `main` has a file of that name
   with `workflow_dispatch`, but it runs the file of the branch, its inputs too. So keep the name
   `ci.yml`.

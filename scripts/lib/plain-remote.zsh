@@ -23,7 +23,7 @@
 #                  (scripts/linux-ui.sh). Opt-in by name: auto: never picks it. A box that does not
 #                  answer (in Windows, off) sends the job to PLAIN_LINUX_FALLBACK (auto:mac1) at once.
 #         actions -> a GitHub-hosted Mac (owner, 2026-12-23), in public: scripts/ci.sh, run here in the
-#                    worktree, sends the last commit once a slot is held, so jobs line up here and
+#                    worktree, sends the commit it was queued with once a slot is held, so jobs line up here and
 #                    never on GitHub. PLAIN_ACTIONS_SLOTS slots, one job per lane. Opt-in by name:
 #                    auto: never picks it. Exit 75: nothing ran, use a test Mac.
 #   The test Macs are PLAIN_BUILD_HOSTS in scripts/local.env: "mac1=<ssh host> mac2=<ssh host>",
@@ -671,8 +671,10 @@ if [[ $host == actions ]]; then
   settings=$([[ -f $main/scripts/local.env ]] && source $main/scripts/local.env >/dev/null 2>&1; print -r -- "${PLAIN_ACTIONS_SLOTS:-4}|${PLAIN_ACTIONS_DENY:-}")
   local_slots=${PLAIN_ACTIONS_SLOTS:-${settings%%|*}} deny=(${=settings#*|} ${=PLAIN_ACTIONS_DENY:-})
   [[ $local_slots == [1-4] ]] || { echo "plain-remote: PLAIN_ACTIONS_SLOTS is 1 to 4" >&2; exit 2; }
-  # Every name the work goes by: the lane, the folder, the branch (all at this commit when none).
-  names=($lane ${src:t} ${(f)"$(git -C $src symbolic-ref -q --short HEAD || git -C $src for-each-ref --format='%(refname:short)' --points-at HEAD refs/heads)"})
+  # The commit is settled here, with the names it goes by: the lane, the folder, the branch (every
+  # branch at the commit when none is checked out).
+  export PLAIN_ACTIONS_COMMIT=$(git -C $src rev-parse HEAD)
+  names=($lane ${src:t} ${(f)"$(git -C $src symbolic-ref -q --short HEAD || git -C $src for-each-ref --format='%(refname:short)' --points-at $PLAIN_ACTIONS_COMMIT refs/heads)"})
   for name in $names; do
     [[ ${(L)name} == *private* ]] || (( ${deny[(Ie)$name]} )) || continue
     echo "plain-remote: this lane runs on the test Macs only" >&2; exit 2

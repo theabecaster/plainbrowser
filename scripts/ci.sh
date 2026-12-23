@@ -4,10 +4,10 @@
 # queue calls it, once the job holds a slot, so nothing waits in line on GitHub:
 #   ~/.claude/scripts/plain-remote.zsh actions <lane> '<command>'
 #
-# What goes up, in public: one commit with no parents and no person's name, of this checkout's HEAD
-# tree (uncommitted changes NOT included), pushed to ci/queue/<lane>, and the command. The
+# What goes up, in public: one commit with no parents and no person's name, of the tree this
+# checkout had committed when the job was queued (uncommitted changes NOT included), pushed to ci/queue/<lane>, and the command. The
 # command's output and exit status, build/test, build/check and build/*.log come back to
-# build/actions/ here.
+# build/actions/<lane>/ here.
 # A passed run is deleted with its branch. A failed one is kept 2 days; the next job of any lane
 # deletes it after that, and whatever a client that was killed outright left behind.
 # Exit 75: nothing ran (GitHub started no Mac within 15 minutes, few API calls left, no answer).
@@ -15,30 +15,27 @@ set -uo pipefail
 zmodload zsh/datetime
 source "${0:A:h}/lib/common.zsh"
 say() { print -u2 -r -- "ci: $*"; }
-[[ -n ${PLAIN_ACTIONS_LOCKS:-} && -n ${PLAIN_LANE:-} && $# == 1 ]] || {
+[[ -n ${PLAIN_ACTIONS_LOCKS:-} && -n ${PLAIN_ACTIONS_COMMIT:-} && -n ${PLAIN_LANE:-} && $# == 1 ]] || {
   say "the job queue runs this: ~/.claude/scripts/plain-remote.zsh actions <lane> '<command>'"; exit 2; }
-cmd=$1 lane=$PLAIN_LANE prefix=ci/queue/ keep_s=$(( 2 * 86400 ))
+cmd=$1 lane=$PLAIN_LANE head=$PLAIN_ACTIONS_COMMIT prefix=ci/queue/ keep_s=$(( 2 * 86400 ))
 branch=$prefix$lane
 unit=${PLAIN_ACTIONS_UNIT:-1}  # the queue's tests shorten a second
 actions() { gh api "repos/{owner}/{repo}/actions/$1" "${@:2}"; }
 
-# Nothing private goes up: no signing config or local settings in the tree, no test machine, phone
-# or account of this Mac in the tree or the command.
-if [[ -n $(git ls-tree --name-only HEAD scripts/local.env Config/Signing.local.xcconfig) ]]; then
-  say "the commit holds scripts/local.env or the signing config; nothing was sent"; exit 2
-fi
+# Nothing private goes up: no signing config or local settings in the commit, no name of this Mac, a
+# test machine or a phone in the command or in what the lane adds (dev is public already).
+files=$(git ls-tree --name-only $head scripts/local.env Config/Signing.local.xcconfig) || exit 2
+[[ -z $files ]] || { say "the commit holds scripts/local.env or the signing config; nothing was sent"; exit 2; }
 main=${$(git rev-parse --path-format=absolute --git-common-dir):h}
-private=(${(f)"$(source $main/scripts/local.env >/dev/null 2>&1
-  print -l -- ${${=PLAIN_BUILD_HOSTS:-}#*=} ${PLAIN_LINUX_HOST:-} ${PLAIN_DEVICE:-} ${PLAIN_DUO_DEVICE:-})"})
-if grep -qwF -f <(print -l -- $private $HOME $(hostname -s)) <<<$cmd; then
-  say "the command names this Mac, a test machine or a phone; nothing was sent"; exit 2
-fi
-# Only what the lane adds: dev is public already.
+private=($HOME $(hostname -s) ${(f)"$(source $main/scripts/local.env >/dev/null 2>&1
+  for h in ${${=PLAIN_BUILD_HOSTS:-}#*=} ${PLAIN_LINUX_HOST:-}; do print -l -- $h ${h#*@}; done
+  print -l -- ${PLAIN_DEVICE:-} ${PLAIN_DUO_DEVICE:-})"})
 public=$(git rev-parse -q --verify origin/dev) || public=$(git hash-object -t tree /dev/null)
-if (( ${#private} )) && git diff $public HEAD | grep '^+' | grep -qwF -f <(print -l -- $private); then
-  say "the lane's changes name a test machine or a phone (scripts/local.env); nothing was sent"; exit 2
+added=$(git diff $public $head) || exit 2
+if [[ -n $(print -r -- "+$cmd"$'\n'"$added" | grep '^+' | grep -wF -f <(print -l -- $private)) ]]; then
+  say "the command or the lane's changes name this Mac, a test machine or a phone; nothing was sent"; exit 2
 fi
-[[ -z $(git status --porcelain) ]] || say "uncommitted changes are not included: the job runs the last commit"
+[[ -z $(git status --porcelain) ]] || say "uncommitted changes are not included"
 
 left=$(gh api rate_limit -q .resources.core.remaining) || { say "GitHub does not answer; nothing ran"; exit 75; }
 (( left >= 1000 )) || { say "only $left GitHub API calls are left this hour (a job needs 1000 to start); nothing ran"; exit 75; }
@@ -50,14 +47,17 @@ running() { [[ $1 != $lane && -e $PLAIN_ACTIONS_LOCKS$1.lock ]] && ! /usr/bin/lo
 # What dead clients left: runs and branches of lanes with no job now, but for failures under 2 days.
 sweep() {
   local runs refs id name sha state result made keep=()
-  runs=$(actions "workflows/ci.yml/runs?event=workflow_dispatch&per_page=100" -q '.workflow_runs[]
+  # The branches first: every one with a run then has it in the list.
+  refs=$(git ls-remote origin "refs/heads/$prefix*") || return
+  runs=$(actions "workflows/ci.yml/runs?event=workflow_dispatch&per_page=100" --paginate -q '.workflow_runs[]
     | select((.head_branch // "") | startswith("'$prefix'"))
     | "\(.id) \(.head_branch) \(.head_sha) \(.status) \(.conclusion) \(.created_at | fromdateiso8601)"') || return
-  refs=$(git ls-remote origin "refs/heads/$prefix*") || return
   while read -r id name sha state result made; do
     [[ -n $id ]] || continue
     if running ${name#$prefix}; then keep+=($sha)
-    elif [[ $state != completed ]]; then actions runs/$id/force-cancel -X POST >/dev/null 2>&1
+    elif [[ $state != completed ]]; then
+      # Refused when the run has ended since: then its lane's client saw it end, and it stays.
+      actions runs/$id/force-cancel -X POST >/dev/null 2>&1 || keep+=($sha)
     elif [[ $result == (success|cancelled) ]] || (( EPOCHSECONDS - made > keep_s )); then actions runs/$id -X DELETE >/dev/null 2>&1
     else keep+=($sha); fi
   done <<<$runs
@@ -69,11 +69,13 @@ sweep() {
 sweep
 
 run="" commit="" pushed=0 asked=0 napper=""
+# The run of this job's commit, when GitHub's answer to the start was lost.
+find_run() { actions "runs?branch=$branch&head_sha=$commit" -q '.workflow_runs[0].id // empty' 2>/dev/null; }
 # Stops the run and takes it off GitHub. The queue's watchdog gives a stopped job 30 s: a run is
 # deleted only once it has ended, so one try after 15 s; the next job's sweep gets what is left.
 take_back() {
   (( pushed )) || return 0
-  [[ -n $run ]] || (( ! asked )) || run=$(actions "runs?branch=$branch&head_sha=$commit" -q '.workflow_runs[0].id // empty' 2>/dev/null)
+  [[ -n $run ]] || (( ! asked )) || run=$(find_run)
   [[ -n $run ]] && actions runs/$run/force-cancel -X POST >/dev/null 2>&1
   drop_branch $branch $commit
   [[ -n $run ]] && { sleep $(( 15 * unit )); actions runs/$run -X DELETE >/dev/null 2>&1; }
@@ -83,15 +85,20 @@ trap 'stopped 129' HUP; trap 'stopped 130' INT; trap 'stopped 143' TERM
 nap() { sleep $(( $1 * unit )) & napper=$!; wait $napper; napper=""; }
 
 commit=$(TZ=UTC GIT_AUTHOR_NAME="Plain CI" GIT_AUTHOR_EMAIL=ci@plain.invalid GIT_COMMITTER_NAME="Plain CI" \
-  GIT_COMMITTER_EMAIL=ci@plain.invalid git commit-tree 'HEAD^{tree}' -m "ci: $lane") || exit 1
+  GIT_COMMITTER_EMAIL=ci@plain.invalid git commit-tree "$head^{tree}" -m "ci: $lane") || exit 1
 pushed=1
 git push -q -f origin "${commit}:refs/heads/${branch}" 2>/dev/null || { say "could not push $branch; nothing ran"; exit 75; }
 asked=1 began=$EPOCHSECONDS
 run=$(actions workflows/ci.yml/dispatches -X POST -f ref=$branch -f "inputs[command]=$cmd" \
-  -F return_run_details=true -q .workflow_run_id) && [[ $run == <-> ]] || {
-  run=""; say "GitHub did not start the job; nothing ran"; take_back; exit 75; }
+  -F return_run_details=true -q .workflow_run_id)
+if [[ $run != <-> ]]; then
+  # No, or an answer that was lost: only GitHub's own list says that nothing runs.
+  run=""; nap 20
+  run=$(find_run) || { say "GitHub did not say whether the job started; it may have run"; take_back; exit 1; }
+  [[ -n $run ]] || { say "GitHub did not start the job; nothing ran"; take_back; exit 75; }
+fi
 url=https://github.com/$(git remote get-url origin | sed -E 's#^.*github\.com[:/]##; s#\.git$##')/actions/runs/$run
-say "$(git rev-parse --short HEAD) is on GitHub: $url"
+say "$(git rev-parse --short $head) is on GitHub: $url"
 
 # One status call a round: every 20 s until a Mac starts, then every 30 s, every minute after
 # 10 minutes, and up to 4 minutes apart while GitHub gives no answer.
@@ -113,7 +120,7 @@ while [[ $state != completed ]]; do
   [[ -n $step && $step != $shown ]] && { say "$step"; shown=$step; }
 done
 
-out=build/actions
+out=build/actions/$lane
 rm -rf $out; mkdir -p $out
 gh run download $run -n results -D $out >/dev/null 2>&1
 rc=$(cat $out/exit 2>/dev/null)

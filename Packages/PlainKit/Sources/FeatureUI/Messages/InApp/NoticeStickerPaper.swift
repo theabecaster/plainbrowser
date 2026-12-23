@@ -70,12 +70,12 @@ nonisolated struct NoticeStickerPaper: Sendable {
             let at = (0..<k).map { _ in from + random(0, span) }.sorted(), share = (0..<k).map { _ in random(0.6, 1.4) }, sum = share.reduce(0, +)
             return (0..<k).map { ($0 == 0 && from == 0 ? 0 : at[$0] * Float(Self.dries), whole * share[$0] / sum) }
         }
-        let dryings = [curls(5, from: 0, 0.85, of: 1), curls(4, from: 0.18, 0.7, of: 0.85), curls(3, from: 0.25, 0.55, of: 1.45)]
+        let dryings = [curls(5, from: 0, 0.85, of: 1), curls(4, from: 0.18, 0.7, of: 0.85), curls(3, from: 0.25, 0.55, of: 1.3)]
         let lazy = Self.looseCurl * random(0.8, 1.25), twist = random(-0.35, 0.35), hold = Self.holds * random(0.8, 1.18) * g
         let gust = SIMD2(random(0, 6.28), random(0, 6.28))
 
         var rest = [SIMD3<Float>](repeating: .zero, count: n), dry = [SIMD3<Float>](repeating: .zero, count: n)
-        var patch = [Float](repeating: 1, count: n), lift = patch, slide = patch, rim = [Bool](repeating: false, count: n)
+        var patch = [Float](repeating: 1, count: n), lift = patch, slide = patch, rim = [Bool](repeating: false, count: n), dried = rim
         // Spread unevenly along it too, so the peel hurries and hesitates.
         let spread = (0..<nx).map { _ in uneven().squareRoot() }
         for j in 0..<ny { for i in 0..<nx {
@@ -90,6 +90,7 @@ nonisolated struct NoticeStickerPaper: Sendable {
             let near = simd_clamp(from / SIMD3(52, 42, 34), .zero, .one), tired = (SIMD3(0.22, 0.24, 0.12) + SIMD3(0.78, 0.76, 0.88) * near).min()
             lift[k] = Self.lifts * g * patch[k] * (1.25 - 0.45 * (0.5 + far * q.x / sheet.x)) * tired
             slide[k] = Self.slides * g * patch[k]
+            dried[k] = near.min() < 0.8
             rim[k] = (i == 0 || j == 0 || i == nx - 1 || j == ny - 1) && from.min() < 22
         } }
         let last = mirrored ? nx - 1 : 0
@@ -169,10 +170,11 @@ nonisolated struct NoticeStickerPaper: Sendable {
                                 if left == 1, aside > hold { gone.append(k) }
                                 continue
                             }
-                            // Only the line where it is already loose gives, and the edge at a dry corner.
+                            // Only the line where it is already loose gives, and the edge at a dry corner. Until
+                            // it all fails, only where it has dried.
                             let i = k % nx, j = k / nx
                             let open = (i > 0 && !stuck[k - 1]) || (i < nx - 1 && !stuck[k + 1]) || (j > 0 && !stuck[k - nx]) || (j < ny - 1 && !stuck[k + nx])
-                            guard open || rim[k] else { continue }
+                            guard open || rim[k], late > 0 || dried[k] else { continue }
                             let load = up / lift[k] + aside / slide[k]
                             if late > 0 { worn[k] += gives * dt * (1 + load) * (1 + load) * min(late / 0.1, 1) }
                             if load > 1 || worn[k] > patch[k] { gone.append(k) }

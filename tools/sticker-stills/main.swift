@@ -250,7 +250,9 @@ for seed in 1...20 as ClosedRange<UInt64> {
     let start = CACurrentMediaTime()
     let paper = NoticeStickerPaper(sheet: SIMD2(386, 65), room: 775.5, seed: seed)
     solving.append((CACurrentMediaTime() - start) * 1000)
-    print(String(format: "seed %d free %.2f end %.2f, off the screen %.2f s after", Int(seed), paper.free, paper.end, paper.end - paper.free))
+    let fails = Int(NoticeStickerPaper.dries * 120), alone = paper.glue.firstIndex { $0 <= 1 } ?? 0
+    print(String(format: "seed %d free %.2f end %.2f, off the screen %.2f s after; loose by drying %d, peel %.2f s, its last corner alone %.2f s", Int(seed), paper.free,
+                 paper.end, paper.end - paper.free, 231 - paper.glue[fails], paper.free - NoticeStickerPaper.dries, paper.free - Double(alone + 1) / 120))
     var csv = "t,x,y,z,height,glue\n"
     for k in 0..<paper.middle.count { let m = paper.middle[k]; csv += "\(Double(k + 1) / 120),\(m.x),\(m.y),\(m.z),\(paper.height[k]),\(paper.glue[k])\n" }
     try csv.write(to: out.appendingPathComponent("curve-\(seed).csv"), atomically: true, encoding: .utf8)

@@ -2693,9 +2693,25 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             remeasureIfCountdownMovedOn(cell)
             countdownIntroWillDisplay(cell)
         }
-        guard !moving.isEmpty, let id = (cell as? ChatMessageCell)?.message?.id, moving.contains(id),
-              !transferWatch.ids.contains(id) else { return }
+        guard !moving.isEmpty, let cell = cell as? ChatMessageCell, let id = cell.message?.id, moving.contains(id) else { return }
+        // Its × is where it stays before the row is first drawn: it does not slide there.
+        if let frame = layout.frame(at: indexPath.item) {
+            UIView.performWithoutAnimation { cell.keepCancelInSight(below: collectionView.contentOffset.y - frame.minY) }
+        }
+        guard !transferWatch.ids.contains(id) else { return }
         transferWatch.ids.insert(id)
+    }
+
+    /// The × of a send whose top is under the header stays in sight (`ChatMediaView.keepCancelInSight`).
+    /// Looks only at the messages on screen that move: none, and a scroll costs nothing here.
+    private func keepCancelsInSight() {
+        guard !transferWatch.ids.isEmpty else { return }
+        for id in transferWatch.ids {
+            guard let index = indexByMessage[id], let frame = layout.frame(at: index),
+                  let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? ChatMessageCell, cell.message?.id == id
+            else { continue }
+            cell.keepCancelInSight(below: collectionView.contentOffset.y - frame.minY)
+        }
     }
 
     func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
@@ -3948,6 +3964,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         // A resize moves the offset too (UIKit pulls it in as the room grows): not a place seen.
         if collectionView.bounds.height == lastBoundsHeight { lastSeenDistance = distanceFromEnd }
         updateEdges()
+        keepCancelsInSight()
         if isNearEnd, newBelow > 0 {
             newBelow = 0
         }

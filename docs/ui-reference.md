@@ -172,7 +172,8 @@ Every text field lays out on every screen Plain supports with the keyboard up
   the picture, under it, in the row "Delivered" takes over, so nothing moves when it does. It is one
   bar from Send to the server's answer and only moves forward; it shows only what happened, with no
   creep. A small × in the picture's top left corner cancels, as the message's menu does; on a file the
-  × is its icon. The bubble opens with the tray's picture and keeps its picture when the smaller copy
+  × is its icon. Where the header covers that corner (the closed Duo with its keyboard up), the × stands
+  at the top of what is in sight, so stopping stays one tap. The bubble opens with the tray's picture and keeps its picture when the smaller copy
   takes the picked one's place. A message sent behind an upload says "Waiting to send". An upload that
   ends above a newer message closes its row once, only while nobody touches or scrolls the chat. Files are bubbles with their
   icon, name and size, opened in Quick Look.

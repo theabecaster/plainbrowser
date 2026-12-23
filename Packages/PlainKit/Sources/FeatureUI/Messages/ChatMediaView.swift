@@ -924,6 +924,8 @@ final class ChatMediaView: UIView {
     private let cancelGlyph = UIImageView(image: UIImage(glyph: .close))
     /// The file's icon is the × now.
     private var fileCancels = false
+    /// The top of what is in sight, in this view: above 0 where the header covers the picture's top.
+    private var sightTop: CGFloat = 0
 
     private(set) var layout: ChatMediaLayout?
     private(set) var message: ChatMessage?
@@ -976,6 +978,7 @@ final class ChatMediaView: UIView {
         _ message: ChatMessage, layout: ChatMediaLayout, fonts: ChatFonts, pictures: ChatMediaPictures, stackTop: Int, transfer: Double?
     ) {
         let sameMessage = self.message?.id == message.id
+        if !sameMessage { sightTop = 0 }
         let previous = sameMessage ? self.layout : nil
         let newTop = message.media.isEmpty ? 0 : stackTop % message.media.count
         // The same shapes as now: only the pictures and states change, so a move under way
@@ -1286,7 +1289,7 @@ final class ChatMediaView: UIView {
         let loading = message.media.contains { $0.state == .loading } || message.file?.state == .loading
         let shows = loading && !uploading && fraction != nil
         let isFile = layout.style == .file
-        showCancel(uploading ? isFile ? .null : Self.cancelDisc(in: cancelAnchor) : nil, file: isFile)
+        showCancel(uploading ? isFile ? .null : cancelPlace : nil, file: isFile)
         ring.isHidden = isFile || !shows
         fileRing.isHidden = !isFile || !shows
         fileGlyph.isHidden = isFile && shows
@@ -1316,16 +1319,35 @@ final class ChatMediaView: UIView {
         if place != nil { bringSubviewToFront(cancelDisc) }
     }
 
-    /// The picture whose corner has the ×: the top card, or the first of a grid.
-    private var cancelAnchor: CGRect { layout?.tiles.first ?? CGRect(origin: .zero, size: layout?.size ?? .zero) }
+    /// The × keeps to the top of the part of its picture that is in sight: stopping an upload stays
+    /// one tap where the header covers the picture's top (owner's lead, 2026-12-23).
+    /// - Parameter top: the header's lower edge, in this view.
+    func keepCancelInSight(below top: CGFloat) {
+        let top = max(0, top)
+        guard sightTop != top else { return }
+        sightTop = top
+        guard !cancelDisc.isHidden else { return }
+        showCancel(cancelPlace, file: false)
+    }
+
+    private var cancelPlace: CGRect {
+        // A grid's pictures are cancelled together: the × goes down past the first of them.
+        let block = layout?.style == .grid ? CGRect(origin: .zero, size: layout?.size ?? .zero) : cancelAnchor
+        return Self.cancelDisc(in: cancelAnchor, within: block, sightTop: sightTop)
+    }
 
     /// The ×'s disc in the top left corner of `picture`; null where its 44 pt target would reach the
     /// middle, where a tap plays.
-    nonisolated static func cancelDisc(in picture: CGRect) -> CGRect {
+    /// Its picture's top out of sight (`sightTop`), it stands as far under that edge instead, down
+    /// to the foot of `block`: never over the play sign, which is beside its way down on any picture
+    /// of `messagesMediaMinWidth`.
+    nonisolated static func cancelDisc(in picture: CGRect, within block: CGRect? = nil, sightTop: CGFloat = 0) -> CGRect {
         let side = CGFloat(FixedChoices.messagesSendingCancel), inset = CGFloat(8)
-        let disc = CGRect(x: picture.minX + inset, y: picture.minY + inset, width: side, height: side)
+        var disc = CGRect(x: picture.minX + inset, y: picture.minY + inset, width: side, height: side)
         let middle = CGRect(x: picture.midX - 22, y: picture.midY - 22, width: 44, height: 44)
-        return target(of: disc).intersects(middle) ? .null : disc
+        if target(of: disc).intersects(middle) { return .null }
+        disc.origin.y = max(disc.minY, min(sightTop + inset, (block ?? picture).maxY - inset - side))
+        return disc
     }
 
     #if DEBUG

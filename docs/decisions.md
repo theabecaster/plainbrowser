@@ -21142,3 +21142,7 @@ access the x and play functions in that tile".
   and its file with it.
 - **The keyboard comes back after the picture has landed**, not before: the tray rises with the
   keyboard, and a picture flying to it would miss.
+- **The × of an upload keeps to the top of what is in sight.** On the closed Duo with its keyboard up an
+  upright video is taller than the chat's room, and its × was under the header the moment it landed.
+  Stopping an upload stays one tap (owner's lead, 2026-12-23). Only a message that is still going up is
+  looked at, so a scroll with none costs nothing.

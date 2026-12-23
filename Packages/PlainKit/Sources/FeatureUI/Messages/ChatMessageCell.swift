@@ -1810,6 +1810,12 @@ final class ChatMessageCell: UICollectionViewCell {
         mediaView.setTransfer(fraction)
     }
 
+    /// `top`: the header's lower edge, in the cell.
+    func keepCancelInSight(below top: CGFloat) {
+        guard hasMediaView, !mediaView.isHidden else { return }
+        mediaView.keepCancelInSight(below: top - mediaView.frame.minY)
+    }
+
     /// The caption's bubble, when a message with photos has one (a lifted message shows both).
     var captionView: UIView? { layout?.media != nil && layout?.bubble != nil ? bubbleView : nil }
 

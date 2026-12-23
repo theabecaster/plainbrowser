@@ -18,6 +18,43 @@ import UIKit
         return (window, under, card)
     }
 
+    /// Held, at the largest text size as at the usual one: every message is whole inside the chat,
+    /// and Mute and Open are on the screen.
+    @Test(arguments: [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge])
+    func theHeldChatIsWhole(_ size: UIContentSizeCategory) async throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874)), browser = UIViewController()
+        window.traitOverrides.preferredContentSizeCategory = size
+        window.rootViewController = browser
+        window.isHidden = false
+        window.layoutIfNeeded()
+        let model = MessagesFixtureModel(.standard), chat = MessagesFixtureModel.Conversation.runClub
+        let messages = MessagesViewController(model: model, style: .held)
+        let held = InAppNoticeHeld(
+            messages: messages, model: model, conversation: chat, from: CGRect(x: 8, y: 66, width: 386, height: 120), isPrivate: false
+        )
+        #expect(held.show(over: browser))
+        let controller = try #require(messages.openConversationControllerForTests)
+        let list = controller.collectionView
+        // Its way in is over and its rows are there, however long that takes here: a poll's interval.
+        for _ in 0..<200 where list.visibleCells.isEmpty || messages.view.superview?.layer.animationKeys()?.isEmpty == false {
+            try await Task.sleep(for: .milliseconds(25))
+            window.layoutIfNeeded()
+        }
+        #expect(controller.measuredWidth == list.bounds.width)
+        var seen = 0
+        for case let cell as ChatMessageCell in list.visibleCells {
+            guard let index = list.indexPath(for: cell)?.item, let bubble = cell.layout?.bubble else { continue }
+            seen += 1
+            #expect(bubble == controller.rows[index].bubble, "row \(index) shows its newest layout; the list is \(list.bounds.size), measured \(controller.measuredWidth)")
+            #expect(bubble.minX >= 0 && bubble.maxX <= list.bounds.width, "row \(index): \(bubble) in \(list.bounds.width)")
+        }
+        #expect(seen > 0)
+        for id in ["inAppNotice.mute", "inAppNotice.open"] {
+            let button = try #require(held.view.firstForTest(id))
+            #expect(window.bounds.contains(button.convert(button.bounds, to: window)))
+        }
+    }
+
     /// Its own from the first moment it is seen, so a finger can catch it on its way in; before
     /// that, after it and beside it, the page's.
     @Test func itsTouchesAreItsOwnOnlyWhileItIsThere() {
@@ -40,6 +77,14 @@ import UIKit
         card.leave(.atOnce) { isDone = true }
         #expect(isDone)
         #expect(card.isHidden)
+    }
+}
+
+private extension UIView {
+    func firstForTest(_ id: String) -> UIView? {
+        if accessibilityIdentifier == id { return self }
+        for view in subviews { if let found = view.firstForTest(id) { return found } }
+        return nil
     }
 }
 #endif

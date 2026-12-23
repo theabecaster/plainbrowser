@@ -14,6 +14,7 @@
 5 Packages/PlainKit/Tests/FeatureUITests/HiddenVoiceOverTests.swift
 2 Packages/PlainKit/Tests/FeatureUITests/HistoryAndFavoritesModelTests.swift
 2 Packages/PlainKit/Tests/FeatureUITests/ImportModelTests.swift
+1 Packages/PlainKit/Tests/FeatureUITests/InAppNoticeCardTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/MessagesNewPhoneUITests.swift
 4 Packages/PlainKit/Tests/FeatureUITests/MessagesSafetyTests.swift
 4 Packages/PlainKit/Tests/FeatureUITests/MessagesUITests.swift

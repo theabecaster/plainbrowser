@@ -1330,6 +1330,9 @@ final class ChatMediaView: UIView {
         showCancel(cancelPlace, file: false)
     }
 
+    /// The picture whose corner has the ×: the top card, or the first of a grid.
+    private var cancelAnchor: CGRect { layout?.tiles.first ?? CGRect(origin: .zero, size: layout?.size ?? .zero) }
+
     private var cancelPlace: CGRect {
         // A grid's pictures are cancelled together: the × goes down past the first of them.
         let block = layout?.style == .grid ? CGRect(origin: .zero, size: layout?.size ?? .zero) : cancelAnchor

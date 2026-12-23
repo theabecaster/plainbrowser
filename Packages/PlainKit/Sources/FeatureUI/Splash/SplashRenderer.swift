@@ -227,11 +227,11 @@ nonisolated struct SplashStats: Sendable {
 
 /// The renderer's layer: made, set up and let go on the main thread, whoever holds it.
 ///
-/// Off the main thread, reading or setting a layer's own properties (`frame`, `contentsScale`,
-/// `presentsWithTransaction`) and freeing a layer each open a Core Animation transaction. When it
-/// commits, by hand or as the thread ends, it lays out every window of the app on that thread, and
-/// Auto Layout raises: the app dies (TestFlight build 2612222257, at launch). What the renderer
-/// does with `metal` off the main thread opens none: `device`, `nextDrawable()`, a display link.
+/// Off the main thread, setting a layer's own properties (`frame`, `contentsScale`,
+/// `presentsWithTransaction`) opens a Core Animation transaction, and freeing a layer may; reading a
+/// property opens none. When the transaction commits, by hand or as the thread ends, it can lay out
+/// the app's windows on that thread, which is the main thread's work alone. What the renderer does
+/// with `metal` off the main thread opens none: `device`, `nextDrawable()`, a display link.
 nonisolated final class SplashLayer: @unchecked Sendable {
     /// Unmanaged, so that the last reference is let go on the main thread (`deinit`).
     private nonisolated(unsafe) let held: Unmanaged<CAMetalLayer>

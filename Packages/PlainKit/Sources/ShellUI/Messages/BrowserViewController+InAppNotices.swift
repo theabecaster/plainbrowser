@@ -18,6 +18,9 @@ final class InAppNoticeUIState {
     weak var held: InAppNoticeHeld?
     /// Looks at the screen under the card and ends its time; only while a notice shows or waits.
     var watch: Task<Void, Never>?
+    /// The bottom of what hung under the top bar as the card came: it lies under that for all its
+    /// stay, so it never jumps when the other goes.
+    var hangsUnder: CGFloat = 0
     var isTouched = false
     /// The time left to read it, counted only while nothing holds it.
     var left: TimeInterval = 0
@@ -157,6 +160,12 @@ extension BrowserViewController {
         if chromeOnTop, !isMessagesSurfaceOpen { top = max(top, view.convert(CGPoint(x: 0, y: duo.top.bandHeight.constant), to: window).y + Spacing.s) }
         let width = min(safe.width - 2 * Spacing.s, CGFloat(FixedChoices.inAppNoticeMaxWidth))
         let height = card.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        // The page's question about its appearance is read and answered first (seen on the open
+        // Duo in dark, 2026-12-23: the card lay over its words). At the largest text there may be
+        // no room under it.
+        if inAppNoticeUI.card == nil { inAppNoticeUI.hangsUnder = darkPagesQuestionBottom(in: window) }
+        let under = inAppNoticeUI.hangsUnder + Spacing.s
+        if inAppNoticeUI.hangsUnder > top, under + height < safe.maxY { top = under }
         return CGRect(x: (safe.midX - width / 2).rounded(), y: top, width: width, height: height)
     }
 

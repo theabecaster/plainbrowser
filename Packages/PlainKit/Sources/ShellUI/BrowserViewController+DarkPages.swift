@@ -338,7 +338,7 @@ extension BrowserViewController {
             page: tab.darkPages.page, isPrivate: tab.isPrivate, settingsLoaded: data.pageAppearance != nil,
             isBarShowing: !isChromeCollapsed && !isEditingAddress && !pill.isHidden && pill.alpha > 0.99,
             isBusy: presentedViewController != nil || isShowingGallery || isShowingReader || isFindOpen
-                || tabsUI.toast.isShowing || tab.isLoading || isKeyboardShowing
+                || tabsUI.toast.isShowing || (duo.top.isPillOnTop && inAppNoticeUI.queue.shown != nil) || tab.isLoading || isKeyboardShowing
                 || view.window?.windowScene?.activationState != .foregroundActive,
             hasDefault: tab.pageAppearanceChoices.defaultAppearance != nil
         )
@@ -409,6 +409,12 @@ extension BrowserViewController {
         darkPagesUI.momentDocument = nil
         guard tab === currentTab, tab.darkPagesDocument == document else { return }
         scheduleDarkPagesSuggestion(for: tab, document: document)
+    }
+
+    /// Where the card ends while it hangs under a top bar, in the window; 0 when nothing hangs there.
+    func darkPagesQuestionBottom(in window: UIWindow) -> CGFloat {
+        guard duo.top.isPillOnTop, let card = darkPagesUI.suggestion, card.isShowing else { return 0 }
+        return card.convert(card.bounds, to: window).maxY
     }
 
     /// The keyboard is up (a page's form): the card never shows over it.

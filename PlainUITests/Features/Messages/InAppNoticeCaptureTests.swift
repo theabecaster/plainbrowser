@@ -153,6 +153,8 @@ final class InAppNoticeCaptureTests: XCTestCase {
         // The first one of a launch is still being drawn when it is found.
         pause(2)
         attachMainScreen(name + "-card")
+        let question = app.descendants(matching: .any)["darkPagesSuggestion"].firstMatch
+        if question.exists { XCTAssertFalse(card.frame.intersects(question.frame), "the page's question can be read") }
         XCTAssertTrue(card.waitForNonExistence(timeout: 12), "it left by itself")
         pause(1)
 
@@ -181,7 +183,7 @@ final class InAppNoticeCaptureTests: XCTestCase {
         for id in ["inAppNotice.mute", "inAppNotice.open"] {
             XCTAssertTrue(app.frame.contains(app.buttons[id].frame), "\(id) is whole on the screen, at any text size")
         }
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).tap()
+        app.tapInWindow(CGVector(dx: 0.5, dy: 0.97))
         XCTAssertTrue(held.waitForNonExistence(timeout: 5), "a tap outside closed it")
         pause(1)
 

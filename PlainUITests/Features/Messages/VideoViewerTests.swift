@@ -24,8 +24,7 @@ final class VideoViewerTests: XCTestCase {
         let bubble = try XCTUnwrap(sent, "it went as a video, not a file")
         pause(1.5)
         shot("video-sending")
-        // The middle of the picture (the row is as wide as the chat; its own bubble trails).
-        bubble.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.4)).withOffset(CGVector(dx: -140, dy: 0)).tap()
+        tapPicture(of: bubble, in: app, fromTrailing: 140)
         XCTAssertTrue(app.buttons["viewer.close"].firstMatch.waitForExistence(timeout: 5), "the middle plays, it does not cancel")
         pause(2)
         shot("video-playing-1")
@@ -33,7 +32,7 @@ final class VideoViewerTests: XCTestCase {
         pause(5)
         shot("video-playing-2")
         XCTAssertFalse(app.buttons["viewer.play"].firstMatch.exists, "no failure brought Play back")
-        let first = middle(), later: Data? = { pause(1); return middle() }()
+        let first = screens(), later = { pause(1); return screens() }()
         XCTAssertNotEqual(first, later, "the picture moves")
         // Turned on its side it goes on.
         XCUIDevice.shared.orientation = .landscapeLeft
@@ -61,7 +60,7 @@ final class VideoViewerTests: XCTestCase {
             app.buttons["chat.composer.send"].firstMatch.tap()
             pause(4)
             let sent = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'chat.bubble.own' AND label CONTAINS 'Video'")).allElementsBoundByIndex.last
-            try XCTUnwrap(sent).coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.4)).withOffset(CGVector(dx: -110, dy: 0)).tap()
+            tapPicture(of: try XCTUnwrap(sent), in: app, fromTrailing: 110)
             let pausing = app.buttons["viewer.playPause"].firstMatch
             XCTAssertTrue(pausing.waitForExistence(timeout: 5))
             pausing.tap()
@@ -99,11 +98,17 @@ final class VideoViewerTests: XCTestCase {
         XCTAssertFalse(closes.contains { !$0.hasPrefix("viewer.close") }, "\(labels)", file: file, line: line)
     }
 
-    /// The middle of the screen as it looks now (no clock in it).
-    private func middle() -> Data? {
-        guard let image = XCUIScreen.main.screenshot().image.cgImage else { return nil }
-        let box = CGRect(x: 0, y: image.height * 2 / 5, width: image.width, height: image.height / 5)
-        return image.cropping(to: box).flatMap { UIImage(cgImage: $0).pngData() }
+    /// Every screen as it looks now: the open Duo's outer one is black. With the controls away there
+    /// is no clock on them.
+    private func screens() -> [Data] { XCUIScreen.screens.map { $0.screenshot().pngRepresentation } }
+
+    /// The middle of what shows of the picture: on the open Duo the keyboard leaves the chat short,
+    /// and the picture's top is under the chat's header. The row is as wide as the chat; its own
+    /// bubble trails.
+    private func tapPicture(of bubble: XCUIElement, in app: XCUIApplication, fromTrailing: CGFloat) {
+        let row = bubble.frame, seen = row.intersection(app.descendants(matching: .any)["chat.messages"].firstMatch.frame)
+        bubble.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0))
+            .withOffset(CGVector(dx: -fromTrailing, dy: seen.minY - row.minY + seen.height * 0.4)).tap()
     }
 
     private func center(_ app: XCUIApplication) -> XCUICoordinate { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)) }

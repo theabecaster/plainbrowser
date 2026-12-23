@@ -15624,6 +15624,11 @@
      "kind": "Fixed",
      "article": "new-tab",
      "text": "On the folded iPhone Duo, opening a link in Plain no longer leaves the Tabs and + buttons blue."
+    },
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "The paper sticker for a new message sits a little lower, clear of the top edge."
     }
    ]
   }

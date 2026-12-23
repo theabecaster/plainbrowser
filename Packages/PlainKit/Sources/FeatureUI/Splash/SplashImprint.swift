@@ -18,9 +18,10 @@ nonisolated enum SplashGrain {
     static let cacheRecipeVersion: UInt32 = 1
 
     /// The tile of `theme`'s field on this screen, kept between starts in `directory`.
-    static func tile(theme: SplashTheme, layout: SplashLayout, in directory: URL? = nil, reads: Bool = true) -> SplashBitmap? {
+    static func tile(theme: SplashTheme, layout: SplashLayout, in directory: URL? = nil, reads: Bool = true, writeSynchronously: Bool = false) -> SplashBitmap? {
         SplashDiskCache.kept(
-            "grain", theme: theme, layout: layout, recipeVersion: cacheRecipeVersion, sizes: [(side, side)], in: directory, reads: reads
+            "grain", theme: theme, layout: layout, recipeVersion: cacheRecipeVersion, sizes: [(side, side)], in: directory, reads: reads,
+            writeSynchronously: writeSynchronously
         ) {
             guard let field = SplashField(theme: theme) else { return nil }
             return tile(sheet(for: theme), over: field.color(at: layout.center, in: layout.size)).map { [$0] }
@@ -226,11 +227,12 @@ nonisolated struct SplashImprintArt: Sendable {
     static let cacheRecipeVersion: UInt32 = 1
 
     /// The pictures on this screen, kept between starts in `directory`.
-    static func draw(theme: SplashTheme, layout: SplashLayout, in directory: URL?, reads: Bool = true) -> SplashImprintArt? {
+    static func draw(theme: SplashTheme, layout: SplashLayout, in directory: URL?, reads: Bool = true, writeSynchronously: Bool = false) -> SplashImprintArt? {
         let frame = SplashImprintMap.part(SplashGrain.sheet(for: theme)).pictureFrame(scale: layout.scale)
         let size = (width: Int((frame.width * layout.scale).rounded()), height: Int((frame.height * layout.scale).rounded()))
         return SplashDiskCache.kept(
-            "imprint", theme: theme, layout: layout, recipeVersion: cacheRecipeVersion, sizes: [size, size], in: directory, reads: reads
+            "imprint", theme: theme, layout: layout, recipeVersion: cacheRecipeVersion, sizes: [size, size], in: directory, reads: reads,
+            writeSynchronously: writeSynchronously
         ) {
             draw(theme: theme, layout: layout)?.bitmaps
         }.map { SplashImprintArt(frame: frame, bitmaps: $0) }

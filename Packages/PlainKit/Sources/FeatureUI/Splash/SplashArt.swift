@@ -637,7 +637,7 @@ nonisolated enum SplashDiskCache {
     /// made and kept for the next start. Two screens (the Duo's) of the icon worn and the one before.
     static func kept(
         _ prefix: String, theme: SplashTheme, layout: SplashLayout, recipeVersion: UInt32, sizes: [(width: Int, height: Int)],
-        in directory: URL?, reads: Bool, make: () -> [SplashBitmap]?
+        in directory: URL?, reads: Bool, writeSynchronously: Bool, make: () -> [SplashBitmap]?
     ) -> [SplashBitmap]? {
         let url = directory?.appending(path: artKey(
             prefix: prefix, theme: theme, scale: layout.scale, recipeVersion: recipeVersion, metrics: [layout.size.width, layout.size.height]
@@ -646,7 +646,7 @@ nonisolated enum SplashDiskCache {
             return kept
         }
         guard let made = make() else { return nil }
-        if let url { saveBitmaps(made, to: url, prefix: prefix, recipeVersion: recipeVersion, synchronously: false, maxEntries: 4) }
+        if let url { saveBitmaps(made, to: url, prefix: prefix, recipeVersion: recipeVersion, synchronously: writeSynchronously, maxEntries: 4) }
         return made
     }
 

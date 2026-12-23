@@ -49,19 +49,13 @@ import UniformTypeIdentifiers
     }
 
     /// Made once for an icon on a screen, then read back the same.
-    @Test func thePaperIsKeptForTheNextStart() async throws {
+    @Test func thePaperIsKeptForTheNextStart() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "splash-paper-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
         func bytes(_ image: CGImage) -> Data { image.dataProvider!.data! as Data }
-        let made = try #require(SplashImprintArt.draw(theme: .dawn, layout: Self.phone, in: folder))
-        let grain = try #require(SplashGrain.tile(theme: .dawn, layout: Self.phone, in: folder))
-        // Written off the way of the start: nothing reports it, so a bounded poll.
-        var names: [String] = []
-        for _ in 0 ..< 250 where names.count < 2 {
-            try await Task.sleep(for: .milliseconds(20))
-            names = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.hasSuffix(".bin") }
-        }
-        try #require(names.count == 2)
+        let made = try #require(SplashImprintArt.draw(theme: .dawn, layout: Self.phone, in: folder, writeSynchronously: true))
+        let grain = try #require(SplashGrain.tile(theme: .dawn, layout: Self.phone, in: folder, writeSynchronously: true))
+        try #require(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == 2)
         let clock = ContinuousClock()
         var read: SplashImprintArt?
         let reading = clock.measure { read = SplashImprintArt.draw(theme: .dawn, layout: Self.phone, in: folder) }

@@ -240,7 +240,7 @@ func (t *Team) announceRecipients(welcomed []string) ([]string, announceSkips, e
 			skips.Deleted++
 		case slices.Contains(reviewHandles, d.Handle):
 			skips.Review++
-		case d.List == nil || len(d.Devices) == 0:
+		case d.List == nil || !slices.ContainsFunc(d.Devices, func(e api.DeviceEntry) bool { return !e.SignedOut }):
 			skips.SignedOut++
 		default:
 			to = append(to, a)

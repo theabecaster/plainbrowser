@@ -73,6 +73,11 @@ func parseCLI(args []string) (cliArgs, error) {
 			}
 			i++
 			val = args[i]
+			// A forgotten value must not swallow the next flag: `--operator
+			// --dry-run` would send.
+			if strings.HasPrefix(val, "--") {
+				return c, fmt.Errorf("--%s needs a value", name)
+			}
 		}
 		switch name {
 		case "json", "all", "clear", "who", "dry-run":
@@ -115,7 +120,12 @@ func teamMain(args []string, stdout, stderr io.Writer, getenv func(string) strin
 		// No database, no network: the app's anchor from the seed.
 		return cmdPublicKey(c.flags["json"] == "1", getenv, stdout, stderr)
 	}
-	db, err := openDB(path)
+	open := openDB
+	if c.flags["dry-run"] == "1" {
+		// Whatever the command, a dry run cannot write.
+		open = openDBReadOnly
+	}
+	db, err := open(path)
 	if err != nil {
 		fmt.Fprintln(stderr, "open the state:", err)
 		return 1

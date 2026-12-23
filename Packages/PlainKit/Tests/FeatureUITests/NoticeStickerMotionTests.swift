@@ -13,7 +13,6 @@ import simd
         let u = motion(seed).uniforms(.press(NoticeStickerMotion.stuck), age: 0)
         #expect(abs(u.row1.x) * 386 < 3)
         #expect(abs(u.row0.w) < 0.01 && abs(u.row1.w + 66) < 0.01 && abs(u.row2.w) < 0.01)
-        #expect(u.press.w == 0)
         #expect(u.light.w == 1)
     }
 

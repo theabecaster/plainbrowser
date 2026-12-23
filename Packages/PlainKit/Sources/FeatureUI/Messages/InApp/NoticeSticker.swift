@@ -234,6 +234,8 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
     /// How far a finger's push gives: a sheet on a wall has nowhere to go but its own thickness.
     private static let deep: Float = 1.1
 
+    /// Made, sized and let go on the main thread only: a layer changed anywhere else commits there,
+    /// and a commit lays out every window. The render thread asks for drawables, draws and presents.
     let layer = CAMetalLayer()
     private let kit: NoticeStickerKit
     private let whole: Double
@@ -376,6 +378,8 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
         self.link = nil
         color = nil
         depth = nil
+        // This thread may hold it last, and a layer that goes off the main thread commits there.
+        DispatchQueue.main.async { [layer] in _ = layer }
     }
 
     private func sleep(until time: Double?) {

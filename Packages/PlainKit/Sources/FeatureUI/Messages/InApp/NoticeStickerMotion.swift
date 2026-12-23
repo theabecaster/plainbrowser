@@ -18,9 +18,11 @@ nonisolated struct NoticeStickerMotion: Sendable {
         case fall(Double)
     }
 
-    // The times. The press is felt at contact.
-    static let contact = 0.14
-    static let pressed = 0.30
+    // The times. It touches with one edge, is smoothed on toward the other, and its last corner
+    // sticks: the first and the last are felt (`NoticeStickerHaptics`).
+    static let lands = 0.12
+    static let smoothed = 0.36
+    static let stuck = 0.45
     static let fallTime = 0.52
     static let thrownTime = 0.24
     /// Ageing is a few short gives, not a slow slide: between them nothing is drawn.
@@ -36,12 +38,8 @@ nonisolated struct NoticeStickerMotion: Sendable {
     var isDark = false
 
     /// How far its free end is curled up as it comes, bent from its backing sheet (radians).
-    /// 0: the first film's arrival, kept while the two are compared.
-    var bent: Float = 1.25
-    /// It touches with one edge, is smoothed on toward the other, and its last corner sticks.
-    static let lands = 0.12
-    static let smoothed = 0.36
-    static let stuck = 0.45
+    private static let curled: Float = 1.25
+    /// How much of it the last corner is (points).
     private static let lastCorner: Float = 24
 
     // What makes each one its own.
@@ -50,7 +48,6 @@ nonisolated struct NoticeStickerMotion: Sendable {
     private let corner: SIMD2<Float>
     private let slant: Float
     private let reach: Float
-    private let landsAt: SIMD2<Float>
     private let gives: [(at: Double, share: Float)]
     private let sway: Float
 
@@ -72,7 +69,6 @@ nonisolated struct NoticeStickerMotion: Sendable {
         corner = SIMD2(mirrored ? -1 : 1, random(0, 1) < 0.65 ? -1 : 1)
         slant = random(0.5, 0.8)
         reach = random(17, 21)
-        landsAt = SIMD2(random(-0.22, 0.22) * sheet.x, random(-0.1, 0.2) * sheet.y)
         gives = [(Double(random(0.16, 0.26)), 0.3), (Double(random(0.42, 0.54)), 0.35), (Double(random(0.70, 0.80)), 0.35)]
         sway = random(0.85, 1.15)
     }
@@ -99,17 +95,6 @@ nonisolated struct NoticeStickerMotion: Sendable {
         return nil
     }
 
-    /// How far from where it touched the sheet lies flat, `flat` (0 to 1) of the way through.
-    private static func front(_ flat: Float) -> Float { 60 * flat * flat + 440 * flat - 40 }
-
-    /// When its last edge sticks: the pressed-flat part reaches the corner furthest from where it
-    /// touched (`front`, solved for that distance). Seconds from the press's start.
-    var lastEdgeSticks: Double {
-        let furthest = simd_length(0.5 * sheet + abs(landsAt))
-        let flat = min((sqrt(440 * 440 + 240 * (furthest + 40)) - 440) / 120, 1)
-        return Self.contact + Double(flat) * (Self.pressed - Self.contact)
-    }
-
     /// How far the sheet reaches from its middle in direction `d`.
     private func edge(_ d: SIMD2<Float>) -> Float { simd_dot(abs(d), 0.5 * sheet - radius) + radius }
 
@@ -127,10 +112,9 @@ nonisolated struct NoticeStickerMotion: Sendable {
 
     func uniforms(_ phase: Phase, age: Float, touch: SIMD3<Float> = .zero, travel: Float = 0) -> NoticeStickerUniforms {
         var u = NoticeStickerUniforms(
-            view: Self.four(area, 900, isDark ? (bent > 0 ? 0.55 : 0) : 1), sheet: Self.four(sheet, radius, 6), curl: .zero, curl2: SIMD4(0, 0.25, age, 1),
-            bend: SIMD4(1, 0, 0, 0), press: Self.four(landsAt, 1000, 0), touch: SIMD4(touch, 0),
-            row0: .zero, row1: .zero, row2: .zero, light: SIMD4(-0.1 + 0.08 * age, -0.12, isDark ? 1.5 : 1, 1),
-            made: SIMD4(5, 0, bent > 0 ? 1 : 0, 0)
+            view: Self.four(area, 900, isDark ? 0 : 1), sheet: Self.four(sheet, radius, 6), curl: .zero, curl2: SIMD4(0, 0.25, age, 1),
+            bend: SIMD4(1, 0, 0, 0), made: SIMD4(5, 0, 0, 0), touch: SIMD4(touch, 0),
+            row0: .zero, row1: .zero, row2: .zero, light: SIMD4(-0.1 + 0.08 * age, -0.12, isDark ? 1.5 : 1, 1)
         )
         // The corner's lift: it reaches in as it ages, and stands up more.
         let old = age / Self.oldest
@@ -140,22 +124,8 @@ nonisolated struct NoticeStickerMotion: Sendable {
         var pivot = SIMD2<Float>.zero
 
         switch phase {
-        case let .press(t) where bent > 0:
-            rollOn(&u, t, &way, &depth, &roll, &most, &at, &turnZ)
         case let .press(t):
-            // Brought in close and a little askew, faster and faster, and stopped by the page.
-            let come = Float(min(t / Self.contact, 1)), left = 1 - come * come
-            at.z = 26 * left
-            size = 1 + 0.03 * left
-            turnZ = tilt + (cameTilted - tilt) * left
-            turnX = -0.10 * left
-            u.light.w = Float(min(t / 0.05, 1))
-            // Then pressed flat from where it touched, outward.
-            let flat = Float(max(t - Self.contact, 0) / (Self.pressed - Self.contact))
-            u.press = Self.four(landsAt, Self.front(flat), 8 * (1 - 0.6 * flat))
-            if flat >= 1 { u.press.w = 0 }
-            size *= 1 - 0.006 * sin(.pi * min(flat * 1.4, 1))
-            u.sheet.w = 24
+            rollOn(&u, t, &way, &depth, &roll, &most, &at, &turnZ)
         case .rest:
             break
         case let .peel(direction):
@@ -213,8 +183,8 @@ nonisolated struct NoticeStickerMotion: Sendable {
         depth = (whole - Self.lastCorner) * (1 - run) + Self.lastCorner * (1 - Self.ease((t - Self.smoothed) / (Self.stuck - Self.smoothed)))
         // Nearly flat by the line and curled up at its free end, however much is still loose; the
         // last corner a little less.
-        let curled = bent * (0.65 + 0.35 * min(depth / 160, 1))
-        roll = depth > 0.01 ? 2 * curled / depth : 1
+        let curl = Self.curled * (0.65 + 0.35 * min(depth / 160, 1))
+        roll = depth > 0.01 ? 2 * curl / depth : 1
         most = 1.5
         u.made.x = max(depth, 1)
         u.made.y = min(depth / Self.lastCorner, 1)

@@ -13,9 +13,9 @@ final class InAppNoticeCaptureTests: XCTestCase {
         executionTimeAllowance = 900
     }
 
-    func testCapturePaperLight() throws { try film(.light) }
-    func testCapturePaperDark() throws { try film(.dark) }
-    func testCapturePaperPrivate() throws { try film(.light, isPrivate: true) }
+    func testCaptureStickerLight() throws { try film(.light) }
+    func testCaptureStickerDark() throws { try film(.dark) }
+    func testCaptureStickerPrivate() throws { try film(.light, isPrivate: true) }
 
     /// Every state of the card, for the state sheet. The row says the appearance, the text size
     /// and the language.
@@ -141,7 +141,7 @@ final class InAppNoticeCaptureTests: XCTestCase {
         let rowAppearance = XCUIDevice.shared.appearance
         XCUIDevice.shared.appearance = appearance
         defer { XCUIDevice.shared.appearance = rowAppearance }
-        let name = "paper-\(isPrivate ? "private" : appearance == .dark ? "dark" : "light")"
+        let name = "sticker-\(isPrivate ? "private" : appearance == .dark ? "dark" : "light")"
         let app = XCUIApplication.introSeen()
         let page = "http://" + server.address("/article")
         app.launchArguments += [

@@ -13,8 +13,9 @@ nonisolated struct NoticeStickerUniforms {
     var curl2: SIMD4<Float>
     /// The whole sheet's bend: its direction, its curvature; how much of the old words still shows.
     var bend: SIMD4<Float>
-    /// Pressed flat from here outward: the middle, how far it is flat, how high the rest stands.
-    var press: SIMD4<Float>
+    /// How long the lift takes to reach its even roll, and how much its line shades as the sheet is
+    /// smoothed on.
+    var made: SIMD4<Float>
     /// A finger on it: where, and how deep it gives.
     var touch: SIMD4<Float>
     /// The sheet in the air: three rows of a turn, and in `w` where its centre is.
@@ -23,9 +24,6 @@ nonisolated struct NoticeStickerUniforms {
     var row2: SIMD4<Float>
     /// Where the sheen lies, how dark a shadow gets, how much of the sticker shows.
     var light: SIMD4<Float>
-    /// How long the lift takes to reach its even roll, how much its line shades as the sheet is
-    /// smoothed on, how clear the cut's edge is on a white page.
-    var made: SIMD4<Float>
 }
 
 nonisolated enum NoticeStickerMesh {
@@ -45,7 +43,7 @@ constant uint COLUMNS = \(NoticeStickerMesh.columns);
 constant uint ROWS = \(NoticeStickerMesh.rows);
 
 struct Uniforms {
-    float4 view, sheet, curl, curl2, bend, press, touch, row0, row1, row2, light, made;
+    float4 view, sheet, curl, curl2, bend, made, touch, row0, row1, row2, light;
 };
 
 // Where a point of the flat sheet is once the sheet has rolled, bent and turned.
@@ -79,10 +77,7 @@ static float3 placed(float2 q, constant Uniforms &u, thread float &turn) {
         }
         p = float3(q + d * (x - s), z);
     }
-    // Not yet pressed flat past the front; a finger's give.
-    float2 c = q - u.press.xy;
-    float past = max(length(c) - u.press.z, 0.0) / 70.0;
-    p.z += u.press.w * (1.0 - exp(-past * past));
+    // A finger's give.
     float2 f = q - u.touch.xy;
     p.z -= u.touch.z * exp(-dot(f, f) / 1500.0);
     float k = u.bend.z;
@@ -150,7 +145,8 @@ fragment float4 shade_fragment(Shade in [[stage_in]], constant Uniforms &u [[buf
     // Stuck: a dark hairline on the side away from the light. Lifted: wide, soft and lighter.
     float h = in.z;
     float stuck = soft(outline(in.q - float2(0.3, 0.55), u.sheet.xy, u.sheet.z), 0.75) * exp(-0.6 * h);
-    stuck = max(stuck, u.made.z * 0.5 * soft(outline(in.q, u.sheet.xy, u.sheet.z) - 0.35, 0.45) * exp(-0.6 * h));
+    // Thinner all round: a white border keeps its edge on a white page.
+    stuck = max(stuck, 0.5 * soft(outline(in.q, u.sheet.xy, u.sheet.z) - 0.35, 0.45) * exp(-0.6 * h));
     float wide = soft(outline(in.q, u.sheet.xy, u.sheet.z), 0.7 + 0.36 * h) * (1.0 - exp(-0.45 * h)) / (1.0 + 0.03 * h);
     wide *= smoothstep(0.0, 2.0 * (0.7 + 0.36 * h), in.fold);
     float a = 1.0 - (1.0 - 0.42 * stuck) * (1.0 - 0.26 * wide);
@@ -247,8 +243,8 @@ fragment float4 sheet_fragment(Sheet in [[stage_in]], bool facing_ [[front_facin
     float cut = smoothstep(-0.75, -0.2, e);
     float facing = dot(g, normalize(float2(-0.35, -0.55)));
     color = mix(color, color * (facing > 0.0 ? 1.0 + 0.05 * facing : 1.0 + 0.20 * facing), cut);
-    // A darker room dims the same sticker, a little more in the blue: never a grey one.
-    color *= mix(float3(0.835, 0.825, 0.805), float3(1.0), u.view.w);
+    // A darker room dims the same sticker, hardly more in the blue: it stays light, never beige.
+    color *= mix(float3(0.926, 0.921, 0.912), float3(1.0), u.view.w);
     a *= u.light.w;
     return float4(saturate(color) * a, a);
 }

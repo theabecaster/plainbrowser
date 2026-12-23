@@ -159,6 +159,7 @@ final class NoticeStickerFace {
         #if DEBUG
         renderer.probe.report(main: cost)
         #endif
+        renderer.layer.removeFromSuperlayer()
         self.renderer = nil
     }
 }

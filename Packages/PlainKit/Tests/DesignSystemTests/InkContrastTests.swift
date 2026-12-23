@@ -156,8 +156,14 @@ final class InkContrastTests: XCTestCase {
     /// Inside what is private the accent is Pine's ink, and nothing regular's blue comes along;
     /// outside it stays Lagoon. Words on a filled button keep their contrast in both.
     func testTheAccentFollowsThePrivateLook() {
+        // In a window, as every surface that turns private is: outside one the trait
+        // was still set after its override went away (2026-12-23).
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
         let view = UIView(), child = UIView()
+        window.addSubview(view)
         view.addSubview(child)
+        window.isHidden = false
+        defer { window.isHidden = true }
         XCTAssertEqual(components(Palette.accent, view.traitCollection).rgb.b, 255, accuracy: 1)
         view.setPrivateLook(true)
         view.updateTraitsIfNeeded()
@@ -176,6 +182,8 @@ final class InkContrastTests: XCTestCase {
         view.setPrivateLook(false)
         view.updateTraitsIfNeeded()
         XCTAssertFalse(view.traitCollection[PrivateLook.self])
+        child.updateTraitsIfNeeded()
+        XCTAssertEqual(components(Palette.accent, child.traitCollection).rgb.b, 255, accuracy: 1, "the regular blue is back")
     }
 
     /// Everything private is green: green leads red and blue in each color, so no brown, orange or

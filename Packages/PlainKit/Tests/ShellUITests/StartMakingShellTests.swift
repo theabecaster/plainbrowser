@@ -1,6 +1,6 @@
 #if os(iOS)
 import BrowserCore
-@_spi(Testing) import DesignSystem
+@_spi(Testing) @testable import DesignSystem
 import Foundation
 @testable import ShellUI
 @testable import TabGalleryUI
@@ -9,11 +9,13 @@ import UIKit
 
 /// A new tab's start screen in the window: made first, the field typed in from the first moment, the
 /// sheet after it or at the first key (owner, 2026-12-22), the same in private (2026-12-23).
-@MainActor @Suite(.serialized, .timeLimit(.minutes(2))) struct StartMakingShellTests {
+@MainActor @Suite(.serialized, .ownMotion, .timeLimit(.minutes(2))) struct StartMakingShellTests {
     typealias Walk = PrivateFlowWalkTests
 
     /// A browser at rest on an empty tab of `isPrivate`'s mode, the pictures of both modes made.
     private static func host(private isPrivate: Bool, width: Walk.Width = .phone) async throws -> (BrowserViewController, UIWindow) {
+        // A test Mac may be hot.
+        Motion.debugPlaysPaper = true
         let (browser, window) = try await Walk.makeHost(width: width, layout: .above)
         browser.openNewTab(private: isPrivate)
         browser.endAddressEditing()
@@ -39,10 +41,9 @@ import UIKit
         try #require(done(), "line \(line): \(what)")
     }
 
-    @Test(arguments: [false, true], [false, true])
-    func aNewTabIsMadeAndTheSheetComesAfterIt(from: Bool, to isPrivate: Bool) async throws {
-        guard EmptyTabView.imprintPlays else { return }
-        let (browser, window) = try await Self.host(private: from)
+    @Test(arguments: [false, true])
+    func aNewTabIsMadeAndTheSheetComesAfterIt(isPrivate: Bool) async throws {
+        let (browser, window) = try await Self.host(private: isPrivate)
         defer { Walk.tearDown(browser, in: window) }
         browser.openNewTab(private: isPrivate)
         let start = browser.tabsUI.start
@@ -68,11 +69,42 @@ import UIKit
         #expect(start.showsButtons)
     }
 
+    /// A new tab of the other mode: the fold plays alone, with its own taps. The start screen is at rest
+    /// under it; the keyboard and the sheet come as for any new tab (lead, 2026-12-23).
+    @Test(arguments: [false, true], [false, true])
+    func theOtherModesFoldPlaysAlone(toPrivate: Bool, types: Bool) async throws {
+        let (browser, window) = try await Self.host(private: !toPrivate)
+        defer { Walk.tearDown(browser, in: window) }
+        let start = browser.tabsUI.start
+        var felt: [String] = []
+        start.imprintFigures = { if let figure = $0 { felt.append(figure.name) } }
+        browser.openNewTab(private: toPrivate)
+        try #require(browser.modeFoldUI.fold != nil)
+        #expect(start.isPrivate == toPrivate && !start.reliefForTests.isUnder && !start.reliefForTests.isPlaying)
+        #expect(browser.tabsUI.lastStartMaking == nil, "nothing was made in front of the person")
+        #expect(browser.isEditingAddress && browser.pill.textField.isFirstResponder, "the keyboard never waits")
+        Self.frame(browser)
+        #expect(browser.sheetUI.driver.startsAt - CACurrentMediaTime() > 0.2, "the sheet waits for the fold")
+        #expect(browser.sheetUI.driver.value == 0)
+        if types {
+            browser.pill.textField.insertText("p")
+            try await Self.until("the sheet asked for") { browser.sheetUI.notBefore == nil }
+            #expect(browser.sheetUI.driver.startsAt <= CACurrentMediaTime() && browser.pill.textField.text == "p")
+        }
+        browser.sheetUI.driver.complete()
+        try await Self.until("under the sheet") { start.reliefForTests.isUnder }
+        #expect(felt.isEmpty, "only the fold is felt: \(felt)")
+        browser.pill.textField.text = ""
+        browser.dismissSearchSheet(.escape)
+        browser.sheetUI.driver.complete()
+        try await Self.until("out of the paper") { !start.reliefForTests.isPlaying }
+        #expect(felt == ["startOut"] && start.showsButtons)
+    }
+
     enum Asks: CaseIterable { case key, tap }
 
     @Test(arguments: Asks.allCases, [false, true])
     func aKeyOrATapBringsTheSheetAtOnceAndNothingTypedIsLost(_ asks: Asks, isPrivate: Bool) async throws {
-        guard EmptyTabView.imprintPlays else { return }
         let (browser, window) = try await Self.host(private: isPrivate)
         defer { Walk.tearDown(browser, in: window) }
         browser.openNewTab(private: isPrivate)
@@ -95,7 +127,6 @@ import UIKit
 
     /// The key can come before the first frame of the new tab.
     @Test func aKeyBeforeTheFirstFrameCounts() async throws {
-        guard EmptyTabView.imprintPlays else { return }
         let (browser, window) = try await Self.host(private: false)
         defer { Walk.tearDown(browser, in: window) }
         browser.openNewTab(private: false)
@@ -110,7 +141,6 @@ import UIKit
 
     /// Closed before it was made: a whole start screen, not blank paper.
     @Test(arguments: [false, true]) func closingBeforeItIsMadeLeavesItWhole(isPrivate: Bool) async throws {
-        guard EmptyTabView.imprintPlays else { return }
         let (browser, window) = try await Self.host(private: isPrivate)
         defer { Walk.tearDown(browser, in: window) }
         browser.openNewTab(private: isPrivate)
@@ -142,7 +172,6 @@ import UIKit
 
     /// The last tab closed: made in full, with no field.
     @Test(arguments: [false, true]) func theLastTabClosedMakesTheStartScreen(isPrivate: Bool) async throws {
-        guard EmptyTabView.imprintPlays else { return }
         let (browser, window) = try await Self.host(private: isPrivate)
         defer { Walk.tearDown(browser, in: window) }
         for _ in 0..<10 {

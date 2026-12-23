@@ -15,7 +15,10 @@ extension BrowserViewController {
     /// (`StartMaking`). The keyboard never waits.
     func openField(on door: StartMaking.Door) {
         makeStartScreen(door)
+        let restsUnderFold = sheetUI.waitsForMaking && modeFoldUI.fold != nil
         beginAddressEditing()
+        // The fold has been felt, and is the only thing that is.
+        if restsUnderFold { tabsUI.start.sinksUnfelt() }
         // The field did not open (a surface covers the bar): the start screen is made all the same.
         if !isEditingAddress { makeStartScreenNow() }
     }
@@ -27,10 +30,14 @@ extension BrowserViewController {
         let canPlay = tabsUI.isLaunchDone && !start.isHidden && !isEditingAddress && privateLockUI.shield == nil
             && !UIAccessibility.isVoiceOverRunning && EmptyTabView.imprintPlays
         let making = StartMaking.decide(
-            door, canPlay: canPlay, searchCoversIt: chromeOnTop, sinceLast: tabsUI.lastStartMaking.map { now - $0 }
+            door, canPlay: canPlay, searchCoversIt: chromeOnTop, folds: modeFoldUI.fold != nil,
+            sinceLast: tabsUI.lastStartMaking.map { now - $0 }
         )
-        guard making != .plain, start.takeImprint(blank: true) else { return }
-        tabsUI.lastStartMaking = now
+        guard making != .plain else { return }
+        if making != .restsThenSearch {
+            guard start.takeImprint(blank: true) else { return }
+            tabsUI.lastStartMaking = now
+        }
         sheetUI.waitsForMaking = true
         guard making == .made else { return }
         // No sheet to pace it: the next turn, once this one's work is on screen.

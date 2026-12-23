@@ -20954,6 +20954,9 @@ effect needs to work the same in private tabs too".
 - **Never twice in a row.** Tabs opened within 10 s of the last one made come the plain way
   (`FixedChoices.startMakingRest`; the rule is `StartMaking`). So do the swipe past the last tab, whose
   card already showed the start screen, and the wide layouts, whose search card covers the mark.
+- **One motion at a time.** A new tab of the other mode comes with the fold ("Private folds, profiles
+  turn"), which plays alone with its own taps: the start screen is at rest under it. The keyboard comes
+  at once and the sheet after the same 0.5 s, or at the first key or tap (`StartMaking.restsThenSearch`).
 - **Private is no variant.** Same motion, times, depth, light, haptics and moments, on Pine, with the
   closed-eye P. Only the strength of light and shadow is Pine's own, because the paper is dark.
 - **Two pictures, no filters.** `StartReliefArt` draws a part's shade and its light once, off the main

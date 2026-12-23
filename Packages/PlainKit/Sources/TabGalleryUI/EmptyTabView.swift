@@ -193,6 +193,8 @@ public final class EmptyTabView: UIView {
     private var isMaking = false
     /// The tap that began this was one to answer by feel (`Haptic.isSuppressed`).
     private var imprintFeels = true
+    /// Going under is felt (`sinksUnfelt`).
+    private var sinkFeels = true
     private var laidOutSize = CGSize.zero
     private let glow = CAGradientLayer()
 
@@ -640,9 +642,7 @@ extension EmptyTabView {
 
     /// Whether the paper moves at all: not under Reduce Motion, in Low Power Mode or on a hot phone.
     public static var imprintPlays: Bool {
-        let process = ProcessInfo.processInfo
-        return !Motion.prefersCrossfade && !process.isLowPowerModeEnabled
-            && process.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
+        Motion.playsPaper
     }
 
     /// Makes the imprint's pictures from `copy`, a resting copy of this screen in either mode
@@ -683,6 +683,7 @@ extension EmptyTabView {
         isImprinted = true
         isMaking = blank
         imprintFeels = !Haptic.isSuppressed
+        sinkFeels = true
         if blank { relief.settle(up: false) }
         reliefHaptics.prepare([.soft, .light], in: self)
         return true
@@ -696,9 +697,12 @@ extension EmptyTabView {
         // before it was all there (a key), what it has not said yet is off.
         if isMaking, let last = relief.felt(.shortcuts), start < last { reliefHaptics.cancel() }
         relief.play(up: false, from: start)
-        guard !isMaking else { return }
+        guard !isMaking, sinkFeels else { return }
         feel("startIn", [(relief.felt(.shortcuts), .soft, FixedChoices.imprintHapticSoft)])
     }
+
+    /// This time it goes under without a tap: another motion has just been felt.
+    public func sinksUnfelt() { sinkFeels = false }
 
     /// Under the paper at once: a sheet that opens without a motion.
     public func sinkAtOnce() {

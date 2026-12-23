@@ -20475,6 +20475,9 @@ hidden, its constraints still on.
 - **Settings' four menu rows are `ChoiceRow`**, a `Menu` whose label is the whole row, not a
   menu-style `Picker`: the picker needed the symbol inside its label (the value wrapped back under
   it) or beside it (a tap on the symbol did nothing), and its button set the wrapped value in.
+  A menu's button is only as large as its label, and the list keeps its margins around that, so the
+  label takes those margins in: before, the button was the words' own strip (330 x 21 pt of a
+  370 x 52 pt row, measured with a hit test) while VoiceOver was told the whole row.
 
 ## Second layout pass: one text size per sheet, and bars that fit (2026-12-22, tidy-layouts-2)
 
@@ -20495,10 +20498,6 @@ hidden, its constraints still on.
   by Plain users, not nytimes.com."; its sheet's title in Spanish is "Comentarios" (the sheet only:
   `siteComments.sheetTitle`); History's field says "Search"; the Clear History and Data and Delete
   Profile questions name the same things in fewer words, so they show whole at large text.
-
-  A menu's button is only as large as its label, and the list keeps its margins around that, so the
-  label takes those margins in: before, the button was the words' own strip (330 x 21 pt of a
-  370 x 52 pt row, measured with a hit test) while VoiceOver was told the whole row.
 
 ## Dictate asks again after a no (2026-12-22)
 

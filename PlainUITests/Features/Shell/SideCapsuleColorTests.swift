@@ -14,7 +14,7 @@ final class SideCapsuleColorTests: XCTestCase {
         let narrow = app.windows.firstMatch.frame.width < 600
         try XCTSkipUnless(narrow && !app.chromeOnTop && !app.hasPhoneBar(), "needs the Duo's outer screen")
         app.waitForPage("Page A")
-        for id in ["messages", "tabs", "newTab", "more"] {
+        for id in ["bar.messages", "tabs", "newTab", "more"] {
             let button = app.buttons[id].firstMatch
             XCTAssertTrue(button.waitFor(timeout: 5), "\(id) is in the bar")
             // Black fades in with the bar; the blue never left by itself.

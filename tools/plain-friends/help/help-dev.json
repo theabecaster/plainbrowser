@@ -15612,6 +15612,11 @@
      "kind": "Changed",
      "article": "private-tabs",
      "text": "Private is now deep green, with its own mark: Plain's P with its eye closed. It was dark grey and orange, with a hand."
+    },
+    {
+     "kind": "Fixed",
+     "article": "new-tab",
+     "text": "On the folded iPhone Duo, opening a link in Plain no longer leaves the Tabs and + buttons blue."
     }
    ]
   }

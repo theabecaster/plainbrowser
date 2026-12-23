@@ -20793,3 +20793,18 @@ faults it ends: `research/messages-trust-serial.md`.
   never replaces another phone's check. No format change: 1.0 ignores it, and still replaces the old way
   until it is updated.
 - **No migration, no new wording, no layout change.**
+
+## A button that does not show is not in the Duo's side bar (2026-12-23, side-capsule-tint)
+
+With a page opened by a link, Tabs and often New Tab stood in the system's blue beside a black Messages
+and More, until the bar was next filled.
+
+- **Cause.** The bar came with the page, and Tabs, an item in it with `isHidden`, was unhidden about
+  0.15 s later. An item unhidden while the system still draws its bar's first buttons keeps the
+  toolbar's own tint, and so can its neighbour (iOS 27.2). Unhidden 2.5 s later it was black; without
+  animation it was still blue.
+- **Now the bar is given only the buttons that show** (`shownBarItems`, `applyToolbarItems`), and
+  `isHidden` is not used.
+- **Not chosen:** a tint of Plain's own on the items. The system picks the ink that suits its glass
+  (black on the pale capsule of a private tab too), and a fixed color would lose that.
+- Test: `SideCapsuleColorTests`.

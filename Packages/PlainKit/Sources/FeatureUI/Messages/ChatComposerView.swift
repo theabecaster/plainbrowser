@@ -401,7 +401,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         // Past the limit Send stays in place, dimmed: the count above it says why.
         let over = left < 0
         let shows = canSend || over
-        sendButton.isEnabled = canSend && !sendsWhenRead
+        sendButton.isEnabled = canSend
         let counts = left <= FixedChoices.messagesComposerCountdownFrom
         if counts {
             // The number and what it means, stacked in Send's own column (words beside it would
@@ -414,7 +414,7 @@ final class ChatComposerView: UIView, UITextViewDelegate {
         countdown.isAccessibilityElement = counts
         let changes = {
             self.sendButton.alpha = shows ? (over ? 0.35 : 1) : 0
-            self.sendButton.transform = shows ? .identity : CGAffineTransform(scaleX: 0.6, y: 0.6)
+            self.sendButton.transform = shows ? (self.showsTaken ? CGAffineTransform(scaleX: 0.8, y: 0.8) : .identity) : CGAffineTransform(scaleX: 0.6, y: 0.6)
             self.countdown.alpha = counts ? 1 : 0
         }
         if animated, window != nil { Motion.animate(Motion.quick, changes: changes) } else { changes() }
@@ -501,11 +501,11 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     }
 
     func send() {
-        guard canSend, !isReadOnly, sendWait == nil else { return }
+        guard canSend, !isReadOnly, sendWait == nil, !sendsWhenRead else { return }
         // An item still on its way in: the tap counts, and the message goes as the last one is here.
         if !isEditingMessage, attachments.contains(where: \.isReading) {
             sendsWhenRead = true
-            return refresh(animated: true)
+            return
         }
         let message = messageSnapshot()
         hideMentionSuggestions()
@@ -567,7 +567,35 @@ final class ChatComposerView: UIView, UITextViewDelegate {
 
     /// Send was tapped while an item was still being read. Whatever changes the message meanwhile
     /// (typing, another item, an edit) ends that tap, as with a link's card.
-    private(set) var sendsWhenRead = false
+    private(set) var sendsWhenRead = false {
+        didSet {
+            guard sendsWhenRead != oldValue else { return }
+            takenLook?.cancel()
+            takenLook = nil
+            guard sendsWhenRead else {
+                // Over, by the send or by a change: Send is itself again in the same step.
+                if showsTaken { showsTaken = false }
+                return refresh(animated: true)
+            }
+            // Only for a wait long enough to notice: a photo on the phone is here before.
+            takenLook = Task { [weak self] in
+                try? await Task.sleep(for: FixedChoices.messagesReadingLookDelay)
+                guard !Task.isCancelled, let self, self.sendsWhenRead else { return }
+                self.showsTaken = true
+                self.refresh(animated: true)
+                UIAccessibility.post(notification: .announcement, argument: MessagesWording.waitingToSend)
+            }
+        }
+    }
+    /// Tests wait for it.
+    private(set) var takenLook: Task<Void, Never>?
+    /// Send held in, as under the finger, while its message waits for an item.
+    private(set) var showsTaken = false {
+        didSet { sendButton.accessibilityValue = showsTaken ? MessagesWording.waitingToSend : nil }
+    }
+
+    /// The chat is left: nothing goes later by itself. The items and the text stay.
+    func endWaitingSend() { sendsWhenRead = false }
 
     /// After a send: an empty field, nothing above it.
     func reset() {
@@ -1028,6 +1056,14 @@ private final class ComposerTrayItem: UIView {
     }
 
     func setProgress(_ value: Double) { bar?.setProgress(value) }
+    /// The bar is there once the wait can be noticed, never as a blink.
+    private func showBarIfStillWaiting() {
+        Task { [weak self] in
+            try? await Task.sleep(for: FixedChoices.messagesReadingLookDelay)
+            guard let self, self.superview != nil else { return }
+            self.bar?.isHidden = false
+        }
+    }
 
     /// The sending bar, along the foot of an item still on its way in.
     private func addBar() {
@@ -1043,7 +1079,9 @@ private final class ComposerTrayItem: UIView {
             bar.heightAnchor.constraint(equalToConstant: height),
         ])
         bar.begin()
+        bar.isHidden = true
         self.bar = bar
+        showBarIfStillWaiting()
     }
 
     init(_ draft: ChatAttachmentDraft, picture: UIImage? = nil) {

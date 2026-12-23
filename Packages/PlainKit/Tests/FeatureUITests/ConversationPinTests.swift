@@ -409,6 +409,27 @@ import UIKit
         #expect(abs(screen.distanceFromEnd) < 0.5, "\(describe(screen))")
     }
 
+    /// Send tapped while a video is still read, then the chat is left: nothing goes later by itself,
+    /// and the video and the words are there on the way back (owner's lead, 2026-12-23).
+    @Test func leavingTheChatEndsASendThatWaits() async throws {
+        let screen = try await open(history(10))
+        let composer = screen.controller.composer
+        let count = screen.model.messages(in: conversation).count
+        let place = ChatAttachmentDraft(kind: .video, file: URL(filePath: "/nowhere/item/reading"), name: "", isReading: true)
+        composer.text = "Look at this"
+        composer.addAttachments([place])
+        composer.send()
+        #expect(composer.sendsWhenRead)
+        screen.controller.isSurfaceShown = false
+        #expect(!composer.sendsWhenRead)
+        composer.fillAttachment(
+            ChatAttachmentDraft(id: place.id, kind: .video, file: URL(filePath: "/nowhere/item/film.mp4"), name: "film.mp4", aspect: 0.5625), picture: nil)
+        screen.controller.isSurfaceShown = true
+        #expect(screen.model.messages(in: conversation).count == count)
+        #expect(composer.attachments.map(\.id) == [place.id] && composer.text == "Look at this")
+        #expect(composer.sendButton.isEnabled && composer.sendButton.alpha == 1)
+    }
+
     // MARK: The composer and the keyboard
 
     /// The field grows line by line, then empties on Send: the newest message stays over it.

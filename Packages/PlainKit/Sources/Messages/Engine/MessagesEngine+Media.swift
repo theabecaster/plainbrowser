@@ -695,12 +695,14 @@ extension MessagesEngine {
             let kind = item.kind
             let beforePrepare = prepareBeforeCreateHook // test seam
             let afterPrepare = prepareAfterCreateHook // test seam
+            let videoForTest = prepareVideoForTest // test seam
             prepareStarted = true // test seam
             let prepared: MediaPreparer.Prepared
             do {
                 // Detached preparation writes only into this session's staging folder (design §5, C5/A6).
                 let preparing = Task.detached(priority: .utility) {
-                    kind == .video
+                    if kind == .video, let videoForTest { return try await videoForTest(source, staging) } // test seam
+                    return kind == .video
                         ? try await MediaPreparer.prepareVideo(source, into: staging) { progress(.preparing($0)) }
                         : try MediaPreparer.preparePhoto(
                             source, into: staging,

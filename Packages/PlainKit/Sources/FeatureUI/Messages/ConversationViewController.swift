@@ -1032,7 +1032,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         tellVisible()
         // Off screen, a scroll is over (UIKit may never report its end). Back on screen, one whose
         // end UIKit never reported is over too. Where it rests decides the place.
-        if !visible { fingerOn = false }
+        if !visible {
+            fingerOn = false
+            composer.endWaitingSend()
+        }
         if hold != nil, !visible || (!collectionView.isDragging && !collectionView.isDecelerating && !fingerOn) {
             dropHold()
             place = isNearEnd ? .newest(shown: nil) : .reading

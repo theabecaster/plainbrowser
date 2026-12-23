@@ -17,6 +17,10 @@ extension FixedChoices {
     /// The least part of a message's bar one of its items has, so a small photo beside a large
     /// video still moves it.
     public static let messagesItemLeastShare: Double = 0.05
+    /// How long a picked item may take to be read before anything shows for it: its bar in the
+    /// tray, Send held in. A photo on the phone is mostly here sooner, and a look that comes and
+    /// goes in that time is a flicker.
+    public static let messagesReadingLookDelay: Duration = .milliseconds(100)
     /// The sending bar's height. As thin as the page's load bar reads, a hair more for its track.
     public static let messagesSendingBarHeight: Double = 3
 }

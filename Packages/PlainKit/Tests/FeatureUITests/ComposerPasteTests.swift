@@ -155,18 +155,69 @@ import UniformTypeIdentifiers
         #expect(went.allSatisfy { composer.trayPicture(of: $0.id) != nil }, "their pictures are ready as they go")
     }
 
-    /// Typing after the tap is another message: nothing goes until Send is tapped again.
-    @Test func typingEndsASendThatWaits() {
+    // MARK: Send tapped while an item is still read
+
+    private static func place(_ kind: ChatAttachmentDraft.Kind = .video) -> ChatAttachmentDraft {
+        ChatAttachmentDraft(kind: kind, file: URL(filePath: "/nowhere/\(UUID().uuidString)/reading"), name: "", isReading: true)
+    }
+
+    /// A composer whose Send was tapped with a caption and one item still on its way.
+    private func waiting(_ places: [ChatAttachmentDraft], sent: @escaping () -> Void) -> ChatComposerView {
         let composer = ChatComposerView(frame: CGRect(x: 0, y: 0, width: 390, height: 120))
-        var sent = 0
-        composer.onSendAttachments = { _, _ in sent += 1 }
-        let id = UUID()
-        composer.addAttachments([ChatAttachmentDraft(id: id, kind: .photo, file: URL(filePath: "/nowhere/reading"), name: "", isReading: true)])
+        composer.onSendAttachments = { _, _ in sent() }
+        composer.text = "Caption"
+        composer.addAttachments(places)
         composer.send()
         #expect(composer.sendsWhenRead)
-        composer.text = "One more thing"
-        #expect(!composer.sendsWhenRead)
-        composer.fillAttachment(ChatAttachmentDraft(id: id, kind: .photo, file: URL(filePath: "/nowhere/photo.jpg"), name: "photo.jpg"), picture: nil)
+        return composer
+    }
+
+    /// Send as it is before any tap: lit, in full, with nothing more to say.
+    private func isLit(_ composer: ChatComposerView) -> Bool {
+        let send = composer.sendButton
+        return !composer.sendsWhenRead && !composer.showsTaken && send.isEnabled && send.alpha == 1 && send.transform == .identity
+            && send.accessibilityValue == nil
+    }
+
+    /// A taken tap shows: Send is held in at full strength, and VoiceOver hears that it waits.
+    @Test func aTakenSendIsHeldInAndSaysItWaits() async {
+        let composer = waiting([Self.place()]) {}
+        #expect(!composer.showsTaken, "a wait too short to notice shows nothing")
+        await composer.takenLook?.value
+        #expect(composer.showsTaken && composer.sendButton.transform != .identity)
+        #expect(composer.sendButton.alpha == 1 && composer.sendButton.isEnabled, "never the look of a button that can't be used")
+        #expect(composer.sendButton.accessibilityValue == MessagesWording.waitingToSend)
+        // Leaving the chat lets it go.
+        composer.endWaitingSend()
+        #expect(isLit(composer))
+    }
+
+    /// Whatever ends the wait lights Send again in the same step, and nothing goes by itself after:
+    /// typing, another item, an item taken off or one that failed, and leaving the chat.
+    @Test(arguments: ["typing", "added", "removed", "left"]) func whatEndsTheWaitLightsSendAgain(_ change: String) {
+        var sent = 0
+        let places = [Self.place(), Self.place(.photo)]
+        let composer = waiting(places) { sent += 1 }
+        var kept = places.map(\.id)
+        switch change {
+        case "typing":
+            composer.text = "Caption, and more"
+        case "added":
+            let more = Self.place(.photo)
+            composer.addAttachments([more])
+            kept.append(more.id)
+        case "removed":
+            composer.removeAttachment(places[1].id)
+            kept.removeLast()
+        default:
+            composer.endWaitingSend()
+        }
+        #expect(isLit(composer))
+        #expect(composer.attachments.map(\.id) == kept, "what else was there stays")
+        #expect(composer.text == (change == "typing" ? "Caption, and more" : "Caption"))
+        for id in kept {
+            composer.fillAttachment(ChatAttachmentDraft(id: id, kind: .photo, file: URL(filePath: "/nowhere/photo.jpg"), name: "photo.jpg"), picture: nil)
+        }
         #expect(sent == 0)
         composer.send()
         #expect(sent == 1)

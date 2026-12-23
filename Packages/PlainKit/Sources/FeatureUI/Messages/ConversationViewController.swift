@@ -755,7 +755,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // What the tray did not take (full, or nothing can be sent here now) is not kept.
             let kept = Set(self.composer.attachments.map(\.id))
             ChatAttachmentPicking.discard(drafts.filter { !kept.contains($0.id) })
-            self.composer.textView.becomeFirstResponder()
+            // A long video may be ready only once the chat is out of sight (the tab switcher).
+            if self.isSurfaceShown { self.composer.textView.becomeFirstResponder() }
         }
         picking.onRefused = { [weak self] line in
             guard let self else { return }
@@ -4855,7 +4856,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// The field takes the keyboard back. Should the menu's window still hold the focus at that
     /// moment, the field can't take it yet: a few short tries, then it stays down.
     private func restoreKeyboardAfterMenu(tries: Int) {
-        guard !menuLeftConversation, view.window != nil, presentedViewController == nil,
+        guard !menuLeftConversation, isSurfaceShown, view.window != nil, presentedViewController == nil,
               composer.textView.isEditable, !composer.textView.isFirstResponder else { return }
         if composer.textView.becomeFirstResponder() || tries <= 1 { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in

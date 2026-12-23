@@ -20507,3 +20507,32 @@ Owner: "the circle clips the icon", again on the next build "still too small"; w
   brings the text back.
 - **A longer text keeps the room it has** until it is edited or the field changes width: more room
   would move all of it in one frame.
+
+## The tab switcher has the window to itself: the side pane is put away (owner, 2026-12-22; switcher-no-pane)
+
+Owner: "side pane shouldnt be open when tab switcher is on too, talking about ipad and duo unfolded
+views". The switcher opened under a pane beside the page, so the pane covered part of the cards.
+
+- **Put away, not closed.** The pane, its divider and their dimming sit on one view
+  (`SidePaneStage`). The switcher moves that view past the pane's edge and hides it at rest. The
+  pane's state, layout and saved value do not change, so it comes back as it was, and the page
+  keeps its frame: no web view lays out for the switcher.
+- **One owner.** Whether the pane is put away is read from the switcher (`isSidePanePutAway`),
+  never stored.
+- **One motion.** The pane takes the switcher's own progress (`setChromeGalleryProgress`,
+  `setChromeHiddenForGallery`), so a finger, a tap, a turn-around and Reduce Motion all follow.
+  The page zooms from its true frame, under the pane.
+- **Full Width** keeps the rule of 2026-12-18: the switcher fades in over the pane and back to it.
+  The pane stays drawn under the blur, as the page does elsewhere, and takes no touch or key.
+- **Messages asked for from outside** (a notification, a link) leaves the switcher first.
+- **The sidebar** was already under the switcher, as the page is. One that a narrower window turns
+  into a drawer meanwhile no longer rises over the switcher; it opens as the switcher leaves.
+- **An even ground.** The page keeps its narrower frame, so in dark the blur showed a dark strip
+  where the pane and the sidebar had stood, as if they were still there. With either beside the
+  page, the page's own color fills the window under the blur (`placeSwitcherGround`).
+- **A fold under the switcher** keeps the pane's article and matches until the switcher leaves, so
+  an unfold brings them back; if the pane has no room then, it lets go of them as on any fold.
+- **A split** is unchanged: both pages zoom as one card. With the pane over its second page, that
+  page draws nothing, so its card's picture stands in for it under the leaving pane.
+- Rejected: closing and reopening the pane (two relayouts of the page, and its section, draft and
+  scroll place to restore), and laying the cards out in the width beside the pane.

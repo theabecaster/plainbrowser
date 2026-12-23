@@ -212,6 +212,12 @@ gate's self-test (`scripts/lib/phone-gate-test.zsh`) runs in `check.sh --lint`.
   flakes twice in a week gets a fix lane from the lead at once.
 - A test that fails twice is a failure.
 
+Seen flaking, once each so far (a second time within a week sends a UI test to the quarantine):
+
+- `PlainUITests/SiteClaimTests/testHidingAndUnhiding`, iPhone 17, 2026-12-22, `SiteClaimTests.swift`
+  line 94: Hide did not show within 5 s of the tap on a comment's More; it passed alone. Cause not
+  found (lane switcher-no-pane, which does not touch that screen).
+
 An idle guard (`xcb_idle_guard` in `scripts/lib/sim.zsh`) watches each simulator `xcodebuild` run
 and stops it (`TERM`, then `KILL` after 30 s) if it writes nothing to its log for too long,
 covering stalls before XCTest's execution time allowance starts. The default limit is 600 s in

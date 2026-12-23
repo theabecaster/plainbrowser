@@ -142,6 +142,28 @@ struct PrivateFlowWalkTests {
         #expect(Self.row(browser) == Self.open(browser, isPrivate), "back again")
     }
 
+    /// A tab opened before the saved session is in is the person's: it is in the row, New Tab and
+    /// Tabs are there, and the next New Tab adds one beside it.
+    @Test(arguments: [false, true])
+    func aTabOpenedDuringLaunchStaysTheirs(isPrivate: Bool) async throws {
+        let (browser, window) = try await Self.makeHost(width: .wide, layout: .above, restores: false)
+        defer { Self.tearDown(browser, in: window) }
+        browser.openNewTab(private: isPrivate)
+        let tab = try #require(browser.currentTab)
+        browser.startSession()
+        for _ in 0..<200 where !browser.tabsUI.isLaunchDone { try await Task.sleep(for: .milliseconds(50)) }
+        try #require(browser.tabsUI.isLaunchDone)
+        await Self.rest(browser)
+        #expect(browser.currentTab === tab && !browser.session.tabs.isFallback(tab.id))
+        #expect(Self.open(browser, isPrivate) == [tab.id])
+        #expect(Self.row(browser) == [tab.id])
+        #expect(browser.buttonBar.button(.newTab).alpha == 1 && browser.buttonBar.button(.tabs).alpha == 1)
+        browser.newTabButtonTapped()
+        await Self.rest(browser)
+        #expect(Self.open(browser, isPrivate).count == 2)
+        #expect(Self.row(browser) == Self.open(browser, isPrivate))
+    }
+
     /// A window a page opened is in the row before its page has an address or a title.
     @Test(arguments: [false, true])
     func aPopupShowsInTheRow(isPrivate: Bool) async throws {
@@ -328,7 +350,9 @@ struct PrivateFlowWalkTests {
 
     // MARK: Host
 
-    static func makeHost(width: Width, layout: TabLayout) async throws -> (browser: BrowserViewController, window: UIWindow) {
+    static func makeHost(
+        width: Width, layout: TabLayout, restores: Bool = true
+    ) async throws -> (browser: BrowserViewController, window: UIWindow) {
         let database = try AppDatabase.inMemory()
         let stores = AppStores(database: { database }, profileData: ProfileDataLocation(directory: nil))
         let session = BrowserSession(database: { database }, stores: stores, tabStates: nil)
@@ -347,8 +371,10 @@ struct PrivateFlowWalkTests {
         window.makeKeyAndVisible()
         window.updateTraitsIfNeeded()
         browser.updateTraitsIfNeeded()
-        _ = await session.tabs.restoreSession()
-        browser.tabsUI.isLaunchDone = true
+        if restores {
+            _ = await session.tabs.restoreSession()
+            browser.tabsUI.isLaunchDone = true
+        }
         browser.duo.tabLayout = layout
         browser.updateDuoLayout()
         browser.view.layoutIfNeeded()

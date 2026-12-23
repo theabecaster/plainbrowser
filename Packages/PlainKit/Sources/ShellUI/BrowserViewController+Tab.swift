@@ -315,9 +315,12 @@ extension BrowserViewController {
         // After the first frame: is there a copied link to offer (asked without reading it)?
         refreshCopiedLink()
         Task { [weak self, session] in
-            let restored = await session.start()
+            let selected = await session.start()
             guard let self else { return }
-            if let restored, self.currentTab == nil { self.show(restored) }
+            // A tab opened meanwhile (a private one too, which the store then has selected) is the
+            // person's, not the launch's.
+            let restored = self.currentTab == nil ? selected : nil
+            if let restored { self.show(restored) }
             // A window always shows a tab (principle 1), never a start screen over restored tabs.
             let landed = self.currentTab == nil ? self.showTabAfterRestore() : nil
             // Only the tab the launch showed: one the user opened meanwhile is theirs.

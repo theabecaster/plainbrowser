@@ -315,7 +315,7 @@ final class AppLinkTests: XCTestCase {
         app.webViews.links["Open in Spotify"].tap()
         XCTAssertTrue(alert.waitFor(timeout: 5))
         alert.buttons["Open"].tap()
-        XCTAssertTrue(app.staticTexts["Couldn't open this link."].waitFor(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Couldn't open this link"].waitFor(timeout: 5))
     }
 
     func testShortcutsAlwaysAsksAndATappedMailLinkDoesNot() {

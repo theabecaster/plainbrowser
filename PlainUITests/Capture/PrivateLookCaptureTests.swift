@@ -98,6 +98,14 @@ final class PrivateLookCaptureTests: XCTestCase {
         dark.submit("http://" + server.address("/titled1"))
         pause(1.5)
         attachEveryScreen("pl-14-dark-page")
+        // A short notice, on private paper: a finished download brings one.
+        dark.submit("http://" + server.address("/downloads"))
+        let attachment = dark.webViews.links["Attachment"].firstMatch
+        XCTAssertTrue(attachment.waitFor(timeout: 10))
+        attachment.tap()
+        XCTAssertTrue(dark.descendants(matching: .any).matching(identifier: "toast").firstMatch.waitFor(timeout: 15))
+        pause(0.6)
+        attachEveryScreen("pl-15-toast")
         dark.terminate()
     }
 

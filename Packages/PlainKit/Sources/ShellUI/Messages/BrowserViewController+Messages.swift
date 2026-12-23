@@ -1769,9 +1769,11 @@ extension BrowserViewController {
             let states = deliveries()
             let line: String
             var haptic: Haptic? = .success
+            var unsent: UUID?
             if let failed = zip(sent, states).first(where: { $0.1 == .failed })?.0 {
                 line = String(localized: "Not sent to \(failed.name)")
                 haptic = .failed
+                unsent = failed.conversation
             } else if let held = zip(sent, states).first(where: { $0.1 == .waitingForAccept })?.0 {
                 // Held until the other side accepts: it has not reached them.
                 line = String(localized: "Waiting for \(held.name) to accept")
@@ -1780,9 +1782,16 @@ extension BrowserViewController {
                 line = sent.count == 1 ? String(localized: "Waiting to send to \(first.name)") : String(localized: "Waiting to send")
                 haptic = nil
             } else {
-                line = sent.count == 1 ? String(localized: "Sent to \(first.name)") : String(localized: "Sent to \(sent.count) conversations")
+                line = sent.count == 1 ? String(localized: "Sent to \(first.name)") : String(localized: "Sent to \(sent.count) chats")
             }
-            self.showToastWhenFree { [weak self] in self?.tabsUI.toast.show(line, haptic: haptic) }
+            self.showToastWhenFree(isFailure: unsent != nil) { [weak self] in self?.showSendOutcome(line, haptic: haptic, unsent: unsent) }
+        }
+    }
+
+    /// What became of a send. One that failed waits in its chat, with Try Again: Show opens it.
+    private func showSendOutcome(_ line: String, haptic: Haptic?, unsent: UUID?) {
+        tabsUI.toast.show(line, button: unsent == nil ? nil : String(localized: "Show"), haptic: haptic) { [weak self] in
+            self?.showMessages(opening: unsent, cause: .user)
         }
     }
 

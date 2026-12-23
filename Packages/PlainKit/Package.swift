@@ -72,10 +72,11 @@ let package = Package(
         // BrowserCore (Foundation only too): TestIsolation, so an isolated run never uses the
         // owner's App Group.
         .target(name: "PlainShared", dependencies: ["BrowserCore"]),
-        // PerfSignposts: the paper tile's generation shows up in Instruments.
+        // PerfSignposts: the paper tile's generation shows up in Instruments. BrowserCore: how long
+        // and how wide a toast is (`FixedChoices`).
         // Resources: Plain's own symbols, the private mark (Brand/tools/gen_private_symbol.swift).
         .target(
-            name: "DesignSystem", dependencies: ["PerfSignposts"],
+            name: "DesignSystem", dependencies: ["BrowserCore", "PerfSignposts"],
             resources: [.process("Resources/Symbols.xcassets")], swiftSettings: mainActorByDefault
         ),
 

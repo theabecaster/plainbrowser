@@ -34,7 +34,7 @@ func L(_ english: String) -> String {
     }
 }
 
-/// `L` for a key with arguments ("Went to %@ instead."): the line as the app shows it, with the
+/// `L` for a key with arguments ("Went to %@ instead"): the line as the app shows it, with the
 /// arguments in. The double-length run repeats the whole line, as `L` does.
 func LF(_ english: String, _ arguments: CVarArg...) -> String {
     switch testLanguage {

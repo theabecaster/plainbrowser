@@ -281,6 +281,31 @@ final class SearchSheetTests: XCTestCase {
         XCTAssertTrue(field.hasKeyboardFocus)
     }
 
+    /// iOS says no to on-device speech at launch and as the field closes, and yes in the middle of
+    /// the next opening: the microphone shows once the field is at rest, without closing it. (The
+    /// app itself stops if it shows while the field moves.) Here and not in a package test, whose
+    /// window gets no frames, so a motion never ends by itself there.
+    func testAYesDuringTheOpeningShowsTheMicrophone() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainInMemoryStore", "-PlainTestDictation", "-PlainTestDictationLate"]
+        app.launch()
+        let field = app.textFields["searchField"], mic = app.buttons["field.mic"]
+        XCTAssertTrue(field.waitFor(timeout: 20))
+        field.waitForStableFrame()
+        XCTAssertFalse(mic.exists, "iOS said no")
+        app.closeSearchSheet()
+        let pill = app.buttons["addressPill"]
+        XCTAssertTrue(pill.waitFor(timeout: 5))
+        pill.waitForStableFrame()
+        pill.tap()
+        XCTAssertTrue(field.waitFor(timeout: 5))
+        XCTAssertTrue(mic.waitFor(timeout: 10), "the microphone shows in the field that was opening")
+        XCTAssertTrue(mic.isHittable)
+        XCTAssertTrue(field.hasKeyboardFocus, "the field never closed")
+        attachEveryScreen("late-yes")
+    }
+
     /// Browse for Me while the microphone still listens, from the row and from the armed binoculars
     /// with Return: dictation ends, the words heard are the question, and the summary is written.
     func testBrowseForMeWhileDictating() throws {
@@ -360,7 +385,7 @@ final class SearchSheetTests: XCTestCase {
             ("speech-off", ["-PlainSystemAccess", "speech=denied"], "Speech recognition is off for Plain", true),
             ("both-off", ["-PlainSystemAccess", "microphone=denied,speech=denied"], "Mic and speech recognition are off for Plain", true),
             ("dictation-off", ["-PlainTestDictationFails", "201"], "Dictation is off. Tap the mic on the keyboard to turn it on.", false),
-            ("unavailable", ["-PlainTestDictationFails", "300"], "Dictation isn't available right now.", false),
+            ("unavailable", ["-PlainTestDictationFails", "300"], "Dictation isn't available right now", false),
         ]
         for (name, arguments, line, button) in cases {
             let app = try launch(["-PlainTestDictation"] + arguments)

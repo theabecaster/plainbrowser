@@ -125,7 +125,6 @@ public struct SiteCommentsView: View {
         hasher.combine(model.hasText)
         hasher.combine(model.showsCounter)
         hasher.combine(model.showsPage)
-        hasher.combine(model.toast)
         hasher.combine(model.isClaimed)
         hasher.combine(model.hiddenCount)
         return hasher.finalize()
@@ -204,7 +203,7 @@ public struct SiteCommentsView: View {
             }
         }
         // Over the list's foot, above the composer.
-        .overlay(alignment: .bottom) { toast }
+        .toast($model.shownToast)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             // The hidden list is for reading: its field comes with a reply.
             if model.scope == .thread || model.replyTarget != nil {
@@ -340,27 +339,6 @@ public struct SiteCommentsView: View {
         .transition(.opacity)
         .accessibilityLabel(SiteCommentsWording.spokenHiddenRow(model.hiddenCount, host: model.host))
         .accessibilityIdentifier("siteComments.hidden")
-    }
-
-    /// A like or a delete that failed: one line in a capsule over the list's foot, where the
-    /// shell's toasts sit over a page.
-    @ViewBuilder private var toast: some View {
-        if let message = model.toast {
-            Text(message)
-                .font(.subheadline)
-                .foregroundStyle(Style.ink)
-                .padding(.horizontal, Spacing.l)
-                .frame(minHeight: Metrics.tapTarget)
-                // A lifted paper capsule, not glass: over the sheet's own paper glass has nothing to
-                // show and the line read as part of the comment under it.
-                .background(Style.card, in: Capsule())
-                .overlay { Capsule().strokeBorder(Style.hairline, lineWidth: 0.5) }
-                .shadow(color: Color(uiColor: Palette.floatingShadow).opacity(0.18), radius: 10, y: 3)
-                .padding(.bottom, Spacing.s)
-                .transition(Motion.prefersCrossfade ? .opacity : .opacity.combined(with: .offset(y: Spacing.s)))
-                .accessibilityIdentifier("siteComments.toast")
-                .accessibilityAddTraits(.updatesFrequently)
-        }
     }
 }
 

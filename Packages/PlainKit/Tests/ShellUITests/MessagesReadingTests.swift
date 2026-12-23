@@ -189,6 +189,45 @@ extension PaneGateTests {
         quiet.view.removeFromSuperview()
     }
 
+    /// Back from a post on the closed Duo, let go or overtaken by Messages itself: the chat counts
+    /// exactly while Messages is what shows.
+    @Test func anInterruptedBackLeavesNoChatUnread() async throws {
+        let s = try await Screen()
+        defer { s.end() }
+        let chat = s.model.conversations[0].id, tabs = s.browser.session.tabs
+        s.tap(chat)
+        await Self.until("the chat on screen") { s.showing(chat) == 1 }
+        s.leave()
+        await Self.until("the chat gone") { s.showing(chat) == 0 }
+        await s.settle(1.2)
+        let post = tabs.newTab(url: URL(string: "https://example.com/post")!)
+        s.browser.show(post)
+        MessagesEntry.openers[post.id] = MessagesOpener(conversation: chat, message: UUID())
+        defer { MessagesEntry.openers[post.id] = nil }
+        await s.settle()
+        for overtaken in [false, true] {
+            _ = try #require(s.browser.messagesBeginBack(post), "no Back ran: this proves nothing")
+            let generation = s.browser.messagesUI.zoomGeneration
+            #expect(s.showing(chat) == 0, "under the page it is read by nobody")
+            if overtaken {
+                s.tap(chat)
+                await s.settle(1.2)
+            }
+            if s.browser.messagesUI.zoom != nil { s.browser.messagesBackEnded(at: .page, tab: post, generation: generation) }
+            if !overtaken {
+                await s.settle()
+                #expect(s.showing(chat) == 0)
+            }
+            s.tap(chat)
+            await Self.until("overtaken \(overtaken): the chat on screen") { s.showing(chat) == 1 }
+            #expect(s.service.isVisible(chat.uuidString))
+            #expect(!s.noticeShows(for: chat))
+            s.leave()
+            await Self.until("the chat gone") { s.showing(chat) == 0 }
+            await s.settle(1.2)
+        }
+    }
+
     /// A screen kept by something and out of sight, though UIKit never said that it left: a message
     /// that comes now is nobody's to read.
     @Test(arguments: [false, true]) func aScreenOutOfSightReadsNothing(leavesItsNavigation: Bool) async throws {

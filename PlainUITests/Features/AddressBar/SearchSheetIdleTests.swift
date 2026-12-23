@@ -85,4 +85,25 @@ final class SearchSheetIdleTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 5) { field.hasKeyboardFocus }, "the search field took keyboard focus")
         XCTAssertLessThan(last, idleBudget, "the app idled after the last submit")
     }
+
+    /// Several pages opened as Plain starts let it idle: the first tap after they load waits for
+    /// nothing. It stuck at 60 s on some launches (2026-12-23), so several launches are timed.
+    func testPagesOpenedAtLaunchLetTheAppIdle() throws {
+        continueAfterFailure = false
+        executionTimeAllowance = 300
+        let server = try TestServer()
+        try server.start()
+        defer { server.stop() }
+        let pages = ["/a", "/b", "/long"].map { "http://" + server.address($0) }.joined(separator: ",")
+        for round in 1...4 {
+            let app = XCUIApplication.introSeen()
+            app.launchArguments += ["-PlainInMemoryStore", "-PlainOpen", pages]
+            app.launch()
+            XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 20), "launch \(round): the last page shows")
+            // The page and the bar come to rest before the timed tap.
+            pause(3)
+            let tap = timed("launch \(round): the first tap") { app.buttons["more"].firstMatch.tap() }
+            XCTAssertLessThan(tap, idleBudget, "launch \(round): the app idled after its pages opened")
+        }
+    }
 }

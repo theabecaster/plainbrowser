@@ -5563,6 +5563,18 @@ keyboard as they were.
   its target view, so this check (scene active, no hidden ancestor) covers the callers that pass
   none, such as the start screen's button fade on a return to an empty tab.
 
+- A sixth, Plain's own (2026-12-23, ipad-idle): the plate fading from the tab left to the tab
+  chosen, in the tab row. With three pages opened at launch, 2 of 3 launches on an iPad Pro and 1
+  of 4 on an unfolded Duo waited 60 s before every step. The idle probe named the same state each
+  time: three starts and no stop from `TabStripCell.configure`, a SwiftUI animation
+  (`Motion.animate(Motion.quick)`) started while the collection view reconfigures the cell, inside
+  the update's own animation. What makes UIKit lose the stop is not known: a package test of the
+  row alone (pages opened in one turn, the row hidden or taken out mid-fade) never lost one. Now
+  the row's plate and the sidebar's mark, which started the same way, change at once and fade as
+  layer animations (`Motion.fade`, the same spring), so no UIKit state waits for a stop. Rejected:
+  a UIKit spring (`Motion.animate(spring:)`), which inside the update takes on the update's curve:
+  measured 370 ms, or cut off at 220 ms with the inherited duration overridden, against 165 ms.
+
 **Freed states report their stop (2026-12-10, ipad-idle).** The keyboard fix above closed one
 path. The iPad stalls after `typeText("<url>\n")` (IPadSplitTests, DuoTests, SidebarBarTests,
 TopBarOrderTests) came back from another. The smallest repro,

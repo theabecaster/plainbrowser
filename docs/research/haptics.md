@@ -810,3 +810,14 @@ merged. Where the code had moved on:
 | Back over the point | `.selection` | the crossing back | tick | same | in-app-notices |
 | Let go, updated in place, leaves by itself | none | | | | in-app-notices |
 | Flicked off before the point | `.close` | the release, as it peels off | soft | `InAppNoticeCard` `peeled` | in-app-notices |
+
+### The start screen and the paper (2026-12-23, start-relief)
+
+| Interaction | Haptic | Moment | Feel | Reduce Motion | Lane |
+|---|---|---|---|---|---|
+| Search opens over the start screen | `HapticFigure` "startIn", one tap | 0.058 s in, as the shortcuts' color is half gone | soft 0.45 | none: it goes with the motion | start-relief |
+| Search closes | `HapticFigure` "startOut", one tap | 0.290 s in, as the shortcuts' color breaks through | light 0.50 | none | start-relief |
+| A new tab's start screen is made | `HapticFigure` "startMade", two taps | 0.256 s, the mark; 0.464 s, the shortcuts | soft 0.45; light 0.50 | none | start-relief |
+
+The same in private. A motion turned back cancels what it had not played. The times are computed from
+the motion's own constants (`StartReliefMotion.felt`).

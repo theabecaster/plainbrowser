@@ -20939,3 +20939,26 @@ Horizon's sideways turn for profiles.
   (`HapticCue`) stays with the splash and the intro: Apple documents no effect of that switch on it.
   Turned back, dropped or covered, the taps still ahead are cancelled; one the main thread is too late
   for is dropped.
+
+## The start screen, pressed into the paper (owner, 2026-12-23, start-relief)
+
+Owner: "I like C", "build it", "also show it when a new tab is added or created", and "the imprint paper
+effect needs to work the same in private tabs too".
+
+- **What it is.** When search opens, the start screen's mark, Search button and shortcuts lose their color
+  and sink into the paper as blank imprints. When it closes the imprints stand first, then the color
+  breaks through from the top, and the words come last. The sheet's own motion is untouched.
+- **A new tab is made the same way,** 1.6 times slower: paper, then the start screen, then the sheet 0.5 s
+  later (`FixedChoices.newTabSheetDelay`). The field has the keyboard from the first moment, so a key
+  typed in that time lands in it. A key, a paste, dictation or a tap brings the sheet at once.
+- **Never twice in a row.** Tabs opened within 10 s of the last one made come the plain way
+  (`FixedChoices.startMakingRest`; the rule is `StartMaking`). So do the swipe past the last tab, whose
+  card already showed the start screen, and the wide layouts, whose search card covers the mark.
+- **Private is no variant.** Same motion, times, depth, light, haptics and moments, on Pine, with the
+  closed-eye P. Only the strength of light and shadow is Pine's own, because the paper is dark.
+- **Two pictures, no filters.** `StartReliefArt` draws a part's shade and its light once, off the main
+  thread, from the resting copy the tab card already uses. `StartRelief` moves only opacity, on the render
+  server. The pictures go on a memory warning and in the background, and are made again at idle.
+- **Where it does not play** (Reduce Motion, VoiceOver for a new tab's wait, Low Power Mode, a hot phone,
+  Increase Contrast, Reduce Transparency, accessibility text sizes, the default-browser card, a spun mark,
+  pictures not ready) today's motion plays, whole and with no delay. It never changes halfway.

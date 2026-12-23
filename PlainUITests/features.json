@@ -190,6 +190,7 @@
         "TabsTests",
         "ShortTitleCaptureTests",
         "GalleryFeelCaptureTests",
+        "StartReliefCaptureTests",
         "TabCloseCaptureTests",
         "TabCloseTests",
         "BarWhilePageSettlesTests",

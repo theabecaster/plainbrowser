@@ -315,6 +315,7 @@ The rules are `docs/ui-reference.md`, "Haptics". For motion, in short:
 | A celebration | the outcome's haptic (`success`; a stamp pressed in is a `tap`), once, on the frame it lands |
 | The notice's sticker put on | its own two taps, as its first edge touches and as its last corner sticks (`NoticeStickerHaptics`) |
 | A round button turned on or off by a tap (`OnCircle`) | `tap` on, `selection` off, as the circle's edge passes the glyph's (`Motion.optionTurnFelt`, 0.09 s) |
+| The start screen going into the paper, and coming back | one soft tap as the shortcuts' color goes; one light tap as it breaks through (`HapticFigure` "startIn", "startOut"). A new tab made of paper: soft as the mark comes up, light as the shortcuts do ("startMade"), none as it goes under the sheet |
 | System controls (menus, swipe actions, pickers, toggles) | theirs; never a second |
 | Private's fold, in | a soft low tap as the sheet starts to turn, a crisp one as the crease lands (`PaperHaptics`) |
 | Private's fold, out | the crisp tap as the crease opens, the soft one as the sheet lies flat |

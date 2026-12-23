@@ -4,8 +4,7 @@ import Testing
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
-/// Touches whose end never comes, and the watchers' own part: each lets go of every touch
-/// (owner, 2026-12-17 and 12-22, iPhone Duo: no page scrolled after a fold and a lock).
+/// Touches whose end never comes, and the watchers' own part: each lets go of every touch.
 @MainActor @Suite struct StaleTouchesTests {
     private static func watcher(onBar: @escaping (UITouch) -> Bool = { _ in true }, ended: @escaping (Bool) -> Void = { _ in }) -> BarTouchWatcher {
         BarTouchWatcher(onBar: onBar, began: {}, ended: ended)

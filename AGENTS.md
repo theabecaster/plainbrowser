@@ -34,7 +34,7 @@ Plain is an iOS web browser built for speed and feel. It has a UIKit shell, uses
 - **Branches.** `main` is what is in production, nothing else. `dev` is the next release: features and bug fixes all go there, and it runs ahead of `main`. `release/<version>` is one App Store version, named with the full version number. Only one release is in the making at a time: a bug found in production is fixed in `dev` and ships with the next release. No separate patch line, unless the owner asks for one.
 - **How a release goes:**
   1. **Build it.** Work lands on `dev`, and TestFlight builds are cut from `dev`.
-  2. **Freeze.** When the owner says `dev` is ready, cut `release/<version>` from `dev`. From then on that branch takes only fixes the release needs. New features wait on `dev` for the release after.
+  2. **Freeze.** When `dev` is feature complete, everything planned is merged and the owner says it is ready, cut `release/<version>` from `dev`, not before. From then on that branch takes only fixes the release needs. New features wait on `dev` for the release after.
   3. **Test everything.** The full regression run happens here, on the release branch: all tests (`scripts/check.sh --all`), the full screen matrix, the speed comparison and the device pass. What it finds is fixed on the release branch, and only what the fix can reach is tested again.
   4. **Submit.** Test the release build on TestFlight, and submit it to App Review after the owner's yes. A fix from review is committed on the release branch too.
   5. **Release.** Once the version is approved and out in the App Store, merge `release/<version>` into `main` and tag `main` `v<version>`. `main` never moves before the version is out.

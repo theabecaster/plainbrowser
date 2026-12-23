@@ -22,7 +22,6 @@ enum VideoShrinker {
         let frames = AVAssetReaderTrackOutput(
             track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange]
         )
-        frames.alwaysCopiesSampleData = false
         let picture = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: size.width, AVVideoHeightKey: size.height,
             AVVideoScalingModeKey: AVVideoScalingModeResizeAspectFill,
@@ -36,7 +35,6 @@ enum VideoShrinker {
             ] as [String: Any],
         ])
         picture.transform = transform
-        picture.expectsMediaDataInRealTime = false
         guard reader.canAdd(frames), writer.canAdd(picture) else { throw MediaPreparer.Failure.unreadable }
         let shown = reader.outputProvider(for: frames)
         let drawn = writer.inputReceiver(for: picture)
@@ -51,7 +49,6 @@ enum VideoShrinker {
             AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 2,
             AVEncoderBitRateKey: FixedChoices.messagesVideoSoundBitrate,
         ])
-        voice.expectsMediaDataInRealTime = false
         // Never sent without its sound by surprise: one that can't be read or written says so.
         if let sound, !reader.canAdd(sound) || !writer.canAdd(voice) { throw MediaPreparer.Failure.unreadable }
         let heard: Source? = if let sound { reader.outputProvider(for: sound) } else { nil }

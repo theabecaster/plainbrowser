@@ -172,11 +172,13 @@ import UniformTypeIdentifiers
         #expect(sends.isEmpty && composer.sendsWhenRead)
 
         var arrivals = came.makeAsyncIterator()
-        try #require(await second.whenAsked())(Self.png(30, 10), nil)
+        let giveSecond = try #require(await second.whenAsked())
+        giveSecond(Self.png(30, 10), nil)
         #expect(await arrivals.next() == places[1].id)
         #expect(composer.attachments.map(\.id) == places.map(\.id) && composer.attachments.map(\.isReading) == [true, false])
         #expect(sends.isEmpty && composer.sendsWhenRead)
-        try #require(await first.whenAsked())(Self.png(10, 20), nil)
+        let giveFirst = try #require(await first.whenAsked())
+        giveFirst(Self.png(10, 20), nil)
         #expect(await arrivals.next() == places[0].id)
 
         let went = try #require(sends.first)

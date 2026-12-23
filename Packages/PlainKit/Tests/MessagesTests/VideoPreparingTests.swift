@@ -148,12 +148,14 @@ struct VideoPreparingTests {
     }
 
     @Test func onlyWhatPassesIsTriedAgain() {
+        // AVError.operationInterrupted, which has no name on the Mac.
+        let interrupted = -11847
         func error(_ code: Int, under: NSError? = nil) -> NSError {
             NSError(domain: AVFoundationErrorDomain, code: code, userInfo: under.map { [NSUnderlyingErrorKey: $0] } ?? [:])
         }
-        #expect(MediaPreparer.isInterruption(error(AVError.Code.operationInterrupted.rawValue)))
-        #expect(MediaPreparer.isInterruption(error(AVError.Code.unknown.rawValue, under: error(AVError.Code.operationInterrupted.rawValue))))
-        let several = NSError(domain: "export", code: 1, userInfo: [NSMultipleUnderlyingErrorsKey: [error(AVError.Code.operationInterrupted.rawValue)]])
+        #expect(MediaPreparer.isInterruption(error(interrupted)))
+        #expect(MediaPreparer.isInterruption(error(AVError.Code.unknown.rawValue, under: error(interrupted))))
+        let several = NSError(domain: "export", code: 1, userInfo: [NSMultipleUnderlyingErrorsKey: [error(interrupted)]])
         #expect(MediaPreparer.isInterruption(several))
         #expect(!MediaPreparer.isInterruption(error(AVError.Code.decodeFailed.rawValue)))
         #expect(!MediaPreparer.isInterruption(MediaPreparer.Failure.tooLarge))

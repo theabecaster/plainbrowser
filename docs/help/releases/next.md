@@ -1,7 +1,6 @@
 ---
 version: 1.1.0
 ---
-- Changed side-pane: The side pane steps aside while the tab switcher is open, and comes back as it was.
 - Fixed messages: A video you send plays right away, also while it is still sending, and videos picked in Files go as videos.
 - Fixed new-tab: With no tabs open you can now add tabs, regular or private: + on iPad and iPhone Duo, More then New Tab on iPhone.
 - Fixed private-tabs: The start screen's buttons no longer go missing, in private or regular tabs.

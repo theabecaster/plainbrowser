@@ -647,12 +647,13 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
                 }
             }
             // Read last, after every wait: a sign-out, a mute or a hide meanwhile counts.
-            func judged(_ message: PushedMessage) -> (InAppNoticeRules.App, InAppNotice?) {
+            let chatID = conversation
+            @MainActor func judged(_ message: PushedMessage) -> (InAppNoticeRules.App, InAppNotice?) {
                 let app = InAppNoticeRules.App(
                     account: inAppAccount,
-                    alertsOff: alertsOff, previewsOff: previewsOff, activeSince: activeSince, conversation: conversation,
-                    chat: conversation.flatMap(inAppChat), message: message,
-                    isOnScreen: conversation.map(service.isVisible) ?? false
+                    alertsOff: alertsOff, previewsOff: previewsOff, activeSince: activeSince, conversation: chatID,
+                    chat: chatID.flatMap { inAppChat($0) }, message: message,
+                    isOnScreen: chatID.map { service.isVisible($0) } ?? false
                 )
                 return (app, InAppNoticeRules.notice(for: push, app: app))
             }
@@ -668,7 +669,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
 
     /// While a notice whose push could not be opened waits or shows: "New message" gives way to
     /// its message's words once they are here, and it goes once that message is read or unsent.
-    private func followInApp(_ notice: InAppNotice, in chat: String, seq: UInt64, number: Int, judged: (PushedMessage) -> InAppNotice?) async {
+    private func followInApp(_ notice: InAppNotice, in chat: String, seq: UInt64, number: Int, judged: @MainActor (PushedMessage) -> InAppNotice?) async {
         var awaitsWords = notice.awaitsWords
         let deadline = ContinuousClock.now + .seconds(FixedChoices.inAppNoticeFollowed)
         while ContinuousClock.now < deadline {

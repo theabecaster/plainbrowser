@@ -35,6 +35,13 @@ final class VideoViewerTests: XCTestCase {
         XCTAssertFalse(app.buttons["viewer.play"].firstMatch.exists, "no failure brought Play back")
         let first = middle(), later: Data? = { pause(1); return middle() }()
         XCTAssertNotEqual(first, later, "the picture moves")
+        // Turned on its side it goes on.
+        XCUIDevice.shared.orientation = .landscapeLeft
+        pause(1.5)
+        shot("video-side")
+        XCTAssertFalse(app.buttons["viewer.play"].firstMatch.exists, "a turn does not stop it")
+        XCUIDevice.shared.orientation = .portrait
+        pause(1.5)
         center(app).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
         XCTAssertTrue(app.buttons["viewer.close"].firstMatch.waitForNonExistence(timeout: 5))
         pause(6)

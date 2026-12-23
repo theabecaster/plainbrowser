@@ -245,6 +245,9 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         layout.sectionInset = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: pageGap)
         layout.minimumLineSpacing = pageGap
         layout.invalidateLayout()
+        // At its place before the cells are laid out: at the old offset another page showed for a
+        // moment, the playing one was reused, and its video stopped (a turn to the side).
+        pages.contentOffset.x = CGFloat(index) * frame.width
         pages.layoutIfNeeded()
         pages.contentOffset.x = CGFloat(index) * frame.width
         // Back on `index` (a rotation mid-swipe): the title names it again.

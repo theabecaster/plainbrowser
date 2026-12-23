@@ -102,7 +102,7 @@ The push path decides, once. The card reads the notification iOS hands the app a
 | The push is for an account signed out since | Nothing |
 | 40 messages in a group | One card, updated; one haptic |
 | Reading the card as it changes | Words cross over in place, and the time starts again |
-| Finger already coming down on a page button as the card arrives | A touch that begins before the card lies still is the page's (lead, 2026-12-22) |
+| Finger already coming down on a page button as the card arrives | The card has the touch from the moment it shows, so a finger can catch it on its way in (owner, 2026-12-22); a finger already down stays the page's |
 | Rotating, folding, resizing with a card up | It is placed again; to test |
 | A menu or alert is open | Card shows above; to test that it does not close the menu |
 | Text at the largest sizes | Picture goes, words stay, up to the accessibility extra-large size |
@@ -122,7 +122,7 @@ One sheet bent on the GPU (`NoticeStickerMotion`, `NoticeStickerShader`), lit as
 | Stays | One corner, on the side where the words end, lifts in three short gives. Nothing is drawn between them | It ages without being watched, and the GPU rests |
 | Its time is over | Silent, 0.52 s: the top edge lets go, it swings on its last lower corner, drops and fades. The page has the touches from the first frame | Tape that dried |
 | Finger on it | It gives by about a point, and its age waits | It is stuck to something |
-| Swiped up or aside | Its far edge comes up under the finger; let go early and it lies down again. The threshold ticks are the card's; a flick too quick for them is one light peel (`close`) | Peeling is what one does to a sticker |
+| Swiped up or aside | Its far edge comes up and moves with the finger point for point; past 24 pt up, 60 pt aside or with a flick it goes; let go early and it lies down again. The threshold ticks are the card's; a flick too quick for them is one light peel (`close`) | Peeling is what one does to a sticker |
 | Pulled down or held | The chat, as on the card | One meaning for each gesture |
 | Newer words from the same chat | They cross over on the same sticker | A new sticker for each message would be noise |
 | Dark | The same light sticker, a little dimmer | A real one does not turn grey |

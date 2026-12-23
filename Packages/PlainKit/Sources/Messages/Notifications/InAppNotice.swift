@@ -89,11 +89,14 @@ public struct InAppNotice: Equatable, Sendable {
     public var neutralBody: String?
     /// Show Previews is Never: the neutral words everywhere.
     public var alwaysNeutral: Bool
+    /// Whose it is.
+    public var account: String
 
     public init(
-        push: InAppPush, conversation: String?, title: String, body: String, neutralBody: String?,
+        push: InAppPush, account: String, conversation: String?, title: String, body: String, neutralBody: String?,
         alwaysNeutral: Bool = false
     ) {
+        self.account = account
         self.push = push
         self.conversation = conversation
         self.title = title
@@ -169,10 +172,10 @@ public enum InAppNoticeRules {
         case .other:
             // Titled "Plain" on the lock screen; inside Plain the name says nothing.
             let title = push.title == "Plain" ? "" : push.title
-            return InAppNotice(push: push, conversation: nil, title: title, body: push.body, neutralBody: nil, alwaysNeutral: app.previewsOff)
+            return InAppNotice(push: push, account: account, conversation: nil, title: title, body: push.body, neutralBody: nil, alwaysNeutral: app.previewsOff)
         case .request:
             return InAppNotice(
-                push: push, conversation: push.conversation, title: "", body: push.body, neutralBody: NotificationChoices.requestGenericBody,
+                push: push, account: account, conversation: push.conversation, title: "", body: push.body, neutralBody: NotificationChoices.requestGenericBody,
                 alwaysNeutral: app.previewsOff
             )
         case .message, .mention:
@@ -182,7 +185,7 @@ public enum InAppNoticeRules {
         // Muted since the extension read its snapshot: only a group's mention or reply.
         if let chat = app.chat, chat.isMuted, !(chat.isGroup && push.kind == .mention) { return nil }
         var notice = InAppNotice(
-            push: push, conversation: app.conversation ?? push.conversation, title: app.chat?.title ?? push.title,
+            push: push, account: account, conversation: app.conversation ?? push.conversation, title: app.chat?.title ?? push.title,
             body: push.body, neutralBody: NotificationChoices.genericBody, alwaysNeutral: app.previewsOff
         )
         if push.isUnopened {
@@ -196,6 +199,27 @@ public enum InAppNoticeRules {
             notice.body = NotificationChoices.genericBody
         }
         return notice
+    }
+
+    /// What has become of a notice that waits or shows.
+    public enum Standing: Equatable, Sendable {
+        /// Signed out, or hidden since: its words may not show a moment longer.
+        case gone
+        /// Muted since.
+        case over
+        /// Read or unsent, or the app does not have the message yet.
+        case read
+        case unread
+    }
+
+    public static func standing(of notice: InAppNotice, account: String?, chat: Chat?) -> Standing {
+        guard account == notice.account else { return .gone }
+        guard notice.conversation != nil, notice.push.kind == .message || notice.push.kind == .mention else { return .unread }
+        guard let chat else { return .read }
+        if notice.body != NotificationChoices.genericBody,
+           NotificationRows.reveals(notice.push.made, under: chat.hiding) || (notice.push.isUnopened && chat.hiding.any) { return .gone }
+        if chat.isMuted, !(chat.isGroup && notice.push.kind == .mention) { return .over }
+        return chat.unread > 0 ? .unread : .read
     }
 
     /// The window in front, as the card would find it.

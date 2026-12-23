@@ -142,8 +142,8 @@ extension AppServices {
         MessagesNotifications.current?.showInApp = { [weak self] notice in
             self?.frontBrowser?.showInAppNotice(notice, hooks: InAppNoticeHooks(
                 open: { MessagesNotifications.current?.open($0, sceneID: $1) },
-                unread: { MessagesNotifications.current?.inAppUnread($0) },
-                isOnScreen: { service.visibleConversationID?.caseInsensitiveCompare($0) == .orderedSame }
+                standing: { MessagesNotifications.current?.inAppStanding($0) ?? .gone },
+                isOnScreen: { service.isVisible($0) }
             ))
         }
         // Moderation notices (docs/research/mod-notices-design.md §4): read when Plain becomes

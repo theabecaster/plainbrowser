@@ -65,4 +65,13 @@ import simd
         }
         #expect(motion.uniforms(.fall(NoticeStickerMotion.fallTime), age: 0.6).light.w == 0)
     }
+
+    /// The edge being peeled stays with the finger, up and aside, all the way.
+    @Test(arguments: [65, 85, 386] as [Float]) func theEdgeStaysUnderTheFinger(whole: Float) {
+        for travel in [10, 24, 60, 90] as [Float] {
+            let up = NoticeStickerMotion.rolled(for: travel, of: whole)
+            let carried = max(travel - NoticeStickerMotion.moved(up: whole), 0)
+            #expect(abs(NoticeStickerMotion.moved(up: up) + carried - travel) < 0.5)
+        }
+    }
 }

@@ -82,6 +82,10 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         return (settings.alertSetting == .disabled, settings.showPreviewsSetting == .never)
     }
+    /// The pushes in the order they came, and the last one shown for each card: one that had to wait
+    /// for its message never takes the place of a newer one.
+    private var inAppPushes = 0
+    private var inAppShown: [String: Int] = [:]
     /// When Plain last came to the front: a push from before it is the unread mark's.
     private var activeSince = Date.distantPast
 
@@ -617,6 +621,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         case .accountUpdate, .reminder, .empty: return
         case .message, .mention, .request, .other: break
         }
+        inAppPushes += 1
+        let number = inAppPushes
         Task {
             let (alertsOff, previewsOff) = await alertSettings()
             var conversation = push.conversation
@@ -630,12 +636,14 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             }
             // Read last, after every wait: a sign-out, a mute or a hide meanwhile counts.
             let app = InAppNoticeRules.App(
-                account: service.isSignOutQuarantined || !service.account.isReady ? nil : service.account.account?.id,
+                account: inAppAccount,
                 alertsOff: alertsOff, previewsOff: previewsOff, activeSince: activeSince, conversation: conversation,
                 chat: conversation.flatMap(inAppChat),
-                isOnScreen: conversation.map { service.visibleConversationID?.caseInsensitiveCompare($0) == .orderedSame } ?? false
+                isOnScreen: conversation.map(service.isVisible) ?? false
             )
-            if let notice = InAppNoticeRules.notice(for: push, app: app) { showInApp(notice) }
+            guard let notice = InAppNoticeRules.notice(for: push, app: app), number > inAppShown[notice.key] ?? 0 else { return }
+            inAppShown[notice.key] = number
+            showInApp(notice)
         }
     }
 
@@ -648,10 +656,13 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         )
     }
 
-    /// The chat's unread count now, for a card that is up: read, unsent or muted, the card goes.
-    /// Nil: no such chat here.
-    public func inAppUnread(_ conversation: String) -> Int? {
-        inAppChat(conversation).map { $0.isMuted ? 0 : $0.unread }
+    private var inAppAccount: String? {
+        service.isSignOutQuarantined || !service.account.isReady ? nil : service.account.account?.id
+    }
+
+    /// For a card that waits or shows: whether it still may, and still has something to say.
+    public func inAppStanding(_ notice: InAppNotice) -> InAppNoticeRules.Standing {
+        InAppNoticeRules.standing(of: notice, account: inAppAccount, chat: notice.conversation.flatMap(inAppChat))
     }
 
     /// A tap on the card: exactly what a tap on its notification does.

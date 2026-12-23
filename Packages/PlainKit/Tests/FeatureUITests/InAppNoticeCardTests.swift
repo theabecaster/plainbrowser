@@ -18,24 +18,28 @@ import UIKit
         return (window, under, card)
     }
 
-    /// A finger already on its way to the page lands on the page; once the card lies still it is
-    /// the card's.
-    @Test(.timeLimit(.minutes(1))) func aTouchBeforeItSettlesIsThePages() async {
+    /// Its own from the first moment it is seen, so a finger can catch it on its way in; before
+    /// that, after it and beside it, the page's.
+    @Test func itsTouchesAreItsOwnOnlyWhileItIsThere() {
         let (window, under, card) = shown()
         let point = CGPoint(x: 200, y: 100)
         #expect(window.hitTest(point, with: nil) === under)
         card.arrive()
-        #expect(!card.isSettled)
-        #expect(window.hitTest(point, with: nil) === under)
-        // Awaited, not a run loop inside the test: the main queue, which settles it, waits for the test.
-        await withCheckedContinuation { done in card.onSettled = { done.resume() } }
-        #expect(card.isSettled)
         // On the card or anything in it: its gestures hear those too.
         #expect(window.hitTest(point, with: nil)?.isDescendant(of: card) == true)
-        // Outside it, always the page's.
         #expect(window.hitTest(CGPoint(x: 200, y: 300), with: nil) === under)
         card.leave(.time) {}
         #expect(window.hitTest(point, with: nil) === under)
+    }
+
+    /// A private tab came up: no fade with its words in it.
+    @Test func atOnceIsAtOnce() {
+        let (_, _, card) = shown()
+        card.arrive()
+        var isDone = false
+        card.leave(.atOnce) { isDone = true }
+        #expect(isDone)
+        #expect(card.isHidden)
     }
 }
 #endif

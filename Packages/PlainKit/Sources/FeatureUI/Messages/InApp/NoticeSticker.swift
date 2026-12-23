@@ -107,10 +107,12 @@ nonisolated final class NoticeStickerKit: @unchecked Sendable {
         enc.endEncoding()
     }
 
-    private static let shared = Mutex<NoticeStickerKit?>(nil)
+    private struct Shared { var kit: NoticeStickerKit?; var isBuilding = false; var waiting: [Once] = [] }
+    /// Held only to look and to put it there, never while it is built: the main thread looks too.
+    private static let shared = Mutex(Shared())
 
     /// Nil until it has been built: a notice never waits for it.
-    static var ready: NoticeStickerKit? { shared.withLock { $0 } }
+    static var ready: NoticeStickerKit? { shared.withLock { $0.kit } }
 
     /// Let go when the phone is short of memory; what shows keeps its own.
     @MainActor private static var isWatchingMemory = false
@@ -118,7 +120,7 @@ nonisolated final class NoticeStickerKit: @unchecked Sendable {
         guard !isWatchingMemory else { return }
         isWatchingMemory = true
         NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: nil) { _ in
-            shared.withLock { $0 = nil }
+            shared.withLock { $0.kit = nil }
         }
     }
 
@@ -129,12 +131,20 @@ nonisolated final class NoticeStickerKit: @unchecked Sendable {
         await withCheckedContinuation { (waiting: CheckedContinuation<Void, Never>) in
             let done = Once(waiting)
             DispatchQueue.global().asyncAfter(deadline: .now() + limit) { done.resume() }
+            let builds = shared.withLock {
+                $0.waiting.append(done)
+                defer { $0.isBuilding = true }
+                return !$0.isBuilding
+            }
+            guard builds else { return }
             DispatchQueue.global(qos: .userInitiated).async {
-                shared.withLock { kit in
-                    guard kit == nil else { return }
-                    kit = try? NoticeStickerKit(cacheDirectory: SplashDiskCache.directory())
+                let kit = ready ?? (try? NoticeStickerKit(cacheDirectory: SplashDiskCache.directory()))
+                let waiting = shared.withLock {
+                    let waiting = $0.waiting
+                    $0 = Shared(kit: kit)
+                    return waiting
                 }
-                done.resume()
+                for one in waiting { one.resume() }
             }
         }
     }
@@ -211,6 +221,10 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
         var aged = 0.0
         var since: Double?
         var travel: Float = 0
+        /// Caught as it came: the way and since when, and how far its arrival was.
+        var caught: (way: SIMD2<Float>, at: Double, from: Double)?
+        /// When its peel starts from flat with the finger already ahead.
+        var catchesUp: Double?
         /// Let go below the threshold: back down from here, since then.
         var back: (from: Float, at: Double)?
         var touch: SIMD2<Float> = .zero
@@ -229,6 +243,12 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
 
     /// The words cross over in this long.
     private static let crossing = 0.2
+    /// Caught on its way in, it is flat in this long, and its edge at the finger in as long again.
+    private static let catching = 0.07
+    #if DEBUG
+    /// `-PlainStickerSlow`: an arrival long enough for a UI test's finger to catch it.
+    private static let slower: Double = ProcessInfo.processInfo.arguments.contains("-PlainStickerSlow") ? 10 : 1
+    #endif
     /// The sheet lies down again in this long.
     private static let returning = 0.22
     /// How far a finger's push gives: a sheet on a wall has nowhere to go but its own thickness.
@@ -322,10 +342,13 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
     func peel(_ direction: SIMD2<Float>, travel: Float) {
         change {
             switch $0.mode {
-            case .resting, .peeling: break
+            case .resting, .peeling: $0.mode = .peeling(direction)
+            case let .pressing(start):
+                // It is down in a moment, and its edge goes to the finger.
+                let now = CACurrentMediaTime()
+                $0.caught = (direction, $0.caught?.at ?? now, $0.caught?.from ?? start.map { now - $0 } ?? 0)
             default: return
             }
-            $0.mode = .peeling(direction)
             $0.travel = travel
             $0.back = nil
         }
@@ -333,6 +356,7 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
 
     func layDown() {
         change {
+            $0.caught = nil
             guard case .peeling = $0.mode else { return }
             $0.back = ($0.travel, CACurrentMediaTime())
         }
@@ -421,8 +445,19 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
                 // Starts with the first frame that can show it: a late one skips nothing.
                 let from = start ?? time
                 s.mode = .pressing(from)
-                let t = time - from
-                if t >= NoticeStickerMotion.stuck {
+                #if DEBUG
+                var t = (time - from) / Self.slower
+                #else
+                var t = time - from
+                #endif
+                if let caught = s.caught {
+                    t = caught.from + (NoticeStickerMotion.stuck - caught.from) * min(max(time - caught.at, 0) / Self.catching, 1)
+                    if t >= NoticeStickerMotion.stuck {
+                        s.mode = .peeling(caught.way)
+                        s.catchesUp = time
+                        s.caught = nil
+                    }
+                } else if t >= NoticeStickerMotion.stuck {
                     s.mode = .resting
                     if s.since == nil, s.give.to == 0 { s.since = time }
                 }
@@ -443,6 +478,10 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
                         s.mode = .resting
                         if s.give.to == 0, s.since == nil { s.since = time }
                     }
+                } else if let since = s.catchesUp {
+                    let x = Float(min(max((time - since) / Self.catching, 0), 1))
+                    travel *= x * (2 - x)
+                    if x >= 1 { s.catchesUp = nil }
                 } else if !s.needsDraw, time - s.give.at > 0.14 {
                     return (nil, nil)
                 }

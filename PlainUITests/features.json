@@ -801,6 +801,7 @@
       ],
       "classes": [
         "InAppNoticeCaptureTests",
+        "InAppNoticeDismissTests",
         "InAppNoticePerfTests"
       ]
     },

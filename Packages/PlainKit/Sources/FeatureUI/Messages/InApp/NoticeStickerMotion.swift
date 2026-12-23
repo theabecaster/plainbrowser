@@ -98,14 +98,32 @@ nonisolated struct NoticeStickerMotion: Sendable {
     /// How far the sheet reaches from its middle in direction `d`.
     private func edge(_ d: SIMD2<Float>) -> Float { simd_dot(abs(d), 0.5 * sheet - radius) + radius }
 
-    /// How much of the edge must roll up for it to have moved `travel`: a roll of radius `r` takes
-    /// up some of what it lifts.
-    private static func rolled(for travel: Float, radius r: Float) -> Float {
-        if travel >= .pi * r { return 0.5 * (travel + .pi * r) }
-        var low: Float = 0, high: Float = .pi * r
-        for _ in 0..<16 {
+    /// A peel: how tight its roll is, how far it turns over, and how gently it starts (`made.x`).
+    private static let peelRadius: Float = 9, peelMost: Float = 2.95, peelStart: Float = 5
+
+    /// How far the edge has moved with `depth` of the sheet up, as the shader's `placed` bends it.
+    static func moved(up depth: Float) -> Float {
+        let k = 1 / peelRadius, from = min(depth, peelStart), step = from / 12
+        var x: Float = 0
+        for i in 0..<12 {
+            let m = (Float(i) + 0.5) * step
+            x += cos(min(k * m * m / (2 * peelStart), peelMost)) * step
+        }
+        if depth > peelStart {
+            let turn = k * peelStart / 2, even = min((peelMost - turn) / k, depth - peelStart), a = turn + k * even
+            x += (sin(a) - sin(turn)) / k + cos(a) * (depth - peelStart - even)
+        }
+        return depth - x
+    }
+
+    /// How much of the sheet is up when its edge has moved `travel` with the finger: a roll takes up
+    /// some of what it lifts.
+    static func rolled(for travel: Float, of whole: Float) -> Float {
+        guard travel < moved(up: whole) else { return whole }
+        var low: Float = 0, high = whole
+        for _ in 0..<18 {
             let s = 0.5 * (low + high)
-            if s - r * sin(s / r) < travel { low = s } else { high = s }
+            if moved(up: s) < travel { low = s } else { high = s }
         }
         return high
     }
@@ -197,14 +215,13 @@ nonisolated struct NoticeStickerMotion: Sendable {
     /// The edge behind the finger rolls after it; once the whole sheet is up, it goes along.
     private func peel(_ u: inout NoticeStickerUniforms, direction: SIMD2<Float>, travel: Float, _ way: inout SIMD2<Float>,
                       _ depth: inout Float, _ roll: inout Float, _ most: inout Float, _ at: inout SIMD3<Float>) {
-        let r: Float = 9
         way = -direction
         let whole = 2 * edge(way)
-        depth = min(Self.rolled(for: max(travel, 0), radius: r), whole)
-        roll = 1 / r
-        most = 2.95
+        depth = Self.rolled(for: max(travel, 0), of: whole)
+        roll = 1 / Self.peelRadius
+        most = Self.peelMost
         u.curl2.y = 0.12
-        let carried = max(travel - (2 * whole - .pi * r), 0)
+        let carried = max(travel - Self.moved(up: whole), 0)
         at += SIMD3(direction * carried, 0)
         u.sheet.w = 30
     }

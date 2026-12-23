@@ -223,6 +223,7 @@ import UIKit.UIGestureRecognizerSubclass
         let swipe = Probe(), idle = Probe(), over = Probe(), other = Probe()
         swipe.name = "Reader back"
         swipe.fake = .changed
+        swipe.touches = 1
         over.fake = .failed
         over.touches = 1
         other.fake = .changed
@@ -233,7 +234,8 @@ import UIKit.UIGestureRecognizerSubclass
         let held = StaleTouches.heldGestures(over: leaf)
         #expect(held == [over, swipe])
         #expect(StaleTouches.heldLine(held, silence: nil)
-            == "touch down over a held touch: no older finger; 2 held: Probe \"Reader back\" on UIView, state 2; Probe on UIView, state 5")
+            == "touch down over a held touch: no older finger; 2 held: Probe \"Reader back\" on UIView, state 2, touches 1; "
+                + "Probe on UIView, state 5, touches 1")
         #expect(StaleTouches.heldLine([], silence: nil) == nil)
         #expect(StaleTouches.heldLine([], silence: 2) == nil, "a second finger soon after the first")
         #expect(StaleTouches.heldLine([], silence: 30)

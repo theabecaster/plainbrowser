@@ -85,7 +85,8 @@ enum StaleTouches {
     private static let silentTouch: TimeInterval = 10
 
     /// The gestures on `view` and the views it is in that an older touch still holds: in a gesture, or
-    /// over but waiting for that touch's end.
+    /// over but waiting for that touch's end. A trackpad's scroll or pinch is in a gesture with no
+    /// touch at all: the line's `touches 0` tells it apart.
     static func heldGestures(over view: UIView?) -> [UIGestureRecognizer] {
         guard let view else { return [] }
         return sequence(first: view, next: \.superview).flatMap { $0.gestureRecognizers ?? [] }.filter {
@@ -111,7 +112,7 @@ enum StaleTouches {
     private static func describe(_ recognizer: UIGestureRecognizer) -> String {
         let name = recognizer.name.map { " \"\($0)\"" } ?? ""
         let view = recognizer.view.map { String(describing: type(of: $0)) } ?? "-"
-        return "\(type(of: recognizer))\(name) on \(view), state \(recognizer.state.rawValue)"
+        return "\(type(of: recognizer))\(name) on \(view), state \(recognizer.state.rawValue), touches \(recognizer.numberOfTouches)"
     }
 
     /// A pointer's hover is no touch, and is left alone.

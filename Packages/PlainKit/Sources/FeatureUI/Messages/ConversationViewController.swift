@@ -929,7 +929,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// but nobody left it. Hidden messages shown on this visit stay shown. The draft is kept as the
     /// post comes and read again as it goes: the chat's own notice, held, may write it meanwhile.
     var isCovered = false {
-        willSet { if newValue, !isCovered { saveDraftNow() } }
+        // Out of sight (the pane has Messages) its text was kept as it left, and may be the older one.
+        willSet { if newValue, !isCovered, isVisible { saveDraftNow() } }
         didSet {
             guard isCovered != oldValue else { return }
             tellVisible()
@@ -943,9 +944,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private func reloadDraft() {
         guard isViewLoaded, editingMessage == nil, draftTask == nil else { return }
         if summary?.isReadOnly == true { return dropDraft() }
-        let saved = model.draft(in: conversationID)
-        if composer.text != saved {
-            composer.setText(saved, mentions: model.draftMentions(in: conversationID), people: composer.mentionPeople)
+        let saved = model.draft(in: conversationID), mentions = model.draftMentions(in: conversationID)
+        // The same words may name someone else now.
+        if composer.text != saved || composer.mentions != mentions {
+            composer.setText(saved, mentions: mentions, people: composer.mentionPeople)
         }
     }
 

@@ -463,6 +463,31 @@ extension PaneGateTests {
         s.browser.dismissPostViewer()
     }
 
+    /// After an unfold the full window's chat is kept out of sight with its older text: a post
+    /// opened beside the pane never saves it over the pane's.
+    @Test func aPostBesideThePaneKeepsItsDraft() async throws {
+        let s = try await Screen()
+        defer { s.end() }
+        let chat = s.model.conversations[0].id
+        s.tap(chat)
+        await Self.until("the chat on screen") { s.showing(chat) == 1 }
+        await s.settle(1.2)
+        let old = try #require(s.browser.messagesUI.surface?.openConversationControllerForTests)
+        old.composer.setText("older", mentions: [], people: [])
+        s.size(wide: true)
+        await s.settle(1.2)
+        let pane = try #require(s.pane), screen = try #require(pane.openConversationControllerForTests)
+        #expect(screen.composer.text == "older", "the draft did not follow the unfold")
+        screen.composer.setText("newer", mentions: [], people: [])
+        s.model.setDraft("newer", mentions: [], in: chat)
+        #expect(s.browser.openPostViewer(Self.post(in: chat), from: pane, cause: .user))
+        await s.settle(1.2)
+        #expect(s.browser.isShowingPostViewer && s.browser.isMessagesInPane, "no post beside the pane: this proves nothing")
+        #expect(s.model.draft(in: chat) == "newer", "the older text was saved over it")
+        #expect(screen.composer.text == "newer")
+        s.browser.dismissPostViewer()
+    }
+
     /// The app goes to the background with a post over the chat and comes back: nothing under it is
     /// read, also when the post goes with its hidden message's visit; then the chat reads again.
     @Test(arguments: [false, true]) func theBackgroundUnderAPostReadsNothing(hidden: Bool) async throws {

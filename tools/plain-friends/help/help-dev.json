@@ -15629,11 +15629,6 @@
      "kind": "Changed",
      "article": "messages",
      "text": "The paper sticker for a new message sits a little lower, clear of the top edge."
-    },
-    {
-     "kind": "Changed",
-     "article": "address-suggestions",
-     "text": "On iPad and the unfolded iPhone Duo, search opens in the middle of the screen."
     }
    ]
   },
@@ -15801,6 +15796,11 @@
      "kind": "Changed",
      "article": "messages",
      "text": "A photo, video or file you send shows one progress bar under it, and a message behind it says that it waits."
+    },
+    {
+     "kind": "Changed",
+     "article": "address-suggestions",
+     "text": "On iPad and the unfolded iPhone Duo, search opens in the middle of the screen."
     }
    ]
   },

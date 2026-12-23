@@ -474,7 +474,7 @@ struct ModeFoldTests {
     // MARK: Host
 
     /// What a browser's changes play, from here on.
-    private final class Felt {
+    @MainActor private final class Felt {
         private(set) var figures: [HapticFigure] = []
         private(set) var cancelled = 0
         private(set) var ticks: [Haptic] = []

@@ -15616,8 +15616,8 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2612231001,
+   "order": 2612231001,
    "version": "1.1.0",
    "lines": [
     {
@@ -15629,7 +15629,14 @@
      "kind": "Changed",
      "article": "messages",
      "text": "The paper sticker for a new message sits a little lower, clear of the top edge."
-    },
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
     {
      "kind": "Changed",
      "article": "messages",

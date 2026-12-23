@@ -346,8 +346,7 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
     }
 
     /// Fresh again: pressed flat by a finger or a newer message.
-    func smooth() {
-        let now = CACurrentMediaTime()
+    func smooth(at now: Double = CACurrentMediaTime()) {
         change {
             guard case let .leaving(paper, start, _) = $0.mode else { return }
             $0.mode = start.map { .laying(paper, at: now - $0, since: now, peel: nil) } ?? .resting
@@ -458,7 +457,7 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
     }
 
     /// `@unchecked Sendable`: Metal's textures are thread-safe; the rest are values.
-    private struct Frame: @unchecked Sendable {
+    struct Frame: @unchecked Sendable {
         var uniforms: NoticeStickerUniforms
         var points: [SIMD4<Float>]?
         var picture: MTLTexture
@@ -473,7 +472,8 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
 
     /// The next frame, or none until something changes. `pixels`: what it is drawn on, which a change
     /// of the layer reaches a frame or two late.
-    private func frame(at time: Double, pixels: SIMD2<Float>) -> Frame? {
+    /// Tests read it by a clock of their own: no window of theirs is on a screen, so no frame is asked for.
+    func frame(at time: Double, pixels: SIMD2<Float>) -> Frame? {
         state.withLock { s in
             var travel = s.travel, frame: Frame
             // As wide as ever, however many pixels a point has.

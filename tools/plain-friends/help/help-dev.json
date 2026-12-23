@@ -15612,11 +15612,6 @@
      "kind": "Changed",
      "article": "private-tabs",
      "text": "Private is now deep green, with its own mark: Plain's P with its eye closed. It was dark grey and orange, with a hand."
-    },
-    {
-     "kind": "Changed",
-     "article": "messages",
-     "text": "A photo, video or file you send shows one progress bar under it, and a message behind it says that it waits."
     }
    ]
   },
@@ -15692,11 +15687,6 @@
      "kind": "Fixed",
      "article": "messages",
      "text": "A message sticker always shows the words of the message it is about; if they come late, they take the place of \"New message\"."
-    },
-    {
-     "kind": "Changed",
-     "article": "messages",
-     "text": "A photo, video or file you send shows one progress bar under it, and a message behind it says that it waits."
     }
    ]
   },
@@ -15726,6 +15716,11 @@
      "kind": "Fixed",
      "article": "fix-page-wont-load",
      "text": "A page that iOS stops before it starts to show loads again by itself, not left empty."
+    },
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "A photo, video or file you send shows one progress bar under it, and a message behind it says that it waits."
     }
    ]
   }

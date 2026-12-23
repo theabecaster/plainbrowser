@@ -13,8 +13,8 @@ nonisolated struct NoticeStickerUniforms {
     var curl2: SIMD4<Float>
     /// The whole sheet's bend: its direction, its curvature; how much of the old words still shows.
     var bend: SIMD4<Float>
-    /// How long the lift takes to reach its even roll, and how much its line shades as the sheet is
-    /// smoothed on.
+    /// How long the lift takes to reach its even roll, how much its line shades as the sheet is
+    /// smoothed on, and how tall the sheet was with its old words.
     var made: SIMD4<Float>
     /// A finger on it: where, and how deep it gives.
     var touch: SIMD4<Float>
@@ -199,7 +199,13 @@ fragment float4 sheet_fragment(Sheet in [[stage_in]], bool facing_ [[front_facin
     if (front) {
         float2 uv = in.q / u.sheet.xy + 0.5;
         float4 ink = picture.sample(s, uv, level(0.0));
-        if (u.bend.w > 0.0) { ink = mix(ink, before.sample(s, uv, level(0.0)), u.bend.w); }
+        // The old words keep their size and their place from the top, so a name that stays does not
+        // move as a second line makes the sheet taller. Only within the margins, where words are:
+        // the old sheet's edge never shows, and under it there was bare paper.
+        float y = in.q.y + 0.5 * u.sheet.y;
+        if (u.bend.w > 0.0 && abs(in.q.x) < 0.5 * u.sheet.x - 16.0 && y < u.sheet.y - 8.0) {
+            ink = mix(ink, before.sample(s, float2(uv.x, min(y, u.made.z - 8.0) / u.made.z), level(0.0)), u.bend.w);
+        }
         color = ink.rgb;
         // The paper alone dries and warms, never the words.
         float bare = ink.a;

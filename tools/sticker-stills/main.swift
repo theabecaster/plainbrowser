@@ -79,11 +79,11 @@ func grain() -> MTLTexture {
     return t
 }
 
-func pipeline(_ v: String, _ f: String, _ blend: MTLBlendOperation = .add) throws -> MTLRenderPipelineState {
+func pipeline(_ v: String, _ f: String, _ blend: MTLBlendOperation = .add, samples: Int = 4) throws -> MTLRenderPipelineState {
     let d = MTLRenderPipelineDescriptor()
     d.vertexFunction = library.makeFunction(name: v)
     d.fragmentFunction = library.makeFunction(name: f)
-    d.rasterSampleCount = 4
+    d.rasterSampleCount = samples
     d.depthAttachmentPixelFormat = .depth32Float
     let c = d.colorAttachments[0]!
     c.pixelFormat = .bgra8Unorm
@@ -94,7 +94,7 @@ func pipeline(_ v: String, _ f: String, _ blend: MTLBlendOperation = .add) throw
     return try device.makeRenderPipelineState(descriptor: d)
 }
 
-let paperShade = try pipeline("paper_shade_vertex", "shade_fragment", .max), paperPipe = try pipeline("paper_vertex", "sheet_fragment")
+let paperShade = try pipeline("paper_shade_vertex", "shade_fragment", .max, samples: 1), paperPipe = try pipeline("paper_vertex", "sheet_fragment", samples: 1)
 let shadePipe = try pipeline("shade_vertex", "shade_fragment", .max), sheetPipe = try pipeline("sheet_vertex", "sheet_fragment")
 var indices: [UInt16] = []
 for row in 0..<(NoticeStickerMesh.rows - 1) { for col in 0..<(NoticeStickerMesh.columns - 1) {
@@ -136,7 +136,7 @@ func page(dark: Bool, label: String = "") -> CGContext {
 }
 
 let w = Int(area.width * scale), h = Int(area.height * scale)
-let color = target(.bgra8Unorm, w, h), ms = target(.bgra8Unorm, w, h, samples: 4), depth = target(.depth32Float, w, h, samples: 4)
+let color = target(.bgra8Unorm, w, h), ms = target(.bgra8Unorm, w, h, samples: 4), depth = target(.depth32Float, w, h, samples: 4), depthOne = target(.depth32Float, w, h)
 let full = Int(screen.height * scale)
 var gpu: [Double] = []
 
@@ -147,10 +147,11 @@ func render(_ uniforms: NoticeStickerUniforms?, points: [SIMD4<Float>]? = nil, o
     let size = MemoryLayout<NoticeStickerUniforms>.stride
     let cb = queue.makeCommandBuffer()!
     let pass = MTLRenderPassDescriptor()
-    pass.colorAttachments[0].texture = ms; pass.colorAttachments[0].resolveTexture = color
-    pass.colorAttachments[0].loadAction = .clear; pass.colorAttachments[0].storeAction = .multisampleResolve
+    // As in the app: one sample a pixel for the sheet that leaves.
+    pass.colorAttachments[0].texture = points == nil ? ms : color; pass.colorAttachments[0].resolveTexture = points == nil ? color : nil
+    pass.colorAttachments[0].loadAction = .clear; pass.colorAttachments[0].storeAction = points == nil ? .multisampleResolve : .store
     pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-    pass.depthAttachment.texture = depth; pass.depthAttachment.loadAction = .clear; pass.depthAttachment.storeAction = .dontCare
+    pass.depthAttachment.texture = points == nil ? depth : depthOne; pass.depthAttachment.loadAction = .clear; pass.depthAttachment.storeAction = .dontCare
     let enc = cb.makeRenderCommandEncoder(descriptor: pass)!
     enc.setVertexBytes(&u, length: size, index: 0); enc.setFragmentBytes(&u, length: size, index: 0)
     enc.setFragmentSamplerState(clamp, index: 0); enc.setFragmentSamplerState(tiled, index: 1)

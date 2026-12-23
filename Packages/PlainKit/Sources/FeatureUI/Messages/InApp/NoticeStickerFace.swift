@@ -124,7 +124,7 @@ final class NoticeStickerFace {
         guard renderer == nil, let first else { return nil }
         let area = area(of: card)
         let renderer = NoticeStickerRenderer(
-            kit: kit, scale: scale, motion: motion(in: card, area: area), picture: first, onPress: onPress,
+            kit: kit, motion: motion(in: card, area: area), picture: first, onPress: onPress,
             onGone: { [weak self] in self?.gone() }
         )
         self.renderer = renderer
@@ -172,22 +172,43 @@ final class NoticeStickerFace {
                 #endif
                 return NoticeStickerPaper(sheet: sheet, room: room, mirrored: mirrored, seed: seed)
             }.value
-            guard let self, let card, number == self.leavings, let renderer = self.renderer, let layer = renderer.layer else { return }
-            // It is still coming or going back down: the next look asks again.
-            let isDry: @Sendable () -> Void = { [weak self] in
+            guard let self, let card, number == self.leavings, let renderer = self.renderer else { return }
+            // Its area as it lies has room for this much, with the shadow.
+            let hangs = paper.hangs(below: Float(self.area(of: card).maxY - card.bounds.midY) - 90) - NoticeStickerPaper.dries
+            let isDry: @Sendable () -> Void = { [weak self, weak card] in
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
                         // Pressed on again, or drying anew, since that frame.
                         guard let self, number == self.leavings else { return }
+                        if let card { self.makeRoom(on: card, scale: scale, in: hangs, number: number) }
                         self.onDry?()
                     }
                 }
             }
+            // It is still coming or going back down: the next look asks again.
             guard renderer.leave(paper, onDry: isDry) else { return self.isLeaving = false }
             self.holdsFor = paper.free - NoticeStickerPaper.dries
-            self.place(layer, self.area(of: card, toTheBottom: true), scale: scale)
         }
         return true
+    }
+
+    /// Room to fall, just before any of it hangs lower than its area so far. A whole screen of three
+    /// pixels a point costs 3.6 ms a frame (iPhone 14 Pro), so a moment later it has two: by then
+    /// the sheet moves too fast for anyone to read it.
+    private func makeRoom(on card: UIView, scale: CGFloat, in wait: Double, number: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(wait - 0.05, 0)) { [weak self, weak card] in
+            guard let self, let card, number == self.leavings, let layer = self.renderer?.layer else { return }
+            self.place(layer, self.area(of: card, toTheBottom: true), scale: scale)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                guard let self, number == self.leavings, let layer = self.renderer?.layer else { return }
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                // The frame on screen fills the same place with its own pixels until the next.
+                layer.contentsGravity = .resize
+                layer.drawableSize = CGSize(width: (layer.bounds.width * 2).rounded(), height: (layer.bounds.height * 2).rounded())
+                CATransaction.commit()
+            }
+        }
     }
 
     /// Pressed flat and fresh again.

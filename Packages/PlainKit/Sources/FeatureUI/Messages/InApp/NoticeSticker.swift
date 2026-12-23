@@ -15,6 +15,8 @@ nonisolated final class NoticeStickerKit: @unchecked Sendable {
     let shade: MTLRenderPipelineState
     let sheet: MTLRenderPipelineState
     /// The two for the sheet that leaves by itself. Built after the rest, which a notice waits for.
+    /// One sample a pixel: the shader softens the cut itself, and four over the whole height it falls
+    /// through cost 4.3 ms a frame on an iPhone 14 Pro.
     private let leaving = Mutex<(shade: MTLRenderPipelineState, sheet: MTLRenderPipelineState)?>(nil)
     let shadeDepth: MTLDepthStencilState
     let sheetDepth: MTLDepthStencilState
@@ -60,8 +62,8 @@ nonisolated final class NoticeStickerKit: @unchecked Sendable {
         warmUp()
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self,
-                  let shade = try? PaperMetal.pipeline(device: device, library: library, vertex: "paper_shade_vertex", fragment: "shade_fragment", archive: archive, blend: .max),
-                  let sheet = try? PaperMetal.pipeline(device: device, library: library, vertex: "paper_vertex", fragment: "sheet_fragment", archive: archive)
+                  let shade = try? PaperMetal.pipeline(device: device, library: library, vertex: "paper_shade_vertex", fragment: "shade_fragment", archive: archive, blend: .max, samples: 1),
+                  let sheet = try? PaperMetal.pipeline(device: device, library: library, vertex: "paper_vertex", fragment: "sheet_fragment", archive: archive, samples: 1)
             else { return }
             self.leaving.withLock { $0 = (shade.0, sheet.0) }
             self.warmUp(leaving: true)
@@ -81,23 +83,24 @@ nonisolated final class NoticeStickerKit: @unchecked Sendable {
         d.storageMode = .private
         guard let target = device.makeTexture(descriptor: d), let cb = queue.makeCommandBuffer(),
               let color = PaperMetal.multisampleTarget(device: device, .bgra8Unorm, like: target),
-              let depth = PaperMetal.multisampleTarget(device: device, .depth32Float, like: target) else { return }
+              let depth = PaperMetal.multisampleTarget(device: device, .depth32Float, like: target, samples: leaving ? 1 : SplashKit.sampleCount) else { return }
         let motion = NoticeStickerMotion(area: SIMD2(16, 16), sheet: SIMD2(12, 8), radius: 2, middle: .zero, seed: 1)
         let points = leaving ? [SIMD4<Float>](repeating: .zero, count: NoticeStickerPaper.count) : nil
-        encode(motion.uniforms(.rest), points: points, picture: grain, old: grain, color: color, depth: depth, into: target, with: cb)
+        encode(motion.uniforms(.rest), points: points, picture: grain, old: grain, color: leaving ? nil : color, depth: depth, into: target, with: cb)
         cb.commit()
         cb.waitUntilCompleted()
     }
 
     /// `points`: the sheet they make, or the one its uniforms bend.
-    func encode(_ uniforms: NoticeStickerUniforms, points: [SIMD4<Float>]? = nil, picture: MTLTexture, old: MTLTexture, color: MTLTexture, depth: MTLTexture,
+    /// `color`: the samples it is resolved from, or nil for one sample a pixel, as `points` have.
+    func encode(_ uniforms: NoticeStickerUniforms, points: [SIMD4<Float>]? = nil, picture: MTLTexture, old: MTLTexture, color: MTLTexture?, depth: MTLTexture,
                 into target: MTLTexture, with cb: MTLCommandBuffer) {
         let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = color
-        pass.colorAttachments[0].resolveTexture = target
+        pass.colorAttachments[0].texture = color ?? target
+        pass.colorAttachments[0].resolveTexture = color == nil ? nil : target
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-        pass.colorAttachments[0].storeAction = .multisampleResolve
+        pass.colorAttachments[0].storeAction = color == nil ? .store : .multisampleResolve
         pass.depthAttachment.texture = depth
         pass.depthAttachment.loadAction = .clear
         pass.depthAttachment.clearDepth = 1
@@ -274,8 +277,6 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
     /// Nil once that thread is done.
     private(set) var layer: CAMetalLayer? = CAMetalLayer()
     private let kit: NoticeStickerKit
-    /// Pixels a point.
-    private let scale: Float
     private let state: Mutex<State>
     private let loop = Mutex<CFRunLoop?>(nil)
     private let wanted = Atomic(true)
@@ -291,11 +292,10 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
     let probe = NoticeStickerProbe()
     #endif
 
-    init(kit: NoticeStickerKit, scale: CGFloat, motion: NoticeStickerMotion, picture: NoticeStickerPicture,
+    init(kit: NoticeStickerKit, motion: NoticeStickerMotion, picture: NoticeStickerPicture,
          onPress: @escaping @Sendable (Double) -> Void,
          onGone: @escaping @MainActor @Sendable () -> Void) {
         self.kit = kit
-        self.scale = Float(scale)
         state = Mutex(State(motion: motion, picture: picture, old: picture))
         self.onPress = onPress
         self.onGone = onGone
@@ -465,12 +465,13 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
         var name = "rest"
     }
 
-    /// The next frame, or none until something changes. `area`: what it is drawn on, which a change
+    /// The next frame, or none until something changes. `pixels`: what it is drawn on, which a change
     /// of the layer reaches a frame or two late.
-    private func frame(at time: Double, area: SIMD2<Float>) -> Frame? {
+    private func frame(at time: Double, pixels: SIMD2<Float>) -> Frame? {
         state.withLock { s in
             var travel = s.travel, frame: Frame
-            s.motion.fit(area)
+            // As wide as ever, however many pixels a point has.
+            s.motion.fit(SIMD2(s.motion.area.x, pixels.y * s.motion.area.x / pixels.x))
             var touch: SIMD3<Float> { SIMD3(s.touch, Self.deep * s.pressed(at: time)) }
             func made(_ u: NoticeStickerUniforms, _ name: String, _ points: [SIMD4<Float>]? = nil) -> Frame {
                 var u = u
@@ -551,17 +552,18 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
         guard wanted.load(ordering: .relaxed) else { return }
         let time = update.targetPresentationTimestamp
         let target = update.drawable.texture, start = CACurrentMediaTime()
-        guard let frame = frame(at: time, area: SIMD2(Float(target.width), Float(target.height)) / scale) else {
+        guard let frame = frame(at: time, pixels: SIMD2(Float(target.width), Float(target.height))) else {
             link.isPaused = true
             return
         }
         // Even if this frame cannot be drawn: nothing else ends its stay.
         frame.onDry?()
-        if color?.width != target.width || color?.height != target.height {
-            color = PaperMetal.multisampleTarget(device: kit.device, .bgra8Unorm, like: target)
-            depth = PaperMetal.multisampleTarget(device: kit.device, .depth32Float, like: target)
+        let samples = frame.points == nil ? SplashKit.sampleCount : 1
+        if depth?.width != target.width || depth?.height != target.height || depth?.sampleCount != samples {
+            color = samples == 1 ? nil : PaperMetal.multisampleTarget(device: kit.device, .bgra8Unorm, like: target)
+            depth = PaperMetal.multisampleTarget(device: kit.device, .depth32Float, like: target, samples: samples)
         }
-        guard let color, let depth, let cb = kit.queue.makeCommandBuffer() else { return }
+        guard samples == 1 || color != nil, let depth, let cb = kit.queue.makeCommandBuffer() else { return }
         kit.encode(frame.uniforms, points: frame.points, picture: frame.picture, old: frame.old, color: color, depth: depth, into: target, with: cb)
         #if DEBUG
         probe.note(frame.name, at: time, cpu: CACurrentMediaTime() - start, cb)

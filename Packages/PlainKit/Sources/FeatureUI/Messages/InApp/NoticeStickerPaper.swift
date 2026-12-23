@@ -218,6 +218,12 @@ nonisolated struct NoticeStickerPaper: Sendable {
         } } } } }
     }
 
+    /// When some of it first hangs `below` under the sheet's middle.
+    func hangs(below: Float) -> Double {
+        let n = Self.count, first = (0..<middle.count).first { f in (0..<n).contains { points[f * n + $0].y > below } }
+        return Double(first ?? middle.count) * Self.frame
+    }
+
     /// The points `t` seconds after it began to dry, `laid` of the way back to flat.
     func points(at t: Double, laid: Float = 0) -> [SIMD4<Float>] {
         let f = min(max(t / Self.frame - 1, 0), Double(middle.count - 1)), a = Int(f), b = min(a + 1, middle.count - 1), part = Float(f - Double(a)), n = Self.count

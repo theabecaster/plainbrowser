@@ -1064,7 +1064,7 @@ public final class TabGalleryViewController: UIViewController {
         guard Motion.playsPaper, cardsTurn == nil, !dataSource.isShowingPrivateTabs, view.window != nil,
               !motion.hasMovingCards, departing.isEmpty,
               let picture = cardClip.snapshotView(afterScreenUpdates: false) else { return cardsPicture = nil }
-        cardsPicture = (picture, scroll.contentOffset, cardClip.bounds.size)
+        cardsPicture = (picture, scrollView.contentOffset, cardClip.bounds.size)
     }
 
     /// The finger is up, or the press became something else. The system also cancels a press as its
@@ -1081,7 +1081,7 @@ public final class TabGalleryViewController: UIViewController {
     /// The press's picture, while the cards still are where it shows them.
     private func pressedPicture() -> UIView? {
         defer { cardsPicture = nil }
-        guard let cardsPicture, cardsTurn == nil, cardsPicture.offset == scroll.contentOffset,
+        guard let cardsPicture, cardsTurn == nil, cardsPicture.offset == scrollView.contentOffset,
               cardsPicture.size == cardClip.bounds.size else { return nil }
         return cardsPicture.view
     }

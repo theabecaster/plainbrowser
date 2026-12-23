@@ -124,6 +124,8 @@ final class InAppNoticeCaptureTests: XCTestCase {
             }
             arrive(n)
             XCTAssertTrue(card.waitForExistence(timeout: 5), name)
+            pause(1)
+            attachMainScreen("fall-" + name)
             step("fall", name)
             XCTAssertTrue(card.waitForNonExistence(timeout: 12), "it left by itself")
             step("fall", name + "-gone")

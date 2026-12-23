@@ -12,8 +12,9 @@ struct VideoPreparingTests {
         var file: URL { folder.appending(path: "clip.mov") }
 
         /// `seconds` of moving noise at 60 frames a second, the hardest thing to make small, with a
-        /// tone, held upright as a phone's films are.
-        init(seconds: Int, side: Int = 640) async throws {
+        /// tone, held upright as a phone's films are. `block`: the side of the noise's squares, in
+        /// pixels. Of single pixels no encoder makes 600 kbit/s; of larger squares it can, with work.
+        init(seconds: Int, side: Int = 640, block: Int = 1) async throws {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let writer = try AVAssetWriter(outputURL: folder.appending(path: "clip.mov"), fileType: .mov)
             let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
@@ -41,7 +42,19 @@ struct VideoPreparingTests {
                 let buffer = try #require(made)
                 CVPixelBufferLockBaseAddress(buffer, [])
                 if let base = CVPixelBufferGetBaseAddress(buffer) {
-                    arc4random_buf(base, CVPixelBufferGetDataSize(buffer))
+                    if block == 1 {
+                        arc4random_buf(base, CVPixelBufferGetDataSize(buffer))
+                    } else {
+                        let row = CVPixelBufferGetBytesPerRow(buffer)
+                        for top in stride(from: 0, to: side / 2, by: block) {
+                            let line = base + top * row
+                            for left in stride(from: 0, to: side, by: block) {
+                                var color = UInt32.random(in: 0 ... .max)
+                                memset_pattern4(line + left * 4, &color, min(block, side - left) * 4)
+                            }
+                            for y in top + 1 ..< min(top + block, side / 2) { memcpy(base + y * row, line, side * 4) }
+                        }
+                    }
                 }
                 CVPixelBufferUnlockBaseAddress(buffer, [])
                 try #require(pixels.append(buffer, withPresentationTime: CMTime(value: Int64(frame), timescale: 60)))
@@ -85,7 +98,7 @@ struct VideoPreparingTests {
 
     @Test func aShrunkVideoKeepsItsLengthItsSoundAndItsBitrate() async throws {
         guard #available(macOS 26.0, *) else { return }
-        let clip = try await Clip(seconds: 4)
+        let clip = try await Clip(seconds: 4, block: 32)
         let out = clip.folder.appending(path: "out.mp4")
         try await VideoShrinker.shrink(AVURLAsset(url: clip.file), to: out, fit: VideoFit(longSide: 320, bitrate: 600_000)) { _ in }
         let made = AVURLAsset(url: out)
@@ -98,8 +111,9 @@ struct VideoPreparingTests {
         #expect(abs(way.a) < 0.01 && abs(way.b - 1) < 0.01)
         let voice = try #require(try await made.loadTracks(withMediaType: .audio).first)
         #expect(abs(CMTimeGetSeconds(try await voice.load(.timeRange).duration) - 4) < 0.2)
-        // Noise is the worst there is: a real clip runs closer to what was asked.
-        #expect(try await track.load(.estimatedDataRate) < 600_000 * 1.25)
+        // A little over is what `messagesVideoFill` and the second try in `MediaPreparer` are for.
+        let rate = try await track.load(.estimatedDataRate)
+        #expect(rate < 600_000 * 1.25 && rate > 600_000 * 0.4, "asked for 600,000 bits a second, made \(rate)")
         #expect(MediaPreparer.size(of: out) < MediaPreparer.size(of: clip.file))
     }
 

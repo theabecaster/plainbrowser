@@ -40,6 +40,7 @@ import UIKit
             try await Task.sleep(for: .milliseconds(25))
             window.layoutIfNeeded()
         }
+        #expect(list.bounds.width == 386)
         #expect(controller.measuredWidth == list.bounds.width)
         var seen = 0
         for case let cell as ChatMessageCell in list.visibleCells {

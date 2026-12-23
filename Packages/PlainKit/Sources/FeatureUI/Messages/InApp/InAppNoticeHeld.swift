@@ -168,6 +168,9 @@ public final class InAppNoticeHeld: UIViewController {
     /// first may keep a line of it. Its own size before anything in it is made, for the same reason.
     private func openChat() {
         addChild(messages)
+        // Its size is given (`settle`), never the panel's change added to it: from the panel's
+        // first, empty size that made the chat twice as wide, and its own messages were cut off.
+        messages.view.autoresizingMask = []
         messages.view.frame = CGRect(x: 0, y: 0, width: from.width, height: Self.height)
         panel.addSubview(messages.view)
         messages.didMove(toParent: self)

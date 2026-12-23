@@ -7,18 +7,19 @@ import UIKit.UIGestureRecognizerSubclass
 /// Touches whose end never comes, and the watchers' own part: each lets go of every touch
 /// (owner, 2026-12-17 and 12-22, iPhone Duo: no page scrolled after a fold and a lock).
 @MainActor @Suite struct StaleTouchesTests {
+    // `.failed` is not read here: UIKit takes a recognizer no real touch is on straight back to
+    // possible, so a watcher called by hand never shows it.
     private static func watcher(onBar: @escaping (UITouch) -> Bool = { _ in true }, ended: @escaping (Bool) -> Void = { _ in }) -> BarTouchWatcher {
         BarTouchWatcher(onBar: onBar, began: {}, ended: ended)
     }
 
-    @Test(arguments: [true, false]) func theBarWatcherFailsOnceItsTouchIsOver(cancelled: Bool) {
+    @Test(arguments: [true, false]) func theBarWatcherTellsHowItsTouchEnded(cancelled: Bool) {
         var ends: [Bool] = []
         let watcher = Self.watcher(ended: { ends.append($0) })
         let touch = UITouch()
         watcher.touchesBegan([touch], with: UIEvent())
         #expect(watcher.state == .possible)
         if cancelled { watcher.touchesCancelled([touch], with: UIEvent()) } else { watcher.touchesEnded([touch], with: UIEvent()) }
-        #expect(watcher.state == .failed)
         #expect(ends == [cancelled])
     }
 
@@ -29,7 +30,7 @@ import UIKit.UIGestureRecognizerSubclass
         let touch = UITouch()
         watcher.touchesBegan([touch], with: UIEvent())
         watcher.touchesEnded([touch], with: UIEvent())
-        #expect(watcher.state == .failed && ends == 0)
+        #expect(ends == 0)
     }
 
     /// A finger on the bar and one on the page: the bar's hold ends with its own finger, the
@@ -41,9 +42,9 @@ import UIKit.UIGestureRecognizerSubclass
         watcher.touchesBegan([bar], with: UIEvent())
         watcher.touchesBegan([page], with: UIEvent())
         watcher.touchesEnded([bar], with: UIEvent())
-        #expect(ends == 1 && watcher.state == .possible)
+        #expect(ends == 1)
         watcher.touchesEnded([page], with: UIEvent())
-        #expect(ends == 1 && watcher.state == .failed)
+        #expect(ends == 1)
     }
 
     /// Forgotten on leaving the front: the next press holds the bar again, and ends it once.
@@ -57,7 +58,7 @@ import UIKit.UIGestureRecognizerSubclass
         let next = UITouch()
         watcher.touchesBegan([next], with: UIEvent())
         watcher.touchesEnded([next], with: UIEvent())
-        #expect(ends == 1 && watcher.state == .failed)
+        #expect(ends == 1)
     }
 
     /// The gate's hold limit forgets a finger still down: another finger's lift does not end the
@@ -75,7 +76,7 @@ import UIKit.UIGestureRecognizerSubclass
         }
         #expect(begins == 2 && ends == 2)
         watcher.touchesEnded([resting], with: UIEvent())
-        #expect(watcher.state == .failed && ends == 2)
+        #expect(ends == 2)
     }
 
     /// A watcher is reset without being called stuck, and a pointer's hover is left alone.

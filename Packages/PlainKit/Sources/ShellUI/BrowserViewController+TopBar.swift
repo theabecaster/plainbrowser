@@ -11,6 +11,8 @@ final class TopBarLayout {
     var pillHeight: NSLayoutConstraint!
     /// The toast just above the pill (bottom row), or low on the page (top bar).
     var toastOverPill: NSLayoutConstraint!
+    /// The page's middle; under a top bar with the search open, its panel's (`centerToast`).
+    var toastCenter: NSLayoutConstraint!
     /// Low on the page, over the keyboard: made on first need and active only while a toast shows
     /// over the keyboard (a constraint to the root view's keyboard guide binds the whole root
     /// view's layout to keyboard animations).
@@ -18,8 +20,12 @@ final class TopBarLayout {
     /// Low on the page at the safe area's bottom: the toast's place at rest and while the AutoFill
     /// bar holds the place over the keyboard (the bar says its own lines there).
     var toastLowRest: NSLayoutConstraint!
-    /// Where what floats over the page and belongs to no button centers (the toast, the Page
-    /// Appearance card): the pill over the bottom row, the chrome's lane under a top bar. There the
+    /// While the search is open over the bottom row the field stands high, and a toast above it was
+    /// far from the hand: it sits over the keyboard, never lower than above the resting pill, so
+    /// nothing moves as the search closes under it. Made on first need, as `toastLow`.
+    var toastOverRestingPill: NSLayoutConstraint?
+    /// Where the Page Appearance card centers (it belongs to no button; the toast is always on
+    /// the lane): the pill over the bottom row, the chrome's lane under a top bar. There the
     /// pill stands left of the middle, between unequal buttons and beside the status items, and
     /// what hung on its center stood left with it (owner, iPhone Duo, 2026-12-22).
     let overlayCenter = UILayoutGuide()
@@ -482,8 +488,33 @@ extension BrowserViewController {
         // bottom sat under the keyboard, unseen (an iPad, the Duo open). The guide's top is the
         // safe area's bottom without a keyboard.
         let constraint = tabsUI.toast.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -Spacing.s)
+        constraint.priority = .required - 1
         duo.top.toastLow = constraint
         return constraint
+    }
+
+    /// Beside the status items the search's panel is not in the page's middle, and a toast there
+    /// hung over its edge. As the search closes the toast goes back with the keyboard.
+    func centerToast() {
+        let isOverPanel = duo.top.isPillOnTop && sheetUI.isLaidOutOpen && isEditingAddress
+        let shift = isOverPanel ? (sheetUI.panelMidX ?? duo.chromeLane.layoutFrame.midX) - duo.chromeLane.layoutFrame.midX : 0
+        if abs(duo.top.toastCenter.constant - shift) > 0.25 { duo.top.toastCenter.constant = shift }
+    }
+
+    private func placeToastOverSearch() {
+        let top = duo.top
+        let isOver = !top.isPillOnTop && sheetUI.isLaidOutOpen && tabsUI.toast.isOnScreen
+        guard isOver else {
+            guard top.toastOverRestingPill?.isActive == true else { return }
+            NSLayoutConstraint.deactivate([top.toastOverRestingPill, top.toastLow].compactMap { $0 })
+            if !top.isPillOnTop { top.toastOverPill.isActive = true }
+            return
+        }
+        let limit = top.toastOverRestingPill ?? tabsUI.toast.bottomAnchor.constraint(lessThanOrEqualTo: view.topAnchor)
+        top.toastOverRestingPill = limit
+        limit.constant = (sheetUI.rest?.minY ?? view.bounds.maxY - view.safeAreaInsets.bottom) - Spacing.s
+        top.toastOverPill.isActive = false
+        NSLayoutConstraint.activate([limit, lowToastOverKeyboard()])
     }
 
     /// Under a top bar the toast rides the keyboard only while it shows and the AutoFill bar is
@@ -491,6 +522,8 @@ extension BrowserViewController {
     /// to keyboard animations, so when hidden (or while the AutoFill bar holds that place, in
     /// front) it rests at the safe area's bottom without making or keeping the keyboard tie.
     func placeLowToast() {
+        placeToastOverSearch()
+        centerToast()
         let top = duo.top
         guard top.isPillOnTop, let rest = top.toastLowRest else { return }
         let overKeyboard = tabsUI.toast.isShowing && autoFillUI.shown == nil
@@ -513,6 +546,7 @@ extension BrowserViewController {
         let top = duo.top
         if top.isPillOnTop != pillOnTop {
             top.isPillOnTop = pillOnTop
+            top.toastOverRestingPill?.isActive = false
             if pillOnTop {
                 NSLayoutConstraint.deactivate([top.toastOverPill, top.overlayOnPill])
                 NSLayoutConstraint.activate(top.pill + [top.overlayOnLane])
@@ -1146,6 +1180,16 @@ extension BrowserViewController {
         animateTabListPresence(fadeInPlace: modeChanged)
     }
 
+    /// The tab row and the sidebar read their tabs again. At once while the private shield is up or
+    /// fading (`isUnderPrivateShield`).
+    func reloadTabLists() {
+        let reload = {
+            self.duo.sidebar?.reloadTabs()
+            self.duo.strip?.reloadTabs()
+        }
+        if isUnderPrivateShield { UIView.performWithoutAnimation(reload) } else { reload() }
+    }
+
     /// The second tab opened, or the tab list went back to one tab: the strip or the sidebar comes
     /// in from its edge (or leaves to it) in one spring, and the page takes its new frame once,
     /// inside the same spring. The list is built at its resting frame and only its transform and
@@ -1155,6 +1199,17 @@ extension BrowserViewController {
     /// fade, where they rest, with nothing moving.
     private func animateTabListPresence(fadeInPlace: Bool = false) {
         let shows = { self.duo.layout.map { $0.showsStrip || $0.showsSidebar } ?? false }
+        guard !isUnderPrivateShield else {
+            // Under the shield, lists change at once.
+            removeLeavingTabLists()
+            view.setNeedsLayout()
+            UIView.performWithoutAnimation {
+                self.updateDuoLayout()
+                self.view.layoutIfNeeded()
+            }
+            Signposts.signposter.emitEvent(Signposts.tabListPresence, "\(shows() ? "shown" : "hidden")")
+            return
+        }
         guard !Motion.prefersCrossfade else {
             // Reduce Motion: the list is there or gone inside one crossfade; nothing moves.
             removeLeavingTabLists()

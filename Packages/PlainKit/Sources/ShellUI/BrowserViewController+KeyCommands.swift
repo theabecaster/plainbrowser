@@ -479,7 +479,7 @@ extension BrowserViewController {
                 // `Haptic.withoutFeedback` and stays silent.
                 return Haptic.nothingThere.play(in: view)
             }
-            tabsUI.toast.hide(animated: true)
+            tabsUI.toast.hideOffer()
             endAddressEditing()
             showPicked(tab)
         }

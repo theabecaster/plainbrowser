@@ -84,6 +84,7 @@
       "paths": [
         "Packages/PlainKit/Sources/ShellUI/SearchSheet.swift",
         "Packages/PlainKit/Sources/ShellUI/SearchSheetGeometry.swift",
+        "Packages/PlainKit/Sources/ShellUI/FieldOptions.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+SearchSheet.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+DefaultAsk.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+SheetPaneTapScript.swift",
@@ -91,6 +92,7 @@
       ],
       "classes": [
         "SearchSheetTests",
+        "FieldOptionsCaptureTests",
         "SearchSheetIdleTests",
         "DefaultAskTests",
         "SidePaneSheetTapTests"
@@ -113,7 +115,8 @@
         "Packages/PlainKit/Sources/ShellUI/BarTouchTracker.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Rules.swift",
         "Packages/PlainKit/Sources/ShellUI/PageStateView.swift",
-        "Packages/PlainKit/Sources/ShellUI/ShellToast.swift",
+        "Packages/PlainKit/Sources/DesignSystem/Toast.swift",
+        "Packages/PlainKit/Sources/BrowserCore/WaitingToasts.swift",
         "Packages/PlainKit/Sources/ShellUI/MenuReportingButton.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+TopWalk.swift",
         "Packages/PlainKit/Sources/ShellUI/PillGrabber.swift",

@@ -350,7 +350,7 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         service.commentDeleteRefused(Self.comment)
         await until { model.threads.contains { $0.id == Self.comment } }
         #expect(model.threads.map(\.id) == [Self.comment])
-        #expect(model.toast == String(localized: "Couldn't delete."))
+        #expect(model.toast == "Couldn't delete")
         #expect(service.commentDeleteRefusals.isEmpty)
 
         // The field names Messages' friends; a block takes that friend out at once.
@@ -390,7 +390,7 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         await until { [first.model, second.model].allSatisfy { $0.threads.contains { $0.id == Self.comment } } }
         for model in [first.model, second.model] {
             #expect(model.threads.map(\.id) == [Self.comment])
-            #expect(model.toast == String(localized: "Couldn't delete."))
+            #expect(model.toast == "Couldn't delete")
         }
         // Both sheets read it, so Messages forgets it; the comment is no longer being deleted.
         #expect(service.commentDeleteRefusals.isEmpty)
@@ -482,7 +482,7 @@ private final class Session: SiteCommentsSession, @unchecked Sendable {
         service.commentDeleteRefused(Self.comment)
         await until { second.model.threads.map(\.id) == [Self.comment] }
         #expect(second.model.threads.map(\.id) == [Self.comment])
-        #expect(second.model.toast == String(localized: "Couldn't delete."))
+        #expect(second.model.toast == "Couldn't delete")
     }
 
     /// Blocking a friend from outside the sheet triggers `SiteCommentsMentionWiring` to reread

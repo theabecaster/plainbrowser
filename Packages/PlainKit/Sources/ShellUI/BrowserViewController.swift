@@ -279,6 +279,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             view.addSubview(subview)
         }
         tabsUI.toast.placementChanged = { [weak self] in self?.placeLowToast() }
+        tabsUI.toast.didLeave = { [weak self] in self?.showPendingToast() }
         // A pane control acting on VoiceOver's own activation (no touch): as focus moving in.
         NotificationCenter.default.addObserver(
             self, selector: #selector(paneControlActivatesWithoutTouch(_:)), name: .plainActivatesWithoutTouch, object: nil
@@ -430,7 +431,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         session.pool.onTranslationFailed = { [weak self] tab in
             guard let self, tab === self.currentTab else { return }
             // The user waited for the translation: the warning, with its toast (haptics plan, §4.2).
-            self.showToastWhenFree { [weak self] in self?.tabsUI.toast.show(String(localized: "This page couldn't be translated"), haptic: .failed) }
+            self.showToastWhenFree(isFailure: true) { [weak self] in self?.tabsUI.toast.show(String(localized: "Couldn't translate this page"), haptic: .failed) }
         }
         session.pool.onMemoryWarning = { [weak self] in
             self?.tabsUI.previews = [:]
@@ -502,6 +503,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Browser, the system is asked.
         defaultAskMayHaveChanged()
         refreshDefaultBrowserStatus()
+        focusUI.dictation.askAgain()
     }
 
     private func layOut() {
@@ -555,6 +557,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             ]
         }
 
+        let toast = tabsUI.toast.fit(in: lane)
+        duo.top.toastCenter = toast[0]
         NSLayoutConstraint.activate([
             rest.heightAnchor.constraint(equalToConstant: 0),
             rest.topAnchor.constraint(lessThanOrEqualTo: safe.bottomAnchor),
@@ -602,13 +606,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
             duo.top.pillHeight as NSLayoutConstraint,
 
-            // The toast floats just above the pill, centered on it (under a top bar: low on the
-            // page and centered there, `TopBarLayout.overlayCenter`).
+            // The toast floats just above the pill (under a top bar: low on the page), in the
+            // middle of the page.
             duo.top.toastOverPill as NSLayoutConstraint,
-            tabsUI.toast.centerXAnchor.constraint(equalTo: duo.top.overlayCenter.centerXAnchor),
-            tabsUI.toast.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget),
-            tabsUI.toast.widthAnchor.constraint(lessThanOrEqualTo: pill.widthAnchor),
-        ] + capWidth(centerX: row.centerXAnchor, width: row.widthAnchor))
+        ] + toast + capWidth(centerX: row.centerXAnchor, width: row.widthAnchor))
 
         view.addLayoutGuide(pillFrameGuide)
         NSLayoutConstraint.activate([
@@ -1624,6 +1625,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         if !editing {
             launchUI.isFreshSearch = false
             focusUI.intent = nil
+            focusUI.microphoneWaits = false
+            focusUI.dictation.askAgain()
             endDefaultAskRow()
         }
         guard changed || !animated else { return }
@@ -2966,6 +2969,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         let sheet = UIActivityViewController(activityItems: items, applicationActivities: exportActivities(currentRules()))
         sheet.completionWithItemsHandler = { [weak self, weak sheet] type, completed, _, _ in
             if completed, let type, let sheet { self?.runExportActivity(type, after: sheet) }
+            self?.shareSheetDidClose()
         }
         sheet.popoverPresentationController?.sourceItem = source ?? pill
         present(sheet, animated: true)

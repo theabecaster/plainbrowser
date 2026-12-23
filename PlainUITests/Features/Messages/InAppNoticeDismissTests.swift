@@ -83,8 +83,14 @@ final class InAppNoticeDismissTests: XCTestCase {
         arrive(99)
         XCTAssertTrue(card.waitForNonExistence(timeout: 3))
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.6) { Self.post(4) }
-        // Down before the sticker, still down well after a hold would have opened the chat, then up.
-        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: place.maxX - 40, dy: place.midY)).press(forDuration: 2)
+        // Down before the sticker, then slowly aside under it: far enough to swipe it away if it had
+        // taken the finger. Moving all the time, since a long press selects the page's text, and the
+        // sticker rightly leaves a selection.
+        let down = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: place.maxX - 40, dy: place.midY))
+        down.press(
+            forDuration: 0.05, thenDragTo: down.withOffset(CGVector(dx: -240, dy: 0)), withVelocity: XCUIGestureVelocity(100),
+            thenHoldForDuration: 0.05
+        )
         XCTAssertTrue(card.waitForExistence(timeout: 1), "it came, and the finger neither held nor swiped it")
         XCTAssertFalse(app.descendants(matching: .any)["inAppNotice.held"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["messages"].firstMatch.exists)

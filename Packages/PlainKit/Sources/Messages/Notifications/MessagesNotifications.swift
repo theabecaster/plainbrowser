@@ -641,7 +641,9 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
                 chat: conversation.flatMap(inAppChat),
                 isOnScreen: conversation.map(service.isVisible) ?? false
             )
-            guard let notice = InAppNoticeRules.notice(for: push, app: app), number > inAppShown[notice.key] ?? 0 else { return }
+            guard let notice = InAppNoticeRules.notice(for: push, app: app), number > inAppShown[notice.key] ?? 0 else {
+                return InAppNoticeLog.say("push \(push.logName): DROPPED by the rules or a newer one: \(push.kind), alerts off \(alertsOff), chat \(app.chat != nil), unread \(app.chat?.unread ?? 0), on screen \(app.isOnScreen), account \(app.account != nil), before this return \(push.deliveredAt < app.activeSince)")
+            }
             inAppShown[notice.key] = number
             showInApp(notice)
         }

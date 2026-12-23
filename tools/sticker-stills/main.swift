@@ -216,8 +216,8 @@ func shot(at t: Double, dark: Bool) -> NoticeStickerUniforms? {
             continue
         }
         if t < stay { return m.uniforms(.rest, age: m.age(at: t, of: stay)) }
-        if t < stay + NoticeStickerMotion.fallTime { return m.uniforms(.fall(t - stay), age: m.age(at: stay, of: stay)) }
-        t -= stay + NoticeStickerMotion.fallTime + 0.4
+        if t < stay + m.fallTime { return m.uniforms(.fall(t - stay), age: m.age(at: stay, of: stay)) }
+        t -= stay + m.fallTime + 0.4
     }
     return nil
 }
@@ -266,7 +266,7 @@ for dark in [false, true] {
 }
 let m = motion(11, dark: false)
 try strip("press", 8) { m.uniforms(.press(Double($0) * 0.06), age: 0) }
-try strip("fall", 8) { m.uniforms(.fall(0.04 + Double($0) * 0.06), age: NoticeStickerMotion.oldest) }
+try strip("fall", 8) { m.uniforms(.fall(0.04 + Double($0) * m.fallTime / 7.5), age: NoticeStickerMotion.oldest) }
 try strip("up", 8) { m.uniforms(.peel(SIMD2(0, -1)), age: 0.3, travel: 4 + Float($0) * 12) }
 try strip("aside", 8) { m.uniforms(.peel(SIMD2(1, 0)), age: 0.3, travel: 10 + Float($0) * 45) }
 try strip("throw", 8) { m.uniforms(.thrown(SIMD2(1, 0), speed: 900, Double($0) * 0.03), age: 0.3, travel: 150) }

@@ -73,12 +73,13 @@ final class NoticeStickerFace {
     var isReady: Bool { first != nil }
 
     /// The drawn area in the card: from the window's top edge to well under the card, side to side,
-    /// so nothing it does is cut.
-    private func area(of card: UIView) -> CGRect {
+    /// so nothing it does is cut; to the window's bottom edge for the fall. Its top left corner is the
+    /// same for both.
+    private func area(of card: UIView, toTheBottom: Bool = false) -> CGRect {
         guard let window = card.window else { return card.bounds }
         let frame = card.frame
-        let whole = CGRect(x: 0, y: 0, width: window.bounds.width, height: min(frame.maxY + 190, window.bounds.height))
-        let wide = whole.intersection(frame.insetBy(dx: -90, dy: -400))
+        let whole = CGRect(x: 0, y: 0, width: window.bounds.width, height: toTheBottom ? window.bounds.height : min(frame.maxY + 190, window.bounds.height))
+        let wide = whole.intersection(CGRect(x: frame.minX - 90, y: 0, width: frame.width + 180, height: whole.height))
         return wide.offsetBy(dx: -frame.minX, dy: -frame.minY)
     }
 
@@ -121,12 +122,22 @@ final class NoticeStickerFace {
         )
         self.renderer = renderer
         if let layer = renderer.layer {
+            // A taller area for the fall leaves what is drawn where it is until the next frame.
+            layer.contentsGravity = Self.fromTheTop
             place(layer, area, scale: scale)
             card.layer.addSublayer(layer)
         }
         renderer.start()
         return renderer
     }
+
+    /// `contentsGravity` of what stays at the top left as its layer grows. UIKit's own answer: Core
+    /// Animation counts y upward there, and says bottom.
+    private static let fromTheTop: CALayerContentsGravity = {
+        let view = UIView()
+        view.contentMode = .topLeft
+        return view.layer.contentsGravity
+    }()
 
     /// Newer words, or another size: the same sticker, never a new one.
     private func change(to picture: NoticeStickerPicture, in card: UIView, scale: CGFloat) {
@@ -146,6 +157,13 @@ final class NoticeStickerFace {
     func throwAway(_ direction: SIMD2<Float>, speed: CGFloat, done: @escaping () -> Void) {
         onGone = done
         renderer?.throwAway(direction, speed: Float(speed))
+    }
+
+    /// Its drawn area down to the window's bottom edge. How long it takes to fall past that, all of it.
+    func makeRoomToFall(from card: UIView, scale: CGFloat) -> TimeInterval {
+        let area = area(of: card, toTheBottom: true)
+        if let layer = renderer?.layer { place(layer, area, scale: scale) }
+        return motion(in: card, area: area).fallTime
     }
 
     func fall(done: @escaping () -> Void) {

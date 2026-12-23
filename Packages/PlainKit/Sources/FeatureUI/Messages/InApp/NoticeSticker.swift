@@ -439,7 +439,8 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
     }
 
     /// The next frame, or how long there is none.
-    private func frame(at time: Double) -> (Frame?, sleepUntil: Double?) {
+    /// `pixels`: what it is drawn on, which a change of the layer reaches a frame or two late.
+    private func frame(at time: Double, pixels: SIMD2<Float>) -> (Frame?, sleepUntil: Double?) {
         state.withLock { s in
             var travel = s.travel, frame: Frame
             func made(_ phase: NoticeStickerMotion.Phase, _ name: String, fast: Bool = true) -> Frame {
@@ -501,8 +502,9 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
             case let .falling(start):
                 let from = start ?? time
                 s.mode = .falling(from)
+                s.motion.fit(SIMD2(s.motion.area.x, pixels.y * s.motion.area.x / pixels.x))
                 frame = made(.fall(time - from), "fall")
-                if time - from >= NoticeStickerMotion.fallTime { s.mode = .gone; frame.isLast = true }
+                if time - from >= s.motion.fallTime { s.mode = .gone; frame.isLast = true }
             }
             s.needsDraw = false
             return (frame, nil)
@@ -514,13 +516,13 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
         defer { drawing.unlock() }
         guard wanted.load(ordering: .relaxed) else { return }
         let time = update.targetPresentationTimestamp
-        let (next, until) = frame(at: time)
+        let target = update.drawable.texture
+        let (next, until) = frame(at: time, pixels: SIMD2(Float(target.width), Float(target.height)))
         guard let frame = next else { return sleep(until: until) }
         // A give of its age is slow enough for 30 frames a second.
         let rate = frame.isFast ? CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120) : CAFrameRateRange(minimum: 24, maximum: 40, preferred: 30)
         if link.preferredFrameRateRange != rate { link.preferredFrameRateRange = rate }
         let start = CACurrentMediaTime()
-        let target = update.drawable.texture
         if color?.width != target.width || color?.height != target.height {
             color = PaperMetal.multisampleTarget(device: kit.device, .bgra8Unorm, like: target)
             depth = PaperMetal.multisampleTarget(device: kit.device, .depth32Float, like: target)

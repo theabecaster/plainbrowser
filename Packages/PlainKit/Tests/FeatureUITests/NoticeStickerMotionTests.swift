@@ -57,13 +57,54 @@ import simd
         #expect(motion.age(at: next + 0.1, of: 4) > 0)
     }
 
-    /// The fall starts where rest ended, and ends with nothing showing.
+    /// The fall starts where rest ended.
     @Test(arguments: 1...20) func theFallStartsWhereItLay(seed: UInt64) {
         let motion = motion(seed), rest = motion.uniforms(.rest, age: 0.6), start = motion.uniforms(.fall(0), age: 0.6)
         for (a, b) in [(rest.row0, start.row0), (rest.row1, start.row1), (rest.row2, start.row2), (rest.curl, start.curl)] {
             #expect(simd_distance(a, b) < 0.01)
         }
-        #expect(motion.uniforms(.fall(NoticeStickerMotion.fallTime), age: 0.6).light.w == 0)
+    }
+
+    /// It falls past the bottom edge, all of it, solid to the end and never slower: on a phone, the
+    /// open Duo both ways up and an iPad, short and tall.
+    @Test(arguments: [SIMD2(402, 874), SIMD2(951, 669), SIMD2(669, 951), SIMD2(1032, 1376), SIMD2(320, 568)] as [SIMD2<Float>], [65, 160] as [Float])
+    func itFallsOffTheBottom(window: SIMD2<Float>, height: Float) {
+        let width = min(window.x - 16, 420)
+        for seed in 1...20 as ClosedRange<UInt64> {
+            let motion = NoticeStickerMotion(area: window, sheet: SIMD2(width, height), radius: 22, middle: SIMD2(0, 66 + height / 2 - window.y / 2), seed: seed)
+            func highest(_ t: Double) -> Float {
+                let u = motion.uniforms(.fall(t), age: 0.6)
+                #expect(u.light.w == 1, "solid")
+                // Its corners as the shader puts them on the screen; what curls up curls inward.
+                return [SIMD3(-1, -1, 0), SIMD3(1, -1, 0), SIMD3(-1, 1, 0), SIMD3(1, 1, 0)].map { (c: SIMD3<Float>) in
+                    let p = c * SIMD3(width / 2, height / 2, 0)
+                    let y = simd_dot(SIMD3(u.row1.x, u.row1.y, u.row1.z), p) + u.row1.w, z = simd_dot(SIMD3(u.row2.x, u.row2.y, u.row2.z), p) + u.row2.w
+                    return y * 900 / (900 - z)
+                }.min()!
+            }
+            #expect(highest(motion.fallTime) > window.y / 2)
+            var last = highest(0.3), step: Float = 0
+            for n in 1... {
+                let t = 0.3 + Double(n) / 60
+                guard t < motion.fallTime else { break }
+                let now = highest(t)
+                #expect(now - last > step - 1.5)
+                (last, step) = (now, now - last)
+            }
+        }
+        // The way there decides, not a clock.
+        #expect(motion(1).fallTime < 0.75)
+    }
+
+    /// The area grows for the fall: nothing drawn moves.
+    @Test func aTallerAreaMovesNothing() {
+        var motion = motion(11)
+        let before = motion.uniforms(.rest, age: 0.6)
+        motion.fit(SIMD2(402, 874))
+        let after = motion.uniforms(.rest, age: 0.6)
+        #expect(after.view.y == 874)
+        #expect(abs((before.row1.w + 165) - (after.row1.w + 437)) < 0.001)
+        #expect(before.row0 == after.row0)
     }
 
     /// The edge being peeled stays with the finger, up and aside, all the way.

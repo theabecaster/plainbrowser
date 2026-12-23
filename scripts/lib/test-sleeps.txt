@@ -5,6 +5,7 @@
 1 Packages/PlainKit/Tests/DesignSystemTests/PaperTests.swift
 2 Packages/PlainKit/Tests/FeatureUITests/AvatarSteadyTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/ChatGalleryTests.swift
+1 Packages/PlainKit/Tests/FeatureUITests/ChoiceRowHitTests.swift
 3 Packages/PlainKit/Tests/FeatureUITests/ComposerMentionTests.swift
 7 Packages/PlainKit/Tests/FeatureUITests/ComposerPasteTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/ConversationCostTests.swift

@@ -20450,3 +20450,6 @@ hidden, its constraints still on.
 - **Settings' four menu rows are `ChoiceRow`**, a `Menu` whose label is the whole row, not a
   menu-style `Picker`: the picker needed the symbol inside its label (the value wrapped back under
   it) or beside it (a tap on the symbol did nothing), and its button set the wrapped value in.
+  A menu's button is only as large as its label, and the list keeps its margins around that, so the
+  label takes those margins in: before, the button was the words' own strip (330 x 21 pt of a
+  370 x 52 pt row, measured with a hit test) while VoiceOver was told the whole row.

@@ -1876,6 +1876,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     }
 
     @objc private func keyboardWillShow() {
+        startHeldSheet()
         hideDarkPagesSuggestion()
         guard !isEditingAddress else { return }
         revealChrome(.keyboard)

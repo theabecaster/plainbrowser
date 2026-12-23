@@ -486,6 +486,24 @@ struct PrivateShieldListTests {
         browser.privateLockUI.shield = nil
     }
 
+    /// Inactive with the page still on screen (Control Center, a system alert), in a window of the
+    /// open Duo's size: the cover is up at once, and goes with nothing asked.
+    @Test func goingInactiveCoversAndGivesBack() async throws {
+        let (browser, window) = try await Self.makeHost(layout: .above, size: CGSize(width: 951, height: 669))
+        defer { Self.tearDown(browser, in: window) }
+        let tab = try #require(Self.open(1, private: true, in: browser).first)
+        await Self.settle(browser)
+        try #require(browser.privateLockUI.shield == nil && window.alpha == 1)
+        browser.privateSceneWillResignActive()
+        #expect(browser.privateLockUI.shield?.look == .cover)
+        #expect(window.alpha == 0 && window.accessibilityElementsHidden)
+        browser.privateSceneDidBecomeActive()
+        #expect(browser.privateLockUI.shield == nil)
+        #expect(window.alpha == 1 && !window.accessibilityElementsHidden)
+        #expect(!browser.session.stores.privateLock.isLocked && !browser.privateLockUI.askedThisAppearance)
+        #expect(browser.currentTab === tab)
+    }
+
     /// The field being typed in keeps the keyboard under the cover (Control Center).
     @Test func theFieldKeepsTheKeyboardUnderTheCover() async throws {
         let (browser, window) = try await Self.makeHost(layout: .above)
@@ -615,7 +633,8 @@ struct PrivateShieldListTests {
 
     /// A window of the Duo's inner size with the tab list on screen, past its launch.
     private static func makeHost(
-        layout: TabLayout, root: UINavigationController? = nil, stores shared: AppStores? = nil
+        layout: TabLayout, root: UINavigationController? = nil, stores shared: AppStores? = nil,
+        size: CGSize = CGSize(width: 1100, height: 800)
     ) async throws -> (browser: BrowserViewController, window: UIWindow) {
         try await waitForCrossfades()
         let database = try AppDatabase.inMemory()
@@ -625,7 +644,7 @@ struct PrivateShieldListTests {
         let browser = BrowserViewController(
             session: session, data: data, sheets: FeatureSheets(addressBar: data), launch: .search, onLaunchReady: {}
         )
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1100, height: 800))
+        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
         window.traitOverrides.horizontalSizeClass = .regular
         window.traitOverrides.verticalSizeClass = .regular
         browser.traitOverrides.horizontalSizeClass = .regular

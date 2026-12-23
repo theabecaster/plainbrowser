@@ -103,7 +103,9 @@ enum MediaPreparer {
 
     // MARK: Videos
 
-    /// Compressed at 720p, then smaller sizes until it fits the server's 100 MiB.
+    /// Compressed at 720p when that fits the server's 100 MiB, else once at the size and bitrate
+    /// the length leaves room for (`VideoFit`). Too large only when a finished file is, or when no
+    /// bitrate that still looks right would fit; every other failure keeps its own error.
     /// - Parameter progress: how far the export is, 0 to 1, a few times a second.
     static func prepareVideo(
         _ source: URL, into directory: URL, progress: @escaping @Sendable (Double) -> Void = { _ in }
@@ -113,51 +115,79 @@ enum MediaPreparer {
               let (natural, transform) = try? await track.load(.naturalSize, .preferredTransform)
         else { throw Failure.unreadable }
         let thumbImage = await firstFrame(asset)
-        for preset in [AVAssetExportPreset1280x720, AVAssetExportPreset960x540, AVAssetExportPreset640x480] {
-            guard let session = AVAssetExportSession(asset: asset, presetName: preset) else { continue }
-            session.shouldOptimizeForNetworkUse = true
-            // Location and the camera's tags stay on the phone.
-            session.metadataItemFilter = .forSharing()
-            let out = directory.appending(path: Self.name("mp4"))
-            let states = session.states(updateInterval: 0.1)
-            let watch = Task {
-                for await state in states {
-                    if case .exporting(let done) = state { progress(done.fractionCompleted) }
-                }
-            }
-            defer { watch.cancel() }
-            do {
-                try await session.export(to: out, as: .mp4)
-            } catch {
+        let out = directory.appending(path: Self.name("mp4"))
+        do {
+            try await compress(asset, sourceBytes: size(of: source), to: out, progress: progress)
+        } catch {
+            try? FileManager.default.removeItem(at: out)
+            if Task.isCancelled { throw CancellationError() }
+            throw error
+        }
+        let result = AVURLAsset(url: out)
+        let seconds = (try? await result.load(.duration)).map(CMTimeGetSeconds) ?? 0
+        var w = 0, h = 0
+        if let made = try? await result.loadTracks(withMediaType: .video).first,
+           let (size, t) = try? await made.load(.naturalSize, .preferredTransform) {
+            let shown = size.applying(t)
+            w = Int(abs(shown.width).rounded())
+            h = Int(abs(shown.height).rounded())
+        }
+        if w == 0 || h == 0 {
+            let shown = natural.applying(transform)
+            w = Int(abs(shown.width).rounded())
+            h = Int(abs(shown.height).rounded())
+        }
+        return Prepared(
+            file: out, mimeType: "video/mp4", width: max(1, w), height: max(1, h),
+            durationMs: UInt64(max(0, seconds.isFinite ? seconds : 0) * 1000), thumb: thumbImage.flatMap(thumb(of:)), byteSize: size(of: out)
+        )
+    }
+
+    private static func fits(_ file: URL) -> Bool {
+        AttachmentCipher.sealedLength(plaintextLength: size(of: file)) <= FixedChoices.messagesVideoMaxBytes
+    }
+
+    private static func compress(_ asset: AVURLAsset, sourceBytes: Int, to out: URL, progress: @escaping @Sendable (Double) -> Void) async throws {
+        // The system's 720p, whenever its own estimate says it fits: most videos.
+        if let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPreset1280x720) {
+            let estimate = (try? await session.estimatedOutputFileLengthInBytes) ?? 0
+            if Double(estimate) <= Double(FixedChoices.messagesVideoMaxBytes) * FixedChoices.messagesVideoFill {
+                try await export(session, to: out, progress: progress)
+                if fits(out) { return }
                 try? FileManager.default.removeItem(at: out)
-                if Task.isCancelled { throw CancellationError() }
-                continue
             }
-            let size = Self.size(of: out)
-            guard AttachmentCipher.sealedLength(plaintextLength: size) <= FixedChoices.messagesVideoMaxBytes else {
+        }
+        let seconds = CMTimeGetSeconds(try await asset.load(.duration))
+        if #available(macOS 26.0, *), var fit = VideoFit.plan(seconds: seconds) {
+            // An encoder that ran over gets what it missed by, once.
+            for _ in 0..<2 {
+                try await VideoShrinker.shrink(asset, to: out, fit: fit, progress: progress)
+                if fits(out) { return }
+                let over = Double(FixedChoices.messagesVideoMaxBytes) * FixedChoices.messagesVideoFill / Double(max(1, size(of: out)))
+                fit.bitrate = Int(Double(fit.bitrate) * min(over, 0.9))
                 try? FileManager.default.removeItem(at: out)
-                continue
             }
-            let result = AVURLAsset(url: out)
-            let seconds = (try? await result.load(.duration)).map(CMTimeGetSeconds) ?? 0
-            var w = 0, h = 0
-            if let made = try? await result.loadTracks(withMediaType: .video).first,
-               let (size, t) = try? await made.load(.naturalSize, .preferredTransform) {
-                let shown = size.applying(t)
-                w = Int(abs(shown.width).rounded())
-                h = Int(abs(shown.height).rounded())
-            }
-            if w == 0 || h == 0 {
-                let shown = natural.applying(transform)
-                w = Int(abs(shown.width).rounded())
-                h = Int(abs(shown.height).rounded())
-            }
-            return Prepared(
-                file: out, mimeType: "video/mp4", width: max(1, w), height: max(1, h),
-                durationMs: UInt64(max(0, seconds.isFinite ? seconds : 0) * 1000), thumb: thumbImage.flatMap(thumb(of:)), byteSize: size
-            )
+        } else if sourceBytes <= FixedChoices.messagesVideoMaxBytes - Int(FixedChoices.messagesSealingRoom),
+                  let session = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) {
+            // Hours in a small file: it goes as it is, without its metadata.
+            try await export(session, to: out, progress: progress)
+            if fits(out) { return }
         }
         throw Failure.tooLarge
+    }
+
+    private static func export(_ session: AVAssetExportSession, to out: URL, progress: @escaping @Sendable (Double) -> Void) async throws {
+        session.shouldOptimizeForNetworkUse = true
+        // Location and the camera's tags stay on the phone.
+        session.metadataItemFilter = .forSharing()
+        let states = session.states(updateInterval: 0.1)
+        let watch = Task {
+            for await state in states {
+                if case .exporting(let done) = state { progress(done.fractionCompleted) }
+            }
+        }
+        defer { watch.cancel() }
+        try await session.export(to: out, as: .mp4)
     }
 
     private static func firstFrame(_ asset: AVAsset) async -> CGImage? {

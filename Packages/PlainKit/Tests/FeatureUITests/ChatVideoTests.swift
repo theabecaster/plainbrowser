@@ -263,6 +263,34 @@ import UniformTypeIdentifiers
         #expect(!viewer.chromeShownForTest && viewer.view.subviews.contains { $0 is VideoRow && $0.isHidden })
     }
 
+    /// The Duo's clock corner takes from one side: the row keeps to the window's middle, and so does
+    /// the title where it is clear of the buttons there; else it stays between them.
+    @Test func theRowAndTheTitleAreInTheWindowsMiddle() async throws {
+        let folder = try Folder(), source = Source()
+        let film = try folder.copy(await FixtureMedia.video(), as: "film.mp4")
+        source.now = film
+        let (viewer, window) = viewer(film, source: source)
+        defer { window.isHidden = true }
+        try page(viewer).playForTest()
+        defer { try? page(viewer).stop() }
+        for (size, corner, titled) in [(CGSize(width: 951, height: 669), CGFloat(82), true), (CGSize(width: 466, height: 678), 82, false)] {
+            viewer.additionalSafeAreaInsets.right = corner
+            viewer.view.frame = CGRect(origin: .zero, size: size)
+            for _ in 0..<3 {
+                viewer.view.setNeedsLayout()
+                viewer.view.layoutIfNeeded()
+            }
+            let row = try #require(viewer.rowForTest), title = viewer.titleForTest
+            #expect(abs(row.midX - size.width / 2) < 1 && row.minX >= 12, "\(size): \(row)")
+            #expect((abs(title.midX - size.width / 2) < 1) == titled, "\(size): \(title)")
+            #expect(title.maxX <= viewer.saveForTest.minX - 8, "\(size): \(title)")
+        }
+        let safe = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 82)
+        #expect(MediaViewerController.titleShift(window: 466, safe: safe, title: 100, isRightToLeft: false) == 0)
+        #expect(MediaViewerController.titleShift(window: 951, safe: safe, title: 100, isRightToLeft: true) == 41)
+        #expect(MediaViewerController.titleShift(window: 402, safe: .zero, title: 100, isRightToLeft: false) == 0)
+    }
+
     /// The last of several pages: a turn keeps its page, and the video in it goes on. No page from
     /// further back is made on the way: it could take the playing one's cell, which UIKit does only
     /// some of the time, so the pages asked for are what is checked.

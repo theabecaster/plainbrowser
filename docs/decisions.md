@@ -20628,6 +20628,10 @@ that it's still sending".
   of Plain's own, so the picture still grows out of its bubble, pages and swipes away as it plays.
   Showing the system's player full screen instead would have lost all three. Given up: its playback
   speed and subtitles. A double tap on a side keeps the 10 s skip.
+  The row and the title are in the window's middle, as the picture is, not the safe area's (the Duo's
+  clock corner takes one side of it); the title stays between the buttons where it would touch them.
+  The title has the buttons' plate, and the top bar stops growing at one text size, with the large
+  content viewer past it.
 
 ## New Tab with no tabs, and a start screen that never loses its buttons (2026-12-22)
 

@@ -70,6 +70,11 @@ final class VideoViewerTests: XCTestCase {
                 shot("row-\(what)-\(name)-shown")
                 assertOneClose(app, 1)
                 XCTAssertTrue(app.sliders["viewer.timeline"].firstMatch.exists)
+                let viewer = app.descendants(matching: .any)["viewer"].firstMatch, row = app.descendants(matching: .any)["viewer.video"].firstMatch
+                let airPlay = NSPredicate(format: "label CONTAINS[c] 'airplay' OR identifier CONTAINS[c] 'airplay'")
+                XCTAssertEqual(row.buttons.matching(airPlay).count, 1, "VoiceOver hears AirPlay once: \(row.debugDescription)")
+                XCTAssertEqual(row.images.matching(airPlay).count, 0, "Plain's icon is not heard: \(row.debugDescription)")
+                XCTAssertEqual(row.frame.midX, viewer.frame.midX, accuracy: 1, "the row is in the window's middle")
                 center(app).tap()
                 pause(1)
                 shot("row-\(what)-\(name)-hidden")

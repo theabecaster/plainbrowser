@@ -67,11 +67,14 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     private let saveButton = ViewerButton(symbol: Glyph.save.rawValue, label: MessagesWording.save, identifier: "viewer.save")
     private let titleLabel = UILabel()
     private let detailLabel = UILabel()
+    private lazy var titles = UIStackView(arrangedSubviews: [titleLabel, detailLabel])
     private let pageGap: CGFloat = 20
     private var chromeHidden = false
     /// A playing video's controls, at the foot: they show and hide with the top bar.
     /// Made at the first Play: opening a photo pays nothing for it.
     private var videoRow: VideoRow?
+    private var videoRowWidth: NSLayoutConstraint?
+    private lazy var titleMiddle = titles.centerXAnchor.constraint(equalTo: topBar.centerXAnchor)
     /// Hides the chrome a while after the last touch, as long as a video plays.
     private var chromeLeaves: Task<Void, Never>?
     private var didOpen = false
@@ -181,7 +184,6 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         detailLabel.adjustsFontForContentSizeCategory = true
         detailLabel.textColor = Palette.inkSecondary
         detailLabel.textAlignment = .center
-        let titles = UIStackView(arrangedSubviews: [titleLabel, detailLabel])
         titles.axis = .vertical
         titles.spacing = 1
         titles.isAccessibilityElement = true
@@ -194,7 +196,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         titles.layer.cornerCurve = .continuous
         titles.layer.cornerRadius = Metrics.tapTarget / 2
         titles.layer.borderWidth = 0.5
-        let rim = { [weak titles] (traits: UITraitCollection) in
+        let rim = { [weak titles = titles] (traits: UITraitCollection) in
             titles?.layer.borderColor = Palette.paperHairline.resolvedColor(with: traits).cgColor
         }
         rim(traitCollection)
@@ -220,7 +222,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
             closeButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             trailing.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
             trailing.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            titles.centerXAnchor.constraint(equalTo: topBar.centerXAnchor),
+            titleMiddle,
             titles.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             titles.leadingAnchor.constraint(greaterThanOrEqualTo: closeButton.trailingAnchor, constant: Spacing.s),
             titles.trailingAnchor.constraint(lessThanOrEqualTo: trailing.leadingAnchor, constant: -Spacing.s),
@@ -260,6 +262,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         #endif
         super.viewDidLayoutSubviews()
         backdrop.frame = view.bounds
+        centreChrome()
         // Pages a gap apart: the scroll view is the gap wider than the screen.
         let frame = CGRect(x: 0, y: 0, width: view.bounds.width + pageGap, height: view.bounds.height)
         guard pages.frame != frame else { return }
@@ -477,6 +480,9 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     }
 
     #if DEBUG
+    var rowForTest: CGRect? { videoRow.map { $0.convert($0.bounds, to: view) } }
+    var titleForTest: CGRect { titles.convert(titles.bounds, to: view) }
+    var saveForTest: CGRect { saveButton.convert(saveButton.bounds, to: view) }
     var chromeShownForTest: Bool { !chromeHidden && rowIsUp }
     func tapForTest() { tapped() }
     var chromeLeavesForTest: Bool { chromeLeaves != nil }
@@ -627,9 +633,9 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         detailLabel.text = MessagesDates.separator(item.date, now: Date(), calendar: .current)
         saveButton.isEnabled = item.media.file != nil
         shareButton.isEnabled = item.media.file != nil
-        let titles = topBar.subviews.first { $0 is UIStackView && $0.isAccessibilityElement }
-        titles?.accessibilityLabel = [titleLabel.text, detailLabel.text].compactMap { $0 }.joined(separator: ", ")
-        if let titles { LargeContent.set(titles, title: titles.accessibilityLabel, image: nil) }
+        titles.accessibilityLabel = [titleLabel.text, detailLabel.text].compactMap { $0 }.joined(separator: ", ")
+        LargeContent.set(titles, title: titles.accessibilityLabel, image: nil)
+        centreChrome()
     }
 
     // MARK: Chrome, share, save
@@ -648,16 +654,44 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         videoRow.alpha = topBar.alpha
         videoRow.used = { [weak self] in self?.stayAWhile() }
         view.addSubview(videoRow)
-        let width = videoRow.widthAnchor.constraint(equalTo: view.safeAreaLayoutGuide.widthAnchor, constant: -Spacing.m * 2)
+        // Over the picture's middle, which is the window's: the Duo's clock corner takes from one
+        // side of the safe area only, and is far above the row.
+        let width = videoRow.widthAnchor.constraint(equalTo: view.widthAnchor)
         width.priority = .defaultHigh
+        videoRowWidth = width
         NSLayoutConstraint.activate([
             width,
             videoRow.widthAnchor.constraint(lessThanOrEqualToConstant: CGFloat(FixedChoices.messagesVideoRowWidth)),
-            videoRow.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
+            videoRow.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             videoRow.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -Spacing.s),
         ])
         self.videoRow = videoRow
+        centreChrome()
         return videoRow
+    }
+
+    /// The row and the title keep to the window's middle, as the picture does.
+    private func centreChrome() {
+        let safe = view.safeAreaInsets, bounds = view.bounds.width
+        guard bounds > 0 else { return }
+        let margins = -2 * (min(safe.left, safe.right) + Spacing.m)
+        if let videoRowWidth, videoRowWidth.constant != margins { videoRowWidth.constant = margins }
+        let text = max(titleLabel.intrinsicContentSize.width, detailLabel.intrinsicContentSize.width)
+        let shift = Self.titleShift(
+            window: bounds, safe: safe, title: text + titles.layoutMargins.left + titles.layoutMargins.right,
+            isRightToLeft: view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        )
+        if titleMiddle.constant != shift { titleMiddle.constant = shift }
+    }
+
+    /// How far the title goes from the bar's middle to be in the window's; 0 where it would come
+    /// against the buttons there (the closed Duo), so it stays between them.
+    static func titleShift(window: CGFloat, safe: UIEdgeInsets, title: CGFloat, isRightToLeft: Bool) -> CGFloat {
+        let bar = (from: safe.left + Spacing.m, to: window - safe.right - Spacing.m)
+        let one = Metrics.tapTarget + Spacing.s, two = 2 * (Metrics.tapTarget + Spacing.s)
+        let room = (from: bar.from + (isRightToLeft ? two : one), to: bar.to - (isRightToLeft ? one : two))
+        guard window / 2 - title / 2 >= room.from, window / 2 + title / 2 <= room.to else { return 0 }
+        return window / 2 - (bar.from + bar.to) / 2
     }
 
     /// The row is up (its video is open), whether the chrome shows or not.

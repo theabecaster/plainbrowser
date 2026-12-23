@@ -18,6 +18,7 @@ final class VideoPlayback: NSObject, AVPictureInPictureControllerDelegate {
     private var ticks: Any?
     private var observers: [NSObjectProtocol] = []
     private var pipReady: NSKeyValueObservation?
+    private var onOtherScreen: NSKeyValueObservation?
     /// Where a run of skips or a drag is heading; the player gets there a moment later.
     private var target: Double?
     /// Asked to play: false again when a pause comes before the sound was ready.
@@ -37,6 +38,10 @@ final class VideoPlayback: NSObject, AVPictureInPictureControllerDelegate {
             pipReady = pip?.observe(\.isPictureInPicturePossible) { [weak self] _, _ in
                 Task { @MainActor in self?.changed?() }
             }
+        }
+        // Told at once, paused too: the AirPlay icon's colour says it.
+        onOtherScreen = player.observe(\.isExternalPlaybackActive) { [weak self] _, _ in
+            Task { @MainActor in self?.changed?() }
         }
         ticks = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.changed?() }
@@ -122,6 +127,7 @@ final class VideoPlayback: NSObject, AVPictureInPictureControllerDelegate {
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
         pipReady = nil
+        onOtherScreen = nil
         pip?.stopPictureInPicture()
         pip = nil
         wantsToPlay = false
@@ -187,7 +193,9 @@ final class VideoRow: UIView {
     private let play = VideoRow.button("viewer.playPause")
     private let sound = VideoRow.button("viewer.sound")
     private let picture = VideoRow.button("viewer.pip")
+    private let airPlay = UIImageView(image: UIImage(systemName: "airplayvideo"))
     private let line = VideoTimeLine()
+    private static let symbol = UIImage.SymbolConfiguration(textStyle: .body, scale: .medium)
     private let elapsed = UILabel()
     private let left = UILabel()
 
@@ -213,8 +221,19 @@ final class VideoRow: UIView {
         let middle = UIStackView(arrangedSubviews: [line, times])
         middle.axis = .vertical
         let route = AVRoutePickerView()
-        route.tintColor = Palette.ink
-        route.activeTintColor = Palette.accentOnGlass
+        // Its own icon keeps one size: ours is under it, as large as the others at every text size.
+        route.tintColor = .clear
+        route.activeTintColor = .clear
+        airPlay.preferredSymbolConfiguration = Self.symbol
+        airPlay.contentMode = .center
+        // iOS's button is the one VoiceOver hears.
+        airPlay.isAccessibilityElement = false
+        airPlay.accessibilityElementsHidden = true
+        airPlay.translatesAutoresizingMaskIntoConstraints = false
+        route.insertSubview(airPlay, at: 0)
+        NSLayoutConstraint.activate([
+            airPlay.centerXAnchor.constraint(equalTo: route.centerXAnchor), airPlay.centerYAnchor.constraint(equalTo: route.centerYAnchor),
+        ])
         route.prioritizesVideoDevices = true
         route.widthAnchor.constraint(equalToConstant: Metrics.tapTarget).isActive = true
         route.heightAnchor.constraint(equalToConstant: Metrics.tapTarget).isActive = true
@@ -270,6 +289,7 @@ final class VideoRow: UIView {
         play.accessibilityLabel = running ? MessagesWording.pauseVideo : MessagesWording.playVideo
         sound.configuration?.image = UIImage(systemName: playback.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
         sound.accessibilityLabel = playback.isMuted ? MessagesWording.unmute : MessagesWording.mute
+        airPlay.tintColor = playback.player.isExternalPlaybackActive ? Palette.accentOnGlass : Palette.ink
         picture.isHidden = playback.pip?.isPictureInPicturePossible != true
         line.maximumValue = Float(max(length, 0.1))
         if !isDragging { line.value = Float(time) }
@@ -280,7 +300,7 @@ final class VideoRow: UIView {
 
     private static func button(_ identifier: String) -> UIButton {
         var configuration = UIButton.Configuration.plain()
-        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body, scale: .medium)
+        configuration.preferredSymbolConfigurationForImage = symbol
         configuration.baseForegroundColor = Palette.ink
         configuration.contentInsets = .zero
         let button = UIButton(configuration: configuration)

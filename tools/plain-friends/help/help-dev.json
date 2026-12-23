@@ -15505,11 +15505,6 @@
      "kind": "Changed",
      "article": "windows",
      "text": "The window list names a private window \"Private Tab\"."
-    },
-    {
-     "kind": "Changed",
-     "article": "side-pane",
-     "text": "The side pane steps aside while the tab switcher is open, and comes back as it was."
     }
    ]
   },
@@ -15522,6 +15517,11 @@
      "kind": "Changed",
      "article": "dictate",
      "text": "Dictation and Browse for Me stay side by side while you speak, and each fills in a larger circle from where you tap."
+    },
+    {
+     "kind": "Changed",
+     "article": "side-pane",
+     "text": "The side pane steps aside while the tab switcher is open, and comes back as it was."
     }
    ]
   },

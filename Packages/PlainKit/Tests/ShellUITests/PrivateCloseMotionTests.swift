@@ -14,7 +14,7 @@ import UIKit
 /// the strip and the sidebar play the close instead of swapping their list for the other mode's,
 /// and the page leaves as a card with no mode crossfade over it. A real change of mode still
 /// crossfades.
-@MainActor @Suite(.serialized, .timeLimit(.minutes(2)))
+@MainActor @Suite(.serialized, .ownMotion, .timeLimit(.minutes(2)))
 struct PrivateCloseMotionTests {
     /// What a close did to the screen, compared between the two modes.
     private struct Outcome: Equatable {

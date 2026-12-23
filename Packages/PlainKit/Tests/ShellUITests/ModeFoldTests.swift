@@ -13,7 +13,7 @@ import UIKit
 /// Into private and out of it the page folds (`PaperFold`), and never where a private page could be
 /// seen: not under the private shield, not on the way out of it, not once the app leaves the front.
 /// The shield is put up by hand: the test host has no window scene to make one in.
-@MainActor @Suite(.serialized, .timeLimit(.minutes(2)))
+@MainActor @Suite(.serialized, .ownMotion, .timeLimit(.minutes(2)))
 struct ModeFoldTests {
     @Test(arguments: [true, false], [TabLayout.above, .left])
     func theModeFoldsAndIsLiveAtOnce(toPrivate: Bool, layout: TabLayout) async throws {
@@ -625,7 +625,7 @@ struct ModeFoldTests {
         browser.endAddressEditing()
         let regular = session.tabs.newTab(url: URL(string: "https://example.invalid/regular")!)
         browser.show(regular)
-        let hidden = session.tabs.newTab(url: URL(string: "https://hidden.example.invalid/private")!, isPrivate: true)
+        let hidden = session.tabs.newTab(url: URL(string: "https://hidden-page.invalid/private")!, isPrivate: true)
         browser.show(hidden)
         await rest(browser)
         try await body(browser, regular, hidden)

@@ -205,6 +205,8 @@ public final class PaperFold: PaperMotion {
         super.init(frame: picture.frame.inset(by: UIEdgeInsets(top: top, left: 0, bottom: 0, right: 0)))
         bounds.origin.y = top
         clipsToBounds = true
+        // The fold's from here on: it goes with it, also when the fold ends before it is drawn.
+        addSubview(picture)
     }
 
     public func play(from share: CGFloat? = nil, finished: @escaping () -> Void) {

@@ -13,7 +13,7 @@ import UIKit
 /// after every step into, through and out of private, and to one tab or none, what shows is what a
 /// full refresh of the same state shows. A difference is a control that waits for a return to the
 /// front (owner, 2026-12-22: the private start screen without its buttons).
-@MainActor @Suite(.serialized, .timeLimit(.minutes(5)))
+@MainActor @Suite(.serialized, .ownMotion, .timeLimit(.minutes(5)))
 struct PrivateFlowWalkTests {
     enum Width: CaseIterable { case phone, wide }
 

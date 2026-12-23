@@ -20623,8 +20623,11 @@ that it's still sending".
   the 100 MB limit holds for what goes as it is; a video's source may be 4 GB. An animated GIF stays
   a file, because a sent photo is one still picture and Quick Look keeps it moving.
 - **A photo or video that came as a file** opens in the viewer. No change to the protocol.
-- **The second X** is the system player's own; it comes with its controls at any size near the
-  window's, and has no public switch. A row of Plain's own replaces those controls next.
+- **One X in every state.** The second was the system player's own: it comes with its controls at any
+  size near the window's, and has no public switch. The viewer now plays on a bare layer with one row
+  of Plain's own, so the picture still grows out of its bubble, pages and swipes away as it plays.
+  Showing the system's player full screen instead would have lost all three. Given up: its playback
+  speed and subtitles. A double tap on a side keeps the 10 s skip.
 
 ## New Tab with no tabs, and a start screen that never loses its buttons (2026-12-22)
 

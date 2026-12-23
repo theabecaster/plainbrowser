@@ -50,6 +50,55 @@ final class VideoViewerTests: XCTestCase {
         XCTAssertFalse(bubble.label.contains("Sending"), bubble.label)
     }
 
+    /// One close button upright and on its side, with the controls shown and hidden.
+    func testOneCloseButtonInEveryState() throws {
+        for what in ["upright", "one"] {
+            let app = launch(["-PlainPickFiles", what])
+            app.buttons["chat.composer.attach"].firstMatch.tap()
+            XCTAssertTrue(app.buttons["Files"].firstMatch.waitForExistence(timeout: 5))
+            app.buttons["Files"].firstMatch.tap()
+            XCTAssertTrue(app.buttons["chat.composer.tray.remove"].firstMatch.waitForExistence(timeout: 20))
+            app.buttons["chat.composer.send"].firstMatch.tap()
+            pause(4)
+            let sent = app.descendants(matching: .any).matching(NSPredicate(format: "identifier == 'chat.bubble.own' AND label CONTAINS 'Video'")).allElementsBoundByIndex.last
+            try XCTUnwrap(sent).coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.4)).withOffset(CGVector(dx: -110, dy: 0)).tap()
+            let pausing = app.buttons["viewer.playPause"].firstMatch
+            XCTAssertTrue(pausing.waitForExistence(timeout: 5))
+            pausing.tap()
+            for (name, side) in [("up", UIDeviceOrientation.portrait), ("side", .landscapeLeft)] {
+                XCUIDevice.shared.orientation = side
+                pause(1.5)
+                shot("row-\(what)-\(name)-shown")
+                assertOneClose(app, 1)
+                XCTAssertTrue(app.sliders["viewer.timeline"].firstMatch.exists)
+                center(app).tap()
+                pause(1)
+                shot("row-\(what)-\(name)-hidden")
+                assertOneClose(app, 0)
+                center(app).tap()
+                pause(1)
+            }
+            XCUIDevice.shared.orientation = .portrait
+            pause(1.5)
+            app.sliders["viewer.timeline"].firstMatch.adjust(toNormalizedSliderPosition: 0.9)
+            pause(1)
+            shot("row-\(what)-moved")
+            // "0:09 / 0:10": near its end, and a play from there reaches it.
+            let said = app.sliders["viewer.timeline"].firstMatch.value as? String ?? ""
+            XCTAssertTrue(said.hasPrefix("0:08") || said.hasPrefix("0:09"), said)
+            app.buttons["viewer.close"].firstMatch.tap()
+            XCTAssertTrue(app.buttons["viewer.close"].firstMatch.waitForNonExistence(timeout: 5))
+        }
+    }
+
+    /// The buttons that can be tapped now: a hidden bar's are at no opacity, so out of the tree.
+    private func assertOneClose(_ app: XCUIApplication, _ count: Int, file: StaticString = #filePath, line: UInt = #line) {
+        let labels = app.descendants(matching: .any)["viewer"].firstMatch.buttons.allElementsBoundByIndex.map { "\($0.identifier)|\($0.label)" }
+        let closes = labels.filter { $0.lowercased().contains("close") || $0.hasSuffix("|Done") }
+        XCTAssertEqual(closes.count, count, "\(labels)", file: file, line: line)
+        XCTAssertFalse(closes.contains { !$0.hasPrefix("viewer.close") }, "\(labels)", file: file, line: line)
+    }
+
     /// The middle of the screen as it looks now (no clock in it).
     private func middle() -> Data? {
         guard let image = XCUIScreen.main.screenshot().image.cgImage else { return nil }

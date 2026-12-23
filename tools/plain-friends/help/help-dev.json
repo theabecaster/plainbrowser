@@ -15629,6 +15629,11 @@
      "kind": "Changed",
      "article": "messages",
      "text": "The paper sticker for a new message sits a little lower, clear of the top edge."
+    },
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "A playing video has one close button and one row of controls; double-tap a side to go 10 seconds back or on."
     }
    ]
   },

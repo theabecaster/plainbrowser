@@ -228,6 +228,36 @@ import UniformTypeIdentifiers
         #expect(try page(covered).isPlaying == false)
     }
 
+    /// The controls leave 3 s after the last touch while it plays, a tap brings them back, and at
+    /// a pause they stay.
+    @Test func theControlsLeaveWhileItPlaysAndStayWhenPaused() async throws {
+        let folder = try Folder()
+        let film = try folder.copy(await FixtureMedia.video(), as: "film.mp4")
+        let source = Source()
+        let (viewer, window) = viewer(film, source: source)
+        defer { window.isHidden = true }
+        try await wait("it plays", viewer) { (try? page(viewer).playedForTest) ?? 0 > 0.1 }
+        #expect(viewer.chromeShownForTest)
+        try await wait("they leave", viewer) { !viewer.chromeShownForTest }
+        viewer.tapForTest()
+        #expect(viewer.chromeShownForTest)
+        let playback = try #require(try page(viewer).playback)
+        playback.pause()
+        try await wait("nothing sends them away", viewer) { !viewer.chromeLeavesForTest }
+        #expect(viewer.chromeShownForTest, "paused: they stay")
+        let at = playback.time
+        playback.skip(-FixedChoices.messagesVideoSkip)
+        #expect(playback.time == 0 && at > 0, "back past the start stops there")
+        playback.skip(4)
+        playback.skip(4)
+        #expect(abs(playback.time - 8) < 0.01, "a run of skips adds up")
+        try await wait("the player got there", viewer) { abs(playback.player.currentTime().seconds - 8) < 0.2 }
+        playback.skip(FixedChoices.messagesVideoSkip)
+        #expect(playback.time < playback.duration && playback.time > 9)
+        try page(viewer).stop()
+        #expect(!viewer.chromeShownForTest && viewer.view.subviews.contains { $0 is VideoRow && $0.isHidden })
+    }
+
     @Test func aVideoThatCannotPlaySaysSo() async throws {
         let folder = try Folder()
         let broken = try folder.write("broken.mp4", Data("no video".utf8))

@@ -392,8 +392,8 @@ import UIKit
 
         private var pageHasPicture: Bool { browser.webContainer.snapshotView(afterScreenUpdates: false) != nil }
 
-        /// What the test app's scene keeps of a window (`SceneState`): a world starts with none of
-        /// it, not with the pane or the sidebar an earlier test left open, and leaves none behind.
+        /// A world leaves nothing of its window (its pane, its sidebar) in the test app's scene
+        /// (`SceneState`) for a later test to start from.
         private static func forgetKeptState() {
             for scene in UIApplication.shared.connectedScenes {
                 for key in ["plain.sidePane", "plain.sidebarState"] { SceneState.set("", forKey: key, in: scene.session) }
@@ -401,7 +401,6 @@ import UIKit
         }
 
         private init() throws {
-            Self.forgetKeptState()
             MessagesEntry.debugModelOverride = MessagesFixtureModel(.standard)
             MessagesEntry.service = nil
             let database = try AppDatabase.inMemory()
@@ -411,6 +410,10 @@ import UIKit
             browser = BrowserViewController(
                 session: session, data: data, sheets: FeatureSheets(addressBar: data), launch: .search, onLaunchReady: {}
             )
+            // Nothing comes back from the scene: a world made in the same turn as the last one ended
+            // still read what that one had kept.
+            browser.sidePaneUI.didRestore = true
+            browser.duo.didRestoreSidebar = true
             browser.loadViewIfNeeded()
             let frame = CGRect(x: 0, y: 0, width: 1194, height: 834)
             if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {

@@ -10,6 +10,10 @@ import UIKit
 
 /// The tap on the address bar: the keyboard starts in the middle of the field's growth and holds
 /// the main thread, so the growth is the render server's (docs/ui-motion.md).
+///
+/// Inside `PaneGateTests`, so they run one at a time: `MessagesReadingTests` sends the one scene to
+/// the background, and a browser open beside it left its launch and its motion.
+extension PaneGateTests {
 @MainActor @Suite(.serialized) struct SearchSheetRenderedMotionTests {
     /// `page`: a page is open, not the empty tab.
     @Test(arguments: [
@@ -38,10 +42,10 @@ import UIKit
         NotificationCenter.default.post(name: UIResponder.keyboardWillShowNotification, object: nil)
         #expect(!browser.sheetUI.driver.isHeld && browser.sheetUI.isPlaying)
         let key = "plain.rendered.transform"
-        // Under a top bar the pill rests where it opens, page or none: nothing moves it there.
+        // Under a top bar with no buttons yet (the launch) the pill rests where it opens.
         let rest = try #require(browser.sheetUI.rest)
         let moves = rest != browser.sheetUI.open
-        #expect(moves == (browser.sheetUI.style == .sheet), "from \(rest) to \(browser.sheetUI.open)")
+        if browser.sheetUI.style == .sheet { #expect(moves, "from \(rest) to \(browser.sheetUI.open)") }
         #expect(
             (browser.pill.layer.animation(forKey: key) != nil) == moves,
             "the pill's move is keyframes: from \(rest) to \(browser.sheetUI.open)"
@@ -97,6 +101,37 @@ import UIKit
         #expect(browser.pill.transform == .identity)
         #expect(browser.pill.layer.animation(forKey: key) == nil)
         #expect(rim.layer.mask == nil && rim.alpha == 0)
+    }
+
+    /// The rules for the open field hide Reload before the field opens: its room, free at once, let
+    /// the leaving "⚠ host" become "Not Secure — host" for a few pictures.
+    @Test func theNameAndReloadLeaveAsTheyStood() async throws {
+        guard !Motion.prefersCrossfade else { return }
+        let (browser, window) = try Self.host(size: CGSize(width: 390, height: 844))
+        defer { Self.close(browser, in: window) }
+        _ = await browser.session.tabs.restoreSession()
+        browser.tabsUI.isLaunchDone = true
+        let tab = browser.session.tabs.newTab(url: try #require(URL(string: "http://example-site.invalid/")), isPrivate: false)
+        browser.show(tab)
+        browser.view.setNeedsLayout()
+        browser.view.layoutIfNeeded()
+        let pill = browser.pill
+        pill.setReload(.reload)
+        pill.layoutIfNeeded()
+        func find(_ view: UIView) -> UIView? {
+            view.accessibilityIdentifier == "pill.reload" ? view : view.subviews.lazy.compactMap(find).first
+        }
+        let reload = try #require(find(pill))
+        try #require(reload.alpha == 1, "Reload stands beside the name")
+        let name = pill.hostLabelView.attributedText?.string
+        browser.applyEditingLayout(true, animated: true)
+        browser.view.layoutIfNeeded()
+        #expect(browser.sheetUI.driver.value == 0)
+        #expect(pill.hostLabelView.attributedText?.string == name && pill.hostLabelView.alpha == 1)
+        #expect(reload.alpha == 1 && !reload.isUserInteractionEnabled, "it goes with the name, not before")
+        NotificationCenter.default.post(name: UIResponder.keyboardWillShowNotification, object: nil)
+        browser.sheetUI.driver.complete()
+        #expect(reload.alpha == 0 && pill.hostLabelView.alpha == 0)
     }
 
     /// Reduce Motion: the open sheet fades in where it stands. It rode up inside the crossfade.
@@ -165,5 +200,6 @@ import UIKit
         window.isHidden = true
         window.rootViewController = nil
     }
+}
 }
 #endif

@@ -85,6 +85,9 @@ struct AddressPillMorphTests {
         pill.layoutIfNeeded()
         let resting = try #require(pill.hostLabelView.attributedText?.string)
         #expect(!resting.contains("Not Secure"), "the phone's bar has room for the symbol only")
+        // As the shell does it: the open field's rules hide Reload first.
+        pill.willOpen()
+        pill.setReload(.hidden)
         pill.setEditing(true)
         pill.frame.size.width = 380
         pill.setMorphScale(x: 0.6, y: 1, restWidth: 226)
@@ -105,6 +108,8 @@ struct AddressPillMorphTests {
         let (pill, _) = pill(width: 600)
         let reload = try #require(find(pill))
         #expect(reload.alpha == 1)
+        pill.willOpen()
+        pill.setReload(.hidden)
         pill.setEditing(true)
         pill.setFocusProgress(0)
         #expect(reload.alpha == 1 && !reload.isUserInteractionEnabled)
@@ -112,6 +117,7 @@ struct AddressPillMorphTests {
         #expect(reload.alpha == pill.hostLabelView.alpha && reload.alpha < 1)
         pill.setFocusProgress(1)
         #expect(reload.alpha == 0)
+        pill.setReload(.reload)
         pill.setEditing(false)
         #expect(reload.alpha == 1 && reload.isUserInteractionEnabled)
     }

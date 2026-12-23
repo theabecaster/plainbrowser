@@ -1864,7 +1864,8 @@ final class AddressPill: UIView {
             moves = true
         }
         let clearance = anyGlyph ? edge : Spacing.xxs
-        if hostClearsGlyphs.isActive != anyGlyph || hostClearsGlyphs.constant != clearance {
+        // The name on its way out stays where it stood (`willOpen`).
+        if leavingHostRoom == nil, hostClearsGlyphs.isActive != anyGlyph || hostClearsGlyphs.constant != clearance {
             hostClearsGlyphs.constant = clearance
             hostClearsGlyphs.isActive = anyGlyph
             moves = true
@@ -2433,11 +2434,18 @@ final class AddressPill: UIView {
         }
     }
 
+    /// The field is about to open: before the bar's rules for it hide Reload and the glyphs, the
+    /// name's room and place, and Reload beside it, are kept for the way out (`setFocusProgress`).
+    func willOpen() {
+        guard !isEditing, leavingHostRoom == nil, yieldWidth > 0 else { return }
+        leavingHostRoom = hostRoom
+        reloadLeaves = (reloadButton?.alpha ?? 0) > 0
+    }
+
     /// Switches between the resting pill and the search field. Animatable: call it inside an
     /// animation block to cross over with the move.
     func setEditing(_ editing: Bool) {
-        if editing, !isEditing, yieldWidth > 0 { leavingHostRoom = hostRoom }
-        if !editing { leavingHostRoom = nil }
+        if editing { willOpen() }
         leavingReload = 0
         isEditing = editing
         if editing {
@@ -2452,6 +2460,11 @@ final class AddressPill: UIView {
         }
         textField.isUserInteractionEnabled = editing
         progressBar.isHidden = editing
+        if !editing, leavingHostRoom != nil {
+            leavingHostRoom = nil
+            reloadLeaves = false
+            applyReloadRoom()
+        }
         applyReloadShown()
         applyGlyphFades()
         // At once, with the host: the field takes the pill's whole width.
@@ -2589,6 +2602,8 @@ final class AddressPill: UIView {
     /// when it changed.
     @discardableResult
     private func applyReloadRoom() -> Bool {
+        // The name on its way out stays where it stood (`willOpen`).
+        guard leavingHostRoom == nil else { return false }
         let end = isSkinny ? CGFloat(FixedChoices.compactPillEndInset) : Spacing.l
         let constant = reloadFace == .hidden || reloadYields ? -end : -Self.reloadReserve
         guard hostTrailing.constant != constant else { return false }
@@ -2651,7 +2666,7 @@ final class AddressPill: UIView {
         }
     }
 
-    /// The host's room as the field opened, kept while it is open: Reload and the glyphs leave at
+    /// The host's room as the field opened (`willOpen`), kept while it is open: Reload and the glyphs leave at
     /// once, and the name fading out reworded itself into their room ("⚠ host" became "Not Secure
     /// — host" on the phone's bar).
     private var leavingHostRoom: CGFloat?
@@ -2684,10 +2699,14 @@ final class AddressPill: UIView {
 
     /// How much of Reload still shows as the field opens (`setFocusProgress`).
     private var leavingReload: CGFloat = 0
+    /// Reload stood beside the name as the field opened, whatever the rules say of it since.
+    private var reloadLeaves = false
 
     private func applyReloadShown() {
         guard let reloadButton else { return }
-        let alpha = reloadFace == .hidden || reloadYields || reloadWaits ? 0 : reloadFade * (isEditing ? leavingReload : 1)
+        let alpha = isEditing
+            ? (reloadLeaves ? reloadFade * leavingReload : 0)
+            : reloadFace == .hidden || reloadYields || reloadWaits ? 0 : reloadFade
         if reloadButton.alpha != alpha { reloadButton.alpha = alpha }
         // Only at rest: a tap on a collapsing pill brings the bar back, never reloads.
         let interactive = alpha == 1 && !isEditing
@@ -2866,7 +2885,8 @@ final class AddressPill: UIView {
                 // Reload push it (`hostLeading`, `hostTrailing`), so it lands without a shift.
                 let w = view.bounds.width
                 let glyphs = (showsDarkPages ? Metrics.tapTarget : 0) + leadingReserve
-                let lead = glyphs > 0 ? Spacing.xxs + glyphs : hostLeading.constant
+                let lead = leavingHostRoom != nil && hostClearsGlyphs.isActive ? hostClearsGlyphs.constant
+                    : glyphs > 0 ? Spacing.xxs + glyphs : hostLeading.constant
                 let rest = min(max(restWidth / 2, lead + w / 2), restWidth + hostTrailing.constant - w / 2)
                 let offset = (rest - restWidth / 2) * (rightToLeft ? -1 : 1)
                 shift = (offset - (x - bounds.midX) * sx) / sx

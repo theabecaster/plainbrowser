@@ -1656,6 +1656,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Editing is a mode: the bar's controls and gestures follow the rules for it, and the start
         // screen's button and shortcuts step aside for the field.
         isApplyingEditingLayout = true
+        if editing { pill.willOpen() }
         updateButtons()
         isApplyingEditingLayout = false
         tabsUI.start.isSearchFieldActive = editing

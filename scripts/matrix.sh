@@ -29,6 +29,10 @@
 #   --app-arg <arg>  pass <arg>, one word, to the app on every launch, the window warm-up's
 #                too (repeatable; Debug switches such as -PlainIdleProbe). With -PlainIdleProbe the probe's log comes back as
 #                <out>/<row>/plain-idle-probe.log (docs/development.md).
+#   --lang <l>   show Plain in this language (docs/localization.md): `es` (Spanish as a Latin
+#                American phone has it; text the catalog misses shows in CAPITALS) or `double`
+#                (Apple's double-length pseudolanguage: every string twice, to find what clips).
+#                Default: English. summary.txt names it.
 #   -only-testing:PlainUITests/<Class>[/<test>]   the tests to run (repeatable). Without a
 #                capture test among them, the default capture test runs too. Default:
 #                FocusCaptureTests/testCaptureAddressFocus (--quick); CaptureTests and
@@ -110,7 +114,7 @@ ROWS=(
   "ipad-stage-small|iPad-Air-11-inch-M4|window:landscape:520x620|large|light|normal|"
 )
 
-mode=quick out=build/matrix build=1 resizable=0 record=0 picked="" tests=() host="" local_run=0 forward=() sheets_only=0 app_args=()
+mode=quick out=build/matrix build=1 resizable=0 record=0 picked="" tests=() host="" local_run=0 forward=() sheets_only=0 app_args=() lang=""
 while (( $# )); do
   case $1 in
     --quick|--full) mode=${1#--}; forward+=$1 ;;
@@ -122,12 +126,14 @@ while (( $# )); do
     --no-build) build=0; forward+=$1 ;;
     --resizable) resizable=1; forward+=$1 ;;
     --record) record=1; forward+=$1 ;;
+    --lang) lang=$2; forward+=($1 $2); shift
+      [[ $lang == (es|double) ]] || { print -u2 "--lang: es or double"; exit 1; } ;;
     --app-arg)
       # One word each: the test runner splits PLAIN_MATRIX_ARGS on spaces (IsolatedApplication).
       [[ -n ${2:-} && $2 != *[[:space:]]* ]] || { print -u2 -r -- "--app-arg takes one word: '${2:-}'"; exit 1; }
       app_args+=$2; forward+=($1 $2); shift ;;
     -only-testing:*) tests+=$1; forward+=$1 ;;
-    -h|--help) sed -n '2,42p' $0; exit 0 ;;
+    -h|--help) sed -n '2,46p' $0; exit 0 ;;
     *) print -u2 "unknown argument: $1 (see --help)"; exit 1 ;;
   esac
   shift
@@ -475,7 +481,7 @@ keep_resized() {
   done
 }
 
-note "matrix: $mode, ${#rows} rows, tests: ${tests[*]#-only-testing:}"
+note "matrix: $mode, ${#rows} rows, tests: ${tests[*]#-only-testing:}${lang:+, language $lang}"
 note "started $(date '+%Y-%m-%d %H:%M'), $(git rev-parse --short HEAD 2>/dev/null || print unknown)"
 failed=0
 for row in $rows; do
@@ -591,7 +597,7 @@ for row in $rows; do
     # run of the warm-up test first saves the window's scene, which the row's own run restores.
     xcb_idle_guard "$xcb_idle" "$dir/warmup.log" \
       env TEST_RUNNER_PLAIN_MATRIX_ARGS="-PlainWindowSize $held${app_args:+ ${app_args[*]}}" TEST_RUNNER_PLAIN_MATRIX_WINDOW="$held" \
-      TEST_RUNNER_PLAIN_MATRIX_ORIENTATION="$orientation" \
+      TEST_RUNNER_PLAIN_MATRIX_ORIENTATION="$orientation" TEST_RUNNER_PLAIN_TEST_LANGUAGE="$lang" \
       xcodebuild -project Plain.xcodeproj -scheme Plain -destination "id=$udid" -derivedDataPath build/sim \
       -only-testing:PlainUITests/IPadCaptureTests/testCapture0WindowWarmUp test-without-building || warmup_rc=$?
   fi
@@ -641,7 +647,7 @@ for row in $rows; do
     xcb_idle_guard "$xcb_idle" "$dir/xcodebuild.log" \
       env TEST_RUNNER_PLAIN_CAPTURE=1 TEST_RUNNER_PLAIN_CAPTURE_FAVORITES=1 TEST_RUNNER_PLAIN_CAPTURE_HISTORY=1 \
       TEST_RUNNER_PLAIN_CAPTURE_TAG=focus TEST_RUNNER_PLAIN_MATRIX_ARGS="$extra${held:+ -PlainWindowSize $held}${app_args:+ ${app_args[*]}}" TEST_RUNNER_PLAIN_MATRIX_WINDOW="$held" \
-      TEST_RUNNER_PLAIN_MATRIX_ORIENTATION="$orientation" TEST_RUNNER_PLAIN_MATRIX_TEXT_SIZE="$size" \
+      TEST_RUNNER_PLAIN_MATRIX_ORIENTATION="$orientation" TEST_RUNNER_PLAIN_TEST_LANGUAGE="$lang" TEST_RUNNER_PLAIN_MATRIX_TEXT_SIZE="$size" \
       xcodebuild -project Plain.xcodeproj -scheme Plain -destination "id=$udid" \
       -derivedDataPath build/sim -resultBundlePath "$result" \
       -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \

@@ -383,10 +383,7 @@ final class SidePaneController: UIViewController {
         if animated, previous !== controller {
             // A quiet crossfade of the content, started with the picker's spring (Reduce Motion:
             // the same crossfade, the picker's own too).
-            UIView.transition(
-                with: content, duration: Motion.crossfadeDuration,
-                options: [.transitionCrossDissolve, .allowUserInteraction, .beginFromCurrentState], animations: swap
-            )
+            Motion.crossfade(content, changes: swap)
         } else {
             swap()
         }
@@ -396,6 +393,9 @@ final class SidePaneController: UIViewController {
     /// The focused page changed (another tab, a new address, a load finished): the shown section
     /// follows it.
     func pageDidChange() {
+        // Also off screen: what a section holds never outlives its page's mode.
+        (sections[.reader] as? SidePaneReader)?.dropArticleOfOtherMode()
+        (sections[.find] as? SidePaneFind)?.dropPrivateQuery()
         guard isViewLoaded, view.window != nil else { return }
         let before = section
         showWhatWorks()
@@ -512,11 +512,13 @@ extension SidePaneContent {
 /// renderer as Show Reader). A tapped link opens in the page. Pages with no article say so.
 final class SidePaneReader: UIViewController, SidePaneContent, UIScrollViewDelegate {
     private weak var browser: BrowserViewController?
-    private let presenter = ReaderPresenter()
+    let presenter = ReaderPresenter()
     private let message = UILabel()
     private var task: Task<Void, Never>?
     /// The page the article on screen came from.
     private var shownPage: (webView: WKWebView, url: URL?)?
+    /// The mode of the article on screen, or on its way.
+    var articleIsPrivate = false
 
     init(browser: BrowserViewController?) {
         self.browser = browser
@@ -558,6 +560,7 @@ final class SidePaneReader: UIViewController, SidePaneContent, UIScrollViewDeleg
               let page = browser.session.pool.webView(for: tab) else {
             return showMessage(String(localized: "Open a page to read it here."))
         }
+        dropArticleOfOtherMode()
         if let shownPage, shownPage.webView === page, shownPage.url == page.url, presenter.isShowing { return }
         switch browser.session.reader.isAvailable(in: page) {
         case nil:
@@ -574,6 +577,7 @@ final class SidePaneReader: UIViewController, SidePaneContent, UIScrollViewDeleg
         guard let browser else { return }
         task?.cancel()
         let url = page.url
+        articleIsPrivate = isPrivate
         if !presenter.isShowing { showWaiting() }
         task = Task { [weak self, session = browser.session] in
             let article = try? await session.reader.article(in: page)
@@ -593,20 +597,25 @@ final class SidePaneReader: UIViewController, SidePaneContent, UIScrollViewDeleg
         message.isHidden = false
     }
 
-    private func showMessage(_ text: String) {
+    /// An article never outlives its page's mode, also while another section shows.
+    func dropArticleOfOtherMode() {
+        if let tab = browser?.currentTab, tab.isPrivate != articleIsPrivate { clearArticle() }
+    }
+
+    private func clearArticle() {
         task?.cancel()
         presenter.close(animated: false)
         shownPage = nil
+    }
+
+    private func showMessage(_ text: String) {
+        clearArticle()
         message.text = text
         message.isHidden = false
     }
 
     /// Off screen, the reader web view (and the page it read) goes; showing again reads anew.
-    func paneWillHide() {
-        task?.cancel()
-        presenter.close(animated: false)
-        shownPage = nil
-    }
+    func paneWillHide() { clearArticle() }
 }
 
 // MARK: - Find
@@ -630,7 +639,8 @@ final class SidePaneFind: UIViewController, SidePaneContent, UITableViewDataSour
     private var current: Int?
     /// The query the shown results are for: a Return before a newer search lands stays silent.
     private var shownQuery: String?
-
+    /// The query was typed, or last searched, on a private page.
+    private var queryIsPrivate = false
     init(browser: BrowserViewController?) {
         self.browser = browser
         super.init(nibName: nil, bundle: nil)
@@ -706,7 +716,18 @@ final class SidePaneFind: UIViewController, SidePaneContent, UITableViewDataSour
     }
 
     func sectionDidShow() {
+        dropPrivateQuery()
         if searchedPage !== pageWebView { search() }
+    }
+
+    /// A private page's query and matches go with private: a regular page starts with none.
+    func dropPrivateQuery() {
+        guard queryIsPrivate, let tab = browser?.currentTab, !tab.isPrivate else { return }
+        task?.cancel()
+        queryIsPrivate = false
+        field.text = nil
+        if let searchedPage { PageFind.clear(in: searchedPage) }
+        show(.none, for: nil)
     }
 
     func pageDidChange() {
@@ -723,6 +744,8 @@ final class SidePaneFind: UIViewController, SidePaneContent, UITableViewDataSour
     @objc private func capsuleTapped() {
         field.becomeFirstResponder()
     }
+
+    var query: String { field.text ?? "" }
 
     #if DEBUG
     func debugSearch(_ query: String) {
@@ -747,6 +770,7 @@ final class SidePaneFind: UIViewController, SidePaneContent, UITableViewDataSour
 
     private func queryChanged() {
         task?.cancel()
+        queryIsPrivate = browser?.currentTab?.isPrivate == true
         task = Task { [weak self] in
             try? await Task.sleep(for: FixedChoices.findDebounce)
             guard !Task.isCancelled else { return }
@@ -757,6 +781,7 @@ final class SidePaneFind: UIViewController, SidePaneContent, UITableViewDataSour
     private func search() {
         task?.cancel()
         let query = field.text ?? ""
+        queryIsPrivate = browser?.currentTab?.isPrivate == true
         guard let page = pageWebView else {
             show(.none, for: nil)
             return
@@ -792,8 +817,6 @@ final class SidePaneFind: UIViewController, SidePaneContent, UITableViewDataSour
             count.text = String(localized: "Type to find on this page.")
         } else if result.total == 0 {
             count.text = String(localized: "No matches")
-        } else if result.total == 1 {
-            count.text = String(localized: "1 match")
         } else if result.hasMore {
             count.text = String(localized: "More than \(result.matches.count) matches, the first listed")
         } else {

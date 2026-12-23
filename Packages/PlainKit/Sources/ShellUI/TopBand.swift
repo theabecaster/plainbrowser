@@ -16,6 +16,11 @@ import UIKit
 /// (`onTap`); expanded, the band takes the taps between the controls so they never reach the page
 /// under the glass. Taps below the glass's current bottom go to the page.
 final class TopBand: UIView {
+    /// Looked up once: the band sets them while a page scrolls.
+    private static let label = String(localized: "Address")
+    private static let privateLabel = String(localized: "Private Address")
+    private static let collapsedHint = String(localized: "Shows the toolbar.")
+
     /// One rectangle of Liquid Glass, the page's width (`Glass.makeView`).
     let glass = Glass.makeView(shape: .rounded(0), tint: Palette.bandGlassTint)
     /// The address while reading: a small glass capsule (Safari's "smaller version" of the field,
@@ -190,7 +195,7 @@ final class TopBand: UIView {
         overrideUserInterfaceStyle = style
         glass.overrideUserInterfaceStyle = style
         hostCapsule.overrideUserInterfaceStyle = style
-        accessibilityLabel = isPrivate ? "Private Address" : "Address"
+        accessibilityLabel = isPrivate ? Self.privateLabel : Self.label
     }
 
     /// Places the band for collapse `progress` (transform and alpha only): the glass rises by
@@ -226,7 +231,7 @@ final class TopBand: UIView {
         isCollapsed = collapsed
         // Collapsed, VoiceOver reads the band as the address and a double tap brings the bar back.
         isAccessibilityElement = collapsed
-        accessibilityHint = collapsed ? "Shows the toolbar." : nil
+        accessibilityHint = collapsed ? Self.collapsedHint : nil
     }
 
     /// Only the glass's current area takes touches: below it (a collapsing band) the page does.

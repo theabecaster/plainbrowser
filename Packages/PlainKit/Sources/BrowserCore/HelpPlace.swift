@@ -102,53 +102,53 @@ public enum HelpPlace: String, CaseIterable, Sendable, Codable, Hashable {
     /// against these and the app's other strings).
     public var title: String {
         switch self {
-        case .settingsSearchEngine: "Search Engine"
-        case .settingsTabLayout: "Tab Layout"
-        case .settingsArchiveTabs: "Archive Tabs"
-        case .settingsAppearance: "Appearance"
-        case .settingsPageAppearance: "Page Appearance"
-        case .settingsAppIcon: "App Icon"
-        case .settingsImport: "Import from Another Browser"
+        case .settingsSearchEngine: String(localized: "Search Engine")
+        case .settingsTabLayout: String(localized: "Tab Layout")
+        case .settingsArchiveTabs: String(localized: "Archive Tabs")
+        case .settingsAppearance: String(localized: "Appearance")
+        case .settingsPageAppearance: String(localized: "Page Appearance")
+        case .settingsAppIcon: String(localized: "App Icon")
+        case .settingsImport: String(localized: "Import from Another Browser")
         case .settingsAutofill: AutoFillRules.settingsTitle
-        case .settingsPrivacyReport: "Privacy Report"
-        case .settingsClearHistory: "Clear History and Data"
-        case .settingsAbout: "About"
-        case .pageMenu: "More"
-        case .pageReader: "Reader"
-        case .pageTranslate: "Translate"
-        case .pageSummarize: "Summarize"
-        case .pageFind: "Find on Page"
-        case .pageShare: "Share"
-        case .pageFavorite: "Add to Favorites"
-        case .pageReadLater: "Read Later"
-        case .pageSend: "Send"
-        case .pageComments: "Comments"
-        case .pageListen: "Listen to Page"
-        case .pageSiteSettings: "Site Settings"
-        case .pageContentBlocking: "Content Blocking"
-        case .pageCookieBanners: "Cookie Banner Blocking"
-        case .pageZoom: "Zoom"
+        case .settingsPrivacyReport: String(localized: "Privacy Report")
+        case .settingsClearHistory: String(localized: "Clear History and Data")
+        case .settingsAbout: String(localized: "About")
+        case .pageMenu: String(localized: "More")
+        case .pageReader: String(localized: "Reader")
+        case .pageTranslate: String(localized: "Translate")
+        case .pageSummarize: String(localized: "Summarize")
+        case .pageFind: String(localized: "Find on Page")
+        case .pageShare: String(localized: "Share")
+        case .pageFavorite: String(localized: "Add to Favorites")
+        case .pageReadLater: String(localized: "Read Later")
+        case .pageSend: String(localized: "Send")
+        case .pageComments: String(localized: "Comments")
+        case .pageListen: String(localized: "Listen to Page")
+        case .pageSiteSettings: String(localized: "Site Settings")
+        case .pageContentBlocking: String(localized: "Content Blocking")
+        case .pageCookieBanners: String(localized: "Cookie Banner Blocking")
+        case .pageZoom: String(localized: "Zoom")
         case .pagePopups: "Pop-ups"
-        case .pageDesktopSite: "Desktop Site"
-        case .pagePermissions: "Site Settings"
+        case .pageDesktopSite: String(localized: "Desktop Site")
+        case .pagePermissions: String(localized: "Site Settings")
         // The page's own Appearance menu; named in full so it never reads as Plain's Appearance.
-        case .pageAppearance: "Page Appearance"
-        case .tabsSwitcher: "Tabs"
-        case .tabsPrivate: "Private"
-        case .tabsArchived: "Archived Tabs"
-        case .tabsMenu: "Reopen Closed Tab"
-        case .history: "History"
-        case .readingList: "Reading List"
-        case .favorites: "Favorites"
-        case .downloads: "Downloads"
-        case .messages: "Messages"
-        case .messagesNew: "New Message"
-        case .messagesAddFriends: "Add Friends"
-        case .passport: "Passport"
-        case .passportReadReceipts: "Read Receipts"
-        case .passportNotifications: "Notifications"
-        case .passportSignOut: "Sign Out"
-        case .passportDeleteAccount: "Delete Account"
+        case .pageAppearance: String(localized: "Page Appearance")
+        case .tabsSwitcher: String(localized: "Tabs")
+        case .tabsPrivate: String(localized: "Private")
+        case .tabsArchived: String(localized: "Archived Tabs")
+        case .tabsMenu: String(localized: "Reopen Closed Tab")
+        case .history: String(localized: "History")
+        case .readingList: String(localized: "Reading List")
+        case .favorites: String(localized: "Favorites")
+        case .downloads: String(localized: "Downloads")
+        case .messages: String(localized: "Messages")
+        case .messagesNew: String(localized: "New Message")
+        case .messagesAddFriends: String(localized: "Add Friends")
+        case .passport: String(localized: "Passport")
+        case .passportReadReceipts: String(localized: "Read Receipts")
+        case .passportNotifications: String(localized: "Notifications")
+        case .passportSignOut: String(localized: "Sign Out")
+        case .passportDeleteAccount: String(localized: "Delete Account")
         }
     }
 
@@ -156,17 +156,17 @@ public enum HelpPlace: String, CaseIterable, Sendable, Codable, Hashable {
     /// Settings"); nil when the title says it all.
     public var whereLine: String? {
         switch area {
-        case .settings: "Settings"
-        case .pageSheet: self == .pageMenu ? nil : "More"
-        case .siteSettings: self == .pageSiteSettings || self == .pagePermissions ? "More" : "Site Settings"
-        case .pageAppearance: "Site Settings"
-        case .tabs: self == .tabsSwitcher ? nil : "Tabs"
-        case .places: "More"
+        case .settings: String(localized: "Settings")
+        case .pageSheet: self == .pageMenu ? nil : String(localized: "More")
+        case .siteSettings: self == .pageSiteSettings || self == .pagePermissions ? String(localized: "More") : String(localized: "Site Settings")
+        case .pageAppearance: String(localized: "Site Settings")
+        case .tabs: self == .tabsSwitcher ? nil : String(localized: "Tabs")
+        case .places: String(localized: "More")
         case .messages:
             switch self {
             case .messages, .passport: nil
-            case .messagesNew, .messagesAddFriends: "Messages"
-            default: "Passport"
+            case .messagesNew, .messagesAddFriends: String(localized: "Messages")
+            default: String(localized: "Passport")
             }
         }
     }
@@ -289,10 +289,10 @@ public enum HelpPlaceAvailability: Sendable, Equatable {
     public var line: String? {
         switch self {
         case .available: nil
-        case .needsPage: "Open a page first."
-        case .notOnThisPage: "Not on this page."
-        case .needsSignIn: "Sign in to Messages first."
-        case .notHere: "Not available here."
+        case .needsPage: String(localized: "Open a page first.")
+        case .notOnThisPage: String(localized: "Not on this page.")
+        case .needsSignIn: String(localized: "Sign in to Messages first.")
+        case .notHere: String(localized: "Not available here.")
         }
     }
 }

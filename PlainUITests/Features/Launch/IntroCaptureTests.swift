@@ -106,7 +106,7 @@ final class IntroCaptureTests: XCTestCase {
         set.tap()
         app.leaveForSettingsAndReturn()
         XCTAssertTrue(app.buttons["introNext"].waitFor(timeout: 8), "the return did not reach the page")
-        XCTAssertEqual(app.descendants(matching: .any)["introDefaultHeadline"].firstMatch.label, "Plain is your default")
+        XCTAssertEqual(app.descendants(matching: .any)["introDefaultHeadline"].firstMatch.label, L("Plain is your default"))
         pause(2)
         shot("setup-2-default-done", app)
         app.buttons["introNext"].tap()
@@ -162,7 +162,7 @@ final class IntroCaptureTests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 8))
         openSettings(app)
-        let about = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'About'")).firstMatch
+        let about = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", L("About"))).firstMatch
         // Wait for the list, not a row in it: rows below the first screen (About; Import too,
         // since AutoFill came above it) are made only once scrolled to.
         let sheet = app.otherElements["settingsSheet"]
@@ -170,7 +170,7 @@ final class IntroCaptureTests: XCTestCase {
         for _ in 0..<8 where !(about.exists && about.isHittable) { app.scroll(sheet) }
         XCTAssertTrue(about.waitFor(timeout: 3))
         about.tap()
-        let credits = app.buttons["Intro Music"]
+        let credits = app.buttons[L("Intro Music")]
         _ = credits.waitFor(timeout: 3)
         XCTAssertTrue(app.scroll(sheet, until: credits), "no Intro Music in About")
         credits.tap()

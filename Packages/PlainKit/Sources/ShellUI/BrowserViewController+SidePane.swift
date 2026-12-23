@@ -467,13 +467,13 @@ extension BrowserViewController {
         case .hidden:
             return []
         case .show:
-            let show = UIAction(title: "Show Side Pane", image: UIImage(systemName: "sidebar.trailing")) { [weak self] _ in
+            let show = UIAction(title: String(localized: "Show Side Pane"), image: UIImage(systemName: "sidebar.trailing")) { [weak self] _ in
                 self?.openSidePane(cause: .user)
             }
             show.accessibilityIdentifier = "menu.sidePane"
             return [show]
         case .hide:
-            let hide = UIAction(title: "Hide Side Pane", image: UIImage(systemName: "sidebar.trailing")) { [weak self] _ in
+            let hide = UIAction(title: String(localized: "Hide Side Pane"), image: UIImage(systemName: "sidebar.trailing")) { [weak self] _ in
                 self?.closeSidePane(animated: true, cause: .user)
             }
             hide.accessibilityIdentifier = "menu.sidePane"

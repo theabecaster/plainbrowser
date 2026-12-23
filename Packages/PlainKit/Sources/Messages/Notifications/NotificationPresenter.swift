@@ -244,9 +244,16 @@ public enum NotificationPresenter {
     /// silent, in the server's row (§6 "Lower, never raise"). A push that is not Messages' is
     /// left as sent.
     public static func unopened(_ original: UNNotificationContent) -> UNNotificationContent {
-        guard let info = NotificationProcessor.info(userInfo: original.userInfo), info.k == .messages || info.k == .mentions,
+        guard let info = NotificationProcessor.info(userInfo: original.userInfo),
+              info.k == .messages || info.k == .mentions || info.k == .request,
               let c = original.mutableCopy() as? UNMutableNotificationContent
         else { return original }
+        // A friend request the extension could not open keeps the server's quiet row, its words in
+        // the phone's language (the server sends them in English).
+        if info.k == .request {
+            c.body = NotificationChoices.requestGenericBody
+            return c
+        }
         c.title = ""
         c.subtitle = ""
         c.body = NotificationChoices.genericBody
@@ -331,7 +338,7 @@ public enum NotificationPresenter {
     ) async -> UNNotificationContent {
         switch decision {
         case .untouched:
-            return original
+            return unopened(original)
         case .show(let plan):
             func fallbackContent() async -> UNNotificationContent {
                 if isSignedOut?() == true { return signedOut(original) }
@@ -469,7 +476,7 @@ public enum NotificationPresenter {
     ) async -> UNNotificationContent {
         switch decision {
         case .untouched:
-            return original
+            return unopened(original)
         case .show(let plan):
             func fallbackContent() async -> UNNotificationContent {
                 if isSignedOut?() == true { return signedOut(original) }

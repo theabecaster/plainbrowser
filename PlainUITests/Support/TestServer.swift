@@ -466,7 +466,8 @@ final class TestServer: @unchecked Sendable {
     /// The media pages: a heading that reports what happened (`mediaScript`), a tall block above
     /// the player so fullscreen starts from a scrolled page, and the player.
     private func mediaPage(
-        _ title: String, video: String, wrapped: Bool = false, autoplay: Bool = false, desktopPlayer: Bool? = nil
+        _ title: String, video: String, wrapped: Bool = false, autoplay: Bool = false, desktopPlayer: Bool? = nil,
+        top: String = ""
     ) -> String {
         let player = wrapped
             ? "<div id=\"player\" style=\"position:relative;background:#000\">\(video)</div>" : video
@@ -476,7 +477,7 @@ final class TestServer: @unchecked Sendable {
                 + (desktop ? "<script>window.desktopPlayer = true;</script>" : "")
         } ?? ""
         return html("Plain \(title)", """
-            <h1 id="state">Video</h1><p id="fe"></p><p id="pp"></p>\(site)
+            <h1 id="state">Video</h1><p id="fe"></p><p id="pp"></p>\(site)\(top)
             <div style="height:520px;background:linear-gradient(#8ab,#fda);border-radius:8px"></div>
             \(player)
             <p><button id="fs" style="\(Self.mediaButton)" onclick="fullscreen()">Go Fullscreen</button>\
@@ -594,6 +595,11 @@ final class TestServer: @unchecked Sendable {
             return ("200 OK", html("Plain Opener", "<h1>Opener Page</h1>"
                 + "<p><a id=\"newtab\" href=\"/b\" target=\"_blank\">Open B in a new tab</a></p>"
                 + "<p><a id=\"plain\" href=\"/long\">Read the long page</a></p>" + paragraphs.joined()))
+        case "/closes-itself-opener":
+            return ("200 OK", html("Plain Closing Opener", "<h1>Closing Opener</h1><p><a href=\"/closes-itself\" target=\"_blank\">Open it</a></p>"))
+        case "/closes-itself":
+            // `window.close()` some time after it shows (`PrivateLockTests`).
+            return ("200 OK", html("Plain Closing Page", "<h1>Closes Itself</h1><script>setTimeout(() => window.close(), 25000)</script>"))
         case "/b":
             return ("200 OK", html("Plain Test B", "<h1>Page B</h1>"))
         case "/key-count", "/tally":
@@ -1096,8 +1102,9 @@ final class TestServer: @unchecked Sendable {
                 """, wrapped: true, desktopPlayer: !userAgent.contains("Mobile")))
         case "/autoplay":
             return ("200 OK", mediaPage("Autoplay", video: """
-                <video id="v" src="/media-clip.mp4" muted autoplay loop playsinline style="width:100%;display:block"></video>
-                """, autoplay: true))
+                <video id="v" src="/media-clip.mp4" muted autoplay loop playsinline style="width:100%;display:block"
+                onpause="document.getElementById('paused').textContent = 'Paused once'"></video>
+                """, autoplay: true, top: "<p id=\"paused\">Never paused</p>"))
         case "/big":
             return ("200 OK", Self.bigPage)
         case "/slow", "/held":

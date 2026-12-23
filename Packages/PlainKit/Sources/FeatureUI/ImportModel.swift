@@ -329,27 +329,22 @@ extension Wording {
     static let importStoppedNothing = String(localized: "Import stopped before anything was added.")
     static let importStoppedByClear = String(localized: "The import stopped because history was cleared.")
     static func importAdded(_ list: String) -> String { String(localized: "Added \(list).") }
+    /// One plural key: "1 was already in Plain." comes from the catalog's one form.
     static func importAlreadyThere(_ count: Int) -> String {
-        count == 1 ? String(localized: "1 was already in Plain.") : String(localized: "\(count.formatted()) were already in Plain.")
+        String(localized: "\(count) were already in Plain.")
     }
 
-    /// "212 Favorites", "1 History Page"; in a sentence, lowercase: "212 favorites".
+    /// "212 Favorites", "1 History Page"; in a sentence, lowercase: "212 favorites" (Title Case
+    /// labels, sentence case in a sentence: docs/ui-reference.md, "Wording"). One plural key each:
+    /// the singular comes from the catalog's one form.
     static func importCount(_ count: Int, _ kind: ImportModel.SummaryRow.Kind, sentence: Bool = false) -> String {
-        let number = count.formatted()
-        let text: String = switch (kind, count == 1) {
-        case (.favorites, true): String(localized: "\(number) Favorite")
-        case (.favorites, false): String(localized: "\(number) Favorites")
-        case (.history, true): String(localized: "\(number) History Page")
-        case (.history, false): String(localized: "\(number) History Pages")
-        case (.readingList, true): String(localized: "\(number) Reading List Page")
-        case (.readingList, false): String(localized: "\(number) Reading List Pages")
-        }
-        guard sentence else { return text }
-        // Title Case labels, sentence case in a sentence (docs/ui-reference.md, "Wording").
-        return switch kind {
-        case .favorites: text.replacingOccurrences(of: "Favorite", with: "favorite")
-        case .history: text.replacingOccurrences(of: "History Page", with: "history page")
-        case .readingList: text.replacingOccurrences(of: "Reading List Page", with: "reading list page")
+        switch (kind, sentence) {
+        case (.favorites, false): String(localized: "\(count) Favorites")
+        case (.history, false): String(localized: "\(count) History Pages")
+        case (.readingList, false): String(localized: "\(count) Reading List Pages")
+        case (.favorites, true): String(localized: "\(count) favorites", comment: "In a sentence: Added 3 favorites.")
+        case (.history, true): String(localized: "\(count) history pages", comment: "In a sentence: Added 3 history pages.")
+        case (.readingList, true): String(localized: "\(count) reading list pages", comment: "In a sentence: Added 3 reading list pages.")
         }
     }
 

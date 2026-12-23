@@ -133,7 +133,7 @@ final class ChatDetailsCaptureTests: XCTestCase {
     }
 
     private func closeInfo(_ app: XCUIApplication) {
-        let done = app.buttons["Done"].firstMatch
+        let done = app.buttons[L("Done")].firstMatch
         if done.waitFor(timeout: 3) { tapAtFrame(app, done) }
         pause(1)
     }

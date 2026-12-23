@@ -1046,8 +1046,7 @@ extension BrowserViewController: GalleryHost {
             guard let self else { return }
             tabsUI.isIconReloadScheduled = false
             tabsUI.gallery?.reloadTabs(animated: false)
-            duo.sidebar?.reloadTabs()
-            duo.strip?.reloadTabs()
+            reloadTabLists()
         }
     }
 
@@ -1066,8 +1065,7 @@ extension BrowserViewController: GalleryHost {
         openTabsChanged()
         // Another window's archive pass moved tabs of the list shown here.
         offerArchiveNotice()
-        duo.sidebar?.reloadTabs()
-        duo.strip?.reloadTabs()
+        reloadTabLists()
         // A tab closed or archived elsewhere may have left the other pane, or ended a split.
         settlePanesWithStore()
         updateStartScreen()

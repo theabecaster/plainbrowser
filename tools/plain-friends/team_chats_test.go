@@ -343,8 +343,23 @@ func TestChatRetentionAndDeletion(t *testing.T) {
 func runChats(t *testing.T, fx *teamFixture, env map[string]string, args ...string) (string, string, int) {
 	t.Helper()
 	var out, errb bytes.Buffer
-	code := teamMain(append(args, "--db", fx.path), &out, &errb, func(k string) string { return env[k] })
+	code := teamMain(append(args, "--db", fx.path), &out, &errb, func(k string) string {
+		if k == "PLAIN_TEAM_SERVER" && env[k] == "" {
+			return "http://127.0.0.1:9" // unset means production: never from a test
+		}
+		return env[k]
+	})
 	return out.String(), errb.String(), code
+}
+
+// The commands and the running bot ask the same server: production's when the
+// variable is unset, as it is on the service.
+func TestTeamServerDefault(t *testing.T) {
+	for set, want := range map[string]string{"": "https://api.plainbrowser.com", "https://dev.example/": "https://dev.example"} {
+		if got := teamServer(func(string) string { return set }); got != want {
+			t.Errorf("%q: %q, want %q", set, got, want)
+		}
+	}
 }
 
 func b64(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
@@ -673,9 +688,6 @@ func TestChatsListWho(t *testing.T) {
 		if fx.count(`SELECT count(*) FROM `+tbl+` WHERE CAST(`+map[string]string{"chat_log": "text", "chat_audit": "operator || account || action", "outbox": "body"}[tbl]+` AS TEXT) LIKE '%ana.m%'`) != 0 {
 			t.Fatalf("a handle kept in %s", tbl)
 		}
-	}
-	if _, e, code := runChats(t, fx, nil, "chats", "list", "--who"); code != 1 || !strings.Contains(e, "PLAIN_TEAM_SERVER") {
-		t.Fatalf("no server: %d %s", code, e)
 	}
 	for i := 2; i < chatWhoPerHour; i++ {
 		if _, e, code := runChats(t, fx, env, "chats", "list", "--who"); code != 0 {

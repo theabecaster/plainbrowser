@@ -28,7 +28,7 @@ public nonisolated enum PassportSignInOutcome: Sendable, Equatable {
 public typealias IntroMessagesEngine = @MainActor () -> MessagesService
 
 /// What the step says when no engine was wired (a build without Messages).
-let messagesUnreachableLine = "Messages can't be reached right now."
+let messagesUnreachableLine = String(localized: "Messages can't be reached right now.")
 
 /// The phone's step: the headline, its line and the conversation, then the sign-in at the foot,
 /// on one page that scrolls. When a field opens and the keyboard rises, the conversation steps
@@ -166,12 +166,15 @@ struct MessagesHeading: View {
     private var isProfile: Bool { model.messagesFlow?.stage == .handle || model.messagesFlow?.stage == .name }
     private var isNotifications: Bool { model.messagesFlow?.stage == .notifications }
 
+    private var headline: DisplayText {
+        if isProfile { return DisplayText(emphasis: String(localized: "Your Profile")) }
+        if isNotifications { return DisplayText(emphasis: PassportNotificationsWords.title) }
+        return DisplayText("Your Plain *account*")
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            DisplayText(
-                lead: isProfile || isNotifications ? "" : "Your Plain ",
-                emphasis: isProfile ? "Your Profile" : isNotifications ? PassportNotificationsWords.title : "account", trail: ""
-            )
+            headline
                 .contentTransition(.opacity)
                 .entrance(1)
             if !isProfile, !(compact && model.messagesEngaged) {
@@ -199,8 +202,8 @@ struct MessagesConversation: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            bubble("Hey, this is Plain Team. Ask anything about Plain.", mine: false)
-            bubble("How do I reopen a tab?", mine: true)
+            bubble(String(localized: "Hey, this is Plain Team. Ask anything about Plain."), mine: false)
+            bubble(String(localized: "How do I reopen a tab?"), mine: true)
         }
         .frame(maxWidth: min(width, IntroStyle.contentWidth))
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -271,7 +274,7 @@ struct AppleContinueButton: UIViewRepresentable {
         button.alpha = busy ? 0.35 : 1
         spinner.color = colorScheme == .dark ? .white : .black
         if busy { spinner.startAnimating() } else { spinner.stopAnimating() }
-        button.accessibilityValue = busy ? "In progress" : nil
+        button.accessibilityValue = busy ? String(localized: "In progress") : nil
     }
 
     /// The style is fixed when the button is made: a new one for a change of light and dark.

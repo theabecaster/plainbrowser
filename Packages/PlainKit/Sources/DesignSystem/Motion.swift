@@ -218,7 +218,8 @@ public enum Motion {
 
     #if DEBUG
     /// UI tests: `-PlainReduceMotion` stands in for the system setting, which a test can't turn on.
-    private static let debugReducesMotion = ProcessInfo.processInfo.arguments.contains("-PlainReduceMotion")
+    /// Package tests set it for one test.
+    static var debugReducesMotion = ProcessInfo.processInfo.arguments.contains("-PlainReduceMotion")
     #else
     private static let debugReducesMotion = false
     #endif
@@ -331,8 +332,19 @@ public enum Motion {
     /// `modeChangeDuration` as an ease in and out, for the chrome's material and the ground.
     public static let modeChange = Animation.easeInOut(duration: modeChangeDuration)
 
+    /// How long the private shield's leaving counts from its start: its fade, and the latest its
+    /// window can go after it (`ensured(within:)`).
+    public static let privateShieldLeaving: TimeInterval = privateUncoverDuration + ensuredMargin
+
+    /// Crossfades change their contents at once while it is on: as the private shield leaves
+    /// (`BrowserViewController.isUnderPrivateShield`), in every window.
+    private static let crossfadeHold = MomentHold()
+    public static var crossfadesAtOnce: Bool { crossfadeHold.isOn }
+    public static func holdCrossfades(for duration: TimeInterval) { crossfadeHold.start(for: duration) }
+
     /// Swaps `view`'s contents for another mode's in one `modeChangeDuration` crossfade.
     public static func crossfadeMode(_ view: UIView, changes: @escaping () -> Void) {
+        guard !crossfadesAtOnce else { return changes() }
         UIView.transition(
             with: view, duration: modeChangeDuration,
             options: [.transitionCrossDissolve, .allowUserInteraction, .beginFromCurrentState],
@@ -343,6 +355,11 @@ public enum Motion {
     /// Applies `changes` at once inside a 0.2 s crossfade of `view`: the Reduce Motion form of a
     /// move, for motion that is not a `UIView` animation (a `SpringDriver`).
     public static func crossfade(_ view: UIView, changes: @escaping () -> Void, completion: (() -> Void)? = nil) {
+        guard !crossfadesAtOnce else {
+            changes()
+            completion?()
+            return
+        }
         UIView.transition(
             with: view, duration: crossfadeDuration,
             options: [.transitionCrossDissolve, .allowUserInteraction, .beginFromCurrentState],
@@ -372,6 +389,27 @@ public enum Motion {
         }
         #endif
         action()
+    }
+}
+
+/// On from `start`, through the work of the turn that started it however long that takes, and for
+/// a time after the main thread is free again. A time, not a flag, so it always ends: no animation,
+/// view or window has to report anything.
+@MainActor public final class MomentHold {
+    private var until: CFTimeInterval = 0
+    private var turns = 0
+
+    public init() {}
+
+    public var isOn: Bool { turns > 0 || CACurrentMediaTime() < until }
+
+    public func start(for duration: TimeInterval) {
+        turns += 1
+        // Held by the block itself, which the main queue always runs.
+        DispatchQueue.main.async {
+            self.turns -= 1
+            self.until = max(self.until, CACurrentMediaTime() + duration)
+        }
     }
 }
 #endif

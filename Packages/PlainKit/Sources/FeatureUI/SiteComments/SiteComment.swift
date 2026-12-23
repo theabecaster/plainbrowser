@@ -32,6 +32,10 @@ nonisolated public struct SiteComment: Identifiable, Equatable, Sendable {
     /// The friends it mentions, as the server stored them (comment mentions, design §1.1): each
     /// shows by its name over its words `@handle`. Empty with the feature off.
     public var mentions: [SiteCommentMention]
+    /// The site's owner hid it: it shows under "Hidden by" the site, not in the thread.
+    public var isHidden = false
+    /// The site's owner pinned it: first in the thread, with `pin.fill` before the username.
+    public var isPinned = false
 
     public init(
         id: UUID = UUID(), authorID: String? = nil, handle: String?, isOwn: Bool = false, replyTo: String? = nil, body: String, created: Date,
@@ -182,6 +186,35 @@ enum SiteCommentsWording {
     static func publicLine(host: String) -> String {
         String(localized: "Public comments from people who use Plain. Not run by \(host).")
     }
+    /// The same for a site whose owner manages its comments (site claims, docs/research/
+    /// site-claim-design.md §3.4): what the site can do, never who does it.
+    static func claimedLine(host: String) -> String {
+        String(localized: "Public comments from people who use Plain. \(host) can hide comments.")
+    }
+    static func hiddenRow(_ count: Int, host: String) -> String {
+        count == 1 ? String(localized: "1 Hidden by \(host)") : String(localized: "\(count) Hidden by \(host)")
+    }
+    static func spokenHiddenRow(_ count: Int, host: String) -> String {
+        count == 1 ? String(localized: "1 comment hidden by \(host)") : String(localized: "\(count) comments hidden by \(host)")
+    }
+    static func hiddenTitle(host: String) -> String { String(localized: "Hidden by \(host)") }
+
+    // The site's owner's tools (site claims).
+    static let hide = String(localized: "Hide")
+    static let unhide = String(localized: "Unhide")
+    static let pin = String(localized: "Pin")
+    static let unpin = String(localized: "Unpin")
+    static let pinned = String(localized: "Pinned")
+    static let thisIsMySite = String(localized: "This Is My Site")
+    static let yourSite = String(localized: "Your Site")
+    static let slowMode = String(localized: "Slow Mode")
+    static let turnOff = String(localized: "Turn Off Comments")
+    static let turnOn = String(localized: "Turn On Comments")
+    static func turnOffQuestion(host: String) -> String { String(localized: "Turn Off Comments for \(host)") }
+    static let couldNotHide = String(localized: "Couldn't hide.")
+    static let couldNotPin = String(localized: "Couldn't pin.")
+    static let couldNotChange = String(localized: "Couldn't change that.")
+
     static let reported = String(localized: "Report sent. Thank you.")
     static let empty = String(localized: "No comments yet.")
     static let field = String(localized: "Add a comment")
@@ -217,10 +250,10 @@ enum SiteCommentsWording {
 
     static func replying(to handle: String) -> String { String(localized: "Replying to @\(handle)") }
     static func replies(_ count: Int) -> String {
-        count == 1 ? String(localized: "1 Reply") : String(localized: "\(count) Replies")
+        String(localized: "\(count) Replies")
     }
     static func moreReplies(_ count: Int) -> String {
-        count == 1 ? String(localized: "1 More Reply") : String(localized: "\(count) More Replies")
+        String(localized: "\(count) More Replies")
     }
     /// The rule by its name, never its number: a number means nothing to the person reading it.
     static func banned(rule: Int?) -> String {
@@ -298,17 +331,17 @@ enum SiteCommentsWording {
     }
 
     static func likes(_ count: Int) -> String {
-        count == 1 ? String(localized: "1 like") : String(localized: "\(count) likes")
+        String(localized: "\(count) likes")
     }
     static func spokenReplies(_ count: Int) -> String {
-        count == 1 ? String(localized: "1 reply") : String(localized: "\(count) replies")
+        String(localized: "\(count) replies")
     }
     static func charactersLeft(_ count: Int) -> String {
-        count == 1 ? String(localized: "1 character left") : String(localized: "\(count) characters left")
+        String(localized: "\(count) characters left")
     }
     /// Past the limit, VoiceOver hears by how much, not "0 characters left" (review §4).
     static func charactersOver(_ count: Int) -> String {
-        count == 1 ? String(localized: "1 character over the limit") : String(localized: "\(count) characters over the limit")
+        String(localized: "\(count) characters over the limit")
     }
     /// The counter, spoken: what is left, or how far over.
     static func counter(_ left: Int) -> String { left < 0 ? charactersOver(-left) : charactersLeft(left) }

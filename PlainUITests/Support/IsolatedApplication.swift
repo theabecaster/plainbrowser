@@ -232,6 +232,16 @@ final class IsolatedApplication: XCUIApplication {
         let extra = (environment["PLAIN_MATRIX_ARGS"] ?? "").split(separator: " ").map(String.init)
         let applied = launchArguments.indices.contains { launchArguments.dropFirst($0).starts(with: extra) }
         if !extra.isEmpty, !applied { launchArguments += extra }
+        // The run's language (`PLAIN_TEST_LANGUAGE`, `L(_:)`): Spanish as a Latin American phone
+        // has it, with any text the catalog misses shown in capitals; or the double-length
+        // pseudolanguage, which finds what clips when text runs long.
+        if !launchArguments.contains("-AppleLanguages") {
+            switch testLanguage {
+            case "es": launchArguments += ["-AppleLanguages", "(es-419)", "-AppleLocale", "es_MX", "-NSShowNonLocalizedStrings", "YES"]
+            case "double": launchArguments += ["-NSDoubleLocalizedStrings", "YES"]
+            default: break
+            }
+        }
         switch environment["PLAIN_MATRIX_ORIENTATION"] {
         case "landscape": XCUIDevice.shared.orientation = .landscapeLeft
         case "portrait": XCUIDevice.shared.orientation = .portrait

@@ -74,7 +74,7 @@ public struct CommentNamesView: View {
 
 /// The system spinner, once the wait has lasted `commentNamesSpinnerDelay`: a quick answer
 /// shows nothing.
-private struct DelayedSpinner: View {
+struct DelayedSpinner: View {
     @State private var shows = false
 
     var body: some View {

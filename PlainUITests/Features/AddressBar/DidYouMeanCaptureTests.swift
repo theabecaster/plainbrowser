@@ -16,9 +16,9 @@ final class DidYouMeanCaptureTests: XCTestCase {
     func testCaptureCorrectedEnding() {
         let app = launch()
         app.submit("developer.apple.clm")
-        let note = app.staticTexts["Went to developer.apple.com instead."]
+        let note = app.staticTexts[LF("Went to %@ instead.", "developer.apple.com")]
         XCTAssertTrue(note.waitFor(timeout: 15))
-        XCTAssertFalse(app.staticTexts["Plain can't find this site."].exists)
+        XCTAssertFalse(app.staticTexts[L("Plain can't find this site.")].exists)
         pause(0.6)
         attachEveryScreen("did-you-mean-corrected")
     }
@@ -28,7 +28,7 @@ final class DidYouMeanCaptureTests: XCTestCase {
         app.submit("developer.apple.co")
         let page = app.otherElements["didYouMean"]
         XCTAssertTrue(page.waitFor(timeout: 15))
-        XCTAssertTrue(app.staticTexts["Plain can't find \u{201C}developer.apple.co\u{201D}."].exists)
+        XCTAssertTrue(app.staticTexts[LF("Plain can't find \u{201C}%@\u{201D}.", "developer.apple.co")].exists)
         XCTAssertEqual(app.buttons["didYouMean.suggestion.0"].label, "developer.apple.com")
         XCTAssertTrue(app.buttons["didYouMean.search"].label.contains("developer.apple.co"))
         XCTAssertTrue(app.buttons["didYouMean.tryAgain"].exists)
@@ -44,7 +44,7 @@ final class DidYouMeanCaptureTests: XCTestCase {
     func testCaptureSearchFallback() {
         let app = launch()
         app.submit("plaintest-zqxv.com")
-        let note = app.staticTexts["Can't find plaintest-zqxv.com. Searched instead."]
+        let note = app.staticTexts[LF("Can't find %@. Searched instead.", "plaintest-zqxv.com")]
         XCTAssertTrue(note.waitFor(timeout: 15))
         XCTAssertFalse(app.otherElements["didYouMean"].exists)
         pause(0.6)
@@ -55,9 +55,9 @@ final class DidYouMeanCaptureTests: XCTestCase {
         // The network path reports offline: a name that can't be found says so, never a guess.
         let app = launch(["-PlainNetworkPath", "offline"])
         app.submit("developer.apple.clm")
-        XCTAssertTrue(app.staticTexts["You're offline."].waitFor(timeout: 15))
+        XCTAssertTrue(app.staticTexts[L("You're offline.")].waitFor(timeout: 15))
         XCTAssertFalse(app.otherElements["didYouMean"].exists)
-        XCTAssertEqual(app.buttons["pageState.button"].label, "Try Again")
+        XCTAssertEqual(app.buttons["pageState.button"].label, L("Try Again"))
         pause(0.4)
         attachEveryScreen("did-you-mean-offline")
     }

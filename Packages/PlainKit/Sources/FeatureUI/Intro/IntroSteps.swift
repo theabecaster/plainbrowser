@@ -126,7 +126,7 @@ struct StepView: View {
         }
         .accessibilityIdentifier("introSkip")
         // In onboarding the setup pages still come.
-        .accessibilityHint(model.isUpdate ? "Ends the introduction" : "Skips the tour")
+        .accessibilityHint(model.isUpdate ? String(localized: "Ends the introduction") : String(localized: "Skips the tour"))
     }
 
     /// The account page's Not Now while the form has no room for its own (`formHidesNotNow`), as Skip
@@ -150,8 +150,8 @@ struct StepView: View {
     /// then rings where there is more than one page.
     @ViewBuilder var topRowLeading: some View {
         let rings = model.rings(for: step)
-        let label: (words: String, id: String)? = model.isSetupPage(step) ? ("Setup", "introSetup")
-            : model.isUpdate ? ("New in Plain", "updateIntroNewInPlain") : nil
+        let label: (words: String, id: String)? = model.isSetupPage(step) ? (String(localized: "Setup"), "introSetup")
+            : model.isUpdate ? (String(localized: "New in Plain"), "updateIntroNewInPlain") : nil
         HStack(spacing: 10) {
             if let label {
                 Text(label.words)
@@ -232,7 +232,7 @@ struct BrowseForMeButtons: View {
                     .accessibilityIdentifier(turnOn ? "introAITurnOnLine" : "")
             }
             Button { model.browseForMeMainTapped() } label: {
-                IntroButtonLabel(title: turnOn ? "Turn On Apple Intelligence" : model.onwardTitle)
+                IntroButtonLabel(title: turnOn ? String(localized: "Turn On Apple Intelligence") : model.onwardTitle)
                     .contentTransition(.opacity)
             }
             .introPrimaryButton()
@@ -281,7 +281,7 @@ private struct PromiseStep: View {
     var body: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 20)
-            DisplayText(lead: "The web, ", emphasis: "plainly", trail: ".")
+            DisplayText("The web, *plainly*.")
                 .entrance(1)
             Text("Nothing in the way of the page.")
                 .font(.title3)
@@ -303,17 +303,17 @@ private struct InsideStep: View {
 
     private var rows: [(symbol: String, title: String, detail: String)] {
         [
-            ("shield.lefthalf.filled", "Blocking Everywhere", "Ads, trackers and cookie banners stay off every site."),
-            ("archivebox.fill", "Tabs Tidy Themselves", "Tabs you leave for a day move to a searchable archive."),
-            ("eye.slash.fill", "Private Tabs", "No history, and their site data goes when you close them."),
-            ("shippingbox.fill", "Packages, Tracked", "Tracking numbers in chats open the carrier's page."),
-        ] + (canUnfold ? [("rectangle.split.2x1.fill", "Made for iPhone Duo", "Unfold for two pages side by side.")] : [])
+            ("shield.lefthalf.filled", String(localized: "Blocking Everywhere"), String(localized: "Ads, trackers and cookie banners stay off every site.")),
+            ("archivebox.fill", String(localized: "Tabs Tidy Themselves"), String(localized: "Tabs you leave for a day move to a searchable archive.")),
+            ("eye.slash.fill", String(localized: "Private Tabs"), String(localized: "No history, and their site data goes when you close them.")),
+            ("shippingbox.fill", String(localized: "Packages, Tracked"), String(localized: "Tracking numbers in chats open the carrier's page.")),
+        ] + (canUnfold ? [("rectangle.split.2x1.fill", String(localized: "Made for iPhone Duo"), String(localized: "Unfold for two pages side by side."))] : [])
     }
 
     var body: some View {
         ScrollView {
             VStack(spacing: 10) {
-                DisplayText(lead: "Built to stay\n", emphasis: "out of your way", trail: "")
+                DisplayText("Built to stay\n*out of your way*")
                     .padding(.top, 14)
                     .padding(.bottom, 16)
                     .entrance(1)
@@ -385,7 +385,7 @@ private struct IconStep: View {
             ScrollView {
                 VStack(spacing: 0) {
                     VStack(spacing: 0) {
-                        DisplayText(lead: "Pick your ", emphasis: "icon", trail: "")
+                        DisplayText("Pick your *icon*")
                             .padding(.top, 14)
                             .entrance(1)
                         Text("For your Home Screen. Change it any time in Settings.")
@@ -468,7 +468,7 @@ private struct BlockingStep: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            DisplayText(lead: "The page, minus the ", emphasis: "junk", trail: "")
+            DisplayText("The page, minus the *junk*")
                 .padding(.top, 10)
                 .entrance(1)
             BlockingDemo(model: model)
@@ -505,7 +505,7 @@ private struct BrowseForMeStep: View {
     }
 
     @ViewBuilder private var parts: some View {
-        DisplayText(lead: "Let Plain ", emphasis: "browse", trail: " for you")
+        DisplayText("Let Plain *browse* for you")
             .padding(.top, 10)
             .entrance(1)
         BrowseForMeDemo(model: model)
@@ -614,13 +614,42 @@ struct BrowseForMeLines: View {
 // MARK: Shared pieces
 
 /// The intro's display line, set in New York (the serif the Reader reads in), with the one word
-/// that matters underlined by a coral stroke cut like the mark's fold. `lead` ends in its own space
-/// or line break.
+/// that matters underlined by a coral stroke cut like the mark's fold. One catalog key per line,
+/// the underlined words between asterisks ("The web, *plainly*."), so a translation puts them
+/// where its own sentence wants them.
 struct DisplayText: View {
-    let lead: String
-    let emphasis: String
-    let trail: String
+    private let lead: String
+    private let emphasis: String
+    private let trail: String
     @ScaledMetric(relativeTo: .largeTitle) private var size: CGFloat = 36
+
+    /// A line from the catalog, its underlined part between the first pair of asterisks.
+    init(_ line: LocalizedStringResource) {
+        let parts = Self.parts(of: String(localized: line))
+        lead = parts.lead
+        emphasis = parts.emphasis
+        trail = parts.trail
+    }
+
+    /// A line underlined whole, given in its final words (the app's name, a localized title).
+    init(emphasis: String) {
+        lead = ""
+        self.emphasis = emphasis
+        trail = ""
+    }
+
+    /// Splits a line at its first `*…*` pair: the words before, between and after. A line
+    /// without a pair is all lead, with nothing underlined.
+    static func parts(of line: String) -> (lead: String, emphasis: String, trail: String) {
+        guard let open = line.firstIndex(of: "*"),
+              let close = line[line.index(after: open)...].firstIndex(of: "*")
+        else { return (line, "", "") }
+        return (
+            String(line[..<open]),
+            String(line[line.index(after: open)..<close]),
+            String(line[line.index(after: close)...])
+        )
+    }
 
     var body: some View {
         Text("\(lead)\(Text(emphasis).customAttribute(FoldEmphasis()))\(trail)")

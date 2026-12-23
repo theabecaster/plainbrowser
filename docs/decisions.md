@@ -16346,6 +16346,53 @@ itself, its re-authentication and the trust policy are unchanged.
   one account until step 2; a friend who never verified moves to the new key with the quiet row
   only (owner, 2026-12-06).
 
+## Site claims: a site's owner manages its comments, by a DNS record (2026-12-09, site-claim-design lane)
+
+For after 1.0: `docs/research/site-claim-design.md`. The owner's ask:
+"a way for users to claim a page domain so they can manage the comments themselves ... with some
+sort of DNS record verification". He decided its open questions the same day:
+
+- **Hidden is one tap away; only Plain removes.** A site owner can hide a comment, pin one, slow
+  the thread or turn it off. A hidden comment leaves the thread and stays readable under "3
+  Hidden by nytimes.com". Why: threads stay worth reading, Plain stays the one moderator (App
+  Review 1.2), and a wrong or stolen claim does little harm, since everything it did is undone
+  when it ends.
+- **The DNS record only**, no file on the site: `TXT _plain.<host>` = `plain-site=<token>`, the
+  token random per account and host. Why: a taken-over subdomain can serve a file but not that
+  record, and with DNS the server never connects to an address a stranger picks (it asks three
+  public resolvers over HTTPS and goes by two).
+- **One claim per thread**, the host key Site Comments already uses. The domain's DNS can add a
+  record for each subdomain it wants.
+- **Powers stop when Plain sees the record gone; the claim and its settings wait 7 days** for it
+  to return, 1 day if someone else has proven the site. A claim is a 72-hour lease renewed by
+  each confirmation and checked by the clock, so a late job keeps nobody in power.
+- **No approval by Plain.** A push per new claim, and `claims revoke`.
+- **Nobody ever learns which account owns a site** (owner: "the site comments should show no
+  indication of who the owner is, ever"). No mark on the owner's comments, no handle on the
+  thread, no field in any answer, no name in the record, in a push or to a rival claimant. Acts
+  are the site's. Only the account itself and `plain-server` can tell. Speaking as the site is
+  out of scope.
+- **Build order:** the server first, and a
+  build already on someone's phone never sees a difference (new fields and behaviour only for a
+  build whose `Plain-Client` version knows them).
+- **Reviewed** by Codex and by Neon (Gemini 4), adversarially, twice; findings, fixes and what was
+  rejected are in the document's "Review history".
+- **Round 3 (2026-12-09, site-claim lane): did not converge, so simplified.** Two Codex rounds (an
+  abuse brief and a builder brief; Neon's quota was out) found 26 blocking issues, mostly in the
+  round-2 fixes. Cut: one-tap add (its own design later), `claims grant`, `claims adopt-optout`,
+  the SOA lookup and provider detection at the start (step 10), the "no look until the Value is
+  copied" rule, the per-domain caps, lowering `effects_until` on replacement. Fixed: clock events
+  before proof events (expired settings never return), one `claimed` predicate, exact hidden-list
+  rules, a lock order for several accounts, leases with a sequence number. The doc's new §9 holds
+  the limits, the state machines and the edge-case table (one test per row).
+- **Phase 1 = steps 1, 2, 3 and 5**: prove a site and see it is yours; nothing public changes, so
+  "nytimes.com can hide comments." waits for Hide. Server steps 1 to 3 are built on branch
+  `site-claim`.
+- **2026-12-22, for 1.0.1:** brought up to `dev` as migration 0051, without `claims_mode` or
+  `claims_powers`: the owner's rule of 2026-12-11 (no feature flags, no off switches) is newer than
+  the design. Plain keeps `claims revoke` and `claims deny`. What else changed is in the design,
+  "Changed on 2026-12-22".
+
 ## Plain Team on the server: friendship, greeting, watchdog, sign-in (2026-12-09, team-friend-server)
 
 - **Chosen:** the server parts of `research/team-friend-design.md` §7, §8.2, §8.4, §8.6, §11 and
@@ -17892,16 +17939,14 @@ Replaces the "whole rows only" rule on the search sheet:
   and closes up like a regular suggestion row leaving.
 - **Why:** with "whole rows only" hiding rows cut by the keyboard, the owner saw only about three
   suggestions while typing and could not reach the rest.
-- **Chosen (Messages in search):** `ControlRules.messagesInSearch` shows a 44 pt Messages button
-  (`search.messages`, reusing `BarButton`'s glyph, selected face, unread dot and VoiceOver face) at
-  the open field's trailing end inside the card (between the field and Cancel in `.dropdown`, using
-  trailing room only so the top-bar pill never resizes; Cancel hides first if both do not fit, then
-  Messages if it alone does not fit) on an empty tab while focused, decided once when the sheet
-  opens (including cold launch before `startSession` with no placeholder) and fading with the
-  sheet's progress. Tapping it closes the search sheet first (`dismissSearchSheet(.messages)`) and
-  opens Messages through `messagesEntryTapped(source: "search", cause: .user)`.
-- **Why:** on an empty tab with the keyboard up the bar is hidden under the keyboard, leaving
-  Messages unreachable from the start screen.
+- **No Messages beside the field (owner, 2026-12-22; reverses his 2026-12-13 choice):** the 44 pt
+  `search.messages` button the sheet showed on an empty tab is gone, with its rule and layout.
+  Someone typing an address has not asked to send or read a message, so Messages is one more bar
+  button: it dims, leaves and returns with its neighbours, on every screen. Under the keyboard it
+  is out of reach until the field closes. The one thing that still set it apart there was its
+  higher overflow priority in the system's vertical bar (the keyboard shortens that bar, so
+  Messages stayed while neighbours overflowed): it now applies only while Messages fills the
+  window.
 
 ## Composer: Send concentric with the field (owner, 2026-12-13)
 
@@ -19035,8 +19080,9 @@ on something the user can't see; none rests.
   **More's page items** bring the page forward first. More's window items act in place.
 - **The outer screen** follows the same rule: Tabs, New Tab, Back and Forward work beside Messages
   (they rested, dim, since 2026-12-07).
-- **The keyboard on the outer screen** shortens the vertical bar: Messages (the way back) stays,
-  More goes to the overflow first.
+- **The keyboard on the outer screen** shortens the vertical bar: while Messages fills the window,
+  it (the way back) stays and More goes to the overflow first. Otherwise it overflows as its
+  neighbours do (owner, 2026-12-22).
 - **The selected Messages button** should never wear the unread dot (§3), and on the outer screen
   it still does: clearing the item's badge before it turns selected did not take it away (the
   lane's after frames). Open.
@@ -20229,6 +20275,106 @@ elegant, in 1.0. After the intro's page, Plain now asks at most twice more.
 - **People from before the asks.** A card they closed counts as the first ask, ended the day this
   build first runs. No ask shows until they have met the setup update intro, nor on the day it shows.
 
+## Site claims in the app (2026-12-22)
+
+A site's owner proves the site with a DNS record and manages its comments
+(`research/site-claim-design.md`; "Changed on 2026-12-22" there has the server's changes).
+
+- **Found fast.** The server looks again 5, 15, 30 and 60 minutes after a claim begins, every 30
+  minutes to 6 hours, every 2 hours to 72, then every 12. While the claim screen is open the app
+  asks for a look every 30 seconds, the server's shortest gap, for ten looks, then every 6 minutes.
+- **The first look waits two minutes.** DNS services remember "no such record" for as long as the
+  zone says, often 5 to 60 minutes. A look before the record can exist therefore delays the moment
+  it is seen. Coming back to Plain after Copy or Send to Someone looks at once: that is when a
+  record is likely there.
+- **Opening a thread says nothing new.** Reads carry no account. The phone keeps the account's own
+  claims in one small file and asks the server about them only on a thread whose site is in it, so
+  no signed-in request ever follows the reading of another site. Rejected: asking because the
+  thread says `claimed`; every reader of a managed site would then send one.
+- **Hidden is not deleted.** Anyone can open what an owner hid, from the count in the thread. The
+  list is the comments sheet over another read, so a hidden comment keeps every action: Report
+  still goes to Plain.
+- **Hide is optimistic and asks nothing.** The row leaves at the tap and Unhide is its undo. A refused
+  hide reads the thread again and says "Couldn't hide."
+- **The owner's acts go one after another,** in the order they were tapped, and no read is put on
+  screen while one is on its way. Rejected: sending each at once; two quick pins could reach the
+  server in the other order, and a read from before a hide brought the comment back.
+- **A link to a hidden comment opens the hidden list.** "This comment is no longer here." would be
+  untrue, and showing it in the thread would undo the owner's hide for whoever has the link.
+- **A pin is one comment,** repeated at the top of the first page and taken out of its own place on
+  the phone, so the server's pages and cursors stay as they were.
+- **"Remove Site"** puts away a claim nobody proved; "Stop Managing" would be untrue there.
+- **No off switch.** Plain's protection is `claims revoke` and `claims deny`, which are moderation.
+
+## Localization: one String Catalog, Spanish first (2026-12-10, spanish lane)
+
+Owner, 2026-12-09: "Spanish only first, with full string-catalog plumbing; more languages
+later." The how-to and the glossary are docs/localization.md.
+
+- **One catalog, in the main bundle.** `Localization/Localizable.xcstrings` is compiled into the
+  app, each extension (widgets, share, notifications) and the UI tests; `Plain/InfoPlist.xcstrings`
+  holds the permission prompts (the display name stays the build setting's "Plain"/"Plain Dev").
+  Package code looks strings up with the default bundle, which is the main bundle of the process
+  it runs in. Not one catalog per module: SwiftUI's literal initializers (`Button`, `Label`,
+  `Toggle`, `Section`, `.navigationTitle`) take no bundle, and 839 `String(localized:)` calls and
+  SwiftUI literals already looked in the main bundle. Per-module catalogs would have meant about
+  1,500 call sites rewritten with `bundle: #bundle`, and every later `Button("x")` silently
+  English. Apple's own path for a package's strings is `#bundle` / `Bundle.module`
+  (developer.apple.com, "bundle()" and "Localizing package resources"); it fits a package other
+  apps use, which PlainKit is not.
+- **What it costs.** Package tests (`swift test`, and PlainKit on the simulator) have no catalog:
+  a lookup returns its key, the English. A plural key gives "1 tabs" there, so wording tests use
+  counts other than one or compare with the same `String(localized:)`. Plural choice is the
+  catalog's, checked by the lint and seen in the matrix.
+- **Keys are the English.** An explicit key (`area.what` with `defaultValue:`) only where one
+  English needs two Spanish words. Push loc-key: `NEW_MESSAGE`
+  (manual, older).
+- **Language `es`, Latin American wording.** Every Spanish region gets it (Spain included,
+  "Configuración" not "Ajustes"; lead, 2026-12-10). Terms follow Apple's iOS 27 es_419 strings
+  except where the owner chose otherwise (docs/localization.md).
+- **Whole sentences.** No sentence is built from pieces: one key per sentence, numbers and names
+  interpolated; plurals are catalog plural variations; a styled word is marked `*…*` inside its
+  sentence and the view splits there (the intro's display lines). Dates, times, durations, sizes
+  and lists come from the system's formatters.
+- **The guard.** `scripts/l10n.py lint` (in `check.sh --lint`, under 5 s, no build): keys from
+  Xcode's own extractor (`xcstringstool extract`) and the typed literals it cannot see; it fails on
+  shown text outside the catalog (prose in a UI position, unless `Localization/not-shown.txt`
+  says why it never shows), a key without Spanish or still "needs review", a key no code uses,
+  and format specifiers or `*…*` marks that differ. The static extractor cannot type `\(n)`, so
+  `scripts/build.sh` builds with `SWIFT_EMIT_LOC_STRINGS=YES` and `l10n.py verify` checks the
+  compiler's exact keys; a miss fails the build of every UI test run.
+- **UI tests** find controls by identifier. Text they must read goes through `L("…")`, which
+  reads the same catalog compiled into the test bundle. `scripts/matrix.sh --lang es` runs the
+  app in Spanish (`-AppleLanguages (es-419)`, with text the catalog misses in capitals via
+  `-NSShowNonLocalizedStrings`); `--lang double` is Apple's double-length pseudolanguage.
+- **Server text.** Error codes, bans, blocked words and username rules were already codes the app
+  words. The friend-request push stays as it was (English
+  `alert.body`); the extension words that row in the phone's language when it cannot open the push. The sign-in email, the web pages and the
+  legal texts stay English for now (follow-up in build/spanish-proof/HANDOFF.md; legal: the
+  owner's call, English binding meanwhile).
+
+## Spanish brought up to 1.0.1 (2026-12-22, spanish lane)
+
+- **dev was merged into the branch, not the branch redone on dev.** 44 of the branch's 188 files
+  conflicted; the catalog and its tooling merged by themselves. Every conflict took dev's side, and
+  dev's words were then wrapped again from the lint's list, so behaviour and English are dev's.
+- **The Spanish app looks like the English one** (owner, 2026-12-22): same layouts, type sizes and
+  spacing. A line that does not fit gets a shorter natural wording first. The branch's older layout
+  changes (the sheet title's scale floor, chips in rows) went back to dev's.
+- **No lookup where dev has none in scrolling, layout or animation** (owner, 2026-12-22). Words that
+  a hot view sets again and again are `static let`s (`PillWords`, `PillLead`, `TabCellWords`,
+  `TopBand`, the page sheet's `Captions`): one lookup per run, which is safe because iOS relaunches
+  the app when its language changes.
+- **The page sheet's short captions go by identifier**, not by the English title, which is Spanish
+  at run time.
+- **`count == 1 ? "1 x" : "\(n) x"` written as two localized strings is allowed** where dev has it:
+  package tests have no catalog and dev's tests check the singular. New counts use a plural key.
+- **Plain Team's consent and device cards keep both languages in code** (`TeamWording`): they speak
+  the question's language, not the phone's. The device-details line of a report stays English: it is
+  exactly what the team receives.
+- **The Spanish legal pages are left out** until the owner approves their text: one commit of its own
+  (branch `spanish-legal`). The app's Spanish links get the English pages meanwhile.
+
 ## What floats over the page centers on the page, not on the pill (2026-12-22, duo-centering)
 
 Owner, iPhone Duo's inner screen (build 2612220022): the address bar is off the middle, and some
@@ -20253,18 +20399,56 @@ drop-downs and modals stand to the left, upright and on its side.
 
 ## Touches whose end never comes (2026-12-22, gesture-freeze)
 
-The owner's Duo, twice, after a fold and a lock: no page scrolled or took a tap, in any tab or in
-Messages, while buttons worked, until a restart.
+The owner's Duo, twice, after a fold and a lock: no page scrolled or took a tap, in any tab, and
+Messages' lists did not scroll, while the bar's buttons and taps on thread rows worked. Leaving Plain
+and coming back did not end it; a restart did. **Its cause is still open.** The change below ends a
+gesture that lost its end once Plain is left and opened again. It is not known to end that freeze.
 
-- **What a simulator shows.** When the browser's edge swipe never hears its finger lift, it stays
-  active on the browser's view, and UIKit lets no scroll or tap under that view begin. New tabs load
-  and are as stuck. The Duo's system bar is outside that view, so its buttons work. Leaving and
-  returning does not end it. That is the owner's picture. It is not
-  proved that the phone lost a touch this way: folding open or closed under a finger, leaving with a finger
-  down and an idle lock all cancelled their touches properly in the simulator.
+- **What a simulator shows.** A gesture on the browser's view that never hears its finger lift stays
+  active, and UIKit then lets no scroll or tap of the page begin. Tested by losing the end of one
+  drag (`-PlainTestLoseSwipeEnd`), then leaving and returning, with the reset and without it:
+  - Reader's swipe back: page dead, bar alive, and a return does not end it. The reset does.
+  - The swipe back to the opener: a return does not end it either, and it kills Plain's own bar too
+    (it takes every new touch). With the reset all works again, except that the first touch on the
+    page after the return can do nothing: the page's own gestures had the lost touch as well, and
+    turning them off and on does not take it from them. Resetting every gesture that is not at rest,
+    instead of the active ones, changes nothing about that (tried).
+  - The side pane's divider: page and Messages dead, bar alive, but a return ends it without the reset.
 - **Off the screen, nothing holds a touch.** When the window's scene enters the background, and again
   as it returns, every recognizer in the window still in a gesture is turned off and on, UIKit's own
-  way to cancel it (`StaleTouches`). It takes the path it takes when the system cancels it. A log
-  line names it, so the next report says which one it was.
-- **The bar watcher was not the cause**: the freeze came with it, without it, and with it failing. It
-  now fails once its last touch is over all the same, as the other watchers do.
+  way to cancel it (`StaleTouches`). It takes the path it takes when the system cancels it.
+- **Ruled out for the owner's freeze:** the divider (a return ends it); the swipe back to the opener
+  (the bar would be dead); the bar watcher (the freeze came with it, without it, and with it failing);
+  a cover over the page, a pane's own gesture or one page's scrolling switched off (Messages' lists
+  would scroll); a suspended web process (new sites loaded, and Messages is not a web page).
+- **Left:** Reader's swipe fits what the owner saw, but the screen captured during the freeze shows no
+  Reader, no side pane and the page in its place, and the owner remembers neither. Or iOS itself still
+  counted a finger as down, which nothing here shows or excludes: folding open or closed under a
+  finger, leaving with a finger down and an idle lock all cancelled their touches in the simulator.
+- **A test of this must show the freeze as its last step before leaving, and fail with the reset off.**
+  Two earlier versions passed because the gesture had already ended by itself.
+
+## A card on the pill never sizes the pill (2026-12-22, duo-bar-card-width)
+
+On the unfolded Duo the address bar went from 532 to 420 pt once the Page Appearance card had shown,
+and stayed so. The card's "as wide as the pill" had the same priority as the pill's "fill the row", so
+the layout could meet the card's 420 pt cap by narrowing the pill; and a card that had gone was only
+hidden, its constraints still on.
+
+- **A width that follows the pill has `TopBarLayout.followsPill`,** under every priority that sizes or
+  places the pill. The other things hung on the pill (the toast's cap, the host while reading) only
+  stay inside it and cannot narrow it.
+- **A card that has left the screen has no constraints.** `DarkPagesSuggestionView.onHidden` ends them.
+- Test: `OverlayCenteringTests.theCardNeverSizesThePill`.
+
+## Dictate asks again after a no (2026-12-22)
+
+- **The fault:** Plain asked iOS once per launch, after the first frame, whether speech can be
+  recognised on the phone. A no (a cold start, a language still downloading) kept the microphone out
+  of the field until the next launch.
+- **Now a no is asked again** as the field closes and as Plain comes back to the front, off the main
+  thread. A yes is final for the launch and never asked again. The field's opening waits for nothing.
+- **A yes in an open field:** while the field moves (its own motion, a finger, a rotation, a fold) it
+  is held, and the microphone fades in once the field is at rest, so someone who taps search right
+  after launch has it on that visit. In a field at rest it fades in at once. Only while the field is
+  empty; the field's own size does not change.

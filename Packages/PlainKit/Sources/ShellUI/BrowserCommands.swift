@@ -27,7 +27,7 @@ public enum BrowserCommands {
 
         builder.insertChild(UIMenu(options: .displayInline, children: [
             command(.newTab), command(.newPrivateTab),
-            own("New Window", "n", .command, #selector(BrowserWindow.commandNewWindow)),
+            own(String(localized: "New Window"), "n", .command, #selector(BrowserWindow.commandNewWindow)),
             command(.openLocation),
         ]), atStartOfMenu: .file)
         // Close Tab takes ⌘W, as in Safari. The system's Close Window had it: it moves to ⇧⌘W.
@@ -66,19 +66,19 @@ public enum BrowserCommands {
         ]), atStartOfMenu: .view)
         // The side pane's own keys (`sidePaneKeyCommands`), the same actions.
         builder.insertChild(UIMenu(options: .displayInline, children: [
-            own("Show Side Pane", "s", [.control, .command], #selector(BrowserViewController.sidePaneKeyToggle)),
-            own("Wider Side Pane", "]", [.control, .command], #selector(BrowserViewController.sidePaneKeyWider)),
-            own("Narrower Side Pane", "[", [.control, .command], #selector(BrowserViewController.sidePaneKeyNarrower)),
+            own(String(localized: "Show Side Pane"), "s", [.control, .command], #selector(BrowserViewController.sidePaneKeyToggle)),
+            own(String(localized: "Wider Side Pane"), "]", [.control, .command], #selector(BrowserViewController.sidePaneKeyWider)),
+            own(String(localized: "Narrower Side Pane"), "[", [.control, .command], #selector(BrowserViewController.sidePaneKeyNarrower)),
         ]), atEndOfMenu: .view)
         builder.insertChild(UIMenu(options: .displayInline, children: [
             command(.zoomIn), command(.zoomOut), command(.actualSize),
         ]), atEndOfMenu: .view)
-        let history = UIMenu(title: "History", identifier: UIMenu.Identifier("dev.abrahamgonzalez.plainbrowser.history"), children: [
+        let history = UIMenu(title: String(localized: "History"), identifier: UIMenu.Identifier("dev.abrahamgonzalez.plainbrowser.history"), children: [
             command(.back), command(.forward),
             UIMenu(options: .displayInline, children: [command(.history)]),
         ])
         builder.insertSibling(history, afterMenu: .view)
-        let bookmarks = UIMenu(title: "Bookmarks", identifier: UIMenu.Identifier("dev.abrahamgonzalez.plainbrowser.bookmarks"), children: [
+        let bookmarks = UIMenu(title: String(localized: "Bookmarks"), identifier: UIMenu.Identifier("dev.abrahamgonzalez.plainbrowser.bookmarks"), children: [
             command(.addFavorite), command(.readLater),
         ])
         builder.insertSibling(bookmarks, afterMenu: history.identifier)
@@ -87,7 +87,7 @@ public enum BrowserCommands {
             UIMenu(options: .displayInline, children: (1...9).map { command(.selectTab($0)) }),
         ]), atStartOfMenu: .window)
         builder.insertChild(UIMenu(options: .displayInline, children: [
-            own("Settings…", ",", .command, #selector(BrowserWindow.commandSettings)),
+            own(String(localized: "Settings…"), ",", .command, #selector(BrowserWindow.commandSettings)),
         ]), atEndOfMenu: .application)
     }
 

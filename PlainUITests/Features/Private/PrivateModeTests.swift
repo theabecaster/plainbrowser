@@ -86,7 +86,7 @@ final class PrivateModeTests: XCTestCase {
         waitForPage(app, "Page A")
         XCTAssertEqual(app.buttons["addressPill"].label, "Address")
 
-        tabsMenu(app, pick: "New Private Tab")
+        tabsMenu(app, pick: L("New Private Tab"))
         go(app, to: "/b")
         waitForPage(app, "Page B")
         XCTAssertEqual(app.buttons["addressPill"].label, "Private Address")
@@ -106,7 +106,7 @@ final class PrivateModeTests: XCTestCase {
         let app = try launch()
         go(app, to: "/a")
         waitForPage(app, "Page A")
-        tabsMenu(app, pick: "New Private Tab")
+        tabsMenu(app, pick: L("New Private Tab"))
         go(app, to: "/b")
         waitForPage(app, "Page B")
 
@@ -126,7 +126,7 @@ final class PrivateModeTests: XCTestCase {
         let app = try launch()
         go(app, to: "/a")
         waitForPage(app, "Page A")
-        tabsMenu(app, pick: "New Private Tab")
+        tabsMenu(app, pick: L("New Private Tab"))
         go(app, to: "/b")
         waitForPage(app, "Page B")
         // History is written in batches (FixedChoices.historyFlushInterval, 2 s).
@@ -163,10 +163,10 @@ final class PrivateModeTests: XCTestCase {
         let app = try launch()
         go(app, to: "/a")
         waitForPage(app, "Page A")
-        tabsMenu(app, pick: "New Private Tab")
+        tabsMenu(app, pick: L("New Private Tab"))
         go(app, to: "/b")
         waitForPage(app, "Page B")
-        tabsMenu(app, pick: "New Private Tab")
+        tabsMenu(app, pick: L("New Private Tab"))
         go(app, to: "/c")
         waitForPage(app, "Page C")
 
@@ -205,7 +205,7 @@ final class PrivateModeTests: XCTestCase {
         app.openTabsMenu(file: file, line: line)
         let menuShown = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New")).firstMatch
         XCTAssertTrue(menuShown.waitFor(timeout: 3), "the tabs menu", file: file, line: line)
-        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label == %@", "Close Tab")).firstMatch.exists,
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label == %@", L("Close Tab"))).firstMatch.exists,
                        "no Close Tab with no tab", file: file, line: line)
         app.tapInWindow(CGVector(dx: 0.5, dy: 0.2))
         XCTAssertTrue(menuShown.waitForNonExistence(timeout: 3), file: file, line: line)
@@ -220,7 +220,7 @@ final class PrivateModeTests: XCTestCase {
         let app = try launch()
         go(app, to: "/a")
         waitForPage(app, "Page A")
-        tabsMenu(app, pick: "New Private Tab")
+        tabsMenu(app, pick: L("New Private Tab"))
         go(app, to: "/b")
         waitForPage(app, "Page B")
         tabsMenu(app, pick: "Close Tab")
@@ -261,7 +261,7 @@ final class PrivateModeTests: XCTestCase {
         let app = try launch()
         go(app, to: "/a")
         waitForPage(app, "Page A")
-        tabsMenu(app, pick: "New Private Tab")
+        tabsMenu(app, pick: L("New Private Tab"))
         go(app, to: "/b")
         waitForPage(app, "Page B")
         let gallery = openGallery(app)
@@ -363,7 +363,7 @@ final class PrivateModeTests: XCTestCase {
         for how in Close.allCases {
             go(app, to: "/a")
             waitForPage(app, "Page A")
-            tabsMenu(app, pick: "New Private Tab")
+            tabsMenu(app, pick: L("New Private Tab"))
             close(app, how)
             expectPrivateStart(app, "closed by \(how)")
             app.buttons["start.regularTab"].tap()
@@ -385,7 +385,7 @@ final class PrivateModeTests: XCTestCase {
         executionTimeAllowance = 240
         let app = try launch()
         var entries: [(String, () -> Void)] = [
-            ("tabs menu", { self.tabsMenu(app, pick: "New Private Tab") }),
+            ("tabs menu", { self.tabsMenu(app, pick: L("New Private Tab")) }),
             ("+ long press", {
                 app.tapNewTabOfOtherKind(toPrivate: true)
             }),
@@ -429,7 +429,7 @@ final class PrivateModeTests: XCTestCase {
         let app = try launch()
         go(app, to: "/a")
         waitForPage(app, "Page A")
-        tabsMenu(app, pick: "New Private Tab")
+        tabsMenu(app, pick: L("New Private Tab"))
         go(app, to: "/b")
         waitForPage(app, "Page B")
         app.tapNewTabOfOtherKind(toPrivate: false)
@@ -468,12 +468,12 @@ final class PrivateModeTests: XCTestCase {
         let link = app.webViews.links["Go to B"].firstMatch
         XCTAssertTrue(link.waitFor(timeout: 3))
         link.press(forDuration: 1.2)
-        let item = app.buttons["Open in Private Tab"]
+        let item = app.buttons[L("Open in Private Tab")]
         XCTAssertTrue(item.waitFor(timeout: 4), "the link menu offers Open in Private Tab")
         item.tap()
         waitForPage(app, "Page B")
         let pill = app.buttons["addressPill"]
-        let privateNow = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Private Address"), object: pill)
+        let privateNow = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", L("Private Address")), object: pill)
         XCTAssertEqual(fastWait(for: [privateNow], timeout: 3), .completed, "the page is private")
         app.terminate()
 
@@ -485,8 +485,8 @@ final class PrivateModeTests: XCTestCase {
         waitForPage(again, "Page A")
         let privateLink = again.webViews.links["Go to B"].firstMatch
         privateLink.press(forDuration: 1.2)
-        XCTAssertTrue(again.buttons["Open in New Tab"].waitFor(timeout: 4))
-        XCTAssertFalse(again.buttons["Open in Private Tab"].exists)
+        XCTAssertTrue(again.buttons[L("Open in New Tab")].waitFor(timeout: 4))
+        XCTAssertFalse(again.buttons[L("Open in Private Tab")].exists)
     }
 
     /// Forward in a private tab follows the same rule as in a regular one (state rules §3): no
@@ -499,7 +499,7 @@ final class PrivateModeTests: XCTestCase {
         go(app, to: "/a")
         waitForPage(app, "Page A")
         let pill = app.buttons["addressPill"]
-        let privateNow = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Private Address"), object: pill)
+        let privateNow = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", L("Private Address")), object: pill)
         XCTAssertEqual(fastWait(for: [privateNow], timeout: 3), .completed, "the page is private")
         let back = app.buttons["back"].firstMatch, forward = app.buttons["forward"].firstMatch
         if app.onPhoneBar { XCTAssertFalse(forward.exists, "nowhere forward: no Forward") }
@@ -522,7 +522,7 @@ final class PrivateModeTests: XCTestCase {
         let app = try launch()
         go(app, to: "/a")
         waitForPage(app, "Page A")
-        tabsMenu(app, pick: "New Private Tab")
+        tabsMenu(app, pick: L("New Private Tab"))
         XCTAssertTrue(app.textFields["searchField"].waitFor(timeout: 3))
         leaveAppAndReturn(app, away: 2)
         XCTAssertTrue(app.waitForFirstScreen())
@@ -541,7 +541,7 @@ final class PrivateModeTests: XCTestCase {
         let app = try launch()
         go(app, to: "/a")
         waitForPage(app, "Page A")
-        tabsMenu(app, pick: "New Private Tab")
+        tabsMenu(app, pick: L("New Private Tab"))
         close(app, .grabber)
         expectPrivateStart(app, "before the switcher")
         // ⌘⇧\ stands for Escape too (the same `tabsButtonTapped`; the simulator's typed Escape
@@ -597,7 +597,7 @@ final class PrivateModeTests: XCTestCase {
         let app = try launch()
         go(app, to: "/a")
         waitForPage(app, "Page A")
-        tabsMenu(app, pick: "New Private Tab")
+        tabsMenu(app, pick: L("New Private Tab"))
         close(app, .grabber)
         expectPrivateStart(app, "before the switcher")
         var ways: [(String, () -> Void)] = [
@@ -697,7 +697,7 @@ final class PrivateModeTests: XCTestCase {
         pause(1.5)
         shot("p1-regular-page")
 
-        tabsMenu(app, pick: "New Private Tab")
+        tabsMenu(app, pick: L("New Private Tab"))
         pause(1)
         shot("p2-private-focus")
         go(app, to: "/long")
@@ -735,7 +735,7 @@ final class PrivateModeTests: XCTestCase {
         let app = try launch()
         go(app, to: "/a")
         waitForPage(app, "Page A")
-        tabsMenu(app, pick: "New Private Tab")
+        tabsMenu(app, pick: L("New Private Tab"))
         close(app, .grabber)
         expectPrivateStart(app, "before the switcher")
         pause(1)
@@ -756,7 +756,7 @@ final class PrivateModeTests: XCTestCase {
         let app = try launch()
         go(app, to: "/a")
         waitForPage(app, "Page A")
-        tabsMenu(app, pick: "New Private Tab")
+        tabsMenu(app, pick: L("New Private Tab"))
         go(app, to: "/b")
         waitForPage(app, "Page B")
         tabsMenu(app, pick: "Close Tab")
@@ -780,7 +780,7 @@ final class PrivateModeTests: XCTestCase {
         waitForPage(app, "Page A")
         pause(1)
         shotScreens("os-1-regular-page")
-        tabsMenu(app, pick: "New Private Tab")
+        tabsMenu(app, pick: L("New Private Tab"))
         pause(1)
         shotScreens("os-2-private-sheet")
         close(app, .grabber)
@@ -804,7 +804,7 @@ final class PrivateModeTests: XCTestCase {
         let app = try launch()
         // The inner screen's search sheet closes with Cancel beside its field.
         let close = {
-            if app.buttons["Cancel"].waitFor(timeout: 1) { app.buttons["Cancel"].tap() } else { self.closeSearch(app) }
+            if app.buttons[L("Cancel")].waitFor(timeout: 1) { app.buttons[L("Cancel")].tap() } else { self.closeSearch(app) }
         }
         close()
         pause(1)

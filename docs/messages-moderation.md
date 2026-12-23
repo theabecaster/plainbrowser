@@ -303,6 +303,9 @@ comment id or the host, never a comment's text:
 | `comments restore <id>` | `held` to `visible` only; closes its reports with `no_action` |
 | `ban … --comment-report <id>` | 7.1 with a comment report as the evidence: the reported comment's author must be the account |
 | `comments host <host> open\|slow\|off [--reason <text>]` | The per-host switch |
+| `claims list [--host <host>] [--account <@handle>]`, `claims show <host>` | Site claims and their log (`research/site-claim-design.md` §2.7) |
+| `claims revoke <host> --note <text>`, `claims revoke --account <@handle> --note <text>` | Ends the claim that holds the host, or every live claim of the account, and bars that account from those hosts |
+| `claims deny <host> add\|remove [--exact yes] --note <text>` | Hosts nobody may claim, with every host under them unless exact; `add` ends the claims it covers. The `ops_log` row of a claims command loses the account at Delete Account, as a comment row does |
 | `comments optout <host> add\|remove [--note <text>]` | The global list of sites whose owners asked for Site Comments off |
 | `comments mode on\|read-only\|off` | The global switch |
 

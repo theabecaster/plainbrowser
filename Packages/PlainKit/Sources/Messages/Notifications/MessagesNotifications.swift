@@ -41,6 +41,10 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     private let openCommentMention: (@MainActor (CommentMentionTap, String?) -> Void)?
     /// Shows Notices (a tap on the account update, docs/messages-api.md §12b).
     private let openNotices: @MainActor () -> Void
+    /// Shows a site's comments (a tap on a site claim's push, docs/messages-api.md §13).
+    private let openSite: @MainActor (_ host: String) -> Void
+    /// A site claim's push arrived while Plain is in front: the claims read again (no banner).
+    private let siteUpdated: @MainActor () -> Void
     /// The account update arrived while Plain is in front: Notices read again (no banner).
     private let accountUpdated: @MainActor () -> Void
     /// Synchronous capture hooks run when a notification tap is handled, BEFORE any async lookup
@@ -84,6 +88,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     ///   - openCommentMention: a tap on a mention row (comment mentions): the app's pending route.
     ///   - openNotices: shows Notices (a tap on the account update).
     ///   - accountUpdated: the account update arrived while Plain is in front (read Notices again).
+    ///   - openSite: shows a site's comments (a tap on a site claim's push).
+    ///   - siteUpdated: a site claim's push arrived while Plain is in front.
     @discardableResult
     public static func install(
         service: MessagesService, secrets: (any SecretStore)?, environment: MessagesSharedEnvironment?,
@@ -95,6 +101,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         openCommentMention: (@MainActor (CommentMentionTap, String?) -> Void)? = nil,
         openNotices: @escaping @MainActor () -> Void = {},
         accountUpdated: @escaping @MainActor () -> Void = {},
+        openSite: @escaping @MainActor (_ host: String) -> Void = { _ in },
+        siteUpdated: @escaping @MainActor () -> Void = {},
         prepareOpen: (@MainActor () -> (@MainActor (_ conversationID: String) -> Void))? = nil,
         prepareOpenRequests: (@MainActor () -> (@MainActor () -> Void))? = nil,
         effectsRunner: CountdownEffectsRunner? = nil
@@ -102,7 +110,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         let n = MessagesNotifications(
             service: service, secrets: secrets, environment: environment, outbox: outbox, registerForRemote: registerForRemote,
             keepAlive: keepAlive, open: open, openRequests: openRequests, openCommentMention: openCommentMention,
-            openNotices: openNotices, accountUpdated: accountUpdated,
+            openNotices: openNotices, accountUpdated: accountUpdated, openSite: openSite, siteUpdated: siteUpdated,
             prepareOpen: prepareOpen, prepareOpenRequests: prepareOpenRequests,
             effectsRunner: effectsRunner
         )
@@ -145,6 +153,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         openCommentMention: (@MainActor (CommentMentionTap, String?) -> Void)? = nil,
         openNotices: @escaping @MainActor () -> Void = {},
         accountUpdated: @escaping @MainActor () -> Void = {},
+        openSite: @escaping @MainActor (_ host: String) -> Void = { _ in },
+        siteUpdated: @escaping @MainActor () -> Void = {},
         prepareOpen: (@MainActor () -> (@MainActor (_ conversationID: String) -> Void))? = nil,
         prepareOpenRequests: (@MainActor () -> (@MainActor () -> Void))? = nil,
         resolveThread: (@MainActor (String) async -> String?)? = nil,
@@ -154,6 +164,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         self.openCommentMention = openCommentMention
         self.openNotices = openNotices
         self.accountUpdated = accountUpdated
+        self.openSite = openSite
+        self.siteUpdated = siteUpdated
         self.badgeCenter = badgeCenter
         self.effectsRunner = effectsRunner
         self.service = service
@@ -181,8 +193,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             identifier: NotificationChoices.category,
             actions: [
                 UNTextInputNotificationAction(
-                    identifier: NotificationChoices.replyAction, title: "Reply", options: [],
-                    textInputButtonTitle: "Send", textInputPlaceholder: "Message"
+                    identifier: NotificationChoices.replyAction, title: String(localized: "Reply"), options: [],
+                    textInputButtonTitle: String(localized: "Send"), textInputPlaceholder: String(localized: "Message", comment: "Placeholder of a message field (a noun)")
                 ),
             ],
             intentIdentifiers: ["INSendMessageIntent"],
@@ -553,13 +565,14 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     ) {
         let content = notification.request.content
         let isAccountUpdate = NotificationChoices.isAccountUpdate(category: content.categoryIdentifier, userInfo: content.userInfo)
+        let site = Self.site(category: content.categoryIdentifier, userInfo: content.userInfo)
         nonisolated(unsafe) let done = completionHandler
         // The one exception (chat-timer-plan §5.2): the reminder at zero shows while Plain is
         // active, since Plain is often open on a page.
         let reminder = notification.request.identifier.hasPrefix(CountdownNotifications.reminderPrefix)
         let chat = content.userInfo[NotificationChoices.conversationKey] as? String
         Task { @MainActor in
-            self.presented(isAccountUpdate: isAccountUpdate)
+            self.presented(isAccountUpdate: isAccountUpdate, site: site)
             // Not over its own chat on screen: the bubble's "Now" says it there.
             let onScreen = chat != nil && MessagesNotifications.current?.service.visibleConversationID == chat
             done(reminder && !onScreen ? [.banner, .list, .sound] : [])
@@ -569,8 +582,15 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     /// A push that came while Plain is in front: the account update has Notices read again, so
     /// an answer or a ban shows where the person is (the in-app toast tells them). Internal for
     /// the delegate tests.
-    func presented(isAccountUpdate: Bool) {
+    func presented(isAccountUpdate: Bool, site: String? = nil) {
         if isAccountUpdate { accountUpdated() }
+        if site != nil { siteUpdated() }
+    }
+
+    /// The site a claim's push names: a push with no category and a `site` that is a thread's key.
+    nonisolated static func site(category: String, userInfo: [AnyHashable: Any]) -> String? {
+        guard category.isEmpty, let site = userInfo["site"] as? String, CommentHost.isKey(site) else { return nil }
+        return site
     }
 
     public nonisolated func userNotificationCenter(
@@ -606,6 +626,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         let sceneID: String?
         /// The moderation push: no category and no `p` (api §12b).
         let isAccountUpdate: Bool
+        /// A site claim's push: the site it names.
+        var site: String?
 
         /// For the delegate tests.
         init(
@@ -624,12 +646,14 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             commentMention = NotificationComposer.commentMentionTap(category: category, userInfo: userInfo)
             sceneID = nil
             isAccountUpdate = NotificationChoices.isAccountUpdate(category: category, userInfo: userInfo)
+            site = MessagesNotifications.site(category: category, userInfo: userInfo)
         }
 
         @MainActor
         init(_ response: UNNotificationResponse) {
             let content = response.notification.request.content
             isAccountUpdate = NotificationChoices.isAccountUpdate(category: content.categoryIdentifier, userInfo: content.userInfo)
+            site = MessagesNotifications.site(category: content.categoryIdentifier, userInfo: content.userInfo)
             category = content.categoryIdentifier
             conversation = content.userInfo[NotificationChoices.conversationKey] as? String
             originAccount = content.userInfo[NotificationChoices.originAccountKey] as? String
@@ -679,6 +703,12 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             guard response.action == UNNotificationDefaultActionIdentifier else { return }
             Signposts.signposter.emitEvent(Signposts.messagesNotificationOpen)
             openNotices()
+            return
+        }
+        if let site = response.site {
+            guard response.action == UNNotificationDefaultActionIdentifier else { return }
+            Signposts.signposter.emitEvent(Signposts.messagesNotificationOpen)
+            openSite(site)
             return
         }
         if response.category == NotificationChoices.requestCategory {

@@ -28,12 +28,12 @@ enum PageButton: CaseIterable {
 
     var title: String {
         switch self {
-        case .back: "Back"
-        case .forward: "Forward"
-        case .messages: "Messages"
-        case .tabs: "Tabs"
-        case .newTab: "New Tab"
-        case .more: "More"
+        case .back: String(localized: "Back")
+        case .forward: String(localized: "Forward")
+        case .messages: String(localized: "Messages")
+        case .tabs: String(localized: "Tabs")
+        case .newTab: String(localized: "New Tab")
+        case .more: String(localized: "More")
         }
     }
 
@@ -646,21 +646,6 @@ final class BarButton: MenuReportingButton {
     /// The Messages glyph's symbol configuration: two bubbles are wider than the other bar glyphs,
     /// so a step smaller keeps every row balanced.
     static let messagesSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 17, weight: .medium)
-
-    /// A Messages button matching the bar's look: glyph, symbol size, VoiceOver label, large-content
-    /// viewer and pointer highlight (shared by `SearchSheet`).
-    static func makeMessagesButton(identifier: String) -> BarButton {
-        var configuration = UIButton.Configuration.plain()
-        let image = UIImage(glyph: .messages)
-        configuration.image = image
-        configuration.preferredSymbolConfigurationForImage = messagesSymbolConfiguration
-        let button = BarButton(configuration: configuration)
-        button.accessibilityLabel = PageButton.messages.title
-        button.accessibilityIdentifier = identifier
-        LargeContent.show(button, title: PageButton.messages.title, image: image)
-        Pointer.highlight(button)
-        return button
-    }
 
     /// Draws Messages' face on this button: bubbles (filled in the accent while selected), unread
     /// red dot, large-content image and VoiceOver value ("3 unread").

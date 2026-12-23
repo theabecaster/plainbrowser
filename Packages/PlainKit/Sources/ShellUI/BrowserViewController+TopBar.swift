@@ -25,6 +25,9 @@ final class TopBarLayout {
     let overlayCenter = UILayoutGuide()
     var overlayOnPill: NSLayoutConstraint!
     var overlayOnLane: NSLayoutConstraint!
+    /// For a width that follows the pill's: under every priority that sizes or places the pill. A
+    /// constraint pulls both ways, so at the pill's own priority a capped card may narrow the pill.
+    static let followsPill = UILayoutPriority(700)
     /// The pull indicator's top: under the top bar when it shows.
     var pullIndicatorTop: NSLayoutConstraint!
     /// The pill in the row: on the status row or under the status bar, centered on the lane, as
@@ -359,7 +362,6 @@ extension BrowserViewController {
         guard top.pillOpen.count == 2 else { return }
         let clearance = given ?? duo.topGeometry?.rowClearance ?? (leading: 0, trailing: 0)
         let room = sheet.cancelWidth + SearchSheet.dropdownMargin
-            + (sheetUI.showsMessages ? SearchSheet.messagesRoom : 0)
         let isRTL = view.effectiveUserInterfaceLayoutDirection == .rightToLeft
         Self.set(top.pillOpen[0], -(Spacing.m + room))
         Self.set(top.pillOpen[1], -((isRTL ? clearance.leading : clearance.trailing) + room))
@@ -1144,6 +1146,16 @@ extension BrowserViewController {
         animateTabListPresence(fadeInPlace: modeChanged)
     }
 
+    /// The tab row and the sidebar read their tabs again. At once while the private shield is up or
+    /// fading (`isUnderPrivateShield`).
+    func reloadTabLists() {
+        let reload = {
+            self.duo.sidebar?.reloadTabs()
+            self.duo.strip?.reloadTabs()
+        }
+        if isUnderPrivateShield { UIView.performWithoutAnimation(reload) } else { reload() }
+    }
+
     /// The second tab opened, or the tab list went back to one tab: the strip or the sidebar comes
     /// in from its edge (or leaves to it) in one spring, and the page takes its new frame once,
     /// inside the same spring. The list is built at its resting frame and only its transform and
@@ -1153,6 +1165,17 @@ extension BrowserViewController {
     /// fade, where they rest, with nothing moving.
     private func animateTabListPresence(fadeInPlace: Bool = false) {
         let shows = { self.duo.layout.map { $0.showsStrip || $0.showsSidebar } ?? false }
+        guard !isUnderPrivateShield else {
+            // Under the shield, lists change at once.
+            removeLeavingTabLists()
+            view.setNeedsLayout()
+            UIView.performWithoutAnimation {
+                self.updateDuoLayout()
+                self.view.layoutIfNeeded()
+            }
+            Signposts.signposter.emitEvent(Signposts.tabListPresence, "\(shows() ? "shown" : "hidden")")
+            return
+        }
         guard !Motion.prefersCrossfade else {
             // Reduce Motion: the list is there or gone inside one crossfade; nothing moves.
             removeLeavingTabLists()

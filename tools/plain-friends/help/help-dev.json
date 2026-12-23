@@ -15541,6 +15541,11 @@
      "kind": "Changed",
      "article": "side-pane",
      "text": "The side pane steps aside while the tab switcher is open, and comes back as it was."
+    },
+    {
+     "kind": "Fixed",
+     "article": "about-plain",
+     "text": "Plain no longer closes by itself as its opening animation starts."
     }
    ]
   }

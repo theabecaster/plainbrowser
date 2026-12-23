@@ -2943,6 +2943,14 @@ GPU mesh used for the sticker peel. We don't need a sticker peel." Rules in docs
   go through to the app while the splash fades.
   Typing, a link from another app, a rotation or a fold end it too; leaving the foreground
   removes it at once with nothing drawn in the background.
+- **No Core Animation commit off the main thread (2026-12-23).** A commit lays out every window of
+  the app on the thread it runs on, not only the layer it was made for. TestFlight build
+  2612222257 ended at launch that way: the renderer's builder committed its own, unattached layer
+  while the app's window had layout pending, and Auto Layout raised. Making a layer, reading or
+  setting its own properties and letting it go each open a transaction, which commits by itself as
+  the thread ends or its run loop turns. So `SplashLayer` makes, sets up and lets go of the layer on
+  the main thread (0.2 ms); off it the renderer only uses `device`, `nextDrawable()` and the
+  display link, which open none. The same holds for any other thread that draws.
 - **The keyboard waits for the dive.** On a search-first launch the field is first responder
   under the splash, but iOS draws the keyboard above every window an app has (checked on the
   simulator: a window at alert level sits under it), so it would lie over the icon's world.

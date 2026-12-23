@@ -20855,6 +20855,9 @@ A chat opened many times stayed unread until Plain was opened again (owner, 2026
   full window's, worked out from what the window shows now. Before, the pane had to be told each time
   that it was back, and closed and opened again, or folded and unfolded, on the same section it was not:
   every message in the open chat stayed unread, with a notice for each (owner, 2026-12-23).
+- **Covered is not left** (2026-12-23): under a post that fills the window the chat reads nothing and lets
+  its notices through (`isCovered`), but the visit goes on: hidden messages shown stay shown until the
+  chat is left, and the draft stays. Beside a post, in the side pane, the chat is on screen as before.
 - **A window's return counts by its scene,** also while a fold has the chat in no window.
 - Tests: `OnScreenReadTests`, `MessagesReadingTests`, `ChatOnScreenTests` (the real app, folded).
 

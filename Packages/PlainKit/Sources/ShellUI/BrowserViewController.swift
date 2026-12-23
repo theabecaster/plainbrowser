@@ -388,6 +388,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // What is open at the side is one state: the bar's Messages button and Messages'
         // full-screen surface are drawn from it whenever it changes.
         sidePaneUI.onChange = { [weak self] in self?.sideRequestDidChange() }
+        messagesUI.viewer.onCoverChange = { [weak self] in self?.updateWhichMessagesShows() }
         // A mention row's tap waiting for the window takes its mark in the turn it is ready.
         messagesUI.onZoomEnd = { [weak self] in self?.noteCommentMentionReadiness() }
         installGestures()

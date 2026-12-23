@@ -315,15 +315,18 @@ final class PrivateLockTests: XCTestCase {
 
     /// Opens Control Center, holds it for a moment and closes it.
     private func underControlCenter(_ app: XCUIApplication) throws {
+        // The window's size, not the app's: on the open Duo the app's frame reads 669 points wide, its window's 951.
+        let window = app.windows.firstMatch.frame
+        let openScreen = isDuoDevice && max(window.width, window.height) >= 750
         let over = openSomethingOver(app)
         // The Duo's open screen may open nothing: `goingInactiveCoversAndGivesBack` stands there.
-        if over == nil, isDuoDevice, app.frame.width > 800 { throw XCTSkip("nothing opened over Plain on the open screen") }
+        if over == nil, openScreen { throw XCTSkip("nothing opened over Plain on the open screen") }
         XCTAssertNotNil(over, "covered")
         print("COVERED BY \(over ?? "nothing")")
         XCTAssertFalse(app.buttons["addressPill"].exists, "VoiceOver finds nothing under the cover")
         // Playback runs on for a moment under the cover
         pause(2)
-        if isDuoDevice, app.frame.width > 800 {
+        if openScreen {
             // The swipe up leaves Control Center open on the Duo simulator's open screen: the way back is
             // `goingInactiveCoversAndGivesBack`'s, in a window of that size.
             throw XCTSkip("covered; Control Center stays open on the open screen")
@@ -345,7 +348,7 @@ final class PrivateLockTests: XCTestCase {
     /// Notification Center. Returns what covered Plain; nil when nothing opened.
     private func openSomethingOver(_ app: XCUIApplication) -> String? {
         let shield = app.otherElements["privateShield"]
-        openControlCenter()
+        openControlCenter(over: app)
         if shield.waitFor(timeout: 5) { return "Control Center" }
         guard isDuoDevice else { return nil }
         let window = app.windows.firstMatch
@@ -357,9 +360,12 @@ final class PrivateLockTests: XCTestCase {
         return nil
     }
 
-    private func openControlCenter() {
+    /// The swipe starts at the right end of Plain's own window. On the closed Duo the system's first
+    /// window is half as wide as the screen: a swipe from its end pulls down Notification Center, which
+    /// sends Plain to the background, and that locks.
+    private func openControlCenter(over app: XCUIApplication) {
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let width = springboard.windows.firstMatch.frame.width
+        let width = app.windows.firstMatch.frame.width
         springboard.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: width - 20, dy: 4))
             .press(forDuration: 0.05, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.7)))
     }

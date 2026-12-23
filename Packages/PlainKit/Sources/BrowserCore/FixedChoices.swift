@@ -57,6 +57,15 @@ public enum FixedChoices {
     /// log line.
     public static let unsendableHistoryRowSealAttempts = 3
 
+    /// A new tab's start screen is made in front of the person, and the search sheet comes over it
+    /// this long after the tap (owner, 2026-12-22: "so people can appreciate that look and feel"):
+    /// the mark and Search have their color by then. The keyboard does not wait, typing counts from
+    /// the first moment, and any key, paste, dictation or tap brings the sheet at once.
+    public static let newTabSheetDelay: TimeInterval = 0.5
+    /// Someone who makes tabs in a row wants the field: within this long of the last one made, a
+    /// new tab opens straight to search.
+    public static let startMakingRest: TimeInterval = 10
+
     // MARK: Haptics (docs/ui-reference.md, "Haptics"; docs/research/haptics.md)
 
     /// Two haptics closer than this are one event: the first, synced to the visual, wins. 60 ms is

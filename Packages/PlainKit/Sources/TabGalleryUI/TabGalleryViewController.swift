@@ -191,7 +191,7 @@ public final class TabGalleryViewController: UIViewController {
         scrollView = scroll
         root.addInteraction(UIDropInteraction(delegate: self))
         // Like the app switcher: a tap or a swipe up on the space around the cards goes back to
-        // the tab on screen.
+        // the tab on screen, never to another mode (`backgroundTapped`).
         let backgroundTap = UITapGestureRecognizer(target: self, action: #selector(backgroundTapped))
         backgroundTap.delegate = self
         scroll.addGestureRecognizer(backgroundTap)
@@ -917,7 +917,7 @@ public final class TabGalleryViewController: UIViewController {
         reloadTabs(animated: false)
     }
 
-    /// Done, or the empty space: back to the tab on screen, by its card when it has one here.
+    /// Done, or the empty space around that tab's card: back to the tab on screen, by its card when it has one here.
     /// Opened over something that covered the page (`leavesToWhatItCovered`), back to that, as
     /// it was: no card zooms into a page that would not show.
     private func done() {
@@ -1551,10 +1551,22 @@ extension TabGalleryViewController: UIGestureRecognizerDelegate {
         return velocity.y < 0 && CardSwipe.isLift(velocity: velocity)
     }
 
+    /// The space around the cards never changes the mode (owner, 2026-12-23): only a control that
+    /// says so does. An empty list has nothing to go back to, so there it does nothing.
     @objc func backgroundTapped() {
-        guard reorder == nil else { return }
-        Signposts.signposter.emitEvent(Signposts.galleryBack)
-        done()
+        guard reorder == nil, !items.isEmpty else { return }
+        // Over something that covers the page there is no page to change the mode of: back to that.
+        let onScreen = leavesToWhatItCovered || selectedID.map { items[$0] != nil } ?? false
+        let exit: GalleryEmptySpaceExit = onScreen ? .screen : dataSource.emptySpaceExit
+        switch exit {
+        case .screen:
+            Signposts.signposter.emitEvent(Signposts.galleryBack)
+            done()
+        case .tab(let id) where items[id] != nil:
+            Signposts.signposter.emitEvent(Signposts.galleryBack)
+            open(id)
+        case .tab, .nothing: break
+        }
     }
 
     @objc func backgroundSwiped(_ pan: UIPanGestureRecognizer) {

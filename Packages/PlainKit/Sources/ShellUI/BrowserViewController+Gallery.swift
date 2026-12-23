@@ -777,8 +777,8 @@ extension BrowserViewController: GalleryHost {
         sheets.isReady && session.tabs.hasArchivedTabs(in: profile)
     }
 
-    /// The empty space was tapped with no card of the tab on screen in the list (the other list,
-    /// or no tab on screen): back to where the user was, as it is.
+    /// Done in a list with no tabs, or the empty space of another profile's list: back to where the
+    /// user was, as it is.
     func galleryReturnToPage() {
         leaveGalleryWithoutChoice()
     }

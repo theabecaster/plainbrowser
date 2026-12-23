@@ -121,6 +121,37 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertEqual(app.buttons["addressPill"].label, "Address", "out of private")
     }
 
+    /// The empty Private side stays when the space around its words is tapped or swiped; the Tabs
+    /// side's empty space still goes back to its page (owner, 2026-12-23).
+    func testEmptyPrivateSwitcherStaysPrivate() throws {
+        let app = try launch()
+        go(app, to: "/a")
+        waitForPage(app, "Page A")
+        let gallery = openGallery(app)
+        app.buttons["galleryPrivate"].tap()
+        XCTAssertTrue(waitForSelected(app.buttons["galleryPrivate"]))
+        XCTAssertTrue(waitForTabCount(gallery, 0))
+        for (x, y) in [(0.1, 0.2), (0.9, 0.25), (0.5, 0.12), (0.1, 0.75), (0.9, 0.7)] {
+            gallery.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
+            // Proves nothing happens: there is no state to wait for
+            pause(0.7)
+            XCTAssertTrue(gallery.exists && app.buttons["emptyNewTab"].isHittable, "still the switcher after a tap at \(x), \(y)")
+            XCTAssertTrue(app.buttons["galleryPrivate"].isSelected, "still private after a tap at \(x), \(y)")
+        }
+        gallery.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.75))
+            .press(forDuration: 0.05, thenDragTo: gallery.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.25)))
+        // Proves nothing happens: there is no state to wait for
+        pause(0.7)
+        XCTAssertTrue(gallery.exists && app.buttons["galleryPrivate"].isSelected, "still private after a swipe up")
+        XCTAssertFalse(app.buttons["galleryDone"].exists, "no Done: the tab on screen is not in this list")
+
+        app.buttons["galleryRegular"].tap()
+        XCTAssertTrue(waitForTabCount(gallery, 1))
+        gallery.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.15)).tap()
+        XCTAssertTrue(gallery.waitForNonExistence(timeout: 5), "the Tabs side goes back to its page")
+        waitForPage(app, "Page A")
+    }
+
     /// A page seen only in a private tab never becomes a suggestion; a regular tab's page does.
     func testPrivatePagesNeverBecomeSuggestions() throws {
         let app = try launch()

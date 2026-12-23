@@ -20452,12 +20452,27 @@ gesture that lost its end once Plain is left and opened again. It is not known t
   Reader, no side pane and the page in its place, and the owner remembers neither. Or iOS itself still
   counted a finger as down, which nothing here shows or excludes: folding open or closed under a
   finger, leaving with a finger down and an idle lock all cancelled their touches in the simulator.
-- **A test of this must show the freeze as its last step before leaving, and fail with the reset off.**
-  Two earlier versions passed because the gesture had already ended by itself.
+- **A test of a return must check that the gesture is still held as its last step before leaving, look
+  again before any touch, and fail with the reset off.** Two earlier versions passed because the
+  gesture had already ended by itself.
 - **The next freeze names its cause.** A finger that comes down while an older touch still holds a
   gesture over it, or while an older finger has been silent for 10 s, writes one line to the system log
   (category `gestures`): the kind, its name (Plain's gestures have one), the view's kind, its state and
-  its touches, never a page or a text. It only looks; nothing is reset there.
+  its touches, never a page or a text.
+- **On the screen, the next touch frees the clear case only** (2026-12-23): a finger went without its
+  end reaching the window, every finger iOS knows of comes down now, yet a scroll, swipe or pinch under
+  it is still active with a touch. It is turned off and on. After a lift the window did hear of nothing
+  is reset: UIKit does not promise that a scroll has ended by the time the next finger comes down, and a
+  reset then would take a quick scroll's glide. With an older finger, even one silent for long or lifting in
+  the same event, nothing is reset: a thumb at rest looks the same, and iOS wrongly counting a finger as
+  down is therefore not covered. Nor is any other kind of gesture (the system's drag may go on under a
+  finger the app no longer hears of). A gesture does not tell what kind of touch it holds, and a pointer
+  or a Pencil may come in events of its own: while one is down on the window, or a trackpad's gesture is
+  under way in it, or one's own end never came, nothing is reset either (`WindowTouches`).
+- **Two limits of that, accepted** (2026-12-23). A lost finger stays on record until Plain is left, so
+  until then a quick scroll's glide rests on UIKit ending the scroll before the next finger comes down.
+  And when the window did hear the end but the gesture stays stuck, the next touch only writes the line;
+  leaving Plain and returning resets it.
 
 ## A message while Plain is in front shows as a sticker (2026-12-22, in-app-notices)
 

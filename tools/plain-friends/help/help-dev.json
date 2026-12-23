@@ -15808,6 +15808,11 @@
      "kind": "Fixed",
      "article": "messages",
      "text": "What arrives in a chat while a post opened from it fills the screen stays unread and gives its notice, until you are back in the chat."
+    },
+    {
+     "kind": "Fixed",
+     "article": "fix-slow-or-crashed",
+     "text": "If a scroll, swipe or pinch gets stuck, the next touch frees it in most cases."
     }
    ]
   }

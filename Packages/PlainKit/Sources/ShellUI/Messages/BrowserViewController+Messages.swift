@@ -1129,7 +1129,11 @@ extension BrowserViewController {
     /// it; beside the page (the pane) it stays, and gives the page its room
     /// (`givePageItsRoom(for: .chat, cause:)`).
     /// A link or a post's card tapped in a held notice's chat: as from the chat in Messages.
-    func openInAppNoticeLink(_ url: URL) { messagesOpenLink(url, cause: .user) }
+    func openInAppNoticeLink(_ url: URL) {
+        // The chat was held over the switcher: the page shows, not the cards over it.
+        if isShowingGallery { dismissGalleryFading() }
+        messagesOpenLink(url, cause: .user)
+    }
 
     private func messagesOpenLink(_ url: URL, cause: PaneCause) {
         if messagesOpenSiteComment(url, cause: cause) { return }

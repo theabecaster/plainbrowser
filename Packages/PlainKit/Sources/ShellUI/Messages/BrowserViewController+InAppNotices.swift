@@ -111,7 +111,7 @@ extension BrowserViewController {
         for card in cards { card.removeFromSuperview() }
     }
 
-    private func inAppNoticeForm(_ notice: InAppNotice, cardFrame: CGRect? = nil) -> InAppNoticeRules.Form {
+    func inAppNoticeForm(_ notice: InAppNotice, cardFrame: CGRect? = nil) -> InAppNoticeRules.Form {
         guard let window = view.window, let scene = window.windowScene else { return .nothing }
         var screen = InAppNoticeRules.Screen()
         screen.isFront = scene.activationState == .foregroundActive && window.isKeyWindow
@@ -121,7 +121,8 @@ extension BrowserViewController {
         screen.isCaptured = window.traitCollection.sceneCaptureState == .active
         screen.showsChat = notice.conversation.map { inAppNoticeUI.hooks?.isOnScreen($0) == true } ?? false
         let list = messagesShowsInPane ? (isMessagesOpen ? sidePaneUI.controller?.messages : nil) : (isMessagesSurfaceOpen ? messagesUI.surface : nil)
-        screen.showsList = list?.isListShownAlone == true
+        // A list in the pane is put away while the switcher shows.
+        screen.showsList = !isShowingGallery && list?.isListShownAlone == true
         // An address or a search being typed has the screen to itself; any other field keeps its
         // caret clear.
         if isEditingAddress {
@@ -142,11 +143,12 @@ extension BrowserViewController {
 
     /// Under the clock and, where the chrome is on top, under its band: the page's own strip, so
     /// it never covers a control, the Dynamic Island or the Duo's clock corner.
-    private func placeInAppNotice(_ card: InAppNoticeCard, in window: UIWindow) -> CGRect {
+    func placeInAppNotice(_ card: InAppNoticeCard, in window: UIWindow) -> CGRect {
         var safe = window.bounds.inset(by: window.safeAreaInsets)
         // In the middle of the page, as all that floats over it (`TopBarLayout.overlayCenter`):
-        // beside a side pane, a sidebar or the Duo's side bar, of what is left for the page.
-        if !isMessagesSurfaceOpen {
+        // beside a side pane, a sidebar or the Duo's side bar, of what is left for the page. The
+        // switcher has the whole window.
+        if !isMessagesSurfaceOpen, !isShowingGallery {
             let page = chromeOnTop ? view.convert(duo.chromeLane.layoutFrame, to: window) : panes.view.convert(panes.view.bounds, to: window)
             let area = page.intersection(safe)
             if area.width > 0 { (safe.origin.x, safe.size.width) = (area.minX, area.width) }

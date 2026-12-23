@@ -72,7 +72,10 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     func trayTile(of draft: UUID) -> ChatMediaTile? { tray.tile(of: draft) }
     func hideInTray(_ draft: UUID?) { tray.hide(draft) }
     /// The room from the header's foot to the composer's: it decides how large the tray is.
-    func setRoom(_ room: CGFloat) { tray.setShort(ComposerTraySize.isShort(room: room)) }
+    func setRoom(_ room: CGFloat) {
+        let line = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection).lineHeight
+        tray.setTileHeight(ComposerTraySize.height(room: room, line: line))
+    }
     /// What the next message carries besides its text, in the order picked.
     private(set) var attachments: [ChatAttachmentDraft] = [] {
         didSet {
@@ -984,19 +987,27 @@ public enum ComposerAttachSource: String, Sendable { case photos, camera, files 
 
 /// How large a picked photo or video stands in the tray (`FixedChoices.messagesTrayHeight`).
 nonisolated enum ComposerTraySize {
-    static func height(short: Bool) -> CGFloat { CGFloat(short ? FixedChoices.messagesTrayShortHeight : FixedChoices.messagesTrayHeight) }
+    static let tall = CGFloat(FixedChoices.messagesTrayHeight)
+    private static let short = CGFloat(FixedChoices.messagesTrayShortHeight)
 
-    /// The picture's own shape within the tray's widths; one whose shape is not known yet (still
-    /// read) stands as the narrowest.
-    static func width(aspect: Double?, short: Bool) -> CGFloat {
-        let widths = short ? FixedChoices.messagesTrayShortWidths : FixedChoices.messagesTrayWidths
-        guard let aspect, aspect.isFinite, aspect > 0 else { return CGFloat(widths.lowerBound) }
-        return CGFloat(min(max(Double(height(short: short)) * aspect, widths.lowerBound), widths.upperBound)).rounded()
+    /// `room`: from the header's foot to the composer's, whatever takes the rest (the keyboard, a
+    /// phone on its side, a small window). `line`: the text's line height. The composer's own rows
+    /// are inside `room`, so a longer draft never changes a tile.
+    static func height(room: CGFloat, line: CGFloat) -> CGFloat {
+        let left = room - CGFloat(FixedChoices.messagesTrayLeaves) - line * CGFloat(FixedChoices.messagesTrayLeavesLines)
+        return min(max(left, short), tall).rounded()
     }
 
-    /// `room`: from the header's foot to the composer's, whatever takes it (the keyboard, a phone
-    /// on its side, a small window).
-    static func isShort(room: CGFloat) -> Bool { room < CGFloat(FixedChoices.messagesTrayShortRoom) }
+    /// The picture's own shape within the widths for this height; one whose shape is not known yet
+    /// (still read) stands as the narrowest.
+    static func width(aspect: Double?, height: CGFloat) -> CGFloat {
+        let from = FixedChoices.messagesTrayShortWidths, to = FixedChoices.messagesTrayWidths
+        let share = Double((height - short) / (tall - short))
+        let narrowest = from.lowerBound + (to.lowerBound - from.lowerBound) * share
+        let widest = from.upperBound + (to.upperBound - from.upperBound) * share
+        guard let aspect, aspect.isFinite, aspect > 0 else { return CGFloat(narrowest).rounded() }
+        return CGFloat(min(max(Double(height) * aspect, narrowest), widest)).rounded()
+    }
 }
 
 /// The picked items above the field, before Send: photos and videos in their own shape (a video
@@ -1008,7 +1019,7 @@ final class ComposerAttachmentTray: UIView {
     private let scroll = UIScrollView()
     private let row = UIStackView()
     private var shown: [UUID] = []
-    private var isShort = false
+    private var tileHeight = ComposerTraySize.tall
     /// Room over the row, where a tile's × reaches past its corner.
     private static let above: CGFloat = 8
     private lazy var rowHeight = row.heightAnchor.constraint(equalToConstant: CGFloat(FixedChoices.messagesTrayFile))
@@ -1065,7 +1076,7 @@ final class ComposerAttachmentTray: UIView {
 
     private func fitHeight() {
         let media = items.contains { $0.draft.kind != .file }
-        let height = media ? ComposerTraySize.height(short: isShort) : CGFloat(FixedChoices.messagesTrayFile)
+        let height = media ? tileHeight : CGFloat(FixedChoices.messagesTrayFile)
         let above = media ? Self.above : 4
         guard rowHeight.constant != height || rowTop.constant != above else { return }
         rowHeight.constant = height
@@ -1084,7 +1095,7 @@ extension ComposerAttachmentTray {
     private var items: [ComposerTrayItem] { row.arrangedSubviews.compactMap { $0 as? ComposerTrayItem } }
 
     private func item(_ draft: ChatAttachmentDraft, picture: UIImage? = nil) -> ComposerTrayItem {
-        let item = ComposerTrayItem(draft, picture: picture, short: isShort)
+        let item = ComposerTrayItem(draft, picture: picture, tileHeight: tileHeight)
         item.onRemove = { [weak self] in self?.onRemove(draft) }
         item.onOpen = { [weak self] in self?.onOpen(draft.id) }
         return item
@@ -1113,12 +1124,12 @@ extension ComposerAttachmentTray {
 
     func setProgress(_ value: Double, of draft: UUID) { items.first { $0.draft.id == draft }?.setProgress(value) }
 
-    /// A short screen with the keyboard up takes the smaller tiles; inside the keyboard's own
-    /// move, they change with it.
-    func setShort(_ short: Bool) {
-        guard isShort != short else { return }
-        isShort = short
-        for item in items { item.isShort = short }
+    /// The tiles' height where the chat has less room; inside the keyboard's own move, they change
+    /// with it.
+    func setTileHeight(_ height: CGFloat) {
+        guard tileHeight != height else { return }
+        tileHeight = height
+        for item in items { item.tileHeight = height }
         if !items.isEmpty { fitHeight() }
     }
 
@@ -1147,7 +1158,7 @@ private final class ComposerTrayItem: UIView {
     private(set) var picture: UIImage?
     /// A photo's or a video's picture, drawn as a sent one's is. Nil for a file.
     private(set) var tile: ChatMediaTile?
-    var isShort: Bool { didSet { if isShort != oldValue { fitSize() } } }
+    var tileHeight: CGFloat { didSet { if tileHeight != oldValue { fitSize() } } }
     private var width: NSLayoutConstraint?
     private var height: NSLayoutConstraint?
     private var remove: UIButton?
@@ -1161,8 +1172,8 @@ private final class ComposerTrayItem: UIView {
 
     func fitSize() {
         guard tile != nil else { return }
-        width?.constant = ComposerTraySize.width(aspect: draft.aspect, short: isShort)
-        height?.constant = ComposerTraySize.height(short: isShort)
+        width?.constant = ComposerTraySize.width(aspect: draft.aspect, height: tileHeight)
+        height?.constant = tileHeight
     }
 
     /// The ×'s target reaches past the tile's corner, so it stays off the play sign's middle.
@@ -1209,10 +1220,10 @@ private final class ComposerTrayItem: UIView {
         showBarIfStillWaiting()
     }
 
-    init(_ draft: ChatAttachmentDraft, picture: UIImage? = nil, short: Bool = false) {
+    init(_ draft: ChatAttachmentDraft, picture: UIImage? = nil, tileHeight: CGFloat) {
         self.draft = draft
         self.picture = picture
-        isShort = short
+        self.tileHeight = tileHeight
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         let height = heightAnchor.constraint(equalToConstant: CGFloat(FixedChoices.messagesTrayFile))

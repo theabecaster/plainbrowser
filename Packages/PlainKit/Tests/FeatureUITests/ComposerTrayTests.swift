@@ -36,19 +36,42 @@ import UIKit
     // MARK: The tile
 
     @Test func aTileHasItsPicturesShape() {
-        #expect(ComposerTraySize.height(short: false) == 112 && ComposerTraySize.height(short: true) == 72)
-        #expect(ComposerTraySize.width(aspect: 0.5625, short: false) == 84)
-        #expect(ComposerTraySize.width(aspect: 1, short: false) == 112)
-        #expect(ComposerTraySize.width(aspect: 16.0 / 9, short: false) == 150)
-        #expect(ComposerTraySize.width(aspect: nil, short: false) == 84, "still read: as narrow as it can be")
-        #expect(ComposerTraySize.width(aspect: 0, short: true) == 76)
-        #expect(ComposerTraySize.width(aspect: 9, short: true) == 112)
+        #expect(ComposerTraySize.width(aspect: 0.5625, height: 112) == 84)
+        #expect(ComposerTraySize.width(aspect: 1, height: 112) == 112)
+        #expect(ComposerTraySize.width(aspect: 16.0 / 9, height: 112) == 150)
+        #expect(ComposerTraySize.width(aspect: nil, height: 112) == 84, "still read: as narrow as it can be")
+        #expect(ComposerTraySize.width(aspect: 0, height: 72) == 76)
+        #expect(ComposerTraySize.width(aspect: 9, height: 72) == 112)
+    }
+
+    /// The owner's phone, closed and upright with the keyboard up, has the full tile (316 pt of
+    /// room, measured); only a phone on its side has the smallest.
+    @Test func theTileFollowsTheRoom() {
+        func height(_ room: CGFloat) -> CGFloat { ComposerTraySize.height(room: room, line: 20.3) }
+        #expect(height(426) == 112 && height(316) == 112)
+        #expect(height(240) == 93)
+        #expect(height(150) == 72 && height(0) == 72)
+        #expect(ComposerTraySize.height(room: 316, line: 47.7) == 101, "larger text needs more of it for the chat")
+    }
+
+    /// Lines added to the draft take room from the chat, never from the tile.
+    @Test func aLongerDraftLeavesTheTileAlone() async throws {
+        let (controller, window) = try await chat(height: 360)
+        defer { window.isHidden = true }
+        let item = draft(.video)
+        controller.composer.addAttachments([item])
+        controller.view.layoutIfNeeded()
+        let before = try #require(controller.composer.trayTile(of: item.id)).bounds.size
+        #expect(before.height < 112)
+        controller.composer.text = "one\ntwo\nthree"
+        controller.view.layoutIfNeeded()
+        #expect(controller.composer.trayTile(of: item.id)?.bounds.size == before)
     }
 
     /// The × keeps its 44 pt, some of it past the corner, and never takes a tap on the play sign's
     /// middle, on any tile.
     @Test func theCrossStaysOffTheMiddle() async throws {
-        for height in [844, 420] as [CGFloat] {
+        for height in [844, 380, 280] as [CGFloat] {
             for aspect in [0.3, 0.5625, 1, 1.78, 4] {
                 let (controller, window) = try await chat(height: height)
                 defer { window.isHidden = true }
@@ -57,7 +80,7 @@ import UIKit
                 controller.view.layoutIfNeeded()
                 controller.view.layoutIfNeeded()
                 let tile = try #require(composer.trayTile(of: item.id)), cross = try #require(all(composer, "chat.composer.tray.remove").first)
-                #expect(tile.bounds.height == (height == 844 ? 112 : 72), "\(height), \(aspect)")
+                #expect(height == 844 ? tile.bounds.height == 112 : height == 280 ? tile.bounds.height == 72 : (73..<112).contains(tile.bounds.height), "\(height), \(aspect): \(tile.bounds)")
                 #expect(cross.bounds.size == CGSize(width: 44, height: 44))
                 let frame = composer.convert(cross.bounds, from: cross), middle = composer.convert(CGPoint(x: tile.bounds.midX, y: tile.bounds.midY), from: tile)
                 #expect(!frame.contains(middle), "\(height), \(aspect): \(frame), \(middle)")

@@ -294,13 +294,16 @@ extension FixedChoices {
     /// (owner, 2026-12-23). An upright one stays upright; a panorama leaves room for the next.
     public static let messagesTrayHeight = 112.0
     public static let messagesTrayWidths = 84.0...150.0
-    /// The same on a short screen with the keyboard up, where the messages need the room. The
-    /// narrowest still keeps the ×'s 44 pt target off the play sign's middle.
+    /// On a phone on its side with the keyboard up the tile goes down to this. The narrowest still
+    /// keeps the ×'s 44 pt target off the play sign's middle.
     public static let messagesTrayShortHeight = 72.0
     public static let messagesTrayShortWidths = 76.0...112.0
-    /// The tray is the short one where the header and the foot of the composer are nearer than
-    /// this, in points: under it the tall one left less than three lines of the chat.
-    public static let messagesTrayShortRoom = 340.0
+    /// Between the two the height follows the room from the header's foot to the composer's, less
+    /// the field's row and two messages of one line: these points, and this many lines of text.
+    /// The closed Duo upright has 316 pt with the keyboard up and keeps the full tile, with over
+    /// three lines of the chat above it (measured 2026-12-23).
+    public static let messagesTrayLeaves = 96.0
+    public static let messagesTrayLeavesLines = 2.5
     /// A picked item's small picture, in pixels on its long side: the widest tile at 3x.
     public static let messagesTrayPixels = 450
     /// Decoded media pictures kept in memory (bubbles and grid tiles), in bytes: two screens of

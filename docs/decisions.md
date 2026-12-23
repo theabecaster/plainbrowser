@@ -21129,9 +21129,12 @@ access the x and play functions in that tile".
   the picture goes back into the tile. A photo opens the same way: one tile never behaves
   differently from the next. The tile is the bubble's own (`ChatMediaTile`), so the play sign is too.
 - **What a message has is not there:** title, Save, Share, picture in picture (docs/state-rules.md).
-- **The tile is 112 pt high in the picture's shape**, 84 to 150 pt wide, and 72 pt high where the
-  header and the composer's foot are under 340 pt apart: decided by that room, never by the device,
-  so the keyboard, a phone on its side and a small window are one rule.
+- **The tile is 112 pt high in the picture's shape**, 84 to 150 pt wide, also with the keyboard up on
+  an upright phone: that is when the owner looks at it. The closed Duo has 316 pt from the header to
+  the keyboard (measured), so the full tile leaves the chat about 136 pt, three lines. With less room
+  the height follows it down to 72 pt, so that two messages stay readable above: a phone on its side,
+  the larger text sizes. Decided by that room, never by the device, and the draft's own lines are not
+  part of it, so typing never moves a tile.
 - **The ×'s 44 pt target reaches 7 pt past the tile's corner**, so on the smallest tile it still
   leaves the middle to Play.
 - **A Send that waits ends when a pick is opened.** Else the message could go from under the viewer,

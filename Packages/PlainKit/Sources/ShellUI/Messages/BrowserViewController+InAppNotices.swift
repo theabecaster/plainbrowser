@@ -12,6 +12,8 @@ import UIKit
 final class InAppNoticeUIState {
     var queue = InAppNoticeQueue(limit: FixedChoices.inAppNoticeWaiting)
     var card: InAppNoticeCard?
+    /// Falling, thrown or fading: still on the screen, with their words.
+    var leaving: [InAppNoticeCard] = []
     /// The screen it is on keeps it: a sheet that takes it along leaves nothing behind here.
     weak var held: InAppNoticeHeld?
     /// Looks at the screen under the card and ends its time; only while a notice shows or waits.
@@ -74,7 +76,8 @@ extension BrowserViewController {
     private func queueInAppNotice(_ notice: InAppNotice) {
         let ui = inAppNoticeUI
         // A held chat has the screen: what comes in meanwhile is the unread mark's.
-        guard ui.held == nil, inAppNoticeForm(notice) != .nothing else { return }
+        // Signed out or hidden while its picture was made: it may not take a shown card's place either.
+        guard ui.held == nil, inAppNoticeForm(notice) != .nothing, ui.hooks?.standing(notice) != .gone else { return }
         switch ui.queue.add(notice) {
         case .show: beginInAppNotice(notice)
         case .update: updateInAppNotice(notice)
@@ -88,6 +91,7 @@ extension BrowserViewController {
     /// screen in the same turn, not at the next look, and without a fade.
     func inAppNoticeScreenChanged() {
         let ui = inAppNoticeUI
+        if showsPrivateContent || view.window?.traitCollection.sceneCaptureState == .active { dropLeavingInAppNotices() }
         guard ui.card != nil, ui.form == .full, let notice = ui.queue.shown, inAppNoticeForm(notice) != .full else { return }
         leaveInAppNotice(.atOnce, why: "screen")
     }
@@ -96,8 +100,15 @@ extension BrowserViewController {
     func dropInAppNotices() {
         let ui = inAppNoticeUI
         ui.visit += 1
+        dropLeavingInAppNotices()
         guard ui.queue.shown != nil else { return }
         endInAppNotices(.atOnce, why: "screen")
+    }
+
+    private func dropLeavingInAppNotices() {
+        let cards = inAppNoticeUI.leaving
+        inAppNoticeUI.leaving = []
+        for card in cards { card.removeFromSuperview() }
     }
 
     private func inAppNoticeForm(_ notice: InAppNotice, cardFrame: CGRect? = nil) -> InAppNoticeRules.Form {
@@ -273,6 +284,9 @@ extension BrowserViewController {
     private func arriveInAppNotice(_ card: InAppNoticeCard, notice: InAppNotice) {
         let ui = inAppNoticeUI
         guard ui.card === card else { return }
+        // The screen, the account and the chat as they are now, not as they were before its drawing.
+        tickInAppNotice(0)
+        guard ui.card === card else { return }
         // Its time starts now, not with the drawing of its picture.
         ui.left = Self.readingTime(notice)
         ui.shownFor = 0
@@ -321,7 +335,11 @@ extension BrowserViewController {
     private func leaveInAppNotice(_ how: InAppNoticeCard.Leaving, why: StaticString) {
         let ui = inAppNoticeUI
         if let card = ui.card {
-            card.leave(how) { card.removeFromSuperview() }
+            ui.leaving.append(card)
+            card.leave(how) { [weak ui] in
+                card.removeFromSuperview()
+                ui?.leaving.removeAll { $0 === card }
+            }
             Signposts.signposter.emitEvent(Signposts.inAppNotice, "\(why, privacy: .public)")
         }
         ui.card = nil

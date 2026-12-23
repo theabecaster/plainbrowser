@@ -5,16 +5,18 @@ import simd
 nonisolated struct NoticeStickerUniforms {
     /// The drawn area's width and height, the eye's distance, how lit the room is (1 by day).
     var view: SIMD4<Float>
-    /// The sticker's width, height and corner radius, and its die-cut border.
+    /// The sticker's width, height and corner radius, and how far its shadow may reach past it.
     var sheet: SIMD4<Float>
     /// The lift: the way it points, where its line lies from the centre, how tightly it rolls.
     var curl: SIMD4<Float>
     /// The most the lift turns, how much tighter one end of it rolls, age 0 to 1, gloss 0 to 1.
     var curl2: SIMD4<Float>
-    /// The whole sheet's bend: its direction, its curvature, the crease's strength.
+    /// The whole sheet's bend: its direction, its curvature, unused.
     var bend: SIMD4<Float>
-    /// The crease's two ends.
-    var crease: SIMD4<Float>
+    /// Pressed flat from here outward: the middle, how far it is flat, how high the rest stands.
+    var press: SIMD4<Float>
+    /// A finger on it: where, and how deep it gives.
+    var touch: SIMD4<Float>
     /// The sheet in the air: three rows of a turn, and in `w` where its centre is.
     var row0: SIMD4<Float>
     var row1: SIMD4<Float>
@@ -30,8 +32,8 @@ nonisolated enum NoticeStickerMesh {
 }
 
 /// A notice as a sticker: one sheet, bent on the GPU, lit by the intro's light (`PaperMetal`).
-/// Three passes: the sheet dropped along the light onto the page (`drop`, with its height), the
-/// page's shadow read from that, and the sheet itself.
+/// One pass: the same sheet twice, first dropped along the light onto the page as its own shadow,
+/// whose edge is as soft as the sheet is high there, then the sheet. No texture is drawn into.
 nonisolated let noticeStickerShaderSource = """
 #include <metal_stdlib>
 using namespace metal;
@@ -40,7 +42,7 @@ constant uint COLUMNS = \(NoticeStickerMesh.columns);
 constant uint ROWS = \(NoticeStickerMesh.rows);
 
 struct Uniforms {
-    float4 view, sheet, curl, curl2, bend, crease, row0, row1, row2, light;
+    float4 view, sheet, curl, curl2, bend, press, touch, row0, row1, row2, light;
 };
 
 // Where a point of the flat sheet is once the sheet has rolled, bent and turned.
@@ -67,6 +69,12 @@ static float3 placed(float2 q, constant Uniforms &u, thread float &turn) {
         turn = min(s < ease ? k * s * s / (2.0 * ease) : k * (s - 0.5 * ease), u.curl2.x);
         p = float3(q + d * (x - s), z);
     }
+    // Not yet pressed flat past the front; a finger's give.
+    float2 c = q - u.press.xy;
+    float past = max(length(c) - u.press.z, 0.0) / 70.0;
+    p.z += u.press.w * (1.0 - exp(-past * past));
+    float2 f = q - u.touch.xy;
+    p.z -= u.touch.z * exp(-dot(f, f) / 1500.0);
     float k = u.bend.z;
     if (abs(k) > 1e-5) {
         float2 b = u.bend.xy;
@@ -76,10 +84,12 @@ static float3 placed(float2 q, constant Uniforms &u, thread float &turn) {
     return float3(dot(u.row0.xyz, p) + u.row0.w, dot(u.row1.xyz, p) + u.row1.w, dot(u.row2.xyz, p) + u.row2.w);
 }
 
-static float2 onSheet(uint vid, constant Uniforms &u) {
-    float2 uv = float2(vid % COLUMNS, vid / COLUMNS) / float2(COLUMNS - 1, ROWS - 1);
-    // A point past the cut all round, so the outline's soft edge is whole.
-    return (uv - 0.5) * (u.sheet.xy + 2.0);
+// A point of the grid over the sheet and `margin` round it. Counted toward the lifted corner, so
+// what rolls over is drawn after what lies under it.
+static float2 onSheet(uint vid, float margin, constant Uniforms &u) {
+    float2 uv = float2(vid % COLUMNS, vid / COLUMNS) / float2(COLUMNS - 1, ROWS - 1) - 0.5;
+    uv *= float2(u.curl.x < 0.0 ? -1.0 : 1.0, u.curl.y < 0.0 ? -1.0 : 1.0);
+    return uv * (u.sheet.xy + 2.0 * margin);
 }
 
 // Distance outside the rounded outline.
@@ -88,71 +98,39 @@ static float outline(float2 q, float2 size, float r) {
     return length(max(a, 0.0)) + min(max(a.x, a.y), 0.0) - r;
 }
 
-// MARK: The sheet, dropped onto the page along the light
+// MARK: Its shadow
 
-struct Drop {
+struct Shade {
     float4 position [[position]];
     float2 q;
     float z;
-    float turn;
 };
 
-vertex Drop drop_vertex(uint vid [[vertex_id]], constant Uniforms &u [[buffer(0)]]) {
-    float2 q = onSheet(vid, u);
+// The sheet laid on the page along the light. Past its outline the nearest point of the sheet
+// carries on, flat: room for the soft edge.
+vertex Shade shade_vertex(uint vid [[vertex_id]], constant Uniforms &u [[buffer(0)]]) {
+    float2 q = onSheet(vid, u.sheet.w, u);
+    float2 half_ = 0.5 * u.sheet.xy - u.sheet.z;
+    float2 c = clamp(q, -half_, half_), out = q - c;
+    float2 near = c + out * min(1.0, u.sheet.z / max(length(out), 1e-3));
     float turn;
-    float3 p = placed(q, u, turn);
+    float3 p = placed(near, u, turn);
     const float3 L = float3(-0.35, -0.55, 0.75);
-    float2 at = p.xy - L.xy / L.z * max(p.z, 0.0);
-    return { float4(at.x * 2.0 / u.view.x, -at.y * 2.0 / u.view.y, 0.5, 1.0), q, p.z, turn };
+    float z = max(p.z, 0.0);
+    float2 rest = q - near;
+    float2 at = p.xy - L.xy / L.z * z + float2(dot(u.row0.xy, rest), dot(u.row1.xy, rest));
+    return { float4(at.x * 2.0 / u.view.x, -at.y * 2.0 / u.view.y, 0.999, 1.0), q, z };
 }
 
-fragment float4 drop_fragment(Drop in [[stage_in]], constant Uniforms &u [[buffer(0)]]) {
-    float e = outline(in.q, u.sheet.xy, u.sheet.z);
-    float a = saturate(0.5 - e / max(fwidth(e), 1e-4));
-    if (a <= 0.0) { discard_fragment(); }
-    // Coverage, height, and the lifted part alone, which also shades the sheet under it.
-    return float4(a, a * max(in.z, 0.0), a * smoothstep(1.2, 5.0, in.z) * step(0.5, in.turn), 1.0);
-}
+// An edge as soft as `s` wide.
+static float soft(float e, float s) { return smoothstep(1.7 * s, -1.7 * s, e); }
 
-// How much light a point `h` below what covers it loses: sharp near, wide far.
-static float covered(texture2d<float> drop, sampler s, float2 uv, float2 perPoint, float radius, int channel) {
-    float sum = 0.0;
-    // Even steps round a sunflower: no noise, so nothing crawls from frame to frame.
-    float lod = max(log2(radius * 0.55 * perPoint.x * drop.get_width()), 0.0);
-    for (int i = 0; i < 28; i++) {
-        float r = sqrt((float(i) + 0.5) / 28.0) * radius, a = float(i) * 2.39996;
-        sum += drop.sample(s, uv + float2(cos(a), sin(a)) * r * perPoint, level(lod))[channel];
-    }
-    return sum / 28.0;
-}
-
-struct Page {
-    float4 position [[position]];
-    float2 uv;
-};
-
-vertex Page page_vertex(uint vid [[vertex_id]]) {
-    float2 uv = float2((vid << 1) & 2, vid & 2);
-    return { float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.999, 1.0), uv };
-}
-
-fragment float4 page_fragment(Page in [[stage_in]], texture2d<float> drop [[texture(0)]], sampler s [[sampler(0)]],
-                              constant Uniforms &u [[buffer(0)]]) {
-    float2 pt = 1.0 / u.view.xy;
-    // How high the sheet hangs hereabouts: a wide even look round, or its edge steps.
-    float c = 0.0, g = 0.0;
-    for (int i = 0; i < 20; i++) {
-        float r = sqrt((float(i) + 0.5) / 20.0) * 11.0, t = float(i) * 2.39996;
-        float4 d = drop.sample(s, in.uv + float2(cos(t), sin(t)) * r * pt, level(2.5));
-        float w = exp(-r * r / 60.0);
-        c += d.r * w;
-        g += d.g * w;
-    }
-    float h = g / (c + 0.02);
+fragment float4 shade_fragment(Shade in [[stage_in]], constant Uniforms &u [[buffer(0)]]) {
     // Stuck: a dark hairline on the side away from the light. Lifted: wide, soft and lighter.
-    float stuck = covered(drop, s, in.uv - float2(0.3, 0.5) * pt, pt, 1.3, 0) * exp(-0.55 * h);
-    float wide = covered(drop, s, in.uv, pt, 0.9 + 0.42 * h, 0) * (1.0 - exp(-0.5 * h)) / (1.0 + 0.012 * h);
-    float a = 1.0 - (1.0 - 0.42 * stuck) * (1.0 - 0.30 * wide);
+    float h = in.z;
+    float stuck = soft(outline(in.q - float2(0.3, 0.55), u.sheet.xy, u.sheet.z), 0.75) * exp(-0.6 * h);
+    float wide = soft(outline(in.q, u.sheet.xy, u.sheet.z), 0.7 + 0.36 * h) * (1.0 - exp(-0.45 * h)) / (1.0 + 0.03 * h);
+    float a = 1.0 - (1.0 - 0.42 * stuck) * (1.0 - 0.26 * wide);
     return float4(0.0, 0.0, 0.0, a * u.light.z * u.light.w);
 }
 
@@ -167,7 +145,8 @@ struct Sheet {
 };
 
 vertex Sheet sheet_vertex(uint vid [[vertex_id]], constant Uniforms &u [[buffer(0)]]) {
-    float2 q = onSheet(vid, u);
+    // A point past the cut all round, so the outline's soft edge is whole.
+    float2 q = onSheet(vid, 1.0, u);
     float turn, t;
     float3 p = placed(q, u, turn);
     const float e = 0.25;
@@ -178,14 +157,14 @@ vertex Sheet sheet_vertex(uint vid [[vertex_id]], constant Uniforms &u [[buffer(
     return { float4(ndc.x, -ndc.y, (0.5 - p.z / 2000.0) * w, w), q, p, normalize(cross(dx, dy)), turn };
 }
 
-fragment float4 sheet_fragment(constant uint &lifted [[buffer(1)]], Sheet in [[stage_in]], bool front [[front_facing]], texture2d<float> picture [[texture(0)]],
-                               texture2d<float> grain [[texture(1)]], texture2d<float> drop [[texture(2)]],
+fragment float4 sheet_fragment(Sheet in [[stage_in]], bool facing_ [[front_facing]], texture2d<float> picture [[texture(0)]],
+                               texture2d<float> grain [[texture(1)]],
                                sampler s [[sampler(0)]], sampler tiled [[sampler(1)]], constant Uniforms &u [[buffer(0)]]) {
     float e = outline(in.q, u.sheet.xy, u.sheet.z);
     float a = saturate(0.5 - e / max(fwidth(e), 1e-4));
     if (a <= 0.004) { discard_fragment(); }
-    // What has rolled over is drawn after what lies under it, so its soft edge has the sheet behind it.
-    if ((in.turn > 1.45) != (lifted == 1)) { discard_fragment(); }
+    // The grid runs backwards when one of its ways does.
+    bool front = facing_ == ((u.curl.x < 0.0) == (u.curl.y < 0.0));
     float age = u.curl2.z;
     // Real scale: fibers a fraction of a point wide, and the slow unevenness of a hand-pressed sheet.
     // Both belong to the sheet, so they bend and fall with it.
@@ -194,16 +173,6 @@ fragment float4 sheet_fragment(constant uint &lifted [[buffer(1)]], Sheet in [[s
     float3 base = normalize(in.n);
     if (base.z < 0.0) { base = -base; }
     float2 ripple = (swell.ba - 0.5) * (0.02 + 0.03 * age) + (fiber.ba - 0.5) * 0.05;
-
-    // The crease: a thin ridge, one side to the light and one away from it, the ink-free vinyl
-    // paler where it was bent.
-    float2 c0 = u.crease.xy, c1 = u.crease.zw, cd = c1 - c0;
-    float ct = dot(in.q - c0, cd) / max(dot(cd, cd), 1e-3);
-    float2 cn = normalize(float2(-cd.y, cd.x) + 1e-5);
-    float off = dot(in.q - c0, cn) + 0.8 * sin(ct * 5.0) + 0.25 * sin(ct * 17.0);
-    float run = smoothstep(0.0, 0.1, ct) * (1.0 - smoothstep(0.45, 1.0, ct)) * u.bend.w;
-    ripple += cn * run * (-off / 0.5) * exp(-off * off / 0.45) * 0.28;
-    float pale = run * exp(-off * off / 0.10);
 
     float3 n = normalize(base + float3(ripple, 0.0));
 \(PaperMetal.lightSource)
@@ -216,14 +185,21 @@ fragment float4 sheet_fragment(constant uint &lifted [[buffer(1)]], Sheet in [[s
         float bare = ink.a;
         color *= mix(float3(1.0), float3(0.992, 0.968, 0.915), age * bare);
         color *= 1.0 + (fiber.r - 0.5) * 0.05 * bare;
-        color = mix(color, float3(0.985, 0.98, 0.965), pale * 0.55);
-        // Darker in its own hue, lighter toward white: a cream pushed past 1 turns yellow. In the
-        // air light also comes off the page, so no side goes to mud.
-        color = lit <= 1.0 ? color * mix(1.0, max(lit, 0.62), 0.85) : mix(color, float3(1.0), (lit - 1.0) * 1.6 * bare);
-        // What the lift above it keeps from the light.
-        float2 at = in.p.xy / u.view.xy + 0.5;
-        float over = covered(drop, s, at, 1.0 / u.view.xy, 3.2, 2);
-        color *= 1.0 - 0.34 * over * (1.0 - smoothstep(0.4, 2.5, in.p.z)) * (1.0 - smoothstep(0.2, 0.9, in.turn));
+        // Less light, not another color: what the lamp loses the room gives back, a little cool, so
+        // cream never turns khaki. More light goes toward white, or cream clips to yellow.
+        float dim = 1.0 - min(lit, 1.0);
+        color *= 1.0 - 0.62 * dim;
+        color = mix(color, dot(color, float3(0.30, 0.59, 0.11)) * float3(0.985, 0.995, 1.02), min(1.5 * dim, 0.6) * bare);
+        color = mix(color, float3(1.0), max(lit - 1.0, 0.0) * 1.6 * bare);
+        // What a roll above it keeps from the light: the sheet folded back on itself, looked up
+        // where it now hangs.
+        if (u.curl2.x > 1.6 && u.curl.w > 0.0) {
+            float R = 1.0 / u.curl.w;
+            float2 at = in.q + float2(-0.35, -0.55) / 0.75 * 2.0 * R;
+            float past = dot(at, u.curl.xy) - u.curl.z;
+            float2 hangs = at + u.curl.xy * (M_PI_F * R - 2.0 * past);
+            color *= 1.0 - 0.32 * soft(outline(hangs, u.sheet.xy, u.sheet.z), 0.5 * R) * (1.0 - smoothstep(0.2, 0.9, in.turn));
+        }
         // The room in a satin surface: a broad window, broken by the ripples, stronger where the
         // sheet turns to it.
         float3 r = reflect(float3(0.0, 0.0, -1.0), n);
@@ -236,8 +212,7 @@ fragment float4 sheet_fragment(constant uint &lifted [[buffer(1)]], Sheet in [[s
         float glue = 0.6 * swell.r + 0.4 * fiber.g;
         color = float3(0.865, 0.855, 0.825) * (0.93 + 0.14 * glue);
         color *= mix(1.0, lit, 1.5);
-        float inside = 1.0 - smoothstep(0.0, 7.0, -e);
-        color *= mix(0.72, 1.0, max(inside, smoothstep(1.7, 2.9, in.turn)));
+        color *= mix(0.72, 1.0, max(1.0 - smoothstep(0.0, 7.0, -e), smoothstep(1.7, 2.9, in.turn)));
     }
     // The cut: the sheet's own thickness, bright toward the light and dark away from it.
     float2 g = normalize(float2(dfdx(e), dfdy(e)) + 1e-6);
@@ -245,7 +220,7 @@ fragment float4 sheet_fragment(constant uint &lifted [[buffer(1)]], Sheet in [[s
     float facing = dot(g, normalize(float2(-0.35, -0.55)));
     color = mix(color, color * (facing > 0.0 ? 1.0 + 0.05 * facing : 1.0 + 0.20 * facing), cut);
     // A darker room dims the same sticker, a little more in the blue: never a grey one.
-    color *= mix(float3(0.865, 0.845, 0.815), float3(1.0), u.view.w);
+    color *= mix(float3(0.80, 0.785, 0.76), float3(1.0), u.view.w);
     a *= u.light.w;
     return float4(saturate(color) * a, a);
 }

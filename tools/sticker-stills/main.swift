@@ -1,5 +1,7 @@
 // Still frames of the notice sticker, drawn by the app's own shader without a simulator.
-// swiftc PaperMetal.swift NoticeStickerShader.swift main.swift -o stills && ./stills <out folder>
+// swiftc PaperMetal.swift NoticeStickerShader.swift NoticeStickerMotion.swift main.swift -o draw && ./draw <out folder>
+// Stills, strips of frames, and a film at 120 frames a second.
+import AVFoundation
 import AppKit
 import Metal
 import simd
@@ -126,25 +128,21 @@ struct SystemRandomNumberGeneratorSeeded: RandomNumberGenerator {
     }
 }
 
-func pipeline(_ v: String, _ f: String, _ format: MTLPixelFormat, samples: Int, max: Bool = false) throws -> MTLRenderPipelineState {
+func pipeline(_ v: String, _ f: String) throws -> MTLRenderPipelineState {
     let d = MTLRenderPipelineDescriptor()
     d.vertexFunction = library.makeFunction(name: v)
     d.fragmentFunction = library.makeFunction(name: f)
-    d.rasterSampleCount = samples
+    d.rasterSampleCount = 4
+    d.depthAttachmentPixelFormat = .depth32Float
     let c = d.colorAttachments[0]!
-    c.pixelFormat = format
+    c.pixelFormat = .bgra8Unorm
     c.isBlendingEnabled = true
-    if max { c.rgbBlendOperation = .max; c.alphaBlendOperation = .max }
     c.sourceRGBBlendFactor = .one; c.sourceAlphaBlendFactor = .one
-    c.destinationRGBBlendFactor = max ? .one : .oneMinusSourceAlpha
-    c.destinationAlphaBlendFactor = max ? .one : .oneMinusSourceAlpha
-    if !max { d.depthAttachmentPixelFormat = .depth32Float }
+    c.destinationRGBBlendFactor = .oneMinusSourceAlpha; c.destinationAlphaBlendFactor = .oneMinusSourceAlpha
     return try device.makeRenderPipelineState(descriptor: d)
 }
 
-let dropPipe = try pipeline("drop_vertex", "drop_fragment", .rgba16Float, samples: 1, max: true)
-let pagePipe = try pipeline("page_vertex", "page_fragment", .bgra8Unorm, samples: 4)
-let sheetPipe = try pipeline("sheet_vertex", "sheet_fragment", .bgra8Unorm, samples: 4)
+let shadePipe = try pipeline("shade_vertex", "shade_fragment"), sheetPipe = try pipeline("sheet_vertex", "sheet_fragment")
 var indices: [UInt16] = []
 for row in 0..<(NoticeStickerMesh.rows - 1) { for col in 0..<(NoticeStickerMesh.columns - 1) {
     let i = UInt16(row * NoticeStickerMesh.columns + col), r = i + 1, d = i + UInt16(NoticeStickerMesh.columns)
@@ -180,117 +178,147 @@ func page(dark: Bool) -> CGContext {
     }
 }
 
-func turn(x: Float, y: Float, z: Float, at: SIMD3<Float>) -> (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>) {
-    let q = simd_quatf(angle: z, axis: [0, 0, 1]) * simd_quatf(angle: y, axis: [0, 1, 0]) * simd_quatf(angle: x, axis: [1, 0, 0])
-    let m = simd_float3x3(q)
-    func row(_ i: Int) -> SIMD4<Float> { SIMD4(m[0][i], m[1][i], m[2][i], at[i]) }
-    return (row(0), row(1), row(2))
-}
+let w = Int(area.width * scale), h = Int(area.height * scale)
+let color = target(.bgra8Unorm, w, h), ms = target(.bgra8Unorm, w, h, samples: 4), depth = target(.depth32Float, w, h, samples: 4)
+let pages = [false: page(dark: false), true: page(dark: true)]
+var gpu: [Double] = []
 
-func render(_ name: String, dark: Bool, _ change: (inout NoticeStickerUniforms) -> Void) throws {
-    let w = Int(area.width * scale), h = Int(area.height * scale)
-    let mid = SIMD3<Float>(Float(cardMiddle.x - area.width / 2), Float(cardMiddle.y - area.height / 2), 0)
-    let level = turn(x: 0, y: 0, z: -0.008, at: mid)
-    var u = NoticeStickerUniforms(
-        view: SIMD4(Float(area.width), Float(area.height), 900, dark ? 0 : 1),
-        sheet: SIMD4(Float(card.width), Float(card.height), Float(radius), Float(border)),
-        curl: SIMD4(0.7, -0.7, 1000, 0), curl2: SIMD4(0, 0.25, 0, 1), bend: SIMD4(1, 0, 0, 0), crease: SIMD4(0, 0, 1, 0),
-        row0: level.0, row1: level.1, row2: level.2, light: SIMD4(-0.1, -0.12, dark ? 1.6 : 1, 1)
-    )
-    change(&u)
-    let color = target(.bgra8Unorm, w, h), ms = target(.bgra8Unorm, w, h, samples: 4), depth = target(.depth32Float, w, h, samples: 4)
-    let drop = target(.rgba16Float, w / 2, h / 2, mips: true)
-    let back = page(dark: dark)
-    color.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: back.data!, bytesPerRow: back.bytesPerRow)
+/// One frame over the page, into `pixels` (BGRA, `row` bytes a row).
+func render(_ uniforms: NoticeStickerUniforms?, dark: Bool, into pixels: UnsafeMutablePointer<UInt8>, row: Int) {
+    let back = pages[dark]!
+    for y in 0..<h { memcpy(pixels + y * row, back.data! + y * back.bytesPerRow, w * 4) }
+    guard var u = uniforms else { return }
     let size = MemoryLayout<NoticeStickerUniforms>.stride
     let cb = queue.makeCommandBuffer()!
-    let p0 = MTLRenderPassDescriptor()
-    p0.colorAttachments[0].texture = drop; p0.colorAttachments[0].loadAction = .clear; p0.colorAttachments[0].storeAction = .store
-    p0.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-    var enc = cb.makeRenderCommandEncoder(descriptor: p0)!
-    enc.setRenderPipelineState(dropPipe)
-    enc.setVertexBytes(&u, length: size, index: 0); enc.setFragmentBytes(&u, length: size, index: 0)
-    enc.drawIndexedPrimitives(type: .triangle, indexCount: indices.count, indexType: .uint16, indexBuffer: indexBuffer, indexBufferOffset: 0)
-    enc.endEncoding()
-    let blit = cb.makeBlitCommandEncoder()!
-    blit.generateMipmaps(for: drop); blit.endEncoding()
-    // Over nothing, as in the app's transparent layer; laid on the page below.
-    let over = target(.bgra8Unorm, w, h)
-    let p1 = MTLRenderPassDescriptor()
-    p1.colorAttachments[0].texture = ms; p1.colorAttachments[0].resolveTexture = over
-    p1.colorAttachments[0].loadAction = .clear; p1.colorAttachments[0].storeAction = .multisampleResolve
-    p1.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-    p1.depthAttachment.texture = depth; p1.depthAttachment.loadAction = .clear; p1.depthAttachment.storeAction = .dontCare
-    enc = cb.makeRenderCommandEncoder(descriptor: p1)!
+    let pass = MTLRenderPassDescriptor()
+    pass.colorAttachments[0].texture = ms; pass.colorAttachments[0].resolveTexture = color
+    pass.colorAttachments[0].loadAction = .clear; pass.colorAttachments[0].storeAction = .multisampleResolve
+    pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+    pass.depthAttachment.texture = depth; pass.depthAttachment.loadAction = .clear; pass.depthAttachment.storeAction = .dontCare
+    let enc = cb.makeRenderCommandEncoder(descriptor: pass)!
     enc.setVertexBytes(&u, length: size, index: 0); enc.setFragmentBytes(&u, length: size, index: 0)
     enc.setFragmentSamplerState(clamp, index: 0); enc.setFragmentSamplerState(tiled, index: 1)
-    enc.setRenderPipelineState(pagePipe); enc.setDepthStencilState(depthOff)
-    enc.setFragmentTexture(drop, index: 0)
-    enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-    enc.setRenderPipelineState(sheetPipe); enc.setDepthStencilState(depthOn)
+    enc.setFragmentTexture(front, index: 0); enc.setFragmentTexture(fibers, index: 1)
     enc.setFrontFacing(.clockwise)
-    enc.setFragmentTexture(front, index: 0); enc.setFragmentTexture(fibers, index: 1); enc.setFragmentTexture(drop, index: 2)
-    for part: UInt32 in [0, 1] {
-        var lifted = part
-        enc.setFragmentBytes(&lifted, length: 4, index: 1)
+    for (pipe, state) in [(shadePipe, depthOff), (sheetPipe, depthOn)] {
+        enc.setRenderPipelineState(pipe); enc.setDepthStencilState(state)
         enc.drawIndexedPrimitives(type: .triangle, indexCount: indices.count, indexType: .uint16, indexBuffer: indexBuffer, indexBufferOffset: 0)
     }
     enc.endEncoding()
     cb.commit(); cb.waitUntilCompleted()
     if let e = cb.error { print("GPU error", e) }
+    gpu.append((cb.gpuEndTime - cb.gpuStartTime) * 1000)
     var top = [UInt8](repeating: 0, count: w * h * 4)
-    over.getBytes(&top, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
-    let b = back.data!.assumingMemoryBound(to: UInt8.self)
-    for y in 0..<h { for x in 0..<w {
-        let i = (y * w + x) * 4, j = y * back.bytesPerRow + x * 4, a = Int(top[i + 3])
-        for k in 0..<3 { b[j + k] = UInt8(min(255, Int(top[i + k]) + Int(b[j + k]) * (255 - a) / 255)) }
-        b[j + 3] = 255
-    } }
-    // The words against their paper: the 2nd and 98th percentile of light round the name and line.
-    if !name.hasPrefix("4") {
-        func linear(_ v: UInt8) -> Double { let c = Double(v) / 255; return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
-        var l: [Double] = []
-        for y in Int(78 * scale)..<Int(120 * scale) { for x in Int(66 * scale)..<Int(245 * scale) {
-            let j = y * back.bytesPerRow + x * 4
-            l.append(0.0722 * linear(b[j]) + 0.7152 * linear(b[j + 1]) + 0.2126 * linear(b[j + 2]))
+    color.getBytes(&top, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+    top.withUnsafeBufferPointer { top in
+        for y in 0..<h { for x in 0..<w {
+            let i = (y * w + x) * 4, j = y * row + x * 4, a = Int(top[i + 3])
+            if a == 0 { continue }
+            for k in 0..<3 { pixels[j + k] = UInt8(min(255, Int(top[i + k]) + Int(pixels[j + k]) * (255 - a) / 255)) }
         } }
-        l.sort()
-        print(String(format: "  contrast %.1f : 1", (l[l.count * 98 / 100] + 0.05) / (l[l.count * 2 / 100] + 0.05)))
     }
-    let rep = NSBitmapImageRep(cgImage: back.makeImage()!)
-    try rep.representation(using: .png, properties: [:])!.write(to: out.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
-    print(name, dark ? "dark" : "light", String(format: "gpu %.2f ms", (cb.gpuEndTime - cb.gpuStartTime) * 1000))
 }
 
-/// The top right corner's lift, `depth` points in from the tip of the rounded corner.
-func lift(_ u: inout NoticeStickerUniforms, depth: Float, angle: Float, tightness: Float, slant: Float = -0.62) {
-    let d = SIMD2<Float>(cos(slant), sin(slant))
-    let r = Float(radius), corner = SIMD2(Float(card.width) / 2 - r, -Float(card.height) / 2 + r)
-    u.curl = SIMD4(d.x, d.y, simd_dot(corner, d) + r - depth, tightness)
-    u.curl2.x = angle
+func still(_ name: String, _ u: NoticeStickerUniforms, dark: Bool) throws {
+    let c = page(dark: dark), b = c.data!.assumingMemoryBound(to: UInt8.self)
+    render(u, dark: dark, into: b, row: c.bytesPerRow)
+    func linear(_ v: UInt8) -> Double { let c = Double(v) / 255; return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+    var l: [Double] = []
+    // The words against their paper: the 2nd and 98th percentile of light round the name and line.
+    for y in Int(78 * scale)..<Int(120 * scale) { for x in Int(66 * scale)..<Int(245 * scale) {
+        let j = y * c.bytesPerRow + x * 4
+        l.append(0.0722 * linear(b[j]) + 0.7152 * linear(b[j + 1]) + 0.2126 * linear(b[j + 2]))
+    } }
+    l.sort()
+    print(name, dark ? "dark" : "light", String(format: "contrast %.1f : 1", (l[l.count * 98 / 100] + 0.05) / (l[l.count * 2 / 100] + 0.05)))
+    let png = NSBitmapImageRep(cgImage: c.makeImage()!).representation(using: .png, properties: [:])!
+    try png.write(to: out.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
 }
 
+func motion(_ seed: UInt64, dark: Bool) -> NoticeStickerMotion {
+    NoticeStickerMotion(
+        area: SIMD2(Float(area.width), Float(area.height)), sheet: SIMD2(Float(card.width), Float(card.height)), radius: Float(radius),
+        middle: SIMD2(Float(cardMiddle.x - area.width / 2), Float(cardMiddle.y - area.height / 2)), isDark: dark, seed: seed
+    )
+}
+
+/// The film: one left alone, one thrown up, one thrown aside, and two more left alone.
+let stay = 4.0
+func shot(at t: Double, dark: Bool) -> NoticeStickerUniforms? {
+    var t = t - 0.4
+    for (n, seed) in [UInt64(11), 24, 35, 46, 57].enumerated() {
+        guard t >= 0 else { return nil }
+        let m = motion(seed, dark: dark)
+        if t < NoticeStickerMotion.pressed { return m.uniforms(.press(t), age: 0) }
+        let up = SIMD2<Float>(0, -1), aside = SIMD2<Float>(1, 0)
+        if n == 1 || n == 2 {
+            let way = n == 1 ? up : aside, start = 1.6, drag = 0.35, far: Float = n == 1 ? 58 : 150, age = m.age(at: min(t, start), of: stay)
+            if t < start { return m.uniforms(.rest, age: age) }
+            if t < start + drag {
+                let k = Float((t - start) / drag)
+                return m.uniforms(.peel(way), age: age, travel: far * k * k * (3 - 2 * k))
+            }
+            let gone = t - start - drag
+            if gone < NoticeStickerMotion.thrownTime { return m.uniforms(.thrown(way, speed: 900, gone), age: age, travel: far) }
+            t = gone - NoticeStickerMotion.thrownTime - 0.4
+            continue
+        }
+        if t < stay { return m.uniforms(.rest, age: m.age(at: t, of: stay)) }
+        if t < stay + NoticeStickerMotion.fallTime { return m.uniforms(.fall(t - stay), age: m.age(at: stay, of: stay)) }
+        t -= stay + NoticeStickerMotion.fallTime + 0.4
+    }
+    return nil
+}
+
+func film(dark: Bool) async throws {
+    let url = out.appendingPathComponent("sticker-\(dark ? "dark" : "light").mp4")
+    let writer = try AVAssetWriter(url: url, fileType: .mp4)
+    let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+        AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: w, AVVideoHeightKey: h,
+        AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 24_000_000],
+    ])
+    let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: w, kCVPixelBufferHeightKey as String: h,
+    ])
+    writer.add(input)
+    writer.startWriting()
+    writer.startSession(atSourceTime: .zero)
+    for n in 0..<Int(22.5 * 120) {
+        while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(2)) }
+        var buffer: CVPixelBuffer?
+        CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &buffer)
+        CVPixelBufferLockBaseAddress(buffer!, [])
+        render(shot(at: Double(n) / 120, dark: dark), dark: dark, into: CVPixelBufferGetBaseAddress(buffer!)!.assumingMemoryBound(to: UInt8.self),
+               row: CVPixelBufferGetBytesPerRow(buffer!))
+        CVPixelBufferUnlockBaseAddress(buffer!, [])
+        adaptor.append(buffer!, withPresentationTime: CMTime(value: CMTimeValue(n), timescale: 120))
+    }
+    input.markAsFinished()
+    await writer.finishWriting()
+    if let e = writer.error { print("film", e) }
+}
+
+/// Frames of a motion one under the other, `step` seconds apart.
+func strip(_ name: String, _ count: Int, _ frame: (Int) -> NoticeStickerUniforms) throws {
+    for n in 0..<count { try still(String(format: "strip-%@-%02d", name, n), frame(n), dark: false) }
+}
+
+try? FileManager.default.removeItem(at: out)
 try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-let mid = SIMD3<Float>(Float(cardMiddle.x - area.width / 2), Float(cardMiddle.y - area.height / 2), 0)
 for dark in [false, true] {
-    try render("1-fresh", dark: dark) { _ in }
-    try render("2-half", dark: dark) { u in
-        u.curl2.z = 0.5
-        lift(&u, depth: 17, angle: 0.75, tightness: 0.07)
-        u.bend.w = 0.35
-        u.crease = SIMD4(168, -14, 128, 24)
-    }
-    try render("3-lifted", dark: dark) { u in
-        u.curl2.z = 1
-        lift(&u, depth: 30, angle: 2.5, tightness: 0.135)
-        u.bend.w = 0.8
-        u.crease = SIMD4(164, -10, 122, 27)
-    }
-    try render("4-fall", dark: dark) { u in
-        u.curl2.z = 1
-        lift(&u, depth: 34, angle: 1.7, tightness: 0.07)
-        u.bend = SIMD4(cos(-0.5), sin(-0.5), 0.0032, 0.8)
-        u.crease = SIMD4(164, -10, 122, 27)
-        (u.row0, u.row1, u.row2) = turn(x: -0.5, y: 0.1, z: 0.13, at: mid + SIMD3(4, 44, 20))
-    }
+    let m = motion(11, dark: dark)
+    try still("1-fresh", m.uniforms(.rest, age: 0), dark: dark)
+    try still("2-oldest", m.uniforms(.rest, age: NoticeStickerMotion.oldest), dark: dark)
+    try still("3-peeled", m.uniforms(.peel(SIMD2(0, -1)), age: 0.3, travel: 40), dark: dark)
+    try still("4-fall", m.uniforms(.fall(0.30), age: NoticeStickerMotion.oldest), dark: dark)
 }
+let m = motion(11, dark: false)
+try strip("press", 8) { m.uniforms(.press(Double($0) * 0.04), age: 0) }
+try strip("fall", 8) { m.uniforms(.fall(0.04 + Double($0) * 0.06), age: NoticeStickerMotion.oldest) }
+try strip("up", 8) { m.uniforms(.peel(SIMD2(0, -1)), age: 0.3, travel: 4 + Float($0) * 12) }
+try strip("aside", 8) { m.uniforms(.peel(SIMD2(1, 0)), age: 0.3, travel: 10 + Float($0) * 45) }
+gpu.removeAll()
+try await film(dark: false)
+try await film(dark: true)
+gpu.sort()
+print(String(format: "gpu ms a frame: middle %.2f, worst of a hundred %.2f", gpu[gpu.count / 2], gpu[gpu.count * 99 / 100]))

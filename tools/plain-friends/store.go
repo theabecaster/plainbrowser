@@ -41,6 +41,20 @@ func openDB(path string) (*sql.DB, error) {
 	return db, nil
 }
 
+// openDBReadOnly opens an existing file for reading only: it makes no file and
+// runs no migration, and SQLite refuses every write.
+func openDBReadOnly(path string) (*sql.DB, error) {
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=busy_timeout(10000)&_pragma=query_only(ON)")
+	if err != nil {
+		return nil, err
+	}
+	if err := db.Ping(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return db, nil
+}
+
 // migrations are applied in order; PRAGMA user_version counts them.
 var migrations = []string{
 	// 1: protocol state and the team tables.

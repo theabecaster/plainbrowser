@@ -1039,7 +1039,7 @@ blocked Plain Team is counted and queued, and the server drops the message.
 - **Once for ever per id and account.** The same command run again, after a crash or beside the
   sending bot, queues only who is missing (`queued`). An id keeps its first text: another text
   under it is refused.
-- `--dry-run` writes nothing. A real run needs `--expect` equal to the dry run's `recipients`;
+- `--dry-run` opens the file for reading only. A real run needs `--expect` equal to the dry run's `recipients`;
   another count, or an account the server did not answer for, stops it with nothing written.
 - It goes out in the welcomes' lane, 20 a minute at most, answers first. The same command shows
   how far it is under `delivery`.

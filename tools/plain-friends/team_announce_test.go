@@ -2,6 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -196,7 +199,12 @@ func TestAnnounceLeavesOut(t *testing.T) {
 	fx.fs.mu.Lock()
 	fx.fs.deleted[deleted.id] = true
 	fx.fs.handles[review.id] = "plain.review"
-	fx.fs.devs[signedOut.id] = nil
+	// The server keeps a signed-out device in the list.
+	gone := slices.Clone(fx.fs.devs[signedOut.id])
+	for i := range gone {
+		gone[i].SignedOut, gone[i].Dormant = true, true
+	}
+	fx.fs.devs[signedOut.id] = gone
 	fx.fs.mu.Unlock()
 	fx.f.st.dropConv(proto.DMConversationID(fx.f.st.AccountID, noChat.id))
 	if err := fx.f.st.save(); err != nil {
@@ -291,5 +299,31 @@ func TestAnnounceAndTheKeptChat(t *testing.T) {
 	}
 	if fx.count(`SELECT count(*) FROM questions`) != 0 || len(fx.ai.asked) != 0 {
 		t.Fatal("a question was asked")
+	}
+}
+
+// A dry run cannot write: no file is made, SQLite refuses a write by any
+// command, and a forgotten value never swallows --dry-run.
+func TestDryRunCannotWrite(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "none.db")
+	var out, e strings.Builder
+	if code := teamMain([]string{"announce", "--dry-run", "--db", missing}, &out, &e, func(string) string { return "" }); code == 0 {
+		t.Fatal("a missing file opened")
+	}
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Fatal("a dry run made a file")
+	}
+	fx := newTeamFixture(t)
+	p := fx.welcomed(1)[0]
+	fx.deliver(p, logBody(proto.NewV4().String(), "q", "a", fx.clock.now().Unix()))
+	if _, e, code := runChats(t, fx, nil, "chats", "reply", p.id.String(), "--text", b64("x"), "--dry-run"); code == 0 {
+		t.Fatalf("a reply was written in a dry run: %s", e)
+	}
+	args := announceArgs(fx, "a", announceWords, "--expect", "1", "--operator", "--dry-run")
+	if _, e, code := runChats(t, fx, map[string]string{"PLAIN_TEAM_SERVER": fx.fs.srv.URL}, args...); code != 64 || !strings.Contains(e, "--operator needs a value") {
+		t.Fatalf("%d %s", code, e)
+	}
+	if fx.count(`SELECT count(*) FROM outbox WHERE kind IN ('announce', 'chat')`) != 0 {
+		t.Fatal("something was written")
 	}
 }

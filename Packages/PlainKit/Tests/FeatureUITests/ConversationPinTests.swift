@@ -403,7 +403,9 @@ import UIKit
         // At a hundredth of the speed the rise has only begun.
         let rising = try foot()
         #expect(abs(rising - before) < 12, "the rise begins where it was: \(rising), was \(before)")
-        #expect(shows(screen, id))
+        // An upright video with its bar is taller than what the keyboard leaves of the history: its
+        // foot is what stands over the composer (the check below).
+        if what != "video" { #expect(shows(screen, id)) }
         #expect(abs(screen.distanceFromEnd) < 0.5, "\(describe(screen))")
     }
 

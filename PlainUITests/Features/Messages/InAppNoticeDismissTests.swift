@@ -46,6 +46,50 @@ final class InAppNoticeDismissTests: XCTestCase {
         }
     }
 
+    /// A tap that lands as the sticker does was meant for the page; once it lies still, a tap opens.
+    func testATapOpensOnlyOnceItLiesStill() throws {
+        let (server, app, card) = try launch(["-PlainStickerSlow"])
+        defer { server.stop() }
+        let messages = app.descendants(matching: .any)["messages"].firstMatch
+        arrive(4)
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        let shown = Date()
+        card.tap()
+        // Else the tap came too late to say anything.
+        XCTAssertLessThan(Date().timeIntervalSince(shown), 4, "the tap was made while it arrived")
+        XCTAssertFalse(messages.waitForExistence(timeout: 1), "a tap on its way in does nothing")
+        XCTAssertTrue(card.exists)
+        arrive(99)
+        XCTAssertTrue(card.waitForNonExistence(timeout: 3))
+
+        app.terminate()
+        app.launchArguments.removeAll { $0 == "-PlainStickerSlow" }
+        app.launch()
+        XCTAssertTrue(app.webViews.staticTexts["The Quiet Page"].firstMatch.waitForExistence(timeout: 20), "the page")
+        arrive(4)
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 2))
+        card.tap()
+        XCTAssertTrue(messages.waitForExistence(timeout: 5), "a tap on it at rest opens the chat")
+    }
+
+    /// A finger already down on the page when the sticker comes under it stays the page's.
+    func testAFingerAlreadyDownStaysThePages() throws {
+        let (server, app, card) = try launch()
+        defer { server.stop() }
+        arrive(4)
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        let place = card.frame
+        arrive(99)
+        XCTAssertTrue(card.waitForNonExistence(timeout: 3))
+        DispatchQueue.global().asyncAfter(deadline: .now() + 1) { Self.post(4) }
+        // Down before the sticker, still down well after a hold would have opened the chat, then up.
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: place.maxX - 40, dy: place.midY)).press(forDuration: 3)
+        XCTAssertTrue(card.exists, "it came, and the finger neither held nor swiped it")
+        XCTAssertFalse(app.descendants(matching: .any)["inAppNotice.held"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["messages"].firstMatch.exists)
+    }
+
     private func launch(_ extra: [String] = []) throws -> (TestServer, XCUIApplication, XCUIElement) {
         let server = try TestServer()
         try server.start()
@@ -58,7 +102,9 @@ final class InAppNoticeDismissTests: XCTestCase {
         return (server, app, app.descendants(matching: .any)["inAppNotice"].firstMatch)
     }
 
-    private func arrive(_ n: Int) {
+    private func arrive(_ n: Int) { Self.post(n) }
+
+    nonisolated private static func post(_ n: Int) {
         CFNotificationCenterPostNotification(
             CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName("dev.plain.inAppNotice.\(n)" as CFString), nil, nil, true
         )

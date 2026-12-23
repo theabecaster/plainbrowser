@@ -23,6 +23,12 @@ nonisolated struct NoticeStickerMotion: Sendable {
     static let lands = 0.12
     static let smoothed = 0.36
     static let stuck = 0.45
+    #if DEBUG
+    /// `-PlainStickerSlow`: an arrival long enough for a UI test's finger to catch it.
+    static let slower: Double = ProcessInfo.processInfo.arguments.contains("-PlainStickerSlow") ? 10 : 1
+    #else
+    static let slower = 1.0
+    #endif
     static let fallTime = 0.52
     static let thrownTime = 0.24
     /// Ageing is a few short gives, not a slow slide: between them nothing is drawn.

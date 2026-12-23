@@ -245,10 +245,6 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
     private static let crossing = 0.2
     /// Caught on its way in, it is flat in this long, and its edge at the finger in as long again.
     private static let catching = 0.07
-    #if DEBUG
-    /// `-PlainStickerSlow`: an arrival long enough for a UI test's finger to catch it.
-    private static let slower: Double = ProcessInfo.processInfo.arguments.contains("-PlainStickerSlow") ? 10 : 1
-    #endif
     /// The sheet lies down again in this long.
     private static let returning = 0.22
     /// How far a finger's push gives: a sheet on a wall has nowhere to go but its own thickness.
@@ -457,11 +453,7 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
                 // Starts with the first frame that can show it: a late one skips nothing.
                 let from = start ?? time
                 s.mode = .pressing(from)
-                #if DEBUG
-                var t = (time - from) / Self.slower
-                #else
-                var t = time - from
-                #endif
+                var t = (time - from) / NoticeStickerMotion.slower
                 if let caught = s.caught {
                     t = caught.from + (NoticeStickerMotion.stuck - caught.from) * min(max(time - caught.at, 0) / Self.catching, 1)
                     if t >= NoticeStickerMotion.stuck {

@@ -102,7 +102,7 @@ The push path decides, once. The card reads the notification iOS hands the app a
 | The push is for an account signed out since | Nothing |
 | 40 messages in a group | One card, updated; one haptic |
 | Reading the card as it changes | Words cross over in place, and the time starts again |
-| Finger already coming down on a page button as the card arrives | The card has the touch from the moment it shows, so a finger can catch it on its way in (owner, 2026-12-22); a finger already down stays the page's |
+| Finger already coming down on a page button as the card arrives | The card has the touch from the moment it shows, so a finger can catch it on its way in (owner, 2026-12-22), but a tap before it lies still does nothing: it was meant for the page. A finger already down stays the page's |
 | Rotating, folding, resizing with a card up | It is placed again; to test |
 | A menu or alert is open | Card shows above; to test that it does not close the menu |
 | Text at the largest sizes | Picture goes, words stay, up to the accessibility extra-large size |

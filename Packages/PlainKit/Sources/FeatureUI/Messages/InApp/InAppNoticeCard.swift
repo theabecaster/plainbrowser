@@ -48,6 +48,11 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     private let pan = UIPanGestureRecognizer()
     private let tap = UITapGestureRecognizer()
     private var isArmed = false
+    /// When it lies still. A finger on its way to a link as the card lands must not open a chat, so a
+    /// tap that began before this does nothing; a swipe, a flick and a hold are meant for it at any
+    /// time (owner and lead, 2026-12-22).
+    private var stillAt = CFTimeInterval.infinity
+    private var isTapMeant = false
     private var isGone = false
     private var sticker: NoticeStickerFace?
     /// Which way a finger is peeling it, once it has chosen.
@@ -274,6 +279,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         guard let sticker, !Motion.prefersCrossfade else {
             // Reduce Motion: the same sticker, there and gone in a fade, and it never ages.
             if let sticker { sticker.lay(on: self, scale: scale) } else { plate.isHidden = false }
+            stillAt = CACurrentMediaTime() + Motion.crossfadeDuration
             onArrive?(nil, CACurrentMediaTime())
             alpha = 0
             UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: .allowUserInteraction) { self.alpha = 1 }
@@ -281,6 +287,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         }
         sticker.press(on: self, scale: scale, stays: stays) { [weak self] figure, began in
             guard let self, !self.isGone else { return }
+            self.stillAt = began + NoticeStickerMotion.stuck * NoticeStickerMotion.slower
             self.onArrive?(figure, began)
         }
     }
@@ -331,6 +338,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     @objc private func pressed(_ gesture: UILongPressGestureRecognizer) {
         switch gesture.state {
         case .began:
+            isTapMeant = CACurrentMediaTime() >= stillAt
             Haptic.threshold.prepare(in: self)
             onTouch?(true)
             give(at: gesture.location(in: self))
@@ -354,7 +362,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     }
 
     @objc private func tapped() {
-        guard !isGone else { return }
+        guard !isGone, isTapMeant else { return }
         onTap?()
     }
 

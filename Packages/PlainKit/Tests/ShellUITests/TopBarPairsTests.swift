@@ -426,7 +426,7 @@ struct TopBarPairsTests {
         let wanted = label.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: 44)).width
         print("PLACEHOLDER|private \(isPrivate)|wants \(wanted) has \(label.bounds.width)")
         #expect(label.adjustsFontSizeToFitWidth)
-        #expect(wanted * 0.85 <= label.bounds.width, "wants \(wanted), has \(label.bounds.width)")
+        #expect(wanted * CGFloat(FixedChoices.topBarPlaceholderMinScale) <= label.bounds.width, "wants \(wanted), has \(label.bounds.width)")
         pill.display(url: try #require(URL(string: "https://apple.com/")), notSecure: false)
         pill.layoutIfNeeded()
         #expect(!label.adjustsFontSizeToFitWidth, "an address keeps its own fitting")

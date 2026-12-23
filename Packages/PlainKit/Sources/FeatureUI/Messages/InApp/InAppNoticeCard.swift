@@ -9,7 +9,7 @@ import UIKit
 /// accessibility; `NoticeStickerFace` draws it, and nothing is drawn while it lies still. Where
 /// there is no Metal the same sticker shows as a still view.
 public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
-    public enum Leaving: Sendable { case time, thrown(velocity: CGFloat), opened, atOnce }
+    public enum Leaving: Sendable { case time, hurried, thrown(velocity: CGFloat), opened, atOnce }
 
     /// What it says. `chat` gives the picture; nil: Plain's Messages glyph and no one's name.
     public struct Content: Equatable {
@@ -309,14 +309,20 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
             isHidden = true
             return done()
         }
-        let done = Motion.ensured(within: 0.6, done)
         if let sticker, isPressedOn, !Motion.prefersCrossfade {
+            // Told when it is off the screen; the clock is for a sticker whose frames stopped.
+            var most = 0.6
+            if case .time = how { most = sticker.makeRoomToFall(from: self, scale: max(traitCollection.displayScale, 1)) }
+            let done = Motion.ensured(within: most, done)
             switch how {
             case .time: return sticker.fall(done: done)
+            // Something else needs its place: up and away, as thrown.
+            case .hurried: return sticker.throwAway(SIMD2(0, -1), speed: 0, done: done)
             case .thrown(let velocity): return sticker.throwAway(peeling ?? SIMD2(0, -1), speed: abs(velocity), done: done)
             case .opened, .atOnce: break
             }
         }
+        let done = Motion.ensured(within: 0.6, done)
         UIView.animate(
             withDuration: Motion.prefersCrossfade ? Motion.crossfadeDuration : 0.12, delay: 0, options: .beginFromCurrentState,
             animations: { self.alpha = 0 }, completion: { _ in done() }

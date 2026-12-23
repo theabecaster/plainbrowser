@@ -316,6 +316,36 @@ struct TopBarPairsTests {
         #expect(Self.same(Self.frame(browser.pill), rest), "\(Self.frame(browser.pill)) was \(rest)")
     }
 
+    /// At the accessibility text sizes the open field takes its full width before the middle: upright
+    /// from the page's edge to the clock, as wide as it was before the sheet stood in the middle
+    /// ("Browse for…", lead, 2026-12-23). Where the full width fits in the middle it stays there. What is
+    /// typed is as large as the field's height holds, never cut.
+    @Test(arguments: [landscape, portrait], [UIContentSizeCategory.extraExtraExtraLarge, .accessibilityMedium, .accessibilityExtraExtraExtraLarge])
+    func largeTextTakesTheRoom(_ size: CGSize, _ text: UIContentSizeCategory) throws {
+        let (browser, window) = try Self.host(size, corner: Self.corner(size))
+        defer { Self.tearDown(browser, in: window) }
+        window.traitOverrides.preferredContentSizeCategory = text
+        window.updateTraitsIfNeeded()
+        browser.updateTraitsIfNeeded()
+        browser.sheetUI.isLaidOutOpen = true
+        browser.updatePillRestConstraint()
+        browser.view.setNeedsLayout()
+        browser.view.layoutIfNeeded()
+        browser.layOutSearchSheet()
+        let placement = try #require(browser.sheet.placement)
+        let (card, field) = (placement.card, placement.field)
+        print("LARGE|\(Int(size.width))|\(text.rawValue)|card \(card.minX) \(card.maxX)|field \(field.minX) \(field.maxX)")
+        #expect(placement.showsCancel && card.maxX <= Self.corner(size).minX + 0.5, "clear of the clock: \(card)")
+        if size == Self.portrait, text.isAccessibilityCategory {
+            #expect(abs(field.minX - 12) <= 0.5, "from the page's edge: \(field)")
+            #expect(abs(card.maxX - (size.width - 132)) <= 0.5, "to the clock: \(card)")
+        } else {
+            #expect(abs(card.midX - size.width / 2) <= 0.5, "in the middle: \(card)")
+        }
+        let line = try #require(browser.pill.textField.font).lineHeight
+        #expect(line <= field.height, "a line of \(line) in \(field.height)")
+    }
+
     struct LoadCase: Sendable, CustomTestStringConvertible {
         let name: String
         let size: CGSize
@@ -353,6 +383,35 @@ struct TopBarPairsTests {
             Self.resize(browser, window, to: phone, wide: false)
             #expect(browser.buttonBar.pairSide == nil && browser.buttonBar.pairGroup.superview == nil)
             #expect(Self.same(Self.frame(browser.pill), before), "\(Self.frame(browser.pill)) was \(before)")
+        }
+    }
+
+    /// Opened with Plain running: the closed Duo has the system's bar, so the glass bar joins the window
+    /// again and its hidden buttons come back in the same pass. Each stands in its own slot. (The stack
+    /// view that lost Tabs' slot there, 2026-12-23, did so only in a real fold: `ButtonBar.pairGroup`.)
+    @Test(arguments: [landscape, portrait], [false, true])
+    func openingTheFoldPutsEachButtonInItsSlot(_ size: CGSize, _ animated: Bool) throws {
+        let (fresh, other) = try Self.host(size, corner: Self.corner(size))
+        let wanted = Self.frames(fresh)
+        Self.tearDown(fresh, in: other)
+        let (browser, window) = try Self.host(CGSize(width: 466, height: 678), corner: nil, wide: false)
+        defer { Self.tearDown(browser, in: window) }
+        for _ in 0..<2 {
+            for kind in PageButton.allCases { browser.buttonBar.setVisibility(.hidden, for: kind, animatesAlpha: false) }
+            browser.buttonBar.removeFromSuperview()
+            BrowserViewController.debugStatusCorner = Self.corner(size)
+            func open() {
+                Self.resize(browser, window, to: size, wide: true)
+                browser.updateBarMode()
+                for kind in PageButton.allCases { browser.buttonBar.setVisibility(.shown, for: kind, animatesAlpha: false) }
+                browser.view.layoutIfNeeded()
+            }
+            if animated { UIView.animate(withDuration: 0.2) { open() } } else { open() }
+            for (kind, frame) in Self.frames(browser) {
+                #expect(Self.same(frame, wanted[kind]!), "\(kind) \(frame), wanted \(wanted[kind]!)")
+            }
+            BrowserViewController.debugStatusCorner = nil
+            Self.resize(browser, window, to: CGSize(width: 466, height: 678), wide: false)
         }
     }
 

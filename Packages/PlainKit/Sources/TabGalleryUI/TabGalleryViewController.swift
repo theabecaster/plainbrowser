@@ -1081,11 +1081,13 @@ public final class TabGalleryViewController: UIViewController {
         let count = dataSource.takeArchiveNotice()
         guard count > 0 else { return }
         Signposts.signposter.emitEvent(Signposts.archiveNotice, "\(count)")
-        toast.show(Toast(
+        var notice = Toast(
             String(localized: "\(count) tabs archived"),
             button: Toast.Button(String(localized: "Show"), accessibilityLabel: String(localized: "Show Archived Tabs"), identifier: "archiveNotice.show"),
-            stay: .timed(FixedChoices.toastUnaskedDuration), id: "archive", swiped: { Signposts.signposter.emitEvent(Signposts.archiveNotice, "dismissed") }
-        ) { [weak self] in self?.dataSource.showArchive() }, animated: animated)
+            stay: .timed(FixedChoices.toastUnaskedDuration), id: "archive"
+        ) { [weak self] in self?.dataSource.showArchive() }
+        notice.swiped = { Signposts.signposter.emitEvent(Signposts.archiveNotice, "dismissed") }
+        toast.show(notice, animated: animated)
     }
 
     /// Offers the last close back; `count`, the tabs it took, names it ("Reopen 7 Tabs"). The

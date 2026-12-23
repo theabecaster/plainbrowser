@@ -108,6 +108,20 @@ struct ToastViewTests {
         #expect(host.words.alpha == 1)
     }
 
+    /// A closure written after `Toast(…)` is the button's, never the swipe's.
+    @Test func theButtonRunsItsActionOnce() throws {
+        let host = Host()
+        var runs = 0
+        let toast = Toast("Tab closed", button: Toast.Button("Reopen")) { runs += 1 }
+        #expect(toast.swiped == nil)
+        host.toast.show(toast)
+        let button = try #require(host.words.subviews.compactMap { $0 as? UIButton }.first)
+        button.sendActions(for: .primaryActionTriggered)
+        button.sendActions(for: .primaryActionTriggered)
+        #expect(runs == 1, "the second press is on a toast that is leaving")
+        #expect(!host.toast.isShowing)
+    }
+
     @Test func oneThatStaysComesBackAfterAnother() {
         let host = Host()
         host.toast.show(Toast("Plain closed your account", stay: .untilTouched, id: "notice"))

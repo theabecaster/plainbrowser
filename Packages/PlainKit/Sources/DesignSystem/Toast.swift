@@ -48,7 +48,7 @@ public struct Toast {
     public var id: String?
     /// What VoiceOver hears, where that is not `text`.
     public var announcement: String?
-    /// Swiped away.
+    /// Swiped away. Not in `init`: beside `action` it would take the trailing closure.
     public var swiped: (() -> Void)?
     public var action: (() -> Void)?
     /// Tells two toasts with the same words apart.
@@ -57,7 +57,7 @@ public struct Toast {
     public init(
         _ text: String, name: String? = nil, shorter: String? = nil, button: Button? = nil, menu: UIMenu? = nil,
         haptic: Haptic? = nil, stay: Stay = .timed(FixedChoices.toastDuration), id: String? = nil,
-        announcement: String? = nil, swiped: (() -> Void)? = nil, action: (() -> Void)? = nil
+        announcement: String? = nil, action: (() -> Void)? = nil
     ) {
         self.text = text
         self.name = name
@@ -68,7 +68,6 @@ public struct Toast {
         self.stay = stay
         self.id = id
         self.announcement = announcement
-        self.swiped = swiped
         self.action = action
     }
 
@@ -564,7 +563,7 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
         let stacks = toast.button != nil && !toast.text.isEmpty && traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         let isBeside = toast.button != nil && !toast.text.isEmpty && !stacks
         let chrome = Spacing.l + (isBeside ? Spacing.xs * 2 + buttonWidth : Spacing.l)
-        let room = max(1, bounds.width - chrome)
+        let room = max(1, floor(bounds.width - chrome))
         let text = toast.text.isEmpty ? .zero : wrap(toast, room: room)
         let textHeight = max(Metrics.tapTarget, ceil(text.height) + Spacing.s * 2)
         let buttonHeight = max(Metrics.tapTarget, ceil(buttonSize.height))
@@ -615,7 +614,7 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
         if label.text != text { label.text = text }
         // A hair over, so the label never breaks a line this measured whole.
         let shown = size(text, room)
-        return CGSize(width: shown.width + 1, height: shown.height)
+        return CGSize(width: min(shown.width + 1, room), height: shown.height)
     }
 }
 

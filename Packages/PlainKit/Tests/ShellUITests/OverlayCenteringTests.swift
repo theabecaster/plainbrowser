@@ -166,6 +166,9 @@ struct OverlayCenteringTests {
     @Test func lowOverTheOpenSearchOnAPhone() throws {
         let (browser, window) = try Self.host(CGSize(width: 375, height: 667), wide: false)
         defer { Self.tearDown(browser, in: window) }
+        // It starts in search.
+        browser.closeSearchSheet(animated: false)
+        browser.view.layoutIfNeeded()
         let rest = browser.pill.frame
         browser.openSearchSheet(animated: false)
         let toast = browser.tabsUI.toast

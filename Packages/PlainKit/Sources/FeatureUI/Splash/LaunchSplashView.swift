@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import BrowserCore
+import DesignSystem
 import UIKit
 
 /// The launch splash's window: above the browser's and the intro's. The first touch ends the
@@ -79,7 +80,7 @@ final class LaunchSplashView: UIView {
     private let field = CALayer()
     private let dawn = CALayer()
     private let depth = CALayer()
-    private var grain: GrainLayer?
+    private var grain: GrainLayers?
     /// The mark still in the paper (nil: the splash opens with the mark as it is).
     private let imprint: ImprintLayers?
     /// When the mark will lie flat, once the rise is scheduled.
@@ -89,27 +90,27 @@ final class LaunchSplashView: UIView {
     private let fold: FoldLayers?
 
     /// The paper's grain: its tile, repeated over the screen from the mark's corner (`SplashGrain`).
-    private final class GrainLayer: CAReplicatorLayer {
+    private final class GrainLayers {
+        let group = CAReplicatorLayer()
         private let row = CAReplicatorLayer(), tile = CALayer()
 
-        convenience init(_ picture: SplashBitmap) {
-            self.init()
+        init(_ picture: SplashBitmap) {
             tile.contents = picture.image
             // Its pixels are the screen's.
             tile.magnificationFilter = .nearest
             row.addSublayer(tile)
-            addSublayer(row)
+            group.addSublayer(row)
         }
 
         func layout(_ layout: SplashLayout) {
             let side = CGFloat(SplashGrain.side) / layout.scale, from = layout.markRect.origin
             let left = (from.x / side).rounded(.up), above = (from.y / side).rounded(.up)
-            frame = CGRect(origin: .zero, size: layout.size)
+            group.frame = CGRect(origin: .zero, size: layout.size)
             tile.frame = CGRect(x: from.x - left * side, y: from.y - above * side, width: side, height: side)
             row.instanceCount = Int(((layout.size.width - tile.frame.minX) / side).rounded(.up))
             row.instanceTransform = CATransform3DMakeTranslation(side, 0, 0)
-            instanceCount = Int(((layout.size.height - tile.frame.minY) / side).rounded(.up))
-            instanceTransform = CATransform3DMakeTranslation(0, side, 0)
+            group.instanceCount = Int(((layout.size.height - tile.frame.minY) / side).rounded(.up))
+            group.instanceTransform = CATransform3DMakeTranslation(0, side, 0)
         }
     }
 
@@ -198,8 +199,8 @@ final class LaunchSplashView: UIView {
         for layer in [field, dawn, depth] { layer.contentsGravity = .resize }
         cover.addSublayer(field)
         if let picture = art.grain {
-            let grain = GrainLayer(picture)
-            cover.addSublayer(grain)
+            let grain = GrainLayers(picture)
+            cover.addSublayer(grain.group)
             self.grain = grain
         }
         cover.addSublayer(dawn)
@@ -413,8 +414,8 @@ final class LaunchSplashView: UIView {
         dawn.add(basic("opacity", from: 1, to: 0, at: t0, duration: SplashTimeline.dawnClear * k, .easeInEaseOut), forKey: "clear")
         dawn.opacity = 0
         // The grain lies over the whole screen, the opening too: it goes while the dawn still fills that.
-        grain?.add(basic("opacity", from: 1, to: 0, at: t0, duration: SplashTimeline.dawnClear * k, .easeInEaseOut), forKey: "clear")
-        grain?.opacity = 0
+        grain?.group.add(basic("opacity", from: 1, to: 0, at: t0, duration: SplashTimeline.dawnClear * k, .easeInEaseOut), forKey: "clear")
+        grain?.group.opacity = 0
 
         // The depth: in as the dawn clears, there while the opening is small, lifting as it opens.
         let end = SplashTimeline.depthOut * k

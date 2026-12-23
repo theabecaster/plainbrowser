@@ -1049,7 +1049,8 @@ blocked Plain Team is counted and queued, and the server drops the message.
 ```json
 {"v": 1, "now": "…", "ok": true, "id": "app-store", "dry_run": false, "recipients": 41,
  "left_out": {"deleted": 2, "signed_out": 1, "review": 1, "no_chat": 0},
- "queued": 41, "accepted": true, "delivery": {"pending": 41, "sent": 0, "skipped": 0, "failed": 0}}
+ "queued": 41, "accepted": true, "delivery": {"pending": 41, "sent": 0, "skipped": 0, "failed": 0},
+ "note": "people who blocked Plain Team are counted but get nothing"}
 ```
 
 ### Flagged AI answers: `plain-team flags`, `plain-team eval add-from` (2026-12-10, tfd-guard)

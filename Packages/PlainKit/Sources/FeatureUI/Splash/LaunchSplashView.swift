@@ -27,8 +27,8 @@ final class SplashViewController: UIViewController {
     let splash: LaunchSplashView
     private var lightStatusBar: Bool
 
-    init(art: SplashArt, fold: SplashFoldArt?) {
-        splash = LaunchSplashView(art: art, fold: fold)
+    init(art: SplashArt, fold: SplashFoldArt?, imprint: SplashImprintArt? = nil) {
+        splash = LaunchSplashView(art: art, fold: fold, imprint: imprint)
         lightStatusBar = art.theme.statusBarIsLight
         super.init(nibName: nil, bundle: nil)
     }
@@ -58,12 +58,17 @@ final class SplashViewController: UIViewController {
 ///
 /// Layers (bottom to top), all in `cover`, which is what the iris scales:
 /// - `field`: the icon's background, stretched over the screen;
+/// - `grain`: the paper's grain on it, one tile laid side by side;
 /// - `dawn`: the dawn in the window;
 /// - `depth`: the opening's shadow and lit rim (the iris only; `SplashIrisArt`);
 /// - `mark`: the ring, the stem and the fold, on the pixel grid.
 ///
 /// When the splash folds, the fold's layers (`FoldLayers`) lie under `mark`, which waits hidden:
 /// the corner flat, then turning over (`playFold`), then `mark` in their place.
+///
+/// When it opens with the imprint (`ImprintLayers`), the dawn and the fold's pictures wait clear and
+/// the light on the pressed-up paper lies over them, until the mark bursts through (`playRise`).
+/// The field and its grain never change.
 final class LaunchSplashView: UIView {
     let art: SplashArt
     private(set) var layout: SplashLayout?
@@ -74,9 +79,53 @@ final class LaunchSplashView: UIView {
     private let field = CALayer()
     private let dawn = CALayer()
     private let depth = CALayer()
+    private var grain: GrainLayer?
+    /// The mark still in the paper (nil: the splash opens with the mark as it is).
+    private let imprint: ImprintLayers?
+    /// When the mark will lie flat, once the rise is scheduled.
+    private var landing: CFTimeInterval?
     private let mark = CALayer()
     /// The fold before the dive (nil when its pictures missed the first frame, or Reduce Motion).
     private let fold: FoldLayers?
+
+    /// The paper's grain: its tile, repeated over the screen from the mark's corner (`SplashGrain`).
+    private final class GrainLayer: CAReplicatorLayer {
+        private let row = CAReplicatorLayer(), tile = CALayer()
+
+        convenience init(_ picture: SplashBitmap) {
+            self.init()
+            tile.contents = picture.image
+            // Its pixels are the screen's.
+            tile.magnificationFilter = .nearest
+            row.addSublayer(tile)
+            addSublayer(row)
+        }
+
+        func layout(_ layout: SplashLayout) {
+            let side = CGFloat(SplashGrain.side) / layout.scale, from = layout.markRect.origin
+            let left = (from.x / side).rounded(.up), above = (from.y / side).rounded(.up)
+            frame = CGRect(origin: .zero, size: layout.size)
+            tile.frame = CGRect(x: from.x - left * side, y: from.y - above * side, width: side, height: side)
+            row.instanceCount = Int(((layout.size.width - tile.frame.minX) / side).rounded(.up))
+            row.instanceTransform = CATransform3DMakeTranslation(side, 0, 0)
+            instanceCount = Int(((layout.size.height - tile.frame.minY) / side).rounded(.up))
+            instanceTransform = CATransform3DMakeTranslation(0, side, 0)
+        }
+    }
+
+    /// The light on the mark pressed up from under the paper.
+    private final class ImprintLayers {
+        let frame: CGRect
+        let leaves: Double
+        let shade = CALayer(), sheen = CALayer()
+
+        init(_ art: SplashImprintArt, theme: SplashTheme) {
+            frame = art.pictures.frame
+            leaves = SplashImprintArt.sheenLeaves(theme)
+            shade.contents = art.pictures.shade
+            sheen.contents = art.pictures.sheen
+        }
+    }
 
     /// The fold's layers: the mark without its fold, the fold's contact shadow, and the corner
     /// turning about the crease, paper in front and coral behind (`SplashFoldArt`). In `group`, so
@@ -132,9 +181,11 @@ final class LaunchSplashView: UIView {
         }
     }
 
-    init(art: SplashArt, fold: SplashFoldArt?) {
+    /// `imprint`: only with the fold's pictures, for it is the mark with its corner flat.
+    init(art: SplashArt, fold: SplashFoldArt?, imprint: SplashImprintArt? = nil) {
         self.art = art
         self.fold = fold.map(FoldLayers.init)
+        self.imprint = fold == nil ? nil : imprint.map { ImprintLayers($0, theme: art.theme) }
         super.init(frame: .zero)
         isUserInteractionEnabled = false
         isAccessibilityElement = false
@@ -144,10 +195,15 @@ final class LaunchSplashView: UIView {
         dawn.contents = art.view.image
         mark.contents = art.mark.image
         depth.opacity = 0
-        for layer in [field, dawn, depth] {
-            layer.contentsGravity = .resize
-            cover.addSublayer(layer)
+        for layer in [field, dawn, depth] { layer.contentsGravity = .resize }
+        cover.addSublayer(field)
+        if let picture = art.grain {
+            let grain = GrainLayer(picture)
+            cover.addSublayer(grain)
+            self.grain = grain
         }
+        cover.addSublayer(dawn)
+        cover.addSublayer(depth)
         if let fold = self.fold {
             cover.addSublayer(fold.group)
             // Hidden until the corner has landed.
@@ -155,6 +211,11 @@ final class LaunchSplashView: UIView {
         }
         mark.contentsGravity = .resize
         cover.addSublayer(mark)
+        if let imprint = self.imprint {
+            cover.addSublayer(imprint.shade)
+            cover.addSublayer(imprint.sheen)
+            for track in riseTracks { track.layer.opacity = Float(track.value(0)) }
+        }
         layer.addSublayer(cover)
     }
 
@@ -180,6 +241,58 @@ final class LaunchSplashView: UIView {
         dawn.frame = next.viewRect
         mark.frame = next.tileRect
         fold?.layout(next, scale: art.scale)
+        grain?.layout(next)
+        if let imprint {
+            let frame = imprint.frame.offsetBy(dx: next.markRect.minX, dy: next.markRect.minY)
+            imprint.shade.frame = frame
+            imprint.sheen.frame = frame
+        }
+        CATransaction.commit()
+    }
+
+    // MARK: The rise
+
+    /// The mark is still in the paper.
+    var hasImprint: Bool { imprint != nil }
+
+    private typealias RiseTrack = (layer: CALayer, value: (Double) -> Double)
+
+    /// What changes as the mark comes up, by the seconds since its start: opacities alone.
+    private var riseTracks: [RiseTrack] {
+        guard let imprint, let fold else { return [] }
+        let leaves = imprint.leaves
+        func color(_ rank: Double) -> (Double) -> Double { { StartReliefMotion.through(SplashRise.pose(at: $0).cover, rank: rank) } }
+        return [
+            (imprint.shade, { SplashRise.pose(at: $0).relief }),
+            (imprint.sheen, { let pose = SplashRise.pose(at: $0); return pose.relief * (1 - leaves * pose.cover) }),
+            (fold.front, color(SplashRise.corner)),
+            (fold.base, color(SplashRise.ring)),
+            (dawn, color(SplashRise.dawn)),
+            // Under the corner's paper side, and coral: not there until that covers it.
+            (fold.back, { $0 >= SplashRise.duration ? 1 : 0 }),
+        ]
+    }
+
+    /// The mark bursts up out of the paper from `start`, scheduled whole on the render server. It
+    /// ends as the splash's still first frame, its corner flat.
+    func playRise(at start: CFTimeInterval, slow k: Double) {
+        guard imprint != nil, landing == nil else { return }
+        let length = SplashRise.duration * k
+        landing = start + length
+        let steps = 24
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for track in riseTracks {
+            let rise = CAKeyframeAnimation(keyPath: "opacity")
+            rise.values = (0...steps).map { track.value(SplashRise.duration * Double($0) / Double(steps)) }
+            rise.calculationMode = .linear
+            rise.beginTime = start
+            rise.duration = length
+            rise.fillMode = .backwards
+            rise.preferredFrameRateRange = Self.frameRate
+            track.layer.add(rise, forKey: "rise")
+            track.layer.opacity = Float(track.value(SplashRise.duration))
+        }
         CATransaction.commit()
     }
 
@@ -252,14 +365,23 @@ final class LaunchSplashView: UIView {
 
     var hasIrisArt: Bool { depth.contents != nil }
 
-    /// Swaps the Core Animation splash for the renderer's identical first frame, in one transaction.
+    /// Swaps the Core Animation splash for the renderer's identical first frame, in one transaction; while
+    /// the mark still rises, at its landing.
     func show(_ renderer: SplashRenderer) {
         let begin = CACurrentMediaTime()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer.addSublayer(renderer.layer)
         renderer.presentFirstFrame()
-        cover.isHidden = true
+        if let landing, landing > begin {
+            // Its first frame is the mark landed: seen from the landing on, in one frame, as the
+            // fold's own swap is.
+            renderer.layer.add(hold("opacity", 0, from: begin, until: landing), forKey: "landing")
+            cover.add(hold("opacity", 1, from: begin, until: landing), forKey: "landing")
+            cover.opacity = 0
+        } else {
+            cover.isHidden = true
+        }
         CATransaction.commit()
         renderer.noteSwap(CACurrentMediaTime() - begin)
     }
@@ -290,6 +412,9 @@ final class LaunchSplashView: UIView {
 
         dawn.add(basic("opacity", from: 1, to: 0, at: t0, duration: SplashTimeline.dawnClear * k, .easeInEaseOut), forKey: "clear")
         dawn.opacity = 0
+        // The grain lies over the whole screen, the opening too: it goes while the dawn still fills that.
+        grain?.add(basic("opacity", from: 1, to: 0, at: t0, duration: SplashTimeline.dawnClear * k, .easeInEaseOut), forKey: "clear")
+        grain?.opacity = 0
 
         // The depth: in as the dawn clears, there while the opening is small, lifting as it opens.
         let end = SplashTimeline.depthOut * k

@@ -44,6 +44,7 @@ struct Uniforms {
     float4 back2;
     float4 back3;
     float4 shadeColor; // the rim's shadow on the sheet
+    float4 grain;      // the paper's grain: tile origin.xy, tiles per point, strength
 };
 
 // How much of a pixel `px` wide the folded flap covers at q (from the ring's centre): q is on the
@@ -100,12 +101,19 @@ vertex SheetOut sheet_vertex(uint vid [[vertex_id]], const device float4 *mesh [
 
 fragment float4 sheet_fragment(SheetOut in [[stage_in]], bool front [[front_facing]],
                                texture2d<float> mark [[texture(0)]], texture2d<float> field [[texture(1)]],
-                               sampler smooth [[sampler(0)]], sampler exact [[sampler(1)]], sampler stretch [[sampler(2)]],
+                               texture2d<float> paper [[texture(2)]], sampler smooth [[sampler(0)]], sampler exact [[sampler(1)]], sampler stretch [[sampler(2)]],
                                constant Uniforms &u [[buffer(0)]]) {
     float2 q = in.at - u.hole.xy;
     float rho = length(q), r0 = u.hole.z;
     float2 muv = (in.at - u.tile.xy) / u.tile.zw;
     float3 f = field.sample(stretch, in.at / u.view.zw).rgb;
+    if (u.grain.w > 0.0) {
+        // The grain over the field, as Core Animation lays the same tile: its own texels while still.
+        constexpr sampler texels(address::repeat, filter::nearest), between(address::repeat, filter::linear);
+        float2 guv = (in.at - u.grain.xy) * u.grain.z;
+        float4 g = u.shade.w > 0.5 ? paper.sample(texels, guv) : paper.sample(between, guv, level(0.0));
+        f = saturate(f * (1.0 - g.a * u.grain.w) + g.rgb * u.grain.w);
+    }
     if (u.shade.w > 0.5) {
         // Nothing has moved: the pictures' own texels and edges, as Core Animation composes them.
         float4 m = mark.sample(exact, muv);

@@ -123,6 +123,7 @@ public enum AppIcons {
         defer { Signposts.signposter.endInterval(Signposts.appIconChange, interval) }
         do {
             try await UIApplication.shared.setAlternateIconName(choice.alternateIconName)
+            LaunchSplash.prepare(for: choice, scale: UITraitCollection.current.displayScale)
             NotificationCenter.default.post(name: didChange, object: nil)
             return true
         } catch {

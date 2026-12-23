@@ -1,18 +1,17 @@
 import Accelerate
 import CoreGraphics
-import DesignSystem
 import Foundation
 
 /// Makes the pictures of the start screen's relief: what the one light (`PaperLight`) does to paper
 /// pressed up from below by a shape. Made once per look and size, off the main thread; in the motion
 /// only their opacity changes. No UIKit, so tests render it on macOS.
-nonisolated enum StartReliefArt {
+package nonisolated enum StartReliefArt {
     /// Room around a shape for its soft foot, in points.
-    static let margin: CGFloat = 12
+    package static let margin: CGFloat = 12
 
     /// What a shape presses into the paper, drawn in order, in points of the part's own box. Levels:
     /// 1 is the ring's height.
-    enum Stamp: @unchecked Sendable {
+    package enum Stamp: @unchecked Sendable {
         case fill(CGPath, level: CGFloat)
         case stroke(CGPath, width: CGFloat, level: CGFloat)
         /// A round hill: the sun.
@@ -22,24 +21,30 @@ nonisolated enum StartReliefArt {
     }
 
     /// How a shape's edge falls to the paper, in points and in heights.
-    struct Wall: Sendable {
-        var fine: CGFloat, soft: CGFloat, wide: CGFloat
-        var gain: Float, foot: Float, height: Float
+    package struct Wall: Sendable {
+        package var fine: CGFloat, soft: CGFloat, wide: CGFloat
+        package var gain: Float, foot: Float, height: Float
 
-        static let mark = Wall(fine: 0.5, soft: 4.0 / 3, wide: 3, gain: 1, foot: 1, height: 1)
-        static let button = Wall(fine: 1.7 / 3, soft: 5.0 / 3, wide: 3, gain: 1, foot: 1, height: 1.15)
+        package static let mark = Wall(fine: 0.5, soft: 4.0 / 3, wide: 3, gain: 1, foot: 1, height: 1)
+        package static let button = Wall(fine: 1.7 / 3, soft: 5.0 / 3, wide: 3, gain: 1, foot: 1, height: 1.15)
         /// Thin lines lose height to the softening; they get it back, up to flat tops.
-        static let symbols = Wall(fine: 0.4, soft: 0.8, wide: 2, gain: 1.25, foot: 1.06, height: 0.85)
+        package static let symbols = Wall(fine: 0.4, soft: 0.8, wide: 2, gain: 1.25, foot: 1.06, height: 0.85)
     }
 
     /// One part: its box in points, where the box lies on the sheet (for the grain), and its shape.
-    struct Part: Sendable {
-        var frame: CGRect
-        var stamps: [Stamp]
-        var wall: Wall
+    package struct Part: Sendable {
+        package var frame: CGRect
+        package var stamps: [Stamp]
+        package var wall: Wall
+
+        package init(frame: CGRect, stamps: [Stamp], wall: Wall) {
+            self.frame = frame
+            self.stamps = stamps
+            self.wall = wall
+        }
 
         /// What the pictures cover: the box and its margin, on whole pixels.
-        func pictureFrame(scale: CGFloat) -> CGRect {
+        package func pictureFrame(scale: CGFloat) -> CGRect {
             let r = frame.insetBy(dx: -StartReliefArt.margin, dy: -StartReliefArt.margin)
             let x = (r.minX * scale).rounded(.down), y = (r.minY * scale).rounded(.down)
             return CGRect(
@@ -50,30 +55,30 @@ nonisolated enum StartReliefArt {
     }
 
     /// One paper under the light.
-    struct Look: Sendable, Hashable {
-        var sheet: PaperTexture.Sheet
+    package struct Look: Sendable, Hashable {
+        package var sheet: PaperTexture.Sheet
         /// The paper's color, 0 to 1.
-        var paper: SIMD3<Float>
+        package var paper: SIMD3<Float>
         /// How fast each channel falls in shade, and in the foot of a wall. On warm paper the shade
         /// is warm: blue falls first, as in the paper's own fibres.
-        var shade: SIMD3<Float>, foot: SIMD3<Float>
+        package var shade: SIMD3<Float>, foot: SIMD3<Float>
         /// The lit edge's color and strength. Night paper needs a sheen to show one at all.
-        var sheen: SIMD3<Float>, sheenGain: Float
+        package var sheen: SIMD3<Float>, sheenGain: Float
         /// How much the paper's fibres catch the light where it is stretched over the shape.
-        var fibre: Float
+        package var fibre: Float
         /// How much of the lit edge goes as the color comes in.
-        var sheenLeaves: Double
+        package var sheenLeaves: Double
 
-        static let day = Look(
+        package static let day = Look(
             sheet: .day, paper: [1, 246 / 255, 230 / 255], shade: [0.80, 0.92, 1.05], foot: [0.75, 0.88, 1],
             sheen: [1, 1, 1], sheenGain: 6.2, fibre: 0.24, sheenLeaves: 0.9
         )
-        static let night = Look(
+        package static let night = Look(
             sheet: .night, paper: [10 / 255, 33 / 255, 51 / 255], shade: [1.35, 1.35, 1.35], foot: [1.3, 1.3, 1.3],
             sheen: [0.674, 0.848, 1], sheenGain: 2.85, fibre: 0.13, sheenLeaves: 0.75
         )
         /// Private: the lit edge in Pine's own ink.
-        static let pine = Look(
+        package static let pine = Look(
             sheet: .pine, paper: [23 / 255, 54 / 255, 46 / 255], shade: [1.35, 1.35, 1.35], foot: [1.3, 1.3, 1.3],
             sheen: [0.65, 0.90, 0.81], sheenGain: 3.25, fibre: 0.13, sheenLeaves: 0.75
         )
@@ -81,12 +86,18 @@ nonisolated enum StartReliefArt {
 
     /// A part's two pictures. The shade darkens what is under it; the lit edge is its own picture
     /// because it has to leave as the color comes: a sheen that suits bare paper is too much on blue.
-    struct Pictures: @unchecked Sendable {
-        var frame: CGRect
-        var shade: CGImage
-        var sheen: CGImage
+    package struct Pictures: @unchecked Sendable {
+        package var frame: CGRect
+        package var shade: CGImage
+        package var sheen: CGImage
 
-        var bytes: Int { shade.bytesPerRow * shade.height + sheen.bytesPerRow * sheen.height }
+        package init(frame: CGRect, shade: CGImage, sheen: CGImage) {
+            self.frame = frame
+            self.shade = shade
+            self.sheen = sheen
+        }
+
+        package var bytes: Int { shade.bytesPerRow * shade.height + sheen.bytesPerRow * sheen.height }
     }
 
     /// The walls' height, in points: small, a printer's press and not a button.
@@ -96,7 +107,29 @@ nonisolated enum StartReliefArt {
 
     /// The pictures of `part` at the relief's highest (`StartReliefMotion.peak`). Nil when the task
     /// was cancelled or memory is short.
-    static func pictures(_ part: Part, look: Look, scale: CGFloat) -> Pictures? {
+    package static func pictures(_ part: Part, look: Look, scale: CGFloat) -> Pictures? {
+        var shade: [UInt8] = [], sheen: [UInt8] = []
+        guard let size = light(on: part, sheet: look.sheet, fibre: look.fibre, scale: scale, begin: { count in
+            shade = [UInt8](repeating: 0, count: count * 4)
+            sheen = shade
+        }, pixel: { i, under, over, foot in
+            let kept = ((1 - under * look.shade) * (1 - foot * look.foot)).clamped(lowerBound: .zero, upperBound: .one)
+            // One opacity for three channels: what a channel keeps beyond the darkest one
+            // is added back in the paper's own color.
+            let alpha = 1 - kept.min()
+            write(&shade, i, color: (kept - (1 - alpha)) * look.paper, alpha: alpha)
+            let bright = min(over * look.sheenGain, 1)
+            write(&sheen, i, color: look.sheen * bright, alpha: bright)
+        }), let shadeImage = image(shade, size.width, size.height), let sheenImage = image(sheen, size.width, size.height) else { return nil }
+        return Pictures(frame: size.frame, shade: shadeImage, sheen: sheenImage)
+    }
+
+    /// What the light does to `part`, pixel by pixel: how far it turns away from the light, how far
+    /// toward it, and how deep it lies in the foot of a wall. Flat paper is left out.
+    package static func light(
+        on part: Part, sheet: PaperTexture.Sheet, fibre: Float, scale: CGFloat, begin: (_ count: Int) -> Void,
+        pixel: (_ index: Int, _ under: Float, _ over: Float, _ foot: Float) -> Void
+    ) -> (frame: CGRect, width: Int, height: Int)? {
         let frame = part.pictureFrame(scale: scale)
         let width = Int((frame.width * scale).rounded()), height = Int((frame.height * scale).rounded())
         guard width > 2, height > 2, var field = levels(part, in: frame, width: width, height: height, scale: scale),
@@ -112,12 +145,12 @@ nonisolated enum StartReliefArt {
             field[i] = (wall.gain > 1 ? min(h, 1) : h) * wall.height
         }
 
-        let grain = Grain(look.sheet)
+        let grain = Grain(sheet)
         let left = Int((frame.minX * scale).rounded()), top = Int((frame.minY * scale).rounded())
         // Slopes are heights over a pixel, so the walls' height is in pixels too.
         let steep = depth * Float(scale) * Float(StartReliefMotion.peak) * 0.5
-        let stretched = look.fibre * Float(StartReliefMotion.peak)
-        var shade = [UInt8](repeating: 0, count: width * height * 4), sheen = shade
+        let stretched = fibre * Float(StartReliefMotion.peak)
+        begin(width * height)
         field.withUnsafeBufferPointer { h in
             around.withUnsafeBufferPointer { wide in
                 for y in 1 ..< height - 1 {
@@ -129,21 +162,13 @@ nonisolated enum StartReliefArt {
                         let slope = SIMD2(h[i + 1] - h[i - 1], h[i + width] - h[i - width]) * steep + fibre
                         let n = SIMD3(-slope.x, -slope.y, 1)
                         let lit = PaperLight.lit(n / (n * n).sum().squareRoot())
-                        let under = max(1 - lit, 0), over = max(lit - 1, 0)
                         let foot = min(max((near - h[i]) * Float(StartReliefMotion.peak), 0), 1) * 0.2
-                        let kept = ((1 - under * look.shade) * (1 - foot * look.foot)).clamped(lowerBound: .zero, upperBound: .one)
-                        // One opacity for three channels: what a channel keeps beyond the darkest one
-                        // is added back in the paper's own color.
-                        let alpha = 1 - kept.min()
-                        write(&shade, i, color: (kept - (1 - alpha)) * look.paper, alpha: alpha)
-                        let bright = min(over * look.sheenGain, 1)
-                        write(&sheen, i, color: look.sheen * bright, alpha: bright)
+                        pixel(i, max(1 - lit, 0), max(lit - 1, 0), foot)
                     }
                 }
             }
         }
-        guard let shadeImage = image(shade, width, height), let sheenImage = image(sheen, width, height) else { return nil }
-        return Pictures(frame: frame, shade: shadeImage, sheen: sheenImage)
+        return (frame, width, height)
     }
 
     // MARK: Heights
@@ -249,7 +274,7 @@ nonisolated enum StartReliefArt {
 
     // MARK: Pixels
 
-    private static func write(_ bytes: inout [UInt8], _ index: Int, color: SIMD3<Float>, alpha: Float) {
+    package static func write(_ bytes: UnsafeMutableBufferPointer<UInt8>, _ index: Int, color: SIMD3<Float>, alpha: Float) {
         let c = (color * 255 + 0.5).clamped(lowerBound: .zero, upperBound: SIMD3(repeating: 255))
         bytes[index * 4] = UInt8(c.z)
         bytes[index * 4 + 1] = UInt8(c.y)
@@ -257,7 +282,11 @@ nonisolated enum StartReliefArt {
         bytes[index * 4 + 3] = UInt8(min(max(alpha * 255 + 0.5, 0), 255))
     }
 
-    private static func image(_ bytes: [UInt8], _ width: Int, _ height: Int) -> CGImage? {
+    private static func write(_ bytes: inout [UInt8], _ index: Int, color: SIMD3<Float>, alpha: Float) {
+        bytes.withUnsafeMutableBufferPointer { write($0, index, color: color, alpha: alpha) }
+    }
+
+    package static func image(_ bytes: [UInt8], _ width: Int, _ height: Int) -> CGImage? {
         guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
         return CGImage(
             width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,

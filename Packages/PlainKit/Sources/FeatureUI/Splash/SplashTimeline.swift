@@ -32,6 +32,8 @@ nonisolated struct SplashUniforms {
     var back3: SIMD4<Float>
     /// The rim's shadow color on the sheet.
     var shadeColor: SIMD4<Float>
+    /// The paper's grain: where its tile starts, tiles per point, and its strength.
+    var grain: SIMD4<Float>
 }
 
 /// The dive's choreography, in seconds after it starts. Pure math: no Metal, no views.
@@ -72,6 +74,8 @@ nonisolated struct SplashTimeline: Sendable {
 
     let layout: SplashLayout
     let theme: SplashTheme
+    /// The field has the paper's grain.
+    var textured = false
 
     /// The zoom at `t`. Zooming reads as constant speed when the scale moves evenly in log space,
     /// so the exponent eases (smoothstep): the opening grows gently, rushes through the screen's
@@ -143,7 +147,11 @@ nonisolated struct SplashTimeline: Sendable {
             depth: SIMD4(Self.depthOffset.x, Self.depthOffset.y, Self.depthBlur, opening),
             lip: SIMD4(outer, Self.lipShadow * amount, max(rolled, 0.001), 0),
             back0: color(theme.curl[0]), back1: color(theme.curl[1]), back2: color(theme.curl[2]), back3: color(theme.curl[3]),
-            shadeColor: color(theme.flapShade)
+            shadeColor: color(theme.flapShade),
+            // Fixed to the sheet. As the camera goes in a grain grows from a fibre to a stain, so it
+            // clears before it is a few pixels wide.
+            grain: SIMD4(Float(layout.markRect.minX), Float(layout.markRect.minY), Float(layout.scale) / Float(SplashGrain.side),
+                         textured ? 1 - Float(Self.smooth((Double(zoom) - 1.2) / 2.3)) : 0)
         )
     }
 }
@@ -284,6 +292,15 @@ nonisolated enum SplashFold {
 /// What is felt with the fold and the dive (docs/decisions.md, "Launch splash: the fold first").
 /// Times are from each animation's own start, on its own clock, so feel and sight match.
 nonisolated enum SplashHaptics {
+    /// The mark bursting out of its imprint: the new tab's taps, as it comes free and as it lies flat.
+    static func rise(slow k: Double = 1) -> HapticCue {
+        let sharp = FixedChoices.splashRiseHapticSharpness
+        return HapticCue("splashRise", taps: [
+            .init(time: SplashRise.crest * k, intensity: FixedChoices.imprintHapticSoft, sharpness: sharp.soft),
+            .init(time: SplashRise.duration * k, intensity: FixedChoices.imprintHapticLight, sharpness: sharp.light),
+        ])
+    }
+
     /// One crisp tap as the corner lands.
     static func fold(slow k: Double = 1) -> HapticCue {
         let tap = FixedChoices.splashFoldHaptic

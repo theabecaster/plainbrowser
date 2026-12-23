@@ -91,6 +91,9 @@ nonisolated struct SplashArt: Sendable {
     let field: SplashBitmap
     let mark: SplashBitmap
     let view: SplashBitmap
+    /// The paper's grain on the field (`SplashGrain`); nil: flat, as Plain's paper is under Increase
+    /// Contrast and Reduce Transparency.
+    var grain: SplashBitmap?
 
     /// The field's size in pixels. Its gradients turn slowly: stretched to the largest screen,
     /// neighbouring pixels still differ by less than one 8-bit step.

@@ -1,6 +1,7 @@
 import BrowserCore
 import Foundation
 import Testing
+@testable import DesignSystem
 @testable import TabGalleryUI
 
 /// The start screen into the paper and out of it: its poses, its times and a change of mind.

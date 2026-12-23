@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import Testing
+@testable import DesignSystem
 @testable import TabGalleryUI
 
 /// The relief's pictures: the light from the top left on a pressed-up shape, clear everywhere else.

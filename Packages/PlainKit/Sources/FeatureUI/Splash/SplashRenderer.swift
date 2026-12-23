@@ -33,6 +33,7 @@ nonisolated final class SplashKit: @unchecked Sendable {
     let mark: MTLTexture
     let field: MTLTexture
     let dawn: MTLTexture
+    let grain: MTLTexture?
     let indices: MTLBuffer
     let indexCount: Int
     /// The fold: its own shaders and pictures, built only for a splash that folds (not under Reduce Motion).
@@ -105,6 +106,7 @@ nonisolated final class SplashKit: @unchecked Sendable {
         mark = try Self.texture(art.mark, device: device, queue: queue)
         field = try Self.texture(art.field, device: device, queue: queue)
         dawn = try Self.texture(art.view, device: device, queue: queue)
+        grain = try art.grain.map { try Self.texture($0, device: device, queue: queue) }
 
         let idx = SplashMesh.indices()
         guard let buffer = device.makeBuffer(bytes: idx, length: idx.count * MemoryLayout<UInt16>.stride, options: .storageModeShared) else {
@@ -343,7 +345,7 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
                                                options: .storageModeShared) else {
             throw SplashError(description: "no mesh")
         }
-        let r = SplashRenderer(surface: surface, kit: kit, timeline: SplashTimeline(layout: layout, theme: kit.art.theme), mesh: mesh, t0: t0,
+        let r = SplashRenderer(surface: surface, kit: kit, timeline: SplashTimeline(layout: layout, theme: kit.art.theme, textured: kit.grain != nil), mesh: mesh, t0: t0,
                                slow: slow, fold: folds ? kit.fold : nil, onLanded: onLanded, onFinish: onFinish)
         let begin = CACurrentMediaTime()
         guard let drawable = r.layer.nextDrawable(), let cb = r.encode(t: -1, into: drawable.texture) else {
@@ -514,6 +516,7 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
             enc.setVertexBuffer(mesh, offset: 0, index: 1)
             enc.setFragmentTexture(kit.mark, index: 0)
             enc.setFragmentTexture(kit.field, index: 1)
+            enc.setFragmentTexture(kit.grain ?? kit.field, index: 2)
             enc.drawIndexedPrimitives(type: .triangle, indexCount: kit.indexCount, indexType: .uint16,
                                       indexBuffer: kit.indices, indexBufferOffset: 0)
         }
@@ -545,6 +548,7 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
         enc.setVertexBuffer(mesh, offset: 0, index: 1)
         enc.setFragmentTexture(fold.base, index: 0)
         enc.setFragmentTexture(kit.field, index: 1)
+        enc.setFragmentTexture(kit.grain ?? kit.field, index: 2)
         enc.drawIndexedPrimitives(type: .triangle, indexCount: kit.indexCount, indexType: .uint16,
                                   indexBuffer: kit.indices, indexBufferOffset: 0)
 

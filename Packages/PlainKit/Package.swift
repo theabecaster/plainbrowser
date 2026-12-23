@@ -194,7 +194,8 @@ let package = Package(
             // Read only when the intro or Settings > App Icon shows them.
             // help.json: Plain Team's help, compiled from docs/help by scripts/help-build.sh
             // (docs/research/team-friend-design.md §18). Read off the main thread when the chat opens.
-            resources: [.copy("Resources/AppIcons"), .copy("Resources/help.json")],
+            // SplashImprint: the mark's relief for the opening, made by scripts/make-splash-imprint.sh.
+            resources: [.copy("Resources/AppIcons"), .copy("Resources/help.json"), .copy("Resources/SplashImprint")],
             swiftSettings: mainActorByDefault
         ),
 

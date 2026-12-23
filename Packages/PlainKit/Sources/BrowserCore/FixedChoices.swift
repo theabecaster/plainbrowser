@@ -196,6 +196,14 @@ public enum FixedChoices {
     /// haptics (owner's Duo, 2026-12-05). The system's launch screen covers the wait; past it
     /// the launch goes on without them, as before.
     public static let splashFirstRunWait: Double = 0.35
+    /// A splash opens with the mark pressed into the icon's paper, and the mark bursts up out of it
+    /// (owner, 2026-12-23) this long after the first frame: as iOS's fade to that frame ends, so the
+    /// imprint is seen and nothing waits. The rise adds its own 0.2 s (`SplashRise`), less what this
+    /// is under `splashFoldHandoff`, to the dive's start.
+    public static let splashRiseHandoff: TimeInterval = 0.17
+    /// The new tab's two taps (`imprintHapticSoft`, `imprintHapticLight`) as Core Haptics plays them
+    /// with the splash's others: the soft generator is dull, the light one a little clearer.
+    public static let splashRiseHapticSharpness: (soft: Double, light: Double) = (0.2, 0.45)
     /// The corner's roll over the crease (`SplashFold.curve`): a little quicker than the intro
     /// mark's 0.46 s fold (the splash is the way in, and the intro's mark folds again
     /// soon after). Long enough to read the paper turning over, coral side up.

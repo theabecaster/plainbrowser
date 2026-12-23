@@ -4,6 +4,7 @@ import Testing
 import simd
 
 /// The sticker is felt on its own frames as it is put on (docs/research/haptics.md, "In-app notices").
+@MainActor
 @Suite struct NoticeStickerHapticsTests {
     private let figure = NoticeStickerHaptics.press
 

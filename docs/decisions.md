@@ -21127,7 +21127,8 @@ access the x and play functions in that tile".
 
 - **One viewer.** The tile opens the viewer a sent picture opens in, on the picked file itself, and
   the picture goes back into the tile. A photo opens the same way: one tile never behaves
-  differently from the next. The tile is the bubble's own (`ChatMediaTile`), so the play sign is too.
+  differently from the next. The tile is the bubble's own (`ChatMediaTile`) with its play sign, on a
+  34 pt disc as dark as the ×'s: at a bubble's darkness it was lost on a busy picture this small.
 - **What a message has is not there:** title, Save, Share, picture in picture (docs/state-rules.md).
 - **The tile is 112 pt high in the picture's shape**, 84 to 150 pt wide, also with the keyboard up on
   an upright phone: that is when the owner looks at it. The closed Duo has 316 pt from the header to

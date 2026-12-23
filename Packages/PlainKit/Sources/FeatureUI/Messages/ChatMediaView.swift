@@ -833,6 +833,8 @@ final class ChatMediaTile: UIView {
 
     /// The length stands at the leading foot (the tray, whose × is at the trailing corner).
     private var lengthLeads = false
+    /// The play plate's side where it is not a share of the tile's (the tray).
+    private var plateSide: CGFloat?
 
     /// A photo or a video picked and not sent yet, in the composer's tray: its picture is handed
     /// over. One still read has no play sign and no length.
@@ -841,7 +843,11 @@ final class ChatMediaTile: UIView {
         lengthLeads = true
         imageView.image = picture
         guard draft.kind == .video, !draft.isReading else { return }
-        ensurePlayPlate().isHidden = false
+        // One family with the × beside it: its disc's darkness, a size up.
+        plateSide = CGFloat(FixedChoices.messagesTrayPlay)
+        let plate = ensurePlayPlate()
+        plate.isHidden = false
+        plate.backgroundColor = UIColor.black.withAlphaComponent(FixedChoices.messagesSendingCancelShade)
         let label = ensureDuration()
         label.isHidden = false
         label.text = draft.durationSeconds.map(MessagesWording.duration) ?? MessagesWording.video
@@ -859,7 +865,7 @@ final class ChatMediaTile: UIView {
         super.layoutSubviews()
         imageView.frame = bounds
         if let playPlate, let playGlyph {
-            let plate = min(44, bounds.width * 0.36)
+            let plate = plateSide ?? min(44, bounds.width * 0.36)
             playPlate.frame = CGRect(x: bounds.midX - plate / 2, y: bounds.midY - plate / 2, width: plate, height: plate)
             playPlate.layer.cornerRadius = plate / 2
             playGlyph.frame = playPlate.bounds

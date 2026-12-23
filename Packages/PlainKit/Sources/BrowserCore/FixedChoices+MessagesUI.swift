@@ -304,6 +304,11 @@ extension FixedChoices {
     /// three lines of the chat above it (measured 2026-12-23).
     public static let messagesTrayLeaves = 96.0
     public static let messagesTrayLeavesLines = 2.5
+    /// The play sign's disc on a picked video: as dark as the ×'s (`messagesSendingCancelShade`) and
+    /// a size over its 24 pt, so the two read as one family and Play as the main one, on a busy
+    /// picture and on a white one (2026-12-23). A share of the tile's width, as on a bubble, came
+    /// out at 30 pt and too light to see.
+    public static let messagesTrayPlay = 34.0
     /// A picked item's small picture, in pixels on its long side: the widest tile at 3x.
     public static let messagesTrayPixels = 450
     /// Decoded media pictures kept in memory (bubbles and grid tiles), in bytes: two screens of

@@ -92,6 +92,23 @@ import UIKit
         }
     }
 
+    /// Play and × stand on the same dark disc, Play's the larger, whatever the tile's size.
+    @Test func playAndTheCrossAreOneFamily() async throws {
+        func discs(_ view: UIView) -> [CGFloat] {
+            let dark = view.backgroundColor == UIColor.black.withAlphaComponent(FixedChoices.messagesSendingCancelShade)
+            return (dark ? [view.bounds.width] : []) + view.subviews.flatMap(discs)
+        }
+        for height in [844, 280] as [CGFloat] {
+            let (controller, window) = try await chat(height: height)
+            defer { window.isHidden = true }
+            let item = draft(.video)
+            controller.composer.addAttachments([item])
+            controller.view.layoutIfNeeded()
+            controller.view.layoutIfNeeded()
+            #expect(discs(try #require(controller.composer.trayTile(of: item.id)?.superview)).sorted() == [24, 34], "\(height)")
+        }
+    }
+
     /// Files keep their row; only a tray with a picture is a tall one.
     @Test func aTrayOfFilesStaysLow() async throws {
         let (controller, window) = try await chat()

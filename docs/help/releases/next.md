@@ -6,3 +6,4 @@ version: 1.1.0
 - Fixed new-tab: With no tabs open you can now add tabs, regular or private: + on iPad and iPhone Duo, More then New Tab on iPhone.
 - Fixed private-tabs: The start screen's buttons no longer go missing, in private or regular tabs.
 - Fixed new-tab: On iPad and the unfolded iPhone Duo, the empty band under the address bar is gone when no tabs are open.
+- Fixed about-plain: Plain no longer closes by itself as its opening animation starts.

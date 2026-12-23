@@ -104,10 +104,6 @@ public final class ProgressBar: UIView {
     /// Starts a new load: empties the bar, cancelling the previous load's fill and fade. A bar with
     /// a track shows it at once, still empty; one without shows with its first progress.
     public func begin() {
-        generation += 1
-        stopCreep()
-        layer.removeAllAnimations()
-        fill.layer.removeAllAnimations()
         reset()
         if hasTrack { alpha = 1 }
     }
@@ -128,9 +124,13 @@ public final class ProgressBar: UIView {
         }
     }
 
-    /// Hides the bar at once and empties it, ready for the next load.
+    /// Hides the bar at once and empties it, ready for the next load. A fill or a fade under way
+    /// ends with it.
     public func reset() {
+        generation += 1
         stopCreep()
+        layer.removeAllAnimations()
+        fill.layer.removeAllAnimations()
         progress = 0
         alpha = 0
         applyProgress()

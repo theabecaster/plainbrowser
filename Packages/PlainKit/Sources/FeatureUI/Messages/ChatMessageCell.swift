@@ -569,7 +569,6 @@ final class ChatMessageCell: UICollectionViewCell {
         footerSpinner.stopAnimating()
         footerGlyph.isHidden = true
         sendingBarMessage = nil
-        sendingBar?.begin()
         sendingBar?.reset()
         bubbleView.alpha = 1
         body.alpha = 1
@@ -588,14 +587,16 @@ final class ChatMessageCell: UICollectionViewCell {
     /// - Returns: whether the bar gives way now, so the word fades in.
     private func showSendingBar(_ frame: CGRect?, message: ChatMessage, transfer: Double?) -> Bool {
         guard let frame else {
-            if message.isCovered {
+            if message.isCovered || coverPending {
                 // At once, a bar that fills and fades included.
                 sendingBarMessage = nil
-                sendingBar?.begin()
                 sendingBar?.reset()
             }
             guard sendingBarMessage != nil else { return false }
-            let gaveWay = sendingBarMessage == message.id && message.delivery != .failed && window != nil
+            // It fills only for a message the server has: one held for an accept, or waiting its
+            // turn again, never went.
+            let left = message.delivery == .sent || message.delivery == .delivered || message.delivery == .read
+            let gaveWay = sendingBarMessage == message.id && left && window != nil
             sendingBarMessage = nil
             if gaveWay { sendingBar?.finish() } else { sendingBar?.reset() }
             return gaveWay
@@ -887,7 +888,7 @@ final class ChatMessageCell: UICollectionViewCell {
         } else {
             footerGlyph.isHidden = true
         }
-        let barGaveWay = showSendingBar(message.isCovered ? nil : layout.footerBar.map(placed), message: message, transfer: media.transfer(message.id))
+        let barGaveWay = showSendingBar(message.isCovered || coverPending ? nil : layout.footerBar.map(placed), message: message, transfer: media.transfer(message.id))
         if leftWaiting || barGaveWay {
             // A new status line in the same place (ui-motion §4.2): a crossfade, nothing moves.
             for layer in [footerLabel.layer, footerGlyph.layer] {
@@ -955,7 +956,7 @@ final class ChatMessageCell: UICollectionViewCell {
             accessibilityHint = MessagesWording.showHint
             accessibilityLabel = [
                 MessagesWording.hiddenMessage, own ? MessagesWording.youName : message.sender.name, layout.time ?? "",
-                layout.footerSpoken ?? layout.footerText ?? "", MessagesWording.seenBy(message.seenBy) ?? "",
+                (coverPending ? nil : layout.footerSpoken) ?? layout.footerText ?? "", MessagesWording.seenBy(message.seenBy) ?? "",
             ].filter { !$0.isEmpty }.joined(separator: ", ")
             accessibilityIdentifier = "chat.cover"
             return

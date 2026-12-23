@@ -902,6 +902,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if hold != nil {
             dropHold()
             place = isNearEnd ? .newest(shown: nil) : .reading
+            closeKeptRows()
         } else {
             thawRowMotion()
         }
@@ -1018,6 +1019,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if hold != nil, !visible || (!collectionView.isDragging && !collectionView.isDecelerating && !fingerOn) {
             dropHold()
             place = isNearEnd ? .newest(shown: nil) : .reading
+            closeKeptRows()
         }
         // Leaving the screen ends the visit to its hidden messages.
         if !visible { endHiddenVisit("leave") }
@@ -1512,6 +1514,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                     #endif
                     Self.retire(plan)
                     self.measureQueued = true
+                } else if plan.closesSendRow, !self.mayMove {
+                    // The person took the history since: the row an upload leaves stays until they
+                    // let go. Measured again with it, off the main thread too.
+                    #if DEBUG
+                    self.measuresNotShownForTests.append("row kept")
+                    #endif
+                    Self.retire(plan)
+                    self.measureQueued = true
                 } else {
                     self.shownGeneration = generation
                     self.latestCountdowns = countdowns
@@ -1802,7 +1812,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
         // The person took the history since these rows were measured: the row an upload leaves
         // stays until they let go.
-        if resolvedPlan?.closesSendRow == true, !mayMove {
+        if let plan = resolvedPlan, plan.closesSendRow, !mayMove {
+            Self.retire(plan)
             return measure(measuredMessages, patches: measuredPatches, width: measuredWidth)
         }
         #if DEBUG
@@ -3697,13 +3708,19 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         endScrollInterval()
     }
 
+    /// Uploads that ended under the person's hold: their rows close once it is over, or the screen
+    /// left.
+    private func closeKeptRows() {
+        guard mayMove, hasShownFirstRows, !sending.kept.isEmpty else { return }
+        measure(measuredMessages, patches: measuredPatches, width: measuredWidth)
+    }
+
     /// The moves that waited run once this screen may move the history (`mayMove`): a jump once
     /// its message's row is in, a grid's reveal once its rows were measured open, Jump to Latest.
     /// With nothing waiting, at the newest message, the earlier pages go (`arrivedAtNewest`).
     private func runWaiting() {
         guard mayMove, hasShownFirstRows else { return }
-        // Uploads that ended meanwhile: their rows close now.
-        if !sending.kept.isEmpty { measure(measuredMessages, patches: measuredPatches, width: measuredWidth) }
+        closeKeptRows()
         switch pending {
         case .jump(let id, let flash)? where indexByMessage[id] != nil:
             pending = nil

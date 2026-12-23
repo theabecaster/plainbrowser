@@ -562,6 +562,9 @@ extension MessagesEngine {
         }
         guard s.live, let read, let client = ID16(blob: read.client), let conversation = ID16(uuidString: read.conversation) else { return }
         let messageID = client.uuidString
+        // Cancelled (unsent, its chat deleted): `uploadTasks` no longer has it, so no late tick
+        // starts its bar again after this.
+        defer { if Task.isCancelled, s.live { emitTransfer(conversation: conversation.uuidString, message: messageID, nil) } }
         // An item waiting out its retry holds the message: none of them tries before it is due.
         if let wait = read.items.filter({ $0.state != .finalized }).map(\.nextAttemptAt).max(), wait > Int64(nowMs) {
             wakeTransfers(at: UInt64(wait))

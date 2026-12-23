@@ -59,7 +59,7 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
     var lastHeldLineMessage: UUID?
     /// The user's messages on their way, as the rows show them.
     var sending = Sending()
-    /// `.same`: an upload ended above a newer message, and its bar's row goes.
+    /// An upload ended above a newer message, and its bar's row goes.
     var closesSendRow = false
 
     /// Which of the user's messages are going up or wait for one that does.
@@ -131,6 +131,13 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
             keyChanges: keyChanges, moving: moving, firstRow: new.first?.id,
             lastDeliveryMessage: lastDeliveryMessage, lastHeldLineMessage: lastHeldLineMessage, sending: sending
         )
+        // Whatever else came or went with it: under a finger no row closes (review N1). Only a row
+        // that would have been kept (`keptRow`): a cover or a new status always shows at once, and
+        // measuring again would only give it again (review A1).
+        plan.closesSendRow = old.contains { a in
+            guard a.footerIsSendRow, a.cover == nil, let i = index[a.id.message] else { return false }
+            return new[i].cover == nil && new[i].hasNoStatus && new[i].height < a.height
+        }
         let sameIDs = old.count == new.count && zip(old, new).allSatisfy { $0.id == $1.id }
         if sameIDs {
             plan.shape = .same
@@ -138,22 +145,18 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
                 let a = old[i], b = new[i]
                 let hasSeen = !a.seenFaces.isEmpty || a.seenMoreText != nil || !b.seenFaces.isEmpty || b.seenMoreText != nil
                 let seen = hasSeen && ConversationViewController.seenIDs(a) != ConversationViewController.seenIDs(b)
-                // A bar gives way to words as tall as it: a cell kept off screen must hear of it
-                // too, or it comes back with its bar and its × (review A3).
-                let barEnds = (a.footerBar == nil) != (b.footerBar == nil)
-                if a.height != b.height || a.cover != b.cover || seen || barEnds { plan.changedInPlace.append(i) }
+                // A bar gives way to words as tall as it, and "Waiting to send" to "Sent": a cell
+                // kept off screen must hear of it too, or it comes back with its bar and its ×
+                // (review A3).
+                let footerMoved = (a.footerBar == nil) != (b.footerBar == nil) || a.footerText != b.footerText
+                if a.height != b.height || a.cover != b.cover || seen || footerMoved { plan.changedInPlace.append(i) }
                 if seen { plan.seenMoved = true }
                 if (a.keyChange?.isPending == true && b.keyChange?.isPending == false) || (a.footerWaits && !b.footerWaits) {
                     plan.settles = true
                 }
-                // Its row closes with the thread's own motion, what is looked at staying still.
-                // Only a row that would have been kept (`keptRow`): a cover or a new status always
-                // shows at once, and measuring again would only give it again (review A1).
-                if a.footerIsSendRow, a.cover == nil, b.cover == nil, b.hasNoStatus, b.height < a.height {
-                    plan.settles = true
-                    plan.closesSendRow = true
-                }
             }
+            // Its row closes with the thread's own motion, what is looked at staying still.
+            if plan.closesSendRow { plan.settles = true }
             return plan
         }
         if new.count > old.count, zip(old, new).allSatisfy({ $0.id == $1.id }) {

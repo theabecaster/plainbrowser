@@ -114,6 +114,38 @@ import UIKit
         let sending = try row([video(1, .sending)], fonts: fonts), sent = try row([video(1, .sent)], fonts: fonts)
         #expect(ChatRowsPlan.make(old: [sending], new: [sent], basis: 0).changedInPlace == [0])
         #expect(ChatRowsPlan.make(old: [sending], new: [sending], basis: 0).changedInPlace.isEmpty)
+        // "Waiting to send" too, as tall as what follows it.
+        let photos = [video(1, .sending), video(2, .sending)]
+        func rows(_ messages: [ChatMessage]) -> [ChatRowLayout] {
+            ChatMeasurer.measure(ChatTimeline(messages: messages, isGroup: false, now: date).rows, width: 390, isGroup: false, fonts: fonts)
+        }
+        let last = rows(photos).count - 1
+        #expect(ChatRowsPlan.make(old: rows(photos), new: rows([video(1, .sent), video(2, .sent)]), basis: 0).changedInPlace.contains(last))
+    }
+
+    /// A message that comes in as an upload ends: the row still waits for the finger (review N1).
+    @Test func aRowThatClosesIsKnownWhateverElseCame() throws {
+        let fonts = ChatFonts(category: .large)
+        func rows(_ messages: [ChatMessage]) -> [ChatRowLayout] {
+            ChatMeasurer.measure(ChatTimeline(messages: messages, isGroup: false, now: date).rows, width: 390, isGroup: false, fonts: fonts)
+        }
+        let old = rows([video(1, .sending), text(2, .sending)])
+        #expect(ChatRowsPlan.make(old: old, new: rows([video(1, .sent), text(2, .sent), text(3, .sending)]), basis: 0).closesSendRow)
+        #expect(!ChatRowsPlan.make(old: old, new: rows([video(1, .sending), text(2, .sending), text(3, .sending)]), basis: 0).closesSendRow)
+    }
+
+    /// Held for an accept, or behind another again: the bar goes, it never fills (review N4).
+    @Test(arguments: [ChatDelivery.waitingForAccept, .failed, .sent])
+    func theBarFillsOnlyForAMessageThatLeft(delivery: ChatDelivery) throws {
+        let fonts = ChatFonts(category: .large)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 500))
+        let cell = ChatMessageCell(frame: CGRect(x: 0, y: 0, width: 390, height: 400))
+        window.addSubview(cell)
+        window.isHidden = false
+        defer { withExtendedLifetime(window) {} }
+        cell.configure(try row([video(1, .sending)], fonts: fonts), fonts: fonts, pictures: ChatPictures(), media: .empty)
+        cell.configure(try row([video(1, delivery)], fonts: fonts), fonts: fonts, pictures: ChatPictures(), media: .empty)
+        #expect(cell.sendingBarForTest?.progress == (delivery == .sent ? 1 : 0))
     }
 
     @Test(arguments: [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge])

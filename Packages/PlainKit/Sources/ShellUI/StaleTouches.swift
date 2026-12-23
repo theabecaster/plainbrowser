@@ -23,7 +23,8 @@ extension TouchWatching {
 /// begin: one stuck swipe on the browser's view stops every scroll and tap of the page. Leaving the app
 /// does not end it (docs/decisions.md, "Touches whose end never comes").
 ///
-/// Off the screen no finger is on Plain, so whatever still holds one then is stale. Turning a
+/// Off the screen no finger is on Plain, so whatever still holds one then is stale (`drop`). On the
+/// screen it is once a new finger comes down and iOS knows of no other (`touchesBegan`). Turning a
 /// recognizer off and on is UIKit's own way to cancel it: it takes its cancelled path and is ready
 /// for the next touch.
 @MainActor
@@ -62,11 +63,49 @@ enum StaleTouches {
     private static var lastLine: String?
 
     /// A finger comes down (`BrowserWindow.sendEvent`, before any gesture hears of it): writes one
-    /// line when an older touch still holds something, so the next freeze names its cause. It only
-    /// looks, at the views under the finger. Kinds of gestures and views, never a page or a text.
-    static func touchesBegan(in event: UIEvent, of window: UIWindow) {
+    /// line when an older touch still holds something, so the next freeze names its cause (kinds of
+    /// gestures and views, never a page or a text), and frees what no finger can be behind.
+    ///
+    /// That is only the clear case: a finger went without its end, and every touch iOS knows of comes
+    /// down now and is a finger's, so a scroll, swipe or pinch still active with a touch has the lost
+    /// one. After a lift the window did hear of, a gesture still active is only on its way to its end:
+    /// UIKit does not say when it gets there, and a reset would take a quick scroll's glide. An older finger,
+    /// however long silent, may be a thumb at rest, and a pointer or a Pencil may come in events of its
+    /// own: with either about, only the line.
+    /// - Parameter known: the touches on `window`, this event's included.
+    static func touchesBegan(in event: UIEvent, of window: UIWindow, known: WindowTouches) {
         guard let found = held(at: event, of: window) else { return }
         note(heldLine(found.gestures, silence: found.silence))
+        let leftBehind = found.gestures.filter(isLeftBehind)
+        guard !leftBehind.isEmpty, found.silence == nil, known.hasLostFinger, !known.hasOthers,
+              event.allTouches?.allSatisfy({ $0.type == .direct }) == true, !trackpadIsMoving(window) else { return }
+        // Asked again: one's cancelled path may turn another off.
+        for recognizer in leftBehind where isLeftBehind(recognizer) {
+            logger.notice("stale gesture reset: \(describe(recognizer), privacy: .public)")
+            recognizer.cancelTouches()
+        }
+    }
+
+    /// Active, with a touch. Other kinds are left alone: the system's drag may go on under a finger
+    /// the app no longer hears of.
+    private static func isLeftBehind(_ recognizer: UIGestureRecognizer) -> Bool {
+        recognizer.isEnabled && (recognizer is UIPanGestureRecognizer || recognizer is UIPinchGestureRecognizer)
+            && (recognizer.state == .began || recognizer.state == .changed) && recognizer.numberOfTouches > 0
+    }
+
+    /// A trackpad's scroll, pinch or turn is under way in `window`: active without a touch. Looks at
+    /// the whole window, so it is asked last, when something is left behind.
+    private static func trackpadIsMoving(_ window: UIWindow) -> Bool {
+        var views: [UIView] = [window]
+        while let view = views.popLast() {
+            for recognizer in view.gestureRecognizers ?? [] where recognizer.isEnabled && recognizer.numberOfTouches == 0 {
+                guard recognizer is UIPanGestureRecognizer || recognizer is UIPinchGestureRecognizer
+                    || recognizer is UIRotationGestureRecognizer else { continue }
+                if recognizer.state == .began || recognizer.state == .changed { return true }
+            }
+            views.append(contentsOf: view.subviews)
+        }
+        return false
     }
 
     /// What older touches hold under the fingers that come down on `window` in `event`, and how long
@@ -133,6 +172,52 @@ enum StaleTouches {
         guard !(recognizer is UIHoverGestureRecognizer) else { return false }
         return recognizer.state == .began || recognizer.state == .changed || recognizer.numberOfTouches > 0
     }
+}
+
+/// The touches down on one window, by kind, as its events tell of them. A gesture does not tell what
+/// kind of touch it holds, nor whether that touch is still there.
+struct WindowTouches {
+    private var down: [UITouch.TouchType: Set<ObjectIdentifier>] = [:]
+    /// A finger's touch is gone and the window never heard its end. Stays so until Plain is left.
+    private(set) var hasLostFinger = false
+    /// The same of a pointer or a Pencil: what a gesture holds may be its touch.
+    private var hasLostOther = false
+
+    /// A pointer (a click held down) or a Pencil is on the window, or one's end never came.
+    var hasOthers: Bool { hasLostOther || down.contains { $0.key != .direct && !$0.value.isEmpty } }
+
+    /// Every touch event of `window` goes through here, read once: whether a touch is down in it
+    /// (in any window), and whether one comes down.
+    mutating func follow(_ event: UIEvent, in window: UIWindow) -> (isDown: Bool, begins: Bool) {
+        guard let touches = event.allTouches else { return (false, false) }
+        var isDown = false, begins = false, ends = false
+        for touch in touches {
+            switch touch.phase {
+            case .began: (isDown, begins) = (true, true)
+            case .ended, .cancelled: ends = true
+            default: isDown = true
+            }
+        }
+        if begins || ends { note(touches, on: window) }
+        return (isDown, begins)
+    }
+
+    /// An event tells of every touch of the kinds it has; a pointer's or a Pencil's may come without
+    /// the fingers'. So one known before that it does not tell of, or whose object it hands to a new
+    /// touch, is gone without an end.
+    private mutating func note(_ touches: Set<UITouch>, on window: UIWindow) {
+        for kind in Set(touches.map(\.type)) {
+            let ofKind = touches.filter { $0.type == kind }
+            let told = Set(ofKind.filter { $0.phase != .began }.map(ObjectIdentifier.init))
+            if let before = down[kind], !before.isSubset(of: told) {
+                if kind == .direct { hasLostFinger = true } else { hasLostOther = true }
+            }
+            down[kind] = Set(ofKind.filter { $0.window === window && $0.phase != .ended && $0.phase != .cancelled }
+                .map(ObjectIdentifier.init))
+        }
+    }
+
+    mutating func forget() { self = WindowTouches() }
 }
 
 extension UIGestureRecognizer {

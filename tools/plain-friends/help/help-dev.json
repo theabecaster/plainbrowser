@@ -15691,15 +15691,22 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2612231521,
+   "order": 2612231521,
    "version": "1.1.0",
    "lines": [
     {
      "kind": "Changed",
      "article": "messages",
      "text": "The Messages button fills in the same larger circle as Dictate and Browse for Me, and each gives a light tap as it turns on."
-    },
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
     {
      "kind": "Fixed",
      "article": "fix-page-wont-load",

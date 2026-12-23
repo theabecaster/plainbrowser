@@ -499,7 +499,9 @@ extension PaneGateTests {
         await s.settle(1.2)
         let surface = try #require(s.browser.messagesUI.surface)
         let screen = try #require(surface.openConversationControllerForTests)
-        let raw = s.model.messages(in: chat), card = try #require(raw.first(where: HiddenMessages.canHide)).id
+        let raw = s.model.messages(in: chat), message = try #require(raw.first(where: HiddenMessages.canHide)), card = message.id
+        // As a tap on its card does.
+        screen.noteOpened(message)
         if hidden {
             screen.hiddenVisit.hide(card)
             screen.hiddenVisit.confirm()

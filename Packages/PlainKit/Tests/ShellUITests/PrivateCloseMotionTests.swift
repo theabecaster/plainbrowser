@@ -136,7 +136,9 @@ struct PrivateCloseMotionTests {
         await Self.settle(browser)
         browser.dropModeCrossfades()
         #expect(browser.showsPrivateMode == isPrivate)
-        let swaps = Self.modeSwaps(browser)
+        // Counted on the lists on screen now too: the row leaves with the last tab, its count with it.
+        let lists = Self.lists(browser)
+        let swaps = Self.modeSwaps(lists)
         switch close {
         case .shownTab, .lastTab: browser.closeTab(try #require(browser.currentTab), offer: .toast)
         case .otherTab: browser.closeTab(tabs[0], offer: .toast)
@@ -155,7 +157,8 @@ struct PrivateCloseMotionTests {
         outcome.pageCovers = browser.tabsUI.closeCovers.count
         // The tabs-changed pass of the next turn counts too.
         await Self.settle(browser)
-        outcome.modeSwaps = Self.modeSwaps(browser) - swaps
+        let added = Self.lists(browser).filter { list in !lists.contains { $0 === list } }
+        outcome.modeSwaps = Self.modeSwaps(lists + added) - swaps
         outcome.staysInMode = browser.showsPrivateMode == isPrivate && browser.currentTab?.isPrivate == isPrivate
         outcome.tabsLeft = browser.session.tabs.userTabCount(private: isPrivate)
         return outcome
@@ -170,8 +173,15 @@ struct PrivateCloseMotionTests {
         }
     }
 
-    private static func modeSwaps(_ browser: BrowserViewController) -> Int {
-        (browser.duo.strip?.modeSwaps ?? 0) + (browser.duo.sidebar?.modeSwaps ?? 0)
+    private static func modeSwaps(_ browser: BrowserViewController) -> Int { modeSwaps(lists(browser)) }
+
+    private static func modeSwaps(_ lists: [UIViewController]) -> Int {
+        lists.reduce(0) { $0 + (($1 as? TabStripViewController)?.modeSwaps ?? ($1 as? SideTabsViewController)?.modeSwaps ?? 0) }
+    }
+
+    /// The tab lists on screen: the row, the sidebar.
+    private static func lists(_ browser: BrowserViewController) -> [UIViewController] {
+        [browser.duo.strip, browser.duo.sidebar].compactMap { $0 }
     }
 
     private static func modeCovers(_ browser: BrowserViewController) -> Int {

@@ -447,7 +447,6 @@ final class EngineTabs {
         pool.adoptDetached(tab)
         store.open(tab.savedURL, title: tab.title.isEmpty ? nil : tab.title, in: window, profile: tab.profileID, id: tab.id)
         checkProfile()
-        scheduleChange()
     }
 
     /// The viewer closed its page for good: the pool releases everything it held for it.

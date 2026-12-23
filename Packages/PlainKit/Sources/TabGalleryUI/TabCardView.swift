@@ -365,9 +365,7 @@ final class TabCardView: UIView {
         // A new tab's card shows its start screen as the tab shows it: in the window's own
         // appearance (the Appearance setting's override, else the system's), not the gallery's
         // always-dark one; a private one on Pine, drawn dark, as the private start screen.
-        let windowStyle = window?.overrideUserInterfaceStyle ?? .unspecified
-        let pageStyle = windowStyle != .unspecified
-            ? windowStyle : (window?.windowScene?.traitCollection ?? traitCollection).userInterfaceStyle
+        let pageStyle = SiteFaceView.pageStyle(around: self)
         // A tab with a page and no picture yet draws its site on the same paper.
         if drawsPaper {
             SiteFaceView.applyPaper(to: thumbnailContainer, isPrivate: isPrivateTab, style: pageStyle)

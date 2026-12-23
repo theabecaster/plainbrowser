@@ -1283,7 +1283,7 @@ public final class TabGalleryViewController: UIViewController {
         guard preview.width > 0, preview.height > 0, size.width > 0 else { return nil }
         let ground = UIView(frame: CGRect(origin: .zero, size: size))
         ground.clipsToBounds = true
-        SiteFaceView.applyPaper(to: ground, isPrivate: item.isPrivate, style: .unspecified)
+        SiteFaceView.applyPaper(to: ground, isPrivate: item.isPrivate, style: SiteFaceView.pageStyle(around: view))
         let face = SiteFaceView()
         face.setWords(of: item)
         let iconKey = faviconKey(for: item)

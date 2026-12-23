@@ -388,6 +388,35 @@ final class TabGalleryViewTests: XCTestCase {
         XCTAssertGreaterThan(label.contentScaleFactor, window.traitCollection.displayScale * 1.01)
     }
 
+    /// The face leaves its card in the card's own colours: Appearance's choice over the phone's, in
+    /// both directions, wherever the zoom puts it, and a private tab's always dark.
+    func testTheFaceKeepsTheCardsAppearance() throws {
+        defer { window.overrideUserInterfaceStyle = .unspecified }
+        for isPrivate in [false, true] {
+            for style in [UIUserInterfaceStyle.light, .dark] {
+                window.overrideUserInterfaceStyle = style
+                let data = SplitPairData()
+                data.tabs[0] = TabGalleryItem(id: UUID(), title: "A", url: URL(string: "https://a.example"), isPrivate: isPrivate)
+                let gallery = show(data)
+                let id = data.tabs[0].id
+                let card = try XCTUnwrap(gallery.cards[id]).thumbnailContainer
+                let sheet = try XCTUnwrap(gallery.siteFace(for: id, size: CGSize(width: 400, height: 800), top: 0))
+                // The zoom's own view has the other appearance: the face must not take it.
+                let moving = UIView()
+                moving.overrideUserInterfaceStyle = style == .light ? .dark : .light
+                window.addSubview(moving)
+                defer { moving.removeFromSuperview() }
+                moving.addSubview(sheet)
+                window.updateTraitsIfNeeded()
+                sheet.updateTraitsIfNeeded()
+                card.updateTraitsIfNeeded()
+                let expected: UIUserInterfaceStyle = isPrivate ? .dark : style
+                XCTAssertEqual(card.traitCollection.userInterfaceStyle, expected)
+                XCTAssertEqual(sheet.traitCollection.userInterfaceStyle, expected)
+            }
+        }
+    }
+
     func testATabWithNoPageHasNoFace() {
         let data = SplitPairData()
         data.tabs[1].url = nil

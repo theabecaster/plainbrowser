@@ -117,6 +117,15 @@ final class SiteFaceView: UIView {
         subviews.forEach(apply)
     }
 
+    /// The appearance pages have in `view`'s window: the Appearance setting's (the window's own
+    /// style), else the system's; never the switcher's, which is always dark. The card and the
+    /// page leaving it both ask here, so the face keeps its colours on the way.
+    static func pageStyle(around view: UIView) -> UIUserInterfaceStyle {
+        let chosen = view.window?.overrideUserInterfaceStyle ?? .unspecified
+        guard chosen == .unspecified else { return chosen }
+        return (view.window?.windowScene?.traitCollection ?? view.traitCollection).userInterfaceStyle
+    }
+
     /// The ground under a face: the mode's paper, a private tab's own (F10 of
     /// docs/research/tab-model-2026-11-30.md), never a dark slab. `style`: the page's appearance.
     static func applyPaper(to ground: UIView, isPrivate: Bool, style: UIUserInterfaceStyle) {

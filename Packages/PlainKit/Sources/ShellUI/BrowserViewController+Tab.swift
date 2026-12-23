@@ -430,7 +430,8 @@ extension BrowserViewController {
         // Into private or out of it: the page area's picture as it is now, crossfading into the
         // other mode once the tab is on screen (`endModeCrossfade`).
         let modeCover: UIView?
-        if tab.isPrivate != showsPrivateMode {
+        let changesMode = tab.isPrivate != showsPrivateMode
+        if changesMode {
             // A cover from the other mode must never stay over this one.
             tabsUI.closeCovers.removeAll()
             dropPanePictures()
@@ -439,7 +440,14 @@ extension BrowserViewController {
         } else {
             modeCover = nil
         }
-        defer { if let modeCover { endModeCrossfade(modeCover) } }
+        defer {
+            if let modeCover {
+                endModeCrossfade(modeCover)
+            } else if changesMode, !showsPrivateMode, privateLock.closesOnLeaving {
+                // No picture to fade (the switcher is up): the lists change at once all the same.
+                endTabListCrossfades()
+            }
+        }
         // The tab left stays, an empty one too: it is a tab (state rules, principle 7).
         // One window, one mode: a tab of the other kind shows alone and the split stays an entry
         // of its own mode, both halves open, an empty half too (F17; `TabStore.select`).

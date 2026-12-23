@@ -112,11 +112,6 @@ extension BrowserViewController {
         return ground
     }
 
-    /// The tab row and the sidebar change to the new mode's tabs at once.
-    func endTabListCrossfades() {
-        for list in [duo.strip?.view, duo.sidebar?.view] { list?.layer.endTransitions() }
-    }
-
     /// The change is over before its time: nothing of it is still to come, and no picture is left.
     func forgetModeChange() {
         modeFoldUI.generation += 1

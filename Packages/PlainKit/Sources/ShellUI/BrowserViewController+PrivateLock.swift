@@ -109,14 +109,19 @@ extension BrowserViewController {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                // The lock closed during a change of mode: the change ends now.
-                if self.modeFoldUI.picturesPrivate, self.privateLock.isLocked {
-                    self.dropModeCrossfades()
+                // The lock closed during a change of mode: the change ends now, and the lists' own.
+                if self.privateLock.isLocked {
+                    if self.modeFoldUI.picturesPrivate { self.dropModeCrossfades() }
                     self.endTabListCrossfades()
                 }
                 self.updatePrivateShield(animated: true)
             }
         }
+    }
+
+    /// The tab row and the sidebar change to the new mode's tabs at once.
+    func endTabListCrossfades() {
+        for list in [duo.strip?.view, duo.sidebar?.view] { list?.layer.endTransitions() }
     }
 
     /// The scene stops being active: the private tabs are covered now, before the system takes

@@ -111,6 +111,28 @@ struct ModeFoldTests {
         }
     }
 
+    /// With no picture to fade, the lists still change by the lock's rule, and a lock closing later
+    /// ends what they still play.
+    @Test(arguments: [true, false]) func theListsFollowTheLockWithNoPicture(locks: Bool) async throws {
+        try await Self.withHost(locks: locks) { browser, regular, hidden in
+            Motion.debugPlaysPaper = false
+            browser.show(hidden)
+            await Self.rest(browser)
+            browser.panes.view.isHidden = true
+            browser.show(regular)
+            try #require(Self.folds(in: browser) == 0 && Self.covers(in: browser) == 0)
+            let strip = try #require(browser.duo.strip)
+            #expect(Self.hasTransition(strip.view.layer) != locks)
+            guard !locks else { return }
+            let lock = browser.privateLock
+            lock.owner = DeviceOwner(arguments: ["-PlainPrivateLock", "faceID"])
+            lock.hasPrivatePages = { true }
+            lock.lockRestoredTabs()
+            try #require(lock.isLocked)
+            #expect(!Self.hasTransition(strip.view.layer))
+        }
+    }
+
     /// Left alone, the step comes by itself and nothing of the fold stays.
     @Test func theFoldEndsByItself() async throws {
         try await Self.withHost { browser, regular, hidden in

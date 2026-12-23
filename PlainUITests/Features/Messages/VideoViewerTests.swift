@@ -41,7 +41,7 @@ final class VideoViewerTests: XCTestCase {
         XCTAssertFalse(app.buttons["viewer.play"].firstMatch.exists, "a turn does not stop it")
         XCUIDevice.shared.orientation = .portrait
         pause(1.5)
-        center(app).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
+        center(app).press(forDuration: 0.05, thenDragTo: center(app, down: 0.98))
         XCTAssertTrue(app.buttons["viewer.close"].firstMatch.waitForNonExistence(timeout: 5))
         pause(6)
         shot("video-sent")
@@ -111,7 +111,10 @@ final class VideoViewerTests: XCTestCase {
             .withOffset(CGVector(dx: -fromTrailing, dy: seen.minY - row.minY + seen.height * 0.4)).tap()
     }
 
-    private func center(_ app: XCUIApplication) -> XCUICoordinate { app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)) }
+    /// Of the viewer, not the app: the app has no frame of its own on the open Duo.
+    private func center(_ app: XCUIApplication, down: Double = 0.35) -> XCUICoordinate {
+        app.descendants(matching: .any)["viewer"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: down))
+    }
 
     private func launch(_ extra: [String]) -> XCUIApplication {
         let app = XCUIApplication.introSeen()

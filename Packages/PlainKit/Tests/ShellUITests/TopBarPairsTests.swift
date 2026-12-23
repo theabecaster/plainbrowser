@@ -42,7 +42,7 @@ struct TopBarPairsTests {
         #expect(!browser.isEditingAddress && bar.alpha == 1, "at rest: the bar's alpha is \(bar.alpha)")
         #expect(
             bar.hitTest(browser.view.convert(point, to: bar), with: nil) === bar.button(.tabs),
-            "\(point) in \(bar.frame), pair \(bar.pairStack.frame), touches \(bar.isUserInteractionEnabled)"
+            "\(point) in \(bar.frame), pair \(bar.pairGroup.frame), touches \(bar.isUserInteractionEnabled)"
         )
         let row = try #require(browser.pill.superview as? ChromeRowView)
         let read = (row.accessibilityElements ?? []).map { ($0 as? UIView)?.accessibilityIdentifier ?? "" }
@@ -351,7 +351,7 @@ struct TopBarPairsTests {
             #expect(abs(Self.frame(browser.pill).midX - 475.5) <= 0.5)
             BrowserViewController.debugStatusCorner = nil
             Self.resize(browser, window, to: phone, wide: false)
-            #expect(browser.buttonBar.pairSide == nil && browser.buttonBar.pairStack.superview == nil)
+            #expect(browser.buttonBar.pairSide == nil && browser.buttonBar.pairGroup.superview == nil)
             #expect(Self.same(Self.frame(browser.pill), before), "\(Self.frame(browser.pill)) was \(before)")
         }
     }

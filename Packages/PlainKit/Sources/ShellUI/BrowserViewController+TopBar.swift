@@ -248,8 +248,8 @@ extension BrowserViewController {
             pill.trailingAnchor.constraint(equalTo: top.pillRest.trailingAnchor),
         ]
         for edge in top.pillOnRest { edge.priority = .defaultHigh + 4 }
-        top.pairLeading = buttonBar.pairStack.trailingAnchor.constraint(equalTo: top.pillRest.leadingAnchor, constant: -gap)
-        top.pairTrailing = buttonBar.pairStack.leadingAnchor.constraint(equalTo: top.pillRest.trailingAnchor, constant: gap)
+        top.pairLeading = buttonBar.pairGroup.trailingAnchor.constraint(equalTo: top.pillRest.leadingAnchor, constant: -gap)
+        top.pairTrailing = buttonBar.pairGroup.leadingAnchor.constraint(equalTo: top.pillRest.trailingAnchor, constant: gap)
         // The row's top and its clearance from the status corner are constants set before each
         // layout pass (`applyTopBarPlacement`).
         top.pillTop = pill.topAnchor.constraint(equalTo: view.topAnchor)

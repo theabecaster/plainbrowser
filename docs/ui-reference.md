@@ -372,8 +372,9 @@ Every text field's Return says what it does and does it, as iOS users expect:
 One look for every short message: `ToastView` in DesignSystem, for the page, the switcher, the Passport,
 Site Comments and Messages. Never a second one.
 
-- **Look:** a paper capsule with a hairline and a soft shadow; private tabs use the private paper. With
-  Increase Contrast the hairline is a full point.
+- **Look:** a paper capsule with a hairline and a soft shadow; private tabs use the private paper. In
+  the dark it is a step lighter than a card (`Palette.surface`, edge `Palette.cardEdge`), so it stands out over
+  a chat's bubbles. With Increase Contrast the hairline is a full point.
 - **Place:** at the bottom, in the middle of what it belongs to (the page, the pane, the sheet), 8 pt
   above the lowest control there, else above the safe area. Over the open search, above the keyboard, in the middle of its panel. The top belongs to incoming messages.
 - **Width:** its words, at most the room less 16 pt a side, and 420 pt. Words are never cut, except a

@@ -20425,6 +20425,8 @@ place and time.
   BrowserCore, for the toast's times and width in `FixedChoices`.
 - **Paper, not glass.** Glass takes the colour of what is under it: over a sheet's own paper it had
   nothing to show, and over a busy page its words lost contrast. Private tabs use the private paper.
+  In the dark it takes `Palette.surface` and `Palette.cardEdge`, not a card's `paperCard` and
+  `paperHairline`: a chat's bubbles are those too, and "Saved to Photos" had no edge over them.
 - **The view is the room, the capsule is inside it.** Hosts give a room and a bottom line, so a toast
   that takes another's place changes its shape without moving any host's layout, and only the capsule
   takes touches.

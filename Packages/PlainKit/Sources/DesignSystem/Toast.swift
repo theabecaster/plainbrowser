@@ -246,9 +246,11 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
 
     private func color() {
         let high = traitCollection.accessibilityContrast == .high
-        paper.backgroundColor = isPrivate ? Palette.privateBarGround : Palette.paperCard
+        // In the dark a step over the cards and bubbles it can cover, which are `paperCard` too.
+        let card = traitCollection.userInterfaceStyle == .dark && !high ? Palette.surface : Palette.paperCard
+        paper.backgroundColor = isPrivate ? Palette.privateBarGround : card
         paper.layer.borderWidth = high ? 1 : 0.5
-        paper.layer.borderColor = Palette.paperHairline.resolvedColor(with: traitCollection).cgColor
+        paper.layer.borderColor = (high ? Palette.paperHairline : Palette.cardEdge).resolvedColor(with: traitCollection).cgColor
         paper.layer.shadowColor = Palette.floatingShadow.resolvedColor(with: traitCollection).cgColor
         label.textColor = Palette.ink
         label.font = font(.regular)

@@ -16655,7 +16655,7 @@ tab." Design: docs/research/comment-mentions-design.md. The owner answered on 20
 
 ## A new device's journey: Use Another Device, the Start Fresh limit and notice (2026-12-09, new-device-journey)
 
-Design: `docs/research/key-recovery-design.md` (branch `key-recovery-design`), owner rulings of
+Design: `docs/research/key-recovery-design.md`, owner rulings of
 2026-12-09: recovery is iCloud Keychain, a scan from another signed-in device, or Start Fresh;
 never a passkey, recovery code, PIN or server-held key; Read Receipts keep the normal default.
 
@@ -16702,8 +16702,7 @@ never a passkey, recovery code, PIN or server-held key; Read Receipts keep the n
   key, and can show a phone a list under a key it does not hold so that Start Fresh replaces the
   real key in iCloud Keychain). Keeping the old key after the person chose to give it up would
   break the rule that a Start Fresh takes the retired key out of iCloud Keychain, so it never
-  signs again (`docs/messages-protocol.md` §4 rule 1; key-recovery-design §7.3, branch
-  `key-recovery-design`). If an honest server later disagrees (the old key current, this phone in
+  signs again (`docs/messages-protocol.md` §4 rule 1; `docs/research/key-recovery-design.md` §7.3). If an honest server later disagrees (the old key current, this phone in
   no list), the phone is signed out with that reason, then signing in asks for the key again (Use
   Another Device or Start Fresh), and Start Fresh works once:
   `NewDeviceJoinTests.aStartFreshTheServerLiedAboutEndsInAWayBack`.

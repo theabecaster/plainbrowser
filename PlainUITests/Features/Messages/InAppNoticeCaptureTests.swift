@@ -150,6 +150,8 @@ final class InAppNoticeCaptureTests: XCTestCase {
         step(name, "arrive")
         arrive(4)
         XCTAssertTrue(card.waitForExistence(timeout: 5), "the card came")
+        // The first one of a launch is still being drawn when it is found.
+        pause(2)
         attachMainScreen(name + "-card")
         XCTAssertTrue(card.waitForNonExistence(timeout: 12), "it left by itself")
         pause(1)

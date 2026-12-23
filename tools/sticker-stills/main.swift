@@ -10,7 +10,7 @@ let out = URL(fileURLWithPath: CommandLine.arguments[1])
 let device = MTLCreateSystemDefaultDevice()!, queue = device.makeCommandQueue()!
 let library = try device.makeLibrary(source: noticeStickerShaderSource, options: nil)
 let scale: CGFloat = 3
-let area = CGSize(width: 402, height: 250), card = CGSize(width: 386, height: 65), radius: CGFloat = 22, border: CGFloat = 2.5
+let area = CGSize(width: 402, height: 250), card = CGSize(width: 386, height: 65), radius: CGFloat = 22
 let cardMiddle = CGPoint(x: 201, y: 66 + 32.5)
 
 func color(_ hex: Int, _ a: CGFloat = 1) -> NSColor {
@@ -44,7 +44,7 @@ func serif(_ size: CGFloat) -> NSFont {
 
 let ink = color(0x0A2133)
 /// The card's own picture: alpha 1 where the paper is bare, 0 under ink, colors opaque.
-func picture() -> MTLTexture {
+func picture(border: CGFloat) -> MTLTexture {
     func words(_ tint: NSColor) {
         ("Ana Reyes" as NSString).draw(at: CGPoint(x: 56, y: 11), withAttributes: [.font: serif(17), .foregroundColor: tint])
         ("Are you at the station yet?" as NSString).draw(at: CGPoint(x: 56, y: 33), withAttributes: [.font: NSFont.systemFont(ofSize: 15), .foregroundColor: tint])
@@ -110,7 +110,8 @@ func sampler(_ mode: MTLSamplerAddressMode) -> MTLSamplerState {
 let clamp = sampler(.clampToEdge), tiled = sampler(.repeat)
 let depthOn: MTLDepthStencilState = { let d = MTLDepthStencilDescriptor(); d.depthCompareFunction = .lessEqual; d.isDepthWriteEnabled = true; return device.makeDepthStencilState(descriptor: d)! }()
 let depthOff: MTLDepthStencilState = { let d = MTLDepthStencilDescriptor(); d.depthCompareFunction = .always; return device.makeDepthStencilState(descriptor: d)! }()
-let front = picture(), fibers = grain()
+let before = picture(border: 2.5), after = picture(border: 4), fibers = grain()
+var front = after
 
 func target(_ f: MTLPixelFormat, _ w: Int, _ h: Int, samples: Int = 1, mips: Bool = false) -> MTLTexture {
     let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: f, width: w, height: h, mipmapped: mips)
@@ -119,20 +120,20 @@ func target(_ f: MTLPixelFormat, _ w: Int, _ h: Int, samples: Int = 1, mips: Boo
     return device.makeTexture(descriptor: d)!
 }
 
-func page(dark: Bool) -> CGContext {
+func page(dark: Bool, label: String = "") -> CGContext {
     draw(area) {
         (dark ? color(0x121212) : .white).setFill()
         CGRect(origin: .zero, size: area).fill()
         let text = dark ? color(0xE8E8E8) : .black
         ("3:14" as NSString).draw(at: CGPoint(x: 56, y: 22), withAttributes: [.font: NSFont.systemFont(ofSize: 17, weight: .semibold), .foregroundColor: text])
         ("The Quiet Page" as NSString).draw(at: CGPoint(x: 20, y: 140), withAttributes: [.font: NSFont.systemFont(ofSize: 34, weight: .bold), .foregroundColor: text])
-        ("By Plain Tester" as NSString).draw(at: CGPoint(x: 20, y: 210), withAttributes: [.font: NSFont.systemFont(ofSize: 17), .foregroundColor: text])
+        (label as NSString).draw(at: CGPoint(x: 20, y: 210), withAttributes: [.font: NSFont.systemFont(ofSize: 17), .foregroundColor: text])
     }
 }
 
 let w = Int(area.width * scale), h = Int(area.height * scale)
 let color = target(.bgra8Unorm, w, h), ms = target(.bgra8Unorm, w, h, samples: 4), depth = target(.depth32Float, w, h, samples: 4)
-let pages = [false: page(dark: false), true: page(dark: true)]
+var pages = [false: page(dark: false), true: page(dark: true)]
 var gpu: [Double] = []
 
 /// One frame over the page, into `pixels` (BGRA, `row` bytes a row).
@@ -187,43 +188,42 @@ func still(_ name: String, _ u: NoticeStickerUniforms, dark: Bool) throws {
     try png.write(to: out.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
 }
 
-func motion(_ seed: UInt64, dark: Bool) -> NoticeStickerMotion {
-    NoticeStickerMotion(
+enum Look: String, CaseIterable { case today, gentle, clear }
+
+func motion(_ look: Look, dark: Bool, seed: UInt64 = 11) -> NoticeStickerMotion {
+    var m = NoticeStickerMotion(
         area: SIMD2(Float(area.width), Float(area.height)), sheet: SIMD2(Float(card.width), Float(card.height)), radius: Float(radius),
         middle: SIMD2(Float(cardMiddle.x - area.width / 2), Float(cardMiddle.y - area.height / 2)), isDark: dark, seed: seed
     )
+    m.bent = look == .today ? 0 : look == .gentle ? 55 : 105
+    return m
 }
 
-/// The film: one left alone, one thrown up, one thrown aside, and two more left alone.
-let stay = 4.0
-func shot(at t: Double, dark: Bool) -> NoticeStickerUniforms? {
-    var t = t - 0.4
-    for (n, seed) in [UInt64(11), 24, 35, 46, 57].enumerated() {
-        guard t >= 0 else { return nil }
-        let m = motion(seed, dark: dark)
-        if t < NoticeStickerMotion.pressed { return m.uniforms(.press(t), age: 0) }
-        let up = SIMD2<Float>(0, -1), aside = SIMD2<Float>(1, 0)
-        if n == 1 || n == 2 {
-            let way = n == 1 ? up : aside, start = 1.6, drag = n == 1 ? 0.2 : 0.35, far: Float = n == 1 ? 58 : 150, age = m.age(at: min(t, start), of: stay)
-            if t < start { return m.uniforms(.rest, age: age) }
-            if t < start + drag {
-                // A finger that is still speeding up as it lets go, at the throw's 900 pt/s.
-                return m.uniforms(.peel(way), age: age, travel: far * pow(Float((t - start) / drag), 900 * Float(drag) / far))
-            }
-            let gone = t - start - drag
-            if gone < NoticeStickerMotion.thrownTime { return m.uniforms(.thrown(way, speed: 900, gone), age: age, travel: far) }
-            t = gone - NoticeStickerMotion.thrownTime - 0.4
-            continue
-        }
-        if t < stay { return m.uniforms(.rest, age: m.age(at: t, of: stay)) }
-        if t < stay + NoticeStickerMotion.fallTime { return m.uniforms(.fall(t - stay), age: m.age(at: stay, of: stay)) }
-        t -= stay + NoticeStickerMotion.fallTime + 0.4
+/// The film: the new arrival twice as it is, once at a quarter of its speed, then the same of the
+/// first film's.
+let stay = 2.2
+func parts(_ look: Look) -> [(look: Look, label: String, speed: Double)] {
+    [(look, "New", 1), (look, "New", 1), (look, "New, quarter speed", 0.25), (.today, "Before", 1), (.today, "Before, quarter speed", 0.25)]
+}
+func lasts(_ speed: Double) -> Double { speed == 1 ? 0.4 + stay + NoticeStickerMotion.fallTime + 0.2 : 0.4 + 0.6 / speed + 0.8 }
+
+func shot(at time: Double, _ look: Look, dark: Bool) -> (NoticeStickerUniforms?, Look, String) {
+    var t = time
+    for part in parts(look) {
+        guard t < lasts(part.speed) else { t -= lasts(part.speed); continue }
+        let m = motion(part.look, dark: dark), at = (t - 0.4) * part.speed
+        guard at >= 0 else { return (nil, part.look, part.label) }
+        let pressed = part.look == .today ? NoticeStickerMotion.pressed : NoticeStickerMotion.stuck
+        if at < pressed { return (m.uniforms(.press(at), age: 0), part.look, part.label) }
+        if part.speed < 1 || at < stay { return (m.uniforms(.rest, age: m.age(at: part.speed < 1 ? 0 : at, of: 4)), part.look, part.label) }
+        let gone = at - stay
+        return (gone < NoticeStickerMotion.fallTime ? m.uniforms(.fall(gone), age: m.age(at: stay, of: 4)) : nil, part.look, part.label)
     }
-    return nil
+    return (nil, .today, "")
 }
 
-func film(dark: Bool) async throws {
-    let url = out.appendingPathComponent("sticker-\(dark ? "dark" : "light").mp4")
+func film(_ look: Look, dark: Bool) async throws {
+    let url = out.appendingPathComponent("\(look.rawValue)-\(dark ? "dark" : "light").mp4")
     let writer = try AVAssetWriter(url: url, fileType: .mp4)
     let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
         AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: w, AVVideoHeightKey: h,
@@ -235,43 +235,40 @@ func film(dark: Bool) async throws {
     writer.add(input)
     writer.startWriting()
     writer.startSession(atSourceTime: .zero)
-    for n in 0..<Int(22.5 * 120) {
+    let length = parts(look).reduce(0) { $0 + lasts($1.speed) }
+    var label = ""
+    for n in 0..<Int(length * 120) {
+        let (uniforms, now, words) = shot(at: Double(n) / 120, look, dark: dark)
+        front = now == .today ? before : after
+        if words != label { label = words; pages[dark] = page(dark: dark, label: words) }
         while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(2)) }
         var buffer: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &buffer)
         CVPixelBufferLockBaseAddress(buffer!, [])
-        render(shot(at: Double(n) / 120, dark: dark), dark: dark, into: CVPixelBufferGetBaseAddress(buffer!)!.assumingMemoryBound(to: UInt8.self),
+        render(uniforms, dark: dark, into: CVPixelBufferGetBaseAddress(buffer!)!.assumingMemoryBound(to: UInt8.self),
                row: CVPixelBufferGetBytesPerRow(buffer!))
         CVPixelBufferUnlockBaseAddress(buffer!, [])
         adaptor.append(buffer!, withPresentationTime: CMTime(value: CMTimeValue(n), timescale: 120))
     }
     input.markAsFinished()
     await writer.finishWriting()
+    pages[dark] = page(dark: dark)
     if let e = writer.error { print("film", e) }
-}
-
-/// Frames of a motion one under the other, `step` seconds apart.
-func strip(_ name: String, _ count: Int, _ frame: (Int) -> NoticeStickerUniforms) throws {
-    for n in 0..<count { try still(String(format: "strip-%@-%02d", name, n), frame(n), dark: false) }
 }
 
 try? FileManager.default.removeItem(at: out)
 try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
 for dark in [false, true] {
-    let m = motion(11, dark: dark)
-    try still("1-fresh", m.uniforms(.rest, age: 0), dark: dark)
-    try still("2-oldest", m.uniforms(.rest, age: NoticeStickerMotion.oldest), dark: dark)
-    try still("3-peeled", m.uniforms(.peel(SIMD2(0, -1)), age: 0.3, travel: 40), dark: dark)
-    try still("4-fall", m.uniforms(.fall(0.30), age: NoticeStickerMotion.oldest), dark: dark)
+    for look in Look.allCases {
+        front = look == .today ? before : after
+        let m = motion(look, dark: dark)
+        for t in [0.06, 0.14, 0.21, 0.28, 0.37, 0.46] {
+            let pressed = look == .today ? NoticeStickerMotion.pressed : NoticeStickerMotion.stuck
+            try still(String(format: "%@-%02.0f", look.rawValue, t * 100), t < pressed ? m.uniforms(.press(t), age: 0) : m.uniforms(.rest, age: 0), dark: dark)
+        }
+    }
 }
-let m = motion(11, dark: false)
-try strip("press", 8) { m.uniforms(.press(Double($0) * 0.04), age: 0) }
-try strip("fall", 8) { m.uniforms(.fall(0.04 + Double($0) * 0.06), age: NoticeStickerMotion.oldest) }
-try strip("up", 8) { m.uniforms(.peel(SIMD2(0, -1)), age: 0.3, travel: 4 + Float($0) * 12) }
-try strip("aside", 8) { m.uniforms(.peel(SIMD2(1, 0)), age: 0.3, travel: 10 + Float($0) * 45) }
-try strip("throw", 8) { m.uniforms(.thrown(SIMD2(1, 0), speed: 900, Double($0) * 0.03), age: 0.3, travel: 150) }
 gpu.removeAll()
-try await film(dark: false)
-try await film(dark: true)
+for look in [Look.gentle, .clear] { for dark in [false, true] { try await film(look, dark: dark) } }
 gpu.sort()
 print(String(format: "gpu ms a frame: middle %.2f, worst of a hundred %.2f", gpu[gpu.count / 2], gpu[gpu.count * 99 / 100]))

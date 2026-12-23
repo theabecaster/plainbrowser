@@ -35,6 +35,15 @@ nonisolated struct NoticeStickerMotion: Sendable {
     var middle: SIMD2<Float>
     var isDark = false
 
+    /// How far its free end stands off the page as it comes, bent from its backing sheet (points).
+    /// 0: the first film's arrival, kept while the two are compared.
+    var bent: Float = 105
+    /// It touches with one edge, is smoothed on toward the other, and its last corner sticks.
+    static let lands = 0.12
+    static let smoothed = 0.36
+    static let stuck = 0.45
+    private static let lastCorner: Float = 24
+
     // What makes each one its own.
     private let tilt: Float
     private let cameTilted: Float
@@ -118,7 +127,7 @@ nonisolated struct NoticeStickerMotion: Sendable {
 
     func uniforms(_ phase: Phase, age: Float, touch: SIMD3<Float> = .zero, travel: Float = 0) -> NoticeStickerUniforms {
         var u = NoticeStickerUniforms(
-            view: Self.four(area, 900, isDark ? 0 : 1), sheet: Self.four(sheet, radius, 6), curl: .zero, curl2: SIMD4(0, 0.25, age, 1),
+            view: Self.four(area, 900, isDark ? (bent > 0 ? 0.55 : 0) : 1), sheet: Self.four(sheet, radius, 6), curl: .zero, curl2: SIMD4(0, 0.25, age, 1),
             bend: SIMD4(1, 0, 0, 0), press: Self.four(landsAt, 1000, 0), touch: SIMD4(touch, 0),
             row0: .zero, row1: .zero, row2: .zero, light: SIMD4(-0.1 + 0.08 * age, -0.12, isDark ? 1.5 : 1, 1)
         )
@@ -130,6 +139,8 @@ nonisolated struct NoticeStickerMotion: Sendable {
         var pivot = SIMD2<Float>.zero
 
         switch phase {
+        case let .press(t) where bent > 0:
+            rollOn(&u, t, &way, &depth, &roll, &most, &at, &turnZ)
         case let .press(t):
             // Brought in close and a little askew, faster and faster, and stopped by the page.
             let come = Float(min(t / Self.contact, 1)), left = 1 - come * come
@@ -187,6 +198,26 @@ nonisolated struct NoticeStickerMotion: Sendable {
         u.row1 = SIMD4(m[0][1], m[1][1], m[2][1], o.y)
         u.row2 = SIMD4(m[0][2], m[1][2], m[2][2], o.z)
         return u
+    }
+
+    /// Put on as a sticker is: the edge where the words begin goes down first, a line runs from it to
+    /// the far side with the sheet still bent up in front of it, and the last corner follows.
+    private func rollOn(_ u: inout NoticeStickerUniforms, _ t: Double, _ way: inout SIMD2<Float>, _ depth: inout Float,
+                        _ roll: inout Float, _ most: inout Float, _ at: inout SIMD3<Float>, _ turnZ: inout Float) {
+        let come = Float(min(t / Self.lands, 1)), left = 1 - come * come
+        way = simd_normalize(SIMD2(corner.x, corner.y * 0.42))
+        let whole = edge(way) + edge(-way)
+        let p = Float(min(max((t - Self.lands) / (Self.smoothed - Self.lands), 0), 1))
+        let run = 1 - pow(1 - p, 1.7)
+        depth = (whole - Self.lastCorner) * (1 - run) + Self.lastCorner * (1 - Self.ease((t - Self.smoothed) / (Self.stuck - Self.smoothed)))
+        // One even bend, as high at its free end as what is still loose allows.
+        let high = bent * pow(depth / whole, 0.85) * (1 + 0.2 * left)
+        roll = depth > 0.01 ? 2 * high / (depth * depth) : 1
+        most = 1.1
+        at.z = 34 * left
+        turnZ = tilt + (cameTilted - tilt) * left
+        u.light.w = Float(min(t / 0.05, 1))
+        u.sheet.w = 60
     }
 
     /// The edge behind the finger rolls after it; once the whole sheet is up, it goes along.

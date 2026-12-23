@@ -15519,6 +15519,18 @@
      "text": "Dictation and Browse for Me stay side by side while you speak, and each fills in a larger circle from where you tap."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "On the closed iPhone Duo, the page's side buttons rest while Messages is open. Tap Messages to go back to your page."
+    }
+   ]
   }
  ]
 }

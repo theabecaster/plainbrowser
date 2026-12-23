@@ -19058,7 +19058,7 @@ Owner (TestFlight, iPhone Duo, iCloud sync on): "very often I open the browser a
 - **Cause 3, empty tabs never left.** The archive pass left every empty tab open ("archived, it would bring nothing back"), so empty tabs from any source, older builds included, stayed for good while the pages around them went to the archive. Every other tab went to the archive after a day, so these were most of what was left. `closeIdleEmptyTabs` runs with each archive pass, with the archive's rules (never pinned, private, on screen, in use, a load waiting, or a split's half) and the archive's interval: an empty tab not opened for that long closes with no trace. With After Never nothing closes. `theArchivePassClosesIdleEmptyTabs`. This narrows "An empty tab is a tab" (2026-11-29) only after the archive interval: a New Tab still stays, is a card and comes back at launch.
 - **Checked, not a cause:** iCloud sync never writes the tab list (only each device's own tabs record, shown under On Other Devices in menus; opening one needs a tap); the archive pass removes nothing but idle pages, which return only by a tap in Archived Tabs; App Intents, widgets and controls queue commands in memory only (`CommandInbox`), never replayed at a later launch; the share extension saves to Read Later and Favorites, never to tabs; Handoff and Spotlight open a tab only when the system hands Plain an activity. Tabs the user did open but may not remember: a search typed into the field over a page, and the fresh search after four hours away (`FixedChoices.freshSearchAfter`), each open a new tab by design, and each link from another app opens one.
 
-## A page covered by Messages: the bar belongs to the page (design lead, 2026-12-18, pending the owner; fix-duo-chat-tabswitch)
+## A page covered by Messages: the bar belongs to the page (design lead, 2026-12-18; fix-duo-chat-tabswitch)
 
 Owner, TestFlight 2026-12-18, the Duo's inner screen: "i am on chat full screen and press the tab
 switch button on the address bar then the bar is gone, this experience is confusing". Cause: the
@@ -19079,7 +19079,8 @@ on something the user can't see; none rests.
 - **Back, Forward**, **the pill** (its address stays, not dimmed: it says what is behind) and
   **More's page items** bring the page forward first. More's window items act in place.
 - **The outer screen** follows the same rule: Tabs, New Tab, Back and Forward work beside Messages
-  (they rested, dim, since 2026-12-07).
+  (they rested, dim, since 2026-12-07). Replaced 2026-12-22 by "The side buttons rest beside
+  Messages": there they rest again.
 - **The keyboard on the outer screen** shortens the vertical bar: while Messages fills the window,
   it (the way back) stays and More goes to the overflow first. Otherwise it overflows as its
   neighbours do (owner, 2026-12-22).
@@ -20457,3 +20458,19 @@ Owner: "the circle clips the icon", again on the next build "still too small"; w
   brings the text back.
 - **A longer text keeps the room it has** until it is edited or the field changes width: more room
   would move all of it in one frame.
+
+## The side buttons rest beside Messages (owner, 2026-12-22, side-buttons-rest)
+
+Owner: "the button[s] on the side used to be disabled when the message[s] were up as they are
+pointless except the messages button of course. check when that change[d] and bring it back". They
+changed on 2026-12-18, a design call that waited for the owner ("A page covered by Messages"); this
+is the answer.
+
+- **On the Duo's outer screen** Back, Forward, Tabs, New Tab and More are dim in their places while
+  Messages fills the window. Messages stays on, selected, and goes back to the page.
+- **The inner screen and iPad keep the 2026-12-18 rule:** the page is beside the chat or one step
+  behind it, so the top bar's buttons bring it forward and act.
+- **Settings and the other places need no rule:** on the outer screen they are sheets over the bar.
+- **`pageIsCoveredForItsBar` keeps its outer half.** A menu held open on Back while a notification
+  opens Messages can still pick a page, and that page must come into view.
+- The tabs menu's tip never points at a Tabs that rests.

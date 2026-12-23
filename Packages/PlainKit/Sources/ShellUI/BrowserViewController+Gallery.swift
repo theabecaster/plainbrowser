@@ -206,8 +206,8 @@ extension BrowserViewController: GalleryHost {
         // covers it too, and leaving without a choice comes back to it as it was (owner,
         // TestFlight 2026-12-18: "press the tab switch button on the address bar then the bar is
         // gone"; under the pane the switcher was out of sight while the bar left for it).
-        // Messages filling the window beside the Duo's vertical bar is the same: the switcher goes
-        // over it, and back to it (design lead, 2026-12-18, pending the owner).
+        // Messages filling the window beside the Duo's vertical bar is the same (⇧⌘\ opens it
+        // there; Tabs rests): the switcher goes over it, and back to it.
         let overWholePane = duo.layout?.sidePaneTakesOver == true
         let overMessages = isMessagesSurfaceOpen ? messagesUI.surface?.view : nil
         let cover = overMessages ?? (overWholePane ? sidePaneUI.divider?.topView : nil)

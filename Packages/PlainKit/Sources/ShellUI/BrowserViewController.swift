@@ -2385,7 +2385,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// Whether something the user chose covers the page while its bar is there: the side pane
     /// with the whole width (a chat filling the window under the top bar), or Messages filling
-    /// the window beside the Duo's vertical bar.
+    /// the window beside the Duo's vertical bar. There the bar's buttons rest, but a menu of
+    /// theirs that was open when Messages came up can still pick a page.
     var pageIsCoveredForItsBar: Bool {
         let wholePane = sidePaneUI.isRequested && (sidePaneUI.takesOver || sidePaneUI.widthChoice.takesOver)
         return wholePane || (isMessagesSurfaceOpen && currentRules().state.usesVerticalBar)
@@ -2393,7 +2394,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// The bar belongs to the page behind what covers it: a control that acts on the page brings
     /// it forward first (the chat steps back beside it, or Messages goes down), then acts, so no
-    /// control acts on something the user can't see (design lead, 2026-12-18, pending the owner;
+    /// control acts on something the user can't see (design lead, 2026-12-18;
     /// docs/state-rules.md, "A page covered by Messages").
     func bringPageForwardForItsBar() {
         guard pageIsCoveredForItsBar else { return }

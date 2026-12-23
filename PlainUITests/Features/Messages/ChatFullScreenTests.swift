@@ -222,8 +222,8 @@ final class ChatFullScreenTests: XCTestCase, ChatFullScreenSteps {
 }
 
 /// The Duo's outer screen: Messages fills the window beside the vertical bar, whose page buttons
-/// work (design lead, 2026-12-18): each brings the page forward, then acts; Tabs opens the
-/// switcher over Messages and Done comes back to it. Elsewhere (no vertical bar) they skip.
+/// rest, dim in their places; Messages, selected, is the way back (owner, 2026-12-22). Elsewhere
+/// (no vertical bar) they skip.
 @MainActor
 final class ChatFullScreenOuterTests: XCTestCase, ChatFullScreenSteps {
     var server: TestServer!
@@ -231,44 +231,129 @@ final class ChatFullScreenOuterTests: XCTestCase, ChatFullScreenSteps {
     override func setUp() async throws { try startServer() }
     override func tearDown() async throws { stopServer() }
 
-    private func enterOuter() throws -> XCUIApplication {
-        let app = try enterFullScreenChat(wideOnly: false)
+    /// The page's buttons in the vertical bar that work on Page B (Forward has nowhere to go).
+    private static let pageButtons = ["back", "tabs", "newTab", "more"]
+
+    private func enterOuter(extra: [String] = []) throws -> XCUIApplication {
+        let app = try enterFullScreenChat(wideOnly: false, extra: extra)
         let narrow = app.windows.firstMatch.frame.width < 600
-        try XCTSkipUnless(narrow && app.tabsButton.exists, "needs the Duo's vertical bar (the outer screen)")
+        try XCTSkipUnless(isDuoDevice && narrow, "needs the Duo's vertical bar (the outer screen)")
+        XCTAssertTrue(app.tabsButton.exists, "the vertical bar stays beside Messages")
         return app
     }
 
-    func testBackBesideMessagesShowsThePageItMoves() throws {
+    private func chat(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)["chat.conversation"].firstMatch
+    }
+
+    /// Every page button is in the bar and off, Messages on and selected.
+    private func assertRests(_ app: XCUIApplication, _ when: String) {
+        for id in Self.pageButtons + ["forward"] {
+            let button = app.buttons[id].firstMatch
+            XCTAssertTrue(waitUntil(timeout: 3) { button.exists && !button.isEnabled }, "\(id) rests \(when)")
+        }
+        let messages = app.buttons["bar.messages"].firstMatch
+        XCTAssertTrue(messages.isEnabled && messages.isSelected, "Messages is on and selected \(when)")
+    }
+
+    /// Every page button works again (Forward as the page has it), Messages no longer selected.
+    private func assertWorks(_ app: XCUIApplication, _ when: String) {
+        for id in Self.pageButtons {
+            let button = app.buttons[id].firstMatch
+            XCTAssertTrue(waitUntil(timeout: 3) { button.exists && button.isEnabled }, "\(id) works \(when)")
+        }
+    }
+
+    /// Beside a chat the page's buttons take no tap and no hold, and nothing moves; Messages goes
+    /// back to the page, and they work.
+    func testThePagesButtonsRestBesideMessagesAndComeBack() throws {
         let app = try enterOuter()
-        let back = app.buttons["back"].firstMatch
-        XCTAssertTrue(waitUntil(timeout: 3) { back.isEnabled }, "Back works beside Messages")
-        tap(app, back)
-        XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitForAbsence(timeout: 5), "Messages went down")
-        XCTAssertTrue(app.webViews.staticTexts["Page A"].firstMatch.waitForHittable(5), "the page went back, in view")
+        assertRests(app, "beside a chat")
+        let all = Self.pageButtons + ["forward", "bar.messages"]
+        let places = all.map { app.buttons[$0].firstMatch.frame }
+        for id in Self.pageButtons {
+            tap(app, app.buttons[id].firstMatch)
+            pause(0.6)
+            XCTAssertTrue(chat(app).isHittable, "a tap on \(id) does nothing")
+        }
+        for id in ["tabs", "newTab", "back"] {
+            let frame = app.buttons[id].firstMatch.frame, window = app.windows.firstMatch
+            window.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: frame.midX - window.frame.minX, dy: frame.midY - window.frame.minY))
+                .press(forDuration: 1.2)
+            pause(0.4)
+            for item in ["menu.newTab", "newTabMenu.private", "history.-1"] {
+                XCTAssertFalse(app.buttons[item].firstMatch.exists, "a hold on \(id) opens no menu (\(item))")
+            }
+            XCTAssertTrue(chat(app).isHittable, "a hold on \(id) does nothing")
+        }
+        tap(app, app.buttons["bar.messages"].firstMatch)
+        XCTAssertTrue(chat(app).waitForAbsence(timeout: 5), "Messages went down")
+        assertWorks(app, "back on the page")
+        XCTAssertFalse(app.buttons["bar.messages"].firstMatch.isSelected)
+        XCTAssertEqual(all.map { app.buttons[$0].firstMatch.frame }, places, "the bar kept its shape")
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].firstMatch.waitForHittable(5), "the page is where it was")
+        tap(app, app.buttons["back"].firstMatch)
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].firstMatch.waitForHittable(5), "Back moves it")
         app.terminate()
     }
 
-    func testTabsBesideMessagesShowsTheSwitcherAndDoneComesBack() throws {
+    /// A link from another app closes Messages: the page's buttons work with it.
+    func testALinkFromOutsideBringsThePagesButtonsBack() throws {
         let app = try enterOuter()
-        XCTAssertTrue(waitUntil(timeout: 3) { app.tabsButton.isEnabled }, "Tabs works beside Messages")
-        tap(app, app.tabsButton)
-        let done = app.buttons["galleryDone"].firstMatch
-        XCTAssertTrue(done.waitFor(timeout: 3), "the switcher")
-        pause(1)
-        tap(app, done)
-        XCTAssertTrue(done.waitForAbsence(timeout: 3), "Done took the touch: the switcher was on top")
-        XCTAssertTrue(app.descendants(matching: .any)["chat.conversation"].firstMatch.waitForHittable(3), "back on the chat")
+        assertRests(app, "beside a chat")
+        let scheme = try XCTUnwrap(Bundle(for: Self.self).object(forInfoDictionaryKey: "PlainLinkScheme") as? String)
+        var link = try XCTUnwrap(URLComponents(string: "\(scheme)://open"))
+        link.queryItems = [URLQueryItem(name: "url", value: "http://" + server.address("/long")), URLQueryItem(name: "from", value: "app")]
+        // To the running app (`app.open` would launch it again).
+        XCUIDevice.shared.system.open(try XCTUnwrap(link.url))
+        let confirm = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Open"]
+        XCTAssertTrue(waitUntil(timeout: 15) {
+            if confirm.exists { confirm.tap() }
+            return app.webViews.staticTexts["Long Read"].firstMatch.exists
+        }, "the link's page")
+        for id in ["tabs", "newTab", "more"] {
+            let button = app.buttons[id].firstMatch
+            XCTAssertTrue(waitUntil(timeout: 3) { button.exists && button.isEnabled }, "\(id) works on the link's page")
+        }
         app.terminate()
     }
 
-    func testNewTabBesideMessagesOpensIt() throws {
+    /// Unfolded with the chat open, the top bar's buttons work beside it; folded again they rest;
+    /// turned and back too; and Messages brings them back. The job folds and turns the Duo through
+    /// Device Hub, as for `DuoReturnLayoutTests` (`TEST_RUNNER_PLAIN_DUO_STEPS=1`); elsewhere it skips.
+    func testUnfoldingAndFoldingWithAChatOpen() throws {
+        try XCTSkipUnless(isDuoDevice && ProcessInfo.processInfo.environment["PLAIN_DUO_STEPS"] == "1", "the Duo, folded by the job through Device Hub")
         let app = try enterOuter()
-        let newTab = app.buttons["newTab"].firstMatch
-        XCTAssertTrue(waitUntil(timeout: 3) { newTab.isEnabled }, "New Tab works beside Messages")
-        tap(app, newTab)
-        XCTAssertTrue(app.textFields["searchField"].firstMatch.waitFor(timeout: 5), "the new tab's field opens")
-        XCTAssertFalse(app.descendants(matching: .any)["chat.conversation"].firstMatch.isHittable, "Messages went down")
+        assertRests(app, "before the unfold")
+        step(app, 1, "O") { app.windows.firstMatch.frame.width >= 600 }
+        XCTAssertTrue(waitUntil(timeout: 5) { app.windows.firstMatch.frame.width >= 600 }, "the inner screen")
+        XCTAssertTrue(chat(app).exists, "the chat is in the pane")
+        assertWorks(app, "unfolded")
+        step(app, 2, "C") { app.windows.firstMatch.frame.width < 600 }
+        XCTAssertTrue(waitUntil(timeout: 5) { app.windows.firstMatch.frame.width < 600 }, "the outer screen")
+        XCTAssertTrue(chat(app).waitForHittable(5), "the chat fills the window again")
+        assertRests(app, "folded with the chat open")
+        step(app, 3, "R,R,R,R")
+        assertRests(app, "turned all the way round")
+        tap(app, app.buttons["bar.messages"].firstMatch)
+        XCTAssertTrue(chat(app).waitForAbsence(timeout: 5), "Messages went down")
+        assertWorks(app, "back on the page")
+        shot(app, "fold-4-page")
         app.terminate()
+    }
+
+    /// Asks the job for `steps`, then waits for `done` (a busy Device Hub takes its time), or for
+    /// the time the steps take where nothing on screen tells.
+    private func step(_ app: XCUIApplication, _ n: Int, _ steps: String, until done: (() -> Bool)? = nil) {
+        print("DUOSTEP \(n) \(steps)")
+        if let done {
+            _ = waitUntil(timeout: 90, done)
+            pause(3)
+        } else {
+            pause(Double(steps.split(separator: ",").count) * 8 + 4)
+        }
+        shot(app, "fold-\(n)")
     }
 
     /// With the keyboard up the vertical bar is short: Messages, the way back, stays.
@@ -280,6 +365,7 @@ final class ChatFullScreenOuterTests: XCTestCase, ChatFullScreenSteps {
         XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 5), "the keyboard")
         pause(1)
         XCTAssertTrue(app.buttons["bar.messages"].firstMatch.waitForHittable(3), "Messages stays in the short bar")
+        XCTAssertTrue(app.buttons["bar.messages"].firstMatch.isEnabled)
         app.terminate()
     }
 }
@@ -293,6 +379,58 @@ final class ChatFullScreenCaptureTests: XCTestCase, ChatFullScreenSteps {
     override func tearDown() async throws { stopServer() }
 
     // MARK: Audit captures (on request only)
+
+    /// The bar beside Messages, step by step: the page, the list, a chat, its keyboard, the page
+    /// again; then the places that are sheets (they cover the bar): Messages' Passport, Settings,
+    /// History, Reading List and Favorites.
+    func testBarBesideMessages() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let app = try enterFullScreenChat(wideOnly: false)
+        try XCTSkipUnless(isDuoDevice && app.windows.firstMatch.frame.width < 600, "the Duo's outer screen")
+        shot(app, "rest-3-chat")
+        tap(app, app.descendants(matching: .any)["chat.composer.field"].firstMatch)
+        XCTAssertTrue(app.keyboards.firstMatch.waitFor(timeout: 5), "the keyboard")
+        pause(1)
+        shot(app, "rest-4-keyboard")
+        app.terminate()
+
+        let list = XCUIApplication.introSeen()
+        list.launchArguments += ["-PlainMessagesDesign", "standard", "-PlainNoLaunchSearch"]
+        list.launch()
+        XCTAssertTrue(list.waitForFirstScreen())
+        list.go(to: server.address("/a"), heading: "Page A")
+        list.go(to: server.address("/b"), heading: "Page B")
+        pause(1)
+        shot(list, "rest-1-page")
+        tap(list, list.buttons["bar.messages"].firstMatch)
+        XCTAssertTrue(list.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 15), "Messages' list")
+        pause(1.5)
+        shot(list, "rest-2-list")
+        let passport = list.buttons["messages.passport"].firstMatch
+        if passport.waitFor(timeout: 3) {
+            tap(list, passport)
+            pause(1.5)
+            shot(list, "sheet-passport")
+            list.buttons["Done"].firstMatch.tap()
+            pause(1)
+        }
+        let back = list.buttons["bar.messages"].firstMatch
+        guard back.exists, back.isHittable else { return list.terminate() }
+        tap(list, back)
+        pause(1.5)
+        shot(list, "rest-5-page-again")
+        for place in ["menu.settings", "menu.history", "menu.readingList", "menu.editFavorites"] {
+            tap(list, list.buttons["more"].firstMatch)
+            let item = list.buttons[place].firstMatch
+            XCTAssertTrue(item.waitFor(timeout: 5), place)
+            tap(list, item)
+            pause(1.5)
+            shot(list, "sheet-" + place.dropFirst(5))
+            list.buttons["Done"].firstMatch.tap()
+            pause(1)
+        }
+        list.terminate()
+    }
 
     func testAudit01Rest() throws { try audit("rest") { _ in } }
 

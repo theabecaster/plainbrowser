@@ -188,21 +188,29 @@ bars, the top bar and the skinny bar keep the button (`tabsButton`).
   moves nothing, plays nothing and never opens search (the few points from the pill to the
   screen's top edge must not pass for a tap).
 
-### A page covered by Messages: the bar belongs to the page (design lead, 2026-12-18, pending the owner)
+### A page covered by Messages: the bar belongs to the page (design lead, 2026-12-18; the outer screen: owner, 2026-12-22)
 
 Messages can fill the window while the page's bar stays: the side pane at Full Width under the
 top bar (the Duo's inner screen, iPad), and the full-screen surface beside the Duo's vertical bar
-(the outer screen). There the bar still belongs to the page behind the chat, and no control acts
-on something the user can't see (`BrowserViewController.bringPageForwardForItsBar`):
+(the outer screen). No control acts on something the user can't see. Under the top bar a control
+brings the page forward, then acts (`BrowserViewController.bringPageForwardForItsBar`). Beside the
+vertical bar the page's buttons rest (`ControlRules.barRestsForMessages`): dim in their places, no
+tap, hold or menu, announced as dimmed; a hidden one stays hidden, so nothing moves. They work
+again as soon as Messages closes or the Duo unfolds.
 
-| Control | What it does there | Why |
-|---|---|---|
-| Tabs | The switcher fades in over Messages (no zoom: the page is out of sight). Done, the empty space, Tabs again and Escape fade it back out to Messages as it was. A card picked is a page asked for: its page shows, the chat stepping back beside it (inner) or Messages going down (outer) | Owner, TestFlight 2026-12-18: "press the tab switch button on the address bar then the bar is gone". The switcher opened under the pane: the bar left for a switcher out of sight. |
-| Back, Forward | The page comes forward (the chat steps back to its width, `givePageItsRoom(.requestedTab)`; outer: Messages goes down), then moves | They moved the page out of sight. Not rested: a control that works where it is beats a dim one. |
-| The pill | Shows the address of the page behind the chat, not dimmed (it says what is behind). A tap brings the page forward and opens the field as usual | The field is the page's. |
-| More | Opens over Messages. Its page items (the address row's Reload, the tiles, the page's chips and rows) bring the page forward first, then act; Copy Link answers in place; the window's items (New Tab, the places, Downloads, Settings) act in place, Messages staying | Options act on the thing they name. |
-| New Tab | A new tab shows with its field (a page asked for) | As anywhere. |
-| Messages (selected) | The way back to the page; no unread dot while selected | §3, Messages row. |
+| Control | Under the top bar (inner screen, iPad) | Beside the vertical bar (outer screen) | Why |
+|---|---|---|---|
+| Tabs | The switcher fades in over Messages (no zoom: the page is out of sight). Done, the empty space, Tabs again and Escape fade it back out to Messages as it was. A card picked is a page asked for: its page shows, the chat stepping back beside it | Rests | Owner, TestFlight 2026-12-18: "press the tab switch button on the address bar then the bar is gone". The switcher opened under the pane: the bar left for a switcher out of sight. |
+| Back, Forward | The page comes forward (the chat steps back to its width, `givePageItsRoom(.requestedTab)`), then moves | Rest | They moved the page out of sight. |
+| The pill | Shows the address of the page behind the chat, not dimmed (it says what is behind). A tap brings the page forward and opens the field as usual | Out of sight under Messages | The field is the page's. |
+| More | Opens over Messages. Its page items (the address row's Reload, the tiles, the page's chips and rows) bring the page forward first, then act; Copy Link answers in place; the window's items (New Tab, the places, Downloads, Settings) act in place, Messages staying | Rests | Options act on the thing they name. |
+| New Tab | A new tab shows with its field (a page asked for) | Rests | Owner, 2026-12-22: beside Messages the side buttons "are pointless except the messages button of course". |
+| Messages (selected) | The way back to the page; no unread dot while selected | The same, and the one button that works | §3, Messages row. |
+
+Keyboard shortcuts are the same on both: one that asks for a page (⌘T, ⌘L, ⌘2) closes Messages or
+gives the page its room, and ⇧⌘\ opens the switcher over Messages.
+Settings, History, Reading List, Favorites and the Passport are sheets on the outer screen: they
+cover the vertical bar, so nothing rests for them.
 
 On a phone the surface hides the bar (§3): none of this applies there.
 

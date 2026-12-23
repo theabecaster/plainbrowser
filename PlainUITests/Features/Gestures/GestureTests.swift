@@ -549,32 +549,22 @@ final class GestureTests: XCTestCase {
         // Proves the page stays: nothing to wait for.
         pause(0.8)
         XCTAssertEqual(heading.frame.minY, stuck, accuracy: 2, "the lost end holds the page's scroll back")
-        // The Duo's system bar (its buttons in a column) is outside the browser's view, so they
-        // still work, as the owner saw. The phone bar and the top bar are inside it, and as stuck
-        // as the page.
-        let more = app.buttons["more"].firstMatch, sheet = app.buttons["pageSheet.address"].firstMatch
-        let systemBar = app.tabsButton.exists && abs(app.tabsButton.frame.midX - more.frame.midX) < 2
-        more.tap()
-        if systemBar {
-            XCTAssertTrue(sheet.waitFor(timeout: 3), "the system bar's buttons work")
-            app.tapOutsideOverlay()
-        } else {
-            // Proves nothing opens: nothing to wait for.
-            pause(0.8)
-            XCTAssertFalse(sheet.exists, "the lost end holds Plain's own bar back too")
-        }
+        // Still held as Plain is left: the page has not gone back to its place. No tap before this,
+        // because the next one ends this swipe by itself, and the return would then prove nothing.
+        XCTAssertGreaterThan(heading.frame.minX, window.frame.width * 0.1, "the swipe still holds the page as Plain is left")
         leaveAppAndReturn(app)
-        let top = heading.frame.minY
-        scrollUp()
-        wait({ heading.frame.minY < top - 50 }, "a page scrolls after the return")
-        app.buttons["more"].firstMatch.tap()
-        XCTAssertTrue(sheet.waitFor(timeout: 3), "the bar's buttons work after the return")
-        app.tapOutsideOverlay()
+        // The bar first: a scroll tucks it away, and a tap then only brings it back.
+        checkBarWorks(app, "the bar after the return")
+        checkScroll(of: heading, at: CGVector(dx: 0.4, dy: 0.65), in: window, moves: true, "the page after the return")
         // The top bar's strip, where the screen has one: the opener's tab comes at a tap.
         let strip = app.otherElements["tabStrip"].descendants(matching: .any).matching(identifier: "stripTab")
         if strip.count > 1 {
-            XCTAssertTrue(sheet.waitForNonExistence(timeout: 3), "the sheet closes")
-            strip.element(boundBy: 0).tap()
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.4)).press(
+                forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.8))
+            )
+            let tab = strip.element(boundBy: 0)
+            tab.waitForStableFrame()
+            tab.tap()
             app.waitForPage("Long Opener")
         }
     }
@@ -585,7 +575,7 @@ final class GestureTests: XCTestCase {
     /// How the phone lost the touch is not shown here.
     func testADividerDragThatLostItsEndFreezesNothingAfterAReturn() throws {
         let app = try launch([
-            "-PlainTestLoseSwipeEnd", "-PlainMessagesDesign", "scrollDeep", "-PlainMessagesOpen", "conversation:0",
+            "-PlainTestLoseSwipeEnd", "-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "conversation:3",
         ])
         let window = app.windows.firstMatch
         guard window.frame.width >= 900 else { throw XCTSkip("the side pane needs a wide screen") }
@@ -599,19 +589,20 @@ final class GestureTests: XCTestCase {
         start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: -60, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.4)
         XCTAssertTrue(app.waitForNote("swipeEndLost", after: 0, timeout: 5), "the drag's end reached the app")
         let page = app.webViews.staticTexts["Long Read"].firstMatch
-        checkScroll(of: page, at: CGVector(dx: 0.25, dy: 0.65), in: window, moves: false, "the page, frozen")
-        checkChatScroll(chat, moves: false, "Messages, frozen")
+        // The page last: what holds it is still there as Plain is left.
         checkBarWorks(app, "the bar beside the frozen page")
+        checkChatScroll(chat, moves: false, "Messages, frozen")
+        checkScroll(of: page, at: CGVector(dx: 0.25, dy: 0.65), in: window, moves: false, "the page, frozen")
         leaveAppAndReturn(app)
+        checkBarWorks(app, "the bar after the return")
         checkScroll(of: page, at: CGVector(dx: 0.25, dy: 0.65), in: window, moves: true, "the page after the return")
         checkChatScroll(chat, moves: true, "Messages after the return")
-        checkBarWorks(app, "the bar after the return")
     }
 
     /// Reader's edge swipe is the other such pan: it takes only touches from the edge's zone.
     func testAReaderSwipeThatLostItsEndFreezesNothingAfterAReturn() throws {
         let app = try launch(["-PlainTestLoseSwipeEnd"])
-        app.go(to: server.address("/long"), heading: "Long Read")
+        app.go(to: server.address("/pinch-article"), heading: "Pinch Article")
         // Show Reader waits for Reader's check of the page.
         pause(1.5)
         app.buttons["more"].firstMatch.tap()
@@ -629,11 +620,11 @@ final class GestureTests: XCTestCase {
             withVelocity: .slow, thenHoldForDuration: 0.4
         )
         XCTAssertTrue(app.waitForNote("swipeEndLost", after: 0, timeout: 5), "the swipe's end reached the app")
-        checkScroll(of: line, at: CGVector(dx: 0.6, dy: 0.65), in: window, moves: false, "Reader, frozen")
         checkBarWorks(app, "the bar beside the frozen Reader")
+        checkScroll(of: line, at: CGVector(dx: 0.6, dy: 0.65), in: window, moves: false, "Reader, frozen")
         leaveAppAndReturn(app)
-        checkScroll(of: line, at: CGVector(dx: 0.6, dy: 0.65), in: window, moves: true, "Reader after the return")
         checkBarWorks(app, "the bar after the return")
+        checkScroll(of: line, at: CGVector(dx: 0.6, dy: 0.65), in: window, moves: true, "Reader after the return")
     }
 
     /// Drags up from `from` and checks whether `element` went with it.

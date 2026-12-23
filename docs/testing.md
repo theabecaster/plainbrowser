@@ -12,16 +12,16 @@ slots, one of which may run a simulator (`PLAIN_SIM_SLOTS` `local=1`); nothing r
 queue.
 
 Plain uses a merge train. A lane runs tier 1 (the suites its change touches) and is READY on those.
-The lead merges READY lanes into `dev` and cuts a TestFlight build from it at once; one full test set
-(`scripts/check.sh --merge` on that `dev`) runs in parallel, and what it finds is fixed in a hotfix build
-(owner, 2026-12-14: keep releasing, fix in follow-up builds). A lane
+The lead merges READY lanes into `dev` and cuts a TestFlight build from it at once. The full regression
+set (tier 3) runs once, on the release branch after the freeze, and what it finds is fixed there
+(owner, 2026-12-23; `AGENTS.md`, "Git"). A lane
 whose files do not overlap `dev`'s new commits merges without a retest.
 
 | Tier | Command | When | What runs |
 |---|---|---|---|
 | 1 | `scripts/check.sh` | every fix round (lane READY) | the package test targets the change touches (macOS, and on an iPhone 17 simulator for those with iOS-only tests), and the UI tests of the features it touches on the iPhone 17 |
-| 2 | `scripts/check.sh --merge` | once per merged batch on `dev`, before TestFlight | all package tests (macOS and an iPhone 17 simulator), the Check plan on the iPhone 17 and the iPhone Duo, the Wide tests the change touches on an iPad |
-| 3 | `scripts/check.sh --all` | nightly | everything: slow tests too, the full UI suite (Smoke plan) on the iPhone 17 and iPhone Duo, the whole Wide plan on an iPad |
+| 2 | `scripts/check.sh --merge` | when a merge is risky enough for more than its own tests | all package tests (macOS and an iPhone 17 simulator), the Check plan on the iPhone 17 and the iPhone Duo, the Wide tests the change touches on an iPad |
+| 3 | `scripts/check.sh --all` | once per release, on the release branch | everything: slow tests too, the full UI suite (Smoke plan) on the iPhone 17 and iPhone Duo, the whole Wide plan on an iPad |
 
 - `--dry-run` prints what would run and why, and runs nothing.
 - `--wide` adds the touched Wide tests to tier 1.

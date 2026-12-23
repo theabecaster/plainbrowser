@@ -21,8 +21,8 @@ public final class InAppNoticeHeld: UIViewController {
     /// Cuts the chat to the size the card has grown to: the chat itself is laid out once.
     private let panel = UIView()
     private let bar = UIStackView()
-    private let mute = UIButton(configuration: .glass())
-    private let openButton = UIButton(configuration: .glass())
+    private let mute = UIButton(configuration: InAppNoticeHeld.solid)
+    private let openButton = UIButton(configuration: InAppNoticeHeld.solid)
     private var isClosing = false
     private var hasArrived = false
     /// Where the chat is, or is on its way to: a layout pass that finds it unchanged moves nothing.
@@ -79,6 +79,15 @@ public final class InAppNoticeHeld: UIViewController {
         messages.open(conversation, animated: false)
 
         MessagesObservation.track(self) { [weak self] in self?.updateMute() }
+    }
+
+    /// Solid: they float over the page's own text, which clear glass lets through their words.
+    private static var solid: UIButton.Configuration {
+        var configuration = UIButton.Configuration.filled()
+        configuration.cornerStyle = .capsule
+        configuration.baseBackgroundColor = Palette.surface
+        configuration.baseForegroundColor = Palette.ink
+        return configuration
     }
 
     private static let height: CGFloat = 520

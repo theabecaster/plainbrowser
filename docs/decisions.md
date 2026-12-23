@@ -20435,6 +20435,31 @@ show to the user within the app".
 - **No setting.** Mute, Show Previews, Focus and Plain's own notifications switch already say it.
 - Research, sources and every state: docs/research/in-app-notices.md.
 
+## One toast (2026-12-22, one-toast)
+
+Eight places drew their own toast: the page (glass), the switcher's Reopen and its archive notice, the
+Passport, Site Comments, Messages (a dark bubble), Info and the photo viewer, each with its own size,
+place and time.
+
+- **One view, `ToastView` in DesignSystem**, with one value, `Toast`. DesignSystem now imports
+  BrowserCore, for the toast's times and width in `FixedChoices`.
+- **Paper, not glass.** Glass takes the colour of what is under it: over a sheet's own paper it had
+  nothing to show, and over a busy page its words lost contrast. Private tabs use the private paper.
+  In the dark it takes `Palette.surface` and `Palette.cardEdge`, not a card's `paperCard` and
+  `paperHairline`: a chat's bubbles are those too, and "Saved to Photos" had no edge over them.
+- **The view is the room, the capsule is inside it.** Hosts give a room and a bottom line, so a toast
+  that takes another's place changes its shape without moving any host's layout, and only the capsule
+  takes touches.
+- **One text at a time.** The old words go, the paper takes its new shape, the new words come.
+- **A toast that stays** (a closed account, "Saving as PDF…") gives way to a passing one and comes back.
+- **Waiting toasts are a queue** (`WaitingToasts`). Only the newest used to be kept, so a failed download
+  behind a sheet was lost when another finished.
+- **The archive notice keeps its 8 s**: Plain did it unasked, and it took tabs out of view (lead).
+- **Over the open search a toast sits above the keyboard**, not above the field near the top of the
+  screen: there it was far from the hand, and the first suggestions stay clear of it, on an SE too.
+  Under a top bar it is in the middle of the search's panel, which the status items push off the page's.
+- Tests: `ToastTests`, `WaitingToastsTests`, `OverlayCenteringTests`, `ToastKeyboardTieTests`.
+
 ## A card on the pill never sizes the pill (2026-12-22, duo-bar-card-width)
 
 On the unfolded Duo the address bar went from 532 to 420 pt once the Page Appearance card had shown,
@@ -20447,3 +20472,33 @@ hidden, its constraints still on.
   stay inside it and cannot narrow it.
 - **A card that has left the screen has no constraints.** `DarkPagesSuggestionView.onHidden` ends them.
 - Test: `OverlayCenteringTests.theCardNeverSizesThePill`.
+
+## Dictate asks again after a no (2026-12-22)
+
+- **The fault:** Plain asked iOS once per launch, after the first frame, whether speech can be
+  recognised on the phone. A no (a cold start, a language still downloading) kept the microphone out
+  of the field until the next launch.
+- **Now a no is asked again** as the field closes and as Plain comes back to the front, off the main
+  thread. A yes is final for the launch and never asked again. The field's opening waits for nothing.
+- **A yes in an open field:** while the field moves (its own motion, a finger, a rotation, a fold) it
+  is held, and the microphone fades in once the field is at rest, so someone who taps search right
+  after launch has it on that visit. In a field at rest it fades in at once. Only while the field is
+  empty; the field's own size does not change.
+
+## The search field's options (2026-12-22)
+
+Owner: "the circle clips the icon", again on the next build "still too small"; with the microphone
+"the browse for me thing disappears", and turning it on does not feel connected.
+
+- **One circle does it all.** Turning an option on is a circle that grows out of the glyph from the
+  finger; inside it the glyph is filled, outside it the outline stands, and at rest it is the disc. Turning it off runs
+  the same circle back. Before, the glyph, the disc and the color each changed on their own.
+- **40 pt, the most two neighbours allow** (44 pt targets; 36 in the lower field of a top bar), and glyphs of 0.41 of it: the binoculars
+  keep more than 5 pt on every side at every text size. The microphone has the same disc.
+- **Both stay while dictation listens.** They answer two questions: how the words come, and what
+  Return does with them. The narrowest phone keeps more than 120 pt for the words.
+- **One view for good** (`FieldOptions`) as the field's right view, instead of views swapped whole:
+  only so can a change move. That takes Plain's own Clear button; it clears as an edit, so undo
+  brings the text back.
+- **A longer text keeps the room it has** until it is edited or the field changes width: more room
+  would move all of it in one frame.

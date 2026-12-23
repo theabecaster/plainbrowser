@@ -121,11 +121,11 @@ struct LargeContentViewerTests {
         pill.setEditing(true)
         pill.setAccessory(.copy)
         expectViewer(find("field.copy", in: pill), "Copy Link")
-        pill.setAccessory(.options(mic: true, browse: true, armed: false))
+        pill.setAccessory(.options(mic: .resting, browse: true, armed: false))
         pill.layoutIfNeeded()
         expectViewer(find("field.mic", in: pill), "Dictate")
         expectViewer(find("field.browse", in: pill), "Browse for Me")
-        pill.setAccessory(.dictating)
+        pill.setAccessory(.options(mic: .listening, browse: true, armed: false))
         pill.layoutIfNeeded()
         expectViewer(find("field.mic", in: pill), "Stop Dictation")
     }

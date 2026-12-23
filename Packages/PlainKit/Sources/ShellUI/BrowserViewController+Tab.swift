@@ -664,7 +664,7 @@ extension BrowserViewController {
                 offerReopen(batch)
             } else {
                 // An earlier offer must not read as this close's undo.
-                tabsUI.toast.hide(animated: true)
+                tabsUI.toast.hideOffer()
             }
         case .undoOnly:
             break
@@ -756,7 +756,7 @@ extension BrowserViewController {
                 )
             } else {
                 // An earlier offer must not read as this close's undo.
-                tabsUI.toast.hide(animated: true)
+                tabsUI.toast.hideOffer()
             }
         case .undoOnly:
             break
@@ -939,8 +939,7 @@ extension BrowserViewController {
             self.view.backgroundColor = isPrivate ? Palette.privateBackground : Paper.background
         }
         // The tab lists swap to the mode's own tabs (one crossfade each, `reloadTabs`).
-        duo.sidebar?.reloadTabs()
-        duo.strip?.reloadTabs()
+        reloadTabLists()
     }
 
     /// Follows the tab's observed state: the pill, the buttons, progress and the page's state.
@@ -1435,7 +1434,7 @@ extension BrowserViewController {
             // page again.
             await self.presentReader(article, over: tab) { [weak self, weak tab] in
                 self?.showToastWhenFree { [weak self, weak tab] in
-                    self?.tabsUI.toast.show(String(localized: "Showing your saved copy."), button: String(localized: "Try Again")) {
+                    self?.tabsUI.toast.show(String(localized: "Showing your saved copy"), button: String(localized: "Try Again")) {
                         guard let self, let tab, self.currentTab === tab else { return }
                         Signposts.signposter.emitEvent(Signposts.pageStateAction, "try again from saved copy")
                         self.closeReader(animated: true)

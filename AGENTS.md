@@ -31,7 +31,7 @@ Plain is an iOS web browser built for speed and feel. It has a UIKit shell, uses
 
 ## Git
 
-- `dev` is where work happens, and every TestFlight build is cut from `dev`. `main` is always what is in production. Each App Store version has a frozen `release/<version>` branch (`release/1.0.0` is the submitted 1.0): anything App Review or production needs fixed is committed there, merged into `main` when it ships, and merged back into `dev` (owner, 2026-12-22). Commit everything else to `dev`, whose version is the next one (`1.0.1` now).
+- `dev` is where work happens, and every TestFlight build is cut from `dev`. `main` is always what is in production. Each App Store version has a `release/<version>` branch and, once it is out, a tag (`v1.0`, released 2026-12-22, is `release/1.0.0`). The next one is `release/1.0.1`, cut from `main` for bug fixes only: a fix production needs is committed there, merged into `main` when it ships, and into `dev` too (owner, 2026-12-22). Commit everything else to `dev`, whose version is the next one (`1.1.0` now).
 - A bug TestFlight testers hit gets a small hotfix lane: fix, `dev`, a TestFlight build from `dev`, quickly.
 - Commit small and often, then push.
 - Never commit secrets, device IDs or machine names. Local values go in the gitignored `scripts/local.env`; the test Macs are `mac1` and `mac2` there (`PLAIN_BUILD_HOSTS`), and docs call them test Mac 1 and test Mac 2.

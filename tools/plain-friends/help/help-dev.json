@@ -11941,7 +11941,7 @@
   },
   {
    "row": "Page features › Reader saved copy offline",
-   "name": "Showing your saved copy.",
+   "name": "Showing your saved copy",
    "where": "Open a Reading List page offline",
    "does": "opens your saved copy of a Reading List page when the site can't load",
    "shows": "when a saved page with a copy fails for want of internet or the site not answering; not on a certificate warning (by design); Try Again asks the site again",
@@ -15481,6 +15481,54 @@
      "kind": "Fixed",
      "article": "page-appearance",
      "text": "On iPad and the unfolded iPhone Duo, the address bar keeps its width after the Page Appearance card has shown."
+    }
+   ]
+  },
+  {
+   "build": 2612221910,
+   "order": 2612221910,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "dictate",
+     "text": "The microphone in the search field comes back without restarting Plain."
+    }
+   ]
+  },
+  {
+   "build": 2612222038,
+   "order": 2612222038,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "windows",
+     "text": "The window list names a private window \"Private Tab\"."
+    }
+   ]
+  },
+  {
+   "build": 2612222139,
+   "order": 2612222139,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "dictate",
+     "text": "Dictation and Browse for Me stay side by side while you speak, and each fills in a larger circle from where you tap."
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "reopen-tab",
+     "text": "Short notices such as Tab closed share one paper look and stand in the middle, above the bar. Swipe one down to put it away."
     }
    ]
   }

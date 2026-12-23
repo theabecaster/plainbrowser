@@ -15646,6 +15646,11 @@
      "kind": "Changed",
      "article": "messages",
      "text": "A playing video has one close button and one row of controls; double-tap a side to go 10 seconds back or on."
+    },
+    {
+     "kind": "Fixed",
+     "article": "chat-list",
+     "text": "A chat you open is always marked read, so its blue dot and the red dot on Messages go away."
     }
    ]
   }

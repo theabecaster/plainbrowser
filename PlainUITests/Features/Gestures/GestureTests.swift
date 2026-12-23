@@ -579,6 +579,110 @@ final class GestureTests: XCTestCase {
         }
     }
 
+    /// What the owner saw on the open Duo (2026-12-22): no page and no Messages list scrolls, while
+    /// Plain's own bar works. The side pane's divider is such a pan: it sits on the browser's view
+    /// and takes no touch off its strip. Its drag loses its end; after a return all of it scrolls.
+    /// How the phone lost the touch is not shown here.
+    func testADividerDragThatLostItsEndFreezesNothingAfterAReturn() throws {
+        let app = try launch([
+            "-PlainTestLoseSwipeEnd", "-PlainMessagesDesign", "scrollDeep", "-PlainMessagesOpen", "conversation:0",
+        ])
+        let window = app.windows.firstMatch
+        guard window.frame.width >= 900 else { throw XCTSkip("the side pane needs a wide screen") }
+        app.go(to: server.address("/long"), heading: "Long Read")
+        let chat = app.descendants(matching: .any)["chat.conversation"].firstMatch
+        XCTAssertTrue(chat.waitFor(timeout: 10), "the chat is beside the page")
+        let divider = app.descendants(matching: .any)["sidePane.divider"].firstMatch
+        XCTAssertTrue(divider.waitFor(timeout: 5), "the divider's handle shows")
+        divider.waitForStableFrame()
+        let start = divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: -60, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.4)
+        XCTAssertTrue(app.waitForNote("swipeEndLost", after: 0, timeout: 5), "the drag's end reached the app")
+        let page = app.webViews.staticTexts["Long Read"].firstMatch
+        checkScroll(of: page, at: CGVector(dx: 0.25, dy: 0.65), in: window, moves: false, "the page, frozen")
+        checkChatScroll(chat, moves: false, "Messages, frozen")
+        checkBarWorks(app, "the bar beside the frozen page")
+        leaveAppAndReturn(app)
+        checkScroll(of: page, at: CGVector(dx: 0.25, dy: 0.65), in: window, moves: true, "the page after the return")
+        checkChatScroll(chat, moves: true, "Messages after the return")
+        checkBarWorks(app, "the bar after the return")
+    }
+
+    /// Reader's edge swipe is the other such pan: it takes only touches from the edge's zone.
+    func testAReaderSwipeThatLostItsEndFreezesNothingAfterAReturn() throws {
+        let app = try launch(["-PlainTestLoseSwipeEnd"])
+        app.go(to: server.address("/long"), heading: "Long Read")
+        // Show Reader waits for Reader's check of the page.
+        pause(1.5)
+        app.buttons["more"].firstMatch.tap()
+        let showReader = app.buttons["menu.reader"]
+        XCTAssertTrue(showReader.waitFor(timeout: 3), "Show Reader is in the page menu")
+        showReader.tap()
+        let reader = app.webViews["readerView"]
+        XCTAssertTrue(reader.waitFor(timeout: 10), "the reader opened")
+        let line = reader.staticTexts.firstMatch
+        XCTAssertTrue(line.waitFor(timeout: 5))
+        line.waitForStableFrame()
+        let window = app.windows.firstMatch
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 1, dy: 0)).press(
+            forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)),
+            withVelocity: .slow, thenHoldForDuration: 0.4
+        )
+        XCTAssertTrue(app.waitForNote("swipeEndLost", after: 0, timeout: 5), "the swipe's end reached the app")
+        checkScroll(of: line, at: CGVector(dx: 0.6, dy: 0.65), in: window, moves: false, "Reader, frozen")
+        checkBarWorks(app, "the bar beside the frozen Reader")
+        leaveAppAndReturn(app)
+        checkScroll(of: line, at: CGVector(dx: 0.6, dy: 0.65), in: window, moves: true, "Reader after the return")
+        checkBarWorks(app, "the bar after the return")
+    }
+
+    /// Drags up from `from` and checks whether `element` went with it.
+    private func checkScroll(of element: XCUIElement, at from: CGVector, in window: XCUIElement, moves: Bool, _ what: String,
+                             file: StaticString = #filePath, line: UInt = #line) {
+        let top = element.frame.minY
+        window.coordinate(withNormalizedOffset: from).press(
+            forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: from.dx, dy: from.dy - 0.3))
+        )
+        if moves {
+            wait({ element.frame.minY < top - 50 }, "\(what): it scrolls", file: file, line: line)
+        } else {
+            // Proves it stays: nothing to wait for.
+            pause(0.8)
+            XCTAssertEqual(element.frame.minY, top, accuracy: 2, "\(what): it does not scroll", file: file, line: line)
+        }
+    }
+
+    /// The chat opens at its end: drags down in it and checks whether a message in its middle moved.
+    private func checkChatScroll(_ chat: XCUIElement, moves: Bool, _ what: String,
+                                 file: StaticString = #filePath, line: UInt = #line) {
+        let middle = chat.frame.insetBy(dx: 0, dy: chat.frame.height * 0.25)
+        guard let text = chat.staticTexts.allElementsBoundByIndex.first(where: { middle.contains($0.frame) && !$0.label.isEmpty }) else {
+            return XCTFail("\(what): no message in the middle of the chat", file: file, line: line)
+        }
+        let message = chat.staticTexts[text.label].firstMatch
+        let top = message.frame.minY
+        chat.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).press(
+            forDuration: 0.05, thenDragTo: chat.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
+        )
+        if moves {
+            wait({ !message.exists || abs(message.frame.minY - top) > 50 }, "\(what): it scrolls", file: file, line: line)
+        } else {
+            // Proves it stays: nothing to wait for.
+            pause(0.8)
+            XCTAssertTrue(message.exists, "\(what): the message is still there", file: file, line: line)
+            XCTAssertEqual(message.frame.minY, top, accuracy: 2, "\(what): it does not scroll", file: file, line: line)
+        }
+    }
+
+    /// More opens the page's sheet, which goes again.
+    private func checkBarWorks(_ app: XCUIApplication, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+        let sheet = app.buttons["pageSheet.address"].firstMatch
+        app.buttons["more"].firstMatch.tap()
+        XCTAssertTrue(sheet.waitFor(timeout: 3), "\(what): More opens", file: file, line: line)
+        app.tapOutsideOverlay()
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 3), "\(what): the sheet closes", file: file, line: line)
+    }
+
     /// In a right-to-left layout the edges mirror with the reading direction: the swipe back to
     /// the opener and WebKit's swipe back come from the right edge (the leading one, where the
     /// system's swipe back is), and the bar swipe's previous tab is a swipe to the left. The side

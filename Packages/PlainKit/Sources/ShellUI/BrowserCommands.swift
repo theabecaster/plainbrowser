@@ -235,14 +235,15 @@ public final class BrowserWindow: UIWindow {
     }
 
     #if DEBUG
-    /// Isolated test runs only (`-PlainTestLoseSwipeEnd`): the end of the first swipe that moves
-    /// the browser's view from an edge never reaches the window, as a touch the system loses.
+    /// Isolated test runs only (`-PlainTestLoseSwipeEnd`): the end of the first drag one of the
+    /// browser's view's own pans follows (an edge swipe, the side pane's divider, Reader's swipe)
+    /// never reaches the window, as a touch the system loses.
     private static var losesASwipesEnd =
         TestIsolation.isActive && ProcessInfo.processInfo.arguments.contains("-PlainTestLoseSwipeEnd")
 
     private func losesEnd(of event: UIEvent) -> Bool {
         guard event.type == .touches, event.allTouches?.contains(where: { $0.phase == .ended }) == true,
-              browser?.view.gestureRecognizers?.contains(where: { $0 is UIScreenEdgePanGestureRecognizer && $0.state == .changed }) == true
+              browser?.view.gestureRecognizers?.contains(where: { $0 is UIPanGestureRecognizer && $0.state == .changed }) == true
         else { return false }
         Self.losesASwipesEnd = false
         TestIsolation.note("swipeEndLost")

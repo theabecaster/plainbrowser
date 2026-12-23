@@ -203,7 +203,8 @@ final class PrivateModeTests: XCTestCase {
     /// The tabs menu offers no Close Tab: nothing is open in this list.
     private func expectNoCloseTab(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         app.openTabsMenu(file: file, line: line)
-        let menuShown = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New")).firstMatch
+        // By its identifier: the bar's own "+" is named New Tab too, and shows with no tabs.
+        let menuShown = app.buttons["menu.newTab"].firstMatch
         XCTAssertTrue(menuShown.waitFor(timeout: 3), "the tabs menu", file: file, line: line)
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label == %@", L("Close Tab"))).firstMatch.exists,
                        "no Close Tab with no tab", file: file, line: line)

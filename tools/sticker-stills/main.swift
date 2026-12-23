@@ -10,7 +10,7 @@ let out = URL(fileURLWithPath: CommandLine.arguments[1])
 let device = MTLCreateSystemDefaultDevice()!, queue = device.makeCommandQueue()!
 let library = try device.makeLibrary(source: noticeStickerShaderSource, options: nil)
 let scale: CGFloat = 3
-let area = CGSize(width: 402, height: 340), card = CGSize(width: 386, height: 65), radius: CGFloat = 22, border: CGFloat = 4
+let area = CGSize(width: 402, height: 460), card = CGSize(width: 386, height: 65), radius: CGFloat = 22, border: CGFloat = 4
 let cardMiddle = CGPoint(x: 201, y: 66 + 32.5)
 
 func color(_ hex: Int, _ a: CGFloat = 1) -> NSColor {
@@ -94,6 +94,7 @@ func pipeline(_ v: String, _ f: String, _ blend: MTLBlendOperation = .add) throw
     return try device.makeRenderPipelineState(descriptor: d)
 }
 
+let paperShade = try pipeline("paper_shade_vertex", "shade_fragment", .max), paperPipe = try pipeline("paper_vertex", "sheet_fragment")
 let shadePipe = try pipeline("shade_vertex", "shade_fragment", .max), sheetPipe = try pipeline("sheet_vertex", "sheet_fragment")
 var indices: [UInt16] = []
 for row in 0..<(NoticeStickerMesh.rows - 1) { for col in 0..<(NoticeStickerMesh.columns - 1) {
@@ -140,7 +141,7 @@ let full = Int(screen.height * scale)
 var gpu: [Double] = []
 
 /// One frame over the page, into `pixels` (BGRA, `row` bytes a row).
-func render(_ uniforms: NoticeStickerUniforms?, over back: CGContext, down: Float = 0, into pixels: UnsafeMutablePointer<UInt8>, row: Int) {
+func render(_ uniforms: NoticeStickerUniforms?, points: [SIMD4<Float>]? = nil, over back: CGContext, down: Float = 0, into pixels: UnsafeMutablePointer<UInt8>, row: Int) {
     for y in 0..<full { memcpy(pixels + y * row, back.data! + y * back.bytesPerRow, w * 4) }
     guard var u = uniforms else { return }
     let size = MemoryLayout<NoticeStickerUniforms>.stride
@@ -155,7 +156,8 @@ func render(_ uniforms: NoticeStickerUniforms?, over back: CGContext, down: Floa
     enc.setFragmentSamplerState(clamp, index: 0); enc.setFragmentSamplerState(tiled, index: 1)
     enc.setFragmentTexture(front, index: 0); enc.setFragmentTexture(fibers, index: 1); enc.setFragmentTexture(front, index: 2)
     enc.setFrontFacing(.clockwise)
-    for (pipe, state) in [(shadePipe, depthOff), (sheetPipe, depthOn)] {
+    if let points { enc.setVertexBytes(points, length: points.count * 16, index: 1) }
+    for (pipe, state) in [(points == nil ? shadePipe : paperShade, depthOff), (points == nil ? sheetPipe : paperPipe, depthOn)] {
         enc.setRenderPipelineState(pipe); enc.setDepthStencilState(state)
         enc.drawIndexedPrimitives(type: .triangle, indexCount: indices.count, indexType: .uint16, indexBuffer: indexBuffer, indexBufferOffset: 0)
     }
@@ -175,10 +177,6 @@ func render(_ uniforms: NoticeStickerUniforms?, over back: CGContext, down: Floa
     }
 }
 
-typealias Leaving = NoticeStickerMotion.Leaving
-/// The two studies and today's.
-let ways: [(name: String, how: Leaving?)] = [("1  Lets go", .letsGo), ("2  Lifts off", .liftsOff), ("3  Today's", nil)]
-
 func motion(_ seed: UInt64, dark: Bool) -> NoticeStickerMotion {
     NoticeStickerMotion(
         area: SIMD2(Float(area.width), Float(area.height)), sheet: SIMD2(Float(card.width), Float(card.height)), radius: Float(radius),
@@ -186,17 +184,29 @@ func motion(_ seed: UInt64, dark: Bool) -> NoticeStickerMotion {
     )
 }
 
-/// `t` seconds after it began to go: what to draw and how far down its area has gone.
-func going(_ how: Leaving?, _ t: Double, _ m: NoticeStickerMotion) -> (NoticeStickerUniforms, Float)? {
-    let old = NoticeStickerMotion.oldest
-    if t < 0 { return (m.uniforms(.rest, age: old), 0) }
-    guard let how else { return t < NoticeStickerMotion.fallTime ? (m.uniforms(.fall(t), age: old), 0) : nil }
-    return t < NoticeStickerMotion.leaveTime(how) ? (m.uniforms(.leave(how, t), age: old), NoticeStickerMotion.carry(how, t)) : nil
+/// One sticker's whole life: put on, lies flat, dries in the last of its stay, falls.
+struct Life {
+    let motion: NoticeStickerMotion, paper: NoticeStickerPaper
+    static let stays = 4.0, dries = NoticeStickerMotion.stuck + stays - NoticeStickerPaper.dries
+    var length: Double { Self.dries + paper.end }
+    init(_ seed: UInt64, dark: Bool) {
+        motion = plainMotion(seed, dark)
+        paper = NoticeStickerPaper(sheet: motion.sheet, room: Float(screen.height - cardMiddle.y), seed: seed)
+    }
+    func draw(_ t: Double, over back: CGContext, into pixels: UnsafeMutablePointer<UInt8>, row: Int) {
+        let d = t - Self.dries
+        if t < 0 || t > length { return render(nil, over: back, into: pixels, row: row) }
+        if t < NoticeStickerMotion.stuck { return render(motion.uniforms(.press(t), age: 0), over: back, into: pixels, row: row) }
+        if d < 0 { return render(motion.uniforms(.rest, age: 0), over: back, into: pixels, row: row) }
+        render(motion.uniforms(leaving: paper, at: d), points: paper.points(at: d), over: back, down: paper.carry(at: d), into: pixels, row: row)
+    }
 }
+func plainMotion(_ seed: UInt64, _ dark: Bool) -> NoticeStickerMotion { motion(seed, dark: dark) }
 
-let before = 1.0, after = 0.7
+let seeds: [UInt64] = (CommandLine.arguments.first { $0.hasPrefix("seeds=") }?.dropFirst(6).split(separator: ",").compactMap { UInt64($0) }) ?? [1, 2, 3]
+
 func film(dark: Bool) async throws {
-    let url = out.appendingPathComponent("leaving-\(dark ? "dark" : "light").mp4")
+    let url = out.appendingPathComponent("ages-\(dark ? "dark" : "light").mp4")
     let writer = try AVAssetWriter(url: url, fileType: .mp4)
     let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
         AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: w, AVVideoHeightKey: full,
@@ -209,39 +219,68 @@ func film(dark: Bool) async throws {
     writer.startWriting()
     writer.startSession(atSourceTime: .zero)
     var frame = 0
-    for (n, way) in ways.enumerated() { for speed in [1.0, 0.25] {
-        gpu.removeAll()
-        // Each way with its own sticker, the same one at both speeds.
-        let m = motion([UInt64(11), 24, 35][n], dark: dark), back = page(dark: dark, label: way.name + (speed < 1 ? ", quarter speed" : ""))
-        let length = way.how.map { NoticeStickerMotion.leaveTime($0) } ?? NoticeStickerMotion.fallTime
-        for k in 0..<Int((before + length / speed + after) * 120) {
+    for (n, speed) in [(0, 1.0), (1, 1.0), (2, 1.0), (0, 0.25)] {
+        let life = Life(seeds[n], dark: dark), back = page(dark: dark, label: speed < 1 ? "Quarter speed" : "")
+        for k in 0..<Int((0.5 + life.length / speed + 0.6) * 120) {
             while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(2)) }
             var buffer: CVPixelBuffer?
             CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &buffer)
             CVPixelBufferLockBaseAddress(buffer!, [])
-            let now = going(way.how, (Double(k) / 120 - before) * speed, m)
-            render(now?.0, over: back, down: now?.1 ?? 0, into: CVPixelBufferGetBaseAddress(buffer!)!.assumingMemoryBound(to: UInt8.self), row: CVPixelBufferGetBytesPerRow(buffer!))
+            life.draw((Double(k) / 120 - 0.5) * speed, over: back, into: CVPixelBufferGetBaseAddress(buffer!)!.assumingMemoryBound(to: UInt8.self), row: CVPixelBufferGetBytesPerRow(buffer!))
             CVPixelBufferUnlockBaseAddress(buffer!, [])
             adaptor.append(buffer!, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 120))
             frame += 1
         }
-        let moving = gpu.dropFirst(120).sorted()
-        print(way.name, speed, String(format: "gpu ms middle %.2f, worst of a hundred %.2f", moving[moving.count / 2], moving[moving.count * 99 / 100]))
-    } }
+    }
     input.markAsFinished()
     await writer.finishWriting()
     if let e = writer.error { print("film", e) }
 }
 
+func save(_ c: CGContext, _ name: String) throws {
+    try NSBitmapImageRep(cgImage: c.makeImage()!).representation(using: .png, properties: [:])!.write(to: out.appendingPathComponent(name))
+}
+
 try? FileManager.default.removeItem(at: out)
 try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-for dark in [false, true] { for (n, way) in ways.enumerated() {
-    let back = page(dark: dark)
-    for k in 0..<10 {
-        let c = page(dark: dark), now = going(way.how, Double(k) * 0.06, motion(11, dark: dark))
-        render(now?.0, over: back, down: now?.1 ?? 0, into: c.data!.assumingMemoryBound(to: UInt8.self), row: c.bytesPerRow)
-        let png = NSBitmapImageRep(cgImage: c.makeImage()!).representation(using: .png, properties: [:])!
-        try png.write(to: out.appendingPathComponent("\(n + 1)-\(dark ? "dark" : "light")-\(k).png"))
+
+// What it costs: solving once, and a frame of it beside a frame of today's fall.
+var solving: [Double] = []
+for seed in 1...20 as ClosedRange<UInt64> {
+    let start = CACurrentMediaTime()
+    let paper = NoticeStickerPaper(sheet: SIMD2(386, 65), room: 775.5, seed: seed)
+    solving.append((CACurrentMediaTime() - start) * 1000)
+    print(String(format: "seed %d free %.2f end %.2f, off the screen %.2f s after", Int(seed), paper.free, paper.end, paper.end - paper.free))
+    var csv = "t,x,y,z,height,glue\n"
+    for k in 0..<paper.middle.count { let m = paper.middle[k]; csv += "\(Double(k + 1) / 120),\(m.x),\(m.y),\(m.z),\(paper.height[k]),\(paper.glue[k])\n" }
+    try csv.write(to: out.appendingPathComponent("curve-\(seed).csv"), atomically: true, encoding: .utf8)
+}
+print("solve ms", solving.sorted().map { String(format: "%.1f", $0) }.joined(separator: " "))
+do {
+    let life = Life(seeds[0], dark: false), back = page(dark: false), c = page(dark: false), m = motion(seeds[0], dark: false)
+    let pixels = c.data!.assumingMemoryBound(to: UInt8.self)
+    func line(_ name: String, _ frames: Int, _ draw: (Double) -> Void) {
+        gpu.removeAll()
+        for _ in 0..<3 { for k in 0..<frames { draw(Double(k) / 120) } }
+        let s = gpu.sorted()
+        print(name, String(format: "gpu ms middle %.2f, 95th %.2f", s[s.count / 2], s[s.count * 95 / 100]))
+    }
+    line("today's fall", 62) { render(m.uniforms(.fall($0), age: 0.6), over: back, into: pixels, row: c.bytesPerRow) }
+    line("ages", 156) { life.draw(Life.dries + $0, over: back, into: pixels, row: c.bytesPerRow) }
+    line("falls", Int((life.paper.end - NoticeStickerPaper.dries) * 120)) { life.draw(Life.dries + NoticeStickerPaper.dries + $0, over: back, into: pixels, row: c.bytesPerRow) }
+    let start = CACurrentMediaTime()
+    for k in 0..<2000 { _ = life.paper.points(at: Double(k % 300) / 120) }
+    print(String(format: "a frame's points %.4f ms", (CACurrentMediaTime() - start) / 2))
+}
+
+for dark in [false, true] { for (n, seed) in seeds.enumerated() {
+    let life = Life(seed, dark: dark), p = life.paper, back = page(dark: dark), fails = NoticeStickerPaper.dries
+    // Four of the ageing, four while the glue fails and it hangs, four in the air.
+    let moments = [0.0, 0.45, 0.9, 1.28] + (1...4).map { fails + (p.free - fails) * Double($0) / 4 } + (1...4).map { p.free + (p.end - p.free) * Double($0) / 4.6 }
+    for (k, t) in moments.enumerated() {
+        let c = page(dark: dark)
+        life.draw(Life.dries + t, over: back, into: c.data!.assumingMemoryBound(to: UInt8.self), row: c.bytesPerRow)
+        try save(c, "\(n + 1)-\(dark ? "dark" : "light")-\(k).png")
     }
 } }
 if !CommandLine.arguments.contains("stills") {

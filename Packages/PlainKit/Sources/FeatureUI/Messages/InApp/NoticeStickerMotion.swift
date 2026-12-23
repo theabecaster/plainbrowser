@@ -16,26 +16,6 @@ nonisolated struct NoticeStickerMotion: Sendable {
         case thrown(SIMD2<Float>, speed: Float, Double)
         /// Its time is over; the time since its top edge let go.
         case fall(Double)
-        /// A study of two other ways to go by itself; the time since its far corner loosened.
-        case leave(Leaving, Double)
-    }
-
-    enum Leaving: Sendable, CaseIterable {
-        /// The glue lets go from the far corner back to the words, and it drops.
-        case letsGo
-        /// The same, and the free sheet leaves over the top edge, the way it came.
-        case liftsOff
-    }
-
-    // Leaving: the line runs back, the last edge holds a blink, and the free sheet goes.
-    static let unstuck = 0.26
-    static let held = 0.30
-    static func leaveTime(_ how: Leaving) -> Double { how == .letsGo ? 0.58 : 0.54 }
-    /// How far the drawn area itself has gone down the page: the sheet falls past its area.
-    static func carry(_ how: Leaving, _ t: Double) -> Float {
-        guard how == .letsGo else { return 0 }
-        let d = Float(max(t - held, 0))
-        return 11_000 * d * d
     }
 
     // The times. It touches with one edge, is smoothed on toward the other, and its last corner
@@ -43,6 +23,12 @@ nonisolated struct NoticeStickerMotion: Sendable {
     static let lands = 0.12
     static let smoothed = 0.36
     static let stuck = 0.45
+    #if DEBUG
+    /// `-PlainStickerSlow`: an arrival long enough for a UI test's finger to catch it.
+    static let slower: Double = ProcessInfo.processInfo.arguments.contains("-PlainStickerSlow") ? 10 : 1
+    #else
+    static let slower = 1.0
+    #endif
     static let fallTime = 0.52
     static let thrownTime = 0.24
     /// Ageing is a few short gives, not a slow slide: between them nothing is drawn.
@@ -118,14 +104,32 @@ nonisolated struct NoticeStickerMotion: Sendable {
     /// How far the sheet reaches from its middle in direction `d`.
     private func edge(_ d: SIMD2<Float>) -> Float { simd_dot(abs(d), 0.5 * sheet - radius) + radius }
 
-    /// How much of the edge must roll up for it to have moved `travel`: a roll of radius `r` takes
-    /// up some of what it lifts.
-    private static func rolled(for travel: Float, radius r: Float) -> Float {
-        if travel >= .pi * r { return 0.5 * (travel + .pi * r) }
-        var low: Float = 0, high: Float = .pi * r
-        for _ in 0..<16 {
+    /// A peel: how tight its roll is, how far it turns over, and how gently it starts (`made.x`).
+    private static let peelRadius: Float = 9, peelMost: Float = 2.95, peelStart: Float = 5
+
+    /// How far the edge has moved with `depth` of the sheet up, as the shader's `placed` bends it.
+    static func moved(up depth: Float) -> Float {
+        let k = 1 / peelRadius, from = min(depth, peelStart), step = from / 12
+        var x: Float = 0
+        for i in 0..<12 {
+            let m = (Float(i) + 0.5) * step
+            x += cos(min(k * m * m / (2 * peelStart), peelMost)) * step
+        }
+        if depth > peelStart {
+            let turn = k * peelStart / 2, even = min((peelMost - turn) / k, depth - peelStart), a = turn + k * even
+            x += (sin(a) - sin(turn)) / k + cos(a) * (depth - peelStart - even)
+        }
+        return depth - x
+    }
+
+    /// How much of the sheet is up when its edge has moved `travel` with the finger: a roll takes up
+    /// some of what it lifts.
+    static func rolled(for travel: Float, of whole: Float) -> Float {
+        guard travel < moved(up: whole) else { return whole }
+        var low: Float = 0, high = whole
+        for _ in 0..<18 {
             let s = 0.5 * (low + high)
-            if s - r * sin(s / r) < travel { low = s } else { high = s }
+            if moved(up: s) < travel { low = s } else { high = s }
         }
         return high
     }
@@ -177,10 +181,7 @@ nonisolated struct NoticeStickerMotion: Sendable {
             u.bend = Self.four(simd_normalize(SIMD2(corner.x, -0.35)), 0.0014 * swing * wave, 0)
             u.light.w = 1 - Self.ease((t - 0.42) / (Self.fallTime - 0.42))
             u.sheet.w = 40
-        case .leave:
-            break
         }
-        if case let .leave(how, t) = phase { leave(&u, how, t, &way, &depth, &roll, &most, &at, &turnX, &turnZ, &pivot) }
         if depth > 0.01, most > 0.001 { u.curl = Self.four(way, edge(way) - depth, roll) }
         u.curl2.x = most
         let q = simd_quatf(angle: turnZ, axis: [0, 0, 1]) * simd_quatf(angle: turnY, axis: [0, 1, 0]) * simd_quatf(angle: turnX, axis: [1, 0, 0])
@@ -191,6 +192,18 @@ nonisolated struct NoticeStickerMotion: Sendable {
         u.row0 = SIMD4(m[0][0], m[1][0], m[2][0], o.x)
         u.row1 = SIMD4(m[0][1], m[1][1], m[2][1], o.y)
         u.row2 = SIMD4(m[0][2], m[1][2], m[2][2], o.z)
+        return u
+    }
+
+    /// Leaving by itself, `t` seconds after it began to dry: its points say where it is.
+    func uniforms(leaving paper: NoticeStickerPaper, at t: Double, touch: SIMD3<Float> = .zero) -> NoticeStickerUniforms {
+        var u = uniforms(.rest, age: 0, touch: touch)
+        let dry = Self.ease(t / NoticeStickerPaper.dries)
+        u.made.z = dry
+        u.curl2.w = 1 - 0.4 * dry
+        // Room for a shadow as soft as it is high.
+        u.sheet.w = min(6 + 0.7 * paper.height(at: t), 60)
+        u.row1.w -= paper.carry(at: t)
         return u
     }
 
@@ -217,56 +230,16 @@ nonisolated struct NoticeStickerMotion: Sendable {
         u.sheet.w = 60
     }
 
-    /// Taken off as it was put on, backwards: the loose corner grows, the line runs back to where the
-    /// words begin, the last edge holds a blink and lets go. Solid all the way.
-    private func leave(_ u: inout NoticeStickerUniforms, _ how: Leaving, _ t: Double, _ way: inout SIMD2<Float>, _ depth: inout Float,
-                       _ roll: inout Float, _ most: inout Float, _ at: inout SIMD3<Float>, _ turnX: inout Float, _ turnZ: inout Float,
-                       _ pivot: inout SIMD2<Float>) {
-        let from = Self.ease(t / 0.10), restRoll = roll, restMost = most
-        way = simd_normalize(way * (1 - from) + simd_normalize(SIMD2(corner.x, corner.y * 0.42)) * from)
-        let whole = edge(way) + edge(-way)
-        // Slow while only the corner is loose, then faster, as glue gives; it slows on the last edge.
-        let p = Float(min(max(t / Self.unstuck, 0), 1)), run = pow(p, 1.9) * (1 + 0.35 * (1 - p))
-        depth += (whole - Self.lastCorner - depth) * run
-        let free = Self.ease((t - Self.held + 0.02) / 0.05), gone = Float(max(t - Self.held, 0))
-        depth += (whole - depth) * free
-        let curl = Self.curled * (0.65 + 0.35 * min(depth / 160, 1))
-        // In the air the bend eases out of it, or lets it roll up a little more.
-        let loose = Self.ease((t - Self.held) / 0.24)
-        let bent = curl * (how == .letsGo ? 1 - 0.40 * loose : 1 + 0.30 * loose)
-        roll = restRoll + (2 * bent / depth - restRoll) * from
-        most = restMost + (1.7 - restMost) * from
-        u.made.x = 5 + (max(depth, 5) - 5) * from
-        u.made.y = from * (1 - 0.5 * loose)
-        pivot = SIMD2(-corner.x * (0.5 * sheet.x - radius), 0)
-        switch how {
-        case .letsGo:
-            // The end that went first is the heavier: it leads the way down.
-            turnZ += corner.x * 0.16 * sway * loose
-            turnX = -0.25 * loose
-            at.z = 26 * loose
-        case .liftsOff:
-            turnZ -= corner.x * 0.10 * sway * loose
-            turnX = 0.20 * loose
-            at.z = 34 * loose
-            at.y -= 260 * gone + 3400 * gone * gone
-            // Its shadow is off the page before the sheet is off the screen.
-            u.light.z *= 1 - Self.ease((t - Self.held) / 0.12)
-        }
-        u.sheet.w = 60
-    }
-
     /// The edge behind the finger rolls after it; once the whole sheet is up, it goes along.
     private func peel(_ u: inout NoticeStickerUniforms, direction: SIMD2<Float>, travel: Float, _ way: inout SIMD2<Float>,
                       _ depth: inout Float, _ roll: inout Float, _ most: inout Float, _ at: inout SIMD3<Float>) {
-        let r: Float = 9
         way = -direction
         let whole = 2 * edge(way)
-        depth = min(Self.rolled(for: max(travel, 0), radius: r), whole)
-        roll = 1 / r
-        most = 2.95
+        depth = Self.rolled(for: max(travel, 0), of: whole)
+        roll = 1 / Self.peelRadius
+        most = Self.peelMost
         u.curl2.y = 0.12
-        let carried = max(travel - (2 * whole - .pi * r), 0)
+        let carried = max(travel - Self.moved(up: whole), 0)
         at += SIMD3(direction * carried, 0)
         u.sheet.w = 30
     }

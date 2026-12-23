@@ -55,7 +55,7 @@ case "$*" in *lockState*) exit 1 ;; esac' > $T/bin/xcrun
 print -r -- '#!/bin/sh
 echo "$*" > "$PHONE_TEST_BUILT"; exit 65' > $T/bin/xcodebuild
 print -r -- '#!/bin/sh
-echo "$PHONE_TEST_FREE"' > $T/bin/free
+[ -n "$PHONE_TEST_FREE" ] && echo "$PHONE_TEST_FREE"' > $T/bin/free
 print '#!/bin/sh' > $T/bin/xcodegen
 chmod +x $T/bin/*
 phone() {  # phone <name> <MB free>
@@ -65,7 +65,8 @@ phone() {  # phone <name> <MB free>
 }
 phone full 3
 check "a full phone is not run, says how much is free, and nothing is built" '[[ $(<$T/full.rc) == 3 && $(<$T/full/verdict) == "t away the test iPhone is full: 3 MB free" && ! -e $T/full.built ]]'
-run full-gate "cp $T/full/verdict \$1/verdict; sed -i '' \"s/^t /\$2 /\" \$1/verdict; exit 3"
+export PHONE_TEST_VERDICT=${"$(<$T/full/verdict)"#t }
+run full-gate 'print -r -- "$2 $PHONE_TEST_VERDICT" > $1/verdict; exit 3'
 check "and the cut goes on, loudly" '[[ $(<$T/full-gate.rc) == 0 ]] && grep -q "!!! PHONE CHECK NOT RUN: the test iPhone is full: 3 MB free" $T/full-gate.out'
 phone room 1000
 check "a phone with room goes on to the build, without coverage" '[[ -e $T/room.built ]] && grep -q -- "-enableCodeCoverage NO" $T/room.built'

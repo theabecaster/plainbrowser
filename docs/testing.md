@@ -173,7 +173,8 @@ No build writes coverage files (every test plan has `codeCoverage` off): each la
 Plain Dev on the phone, 2.9 GB when it was full (2026-12-23). On Xcode Cloud, which uploads by
 itself, the check is waited for before the cloud build starts. Each cut has a token, so a late run
 never answers another cut. A normal Plain Dev goes back on the phone after, read back by its build
-number; its account is never touched. The gate's self-test (`scripts/lib/phone-gate-test.zsh`) runs in `check.sh --lint`.
+number; its account is never touched. The gate's self-test (`scripts/lib/phone-gate-test.zsh`)
+runs in `check.sh --lint`.
 
 ## Flaky tests
 

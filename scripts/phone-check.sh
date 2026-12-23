@@ -71,7 +71,7 @@ fi
 # Room for the two installs: a full phone says so, never an install error counted as a failure
 # (b145, 2026-12-23). A phone that does not say how much is free is checked as before.
 # PLAIN_PHONE_FREE_CMD stands in for the question (the self-test).
-free=$(bounded 20 ${=PLAIN_PHONE_FREE_CMD:-python3 scripts/lib/phone-free.py} "$PLAIN_DEVICE" 2>/dev/null)
+free=$(bounded 20 "${PLAIN_PHONE_FREE_CMD:-scripts/lib/phone-free.py}" "$PLAIN_DEVICE" 2>/dev/null)
 if [[ $free == <-> ]] && (( free < 1000 )); then
   verdict "away the test iPhone is full: $free MB free"
   exit 3

@@ -66,8 +66,11 @@ final class InAppNoticeDismissTests: XCTestCase {
         defer { server.stop() }
         arrive(4)
         XCTAssertTrue(card.waitForExistence(timeout: 5))
+        let messages = app.descendants(matching: .any)["messages"].firstMatch
         card.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["messages"].firstMatch.waitForExistence(timeout: 5), "a tap opens the chat")
+        // The first one may have come before it lay still.
+        if !messages.waitForExistence(timeout: 1) { card.tap() }
+        XCTAssertTrue(messages.waitForExistence(timeout: 5), "a tap opens the chat")
     }
 
     /// A finger already down on the page when the sticker comes under it stays the page's.

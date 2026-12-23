@@ -1270,6 +1270,30 @@ public final class TabGalleryViewController: UIViewController {
         return frame.union(other.thumbnailContainer.convert(other.thumbnailContainer.bounds, to: target))
     }
 
+    /// The page picture `id`'s card shows, if it shows one.
+    public func shownPicture(for id: UUID) -> UIImage? { cards[id]?.picture }
+
+    /// The face of `id`'s card when it has no picture (`SiteFaceView`), on its paper, for a page of
+    /// `size` zooming out of the card: the card's own proportions at the page's width, `top` down
+    /// from the page's top, where a picture would sit. Nil for a tab with no page.
+    public func siteFace(for id: UUID, size: CGSize, top: CGFloat) -> UIView? {
+        guard let item = items[id], item.url != nil else { return nil }
+        let card = cardSize(for: id)
+        let preview = CGSize(width: card.width, height: card.height - metrics.headerHeight)
+        guard preview.width > 0, preview.height > 0, size.width > 0 else { return nil }
+        let ground = UIView(frame: CGRect(origin: .zero, size: size))
+        ground.clipsToBounds = true
+        SiteFaceView.applyPaper(to: ground, isPrivate: item.isPrivate, style: SiteFaceView.pageStyle(around: view))
+        let face = SiteFaceView()
+        face.setWords(of: item)
+        let iconKey = faviconKey(for: item)
+        face.setIcon(pipeline.cached(iconKey), style: iconStyles[iconKey], host: item.host, isPrivate: item.isPrivate, isBlank: false)
+        face.setSize(preview, column: metrics.siteColumnShare)
+        face.magnify(size.width / preview.width, from: CGPoint(x: 0, y: top))
+        ground.addSubview(face)
+        return ground
+    }
+
     /// Whether `id`'s card is half of a split card: the shell zooms the whole split for it.
     public func isSplitCard(_ id: UUID) -> Bool { pairs[id] != nil }
     func splitPartner(of id: UUID) -> UUID? { pairs[id]?.partner }

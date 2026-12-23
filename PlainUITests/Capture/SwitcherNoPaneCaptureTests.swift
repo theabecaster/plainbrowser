@@ -46,6 +46,26 @@ final class SwitcherNoPaneCaptureTests: XCTestCase {
         app.terminate()
     }
 
+    /// A tab with no picture yet, picked: the film shows its card's face grow into the page.
+    func testCapture7CardFace() {
+        let app = launch([])
+        pause(2)
+        app.openSwitcher()
+        guard app.scrollViews["tabGallery"].waitFor(timeout: 5) else { return XCTFail("the switcher opens") }
+        pause(1)
+        shot("7-face-1-switcher")
+        // Never shown, so never drawn. On a phone it lies under the card in front, its left edge out.
+        let cards = app.scrollViews["tabGallery"].descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == 'tabCard' AND NOT label CONTAINS 'Quiet'"))
+        guard cards.firstMatch.waitFor(timeout: 5) else { return XCTFail("a card with no picture") }
+        let nearest = cards.element(boundBy: cards.count - 1)
+        print("face: tap at \(Date().timeIntervalSince1970)")
+        nearest.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.5)).tap()
+        pause(2)
+        shot("7-face-2-page")
+        app.terminate()
+    }
+
     private func launch(_ arguments: [String]) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainSeedHistory", "-PlainNoLaunchSearch", "-PlainOpen", pages] + arguments

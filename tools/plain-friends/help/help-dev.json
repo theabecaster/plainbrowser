@@ -15670,6 +15670,11 @@
      "kind": "Fixed",
      "article": "chat-list",
      "text": "A chat you open is always marked read, so its blue dot and the red dot on Messages go away."
+    },
+    {
+     "kind": "Fixed",
+     "article": "tab-switcher",
+     "text": "A tab with no picture yet opens from its card's icon and title, not from a white page."
     }
    ]
   }

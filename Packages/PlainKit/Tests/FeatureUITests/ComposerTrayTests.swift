@@ -71,7 +71,7 @@ import UIKit
     /// The × keeps its 44 pt, some of it past the corner, and never takes a tap on the play sign's
     /// middle, on any tile.
     @Test func theCrossStaysOffTheMiddle() async throws {
-        for height in [844, 380, 280] as [CGFloat] {
+        for height in [844, 350, 280] as [CGFloat] {
             for aspect in [0.3, 0.5625, 1, 1.78, 4] {
                 let (controller, window) = try await chat(height: height)
                 defer { window.isHidden = true }

@@ -1258,7 +1258,10 @@ final class ConversationRowCell: UICollectionViewListCell {
     private let time = UILabel()
     private let preview = UILabel()
     private let state = UIImageView()
-    private let count = UILabel()
+    private let count = UnreadCountBadge(color: MessagesDesign.unreadDot, digits: Palette.onAccentOnPaper)
+    /// The count's room at the preview's end; the count itself sits on the preview's first line.
+    private let countRoom = UIView()
+    private lazy var countLine = count.centerYAnchor.constraint(equalTo: preview.firstBaselineAnchor)
     /// `@`: a group with an unread mention of the user or reply to them (group mentions).
     private let mentionMark = UIImageView(image: UIImage(glyph: .mention))
     private let top = UIStackView()
@@ -1298,14 +1301,6 @@ final class ConversationRowCell: UICollectionViewListCell {
         state.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .footnote)
         state.setContentHuggingPriority(.required, for: .horizontal)
         state.setContentCompressionResistancePriority(.required, for: .horizontal)
-        count.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
-        count.textColor = .white
-        count.backgroundColor = MessagesDesign.unreadDot
-        count.textAlignment = .center
-        count.clipsToBounds = true
-        count.layer.cornerRadius = 9
-        count.setContentHuggingPriority(.required, for: .horizontal)
-        count.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         countdownTime.font = .monospacedDigitSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .footnote).pointSize, weight: .semibold)
         countdownTime.adjustsFontForContentSizeCategory = false
@@ -1338,7 +1333,10 @@ final class ConversationRowCell: UICollectionViewListCell {
         mentionMark.setContentHuggingPriority(.required, for: .horizontal)
         mentionMark.setContentCompressionResistancePriority(.required, for: .horizontal)
         mentionMark.isHidden = true
-        let bottom = UIStackView(arrangedSubviews: [preview, mentionMark, count])
+        count.translatesAutoresizingMaskIntoConstraints = false
+        countRoom.addSubview(count)
+        countRoom.isHidden = true
+        let bottom = UIStackView(arrangedSubviews: [preview, mentionMark, countRoom])
         bottom.spacing = Spacing.s
         bottom.alignment = .top
         let text = UIStackView(arrangedSubviews: [top, bottom])
@@ -1348,6 +1346,10 @@ final class ConversationRowCell: UICollectionViewListCell {
             view.translatesAutoresizingMaskIntoConstraints = false
             contentView.addSubview(view)
         }
+        // Below required, so the stack's own zero size wins while there is no count.
+        let countSize = [countRoom.widthAnchor.constraint(equalTo: count.widthAnchor), countRoom.heightAnchor.constraint(equalTo: count.heightAnchor)]
+        countSize.forEach { $0.priority = .init(999) }
+        NSLayoutConstraint.activate(countSize + [count.leadingAnchor.constraint(equalTo: countRoom.leadingAnchor), countLine])
         let minHeight = contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: 76)
         minHeight.priority = .init(999)
         NSLayoutConstraint.activate([
@@ -1363,8 +1365,6 @@ final class ConversationRowCell: UICollectionViewListCell {
             text.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -Spacing.l),
             text.topAnchor.constraint(greaterThanOrEqualTo: contentView.topAnchor, constant: Spacing.m),
             text.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
-            count.heightAnchor.constraint(equalToConstant: 18),
-            count.widthAnchor.constraint(greaterThanOrEqualToConstant: 18),
             minHeight,
         ])
         var background = UIBackgroundConfiguration.clear()
@@ -1441,8 +1441,10 @@ final class ConversationRowCell: UICollectionViewListCell {
         state.isHidden = symbol == nil
         // The dot says unread; the count shows from two on; `@` says one of them is about the user.
         mentionMark.isHidden = !(summary.hasUnreadMention && unread)
-        count.isHidden = summary.unreadCount < 2
-        count.text = summary.unreadCount > 99 ? "99+" : " \(summary.unreadCount) "
+        count.text = summary.unreadCount < 2 ? nil : MessagesUnread(summary.unreadCount).badge
+        countRoom.isHidden = count.text == nil
+        // Its middle on the middle of the line's capitals, at every text size.
+        countLine.constant = -preview.font.capHeight / 2
         showCountdown(summary.countdown, now: now)
         isAccessibilityElement = true
         accessibilityLabel = [

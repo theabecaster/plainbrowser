@@ -173,6 +173,9 @@ build starts. Each cut has a token, so a late run never answers another cut. A n
 goes back on the phone after, read back by its build number; its account is never touched. The
 gate's self-test (`scripts/lib/phone-gate-test.zsh`) runs in `check.sh --lint`.
 
+Never record the test iPhone with Instruments (`xctrace`): 60 s filled it, 3 GB (2026-12-23). Use the
+app's own frame timing instead.
+
 ## Flaky tests
 
 - A failed test runs once more, alone. If it passes, it is **FLAKY**: the summary says so, and it

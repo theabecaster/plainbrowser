@@ -14,10 +14,11 @@ nonisolated final class NoticeStickerKit: @unchecked Sendable {
     let queue: MTLCommandQueue
     let shade: MTLRenderPipelineState
     let sheet: MTLRenderPipelineState
-    /// The two for the sheet that leaves by itself. Built after the rest, which a notice waits for.
-    /// One sample a pixel: the shader softens the cut itself, and four over the whole height it falls
-    /// through cost 4.3 ms a frame on an iPhone 14 Pro.
-    private let leaving = Mutex<(shade: MTLRenderPipelineState, sheet: MTLRenderPipelineState)?>(nil)
+    private typealias Pair = (shade: MTLRenderPipelineState, sheet: MTLRenderPipelineState)
+    /// Those for the sheet that leaves by itself. Built after the rest, which a notice waits for.
+    /// It ages at one sample a pixel, as the shader softens the cut itself. It falls at four: the
+    /// line where it folds over itself has nothing else to soften it.
+    private let leaving = Mutex<(ages: Pair, falls: Pair)?>(nil)
     let shadeDepth: MTLDepthStencilState
     let sheetDepth: MTLDepthStencilState
     let smooth: MTLSamplerState
@@ -62,13 +63,16 @@ nonisolated final class NoticeStickerKit: @unchecked Sendable {
         warmUp()
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self,
-                  let shade = try? PaperMetal.pipeline(device: device, library: library, vertex: "paper_shade_vertex", fragment: "shade_fragment", archive: archive, blend: .max, samples: 1),
-                  let sheet = try? PaperMetal.pipeline(device: device, library: library, vertex: "paper_vertex", fragment: "sheet_fragment", archive: archive, samples: 1)
+                  let made = try? [1, SplashKit.sampleCount].flatMap({ samples in
+                      [try PaperMetal.pipeline(device: device, library: library, vertex: "paper_shade_vertex", fragment: "shade_fragment", archive: archive, blend: .max, samples: samples),
+                       try PaperMetal.pipeline(device: device, library: library, vertex: "paper_vertex", fragment: "sheet_fragment", archive: archive, samples: samples)]
+                  })
             else { return }
-            self.leaving.withLock { $0 = (shade.0, sheet.0) }
+            self.leaving.withLock { $0 = (ages: (made[0].0, made[1].0), falls: (made[2].0, made[3].0)) }
+            self.warmUp(leaving: true, samples: 1)
             self.warmUp(leaving: true)
-            if !(shadeHit && sheetHit && shade.2 && sheet.2), let url {
-                SplashPipelineCache.saveAsync(device: device, descriptors: [shadeDesc, sheetDesc, shade.1, sheet.1], url: url, kind: "sticker")
+            if !(shadeHit && sheetHit && made.allSatisfy { $0.2 }), let url {
+                SplashPipelineCache.saveAsync(device: device, descriptors: [shadeDesc, sheetDesc] + made.map { $0.1 }, url: url, kind: "sticker")
             }
         }
     }
@@ -77,22 +81,22 @@ nonisolated final class NoticeStickerKit: @unchecked Sendable {
     var canLeave: Bool { leaving.withLock { $0 != nil } }
 
     /// A pipeline finishes compiling on its first use: here, not in the first frame of a press.
-    private func warmUp(leaving: Bool = false) {
+    private func warmUp(leaving: Bool = false, samples: Int = SplashKit.sampleCount) {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 16, height: 16, mipmapped: false)
         d.usage = .renderTarget
         d.storageMode = .private
         guard let target = device.makeTexture(descriptor: d), let cb = queue.makeCommandBuffer(),
               let color = PaperMetal.multisampleTarget(device: device, .bgra8Unorm, like: target),
-              let depth = PaperMetal.multisampleTarget(device: device, .depth32Float, like: target, samples: leaving ? 1 : SplashKit.sampleCount) else { return }
+              let depth = PaperMetal.multisampleTarget(device: device, .depth32Float, like: target, samples: samples) else { return }
         let motion = NoticeStickerMotion(area: SIMD2(16, 16), sheet: SIMD2(12, 8), radius: 2, middle: .zero, seed: 1)
         let points = leaving ? [SIMD4<Float>](repeating: .zero, count: NoticeStickerPaper.count) : nil
-        encode(motion.uniforms(.rest), points: points, picture: grain, old: grain, color: leaving ? nil : color, depth: depth, into: target, with: cb)
+        encode(motion.uniforms(.rest), points: points, picture: grain, old: grain, color: samples == 1 ? nil : color, depth: depth, into: target, with: cb)
         cb.commit()
         cb.waitUntilCompleted()
     }
 
     /// `points`: the sheet they make, or the one its uniforms bend.
-    /// `color`: the samples it is resolved from, or nil for one sample a pixel, as `points` have.
+    /// `color`: the samples it is resolved from, or nil for one sample a pixel (`points` only).
     func encode(_ uniforms: NoticeStickerUniforms, points: [SIMD4<Float>]? = nil, picture: MTLTexture, old: MTLTexture, color: MTLTexture?, depth: MTLTexture,
                 into target: MTLTexture, with cb: MTLCommandBuffer) {
         let pass = MTLRenderPassDescriptor()
@@ -119,7 +123,7 @@ nonisolated final class NoticeStickerKit: @unchecked Sendable {
         enc.setFragmentTexture(old, index: 2)
         var pipelines = (shade: shade, sheet: sheet)
         if let points, let leaving = leaving.withLock({ $0 }) {
-            pipelines = leaving
+            pipelines = color == nil ? leaving.ages : leaving.falls
             enc.setVertexBytes(points, length: points.count * MemoryLayout<SIMD4<Float>>.stride, index: 1)
         }
         for (pipeline, state) in [(pipelines.shade, shadeDepth), (pipelines.sheet, sheetDepth)] {
@@ -461,6 +465,8 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
         var old: MTLTexture
         var began = false
         var onDry: (@Sendable () -> Void)?
+        /// Drawn at one sample a pixel (`NoticeStickerKit.leaving`).
+        var isAging: Bool { points != nil && name == "age" }
         var isLast = false
         var name = "rest"
     }
@@ -559,8 +565,12 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
         }
         // Even if this frame cannot be drawn: nothing else ends its stay.
         frame.onDry?()
-        let samples = frame.points == nil ? SplashKit.sampleCount : 1
-        if depth?.width != target.width || depth?.height != target.height || depth?.sampleCount != samples {
+        defer {
+            if frame.isLast { DispatchQueue.main.async { [onGone] in MainActor.assumeIsolated { onGone() } } }
+        }
+        let samples = frame.isAging ? 1 : SplashKit.sampleCount
+        if depth?.width != target.width || depth?.height != target.height || depth?.sampleCount != samples
+            || (samples > 1 && color == nil) {
             color = samples == 1 ? nil : PaperMetal.multisampleTarget(device: kit.device, .bgra8Unorm, like: target)
             depth = PaperMetal.multisampleTarget(device: kit.device, .depth32Float, like: target, samples: samples)
         }
@@ -572,7 +582,6 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
         cb.present(update.drawable)
         cb.commit()
         if frame.began { onPress(time) }
-        if frame.isLast { DispatchQueue.main.async { [onGone] in MainActor.assumeIsolated { onGone() } } }
     }
 }
 

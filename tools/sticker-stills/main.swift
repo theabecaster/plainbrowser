@@ -95,6 +95,7 @@ func pipeline(_ v: String, _ f: String, _ blend: MTLBlendOperation = .add, sampl
 }
 
 let paperShade = try pipeline("paper_shade_vertex", "shade_fragment", .max, samples: 1), paperPipe = try pipeline("paper_vertex", "sheet_fragment", samples: 1)
+let fallShade = try pipeline("paper_shade_vertex", "shade_fragment", .max), fallPipe = try pipeline("paper_vertex", "sheet_fragment")
 let shadePipe = try pipeline("shade_vertex", "shade_fragment", .max), sheetPipe = try pipeline("sheet_vertex", "sheet_fragment")
 var indices: [UInt16] = []
 for row in 0..<(NoticeStickerMesh.rows - 1) { for col in 0..<(NoticeStickerMesh.columns - 1) {
@@ -141,24 +142,25 @@ let full = Int(screen.height * scale)
 var gpu: [Double] = []
 
 /// One frame over the page, into `pixels` (BGRA, `row` bytes a row).
-func render(_ uniforms: NoticeStickerUniforms?, points: [SIMD4<Float>]? = nil, over back: CGContext, into pixels: UnsafeMutablePointer<UInt8>, row: Int) {
+func render(_ uniforms: NoticeStickerUniforms?, points: [SIMD4<Float>]? = nil, falls: Bool = false, over back: CGContext, into pixels: UnsafeMutablePointer<UInt8>, row: Int) {
     for y in 0..<full { memcpy(pixels + y * row, back.data! + y * back.bytesPerRow, w * 4) }
     guard var u = uniforms else { return }
     let size = MemoryLayout<NoticeStickerUniforms>.stride
     let cb = queue.makeCommandBuffer()!
     let pass = MTLRenderPassDescriptor()
-    // As in the app: one sample a pixel for the sheet that leaves.
-    pass.colorAttachments[0].texture = points == nil ? ms : color; pass.colorAttachments[0].resolveTexture = points == nil ? color : nil
-    pass.colorAttachments[0].loadAction = .clear; pass.colorAttachments[0].storeAction = points == nil ? .multisampleResolve : .store
+    // As in the app: one sample a pixel for the sheet that ages, four for the rest.
+    let one = points != nil && !falls
+    pass.colorAttachments[0].texture = one ? color : ms; pass.colorAttachments[0].resolveTexture = one ? nil : color
+    pass.colorAttachments[0].loadAction = .clear; pass.colorAttachments[0].storeAction = one ? .store : .multisampleResolve
     pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-    pass.depthAttachment.texture = points == nil ? depth : depthOne; pass.depthAttachment.loadAction = .clear; pass.depthAttachment.storeAction = .dontCare
+    pass.depthAttachment.texture = one ? depthOne : depth; pass.depthAttachment.loadAction = .clear; pass.depthAttachment.storeAction = .dontCare
     let enc = cb.makeRenderCommandEncoder(descriptor: pass)!
     enc.setVertexBytes(&u, length: size, index: 0); enc.setFragmentBytes(&u, length: size, index: 0)
     enc.setFragmentSamplerState(clamp, index: 0); enc.setFragmentSamplerState(tiled, index: 1)
     enc.setFragmentTexture(front, index: 0); enc.setFragmentTexture(fibers, index: 1); enc.setFragmentTexture(front, index: 2)
     enc.setFrontFacing(.clockwise)
     if let points { enc.setVertexBytes(points, length: points.count * 16, index: 1) }
-    for (pipe, state) in [(points == nil ? shadePipe : paperShade, depthOff), (points == nil ? sheetPipe : paperPipe, depthOn)] {
+    for (pipe, state) in [(points == nil ? shadePipe : one ? paperShade : fallShade, depthOff), (points == nil ? sheetPipe : one ? paperPipe : fallPipe, depthOn)] {
         enc.setRenderPipelineState(pipe); enc.setDepthStencilState(state)
         enc.drawIndexedPrimitives(type: .triangle, indexCount: indices.count, indexType: .uint16, indexBuffer: indexBuffer, indexBufferOffset: 0)
     }
@@ -198,7 +200,7 @@ struct Life {
         if t < 0 || t > length { return render(nil, over: back, into: pixels, row: row) }
         if t < NoticeStickerMotion.stuck { return render(motion.uniforms(.press(t)), over: back, into: pixels, row: row) }
         if d < 0 { return render(motion.uniforms(.rest), over: back, into: pixels, row: row) }
-        render(motion.uniforms(leaving: paper, at: d), points: paper.points(at: d), over: back, into: pixels, row: row)
+        render(motion.uniforms(leaving: paper, at: d), points: paper.points(at: d), falls: d >= NoticeStickerPaper.dries, over: back, into: pixels, row: row)
     }
 }
 func plainMotion(_ seed: UInt64, _ dark: Bool) -> NoticeStickerMotion { motion(seed, dark: dark) }

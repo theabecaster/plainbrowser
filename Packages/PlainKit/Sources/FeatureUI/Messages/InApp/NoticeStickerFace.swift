@@ -173,30 +173,28 @@ final class NoticeStickerFace {
                 return NoticeStickerPaper(sheet: sheet, room: room, mirrored: mirrored, seed: seed)
             }.value
             guard let self, let card, number == self.leavings, let renderer = self.renderer else { return }
-            // Its area as it lies has room for this much, with the shadow.
-            let hangs = paper.hangs(below: Float(self.area(of: card).maxY - card.bounds.midY) - 90) - NoticeStickerPaper.dries
-            let isDry: @Sendable () -> Void = { [weak self, weak card] in
+            let isDry: @Sendable () -> Void = { [weak self] in
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
                         // Pressed on again, or drying anew, since that frame.
                         guard let self, number == self.leavings else { return }
-                        if let card { self.makeRoom(on: card, scale: scale, in: hangs, number: number) }
                         self.onDry?()
                     }
                 }
             }
             // It is still coming or going back down: the next look asks again.
             guard renderer.leave(paper, onDry: isDry) else { return self.isLeaving = false }
+            self.makeRoom(on: card, scale: scale, number: number)
             self.holdsFor = paper.free - NoticeStickerPaper.dries
         }
         return true
     }
 
-    /// Room to fall, just before any of it hangs lower than its area so far. A whole screen costs
-    /// 3.6 ms a frame (iPhone 14 Pro) and is needed for about 0.6 s; fewer pixels a point would be
-    /// cheaper, but its words went soft in one frame (docs/perf-log.md, 2026-12-23).
-    private func makeRoom(on card: UIView, scale: CGFloat, in wait: Double, number: Int) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + max(wait - 0.05, 0)) { [weak self, weak card] in
+    /// Room to fall, just before its glue fails: in the middle of the fall the frames missed as the
+    /// area grows would show. Fewer pixels a point would be cheaper, but its words went soft in one
+    /// frame (docs/perf-log.md, 2026-12-23).
+    private func makeRoom(on card: UIView, scale: CGFloat, number: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + NoticeStickerPaper.dries - NoticeStickerPaper.roomAhead) { [weak self, weak card] in
             guard let self, let card, number == self.leavings, let layer = self.renderer?.layer else { return }
             self.place(layer, self.area(of: card, toTheBottom: true), scale: scale)
         }
@@ -235,7 +233,9 @@ final class NoticeStickerFace {
         guard let renderer else { return }
         renderer.stop()
         #if DEBUG
-        renderer.probe.report(main: cost)
+        let probe = renderer.probe, cost = self.cost
+        // By then its last frames have told what they cost.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { probe.report(main: cost) }
         #endif
         renderer.layer?.removeFromSuperlayer()
         self.renderer = nil

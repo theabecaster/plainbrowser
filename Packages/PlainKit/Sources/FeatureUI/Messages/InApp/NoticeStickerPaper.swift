@@ -13,6 +13,9 @@ nonisolated struct NoticeStickerPaper: Sendable {
 
     /// It dries for this long, the last part of its stay; then the glue fails.
     static let dries = 1.3
+    /// The area it is drawn on grows for the fall this long before: the screen misses a frame or a few
+    /// then, and here it hardly moves.
+    static let roomAhead = 0.2
     private static let frame = 1.0 / 120, steps = 8
 
     /// The points, frame after frame, from the sheet's middle (y down, z toward the eye).
@@ -216,12 +219,6 @@ nonisolated struct NoticeStickerPaper: Sendable {
                 if top > room { break }
             }
         } } } } }
-    }
-
-    /// When some of it first hangs `below` under the sheet's middle.
-    func hangs(below: Float) -> Double {
-        let n = Self.count, first = (0..<middle.count).first { f in (0..<n).contains { points[f * n + $0].y > below } }
-        return Double(first ?? middle.count) * Self.frame
     }
 
     /// The points `t` seconds after it began to dry, `laid` of the way back to flat.

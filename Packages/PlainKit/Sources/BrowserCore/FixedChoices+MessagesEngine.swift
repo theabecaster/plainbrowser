@@ -98,6 +98,10 @@ extension FixedChoices {
     /// draft, receipts, a new name's announcement): the history ladder, for the same reason, but
     /// its last wait repeats, since none of these may be given up.
     public static let messagesOwedWriteBackoff: [TimeInterval] = messagesHistoryRetryBackoff
+    /// Checks, Accepts and holds of one friend's key kept in memory while the disk refuses them, in
+    /// order. More than a person makes before the disk has room again; past it a further act fails
+    /// with the error a full disk gives, and the friend's key stays as strict as it was.
+    public static let messagesKeptTrustEvents = 8
     /// The waits before each new try of a history read the server refused as too many (429), each
     /// at least the server's own `retry_after_s`. A phone held at the limit costs a few reads over
     /// about 15 minutes instead of one per connect and stream event; after the last, reads wait

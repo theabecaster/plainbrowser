@@ -397,7 +397,8 @@ extension MessagesEngine {
                                             let savedDataKeys = self.current.dataKeys
                                             let savedAccountKey = self.current.cachedAccountKey
                                             let savedPrekeyCache = self.current.prekeyCache
-                                            let savedTrust = self.current.trust
+                                            let savedTrust = self.current.trust.interrupted()
+                                            let savedSeen = self.current.seenSettings
                                             let savedLastSettings = self.current.lastSettings
                                             let savedProfilePhoto = self.current.profilePhoto
                                             let savedProfilePhotoLoaded = self.current.profilePhotoLoaded
@@ -406,7 +407,7 @@ extension MessagesEngine {
                                             self.current.dataKeys = nil
                                             self.current.cachedAccountKey = nil
                                             self.current.prekeyCache = [:]
-                                            self.current.trust = [:]
+                                            self.current.trust = savedTrust.owed()
                                             self.current.lastSettings = nil
                                             self.current.profilePhoto = nil
                                             self.current.profilePhotoLoaded = false
@@ -421,7 +422,8 @@ extension MessagesEngine {
                                                     self.current.dataKeys = savedDataKeys
                                                     self.current.cachedAccountKey = savedAccountKey
                                                     self.current.prekeyCache = savedPrekeyCache
-                                                    self.current.trust = savedTrust
+                                                    self.current.trust = self.current.trust.owed()
+                                                    self.current.seenSettings = savedSeen
                                                     self.current.lastSettings = savedLastSettings
                                                     self.current.profilePhoto = savedProfilePhoto
                                                     self.current.profilePhotoLoaded = savedProfilePhotoLoaded
@@ -1392,6 +1394,10 @@ extension MessagesEngine {
             }
             throw error
         }
+        // The key this account had here: from the store, as a new session starts with no pin in memory.
+        let keyBefore = rawOpened != nil ? nil : (try? await store.read { db in
+            try Data.fetchOne(db, sql: "SELECT trust_record FROM contact WHERE account_id = ? AND trust_record IS NOT NULL", arguments: [account.uuidString])
+        }).flatMap { $0 }.flatMap { try? ContactTrust(record: $0) }?.pinnedKey
         if let hook = enrollAfterStoreWrite { await hook() }
         do { try s.checkLive() } catch {
             // Retired while the store was written: close only this enrollment's provisional handle
@@ -1408,17 +1414,20 @@ extension MessagesEngine {
         s.store = store
         s.deviceKey = key
         s.own = OwnIdentity(account: account, device: device, handle: session.handle)
-        s.trust = [:]
+        s.trust = s.trust.owed()
         resetTyping()
         s.chains = [:]
         s.offered = [:]
         s.dataKeys = nil
         s.lastSettings = nil
+        // On the same store, a record seen and not stored yet is still the newest one.
+        // One written under another key of the account is not.
+        if rawOpened != nil || replacing || keyBefore != signed.list.accountKey { s.seenSettings = nil }
         s.lastGalleryPinMs = 0
         // The own account's pin: the list this device just signed or found.
-        if let pin = try? ContactTrust(firstContact: chain[0]) {
-            s.trust[account] = pin
-            await saveTrust(pin)
+        guard case .decided = await settleTrust([TrustItem(account: account, event: .enrolled(chain[0]))])[0] else {
+            try s.checkLive()
+            throw StoreWriteFailed()
         }
         // The account's profile before the account shows as ready (protocol §9A): the name and
         // photo are there before anything asks for them.
@@ -2735,6 +2744,8 @@ extension MessagesEngine {
         guard let store else {
             return nil
         }
+        // A check or an Accept under way ends first: stored, its choice goes with these.
+        await settleTrustTurns()
         let account: ID16
         if let own {
             account = own.account
@@ -6069,7 +6080,7 @@ extension MessagesEngine {
             let inconclusive: Bool
             let retryAfter: TimeInterval?
             switch error {
-            case .transport:
+            case .transport, .notStored:
                 inconclusive = true
                 retryAfter = nil
             case .http(let status, let code, _, let wait):

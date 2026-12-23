@@ -179,7 +179,9 @@ device id ever removed from that contact's lists its `removed_at_q` (below).
   the record takes the new key (`auto`). A key **after** the pinned one: the list is fetched and
   §6's record rule takes it. A verified key no list holds: the whole pin waits as `changed`. The
   same comparison runs whenever the record is applied, so a device that took a key before the
-  verified mark reached it holds it again.
+  verified mark reached it holds it again. A pin this device holds as `verified` stays when the
+  record names an **earlier** key, verified or not (2026-12-22): the later check is the newer one,
+  and the device writes it to the record again.
 - **A newer list** (from a `device_list` row, a 409 from the server, or a fetch) is accepted only
   if it extends the accepted list's chain: every version from the accepted one up to it is present
   (the device fetches missing ones, `messages-api.md` §4), and each has `prev_hash` = the previous
@@ -202,7 +204,9 @@ device id ever removed from that contact's lists its `removed_at_q` (below).
   (§6) with that head as the candidate, shown as "Ana's devices changed." with Accept and Verify.
   The head MUST NOT hold a device id the accepted chain removed; else it is refused and logged. On
   Accept the candidate chain becomes the accepted one; every device of the old chain that the new
-  head lacks is removed (§6 rule 3), and device ids removed in either chain stay refused.
+  head lacks is removed (§6 rule 3), and device ids removed in either chain stay refused. The key
+  is the one the user knows, so a contact whose pinned key was `verified` stays `verified`
+  (2026-12-22).
 - **Different account key:** section 6.
 
 ### Verification over time [recipient]
@@ -354,8 +358,9 @@ friend, the device takes the candidate at once, as if the user had tapped Accept
 resend), and every shared conversation gets one quiet notice row, "Leo's key changed." with
 "Usually a new phone. Check their code if you want to be sure." and **Check Code**. No Accept, no
 held composer, no list mark. The same holds for "devices changed" (§5 "Forks"), whose notice has
-no Check Code. A key the account already accepted on another device (the record names the
-candidate's key) is taken here with that choice, verified or not. The record keeps the choice:
+no Check Code. A key a person already accepted on another device (the record names the
+candidate's key) is taken here with that choice, verified or not. An `auto` entry is nobody's
+choice: it never takes the new key of a friend verified here (2026-12-22). The record keeps the choice:
 an automatic one is written as `{key, verified: false, auto: true}` and never replaces an entry
 someone verified; a device that took a key automatically while such an entry existed holds it again
 once it reads the record (§5 "First contact"). A friend verified later (Check Code matches) is
@@ -381,8 +386,10 @@ Rules **[recipient, sender]**:
    of in the last 7 days, the user's Accept being the decision to trust the new key with them. Incoming envelopes
    that verify against the candidate list are decrypted, stored as `held`, and acknowledged; they
    show only after Accept. Block deletes them.
-3. Accept pins the candidate key and list, sets the state to `tofu` (or `verified` after a code
-   comparison), and marks every device of the old list removed (`removed_at_q` = the queue number
+3. Accept takes the candidate the user was shown, named by its newest list's `list_hash`; when
+   another has come since, nothing is taken and the prompt asks about that one (2026-12-22). It
+   pins the candidate key and list, sets the state to `tofu` (or `verified` after a code
+   comparison; a device change on a verified key keeps `verified`, §5 "Forks"), and marks every device of the old list removed (`removed_at_q` = the queue number
    of the row that carried the candidate, or `pending` if it came out of band; the device stores
    that with the candidate). Device ids never
    repeat across a replacement, so no device is both old and new.
@@ -1014,7 +1021,9 @@ message exists; a `trust` entry marks a `tofu` contact whose pinned key matches 
 accepts a pending key change (§6) whose candidate key matches. A fork on the same key (§5) is
 never accepted this way. An entry for another key than the pinned one is compared with the
 contact's chain (§5 "First contact", review N13). An automatic entry (`auto`) never replaces one
-whose `verified` is true.
+whose `verified` is true. A person's choice replaces a verified entry only when that is the entry
+it was made against: a pending operation carries the entry as it was then, so one that arrives
+late never takes away a check another device made meanwhile.
 
 **Read Receipts [app].** `read` receipts go out, and others' Read shows, only while the switch is On
 **and** the device has read the record once. Off deletes the `read` receipts still in the outbox. In a

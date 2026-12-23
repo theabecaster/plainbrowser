@@ -645,13 +645,7 @@ actor MessagesEngine: MessagesBackend {
     }
 
     // Protocol state, cached from the store.
-    var trust: [ID16: ContactTrust] {
-        get { scope?.trust ?? [:] }
-        set { scope?.trust = newValue }
-        _modify {
-            if let s = scope { yield &s.trust } else { var scratch: [ID16: ContactTrust] = [:]; yield &scratch }
-        }
-    }
+    var trust: TrustCache { scope?.trust ?? TrustCache() }
     var chains: [ID16: MembershipChain] {
         get { scope?.chains ?? [:] }
         set { scope?.chains = newValue }
@@ -1287,13 +1281,6 @@ actor MessagesEngine: MessagesBackend {
     var galleryPinBeforeClockForTest: (@Sendable () async -> Void)? // test seam
     func setGalleryPinBeforeClockForTest(_ work: (@Sendable () async -> Void)?) { galleryPinBeforeClockForTest = work } // test seam
     #endif
-    var trustReconciled: Set<String> {
-        get { scope?.trustReconciled ?? [] }
-        set { scope?.trustReconciled = newValue }
-        _modify {
-            if let s = scope { yield &s.trustReconciled } else { var scratch: Set<String> = []; yield &scratch }
-        }
-    }
     var settingsSyncing: Bool {
         get { scope?.settingsSyncing ?? false }
         set { scope?.settingsSyncing = newValue }

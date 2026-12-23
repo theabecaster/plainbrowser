@@ -140,4 +140,60 @@ nonisolated enum StartReliefMotion {
             self.length = length
         }
     }
+
+    // MARK: Ways
+
+    /// A part's legs, one after the other: what it does now, and what it is already bound to do (a
+    /// new tab's start screen is still coming up when it is told to go under the sheet).
+    struct Way: Equatable {
+        /// `leg` holds from `since` until the next one's.
+        struct Stretch: Equatable {
+            var since: TimeInterval
+            var leg: Leg
+        }
+
+        private(set) var stretches: [Stretch]
+
+        init(resting share: Double) { stretches = [Stretch(since: -.infinity, leg: .resting(share))] }
+
+        func share(at time: TimeInterval) -> Double {
+            (stretches.last { $0.since <= time } ?? stretches[0]).leg.share(at: time)
+        }
+
+        var leg: Leg { stretches[stretches.count - 1].leg }
+
+        /// The part leaves for one of its ends at `start`, from where it is then. What was planned
+        /// after that is off, and so is what `now` has left behind.
+        mutating func turn(_ part: Part, up: Bool, at start: TimeInterval, now: TimeInterval, pace: Double = 1) {
+            let from = share(at: start)
+            stretches.removeAll { $0.since >= start }
+            if let current = stretches.lastIndex(where: { $0.since <= now }) { stretches.removeFirst(current) }
+            stretches.append(Stretch(since: start, leg: Leg(part, up: up, from: from, start: start, pace: pace)))
+        }
+
+        /// The corners of the way in time, and points between them `step` apart at most.
+        func points(step: TimeInterval) -> [(time: TimeInterval, share: Double)] {
+            var points: [(time: TimeInterval, share: Double)] = []
+            for (index, stretch) in stretches.enumerated() {
+                let next = index + 1 < stretches.count ? stretches[index + 1].since : .infinity
+                let begin = max(stretch.since, stretch.leg.begins), end = min(stretch.leg.ends, next)
+                guard begin.isFinite, end > begin else { continue }
+                let count = max(1, Int(((end - begin) / step).rounded(.up)))
+                for i in 0 ... count {
+                    let time = i == count ? end : begin + (end - begin) * Double(i) / Double(count)
+                    points.append((time, stretch.leg.share(at: time)))
+                }
+            }
+            return points
+        }
+    }
+
+    // MARK: Felt
+
+    /// When a shape's color is half through on `leg`; nil where the leg does not pass there.
+    static func felt(on leg: Leg) -> TimeInterval? {
+        guard leg.from != leg.to else { return nil }
+        let way = (crest / rests - leg.from) / (leg.to - leg.from)
+        return way > 0 && way < 1 ? leg.begins + leg.length * way : nil
+    }
 }

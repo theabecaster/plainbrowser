@@ -1291,6 +1291,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             return false
         }
         #endif
+        bringSheetNow()
         // Return ends dictation whatever it does, even in a field where nothing was heard.
         focusUI.dictation.stop()
         let signposter = Signposts.signposter
@@ -1394,8 +1395,12 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // empty field, until the user types.
         let isCurrentAddress = !query.isEmpty && query == pageAddress?.absoluteString
         sheet.setFavoritesAllowed(query.isEmpty || isCurrentAddress)
-        // Typed, pasted or said, a space too: the default-browser ask gives way for this opening.
-        if !query.isEmpty { endDefaultAskRow() }
+        // Typed, pasted or said, a space too: the default-browser ask gives way for this opening, and
+        // a new tab's sheet comes now.
+        if !query.isEmpty {
+            endDefaultAskRow()
+            bringSheetNow()
+        }
         // Copy sits in the field while it still shows the page's own address; an empty field
         // offers its options; a typed one, the clear button.
         updateFieldAccessory()
@@ -1658,6 +1663,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         isApplyingEditingLayout = true
         updateButtons()
         isApplyingEditingLayout = false
+        // The paper takes the start screen before its buttons step aside: they sink with the sheet.
+        if editing, animated { tabsUI.start.takeImprint() }
         tabsUI.start.isSearchFieldActive = editing
         pill.setEditing(editing)
         if editing {

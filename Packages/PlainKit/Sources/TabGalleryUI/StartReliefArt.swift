@@ -72,6 +72,11 @@ nonisolated enum StartReliefArt {
             sheet: .night, paper: [10 / 255, 33 / 255, 51 / 255], shade: [1.35, 1.35, 1.35], foot: [1.3, 1.3, 1.3],
             sheen: [0.674, 0.848, 1], sheenGain: 2.85, fibre: 0.13, sheenLeaves: 0.75
         )
+        /// Private: the lit edge in Pine's own ink.
+        static let pine = Look(
+            sheet: .pine, paper: [23 / 255, 54 / 255, 46 / 255], shade: [1.35, 1.35, 1.35], foot: [1.3, 1.3, 1.3],
+            sheen: [0.65, 0.90, 0.81], sheenGain: 2.85, fibre: 0.13, sheenLeaves: 0.75
+        )
     }
 
     /// A part's two pictures. The shade darkens what is under it; the lit edge is its own picture

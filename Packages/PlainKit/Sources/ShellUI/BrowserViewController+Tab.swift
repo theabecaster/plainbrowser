@@ -721,6 +721,8 @@ extension BrowserViewController {
             // session (the old one ended with it): the window stays private until the user
             // leaves (owner D3 = A).
             showFallbackTab(private: tab.isPrivate, profile: tab.profileID)
+            // The switcher still covers it when the last card goes there (`galleryLastTabClosed`).
+            if offer != .gallery { makeStartScreen(.lastTabClosed) }
         }
         endClosingMode()
     }

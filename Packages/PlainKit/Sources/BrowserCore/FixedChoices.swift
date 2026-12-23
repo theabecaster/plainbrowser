@@ -62,6 +62,12 @@ public enum FixedChoices {
     /// the mark and Search have their color by then. The keyboard does not wait, typing counts from
     /// the first moment, and any key, paste, dictation or tap brings the sheet at once.
     public static let newTabSheetDelay: TimeInterval = 0.5
+    /// The start screen into the paper, felt (docs/ui-reference.md, "Haptics", signature motions): the
+    /// soft generator as the shortcuts sink, a dull press under the sheet.
+    public static let imprintHapticSoft = 0.45
+    /// The light generator as the last shape breaks through on the way back: the clearer of the two,
+    /// and still softer than a system toggle, since search closes many times a day.
+    public static let imprintHapticLight = 0.5
     /// Someone who makes tabs in a row wants the field: within this long of the last one made, a
     /// new tab opens straight to search.
     public static let startMakingRest: TimeInterval = 10

@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 import Testing
 @testable import TabGalleryUI
@@ -78,5 +79,51 @@ import Testing
             #expect(Motion.held(.mark, uncovered: uncovered) >= Motion.held(.shortcuts, uncovered: uncovered))
         }
         #expect(Motion.held(.shortcuts, uncovered: 1) == Motion.blank)
+    }
+
+    /// A new tab: made slowly, and bound for the sheet before it is all there. One way, no jump, and
+    /// its points say the same as the way itself.
+    @Test func aPartIsMadeAndThenGoesUnderWithNoJump() {
+        for part in Motion.Part.allCases {
+            var way = Motion.Way(resting: 0)
+            way.turn(part, up: true, at: 10, now: 10, pace: Motion.making)
+            way.turn(part, up: false, at: 10.5, now: 10)
+            #expect(way.stretches.count == 3 || way.stretches.count == 2)
+            #expect(way.leg.to == 0)
+            var last = way.share(at: 10)
+            for moment in stride(from: 10.0, through: 10.7, by: 0.001) {
+                let share = way.share(at: moment)
+                #expect(abs(share - last) < 0.025, "\(part) at \(moment)")
+                last = share
+            }
+            let points = way.points(step: 1 / 60)
+            #expect(zip(points, points.dropFirst()).allSatisfy { $0.time <= $1.time })
+            #expect(points.last?.share == 0)
+            for point in points { #expect(abs(way.share(at: point.time) - point.share) < 1e-6) }
+        }
+    }
+
+    /// A key at 0.2 s: the sheet that was to come at 0.5 s comes now, and what was planned is off.
+    @Test func aKeyBringsTheSheetFromWhereThePartsAre() {
+        var way = Motion.Way(resting: 0)
+        way.turn(.mark, up: true, at: 10, now: 10, pace: Motion.making)
+        way.turn(.mark, up: false, at: 10.5, now: 10)
+        let there = way.share(at: 10.2)
+        way.turn(.mark, up: false, at: 10.2, now: 10.2)
+        #expect(there > 0 && there < 1)
+        #expect(way.share(at: 10.2) == there)
+        #expect(way.leg.ends < 10.5)
+        #expect(way.share(at: 11) == 0)
+    }
+
+    @Test func aNewTabIsFeltAsItsMarkAndItsLastShapeComeUp() throws {
+        let mark = try #require(Motion.felt(on: .init(.mark, up: true, from: 0, start: 0, pace: Motion.making)))
+        let last = try #require(Motion.felt(on: .init(.shortcuts, up: true, from: 0, start: 0, pace: Motion.making)))
+        #expect(abs(mark - 0.256) < 0.001)
+        #expect(abs(last - 0.464) < 0.001)
+        #expect(last < FixedChoices.newTabSheetDelay)
+        #expect(Motion.felt(on: .init(.shortcuts, up: true, from: 0.9, start: 0)) == nil, "past it already")
+        #expect(abs((Motion.felt(on: .init(.shortcuts, up: false, from: 1, start: 0)) ?? 0) - Motion.goingFelt) < 1e-9)
+        #expect(abs((Motion.felt(on: .init(.shortcuts, up: true, from: 0, start: 0)) ?? 0) - Motion.comingFelt) < 1e-9)
     }
 }

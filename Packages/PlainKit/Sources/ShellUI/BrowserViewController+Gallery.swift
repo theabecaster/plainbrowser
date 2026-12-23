@@ -59,6 +59,10 @@ final class TabsUIState: Observable {
     let swipe = TabSwipe()
     /// Leaving-page snapshots in flight after a tab on screen closes (`PageCloseCovers`).
     let closeCovers = PageCloseCovers()
+    /// When a start screen was last made in front of the person (media time; `+StartMaking`).
+    var lastStartMaking: TimeInterval?
+    /// What the relief's pictures at hand show, by private (`prepareImprints`).
+    var imprintKeys: [Bool: String] = [:]
     /// The window's mode while a close has taken the tab on screen away and the next one is not
     /// there yet (`showsPrivateMode`). Set only inside a close, in one turn; nil at every other
     /// time (`endClosingMode`).
@@ -723,7 +727,7 @@ extension BrowserViewController: GalleryHost {
         showPicked(tab, pickingProfile: true)
         // Straight to the search field: it rises over the fading gallery.
         dismissGalleryFading()
-        beginAddressEditing()
+        openField(on: .newTab)
         if let fallback { dropEmptyTab(fallback) }
         return tab.id
     }
@@ -807,6 +811,7 @@ extension BrowserViewController: GalleryHost {
         // tabs, at rest, as the last close anywhere else (owner, 2026-12-07).
         if let current = currentTab, session.tabs.isFallback(current.id), current.isPrivate == wasPrivate {
             dismissGalleryFading()
+            makeStartScreen(.lastTabClosed)
             if let batch { offerReopen(batch) }
             return
         }
@@ -891,12 +896,14 @@ extension BrowserViewController: GalleryHost {
         }
         // The last tab's picture stands in for its page until the restored session is in.
         let showsStart = currentTab.map { session.tabs.isEmpty($0.id) } ?? (launchUI.placeholder == nil)
+        let arrives = start.isHidden
         start.isHidden = !showsStart
         // Its wash under the Duo's vertical bar comes and goes with it.
         updateVerticalBarWash()
         // Back on an idle start screen with the field closed (a load stopped before it
         // committed): the mark and its company return.
-        if showsStart, !isEditingAddress, start.isReceded { start.setReceded(false, animated: true) }
+        // One that sank before a page came is whole when it shows again, in this or another tab.
+        if showsStart, !isEditingAddress, start.isReceded { start.setReceded(false, animated: !(arrives && start.isImprinted)) }
         if showsStart {
             applyStartShortcuts()
             // An empty private tab says what it is, on Pine; with profiles, the
@@ -983,7 +990,8 @@ extension BrowserViewController: GalleryHost {
         // than bringing the mark back for a moment. The next empty field brings it back.
         if !recedes, !isEditingAddress, let tab = currentTab,
            !session.tabs.isEmpty(tab.id) || engineUI.typedVisitTabs.contains(tab.id) { return }
-        start.setReceded(recedes, animated: true)
+        // The switcher took the field away with no motion: the start screen it zooms from is whole.
+        start.setReceded(recedes, animated: recedes || !start.isImprinted || sheetUI.isLaidOutOpen)
         updateStatusBarForStart()
     }
 

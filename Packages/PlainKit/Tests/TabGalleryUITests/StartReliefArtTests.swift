@@ -19,7 +19,7 @@ import Testing
         return try #require(StartReliefArt.pictures(part, look: look, scale: 3))
     }
 
-    @Test(arguments: [StartReliefArt.Look.day, .night])
+    @Test(arguments: [StartReliefArt.Look.day, .night, .pine])
     func theLitEdgeIsTopLeftAndTheShadeBottomRight(_ look: StartReliefArt.Look) throws {
         let made = try square(look)
         #expect(made.frame == CGRect(x: 8, y: 18, width: 84, height: 64))
@@ -46,7 +46,7 @@ import Testing
 
     /// Colors never exceed their opacity: Core Animation takes them as premultiplied.
     @Test func thePicturesArePremultiplied() throws {
-        for look in [StartReliefArt.Look.day, .night] {
+        for look in [StartReliefArt.Look.day, .night, .pine] {
             let made = try square(look)
             for image in [made.shade, made.sheen] {
                 let data = image.dataProvider!.data! as Data
@@ -54,5 +54,41 @@ import Testing
                 #expect(bad == 0)
             }
         }
+    }
+
+    /// Private's paper is dark: its relief must read as deep as on the cream paper (owner,
+    /// 2026-12-23). How far the lit and the shaded edge stand off the paper beside them, as seen
+    /// (CIE L*), with the picture laid over the paper.
+    @Test func theReliefReadsAsDeepOnPineAsOnCream() throws {
+        func light(_ rgb: SIMD3<Float>) -> Float {
+            func linear(_ c: Float) -> Float { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+            let y = 0.2126 * linear(rgb.x) + 0.7152 * linear(rgb.y) + 0.0722 * linear(rgb.z)
+            return y > 0.008856 ? 116 * cbrt(y) - 16 : 903.3 * y
+        }
+        /// The step from the darkest wall to the lightest, averaged along each wall.
+        func depth(_ look: StartReliefArt.Look) throws -> Float {
+            let made = try square(look)
+            func seen(_ x: CGFloat, _ y: CGFloat) -> Float {
+                var color = look.paper
+                for image in [made.shade, made.sheen] {
+                    let p = pixel(image, x, y).map { Float($0) / 255 }
+                    // Premultiplied, in the order of the picture's bytes: red first.
+                    color = SIMD3(p[0], p[1], p[2]) + color * (1 - p[3])
+                }
+                return light(color)
+            }
+            let m = StartReliefArt.margin * 3
+            /// The strongest place across a wall, averaged along it.
+            func wall(_ rows: ClosedRange<Int>, _ strongest: ([Float]) -> Float) -> Float {
+                let xs = stride(from: m + 60, through: m + 120, by: 3)
+                let across = rows.map { row in xs.map { seen($0, CGFloat(row)) }.reduce(0, +) / Float(Array(xs).count) }
+                return strongest(across)
+            }
+            let top = wall(Int(m) - 8 ... Int(m) + 8) { $0.max()! }, bottom = wall(Int(m) + 112 ... Int(m) + 128) { $0.min()! }
+            print("relief depth \(look.sheet): lit \(top), shaded \(bottom), paper \(light(look.paper))")
+            return top - bottom
+        }
+        let cream = try depth(.day), night = try depth(.night), pine = try depth(.pine)
+        #expect(pine >= cream * 0.95, "Pine \(pine), cream \(cream), night \(night)")
     }
 }

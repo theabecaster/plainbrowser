@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BrowserCore
 import DesignSystem
 import PerfSignposts
 import UIKit
@@ -179,6 +180,20 @@ public final class EmptyTabView: UIView {
     /// it, which left the private start screen without its buttons until the app came back
     /// (owner, 2026-12-22; docs/research/tabs-private-flow.md).
     private var keyboardCovers = false
+    /// The region's bottom at its resting place, whatever the keyboard does (`holdsPlace`).
+    private var restingReserve: NSLayoutConstraint?
+    /// Follows the keyboard's guide while the column does not, so its every move still lays this out.
+    private let keyboardFollower = UIView()
+    private lazy var relief = StartRelief(host: self, content: stack)
+    private lazy var reliefHaptics = HapticFigurePlayer()
+    /// The paper has the column (`takeImprint`): the opacities are the relief's, and the column keeps
+    /// its place.
+    public private(set) var isImprinted = false
+    /// Blank paper, about to be made or on the way (`takeImprint(blank:)`).
+    private var isMaking = false
+    /// The tap that began this was one to answer by feel (`Haptic.isSuppressed`).
+    private var imprintFeels = true
+    private var laidOutSize = CGSize.zero
     private let glow = CAGradientLayer()
 
     /// The mark's width: large, the one thing on the screen (Arc's start screen shows its logo the
@@ -310,7 +325,16 @@ public final class EmptyTabView: UIView {
             edges = restingEdges
         } else {
             reserve = region.bottomAnchor.constraint(equalTo: keyboardLayoutGuide.topAnchor)
+            // Where the keyboard's guide rests while the keyboard is down.
+            restingReserve = region.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor)
+            keyboardFollower.isHidden = true
+            keyboardFollower.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(keyboardFollower)
             edges = [
+                keyboardFollower.topAnchor.constraint(equalTo: keyboardLayoutGuide.topAnchor),
+                keyboardFollower.leadingAnchor.constraint(equalTo: leadingAnchor),
+                keyboardFollower.widthAnchor.constraint(equalToConstant: 0),
+                keyboardFollower.heightAnchor.constraint(equalToConstant: 0),
                 region.topAnchor.constraint(greaterThanOrEqualTo: safeAreaLayoutGuide.topAnchor),
                 region.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor),
                 region.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor),
@@ -348,6 +372,7 @@ public final class EmptyTabView: UIView {
     /// from docs/state-rules.md). Each is a symbol over a short caption, quiet next to the main
     /// button, at least a full tap target.
     public func setShortcuts(_ shortcuts: [Shortcut]) {
+        loseImprint()
         shortcutRow.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for shortcut in shortcuts {
             var configuration = UIButton.Configuration.plain()
@@ -408,8 +433,10 @@ public final class EmptyTabView: UIView {
     public func setReceded(_ receded: Bool, animated: Bool) {
         guard receded != isReceded else { return }
         isReceded = receded
+        defer { if !receded { endImprintIfFree() } }
         stack.isUserInteractionEnabled = !receded
         stack.accessibilityElementsHidden = receded
+        if isImprinted, receded || riseFromPaper(animated: animated) { return }
         let changes = {
             self.stack.alpha = receded ? 0 : 1
             self.stack.transform = receded && !Motion.prefersCrossfade
@@ -424,7 +451,7 @@ public final class EmptyTabView: UIView {
         Motion.animate(Motion.even(Motion.reflowSpring), crossfading: self, changes: changes)
     }
 
-    /// The mark and its company stepped back for typed suggestions.
+    /// The mark and its company stepped back for typed suggestions, or gone into the paper.
     public private(set) var isReceded = false
 
     /// The main button and the shortcuts are on screen (not stepped aside for the field or the keyboard).
@@ -438,6 +465,11 @@ public final class EmptyTabView: UIView {
     override public func layoutSubviews() {
         super.layoutSubviews()
         followKeyboard()
+        if laidOutSize != bounds.size {
+            laidOutSize = bounds.size
+            // A fold or a rotation: the motion ends where it was going.
+            if !isRestingCopy { relief.finish() }
+        }
         if glow.frame != bounds {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -448,6 +480,7 @@ public final class EmptyTabView: UIView {
 
     private func applyReserve() {
         reserve.constant = -bottomReserve - (isRestingCopy ? restingInsets.bottom : 0)
+        restingReserve?.constant = reserve.constant
     }
 
     private func applyChrome() {
@@ -502,6 +535,10 @@ public final class EmptyTabView: UIView {
         // The shortcuts follow the field too: while it is open, the search sheet takes the touches.
         shortcutRow.isUserInteractionEnabled = !aside
         shortcutRow.accessibilityElementsHidden = aside
+        if isImprinted {
+            button.isUserInteractionEnabled = !hidden
+            return endImprintIfFree()
+        }
         guard button.alpha != (hidden ? 0 : 1) || shortcutRow.alpha != (aside ? 0 : 1) else { return }
         let changes = {
             self.button.alpha = hidden ? 0 : 1
@@ -535,17 +572,17 @@ extension EmptyTabView {
 
     /// The start screen as `StartRelief` presses it, laid out as it is now. Nil where it plays the
     /// plain motion instead: an offer or a turned or small mark, accessibility text, flat paper
-    /// (Increase Contrast, Reduce Transparency).
+    /// (Increase Contrast, Reduce Transparency). Regular and private alike.
     func reliefScene() -> StartRelief.Scene? {
         let traits = traitCollection
         guard offer == nil, buttonTitle != nil, mark.isUpright, mark.bounds.width >= Self.smallestImprint,
               !traits.preferredContentSizeCategory.isAccessibilityCategory,
-              traits.accessibilityContrast != .high, !UIAccessibility.isReduceTransparencyEnabled,
-              let look = reliefLook else { return nil }
+              traits.accessibilityContrast != .high, !UIAccessibility.isReduceTransparencyEnabled else { return nil }
         let scale = traits.displayScale > 0 ? traits.displayScale : 3
-        var shapes: [StartReliefMotion.Part: StartRelief.Shape] = [:]
+        let mark = mark, markFrame = mark.convert(mark.bounds, to: self)
+        var shapes: [StartReliefMotion.Part: StartRelief.Shape] = [:], frames = [markFrame]
         shapes[.mark] = StartRelief.Shape(
-            art: .init(frame: mark.convert(mark.bounds, to: self), stamps: mark.reliefStamps, wall: .mark), tracks: mark.reliefTracks
+            art: { .init(frame: markFrame, stamps: mark.reliefStamps, wall: .mark) }, tracks: mark.reliefTracks
         )
         let search = button.convert(button.bounds, to: self)
         let capsule = UIBezierPath(roundedRect: button.bounds, cornerRadius: button.bounds.height / 2).cgPath
@@ -553,49 +590,209 @@ extension EmptyTabView {
         var searchTracks = [StartRelief.Track.color(button.layer, rank: 0.6)]
         if let title = button.titleLabel { searchTracks.append(StartRelief.Track(layer: title.layer) { $0.words }) }
         shapes[.button] = StartRelief.Shape(
-            art: .init(frame: search, stamps: [.fill(capsule, level: 1)], wall: .button), tracks: searchTracks,
+            art: { .init(frame: search, stamps: [.fill(capsule, level: 1)], wall: .button) }, tracks: searchTracks,
             fill: (UIBezierPath(roundedRect: inner, cornerRadius: inner.height / 2).cgPath, Palette.accent.resolvedColor(with: traits).cgColor)
         )
+        frames.append(search)
         var captions: [CALayer] = [], names: [String] = []
         if !shortcutRow.isHidden, let row = reliefSymbols(scale: scale) {
             shapes[.shortcuts] = row.shape
+            frames.append(row.box)
             captions = row.captions
             names = row.names
         }
-        let frames = shapes.sorted { $0.key.rawValue < $1.key.rawValue }.map { "\($0.value.art.frame)" }
+        // Whole pixels: the resting copy the pictures are made from has other rounding than the live view.
+        let places = frames.map { f in [f.minX, f.minY, f.width, f.height].map { "\(Int(($0 * scale).rounded()))" }.joined(separator: " ") }
+        let look = isPrivate ? "private" : "\(traits.userInterfaceStyle.rawValue)"
         return StartRelief.Scene(
-            shapes: shapes, words: [.sentence: [label.layer, privateTitle.layer], .captions: captions], look: look, scale: scale,
-            key: ([isPrivate ? "private" : "\(traits.userInterfaceStyle.rawValue)", "\(scale)", "\(traits.legibilityWeight.rawValue)"] + frames + names).joined(separator: "|")
+            shapes: shapes, words: [.sentence: [label.layer, privateTitle.layer], .captions: captions], look: reliefLook, scale: scale,
+            isPrivate: isPrivate, key: ([look, "\(scale)", "\(traits.legibilityWeight.rawValue)"] + places + names).joined(separator: "|")
         )
     }
 
-    private var reliefLook: StartReliefArt.Look? {
-        // Private's own paper comes with its own look.
-        isPrivate ? nil : traitCollection.userInterfaceStyle == .dark ? .night : .day
+    private var reliefLook: StartReliefArt.Look {
+        isPrivate ? .pine : traitCollection.userInterfaceStyle == .dark ? .night : .day
     }
 
-    /// The shortcuts' symbols as one shape: their picture, drawn here once.
-    private func reliefSymbols(scale: CGFloat) -> (shape: StartRelief.Shape, captions: [CALayer], names: [String])? {
+    /// The shortcuts' symbols as one shape: their picture, drawn only to make the relief's.
+    private func reliefSymbols(scale: CGFloat) -> (shape: StartRelief.Shape, box: CGRect, captions: [CALayer], names: [String])? {
         let items = shortcutRow.arrangedSubviews.compactMap { $0 as? UIButton }
         let symbols = items.compactMap { item in item.imageView.map { ($0, $0.convert($0.bounds, to: self)) } }.filter { !$0.1.isEmpty }
         guard let first = symbols.first else { return nil }
         let box = symbols.reduce(first.1) { $0.union($1.1) }
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = scale
-        format.opaque = false
-        let ink = UIGraphicsImageRenderer(size: box.size, format: format).image { _ in
-            for (view, frame) in symbols { view.image?.draw(in: frame.offsetBy(dx: -box.minX, dy: -box.minY)) }
+        let art = { () -> StartReliefArt.Part? in
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = scale
+            format.opaque = false
+            let ink = UIGraphicsImageRenderer(size: box.size, format: format).image { _ in
+                for (view, frame) in symbols { view.image?.draw(in: frame.offsetBy(dx: -box.minX, dy: -box.minY)) }
+            }
+            return ink.cgImage.map { StartReliefArt.Part(frame: box, stamps: [.ink($0)], wall: .symbols) }
         }
-        guard let picture = ink.cgImage else { return nil }
         let captions = items.flatMap { item in item.subviews.filter { $0 !== item.imageView }.map(\.layer) }
         return (
-            StartRelief.Shape(
-                art: .init(frame: box, stamps: [.ink(picture)], wall: .symbols),
-                tracks: symbols.map { .color($0.0.layer, rank: 0.9) }
-            ),
-            captions, items.map { "\($0.accessibilityIdentifier ?? "")" }
+            StartRelief.Shape(art: art, tracks: symbols.map { .color($0.0.layer, rank: 0.9) }), box,
+            captions, items.map { $0.accessibilityIdentifier ?? "" }
         )
     }
+
+    // MARK: The motion, for the shell
+
+    /// Whether the paper moves at all: not under Reduce Motion, in Low Power Mode or on a hot phone.
+    public static var imprintPlays: Bool {
+        let process = ProcessInfo.processInfo
+        return !Motion.prefersCrossfade && !process.isLowPowerModeEnabled
+            && process.thermalState.rawValue < ProcessInfo.ThermalState.serious.rawValue
+    }
+
+    /// Makes the imprint's pictures from `copy`, a resting copy of this screen in either mode
+    /// (`BrowserViewController.prepareImprints`), at idle.
+    public func prepareImprint(from copy: EmptyTabView) {
+        guard Self.imprintPlays, let scene = copy.reliefScene() else { return }
+        // The layers wait on this screen; the pictures are the copy's, the same to the pixel.
+        let own = copy.isPrivate == isPrivate && !isImprinted ? reliefScene() : nil
+        relief.prepare(scene, placing: false) { [weak self] in
+            guard let self, let own, own.key == scene.key, !isImprinted, !isReceded, !relief.isPlaying else { return }
+            _ = relief.take(own)
+        }
+    }
+
+    /// Lets the pictures go (a memory warning, the background).
+    public func dropImprints() {
+        guard !isRestingCopy else { return }
+        loseImprint()
+        relief.drop()
+    }
+
+    /// The search sheet is about to open over the resting start screen: from here the column is the
+    /// paper's, and `sink(at:)` presses it in. False where the plain motion plays.
+    /// `blank`: a new tab, whose start screen is made here (`make(at:)`): blank paper until then.
+    @discardableResult
+    public func takeImprint(blank: Bool = false) -> Bool {
+        // A new tab's, blank or on its way up: its own already.
+        if isImprinted, isMaking, relief.isPlaying || relief.isUnder { return true }
+        guard !isRestingCopy, isOnScreen, !isReceded, !isSearchFieldActive, Self.imprintPlays else { return false }
+        holdsPlace(true)
+        layoutIfNeeded()
+        // Before the keyboard: under one already up the column has moved and its buttons are gone.
+        guard isImprinted || !keyboardCovers, let scene = reliefScene(), relief.take(scene) else {
+            loseImprint()
+            holdsPlace(false)
+            return false
+        }
+        isImprinted = true
+        isMaking = blank
+        imprintFeels = !Haptic.isSuppressed
+        if blank { relief.settle(up: false) }
+        reliefHaptics.prepare([.soft, .light], in: self)
+        return true
+    }
+
+    /// Under the paper as the sheet comes, from `start` (media time, the sheet's own). Asked again
+    /// with another start, the last one counts.
+    public func sink(at start: TimeInterval) {
+        guard isImprinted else { return }
+        relief.play(up: false, from: start)
+        // A start screen just made has been felt twice; its going under is the sheet's.
+        guard !isMaking else { return }
+        feel("startIn", [(relief.felt(.shortcuts), .soft, FixedChoices.imprintHapticSoft)])
+    }
+
+    /// Under the paper at once: a sheet that opens without a motion.
+    public func sinkAtOnce() {
+        guard isImprinted else { return }
+        reliefHaptics.cancel()
+        relief.settle(up: false)
+    }
+
+    /// The blank paper of a new tab becomes its start screen, from `start`.
+    public func make(at start: TimeInterval) {
+        guard isImprinted, isMaking else { return }
+        relief.play(up: true, from: start, pace: StartReliefMotion.making)
+        feel("startMade", [
+            (relief.felt(.mark), .soft, FixedChoices.imprintHapticSoft), (relief.felt(.shortcuts), .light, FixedChoices.imprintHapticLight),
+        ])
+    }
+
+    /// A finger has pulled the sheet `share` of its way down: the blank imprints stand under it.
+    public func uncover(_ share: CGFloat) {
+        guard isImprinted, isReceded else { return }
+        reliefHaptics.cancel()
+        relief.hold(uncovered: share)
+    }
+
+    /// Up out of the paper as the sheet leaves. False: the paper has let go of a column out of sight,
+    /// which comes back the plain way.
+    private func riseFromPaper(animated: Bool) -> Bool {
+        isMaking = false
+        guard animated else {
+            reliefHaptics.cancel()
+            relief.settle(up: true)
+            return true
+        }
+        // Turned, folded or dressed otherwise since: these are not its pictures any more.
+        guard let scene = reliefScene(), scene.key == relief.key else {
+            loseImprint()
+            UIView.performWithoutAnimation { stack.alpha = 0 }
+            return false
+        }
+        relief.play(up: true, from: CACurrentMediaTime())
+        feel("startOut", [(relief.felt(.shortcuts), .light, FixedChoices.imprintHapticLight)])
+        return true
+    }
+
+    /// The paper lets go of the column at once, as it stands: at rest, or stepped back the plain way.
+    private func loseImprint() {
+        guard !isRestingCopy else { return }
+        reliefHaptics.cancel()
+        if relief.isPlaying || isImprinted { relief.settle(up: true) }
+        guard isImprinted else { return }
+        isImprinted = false
+        isMaking = false
+        let steppedBack = stack.accessibilityElementsHidden
+        UIView.performWithoutAnimation {
+            stack.alpha = steppedBack ? 0 : 1
+            holdsPlace(false)
+        }
+        applyButton()
+    }
+
+    /// The column is the views' own again, once nothing covers it.
+    private func endImprintIfFree() {
+        guard isImprinted, !isReceded, !isSearchFieldActive, !keyboardCovers, !(isMaking && relief.isUnder) else { return }
+        isImprinted = false
+        isMaking = false
+        holdsPlace(false)
+    }
+
+    /// An imprint can't slide over the paper: the column stays where it rests while the keyboard
+    /// comes and goes.
+    private func holdsPlace(_ holds: Bool) {
+        guard let restingReserve, restingReserve.isActive != holds else { return }
+        if holds {
+            reserve.isActive = false
+            restingReserve.isActive = true
+        } else {
+            restingReserve.isActive = false
+            reserve.isActive = true
+        }
+    }
+
+    private func feel(_ name: String, _ taps: [(time: TimeInterval?, style: HapticFigure.Style, intensity: Double)]) {
+        let due = taps.compactMap { tap in tap.time.map { HapticFigure.Tap(time: $0, style: tap.style, intensity: tap.intensity) } }
+        guard imprintFeels, let first = due.first else { return reliefHaptics.cancel() }
+        let begin = first.time
+        reliefHaptics.play(HapticFigure(name, taps: due.map { .init(time: $0.time - begin, style: $0.style, intensity: $0.intensity) }), in: self, from: begin)
+    }
+
+    #if DEBUG
+    /// Tests: what is felt, as it is played.
+    var imprintFigures: ((HapticFigure?) -> Void)? {
+        get { reliefHaptics.recorder }
+        set { reliefHaptics.recorder = newValue }
+    }
+    var reliefForTests: StartRelief { relief }
+    #endif
 }
 
 /// A start screen shortcut that can wear a red count at its symbol's top trailing corner.

@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BrowserCore
 import DesignSystem
 import Testing
 import UIKit
@@ -8,18 +9,29 @@ import UIKit
 @MainActor @Suite(.serialized) struct StartReliefViewTests {
     static let phone = CGSize(width: 402, height: 874)
 
-    static func start(_ size: CGSize = phone, dark: Bool = false) -> (window: UIWindow, view: EmptyTabView) {
+    /// The three papers the relief is pressed into. Private is no variant: every test here has it.
+    enum Sheet: String, CaseIterable { case light, dark, pine }
+
+    static func start(
+        _ size: CGSize = phone, _ sheet: Sheet = .light, resting: Bool = true
+    ) -> (window: UIWindow, view: EmptyTabView) {
         let window = UIWindow(frame: CGRect(origin: .zero, size: size))
-        window.overrideUserInterfaceStyle = dark ? .dark : .light
-        let view = EmptyTabView(resting: true)
+        window.overrideUserInterfaceStyle = sheet == .dark ? .dark : .light
+        let view = EmptyTabView(resting: resting)
         view.frame = window.bounds
         view.restingInsets = UIEdgeInsets(top: 62, left: 0, bottom: 34, right: 0)
         view.bottomReserve = Metrics.favoriteTile + Metrics.rowHeight * 2
         view.buttonTitle = "Search"
-        view.setShortcuts([
-            .init(id: "start.privateTab", title: "Private Tab", symbol: "hand.raised", action: {}),
-            .init(id: "start.import", title: "Import", symbol: "square.and.arrow.down", action: {}),
-        ])
+        if sheet == .pine {
+            view.setPrivate(true)
+            view.message = "Plain keeps no history of private tabs."
+            view.setShortcuts([.init(id: "start.regularTab", title: "Leave Private", symbol: Glyph.leavePrivate.rawValue, action: {})])
+        } else {
+            view.setShortcuts([
+                .init(id: "start.privateTab", title: "Private Tab", symbol: Glyph.privateBrowsing.rawValue, action: {}),
+                .init(id: "start.import", title: "Import", symbol: "square.and.arrow.down", action: {}),
+            ])
+        }
         window.addSubview(view)
         window.isHidden = false
         window.layoutIfNeeded()
@@ -28,10 +40,10 @@ import UIKit
     }
 
     static func ready(_ view: EmptyTabView) async throws -> StartRelief {
-        let relief = StartRelief(host: view, content: view.mark.superview!)
+        let relief = view.reliefForTests
         let scene = try #require(view.reliefScene())
         await withCheckedContinuation { done in relief.prepare(scene) { done.resume() } }
-        #expect(relief.isReady(for: scene.key))
+        #expect(relief.isReady(for: scene) && relief.take(scene))
         return relief
     }
 
@@ -40,8 +52,8 @@ import UIKit
         [layer.opacity, layer.shadowOpacity] + (layer.sublayers ?? []).flatMap(values)
     }
 
-    @Test func afterAWayInAndBackEveryLayerIsAsItWas() async throws {
-        let (window, view) = Self.start()
+    @Test(arguments: Sheet.allCases) func afterAWayInAndBackEveryLayerIsAsItWas(_ sheet: Sheet) async throws {
+        let (window, view) = Self.start(Self.phone, sheet)
         defer { window.isHidden = true }
         let content = view.mark.superview!
         let before = values(content.layer)
@@ -60,8 +72,8 @@ import UIKit
         #expect(relief.bytes == 0)
     }
 
-    @Test func thePicturesStaySmall() async throws {
-        let (window, view) = Self.start()
+    @Test(arguments: Sheet.allCases) func thePicturesStaySmall(_ sheet: Sheet) async throws {
+        let (window, view) = Self.start(Self.phone, sheet)
         defer { window.isHidden = true }
         let relief = try await Self.ready(view)
         #expect(relief.bytes > 500_000)
@@ -70,10 +82,11 @@ import UIKit
 
     /// The pictures belong to one look: another appearance or another place is another key.
     @Test func theKeySaysWhatThePicturesShow() throws {
-        let (a, light) = Self.start(), (b, dark) = Self.start(dark: true), (c, small) = Self.start(CGSize(width: 375, height: 667))
-        defer { for w in [a, b, c] { w.isHidden = true } }
-        let keys = try [light, dark, small].map { try #require($0.reliefScene()).key }
-        #expect(Set(keys).count == 3)
+        let (a, light) = Self.start(), (b, dark) = Self.start(Self.phone, .dark), (c, small) = Self.start(CGSize(width: 375, height: 667)),
+            (d, pine) = Self.start(Self.phone, .pine)
+        defer { for w in [a, b, c, d] { w.isHidden = true } }
+        let keys = try [light, dark, small, pine].map { try #require($0.reliefScene()).key }
+        #expect(Set(keys).count == 4)
         #expect(try #require(light.reliefScene()).key == keys[0])
     }
 
@@ -84,17 +97,101 @@ import UIKit
         #expect(view.reliefScene() == nil)
     }
 
-    /// Stills at one share for every shape, for the eye: attached to the run.
+    // MARK: The live screen
+
+    /// A live start screen with its pictures made from a resting copy, as the shell does it.
+    private static func live(_ sheet: Sheet) async throws -> (window: UIWindow, view: EmptyTabView, copyWindow: UIWindow) {
+        let (window, view) = start(phone, sheet, resting: false), (copyWindow, copy) = start(phone, sheet)
+        copy.restingInsets = view.safeAreaInsets
+        copy.layoutIfNeeded()
+        #expect(copy.reliefScene()?.key == view.reliefScene()?.key, "the copy's pictures are the live view's")
+        view.prepareImprint(from: copy)
+        // A bounded poll for the pictures, made off the main thread.
+        for _ in 0..<250 where view.reliefForTests.key == nil { try await Task.sleep(for: .milliseconds(20)) }
+        try #require(view.reliefForTests.key != nil)
+        return (window, view, copyWindow)
+    }
+
+    /// The same way in and out on every paper: the same times, the same taps.
+    @Test(arguments: Sheet.allCases) func searchPressesItInAndLetsItUpAgain(_ sheet: Sheet) async throws {
+        guard EmptyTabView.imprintPlays else { return }
+        let (window, view, other) = try await Self.live(sheet)
+        defer { for w in [window, other] { w.isHidden = true } }
+        var felt: [HapticFigure] = []
+        view.imprintFigures = { if let figure = $0 { felt.append(figure) } }
+        let place = view.mark.convert(view.mark.bounds, to: view)
+        #expect(view.takeImprint())
+        view.isSearchFieldActive = true
+        #expect(view.showsButtons, "the buttons wait for the sheet and sink with it")
+        view.setReceded(true, animated: true)
+        view.sink(at: CACurrentMediaTime())
+        #expect(view.isImprinted && !view.showsButtons && !view.takesTouches)
+        #expect(view.reliefForTests.isPlaying)
+        view.setReceded(false, animated: true)
+        view.isSearchFieldActive = false
+        #expect(view.showsButtons && view.takesTouches && !view.isImprinted)
+        #expect(view.mark.convert(view.mark.bounds, to: view) == place)
+        #expect(felt.map(\.name) == ["startIn", "startOut"] || felt.map(\.name) == ["startIn"])
+        #expect(felt.allSatisfy { $0.keepsLimits() && $0.taps.count == 1 })
+        #expect(felt.first?.taps.first?.style == .soft)
+    }
+
+    @Test(arguments: Sheet.allCases) func aNewTabIsBlankPaperAndThenMade(_ sheet: Sheet) async throws {
+        guard EmptyTabView.imprintPlays else { return }
+        let (window, view, other) = try await Self.live(sheet)
+        defer { for w in [window, other] { w.isHidden = true } }
+        var felt: [HapticFigure] = []
+        view.imprintFigures = { if let figure = $0 { felt.append(figure) } }
+        #expect(view.takeImprint(blank: true))
+        #expect(view.reliefForTests.isUnder)
+        view.isSearchFieldActive = true
+        #expect(view.takeImprint(), "the field that opens takes the paper as it is")
+        #expect(view.reliefForTests.isUnder)
+        view.setReceded(true, animated: true)
+        let now = CACurrentMediaTime()
+        view.make(at: now)
+        view.sink(at: now + FixedChoices.newTabSheetDelay)
+        #expect(view.reliefForTests.share(of: .button, at: now + 0.499) > 0.5)
+        #expect(view.reliefForTests.share(of: .mark, at: now + 0.499) == 1)
+        #expect(view.reliefForTests.share(of: .mark, at: now + 0.7) == 0)
+        // Two taps as it is made, none as it goes under.
+        #expect(felt.map(\.name) == ["startMade"])
+        #expect(felt.first?.taps.map(\.style) == [.soft, .light])
+        #expect(felt.allSatisfy { $0.keepsLimits() })
+    }
+
+    /// Its pictures gone while it is under the sheet, or its shortcuts changed: nothing shows there,
+    /// and it comes back the plain way, whole.
+    @Test(arguments: Sheet.allCases, [true, false]) func losingThePicturesUnderTheSheetShowsNothing(_ sheet: Sheet, dropped: Bool) async throws {
+        guard EmptyTabView.imprintPlays else { return }
+        let (window, view, other) = try await Self.live(sheet)
+        defer { for w in [window, other] { w.isHidden = true } }
+        #expect(view.takeImprint())
+        view.isSearchFieldActive = true
+        view.setReceded(true, animated: true)
+        view.sink(at: CACurrentMediaTime())
+        if dropped { view.dropImprints() } else { view.setShortcuts([]) }
+        #expect(!view.isImprinted && view.mark.superview?.alpha == 0)
+        view.setReceded(false, animated: false)
+        view.isSearchFieldActive = false
+        #expect(view.mark.superview?.alpha == 1 && view.mark.alpha == 1)
+    }
+
+    /// Stills at one share for every shape, for the eye: attached to the run, cream, night and Pine
+    /// at the same moments.
     @Test(arguments: [("phone", CGSize(width: 402, height: 874)), ("duo-inner", CGSize(width: 960, height: 690)), ("ipad", CGSize(width: 1210, height: 834))])
     func stills(_ screen: (name: String, size: CGSize)) async throws {
-        for dark in [false, true] {
-            let (window, view) = Self.start(screen.size, dark: dark)
+        for sheet in Sheet.allCases {
+            let (window, view) = Self.start(screen.size, sheet)
             defer { window.isHidden = true }
+            // The paper's tile is made off the main thread.
+            try await Task.sleep(for: .milliseconds(500))
             let relief = try await Self.ready(view)
-            for (name, uncovered) in [("imprint", 1.0)] { relief.hold(uncovered: uncovered); try record(view, "\(screen.name)-\(dark ? "dark" : "light")-\(name)") }
+            relief.hold(uncovered: 1)
+            try record(view, "\(screen.name)-\(sheet.rawValue)-imprint")
             for (name, share) in [("half", 0.43), ("nearly", 0.7), ("rest", 1.0)] {
                 relief.debugPlace(share)
-                try record(view, "\(screen.name)-\(dark ? "dark" : "light")-\(name)")
+                try record(view, "\(screen.name)-\(sheet.rawValue)-\(name)")
             }
         }
     }

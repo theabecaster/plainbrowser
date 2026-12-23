@@ -17,6 +17,7 @@
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Launch.swift",
         "Packages/PlainKit/Sources/ShellUI/LaunchMemory.swift",
         "Packages/PlainKit/Sources/ShellUI/SceneState.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+StartMaking.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+StartPicture.swift",
         "Packages/PlainKit/Sources/FeatureUI/Splash/**",
         "Packages/PlainKit/Sources/BrowserCore/LaunchRules.swift"

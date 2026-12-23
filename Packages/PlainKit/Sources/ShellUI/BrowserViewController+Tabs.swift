@@ -296,7 +296,7 @@ extension BrowserViewController {
                 tab = session.tabs.newTab(isPrivate: isPrivate)
             }
             showPicked(tab, keepingSwipeQueue: keepingSwipeQueue, keysGoToField: true, cause: cause)
-            beginAddressEditing()
+            openField(on: keepingSwipeQueue ? .swipe : .newTab)
             // The field has the keys now, from the page that left: it goes (`passKeysOn`).
             session.pool.releaseKeyHolders()
             if dropsFallback, let fallback { dropEmptyTab(fallback) }
@@ -315,7 +315,7 @@ extension BrowserViewController {
         if let id = session.tabs.mostRecent(private: false), session.tabs.isFallback(id) {
             if isShowingGallery { dismissGalleryFading() }
             showPicked(session.tabs.tab(id))
-            beginAddressEditing()
+            openField(on: .newTab)
         } else {
             openNewTab(private: false)
         }

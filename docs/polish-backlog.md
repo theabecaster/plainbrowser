@@ -623,3 +623,12 @@ Kept for the record, not to pick up: nothing here can be done with what the plat
   back gets "No messages to report." and Block, as a member whose only message is that far back
   already did (ugc-report-block). Fix: the engine finds the member's latest reportable item
   (message or group line, evidence kept) whatever the window, and the sheet lists it.
+
+- **A rounded shape under the clock with the sidebar open** (private-look, 2026-12-22, lead accepted):
+  on the Duo's inner screen, one row of chrome (74 pt), a capsule about 107 pt wide around the status
+  items (x 821-928) reaches about 1 pt below the bar's edge: a small dent in it, clear on Pine, faint on
+  Paper. Not Plain's: no view of ours is placed there (every glass view, the band and the page's edge
+  effect, which is off under the top bar, checked in code); it follows the status items, so it reads as
+  the system's own backing for them. It was there in the old grey private look too. With the tab row shown the bar is taller and it does not show.
+  Fix if wanted: a bar that ends a few points lower there. Proof:
+  build/private-look-proof/round3-duo/pl-10-sidebar-private.png.

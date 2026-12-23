@@ -3631,11 +3631,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     #endif
 
     private func standInsForLeavingRows(newOffset: CGFloat) -> [(id: ChatTimeline.RowID, picture: LeavingRow)] {
-        collectionView.visibleCells.compactMap { cell in
+        // Only what the eye sees now: a picture costs a few milliseconds in the step of the send,
+        // and the list keeps cells past its edges too.
+        let seen = collectionView.bounds
+        return collectionView.visibleCells.compactMap { cell in
             // Only a message drawn as its row says it now: one unsent, edited or covered in the
             // same change is still drawn as it was.
             guard let index = collectionView.indexPath(for: cell)?.item, rows.indices.contains(index), let frame = layout.frame(at: index),
-                  frame.maxY <= newOffset else { return nil }
+                  frame.maxY <= newOffset, frame.maxY > seen.minY, frame.minY < seen.maxY else { return nil }
             let message = (cell as? ChatMessageCell)?.message
             guard message == rows[index].shownMessage, let view = cell.snapshotView(afterScreenUpdates: false) else { return nil }
             view.isUserInteractionEnabled = false

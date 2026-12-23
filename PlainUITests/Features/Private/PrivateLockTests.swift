@@ -71,6 +71,8 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue(app.staticTexts[L("Private Browsing is Locked")].exists)
         XCTAssertTrue(app.staticTexts["1 tab hidden"].exists, "the count of hidden tabs")
         XCTAssertEqual(unlock.label, "Unlock with Face ID")
+        XCTAssertFalse(app.webViews.staticTexts["Page A"].exists, "VoiceOver finds nothing of the page")
+        XCTAssertFalse(app.buttons["addressPill"].exists, "nor of the bar")
         tapUnlock(app)
         XCTAssertTrue(waitForGone(unlock), "unlocked")
         XCTAssertTrue(waitForGone(app.otherElements["privateShield"]))
@@ -91,6 +93,7 @@ final class PrivateLockTests: XCTestCase {
         // Proves a cancel leaves it locked: there is no state to wait for
         pause(1)
         XCTAssertTrue(unlock.exists, "a cancel stays locked")
+        XCTAssertFalse(app.webViews.staticTexts["Page A"].exists, "and nothing of the page is there")
         app.buttons["privateLock.leave"].tap()
         XCTAssertTrue(waitForGone(unlock), "Leave Private needs no unlock")
         app.closeSearchSheet()
@@ -143,6 +146,96 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue(waitForGone(unlockButton(app)))
     }
 
+    /// Search Tabs over the switcher's private list, on a regular page: Leave Private closes it too.
+    func testLeavingClosesSearchTabs() throws {
+        // Two private pages: Search Tabs is offered from two tabs on.
+        try startServer()
+        let pages = ["/b", "/a"].map { "http://" + server.address($0) }.joined(separator: ",")
+        let app = try launch([
+            "-PlainOpenPrivate", pages, "-PlainPrivateLock", "faceID", "-PlainPrivateLockAnswer", "cancel,unlock,cancel",
+        ])
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10), "the private page")
+        // The private page settles as the tab on screen
+        pause(0.5)
+        lockAfterLeavingPrivate(app)
+        app.buttons["galleryMenu"].tap()
+        let search = app.buttons["gallery.searchTabs"]
+        XCTAssertTrue(search.waitFor(timeout: 3))
+        search.tap()
+        let sheet = app.otherElements["tabSearchSheet"]
+        XCTAssertTrue(sheet.waitFor(timeout: 4), "the Search Tabs sheet opened")
+        leaveAndReturn(app)
+        let leave = app.buttons["privateLock.leave"]
+        XCTAssertTrue(leave.waitFor(timeout: 3))
+        // The ask the locked screen makes by itself is over (canceled)
+        pause(1)
+        leave.tap()
+        XCTAssertTrue(waitForGone(leave))
+        XCTAssertFalse(sheet.exists, "the sheet went with the private list")
+        XCTAssertTrue(app.buttons["galleryRegular"].isSelected, "the switcher shows the regular list")
+    }
+
+    /// The Share sheet over a private page goes with it: by Leave Private, and when the last private
+    /// page closes itself behind the lock.
+    func testLeavingClosesTheShareSheet() throws {
+        let app = try launchPrivatePage(answer: "cancel")
+        let sheet = openShareSheet(app)
+        leaveAndReturn(app)
+        let leave = app.buttons["privateLock.leave"]
+        XCTAssertTrue(leave.waitFor(timeout: 3))
+        // The ask the locked screen makes by itself is over (canceled)
+        pause(1)
+        leave.tap()
+        XCTAssertTrue(waitForGone(leave))
+        XCTAssertFalse(sheet.exists, "the sheet went with the page")
+        // Share works again in the same run, and the page after it.
+        app.submit(server.address("/b"))
+        app.waitForPage("Page B")
+        XCTAssertTrue(openShareSheet(app).exists)
+        app.terminate()
+
+        let last = try launchPageThatClosesItself()
+        let lastSheet = openShareSheet(last)
+        leaveAndReturn(last)
+        let locked = last.buttons["privateLock.leave"]
+        XCTAssertTrue(locked.waitFor(timeout: 3))
+        XCTAssertTrue(waitForGone(locked, timeout: 40), "the lock opens with the last page")
+        XCTAssertFalse(lastSheet.exists, "the sheet went with the page")
+        last.submit(server.address("/b"))
+        last.waitForPage("Page B")
+        XCTAssertTrue(openShareSheet(last).exists)
+    }
+
+    /// The one private page left is one that closes itself, 25 s after it loaded. A page may do that
+    /// only when another page opened it, so its opener opens it and is closed.
+    private func launchPageThatClosesItself() throws -> XCUIApplication {
+        try startServer()
+        let app = try launch([
+            "-PlainOpenPrivate", "http://" + server.address("/closes-itself-opener"),
+            "-PlainPrivateLock", "faceID", "-PlainPrivateLockAnswer", "cancel",
+        ])
+        let link = app.webViews.links["Open it"]
+        XCTAssertTrue(link.waitFor(timeout: 10), "the opener")
+        link.tap()
+        XCTAssertTrue(app.webViews.staticTexts["Closes Itself"].waitFor(timeout: 10), "the private page")
+        app.openTabsMenu()
+        let closeOthers = app.buttons["menu.closeOtherTabs"]
+        XCTAssertTrue(closeOthers.waitFor(timeout: 3))
+        closeOthers.tap()
+        XCTAssertTrue(closeOthers.waitForNonExistence(timeout: 3))
+        return app
+    }
+
+    private func openShareSheet(_ app: XCUIApplication) -> XCUIElement {
+        app.buttons["more"].firstMatch.tap()
+        let share = app.buttons["menu.share"]
+        XCTAssertTrue(share.waitFor(timeout: 3))
+        share.tap()
+        let sheet = app.otherElements["ActivityListView"].firstMatch
+        XCTAssertTrue(sheet.waitFor(timeout: 8), "the Share sheet opened")
+        return sheet
+    }
+
     /// An empty private tab has nothing to hide: it never locks. A test run without
     /// `-PlainPrivateLock` never locks either (as a device with no passcode: `PrivateLockRules`).
     func testNoLockWithoutAPageOrAPasscode() throws {
@@ -189,6 +282,54 @@ final class PrivateLockTests: XCTestCase {
         pause(1)
         leaveAndReturn(app)
         XCTAssertTrue(unlockButton(app).waitFor(timeout: 3), "nothing plays: locked")
+    }
+
+    /// Control Center over a private page: covered, with its video and sound going on, and the page
+    /// (or the field being typed in) as it was once Control Center closes.
+    func testControlCenterCoversAndGivesBack() throws {
+        try startServer()
+        let app = try launch([
+            "-PlainOpenPrivate", "http://" + server.address("/autoplay"), "-PlainPrivateLock", "faceID",
+            "-PlainPrivateLockAnswer", "cancel",
+        ])
+        XCTAssertTrue(app.webViews.staticTexts["Playing inline"].waitFor(timeout: 10), "the muted video plays")
+        underControlCenter(app)
+        XCTAssertTrue(app.webViews.staticTexts["Never paused"].isHittable, "the page is back, its video never paused")
+
+        app.submit(server.address("/audio"))
+        let play = app.webViews.buttons["Play Audio"]
+        XCTAssertTrue(play.waitFor(timeout: 10), "the audio page")
+        play.tap()
+        XCTAssertTrue(app.webViews.staticTexts["Audio playing"].waitFor(timeout: 10), "the audio plays")
+        underControlCenter(app)
+        XCTAssertTrue(app.webViews.staticTexts["Audio playing"].isHittable, "the page is back, its sound never stopped")
+
+        app.buttons["addressPill"].firstMatch.tap()
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitFor(timeout: 3) && field.hasKeyboardFocus)
+        underControlCenter(app)
+        XCTAssertTrue(waitUntil(timeout: 3) { field.hasKeyboardFocus }, "the field has the keyboard again")
+        field.typeText("words")
+        XCTAssertTrue((field.value as? String)?.contains("words") == true, "typing goes on: \(String(describing: field.value))")
+    }
+
+    /// Opens Control Center, holds it for a moment and closes it.
+    private func underControlCenter(_ app: XCUIApplication) {
+        openControlCenter()
+        XCTAssertTrue(app.otherElements["privateShield"].waitFor(timeout: 5), "covered")
+        XCTAssertFalse(app.buttons["addressPill"].exists, "VoiceOver finds nothing under the cover")
+        // Playback runs on for a moment under the cover
+        pause(2)
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(waitForGone(app.otherElements["privateShield"], timeout: 5), "active again: the cover goes")
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
+    private func openControlCenter() {
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let width = springboard.windows.firstMatch.frame.width
+        springboard.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: width - 20, dy: 4))
+            .press(forDuration: 0.05, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.7)))
     }
 
     /// Playback that ends while the app is away: the first return locks.
@@ -379,11 +520,7 @@ final class PrivateLockTests: XCTestCase {
             if biometry == "faceID" {
                 attachEveryScreen("lock-0-page")
                 // Control Center over the app: it resigns active and the cover goes up.
-                let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-                let window = springboard.windows.firstMatch.frame
-                springboard.coordinate(withNormalizedOffset: .zero)
-                    .withOffset(CGVector(dx: window.width - 20, dy: 4))
-                    .press(forDuration: 0.05, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.7)))
+                openControlCenter()
                 pause(1)
                 attachEveryScreen("lock-1-cover-control-center")
                 leaveAppAndReturn(app)
@@ -423,6 +560,73 @@ final class PrivateLockTests: XCTestCase {
         tapUnlock(app)
         XCTAssertTrue(waitForGone(app.otherElements["privateShield"]))
         pause(1.5)
+    }
+
+    /// The two ways private leaves the locked screen without an unlock, for a frame strip
+    /// (`PLAIN_CAPTURE=1`; the run records the screen): Leave Private, and the last private page
+    /// closing itself. Under the shield, lists change at once.
+    func testCaptureLeaveMotion() throws {
+        // Capture only: the pauses pace the shots.
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        try startServer()
+        let leave: (XCUIApplication) -> XCUIElement = { $0.buttons["privateLock.leave"] }
+        let pages = ["/opener", "/b", "/a"].map { "http://" + server.address($0) }.joined(separator: ",")
+        let lock = ["-PlainPrivateLock", "faceID", "-PlainPrivateLockAnswer", "cancel"]
+        let app = try launch(["-PlainOpenPrivate", pages] + lock)
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 10), "the private page")
+        pause(1)
+        leaveAndReturn(app)
+        XCTAssertTrue(leave(app).waitFor(timeout: 3))
+        pause(2)
+        leave(app).tap()
+        XCTAssertTrue(waitForGone(leave(app)))
+        pause(1.5)
+        app.terminate()
+
+        let last = try launchPageThatClosesItself()
+        leaveAndReturn(last)
+        XCTAssertTrue(leave(last).waitFor(timeout: 3))
+        XCTAssertTrue(waitForGone(leave(last), timeout: 40), "the lock opens with the last page")
+        pause(1.5)
+    }
+
+    /// The app coming back to its locked screen, for a frame strip (`PLAIN_CAPTURE=1`; the run
+    /// records the screen): from another app, from the Home Screen and from the app switcher.
+    /// Only the locked screen shows on the way.
+    func testCaptureReturnMotion() throws {
+        // Capture only: the pauses pace the shots.
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let app = try launchPrivatePage(answer: "cancel")
+        let leave = app.buttons["privateLock.leave"]
+        leaveAndReturn(app)
+        XCTAssertTrue(leave.waitFor(timeout: 5), "locked after another app")
+        pause(2)
+
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.waitForBackground())
+        pause(2)
+        let icon = springboard.icons.matching(NSPredicate(format: "label == 'Plain'")).firstMatch
+        XCTAssertTrue(icon.waitFor(timeout: 5), "Plain's icon")
+        icon.tap()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5) && leave.waitFor(timeout: 5), "locked after the Home Screen")
+        pause(2)
+
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.waitForBackground())
+        pause(2)
+        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.999)).press(
+            forDuration: 0.05, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)),
+            withVelocity: .slow, thenHoldForDuration: 1
+        )
+        pause(1.5)
+        attachMainScreen("return-switcher")
+        let card = springboard.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'card:' AND identifier CONTAINS 'plainbrowser:'")).firstMatch
+        XCTAssertTrue(card.waitFor(timeout: 5), "Plain's card in the app switcher")
+        card.tap()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5) && leave.waitFor(timeout: 5), "locked after the app switcher")
+        pause(2)
     }
 
     private func waitForGone(_ element: XCUIElement, timeout: TimeInterval = 3) -> Bool {

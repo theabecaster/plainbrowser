@@ -106,7 +106,12 @@ extension BrowserViewController {
         // is what shows. A question closed unanswered gets its safe answer (cancel, deny): its
         // alert is released, and `PromptAnswer` answers with the fallback.
         let root = navigationController ?? self
-        if root.presentedViewController != nil { root.dismiss(animated: true) }
+        // Under the private shield at once: a sheet over the private list never outlives the shield.
+        if isUnderPrivateShield {
+            closeSheetAtOnce()
+        } else if root.presentedViewController != nil {
+            root.dismiss(animated: true)
+        }
         if isShowingGallery { dismissGalleryFading() }
         // A private window stays private: the link opens in a new private tab (owner D11 = B,
         // 2026-11-30; until then the window switched to regular for it). Private before the load,
@@ -186,7 +191,7 @@ extension BrowserViewController {
     ///   its Back target (the ids in the source).
     /// - `.comments`: a new tab after the one on screen, shown, of the window's mode and profile.
     /// - `.card` (Open in App only; a card's tap opens the post frame, owner 2026-12-04): the
-    ///   toast "No app opened this link." and nothing else.
+    ///   toast "Couldn't open this link" and nothing else.
     /// - `.frameExit`: the full site in the frame's own tab.
     /// - `.otherApp`, `.system`: as `open(externalURL:source:)`.
     /// A custom scheme from a chat or a comment asks as a tapped page link does; from a post
@@ -249,7 +254,7 @@ extension BrowserViewController {
         }
         switch source {
         case .card:
-            tabsUI.toast.show(Self.noAppOpenedLinkMessage, haptic: .nothingThere)
+            tabsUI.toast.show(Self.couldNotOpenLinkMessage, haptic: .nothingThere)
             return .nothing
         case .frameExit(let id):
             guard session.tabs.entry(id) != nil, let tab = frameTab, tab.navigationCount == navigations else { return .nothing }
@@ -277,8 +282,7 @@ extension BrowserViewController {
         }
     }
 
-    static let couldNotOpenLinkMessage = String(localized: "Couldn't open this link.")
-    static let noAppOpenedLinkMessage = String(localized: "No app opened this link.")
+    static let couldNotOpenLinkMessage = String(localized: "Couldn't open this link")
 }
 
 private extension LinkSource {

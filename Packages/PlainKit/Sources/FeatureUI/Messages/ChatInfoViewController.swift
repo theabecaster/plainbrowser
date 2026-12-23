@@ -22,6 +22,8 @@ protocol ChatGalleryHost: AnyObject {
     /// gallery's covered items then; the owner is asked once per visit, as in the chat. Pages
     /// read later come covered.
     func galleryShowAll(_ loaded: Set<UUID>)
+    /// Messages' own toast, over Info.
+    func galleryShow(_ toast: Toast)
     /// Every item the gallery has loaded, across its tabs (empty when Info closes): the visit
     /// covers again one it showed that is hidden again or left, and keeps the chat open while
     /// one shows (hidden-rework, `noteGalleryItems`).
@@ -59,6 +61,7 @@ protocol ChatGalleryHost: AnyObject {
 }
 
 extension ChatGalleryHost {
+    func galleryShow(_ toast: Toast) {}
     func galleryDeleted(_ message: UUID) {}
     /// The visit covers this item now.
     func galleryIsCovered(_ item: ChatGalleryCoverQuery) -> Bool { galleryCoverRule().isCovered(item) }
@@ -233,7 +236,6 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// Per-task tokens so an obsolete page read never clears a newer one's `pageTasks` entry.
     private var pageTaskTurns: [ChatGalleryTab: Int] = [:]
     private var pageTaskTurn = 0
-    private let notice = ChatGalleryNotice()
     private let galleryHeights = ChatGalleryHeightCache()
     private nonisolated struct HeaderContentKey: Hashable, Sendable {
         var title: String?
@@ -355,7 +357,6 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         tabsBar.onPick = { [weak self] tab in self?.pick(tab) }
         tabsBar.layer.zPosition = 10
         collectionView.addSubview(tabsBar)
-        notice.attach(to: view)
         linkPictures.totalCostLimit = 8 * 1024 * 1024
         // A picture is made only for a listed item not removed since the applied list and not
         // covered by the visit now: the visit may cover it or an unsend may commit before Info's
@@ -6078,7 +6079,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
         Task { [weak self] in
             let saved = await execute(file, media.kind == .video, allowed)
-            self?.viewerSay(saved ? MessagesWording.saved : MessagesWording.couldNotSave)
+            self?.host?.galleryShow(MediaSaving.toast(saved: saved))
             if saved { Haptic.success.play(in: self?.view) }
         }
     }
@@ -6191,8 +6192,6 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             (collectionView.cellForItem(at: indexPath) as? ChatGalleryTileCell)?.tile.isHidden = changed == hiddenTile
         }
     }
-
-    func viewerSay(_ text: String) { notice.say(text) }
 
     func viewerSetChrome(visible: Bool) {}
 
@@ -7285,47 +7284,6 @@ struct ChatGalleryCoverView: View {
         Button(action: showAll) { Text(MessagesWording.showAll).font(.headline).padding(.horizontal, Spacing.m) }
             .passportMainButton()
             .accessibilityIdentifier("chat.gallery.showAll")
-    }
-}
-
-// MARK: - A line
-
-/// One quiet line over Info (Save's outcome), as the chat's notice says it.
-@MainActor
-final class ChatGalleryNotice {
-    private let label = PaddedLabel()
-    private var hideTask: Task<Void, Never>?
-
-    func attach(to view: UIView) {
-        label.font = .preferredFont(forTextStyle: .footnote)
-        label.adjustsFontForContentSizeCategory = true
-        label.textColor = Palette.ink
-        label.backgroundColor = Palette.paperCard
-        label.insets = UIEdgeInsets(top: 7, left: 14, bottom: 7, right: 14)
-        label.numberOfLines = 0
-        label.textAlignment = .center
-        label.clipsToBounds = true
-        label.alpha = 0
-        label.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(label)
-        NSLayoutConstraint.activate([
-            label.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            label.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -Spacing.l),
-            label.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -Spacing.xl * 2),
-        ])
-    }
-
-    func say(_ text: String) {
-        label.text = text
-        label.layer.cornerRadius = 16
-        UIAccessibility.post(notification: .announcement, argument: text)
-        UIView.animate(withDuration: Motion.crossfadeDuration) { self.label.alpha = 1 }
-        hideTask?.cancel()
-        hideTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2.5))
-            guard let self, !Task.isCancelled else { return }
-            UIView.animate(withDuration: Motion.crossfadeDuration) { self.label.alpha = 0 }
-        }
     }
 }
 

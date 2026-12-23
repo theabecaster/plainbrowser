@@ -1,6 +1,7 @@
 # Plain
 
 A fast, calm web browser for iPhone and iPad, made first for iPhone Duo.
+[Get it on the App Store](https://apps.apple.com/app/id6839659861).
 
 Plain stays out of the way of the pages you read. It opens instantly, scrolls smoothly, and keeps
 its controls small and quiet, so the page gets the screen.

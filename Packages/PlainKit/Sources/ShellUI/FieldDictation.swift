@@ -87,15 +87,21 @@ final class FieldDictation {
         var keepsListening = false
         /// How long the recogniser takes to let go once stopped (nil: it never says so).
         var release: Duration? = .zero
+        /// iOS says no at launch and as the field closes, and yes in the middle of the next opening
+        /// (`answerInMotion`).
+        var comesLate = false
+        fileprivate var noes = 0
 
         init(failureCode: Int? = nil) { self.failureCode = failureCode }
 
         /// `-PlainTestDictation`, and with it `-PlainTestDictationFails <code>`,
-        /// `-PlainTestDictationKeepsListening` or `-PlainTestDictationSilent` (it hears nothing).
+        /// `-PlainTestDictationKeepsListening`, `-PlainTestDictationSilent` (it hears nothing) or
+        /// `-PlainTestDictationLate` (`comesLate`).
         init?(_ arguments: [String]) {
             guard arguments.contains("-PlainTestDictation") else { return nil }
             let isSilent = arguments.contains("-PlainTestDictationSilent")
             if isSilent { steps = [] }
+            comesLate = arguments.contains("-PlainTestDictationLate")
             keepsListening = isSilent || arguments.contains("-PlainTestDictationKeepsListening")
             if let index = arguments.firstIndex(of: "-PlainTestDictationFails"), arguments.indices.contains(index + 1) {
                 failureCode = Int(arguments[index + 1])
@@ -109,8 +115,13 @@ final class FieldDictation {
     @discardableResult
     func prepare() -> Task<Void, Never>? {
         #if DEBUG
-        if script != nil {
-            isAvailable = true
+        if let script {
+            if script.comesLate, !isAvailable {
+                self.script?.noes += 1
+                answer(false)
+            } else {
+                isAvailable = true
+            }
             return nil
         }
         #endif
@@ -135,6 +146,15 @@ final class FieldDictation {
         isAvailable = true
         onAvailable()
     }
+
+    #if DEBUG
+    /// The late yes, given while the field moves; true when this call gave it.
+    func answerInMotion() -> Bool {
+        guard let script, script.comesLate, script.noes >= 2, !isAvailable else { return false }
+        answer(true)
+        return true
+    }
+    #endif
 
     func toggle() {
         isListening ? stop() : start()

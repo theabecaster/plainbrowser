@@ -269,6 +269,7 @@ exactly what the app emits.
 |---|---|---|
 | `launch` | interval | `main` → first screen ready: search field first responder, or the last tab's picture and resting bar (message: opening screen) |
 | `launch.pictureDecode` / `launch.pictureWait` | interval | the last tab's picture decoding off main from scene connect / the first frame waiting for it (only when not ready) |
+| `gallery.faceHold` | interval | a picked sleeping tab's card face resting over its page → the page takes over ("painted", "failed", "loaded", "touched", "tooLong", "dropped") |
 | `launch.pictureHandoff` | interval | restored page attached under the picture → picture faded ("loaded", "timedOut", "failed", "dropped") |
 | `launch.pictureSave` | interval | the picture encoded and written off main when the app resigns active |
 | `launch.freshSearch` | event | a fresh search opened over the last tab ("launch" or "return") |

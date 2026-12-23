@@ -499,6 +499,7 @@ extension BrowserViewController {
         if needsPaneLayout { updateDuoLayout() }
         if session.tabs.focusedPane != focusBefore { focusDidChange() }
         if tab.id != launchUI.plan.hint?.tabID { dropLaunchCover(animated: false) }
+        dropCardFace()
         session.pool.attach(tab, to: webContainer)
         updateStatusGround()
         record(tab.id, inSlot: session.tabs.focusedPane)

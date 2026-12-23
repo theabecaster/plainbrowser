@@ -38,7 +38,12 @@ struct TopBarPairsTests {
         for frame in x.values { #expect(abs(frame.width - 44) <= 0.5 && abs(frame.height - 44) <= 0.5) }
         // Their ends pass touches on, and VoiceOver reads the row as the eye does.
         let point = CGPoint(x: x[.tabs]!.midX, y: x[.tabs]!.midY)
-        #expect(browser.buttonBar.hitTest(browser.view.convert(point, to: browser.buttonBar), with: nil) === browser.buttonBar.button(.tabs))
+        let bar = browser.buttonBar
+        #expect(!browser.isEditingAddress && bar.alpha == 1, "at rest: the bar's alpha is \(bar.alpha)")
+        #expect(
+            bar.hitTest(browser.view.convert(point, to: bar), with: nil) === bar.button(.tabs),
+            "\(point) in \(bar.frame), pair \(bar.pairStack.frame), touches \(bar.isUserInteractionEnabled)"
+        )
         let row = try #require(browser.pill.superview as? ChromeRowView)
         let read = (row.accessibilityElements ?? []).map { ($0 as? UIView)?.accessibilityIdentifier ?? "" }
         #expect(read.filter { !$0.isEmpty && $0 != "addressPill" }.prefix(4) == ["back", "forward", "bar.messages", "tabs"])
@@ -415,7 +420,9 @@ struct TopBarPairsTests {
             browser.view.semanticContentAttribute = direction
         }
         resize(browser, window, to: size, wide: wide)
-        browser.closeSearchSheet(animated: false)
+        // The way the app closes the field: the mode ends too, and only then does the bar come back
+        // from the alpha it had beside the open field.
+        browser.applyEditingLayout(false, animated: false)
         browser.sheetUI.driver.stop()
         if browser.sheetUI.isLaidOutOpen {
             browser.sheetUI.isLaidOutOpen = false

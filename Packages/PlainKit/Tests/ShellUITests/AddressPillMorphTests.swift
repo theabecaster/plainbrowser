@@ -76,6 +76,27 @@ struct AddressPillMorphTests {
         #expect(stop.alpha == 1 && stop.isUserInteractionEnabled)
     }
 
+    /// Reload leaves at once as the field opens, and its room let the phone's leaving "⚠ host"
+    /// become "Not Secure — host" for a few pictures.
+    @Test func theLeavingNameKeepsItsRestingForm() throws {
+        let (pill, _) = pill(width: 226)
+        pill.display(url: URL(string: "http://example-site.com/"), notSecure: true)
+        pill.setNeedsLayout()
+        pill.layoutIfNeeded()
+        let resting = try #require(pill.hostLabelView.attributedText?.string)
+        #expect(!resting.contains("Not Secure"), "the phone's bar has room for the symbol only")
+        pill.setEditing(true)
+        pill.frame.size.width = 380
+        pill.setMorphScale(x: 0.6, y: 1, restWidth: 226)
+        pill.layoutIfNeeded()
+        #expect(pill.hostLabelView.attributedText?.string == resting, "the opening")
+        pill.setMorphScale(x: 1, y: 1, restWidth: nil)
+        pill.setEditing(false)
+        pill.setNeedsLayout()
+        pill.layoutIfNeeded()
+        #expect(pill.hostLabelView.attributedText?.string.contains("Not Secure") == true, "at rest a wide pill has room for the words")
+    }
+
     @Test func theScaleMatchesTheTransform() {
         let open = CGRect(x: 0, y: 0, width: 600, height: 44)
         let rest = CGRect(x: 100, y: 0, width: 300, height: 36)

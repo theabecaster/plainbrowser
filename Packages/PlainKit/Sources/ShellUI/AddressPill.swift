@@ -2436,6 +2436,8 @@ final class AddressPill: UIView {
     /// Switches between the resting pill and the search field. Animatable: call it inside an
     /// animation block to cross over with the move.
     func setEditing(_ editing: Bool) {
+        if editing, !isEditing, yieldWidth > 0 { leavingHostRoom = hostRoom }
+        if !editing { leavingHostRoom = nil }
         isEditing = editing
         if editing {
             // Opened without a finger (a key, a new tab): from the middle.
@@ -2648,9 +2650,15 @@ final class AddressPill: UIView {
         }
     }
 
+    /// The host's room as the field opened, kept while it is open: Reload and the glyphs leave at
+    /// once, and the name fading out reworded itself into their room ("⚠ host" became "Not Secure
+    /// — host" on the phone's bar).
+    private var leavingHostRoom: CGFloat?
+
     /// The width the host may take: the capsule less its ends (the leading glyphs' room at the
     /// leading one, Reload's at the trailing one).
     private var hostRoom: CGFloat {
+        if let leavingHostRoom { return leavingHostRoom }
         let glyphs = (showsDarkPages ? Metrics.tapTarget : 0) + leadingReserve
         let leading = glyphs > 0 ? Spacing.xxs + glyphs : hostLeading.constant
         return yieldWidth - leading + hostTrailing.constant

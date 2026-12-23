@@ -273,6 +273,15 @@ extension FixedChoices {
     /// A file's bubble: at most this wide; its icon's side.
     public static let messagesFileMaxWidth = 280.0
     public static let messagesFileIcon = 40.0
+    /// The sending ring in the corner of the user's own photo or video: small beside the length,
+    /// so the picture plays from its middle while it goes (owner, 2026-12-22).
+    public static let messagesSendingRing = 28.0
+    /// How often, 0.1 s apart, a video that would not open looks for its file's new place before
+    /// the viewer says so: the model has it well within a second of the move.
+    public static let messagesViewerFileTries = 20
+    /// The foot of a playing video that belongs to its time line, not to the swipe that closes
+    /// (the system player's controls reach 110 pt up).
+    public static let messagesViewerTimeLine = 120.0
     /// The composer's tray: a picked photo's side.
     public static let messagesTrayThumb = 64.0
     /// Decoded media pictures kept in memory (bubbles and grid tiles), in bytes: two screens of

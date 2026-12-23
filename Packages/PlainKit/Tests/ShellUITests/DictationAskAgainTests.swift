@@ -150,7 +150,7 @@ struct DictationAskAgainTests {
     }
 
     private static func hasMicrophone(_ browser: BrowserViewController) -> Bool {
-        if case .options(true, _, _) = browser.pill.accessory { true } else { false }
+        if case .options(.resting?, _, _) = browser.pill.accessory { true } else { false }
     }
 
     /// The launch's own question, after its first frame, gets a no. Then the field is closed.

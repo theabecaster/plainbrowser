@@ -118,7 +118,7 @@ final class ReadingListTests: XCTestCase {
         let reader = app.webViews["readerView"]
         XCTAssertTrue(reader.waitFor(timeout: 10), "the saved copy opens in the reader")
         // The toast stays 4 s: check it first.
-        let toast = app.staticTexts["Showing your saved copy."]
+        let toast = app.staticTexts["Showing your saved copy"]
         XCTAssertTrue(toast.waitFor(timeout: 4), "a toast says why the page reads as the reader")
         attachMainScreen("r5-offline-copy")
         XCTAssertTrue(reader.staticTexts["The Quiet Page"].waitFor(timeout: 5))

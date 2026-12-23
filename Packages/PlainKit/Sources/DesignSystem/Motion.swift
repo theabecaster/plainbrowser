@@ -17,8 +17,19 @@ public enum Motion {
     /// can take the sheet mid-flight. Arc Search's move, measured: no overshoot, 90% of the way
     /// in about 170 ms, at rest by 300 ms (docs/research/arc-address-expand.md).
     public static let searchSheet = Spring(duration: 0.28, bounce: 0)
+    /// The opening sheet starts when the system says the keyboard is coming (`keyboardWillShow`), or
+    /// this long after the first frame that follows the tap's own turn, whichever is first. Counted
+    /// from that frame and not from the tap: while the main thread is held up no keyboard starts, and
+    /// the sheet then waits with it. Short, because the word alone comes too late to answer a tap: 95
+    /// to 126 ms after it on an iPhone 14 Pro, where the sheet's first step used to show after 57 to
+    /// 85 ms.
+    public static let searchSheetLongestWait: TimeInterval = 0.012
     /// Small state changes: a row highlight, an armed indicator.
     public static let quick = Animation.snappy(duration: 0.15)
+    /// An option of the search field turning on or off (`FieldOptions`): its circle growing out of
+    /// the glyph under the finger, and back. Long enough to be seen as one thing that grows, most
+    /// of it done in 0.15 s; no bounce, so the circle never passes the field's edge.
+    public static let optionTurn = Spring(duration: 0.35, bounce: 0)
     /// `quick`'s curve as a Core Animation spring (`animate(spring:)`, drawn by the render server):
     /// SwiftUI's `snappy` is a spring with a bounce of 0.15. For a move that a later one may cut
     /// (the load bar).

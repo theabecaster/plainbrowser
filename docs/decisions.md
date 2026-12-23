@@ -2943,6 +2943,14 @@ GPU mesh used for the sticker peel. We don't need a sticker peel." Rules in docs
   go through to the app while the splash fades.
   Typing, a link from another app, a rotation or a fold end it too; leaving the foreground
   removes it at once with nothing drawn in the background.
+- **No Core Animation commit off the main thread (2026-12-23).** A commit lays out every window of
+  the app on the thread it runs on, not only the layer it was made for. TestFlight build
+  2612222257 ended at launch that way: the renderer's builder committed its own, unattached layer
+  while the app's window had layout pending, and Auto Layout raised. Making a layer, reading or
+  setting its own properties and letting it go each open a transaction, which commits by itself as
+  the thread ends or its run loop turns. So `SplashLayer` makes, sets up and lets go of the layer on
+  the main thread (0.2 ms); off it the renderer only uses `device`, `nextDrawable()` and the
+  display link, which open none. The same holds for any other thread that draws.
 - **The keyboard waits for the dive.** On a search-first launch the field is first responder
   under the splash, but iOS draws the keyboard above every window an app has (checked on the
   simulator: a window at alert level sits under it), so it would lie over the icon's world.
@@ -3332,10 +3340,9 @@ rows' content and the copied-link rules there stand.
   so it need not stay between them); the card grows down from it (a clip whose height follows the
   progress; its content is pinned to the top and never lays out). Before, the pill left the bar
   for the keyboard and came back, a jump across the screen.
-- **The motion shows all of itself.** `SpringDriver.animate(fromFirstFrame:)`: the spring's clock
-  starts at the first frame after the tap and a late frame moves it on by 1/30 s at most, so the
-  keyboard's start (a stall of several frames on the main thread) stretches the motion a little
-  instead of cutting to its end.
+- **The motion shows all of itself.** The render server plays it, so the keyboard's start (a stall
+  of several frames on the main thread) never touches it ("The address bar's stutter", 2026-12-22;
+  until then the frames were stepped on the main thread and a late one was capped at 1/30 s).
 - **Hardware keyboard.** Command-L opens the sheet; Escape or Command-period closes it.
 - **Field options.** Microphone (on-device dictation, `FieldDictation`; Speech and the microphone
   are asked for on the first tap; `NSSpeechRecognitionUsageDescription` added) and Browse for Me
@@ -7490,6 +7497,7 @@ days, as Safari does. Research and sources: the lane's plan (WebKit SPI, DuckDuc
   header, giving it only the width that keeps 12 pt (`Spacing.m`) from the wider side on both
   sides. The title then scales down to 80% (`SheetHeader.titleScaleFloor`) and only then
   truncates; it stays one line, at most the accessibility1 size, as before. Every sheet uses it.
+  (2026-12-22, tidy-layouts: a title too wide for the center now leaves it for the free room first.)
 
 ## Import from another browser (2026-12-03)
 
@@ -16573,8 +16581,9 @@ in `makeMessagesController`, so the chat reaches the browser only through it.
   one pulse to `Motion.pulseScale` on `quick`, back on `zoomReturn`, the pressed wash
   (`Palette.pressed`, the selection tint) in on `quick` and fading on `content`. In SwiftUI lists
   the wash is a rounded highlight behind the row's content, inside its card, and pulses with it:
-  a row's `listRowBackground` never redrew for the change, and a ground set around the rows
-  (`paperRows` on a section) wins over the row's own, so markable rows draw their own paper. A target wider
+  a row's `listRowBackground` never redrew for the change. The row's paper is set last, outside the
+  mark (tidy-layouts, 2026-12-22: set inside it the list never saw it, and Settings and the
+  Passport stood on the system's white). A target wider
   than 60% of the window (a full-width row) keeps its tint and does not scale: 4% of a row is
   16 pt past its card. Reduce Motion: the tint alone. VoiceOver moves to the target
   (`.layoutChanged`; `accessibilityFocused` in SwiftUI). It waits for the screen to rest first
@@ -20428,6 +20437,31 @@ gesture that lost its end once Plain is left and opened again. It is not known t
 - **A test of this must show the freeze as its last step before leaving, and fail with the reset off.**
   Two earlier versions passed because the gesture had already ended by itself.
 
+## One toast (2026-12-22, one-toast)
+
+Eight places drew their own toast: the page (glass), the switcher's Reopen and its archive notice, the
+Passport, Site Comments, Messages (a dark bubble), Info and the photo viewer, each with its own size,
+place and time.
+
+- **One view, `ToastView` in DesignSystem**, with one value, `Toast`. DesignSystem now imports
+  BrowserCore, for the toast's times and width in `FixedChoices`.
+- **Paper, not glass.** Glass takes the colour of what is under it: over a sheet's own paper it had
+  nothing to show, and over a busy page its words lost contrast. Private tabs use the private paper.
+  In the dark it takes `Palette.surface` and `Palette.cardEdge`, not a card's `paperCard` and
+  `paperHairline`: a chat's bubbles are those too, and "Saved to Photos" had no edge over them.
+- **The view is the room, the capsule is inside it.** Hosts give a room and a bottom line, so a toast
+  that takes another's place changes its shape without moving any host's layout, and only the capsule
+  takes touches.
+- **One text at a time.** The old words go, the paper takes its new shape, the new words come.
+- **A toast that stays** (a closed account, "Saving as PDF…") gives way to a passing one and comes back.
+- **Waiting toasts are a queue** (`WaitingToasts`). Only the newest used to be kept, so a failed download
+  behind a sheet was lost when another finished.
+- **The archive notice keeps its 8 s**: Plain did it unasked, and it took tabs out of view (lead).
+- **Over the open search a toast sits above the keyboard**, not above the field near the top of the
+  screen: there it was far from the hand, and the first suggestions stay clear of it, on an SE too.
+  Under a top bar it is in the middle of the search's panel, which the status items push off the page's.
+- Tests: `ToastTests`, `WaitingToastsTests`, `OverlayCenteringTests`, `ToastKeyboardTieTests`.
+
 ## A card on the pill never sizes the pill (2026-12-22, duo-bar-card-width)
 
 On the unfolded Duo the address bar went from 532 to 420 pt once the Page Appearance card had shown,
@@ -20441,6 +20475,30 @@ hidden, its constraints still on.
 - **A card that has left the screen has no constraints.** `DarkPagesSuggestionView.onHidden` ends them.
 - Test: `OverlayCenteringTests.theCardNeverSizesThePill`.
 
+## Paper lists: one card, one top margin, one gap (2026-12-22, tidy-layouts)
+
+- **Every `List` on paper takes `paperList()`** (`FeatureUI/Style.swift`): `paperSheet()` with a top
+  margin of `Spacing.l` (16) and `Spacing.xl` (24) between cards. The system's own left about 35 pt
+  over the first card and between cards, so a sheet of short cards read as scattered. A sheet whose
+  paper is around more than the list puts `paperListSpacing()` on the list. Nothing is measured or
+  computed for it: both are constants the list's layout already takes, so scrolling costs the same.
+- **A row's symbol is outside the words it leads** (`GlyphRow`), so a value that wraps under its
+  name (large text, Spanish on the closed Duo) starts at the name's edge. The Passport's rows use
+  the same `ValueLabel` as Settings; a chevron or arrow stays at the row's edge at every size.
+- **A title leaves the center before it shrinks or is cut** (`SheetHeaderLayout.titlePlace`; this
+  replaces "centered at any cost" of 2026-12-03): "Nuevo mensaje" was cut on the SE at large text with
+  the header's right side empty. It keeps 12 pt from Done and Back as before.
+- **A long word in a value breaks at a syllable with a hyphen** at the accessibility sizes
+  (`Hyphenation.softened`, soft hyphens from the system's own table): "rastreado / res" had none.
+- **In a list under 320 pt a row's time follows the address** (`FixedChoices.timedRowOneLineWidth`).
+  The list measures itself once and tells its rows, so scrolling costs the same.
+- **Settings' four menu rows are `ChoiceRow`**, a `Menu` whose label is the whole row, not a
+  menu-style `Picker`: the picker needed the symbol inside its label (the value wrapped back under
+  it) or beside it (a tap on the symbol did nothing), and its button set the wrapped value in.
+  A menu's button is only as large as its label, and the list keeps its margins around that, so the
+  label takes those margins in: before, the button was the words' own strip (330 x 21 pt of a
+  370 x 52 pt row, measured with a hit test) while VoiceOver was told the whole row.
+
 ## Dictate asks again after a no (2026-12-22)
 
 - **The fault:** Plain asked iOS once per launch, after the first frame, whether speech can be
@@ -20452,3 +20510,122 @@ hidden, its constraints still on.
   is held, and the microphone fades in once the field is at rest, so someone who taps search right
   after launch has it on that visit. In a field at rest it fades in at once. Only while the field is
   empty; the field's own size does not change.
+
+## The search field's options (2026-12-22)
+
+Owner: "the circle clips the icon", again on the next build "still too small"; with the microphone
+"the browse for me thing disappears", and turning it on does not feel connected.
+
+- **One circle does it all.** Turning an option on is a circle that grows out of the glyph from the
+  finger; inside it the glyph is filled, outside it the outline stands, and at rest it is the disc. Turning it off runs
+  the same circle back. Before, the glyph, the disc and the color each changed on their own.
+- **40 pt, the most two neighbours allow** (44 pt targets; 36 in the lower field of a top bar), and glyphs of 0.41 of it: the binoculars
+  keep more than 5 pt on every side at every text size. The microphone has the same disc.
+- **Both stay while dictation listens.** They answer two questions: how the words come, and what
+  Return does with them. The narrowest phone keeps more than 120 pt for the words.
+- **One view for good** (`FieldOptions`) as the field's right view, instead of views swapped whole:
+  only so can a change move. That takes Plain's own Clear button; it clears as an edit, so undo
+  brings the text back.
+- **A longer text keeps the room it has** until it is edited or the field changes width: more room
+  would move all of it in one frame.
+
+## The tab switcher has the window to itself: the side pane is put away (owner, 2026-12-22; switcher-no-pane)
+
+Owner: "side pane shouldnt be open when tab switcher is on too, talking about ipad and duo unfolded
+views". The switcher opened under a pane beside the page, so the pane covered part of the cards.
+
+- **Put away, not closed.** The pane, its divider and their dimming sit on one view
+  (`SidePaneStage`). The switcher moves that view past the pane's edge and hides it at rest. The
+  pane's state, layout and saved value do not change, so it comes back as it was, and the page
+  keeps its frame: no web view lays out for the switcher.
+- **One owner.** Whether the pane is put away is read from the switcher (`isSidePanePutAway`),
+  never stored.
+- **One motion.** The pane takes the switcher's own progress (`setChromeGalleryProgress`,
+  `setChromeHiddenForGallery`), so a finger, a tap, a turn-around and Reduce Motion all follow.
+  The page zooms from its true frame, under the pane.
+- **Full Width** keeps the rule of 2026-12-18: the switcher fades in over the pane and back to it.
+  The pane stays drawn under the blur, as the page does elsewhere, and takes no touch or key.
+- **Messages asked for from outside** (a notification, a link) leaves the switcher first.
+- **The sidebar** was already under the switcher, as the page is. One that a narrower window turns
+  into a drawer meanwhile no longer rises over the switcher; it opens as the switcher leaves.
+- **An even ground.** The page keeps its narrower frame, so in dark the blur showed a dark strip
+  where the pane and the sidebar had stood, as if they were still there. With either beside the
+  page, the page's own color fills the window under the blur (`placeSwitcherGround`).
+- **A fold under the switcher** keeps the pane's article and matches until the switcher leaves, so
+  an unfold brings them back; if the pane has no room then, it lets go of them as on any fold.
+- **A split** is unchanged: both pages zoom as one card. With the pane over its second page, that
+  page draws nothing, so its card's picture stands in for it under the leaving pane.
+- Rejected: closing and reopening the pane (two relayouts of the page, and its section, draft and
+  scroll place to restore), and laying the cards out in the width beside the pane.
+
+## A video in a chat plays, from the first moment (2026-12-22, files-video)
+
+Owner: "I just shared a video in plain and it doesn't play within our app", with "two X's on the top
+left"; and "if I'm the sender I should be able to play the media and then something else indicates
+that it's still sending".
+
+- **The file under an open viewer went.** A picked video is made smaller before it goes, and the
+  picked copy is deleted then. A viewer opened before that kept its path, Play failed, and nobody
+  looked at the failure. The viewer now asks the chat where the file is at Play, Save and Share. A
+  video already playing keeps its open file and is never touched.
+- **A video that can't play says so**: Play comes back with "Couldn't open that item".
+- **The ring left the middle.** It sat where everybody taps to play, and a tap on it threw the
+  message away. It is 28 pt in the corner, and its 44 pt target never reaches the middle.
+- **Files sends a photo or video as one**, judged by its content. A video is made smaller first, so
+  the 100 MB limit holds for what goes as it is; a video's source may be 4 GB. An animated GIF stays
+  a file, because a sent photo is one still picture and Quick Look keeps it moving.
+- **A photo or video that came as a file** opens in the viewer. No change to the protocol.
+- **The second X** is the system player's own; it comes with its controls at any size near the
+  window's, and has no public switch. A row of Plain's own replaces those controls next.
+
+## New Tab with no tabs, and a start screen that never loses its buttons (2026-12-22)
+
+Owner, on the unfolded Duo: "when I close all tabs in regular mode, there's no way to add more empty
+tabs if I wanted to", and a private start screen whose buttons came back only after he left the app.
+States, causes and Safari: docs/research/tabs-private-flow.md.
+
+- **New Tab stays with no tabs,** in both modes: the bar's "+", and More's chip on the phone bar. "No
+  tabs" itself stays (2026-12-07). The first New Tab makes the empty tab on screen the user's, so the
+  row or the count shows it; the next adds one. This reverses the "+" part of "Always a tab".
+- **No tabs, no row.** The tab row goes with the last tab and returns with the first, on the spring
+  the sidebar uses, the start screen moving with it. Until now its empty 44 pt stayed. D7 A holds:
+  with one tab the row shows.
+- **Under the wide top bar the start screen's column is centred** in the room between the bar and the
+  home indicator. It sat 26 pt higher, for a reserve nothing used.
+- **Taking the fallback is a change of the tabs** (`EngineTabs.takeFallback`), announced as any other.
+- **The start screen reads where the keyboard is** (its layout guide) and keeps no record of the
+  keyboard's notifications: one show with no hide left Search and the shortcuts clear until the next
+  keyboard.
+- **Tabs keeps its place in the wide top bar with nothing open** (the lead's call; it narrows the
+  owner's rule of 2026-11-26, which stays for the phone and the Duo's outer screen). It opens the
+  switcher on its empty list. A commit of its own, so it can be taken out alone.
+
+## The address bar's stutter (2026-12-22)
+
+Owner, on the Duo: "there's a weird stutter when I tap on the address bar, the animation that
+expands it and focuses on it", on both screens.
+
+- **Cause.** The sheet's spring was stepped frame by frame on the main thread, and the keyboard
+  starts there right after the first step. Measured on an unfolded Duo, the first tap: the picture
+  stood at 17% for 67 ms (eight frames at 120 Hz) and was at 50% two steps later. Before that, the
+  tap's own turn (80 ms, half of it the keyboard's) passed with nothing on screen.
+- **The render server plays it now.** `RenderedMotion` samples the same spring once, reads what each
+  sample sets on the moving layers, and hands Core Animation the keyframes, in the first frame after
+  the tap's own turn.
+- **`SpringDriver` is still the clock.** A finger or a turn back asks it where the sheet is now
+  (`catchUp`) and goes on from there with its speed. While the motion plays, the views stand at its
+  end, so the keyboard's layout passes change nothing; a new place (a fold, a rotation) makes the
+  rest of the motion again. Turned while closing, the resting place is measured again too: it was
+  measured once, as the close began, and the pill jumped to its real place at the end.
+- **A touch means what is drawn.** The rows stand at their final places from the first frame, so the
+  sheet asks where the card is on screen before it answers a touch (`SearchSheet.hitAsDrawn`), and the
+  bar's row the same for the pill and the buttons (`ChromeRowView.hitAsDrawn`).
+- **The field and the keyboard rise together.** Smooth from the tap on, the field was 64 to 74% of
+  its way up when the keyboard started (46 to 49% before, thanks to the standstill), and the keyboard
+  seemed to lag. A fixed wait of 40 ms cured that only while the main thread was free: held up after
+  the tap, the keyboard came 300 to 400 ms after an open field (3 of 24 openings on a loaded Duo
+  simulator; with the main thread held for 300 ms on purpose, 407 ms against dev's 60). The sheet now starts with the keyboard's own word (`keyboardWillShow`), or 12 ms after
+  the first frame that follows the tap's turn (`Motion.searchSheetLongestWait`), whichever is first.
+  The word alone would make every tap about 40 ms later than before.
+- **Not chosen.** Starting the keyboard after the motion: a longer wait to type. Starting the motion
+  after the keyboard: a longer wait to see anything.

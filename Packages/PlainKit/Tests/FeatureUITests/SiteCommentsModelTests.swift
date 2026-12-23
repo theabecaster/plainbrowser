@@ -1,5 +1,6 @@
 #if os(iOS)
 import BrowserCore
+import DesignSystem
 @testable import FeatureUI
 import Foundation
 import Messages
@@ -762,7 +763,7 @@ import Testing
         model.toggleLike(sam)
         await until { model.threads.count == 1 && model.isIdleForTesting }
         #expect(model.threads.map(\.id) == [ana.id])
-        #expect(model.toast == SiteCommentsWording.gone)
+        #expect(model.toast == Toast.line(SiteCommentsWording.gone))
         model.close()
     }
 
@@ -1250,7 +1251,7 @@ import Testing
         #expect(second.deleteRefused(lone.id))
         await until { second.threads.map(\.id) == [rootWithReply.id, lone.id] }
         #expect(second.threads.map(\.id) == [rootWithReply.id, lone.id])
-        #expect(second.toast == String(localized: "Couldn't delete."))
+        #expect(second.toast == "Couldn't delete")
 
         // Deleting a reply removes it and decrements the parent's replyCount; refusal restores both.
         second.deletingChanged([ownReply.id])
@@ -1406,7 +1407,7 @@ import Testing
         #expect(model.threads[0].root.state == .visible, "the comment comes back")
         #expect(model.threads[0].root.body == "parent")
         #expect(model.threads[0].root.replyCount == 1)
-        #expect(model.toast == String(localized: "Couldn't delete."))
+        #expect(model.toast == "Couldn't delete")
         #expect(!model.deleteRefused(pending.id), "reported once")
     }
 
@@ -2569,7 +2570,7 @@ import Testing
             await until { model.windowReadsForTesting >= 1 && model.isIdleForTesting }
             #expect(model.windowReadsForTesting >= 1)
             #expect(model.threads.map(\.id) == [ana.id], "deleted comment leaves the sheet")
-            #expect(model.toast == SiteCommentsWording.gone)
+            #expect(model.toast == Toast.line(SiteCommentsWording.gone))
         }
 
         // Variant 2: offline Like failure after `hasConversations` flips still rolls back the heart.

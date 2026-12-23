@@ -740,13 +740,29 @@ final class ChromeRowView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        let hit = super.hitTest(point, with: event)
+        let hit = hitAsDrawn(point, with: event)
         guard let hit, hit !== self else { return nil }
         if isSliding() {
             if let starter = slideStarter, hit.isDescendant(of: starter) { return hit }
             return self
         }
         return hit
+    }
+
+    /// While the search sheet opens or closes (`RenderedMotion`) the pill and the bar already stand
+    /// where they end: a touch takes what is drawn under it, and what has faded takes none.
+    private func hitAsDrawn(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard subviews.contains(where: { RenderedMotion.drawn($0.layer) != nil }) else { return super.hitTest(point, with: event) }
+        guard isUserInteractionEnabled, !isHidden, self.point(inside: point, with: event) else { return nil }
+        for view in subviews.reversed() {
+            var place = view.convert(point, from: self)
+            if let drawn = RenderedMotion.drawn(view.layer) {
+                guard drawn.opacity > 0.01 else { continue }
+                place = drawn.convert(point, from: layer.presentation() ?? layer)
+            }
+            if let hit = view.hitTest(place, with: event) { return hit }
+        }
+        return nil
     }
 
     override var accessibilityElements: [Any]? {

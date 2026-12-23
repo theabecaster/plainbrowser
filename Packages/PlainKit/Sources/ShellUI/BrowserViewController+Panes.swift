@@ -72,8 +72,10 @@ final class DuoUIState {
     var statusCornerSource = "none"
     var lastStatusReading: StatusZoneReading?
     /// Page tabs of the shown mode in the window, kept as tabs change: the strip shows from the
-    /// second.
-    var pageTabCount = 0
+    /// first. 1 until the saved tabs are in, so the row does not arrive after the launch.
+    var pageTabCount = 1
+    /// The saved tabs were in at the last count.
+    var hasCountedTabs = false
     /// The mode `pageTabCount` was counted in: a change of it fades the list in or out in place.
     var pageTabCountIsPrivate = false
     /// The lists (a profile's regular tabs by its id, the private tabs by nil) that have shown in
@@ -336,7 +338,11 @@ extension BrowserViewController {
             updateButtons()
         }
         // The side pane left the screen with the layout (a fold to the outer screen).
-        if previous?.sidePaneColumn != nil, layout.sidePaneColumn == nil { sidePaneUI.controller?.paneWillHide() }
+        if previous?.sidePaneColumn != nil, layout.sidePaneColumn == nil {
+            sidePaneUI.controller?.paneWillHide(underSwitcher: isShowingGallery)
+        }
+        // A pane or a sidebar that a new size brought beside the page under the switcher at rest.
+        if isShowingGallery, chromeGlass.isHidden { placeSwitcherGround(1) }
     }
 
     /// Puts the chrome's lane at `lane`, touching only the constants that differ.

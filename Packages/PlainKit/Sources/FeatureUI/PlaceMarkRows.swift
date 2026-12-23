@@ -88,11 +88,12 @@ extension View {
         modifier(PlaceMarkScrolling(request: request))
     }
 
-    /// A list row that can take the mark, by the place's id. It draws the row's paper ground
-    /// itself (the same as `paperRows`) so the tint can lie on it: put it in place of
-    /// `paperRows`, never under it (the ground set around a row wins over the row's own).
+    /// A list row that can take the mark, by the place's id, on its paper: it needs no
+    /// `paperRows` of its own. The paper is set last, outside the mark: set inside it, the list
+    /// never saw it, and the row stood on the system's white (or gray, at night). The tint is
+    /// behind the row's content, over that ground, so it still shows.
     func placeMarkRow(_ id: String) -> some View {
-        modifier(PlaceMarkRow(id: id, isRow: true))
+        modifier(PlaceMarkRow(id: id, isRow: true)).paperRows()
     }
 
     /// A control outside a row (a footer's button) that can take the mark: the tint is a rounded
@@ -171,7 +172,6 @@ private struct PlaceMarkRow: ViewModifier {
     @Environment(\.placeMarkListWidth) private var listWidth
     @Environment(\.placeMarkViewport) private var viewport
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.sheetIsNight) private var isNight
     @State private var tint: Double = 0
     @State private var scale: CGFloat = 1
     @State private var frame: CGRect = .zero
@@ -194,9 +194,6 @@ private struct PlaceMarkRow: ViewModifier {
                     .background(wash.padding(.horizontal, -Spacing.m).padding(.vertical, -Spacing.s)
                         .clipShape(.rect(cornerRadius: Radius.large)))
                     .scaleEffect(scale)
-                    .listRowBackground(isNight ? Color(uiColor: Palette.nightLifted) : Style.card)
-                    .listRowSeparatorTint(Style.hairline)
-                    .listSectionSeparatorTint(Style.hairline)
             } else {
                 content
                     .background(wash.padding(-Spacing.s).clipShape(.rect(cornerRadius: Radius.large)))

@@ -120,7 +120,7 @@ struct FieldDictationTests {
         #expect(off.notices.last == "Dictation is off. Tap the mic on the keyboard to turn it on.")
         let other = Run([:], failureCode: 300)
         await other.tap()
-        #expect(other.notices == ["Dictation isn't available right now."])
+        #expect(other.notices == ["Dictation isn't available right now"])
     }
 
     /// A run with short clocks that ends by itself: what it did, in order.

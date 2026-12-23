@@ -16,14 +16,26 @@ final class SearchSheetUIState: NSObject, UIGestureRecognizerDelegate {
         return fieldPanMayBegin(pan)
     }
 
-    /// 0 closed (the resting pill), 1 open. Always what is on screen.
+    /// 0 closed (the resting pill), 1 open. What is on screen; while `rendered` plays, as of the
+    /// last main-thread frame (`SpringDriver.catchUp` brings it to now).
     let driver = SpringDriver(spring: Motion.searchSheet, restDistance: 0.001)
+    /// The open and the close as the render server plays them, on `driver`'s clock: the keyboard
+    /// starts in the middle of the open and holds the main thread for frames on end.
+    let rendered = RenderedMotion()
+    /// Whether `rendered` places the sheet now. The views then stand at the motion's end.
+    var isPlaying: Bool { rendered.isOn && driver.isRunning }
+    /// What the playing motion was made for: a change of it mid-way makes the rest again.
+    var playedPlace: [CGRect] = []
     /// The pill is laid out as the open sheet's field (and the sheet is in the view): from the
     /// first frame of an open to the last frame of a close.
     var isLaidOutOpen = false
+    /// The middle of the open search's card.
+    var panelMidX: CGFloat?
     /// The resting pill's frame, in the root view: where the field comes from and goes back to.
     /// Nil until the resting layout was seen (a launch straight into search).
     var rest: CGRect?
+    /// The root view's size `rest` was measured in for a close: another size mid-way measures again.
+    var restMeasuredIn: CGSize?
     /// The open field's frame, as last laid out.
     var open = CGRect.zero
     var style = SheetPlacement.Style.sheet
@@ -115,6 +127,7 @@ extension BrowserViewController {
             ui.isLaidOutOpen = true
             ui.driver.jump(to: 0)
             updatePillRestConstraint()
+            placeLowToast()
             view.setNeedsLayout()
             // Before the first frame of the motion: the field, the card and the rows in place.
             if view.window != nil {
@@ -159,6 +172,7 @@ extension BrowserViewController {
         // Where the pill will rest now: the page, the bar's shape or the screen may have changed
         // while the sheet was open.
         measureRestingPill()
+        placeLowToast()
         let velocity = ui.releaseVelocity
         ui.releaseVelocity = nil
         driveSearchSheet(to: 0, animated: true, velocity: velocity)
@@ -172,8 +186,11 @@ extension BrowserViewController {
             ui.morphInterval = nil
         }
         ui.crossfades += 1
+        takeOverSheetMotion()
         let finish = { [weak self] in
             guard let self else { return }
+            // Its own, not the one above: the driver keeps this closure, and that would keep both.
+            let ui = self.sheetUI
             if let interval = ui.morphInterval {
                 signposter.endInterval(Signposts.searchSheetMorph, interval)
                 ui.morphInterval = nil
@@ -202,11 +219,66 @@ extension BrowserViewController {
             })
             return
         }
-        // From the first frame: the layout and the keyboard's start share this turn with the tap,
-        // and the motion must not lose its first frames to them.
-        ui.driver.animate(to: target, velocity: velocity, fromFirstFrame: true, in: view, onFrame: { [weak self] progress in
-            self?.applyFocusProgress(progress)
+        // From rest it starts with the keyboard (`startHeldSheet`); turned around, or with a keyboard
+        // up, it goes at once.
+        let held = target == 1 && ui.driver.value == 0 && !sheet.keyboardIsUp
+        ui.driver.animate(to: target, velocity: velocity, held: held, in: view, onFrame: { [weak self] progress in
+            guard let self else { return }
+            if self.sheetUI.driver.isHeld { return self.startHeldSheet(after: Motion.searchSheetLongestWait) }
+            // The render server draws the frames; the last one hands the views back.
+            guard !self.sheetUI.driver.isRunning else { return }
+            self.sheetUI.rendered.end()
+            self.applyFocusProgress(progress)
         }, completion: finish)
+        guard !held else { return }
+        playSheetMotion()
+        // On its way now, not at the end of this turn: the keyboard starts (or leaves) next, in
+        // this same turn, and the motion would wait for it.
+        if UIView.inheritedAnimationDuration == 0 { CATransaction.flush() }
+    }
+
+    /// Starts the sheet that waits at rest: now, as the keyboard is on its way, or `delay` from the
+    /// first frame after the tap. The render server gets it with its start time, so nothing the
+    /// main thread does next can put it off.
+    func startHeldSheet(after delay: TimeInterval = 0) {
+        let driver = sheetUI.driver
+        guard driver.isRunning, driver.isHeld || driver.startsAt > CACurrentMediaTime() else { return }
+        driver.release(after: delay)
+        playSheetMotion()
+    }
+
+    /// Hands what is left of the running spring to the render server.
+    private func playSheetMotion() {
+        let ui = sheetUI
+        guard ui.driver.isRunning, !ui.driver.isHeld else { return }
+        let start = max(CACurrentMediaTime(), ui.driver.startsAt)
+        let target = ui.driver.target
+        let layers = [launchUI.frost.layer, buttonBar.layer] + sheet.movingLayers + pill.movingLayers
+        ui.playedPlace = sheetPlace
+        let play = {
+            ui.rendered.play(
+                layers, along: ui.driver.curve(from: start), from: start,
+                place: { self.placeSheet($0, moving: true) }, settle: { self.placeSheet(target, moving: true) }
+            )
+        }
+        // Inside someone else's animation (the keyboard's) the places read here are not to animate.
+        if UIView.inheritedAnimationDuration > 0 { UIView.performWithoutAnimation(play) } else { play() }
+    }
+
+    /// Gives the sheet back to the main thread where it is on screen now: a finger, or a motion
+    /// the other way, goes on from there.
+    private func takeOverSheetMotion() {
+        let ui = sheetUI
+        guard ui.isPlaying else { return ui.rendered.end() }
+        ui.driver.catchUp()
+        ui.rendered.end()
+        placeSheet(ui.driver.value, moving: ui.driver.isRunning)
+    }
+
+    /// Everything a sheet motion is computed from.
+    private var sheetPlace: [CGRect] {
+        let ui = sheetUI
+        return [ui.open, ui.rest ?? ui.open, sheet.placedCard, CGRect(x: ui.style == .sheet ? 0 : 1, y: ui.travel, width: 0, height: 0)]
     }
 
     /// The open is over: the field is at rest, so its text is selected now (during the motion a
@@ -226,11 +298,14 @@ extension BrowserViewController {
     private func finishClosingSearchSheet() {
         let ui = sheetUI
         guard ui.isLaidOutOpen else { return }
+        ui.rendered.end()
         ui.isLaidOutOpen = false
         ui.driver.jump(to: 0)
         sheet.setProgress(0)
         sheet.endFades()
         sheet.isHidden = true
+        // One that stays (a closed account) comes back over the page.
+        showPendingToast()
         // The next open starts from an empty list: its rows are there on its first frame, with
         // nothing of this search to crossfade from.
         sheet.clear()
@@ -241,6 +316,7 @@ extension BrowserViewController {
         buttonBar.transform = .identity
         // The resting layout as measured, so nothing moves in this frame.
         updatePillRestConstraint()
+        placeLowToast()
         view.setNeedsLayout()
         UIView.performWithoutAnimation {
             view.layoutIfNeeded()
@@ -256,6 +332,7 @@ extension BrowserViewController {
     /// again, in one turn, with nothing shown in between.
     private func measureRestingPill() {
         let ui = sheetUI
+        takeOverSheetMotion()
         guard ui.isLaidOutOpen, view.window != nil else { return }
         ui.isMeasuring = true
         // The shape the bar rests in, by the rules without the field (`restingBarBeside`).
@@ -266,6 +343,7 @@ extension BrowserViewController {
             view.setNeedsLayout()
             view.layoutIfNeeded()
             ui.rest = pillLayoutFrame
+            ui.restMeasuredIn = view.bounds.size
             ui.isLaidOutOpen = true
             updatePillRestConstraint()
             view.setNeedsLayout()
@@ -282,6 +360,13 @@ extension BrowserViewController {
     func layOutSearchSheet() {
         let ui = sheetUI
         guard ui.isLaidOutOpen, !ui.isMeasuring, !view.bounds.isEmpty else { return }
+        if ui.driver.isRunning, ui.driver.target == 0, let size = ui.restMeasuredIn, size != view.bounds.size {
+            // Rotated or folded while closing: the pill rests somewhere else now.
+            return UIView.performWithoutAnimation {
+                measureRestingPill()
+                playSheetMotion()
+            }
+        }
         let open = pillLayoutFrame
         let bounds = view.bounds
         let placement: SheetPlacement
@@ -332,20 +417,35 @@ extension BrowserViewController {
         }
         ui.open = open
         ui.style = placement.style
+        ui.panelMidX = placement.card.midX
+        centerToast()
         sheet.place(placement)
         sheet.layoutIfNeeded()
         applyFocusProgress(ui.driver.value)
     }
 
-    /// Places everything for `progress` (0 the resting pill, 1 the open sheet): transform and
-    /// alpha only.
+    /// Places everything for `progress` (0 the resting pill, 1 the open sheet), unless the render
+    /// server has the sheet: then a layout pass (the keyboard brings several) changes nothing, and
+    /// a new place (a rotation, a fold) makes the rest of the motion again.
     func applyFocusProgress(_ progress: CGFloat) {
+        guard sheetUI.isPlaying else { return placeSheet(progress) }
+        if sheetPlace != sheetUI.playedPlace { playSheetMotion() }
+    }
+
+    /// Transform and alpha only. `moving`: the pill keeps its look of the morph at either end too,
+    /// while a motion's ends are read or it stands there for the render server.
+    private func placeSheet(_ progress: CGFloat, moving: Bool = false) {
         #if DEBUG
         defer { noteChromeSet() }
         #endif
         let ui = sheetUI
         guard ui.isLaidOutOpen else { return }
         let p = min(max(progress, 0), 1)
+        #if DEBUG
+        if isEditingAddress, ui.morphInterval != nil, p > 0.2, p < 0.8, focusUI.dictation.answerInMotion() {
+            if case .options(.some, _, _) = pill.accessory { assertionFailure("the microphone popped into a moving field") }
+        }
+        #endif
         sheet.setProgress(p)
         launchUI.frost.alpha = p
         pill.setFocusProgress(p)
@@ -356,13 +456,13 @@ extension BrowserViewController {
         case .dropdown:
             // The field widens in its row, from the pill between the bar's buttons.
             pill.transform = SearchSheetGeometry.transform(open: ui.open, rest: ui.rest ?? ui.open, progress: p)
-            applyPillMorphScale(p)
+            applyPillMorphScale(p, moving: moving)
             if buttonBar.superview != nil { buttonBar.alpha = barAlpha }
             // The pill's grabber goes with the capsules: the field it becomes has none.
             pill.grabber.setFade(barAlpha)
         case .sheet:
             pill.transform = SearchSheetGeometry.transform(open: ui.open, rest: ui.rest ?? ui.open, progress: p)
-            applyPillMorphScale(p)
+            applyPillMorphScale(p, moving: moving)
             guard buttonBar.superview != nil else { return }
             // The bar's buttons ride up with the sheet and fade (Arc Search).
             buttonBar.transform = CGAffineTransform(translationX: 0, y: -ui.travel * p)
@@ -372,12 +472,12 @@ extension BrowserViewController {
     }
 
     /// The pill's text and glyphs at their own size inside its scaled glass (`setMorphScale`).
-    private func applyPillMorphScale(_ progress: CGFloat) {
+    private func applyPillMorphScale(_ progress: CGFloat, moving: Bool) {
         let ui = sheetUI
         let rest = ui.rest ?? ui.open
         let scale = SearchSheetGeometry.scale(open: ui.open, rest: rest, progress: progress)
         // Closing (Go, Cancel): the pill lands as it will rest from the close's first frame.
-        pill.setMorphScale(x: scale.width, y: scale.height, restWidth: rest.width, landing: !isEditingAddress)
+        pill.setMorphScale(x: scale.width, y: scale.height, restWidth: rest.width, landing: moving || !isEditingAddress)
     }
 
     /// Whether the bar rests beside the pill (the start screen's shape), by the rules without the
@@ -499,6 +599,7 @@ extension BrowserViewController {
         case .began:
             guard isEditingAddress, ui.style == .sheet else { return }
             // Take the sheet from where it is on screen.
+            takeOverSheetMotion()
             ui.driver.stop()
             if let interval = ui.morphInterval {
                 signposter.endInterval(Signposts.searchSheetMorph, interval, "grabbed")
@@ -538,7 +639,7 @@ extension BrowserViewController {
     // MARK: The field's options
 
     /// What sits at the field's trailing end now: Copy on the page's own address, the empty
-    /// field's options (dictation, Browse for Me), or nothing (the clear button while typing).
+    /// field's options (dictation, Browse for Me), or Clear while typing.
     func updateFieldAccessory() {
         let text = pill.textField.text ?? ""
         let untouched = isEditingAddress && focusUI.intent == .pageAddress && !text.isEmpty
@@ -550,15 +651,18 @@ extension BrowserViewController {
         guard isEditingAddress else { return pill.setAccessory(.none) }
         if untouched { return pill.setAccessory(.copy) }
         let dictation = focusUI.dictation
-        // Listening: the microphone stays, filled, whatever was heard so far.
-        if dictation.isListening { return pill.setAccessory(.dictating) }
         let browse = session.summaries.isAvailable
         if !browse { focusUI.browseArmed = false }
+        // Listening: both options keep their places whatever was heard so far, the microphone in
+        // its listening look, and Browse for Me still arms and disarms.
+        if dictation.isListening {
+            return pill.setAccessory(.options(mic: .listening, browse: browse, armed: focusUI.browseArmed))
+        }
         // Armed, Browse for Me stays in the field while typing, so what Return does is in sight.
-        guard text.isEmpty || focusUI.browseArmed else { return pill.setAccessory(.none) }
+        guard text.isEmpty || focusUI.browseArmed else { return pill.setAccessory(.clear) }
         let mic = dictation.isAvailable && text.isEmpty && !focusUI.microphoneWaits
         guard mic || browse else { return pill.setAccessory(.none) }
-        pill.setAccessory(.options(mic: mic, browse: browse, armed: focusUI.browseArmed))
+        pill.setAccessory(.options(mic: mic ? .resting : nil, browse: browse, armed: focusUI.browseArmed))
     }
 
     /// The field's microphone: wires it once and finds out whether dictation can run here.
@@ -618,7 +722,7 @@ extension BrowserViewController {
         else { return }
         focusUI.microphoneWaits = false
         guard pill.textField.text?.isEmpty != false else { return }
-        Motion.crossfade(pill.textField, changes: { self.updateFieldAccessory() })
+        updateFieldAccessory()
     }
 
     @objc private func fieldChangedByHand() { focusUI.dictation.stop() }

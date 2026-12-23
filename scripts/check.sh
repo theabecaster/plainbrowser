@@ -60,24 +60,15 @@ done
 log_file=$(git rev-parse --git-common-dir)/plain-check.log
 log_file=${log_file:A}
 
-# --status: a warning, never a failure. Green = a passing tier-2/3 check.sh run of the same tree,
-# or the CI run on the push to dev for this commit (docs/testing.md, "Where results go").
+# --status: a warning, never a failure. Green = a passing tier-2/3 check.sh run of the same tree
+# (docs/testing.md, "Where results go").
 if (( want_status )); then
   sha=$(git rev-parse --verify "$status_rev^{commit}") tree=$(git rev-parse "$status_rev^{tree}")
   if [[ -f $log_file ]] && awk -v t=$tree '$3 >= 2 && $4 == t && ($6 == "pass" || $6 == "flaky") { found = 1 } END { exit !found }' $log_file; then
     print "check: tier 2 passed for ${sha:0:10} (scripts/check.sh, $(awk -v t=$tree '$4 == t { d = $1 } END { print d }' $log_file))"
     exit 0
   fi
-  runs=$(gh run list --workflow ci.yml --commit $sha --event push --json conclusion,url,status -q '.[] | "\(.status) \(.conclusion) \(.url)"' 2>/dev/null || true)
-  if [[ $runs == *"completed success "* ]]; then
-    print "check: CI on dev passed for ${sha:0:10}"
-    exit 0
-  fi
   print -u2 "warning: no green tier-2 result for ${sha:0:10}."
-  if [[ -n $runs ]]; then
-    print -u2 "  CI on dev for this commit: ${runs//$'\n'/; }"
-    print -u2 "  A hosted failure is a filter, not a verdict: rerun what it lists on a test Mac."
-  fi
   print -u2 "  Run scripts/check.sh --merge on this commit (docs/testing.md)."
   exit 0
 fi

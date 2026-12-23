@@ -14,7 +14,7 @@ Xcode 27.2+, XcodeGen (`brew install xcodegen`) and `jq`. Every script runs from
 | `scripts/perf-gate.sh` | The perf tests (Perf test plan, Release). `--device` for the phone: the device gate, once at the end of a body of work, on the spare test iPhone. The simulator mode (the default) is trend only since 2026-12-04. Appends a row to `docs/perf-log.md`. See below. |
 | `scripts/install-duo.sh [--no-launch] [build]` | Release build for the device as "Plain Dev" (`dev.abrahamgonzalez.plainbrowser.dev`), installed beside the TestFlight app, never over it, then launch. `perf-gate.sh --device` uses the same id. Best effort: an install that fails (phone locked or unreachable) prints a note and exits 0; launch is skipped on a locked phone. `--no-launch` installs only. |
 | `scripts/matrix.sh [--quick\|--full] [--rows <ids>] [--out <dir>] [--host <name>\|--local] [-only-testing:<test>]` | The device matrix (`docs/device-matrix.md`): the capture tests, and the UI tests you name, on one simulator per screen class and setting from the Mac's set, one at a time; a contact sheet per screen in `<out>/sheets/`. Runs on the test Mac (`PLAIN_TEST_HOST`) when one is set; see "Test Macs". |
-| `scripts/ci.sh` | Not used since 2026-12-11: it pushed a `ci/**` branch to start a run on GitHub's hosted runners, and that push starts nothing now (`docs/testing.md`, "CI"). |
+| `scripts/ci.sh` | One job on a GitHub-hosted Mac. Only the queue's `actions` host calls it. See "GitHub Actions". |
 | `scripts/phone-check.sh [--out <dir>] [--no-reinstall]` | The phone check on the test iPhone, through the queue's `device` host: live motion, a held message's haptics, a countdown's Live Activity and the scanner's camera, each proven by the app's hardware counts. `scripts/testflight.sh` runs it beside every archive and stops the upload on a failure. Writes `<dir>/verdict` (pass, fail or away), then puts a normal Plain Dev back. See `docs/testing.md`, "The phone check". |
 | `scripts/phone-smoke.sh [--tap-in]` | The phone smoke: Messages' notification extension and countdowns on the spare test iPhone, from a scripted sender on the dev server, through the queue's `device` host. Before a Messages feature's first TestFlight. See `docs/testing.md`, "Phone smoke". |
 | `scripts/shot.sh <name>` | Screenshots every active display of the device into `build/shots/<name>-<display>.png` (the Duo's two, or a single-display iPhone's one). |
@@ -195,10 +195,25 @@ The test Macs need Xcode with the iOS 27.2 runtimes (and the Duo's), XcodeGen an
 
 ## GitHub Actions
 
-Not used for tests since 2026-12-11 (owner): tests run on the test Macs through the job queue.
-`.github/workflows/ci.yml` starts by hand only, and nothing should start it; `scripts/ci.sh` no
-longer starts a run. See `docs/testing.md`, "CI". `.github/workflows/uptime.yml` still asks the
-production addresses every 10 minutes from `main`.
+The queue's `actions` host runs a job on a GitHub-hosted Mac (what for: `docs/testing.md`, "CI").
+
+- **The line is here.** A job takes one of `PLAIN_ACTIONS_SLOTS` slots (1 to 4, default 4; the account
+  gets 5 Macs at once) on this Mac, in arrival order, one job per lane, and only then sends anything.
+  So use it from this Mac only.
+- **What goes up.** `scripts/ci.sh` pushes HEAD's tree as one commit with no parents and no person's
+  name to `ci/queue/<lane>`, then starts `.github/workflows/ci.yml` on that branch with the command.
+  It refuses a commit with `scripts/local.env` or the signing config, and a change or a command that
+  names a test machine or a phone.
+- **`main` stays as it is.** GitHub starts a workflow by hand only when `main` has a file of that name
+  with `workflow_dispatch`, but it runs the file of the branch, its inputs too. So keep the name
+  `ci.yml`.
+- **API calls.** One status call every 20 s until a Mac starts, then every 30 s, every minute after 10
+  minutes. Under 1,000 calls left in the hour, no job starts.
+- **Cleaning up.** A client that ends cancels its run and deletes its branch, also when it is killed
+  (the queue's watchdog does it). Each job first clears what dead clients left, and failures over 2
+  days old. It touches only `ci/queue/` branches and their runs.
+
+`.github/workflows/uptime.yml` asks the production addresses every 10 minutes from `main`.
 
 ## Device setup
 

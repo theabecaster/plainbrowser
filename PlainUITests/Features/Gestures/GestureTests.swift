@@ -532,20 +532,24 @@ final class GestureTests: XCTestCase {
         app.waitForPage("Long Read")
         let heading = app.webViews.staticTexts["Long Read"].firstMatch
         let window = app.windows.firstMatch
+        let rest = heading.frame.minX
         let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 1, dy: 0))
         edge.press(
-            forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)),
+            forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)),
             withVelocity: .slow, thenHoldForDuration: 0.4
         )
         XCTAssertTrue(app.waitForNote("swipeEndLost", after: 0, timeout: 5), "the swipe's end reached the app")
-        // Still held as Plain is left: the page has not gone back to its place. No touch before
-        // this, because the next one can end this swipe by itself (it takes every new touch), and
-        // the return would then prove nothing. The two tests below show the frozen page.
-        XCTAssertGreaterThan(heading.frame.minX, window.frame.width * 0.1, "the swipe still holds the page as Plain is left")
+        // Still held as Plain is left: the page is off its place. No touch before this: one can end
+        // this swipe while Plain is in front (it takes every new touch), and the return would then
+        // prove nothing.
+        XCTAssertGreaterThan(heading.frame.minX, rest + 10, "the swipe still holds the page as Plain is left")
         leaveAndSettle(app)
-        XCTAssertLessThan(heading.frame.minX, window.frame.width * 0.1, "the page is back in its place after the return")
+        XCTAssertEqual(heading.frame.minX, rest, accuracy: 2, "the page is back in its place after the return")
         // The bar first: a scroll tucks it away, and a tap then only brings it back.
         checkBarWorks(app, "the bar after the return")
+        // The page's own gestures had the lost touch too, and UIKit keeps it for them until the next
+        // touch on the page ends: that one can do nothing. Without the reset none does.
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).tap()
         checkScroll(of: heading, at: CGVector(dx: 0.4, dy: 0.65), in: window, moves: true, "the page after the return")
         // The top bar's strip, where the screen has one: the opener's tab comes at a tap.
         let strip = app.otherElements["tabStrip"].descendants(matching: .any).matching(identifier: "stripTab")

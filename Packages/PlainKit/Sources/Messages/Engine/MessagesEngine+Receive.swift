@@ -597,8 +597,6 @@ extension MessagesEngine {
                 let parkedOwn = s.own
                 let parkedShownName = ownShownName
                 let parkedNow = nowMs
-                let parkedActive = active
-                let parkedVisibleConv = visibleConversation
                 let parkedWaits = waitsSQL()
                 let parkedTeam = config.plainTeam
                 let parkedTeamKey = config.plainTeamKey
@@ -623,7 +621,7 @@ extension MessagesEngine {
                             if !parked.isEmpty, let own = parkedOwn {
                                 let ctx = ApplyContext(
                                     own: own, ownShownName: parkedShownName, now: parkedNow,
-                                    visible: parkedActive && parkedVisibleConv == conversation, waits: parkedWaits, keys: batchKeys,
+                                    waits: parkedWaits, keys: batchKeys,
                                     countdownAccountTag: batchCountdownAccountTag,
                                     plainTeam: parkedTeam, plainTeamKey: parkedTeamKey, teamLogGate: parkedGate
                                 )

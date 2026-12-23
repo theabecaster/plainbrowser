@@ -36,8 +36,7 @@
 2 Packages/PlainKit/Tests/FeatureUITests/SiteCommentMentionFieldTests.swift
 6 Packages/PlainKit/Tests/FeatureUITests/SiteCommentsModelTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/TeamChatStatesTests.swift
-4 Packages/PlainKit/Tests/FeatureUITests/TeamChatTests.swift
-1 Packages/PlainKit/Tests/FeatureUITests/UpdateIntroTests.swift
+3 Packages/PlainKit/Tests/FeatureUITests/TeamChatTests.swift
 1 Packages/PlainKit/Tests/IntelligenceTests/HiddenBrowsingTests.swift
 8 Packages/PlainKit/Tests/IntelligenceTests/SummaryRunTests.swift
 5 Packages/PlainKit/Tests/ListenTests/ListenPlayerTests.swift
@@ -73,6 +72,7 @@
 2 Packages/PlainKit/Tests/MessagesTests/NotLostTests.swift
 4 Packages/PlainKit/Tests/MessagesTests/NotificationDelegateTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/NotificationPictureTests.swift
+1 Packages/PlainKit/Tests/MessagesTests/OnScreenReadTests.swift
 3 Packages/PlainKit/Tests/MessagesTests/PendingRequestSendTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/PinOrderTests.swift
 1 Packages/PlainKit/Tests/MessagesTests/ProfilePhotoTests.swift
@@ -105,6 +105,7 @@
 3 Packages/PlainKit/Tests/ShellUITests/ConversationStateCostTests.swift
 3 Packages/PlainKit/Tests/ShellUITests/FeatureTipsTests.swift
 1 Packages/PlainKit/Tests/ShellUITests/MessagesAdapterTests.swift
+2 Packages/PlainKit/Tests/ShellUITests/MessagesReadingTests.swift
 1 Packages/PlainKit/Tests/ShellUITests/PagePopoverMotionTests.swift
 2 Packages/PlainKit/Tests/ShellUITests/PrivateFlowWalkTests.swift
 7 Packages/PlainKit/Tests/ShellUITests/PrivateShieldListTests.swift
@@ -114,7 +115,7 @@
 2 Packages/PlainKit/Tests/SoundtrackTests/SoundtrackPlayerTests.swift
 1 Packages/PlainKit/Tests/StorageTests/HistoryTests.swift
 1 Packages/PlainKit/Tests/SystemIntegrationTests/ShareSavesTests.swift
-3 Packages/PlainKit/Tests/SystemIntegrationTests/SystemSyncTests.swift
+1 Packages/PlainKit/Tests/SystemIntegrationTests/SystemSyncTests.swift
 2 Packages/PlainKit/Tests/TabGalleryUITests/SideTabsViewTests.swift
 5 Packages/PlainKit/Tests/TabGalleryUITests/TabGalleryFeelTests.swift
 16 Packages/PlainKit/Tests/TabGalleryUITests/TabGalleryViewTests.swift
@@ -122,7 +123,7 @@
 4 Packages/PlainKit/Tests/WebEngineTests/AutoFillTests.swift
 5 Packages/PlainKit/Tests/WebEngineTests/BlockedLoadsTests.swift
 10 Packages/PlainKit/Tests/WebEngineTests/CompletenessTests.swift
-14 Packages/PlainKit/Tests/WebEngineTests/ContentModeTests.swift
+13 Packages/PlainKit/Tests/WebEngineTests/ContentModeTests.swift
 22 Packages/PlainKit/Tests/WebEngineTests/DarkPagesTests.swift
 2 Packages/PlainKit/Tests/WebEngineTests/DownloadListTests.swift
 2 Packages/PlainKit/Tests/WebEngineTests/EdgeCaseTests.swift

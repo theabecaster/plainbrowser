@@ -400,7 +400,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         }
         return true
     }
-    public func setVisible(_ visible: Bool, conversation: UUID) {
+    public func setVisible(_ visible: Bool, conversation: UUID, screen: UUID) {
         if visible { markRead(conversation) }
         if visible, typingPlays, typingPlay[conversation] == nil { playTyping(in: conversation) }
         if visible, seenPlays, conversation == Conversation.runClub, seenPlay == nil { playSeen() }

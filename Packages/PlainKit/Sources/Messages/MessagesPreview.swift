@@ -998,7 +998,7 @@ actor PreviewBackend: MessagesBackend {
         publishLists()
     }
 
-    func setVisible(_ visible: Bool, conversationID: String) {
+    func setVisible(_ visible: Bool, conversationID: String, order: Int?) {
         #if DEBUG
         visibilityCallsForTests.append((visible, conversationID))
         #endif

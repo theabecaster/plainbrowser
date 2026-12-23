@@ -307,7 +307,8 @@ protocol MessagesBackend: Sendable {
     func setDraft(_ text: String, mentions: [OutgoingMention], conversationID: String) async
     func markRead(conversationID: String) async
     /// The conversation is on screen (or left it): reads follow, and the server holds its pushes.
-    func setVisible(_ visible: Bool, conversationID: String) async
+    /// `order` counts what was said, over all conversations: an older word never undoes a newer.
+    func setVisible(_ visible: Bool, conversationID: String, order: Int?) async
     /// The composer has text the person is writing (call on every change), or no longer does.
     /// The engine decides when a signal goes (`TypingRules`), and to whom.
     func setTyping(_ typing: Bool, conversationID: String) async

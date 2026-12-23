@@ -401,7 +401,13 @@ final class AccountSession {
     /// Reports being posted now, by id: the sheet's send and a flush never post the same one.
     var reportsInFlight: Set<ID16> = []
     var visibleTask: Task<Void, Never>?
-    var visibleConversation: ID16?
+    /// The conversations on screen (two windows, a pane and a held notice), the last shown last.
+    var visibleConversations: [ID16] = []
+    /// The newest word on each conversation's place on screen (`setVisible`): an older one that
+    /// comes after it changes nothing.
+    var visibleOrder: [ID16: Int] = [:]
+    /// Conversations whose read the disk refused: marked again while they show.
+    var readOwed: Set<ID16> = []
     /// What the last snapshot written for the extensions was made from (its trust generation,
     /// the conversations' order, the blocks); nil writes the next one whatever it holds.
     var snapshotInputs: SnapshotInputs?

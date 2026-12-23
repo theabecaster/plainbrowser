@@ -947,12 +947,13 @@ public final class MessagesService {
         Task { await backend.setDraft(text, mentions: mentions, conversationID: conversationID) }
     }
 
-    /// Call when a conversation comes on screen and when it leaves. While visible, what arrives
-    /// is read at once and the server holds its pushes.
+    /// Call each time a conversation comes on screen and when it leaves. Coming, it is read; while
+    /// visible, what arrives is read at once and the server holds its pushes.
     public func setVisible(_ visible: Bool, conversationID: String) {
         if visible { visibleConversations.insert(conversationID.lowercased()) } else { visibleConversations.remove(conversationID.lowercased()) }
-        if visible { visibleConversationID = conversationID } else if visibleConversationID == conversationID { visibleConversationID = nil }
-        Task { await backend.setVisible(visible, conversationID: conversationID) }
+        if visible { visibleConversationID = conversationID } else if visibleConversationID == conversationID { visibleConversationID = visibleConversations.first }
+        visibleOrder += 1
+        Task { [visibleOrder] in await backend.setVisible(visible, conversationID: conversationID, order: visibleOrder) }
     }
 
     /// Moves with every change of messages: the countdowns' reminder pass observes it.
@@ -961,6 +962,7 @@ public final class MessagesService {
     /// The conversation on screen now, if any: a countdown's reminder is not shown over its own chat
     /// (chat-timer-plan §5.2), where the bubble's "Now" says it.
     @ObservationIgnored public private(set) var visibleConversationID: String?
+    @ObservationIgnored private var visibleOrder = 0
     /// Every conversation on screen, one a window.
     @ObservationIgnored private var visibleConversations: Set<String> = []
     public func isVisible(_ conversationID: String) -> Bool { visibleConversations.contains(conversationID.lowercased()) }

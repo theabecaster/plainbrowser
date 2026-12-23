@@ -111,6 +111,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     isolated deinit {
         endLease()
+        // UIKit never said it left: a screen that is gone shows nothing.
+        if toldVisible { model.setVisible(false, conversation: conversationID, screen: leaseID) }
         #if DEBUG
         stopStillWatch()
         stopSendWatch(publish: false)
@@ -841,12 +843,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         MessagesObservation.track(self) { [weak self] in self?.modelChanged() }
         // Uploads and downloads move their rings only: nothing is measured again.
         MessagesObservation.track(self) { [weak self] in self?.updateTransfers() }
+        watchWindow()
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         header.crossfade(with: transitionCoordinator, appearing: true)
         isInNavigation = true
+        isWindowAway = false
         updateVisibility()
         reloadDraft()
         // Plain Team: its key and the kill switch are read again when the chat shows (§8.6).
@@ -933,13 +937,38 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     private var isInNavigation = false
+    /// The window went to the background: with two, the other keeps Plain active, and nobody reads
+    /// this one.
+    private var isWindowAway = false
+    private var toldVisible = false
+
+    /// What the model hears: on screen, in a window that is too.
+    private func tellVisible() {
+        let shows = isVisible && !isWindowAway
+        guard shows != toldVisible else { return }
+        toldVisible = shows
+        model.setVisible(shows, conversation: conversationID, screen: leaseID)
+    }
+
+    /// Both ways back count: a missed one would leave the chat unread on screen.
+    private func watchWindow() {
+        for name in [UIScene.didEnterBackgroundNotification, UIScene.willEnterForegroundNotification, UIScene.didActivateNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(windowMoved), name: name, object: nil)
+        }
+    }
+
+    @objc private func windowMoved(_ notification: Notification) {
+        guard let scene = viewIfLoaded?.window?.windowScene, scene === notification.object as? UIScene else { return }
+        isWindowAway = notification.name == UIScene.didEnterBackgroundNotification
+        tellVisible()
+    }
 
     /// The model reads what arrives at once only while the conversation really shows.
     private func updateVisibility() {
         let visible = isInNavigation && isSurfaceShown
         guard visible != isVisible else { return }
         isVisible = visible
-        model.setVisible(visible, conversation: conversationID)
+        tellVisible()
         // Off screen, a scroll is over (UIKit may never report its end). Back on screen, one whose
         // end UIKit never reported is over too. Where it rests decides the place.
         if !visible { fingerOn = false }

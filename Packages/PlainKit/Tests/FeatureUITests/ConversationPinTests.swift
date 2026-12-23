@@ -1,5 +1,6 @@
 #if os(iOS)
 import BrowserCore
+import DesignSystem
 import Foundation
 import Testing
 import UIKit
@@ -267,6 +268,12 @@ import UIKit
         let last = try #require(controller.rows.last?.id)
         var video = ChatMessage(id: MessagesFixtureModel.id(71_120), sender: me, isOwn: true, text: "", date: Date(), delivery: .sending)
         video.media = [ChatMedia(id: "\(video.id.uuidString)/0", index: 0, kind: .video, aspect: 0.5625, durationSeconds: 22)]
+        // Read as the rows show: the move lasts a moment only.
+        var leaving: [ChatTimeline.RowID: CGFloat] = [:]
+        controller.onRowsShownForTests = { shown in
+            if leaving.isEmpty { leaving = shown.leavingRowsForTests.mapValues(\.center.y) }
+        }
+        defer { controller.onRowsShownForTests = nil }
         screen.model.replaceHistory(screen.model.messages(in: conversation) + [video], in: conversation)
         try await settle(screen, until: lastRowIs(video.id))
         let shift = screen.list.contentOffset.y - before
@@ -278,9 +285,9 @@ import UIKit
         }
         #expect(shift > 0 && !gone.isEmpty, "\(describe(screen))")
         #expect(controller.rows.contains { $0.id == last })
-        #expect(Motion.prefersCrossfade || Set(controller.leavingRowsForTests.keys) == Set(gone.map { controller.rows[$0].id }))
-        for (id, view) in controller.leavingRowsForTests {
-            #expect(view.center.y == controller.rows.firstIndex { $0.id == id }.flatMap { controller.layout.frame(at: $0)?.midY })
+        #expect(Motion.prefersCrossfade || Set(leaving.keys) == Set(gone.map { controller.rows[$0].id }))
+        for (id, place) in leaving {
+            #expect(place == controller.rows.firstIndex { $0.id == id }.flatMap { controller.layout.frame(at: $0)?.midY })
         }
         // A message covered meanwhile takes them away at once.
         controller.dropLeavingRows()

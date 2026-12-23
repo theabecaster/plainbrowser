@@ -17,6 +17,7 @@ Plain follows the interface style of Pteron, the owner's iOS remote for Rex: few
 - Every row is a choice the user understands and would want to make, or a place that belongs to the app rather than to a page or a tab (AutoFill's saved items, the 30-day Privacy Report, Import, About). Places that act on pages or tabs live there, not here: History, Reading List, Favorites, Downloads and Archived Tabs are in the page sheet, the tabs and the switcher.
 - **No explanatory footers; state the feature; a line only when the user must act** (owner, 2026-12-09: "just provide the feature; if the user wants all that info they can go to the privacy policy"). A screen is its title, its controls and its field labels. No footer says how a feature works, where data is kept, what syncs, what asks for Face ID or what Plain never does: the privacy policy holds that, and a sentence the user did not ask for plants doubt. A line shows only when the user must act or cannot act: an error ("Check the card number."), or a blocked state, said in one short line and only in that state ("Set a passcode to save cards."). A value that needs a sentence to explain it gets a clearer name, not a footer ("After 1 Week" under Archive Tabs). Never an "i" button or an info sheet unless a state cannot be understood without it. A control that loses the words around it keeps its meaning for VoiceOver in its own label or hint.
 - Labels are Title Case nouns ("Search Engine", "Clear History and Data").
+- **Paper lists** (every sheet with cards, not only Settings): `paperList()` on the `List`, `paperRows()` or `placeMarkRow` on its rows. One card color, 16 pt over the first card, 24 pt between cards; never a gap of a screen's own. A row with a symbol is a `GlyphRow`, `SettingsLabel`, `ValueLabel` or, when it picks from a menu, `ChoiceRow`, so a wrapped value starts under the name, not under the symbol. In a list as narrow as a side pane a row's time follows its address, and the title has the whole width (`TimedRowLabel`). A sheet's title is centered; one too wide for that takes the free room beside it, then shrinks, and only then is cut.
 - A row that can't act on this screen is left out, with no line saying why (Tab Layout on a screen too narrow for a tab list; lead's design read, 2026-12-16). Its value is kept and the row comes back where it applies.
 
 **Fixed choices.** Every value Plain decides instead of asking lives in one file of named constants, with a short comment saying why (`BrowserCore/FixedChoices.swift`). Examples: blocking is always on, cookie banners are rejected, translation is on the device, PDFs are Letter or A4 by region, haptics follow iOS (System Haptics, no switch of Plain's, except the haptic music of the intro and of Plain's places, which the music glyph turns off with the music on the screens it plays on), text follows Dynamic Type, the archive default is a day and archived tabs leave after 30 days, Appearance starts on System, and no page appearance is chosen (every site as made).
@@ -162,7 +163,14 @@ Every text field lays out on every screen Plain supports with the keyboard up
   or more stack as cards (Messages since iOS 17) that a sideways swipe goes through and a tap
   opens as a grid. A tap on a photo zooms it out of its bubble into the viewer (ui-motion §4.1),
   which pages through the conversation's photos and videos, pinches, double-taps, and swipes down
-  back into the bubble. Files are bubbles with their icon, name and size, opened in Quick Look.
+  back into the bubble. A video opened by a tap plays by itself. The user's own plays from the
+  moment its bubble is there, whatever its send does: the sending ring is small, in the bottom
+  trailing corner before the length, and only a tap on it cancels. Files are bubbles with their
+  icon, name and size, opened in Quick Look.
+- **A photo or video picked in Files goes as what it is** (2026-12-22): by its content, the photo
+  picker's way. What Plain can't show, an animated GIF, a picture of several pages, RAW and
+  Photoshop files stay files. A photo or video that came as a file keeps its row, and a tap opens
+  it in the same viewer. What a tap loads opens once it is here, if the person is still looking.
   Plain never asks to read the photo library: the system picker hands copies over, and Save adds
   with add-only access.
 - **A shared post opens over the chat, not in a tab (2026-12-07, owner: "a sort of web view that
@@ -367,6 +375,27 @@ Every text field's Return says what it does and does it, as iOS users expect:
   New Tab hides on the start screen, which is already a new tab. A New Tab whose field the user
   closes untouched goes back to the page it came from (docs/research/new-tab.md).
 
+### The toast (2026-12-22, one-toast)
+
+One look for every short message: `ToastView` in DesignSystem, for the page, the switcher, the Passport,
+Site Comments and Messages. Never a second one.
+
+- **Look:** a paper capsule with a hairline and a soft shadow; private tabs use the private paper. In
+  the dark it is a step lighter than a card (`Palette.surface`, edge `Palette.cardEdge`), so it stands out over
+  a chat's bubbles. With Increase Contrast the hairline is a full point.
+- **Place:** at the bottom, in the middle of what it belongs to (the page, the pane, the sheet), 8 pt
+  above the lowest control there, else above the safe area. Over the open search, above the keyboard, in the middle of its panel. The top belongs to incoming messages.
+- **Width:** its words, at most the room less 16 pt a side, and 420 pt. Words are never cut, except a
+  long file name, in its middle, so its ending shows.
+- **Time:** 4 s; 8 s when it asks for a decision, says what to do, or tells of something Plain did
+  unasked that took things out of view (archived tabs). A closed account stays until
+  touched; "Saving as PDF…" stays while it saves. A finger on it, or its menu, holds it.
+- **Words:** one short sentence with no full stop; a full stop only between two sentences and after the
+  second (owner, 2026-12-22).
+- **One button at most.** At the accessibility sizes it stands under the words.
+- **Motion:** it rises 12 pt and leaves 8 pt down. When another takes its place the old words go, the
+  capsule takes its new shape, then the new words come. A swipe down sends it away.
+
 ## State rules
 
 - Every control earns its place in the current state. The full matrix, with the reason for every
@@ -474,7 +503,7 @@ Every text field's Return says what it does and does it, as iOS users expect:
   again. Open Anyway remembers the site; its ads and trackers stay blocked.
   They name the real cause: "Cellular data is off for Plain." is not "You're offline."
   An address the person typed whose site can't be found is never left on "Plain can't find this
-  site.": Plain goes to the site meant ("Went to developer.apple.com instead."),
+  site.": Plain goes to the site meant ("Went to developer.apple.com instead"),
   offers it ("Plain can't find “developer.apple.co”." / "Did you mean", the sites, Search for
   "developer.apple.co", Try Again), or searches ("Can't find plaintest.com. Searched instead.").
 - A summary that can't be written says so in one line of Plain's (`SummaryFailure`), never the
@@ -505,8 +534,8 @@ Every text field's Return says what it does and does it, as iOS users expect:
   "<Feature> is restricted" (Apple's word in Screen Time). The toast's button is "Settings"; a page's button,
   which has room, is "Open Settings".
 - A link to another app's scheme asks "Open this link in another app?" (Cancel, Open). It names
-  no app: Plain cannot know which app would open. When nothing opens: "Couldn't open this link."
-  A post card's Open in App with no app: "No app opened this link." (docs/research/app-links.md).
+  no app: Plain cannot know which app would open. When nothing opens: "Couldn't open this link"
+  A post card's Open in App with no app: "Couldn't open this link" (docs/research/app-links.md).
 - An item captioned under its symbol uses the same short caption everywhere it shows (the page menu's rows and the start screen's shortcuts: "Private Tab", "Reopen Tab", "Archive"), with the full name for VoiceOver.
 - The same action has the same symbol everywhere: Copy Link is `link`, Share `square.and.arrow.up`, Close Tab `xmark`.
 - The private lock uses Safari's words: "Private Browsing is Locked", and a button that names what will ask: "Unlock with Face ID", "Unlock with Touch ID", "Unlock with Optic ID", or "Unlock" when only the passcode can (read on the device at lock time, never from the model). Its glyph is the system's: `faceid`, `touchid`, `opticid`, `lock.fill`. Its button is a Horizon capsule on Night, the private side's filled look (the switcher's Private side), not the Lagoon accent. docs/state-rules.md, "Private lock".

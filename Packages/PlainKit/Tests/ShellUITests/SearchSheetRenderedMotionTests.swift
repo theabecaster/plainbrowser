@@ -1,0 +1,143 @@
+#if os(iOS)
+import BrowserCore
+@_spi(Testing) import DesignSystem
+import Foundation
+@testable import ShellUI
+import Storage
+import Testing
+import UIKit
+@testable import WebEngine
+
+/// The tap on the address bar: the keyboard starts in the middle of the field's growth and holds
+/// the main thread, so the growth is the render server's (docs/ui-motion.md).
+@MainActor @Suite(.serialized) struct SearchSheetRenderedMotionTests {
+    /// `page`: a page is open, not the empty tab.
+    @Test(arguments: [
+        (CGSize(width: 390, height: 844), false), (CGSize(width: 951, height: 669), false),
+        (CGSize(width: 951, height: 669), true),
+    ])
+    func theOpenIsPlayedAndLayoutLeavesItAlone(size: CGSize, page: Bool) async throws {
+        guard !Motion.prefersCrossfade else { return }
+        let (browser, window) = try Self.host(size: size)
+        defer { Self.close(browser, in: window) }
+        if page {
+            _ = await browser.session.tabs.restoreSession()
+            browser.tabsUI.isLaunchDone = true
+            let tab = browser.session.tabs.newTab(url: try #require(URL(string: "https://example.invalid/")), isPrivate: false)
+            browser.show(tab)
+            browser.view.setNeedsLayout()
+            browser.view.layoutIfNeeded()
+        }
+
+        browser.applyEditingLayout(true, animated: true)
+        // Laid out open, drawn at rest, until the keyboard is on its way.
+        #expect(browser.sheetUI.driver.isHeld && !browser.sheetUI.isPlaying)
+        #expect(browser.sheetUI.driver.value == 0)
+        NotificationCenter.default.post(name: UIResponder.keyboardWillShowNotification, object: nil)
+        #expect(!browser.sheetUI.driver.isHeld && browser.sheetUI.isPlaying)
+        let key = "plain.rendered.transform"
+        // Under a top bar the pill rests where it opens, page or none: nothing moves it there.
+        let rest = try #require(browser.sheetUI.rest)
+        let moves = rest != browser.sheetUI.open
+        #expect(moves == (browser.sheetUI.style == .sheet), "from \(rest) to \(browser.sheetUI.open)")
+        #expect(
+            (browser.pill.layer.animation(forKey: key) != nil) == moves,
+            "the pill's move is keyframes: from \(rest) to \(browser.sheetUI.open)"
+        )
+        #expect(browser.pill.transform == .identity, "the pill stands where it ends")
+        // Whatever moves or fades is played: one layer that does stands for them all.
+        let layers = browser.sheet.movingLayers + browser.pill.movingLayers
+        let all: [(CALayer, String)] = layers.compactMap { layer in
+            guard let key = layer.animationKeys()?.first(where: { $0.hasPrefix("plain.rendered.") }) else { return nil }
+            return (layer, key)
+        }
+        let (played, playedKey) = try #require(all.first)
+        let before = try #require(played.animation(forKey: playedKey))
+        // A layout pass mid-motion (the keyboard brings several) touches none of it.
+        browser.view.setNeedsLayout()
+        browser.view.layoutIfNeeded()
+        #expect(played.animation(forKey: playedKey) === before)
+
+        // The card stands at its end, but a touch means what is drawn: a phone's card has hardly
+        // left the bottom, so the place it goes to is still the page (a tap there closes).
+        CATransaction.flush()
+        if browser.sheetUI.style == .sheet {
+            let sheet = browser.sheet
+            let spot = CGPoint(x: sheet.placedCard.midX, y: sheet.placedCard.minY + 90)
+            let drawn = try #require(sheet.movingLayers.first.flatMap(RenderedMotion.drawnFrame(of:)))
+            #expect(drawn.minY > spot.y, "still on its way")
+            #expect(sheet.hitTest(spot, with: nil) === sheet)
+            // The field too: it is not yet where it ends.
+            let row = browser.barRow, pill = browser.pill
+            let end = row.convert(CGPoint(x: pill.bounds.midX, y: pill.bounds.midY), from: pill)
+            let field = try #require(RenderedMotion.drawnFrame(of: pill.layer))
+            #expect(!field.contains(end), "still on its way")
+            #expect(row.hitTest(end, with: nil)?.isDescendant(of: pill) != true)
+            let seen = CGPoint(x: field.midX, y: field.midY)
+            if row.bounds.contains(seen) { #expect(row.hitTest(seen, with: nil)?.isDescendant(of: pill) == true) }
+        }
+
+        // Turned around: a new motion from where it is, to the resting pill.
+        browser.applyEditingLayout(false, animated: true)
+        #expect(browser.sheetUI.driver.target == 0)
+        browser.sheetUI.driver.complete()
+        #expect(!browser.sheetUI.isPlaying)
+        #expect(!browser.sheetUI.isLaidOutOpen)
+        #expect(browser.pill.transform == .identity)
+        #expect(browser.pill.layer.animation(forKey: key) == nil)
+    }
+
+    /// A hardware keyboard, or a notice that never comes: the opening starts by itself, ends, and
+    /// leaves nothing on the layers.
+    @Test func withoutAKeyboardNoticeTheOpenStartsAndEndsByItself() throws {
+        guard !Motion.prefersCrossfade else { return }
+        let (browser, window) = try Self.host(size: CGSize(width: 390, height: 844))
+        defer { Self.close(browser, in: window) }
+        let ui = browser.sheetUI
+        browser.applyEditingLayout(true, animated: true)
+        browser.focusUI.microphoneWaits = true
+        #expect(ui.driver.isHeld)
+        let before = CACurrentMediaTime()
+        ui.driver.stepForTesting(by: 0)
+        #expect(!ui.driver.isHeld && ui.isPlaying, "the first frame gives it its start")
+        #expect(ui.driver.startsAt >= before + Motion.searchSheetLongestWait)
+        #expect(ui.driver.startsAt <= CACurrentMediaTime() + Motion.searchSheetLongestWait)
+        #expect(ui.driver.value == 0)
+        ui.driver.stepForTesting(by: 5)
+        #expect(!ui.driver.isRunning && ui.driver.value == 1 && !ui.isPlaying)
+        #expect(!browser.focusUI.microphoneWaits, "what waited for the end of the motion comes")
+        let left = (browser.sheet.movingLayers + browser.pill.movingLayers).flatMap { $0.animationKeys() ?? [] }
+        #expect(!left.contains { $0.hasPrefix("plain.rendered.") })
+    }
+
+    private static func host(size: CGSize) throws -> (BrowserViewController, UIWindow) {
+        let database = try AppDatabase.inMemory()
+        let stores = AppStores(database: { database }, profileData: ProfileDataLocation(directory: nil))
+        let session = BrowserSession(database: { database }, stores: stores, tabStates: nil)
+        let data = LiveAddressBarData()
+        let browser = BrowserViewController(
+            session: session, data: data, sheets: FeatureSheets(addressBar: data), launch: .search, onLaunchReady: {}
+        )
+        let sizeClass: UIUserInterfaceSizeClass = size.width > 600 ? .regular : .compact
+        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        window.traitOverrides.horizontalSizeClass = sizeClass
+        window.traitOverrides.verticalSizeClass = .regular
+        // The launch does not take the keyboard: the test opens the field itself.
+        browser.pill.textField.isEnabled = false
+        window.rootViewController = browser
+        window.makeKeyAndVisible()
+        window.updateTraitsIfNeeded()
+        window.layoutIfNeeded()
+        browser.applyEditingLayout(false, animated: false)
+        browser.view.layoutIfNeeded()
+        return (browser, window)
+    }
+
+    private static func close(_ browser: BrowserViewController, in window: UIWindow) {
+        browser.sheetUI.driver.stop()
+        browser.pill.textField.resignFirstResponder()
+        window.isHidden = true
+        window.rootViewController = nil
+    }
+}
+#endif

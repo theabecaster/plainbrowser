@@ -25,6 +25,25 @@ New items go under "Open" or "New".
 
 ## New
 
+### Tab switcher zoom (2026-12-22, switcher-no-pane)
+
+Both are older than that lane and the same with or without a side pane: read in the code, seen in
+its film of the open Duo (light), not filmed on `dev`.
+
+- **A gray second copy of the page while the switcher closes by a tap:** for about ten frames the
+  live page shows through beside the landing card. Cause: `TabGalleryTransition.apply` fades the
+  blurred backdrop over the last third of the way (`setBackdropFade(t * 3)`), which holds only when
+  a finger sets the pose frame by frame. A tap sets the end value once, inside the zoom's spring,
+  so the backdrop fades over the whole way, and a half-faded blur no longer blurs. Fix: give the
+  backdrop its own late fade in the tap run, as the bars have (`Motion.galleryChromeLeave`), and
+  move the even ground beside a pane (`placeSwitcherGround`) with it.
+- **A card with no picture opens as an empty white sheet:** its card shows the site's icon, title
+  and host on paper, but `BrowserViewController.cardPicture` draws only a stored picture and falls
+  back to plain `Palette.surface`; the live page under it is blank too until it has painted. Seen
+  with tabs that were put to sleep before they had a picture. Fix, in two steps: one view for the
+  card's face, taken out of `TabCardView` (`siteCard`) and drawn by both; then hold it over the
+  page until its first paint with the existing `PictureHold`.
+
 ### Motion (2026-12-21, motion-audit)
 
 - **One still frame after a release:** a page let go in a swipe stands still for one frame (8 ms at
@@ -138,10 +157,6 @@ New items go under "Open" or "New".
   (docs/ui-motion.md §3). Fix: give the collapse the cover's rise, shrink and fade over the
   remaining page, transform and opacity only, with a crossfade under Reduce Motion. Found by Codex
   review round 1.
-- **The "Tab closed / Reopen" toast wraps "Tab closed" onto two lines on the iPhone SE at Large
-  text.** Seen in the tab-close frame strips on `se` after a close; it predates this lane, which
-  does not touch `ShellToast` or its strings. Fix: fit the label on one line, by a tighter layout
-  or a shorter string, without truncating Reopen.
 - **Frame-strip captures under Reduce Motion never go idle at `-PlainAnimationSpeed 0.05`.** On
   the `17-motion` matrix row, every XCUITest idle wait in `TabCloseCaptureTests` ran its full
   ~120 s (the long press at 14 s, the Close Tab tap at 136 s, the next tap at 267 s), and the test
@@ -623,3 +638,8 @@ Kept for the record, not to pick up: nothing here can be done with what the plat
   back gets "No messages to report." and Block, as a member whose only message is that far back
   already did (ugc-report-block). Fix: the engine finds the member's latest reportable item
   (message or group line, evidence kept) whatever the window, and the sheet lists it.
+
+- **A rotation or fold in the 0.3 s of the search sheet's opening** (field-focus-motion review,
+  2026-12-23, open; the same before that change): where the pill rests is measured once, as the
+  opening starts, so the rest of that one motion runs from the old screen's place. It ends right, and
+  the close measures again. Fix: `layOutSearchSheet` measures again while opening, as while closing.

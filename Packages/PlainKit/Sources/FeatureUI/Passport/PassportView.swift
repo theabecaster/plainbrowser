@@ -106,7 +106,7 @@ public struct PassportView: View {
             }
         }
         .tint(Style.accent)
-        .overlay(alignment: .bottom) { toast }
+        .toast($coordinator.toast)
         .sheet(item: $coordinator.found) { model in
             FoundCardView(model: model, coordinator: coordinator, n: nil)
         }
@@ -138,26 +138,6 @@ public struct PassportView: View {
         }
         // One of Plain's places once signed in; the sign-up has the intro's score.
         .accessibilityIdentifier("passport")
-    }
-
-    @ViewBuilder private var toast: some View {
-        if let toast = coordinator.toast {
-            HStack(spacing: Spacing.s) {
-                Text(toast.message).font(.subheadline).foregroundStyle(Color(uiColor: Palette.textPrimary))
-                if toast.opensSettings {
-                    Button("Settings") { coordinator.openSettings() }
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color(uiColor: Palette.accentOnGlass))
-                        .accessibilityIdentifier("passportToastButton")
-                }
-            }
-            .padding(.horizontal, Spacing.l)
-            .frame(minHeight: Metrics.tapTarget)
-            .glassEffect(.regular.interactive(), in: .capsule)
-            .padding(.bottom, Spacing.xl)
-            .transition(.opacity.combined(with: .offset(y: 8)))
-            .accessibilityIdentifier("passportToast")
-        }
     }
 }
 
@@ -406,13 +386,12 @@ struct PassportHomeView: View {
                     Section {
                         if home.setup == nil {
                             NavigationLink(value: PassportCoordinator.Route.addFriends) {
+                                let requests = home.incomingRequests.count
                                 disclosing {
-                                    LabeledContent {
-                                        if !home.incomingRequests.isEmpty {
-                                            Text("\(home.incomingRequests.count)").monospacedDigit()
-                                                .accessibilityLabel(AddFriendsWording.requestCount(home.incomingRequests.count))
-                                        }
-                                    } label: { row(AddFriendsWording.title, Glyph.addFriend.rawValue) }
+                                    ValueLabel(
+                                        AddFriendsWording.title, value: requests == 0 ? nil : "\(requests)",
+                                        spokenValue: AddFriendsWording.requestCount(requests), glyph: Glyph.addFriend.rawValue
+                                    )
                                 }
                             }
                             .navigationLinkIndicatorVisibility(.hidden)
@@ -453,7 +432,7 @@ struct PassportHomeView: View {
                                     PassportNotifications.openSettings()
                                 }
                             } label: {
-                                LabeledContent { Text(value) } label: { row(String(localized: "Notifications"), "bell") }
+                                ValueLabel(String(localized: "Notifications"), value: value, glyph: "bell")
                             }
                             .accessibilityIdentifier("passportNotifications")
                             // The same place as the privacy rows' Notifications, when they leave it
@@ -476,7 +455,6 @@ struct PassportHomeView: View {
                     }
                     .accessibilityIdentifier("passportSignOut")
                     .disabled(leavesDisabled)
-                    // Its own paper (`placeMarkRow`), in place of the section's.
                     .placeMarkRow("passport.signOut")
                     .paperRows()
                     // Outside `.disabled`, so the question never takes the row's disabled state; on a
@@ -528,8 +506,8 @@ struct PassportHomeView: View {
                     .padding(.top, Spacing.xl * 2)
                     .padding(.bottom, Spacing.l)
                 }
-                // Sign Out draws its own paper (`placeMarkRow`).
             }
+            .paperListSpacing()
             // Each confirmation hangs on the control that asked (Sign Out's row, Delete Account's
             // words, Start Fresh's button), placed outside that control's `.disabled`: a dialog takes
             // the enabled state of the view it hangs on, and on a wide screen it is a popover that
@@ -796,9 +774,7 @@ struct PassportHomeView: View {
     private func entryRow(_ entry: PassportEntry) -> some View {
         Button { coordinator.entry = entry } label: {
             disclosing {
-                LabeledContent {
-                    if let value = entry.value?() { Text(value) }
-                } label: { row(entry.title, entry.systemImage) }
+                ValueLabel(entry.title, value: entry.value?(), glyph: entry.systemImage)
             }
         }
         .accessibilityIdentifier("passportEntry." + entry.id)

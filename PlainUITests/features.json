@@ -115,7 +115,8 @@
         "Packages/PlainKit/Sources/ShellUI/BarTouchTracker.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Rules.swift",
         "Packages/PlainKit/Sources/ShellUI/PageStateView.swift",
-        "Packages/PlainKit/Sources/ShellUI/ShellToast.swift",
+        "Packages/PlainKit/Sources/DesignSystem/Toast.swift",
+        "Packages/PlainKit/Sources/BrowserCore/WaitingToasts.swift",
         "Packages/PlainKit/Sources/ShellUI/MenuReportingButton.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+TopWalk.swift",
         "Packages/PlainKit/Sources/ShellUI/PillGrabber.swift",
@@ -253,6 +254,7 @@
         "Packages/PlainKit/Sources/ShellUI/SidePane.swift",
         "Packages/PlainKit/Sources/ShellUI/SidePaneDivider.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+SidePane.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+SidePaneAway.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+SidePaneDivider.swift"
       ],
       "classes": [
@@ -751,6 +753,7 @@
         "SafetyMenusTests",
         "MessagesMediaCaptureTests",
         "MessagesPasteTests",
+        "VideoViewerTests",
         "PostViewerCaptureTests",
         "MessagesTypingCaptureTests",
         "PlainTeamTests",

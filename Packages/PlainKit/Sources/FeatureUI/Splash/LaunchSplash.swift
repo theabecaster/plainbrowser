@@ -530,6 +530,10 @@ public final class LaunchSplash {
             Task { @MainActor in self?.rendererFinished(stats) }
         }
         let wanted = wantsRenderer, foldWanted = foldInRenderer
+        // Made here, on the main thread: a layer set up off it can lay out the app there (`SplashLayer`).
+        let began = CACurrentMediaTime()
+        let surface = SplashLayer(layout: layout)
+        mainCost.append(("layer", CACurrentMediaTime() - began))
         let landed: @Sendable () -> Void = { [weak self] in
             Task { @MainActor in self?.foldLanded() }
         }
@@ -545,8 +549,11 @@ public final class LaunchSplash {
                 // Made for the fold (while that is still open) or for the dive alone.
                 let forFold = foldWanted.isSet
                 do {
-                    made = try SplashRenderer.make(kit: kit, layout: layout, t0: start, slow: slow, wanted: wanted,
-                                                   folds: forFold, onLanded: landed, onFinish: finished)
+                    // Its own pool: whatever still points at the layer goes while `surface` is held.
+                    made = try autoreleasepool {
+                        try SplashRenderer.make(surface: surface, kit: kit, layout: layout, t0: start, slow: slow, wanted: wanted,
+                                                folds: forFold, onLanded: landed, onFinish: finished)
+                    }
                     why = ""
                 } catch {
                     made = nil

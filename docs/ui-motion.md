@@ -213,6 +213,9 @@ For a thing that becomes its full view: a photo bubble into the viewer, a post c
    `galleryChromeLeave`, and leaving without a choice fades it out the same way to what it
    covered, the bar arriving on `galleryChromeArrive`. A card picked still zooms into its page,
    the chat stepping back on the divider's spring underneath (design lead, 2026-12-18).
+   A side pane beside the page leaves past its edge with the zoom, and comes back with it: one
+   progress from a finger, `Motion.galleryZoomSpring` from a tap, turned around with it. The
+   moving page goes under the pane. Reduce Motion: the pane fades in place (2026-12-22).
 7. Swipe down to dismiss: the view follows the finger 1:1, shrinking to at most 0.8 and fading
    the backdrop with distance. Release past 28% of the height or faster than 500 pt/s down
    commits, flying back into the source with the release velocity (`Motion.zoom`); else
@@ -358,6 +361,9 @@ Design so it passes:
    takes `Motion.even(<spring>)`: a plain `Animation.spring` moves in uneven steps on a 120 Hz
    phone, the same curve as an interpolating spring does not (iPhone 14 Pro, 2026-12-21;
    docs/perf-log.md, "Motion audit").
+   A move a finger may also hold (the search sheet) has both: `SpringDriver` keeps the clock and
+   `RenderedMotion` plays the same spring in the render server, which the keyboard's
+   start, several frames of held main thread, cannot stop.
 5. **The first frame is the tap's.** The work in the tap's turn fits one 120 Hz frame (8 ms);
    anything heavier starts after the first frame.
 6. **Loops only on screen.** A repeating effect stops when its view leaves the window or the

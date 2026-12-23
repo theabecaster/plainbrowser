@@ -746,3 +746,23 @@ starts a frame or two sooner, but in 2 of 3 Release runs XCUITest then waited 60
 idle at every later step, and the plain and even ones never did.
 | 2026-12-22 00:52 | ba3dfd42 | sim-ab | 653.8 | 355.1 | n/a | 299.7 | 297.5 | — | 468 | — | — | — | — | — | 486.8 | 53.3 | n/a | n/a | n/a | n/a | n/a | n/a | iOS 27.2 (24B91016s) | A/B base for ca1909e8 (scripts/perf-ab.sh, 8 rounds on one test Mac, load 3.05-7.25) |
 | 2026-12-22 00:52 | ca1909e8 | sim-ab | 643.5 | 362 | n/a | 299.6 | 295.4 | — | 484.5 | — | — | — | — | — | 506.2 | 56.8 | n/a | n/a | n/a | n/a | n/a | n/a | iOS 27.2 (24B91016s) | FAIL (A/B against the row above, 8 rounds on one test Mac, load 3.05-7.25; worse: newTabMs, memoryMB; inconclusive: launchMs, searchFieldMs) |
+
+## The address bar's opening: standstill, jumps and the keyboard (2026-12-23, lane `field-focus-motion`)
+
+Read from screen recordings on the open iPhone Duo simulator, one test Mac, in the order new, dev, dev,
+new: 24 openings per version and screen (upright dev 23, one could not be read). Median (worst):
+
+| | Flat, dev | Flat, new | Upright, dev | Upright, new |
+|---|---|---|---|---|
+| Longest standstill during the rise, ms | 68 (117) | 0 (17) | 62 (192) | 0 (10) |
+| Biggest jump in one frame, % of the way | 33 (52) | 17 (45) | 35 (53) | 18 (26) |
+| Keyboard first seen after the field starts, ms* | 110 (163) | 95 (217) | 100 (248) | 47 (68) |
+
+*Openings paired by the Mac's idle CPU, within 15 points: 22 pairs flat, 19 upright.
+
+The rule set beforehand, per screen, was a worst keyboard at most 34 ms above dev's worst. One flat
+opening misses it (217 against 163 ms; the keyboard slides in, it does not pop). The lead accepted it
+on these numbers: dev's own worst over both screens is 248 ms, and the 34 ms was set on too few
+openings. Not measured yet: the test iPhone, 20 openings per version. A late keyboard there is a hotfix.
+Main thread held for 300 ms after the tap (iPhone 17 simulator, 6 openings each): the keyboard is
+announced 60 ms after the field starts on dev (46 to 75), 65 ms with the change (46 to 82).

@@ -310,17 +310,21 @@ extension BrowserViewController {
 
     /// After the first frame: warms the engine, then shows the last session's tab under the
     /// search sheet when the user has not opened a page meanwhile.
-    func startSession() {
+    @discardableResult
+    func startSession() -> Task<Void, Never> {
         data.firstFrameDidCommit()
         // After the first frame: is there a copied link to offer (asked without reading it)?
         refreshCopiedLink()
-        Task { [weak self, session] in
-            let restored = await session.start()
+        return Task { [weak self, session] in
+            let selected = await session.start()
             guard let self else { return }
-            if let restored, self.currentTab == nil { self.show(restored) }
+            // A tab opened meanwhile, in either mode, is the person's, not the launch's.
+            let restored = self.currentTab == nil ? selected : nil
+            if let restored { self.show(restored) }
             // A window always shows a tab (principle 1), never a start screen over restored tabs.
             let landed = self.currentTab == nil ? self.showTabAfterRestore() : nil
-            self.markLoneEmptyTabAsFallback()
+            // Only the tab the launch showed: one the user opened meanwhile is theirs.
+            if let launched = restored ?? landed, launched === self.currentTab { self.markLoneEmptyTabAsFallback() }
             self.launchSessionRestored(restored ?? landed)
             // From here a spare gallery may be built at idle: never inside the launch.
             self.tabsUI.isLaunchDone = true
@@ -664,7 +668,7 @@ extension BrowserViewController {
                 offerReopen(batch)
             } else {
                 // An earlier offer must not read as this close's undo.
-                tabsUI.toast.hide(animated: true)
+                tabsUI.toast.hideOffer()
             }
         case .undoOnly:
             break
@@ -756,7 +760,7 @@ extension BrowserViewController {
                 )
             } else {
                 // An earlier offer must not read as this close's undo.
-                tabsUI.toast.hide(animated: true)
+                tabsUI.toast.hideOffer()
             }
         case .undoOnly:
             break
@@ -791,11 +795,11 @@ extension BrowserViewController {
     /// has a tab even before the load commits (a lone fallback counts as no tabs).
     func tabForArrivingContent(private isPrivate: Bool) -> Tab {
         if let current = currentTab, current.isPrivate == isPrivate, session.tabs.isFallback(current.id) {
-            session.tabs.store.endFallback(current.id)
+            session.tabs.takeFallback(current.id)
             return current
         }
         if let fallback = offscreenLoneFallback(private: isPrivate, profile: nil) {
-            session.tabs.store.endFallback(fallback.id)
+            session.tabs.takeFallback(fallback.id)
             show(fallback)
             return fallback
         }
@@ -1434,7 +1438,7 @@ extension BrowserViewController {
             // page again.
             await self.presentReader(article, over: tab) { [weak self, weak tab] in
                 self?.showToastWhenFree { [weak self, weak tab] in
-                    self?.tabsUI.toast.show(String(localized: "Showing your saved copy."), button: String(localized: "Try Again")) {
+                    self?.tabsUI.toast.show(String(localized: "Showing your saved copy"), button: String(localized: "Try Again")) {
                         guard let self, let tab, self.currentTab === tab else { return }
                         Signposts.signposter.emitEvent(Signposts.pageStateAction, "try again from saved copy")
                         self.closeReader(animated: true)

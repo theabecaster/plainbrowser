@@ -2746,6 +2746,10 @@ final class AddressPill: UIView {
         onReloadFromOrigin()
     }
 
+    /// What the search sheet's progress moves and fades of the pill, for the render server
+    /// (`RenderedMotion`).
+    var movingLayers: [CALayer] { [layer, rim.layer] + glass.contentView.subviews.filter { $0 !== rim }.map(\.layer) }
+
     /// The focus rim follows the sheet's progress (0 resting, 1 open): alpha only.
     func setFocusProgress(_ progress: CGFloat) {
         rim.alpha = min(max(progress, 0), 1)
@@ -2830,6 +2834,8 @@ final class AddressPill: UIView {
                 if view.transform != .identity { view.transform = .identity }
                 continue
             }
+            // Out of sight (most of the resting pill's glyphs): nothing to draw back.
+            if view.isHidden { continue }
             let x = view.center.x
             let shift: CGFloat
             if view === hostLabel, let restWidth {

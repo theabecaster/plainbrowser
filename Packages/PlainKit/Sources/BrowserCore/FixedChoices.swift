@@ -868,9 +868,6 @@ public enum FixedChoices {
     public static let dictationShortRun = Duration.seconds(1)
     /// How long haptics are let through the open microphone for the nudge's one.
     public static let dictationHapticWindow = Duration.milliseconds(400)
-    /// "Dictation is off. Tap the mic on the keyboard to turn it on." stays this long: two lines to
-    /// read and a key to find.
-    public static let dictationOffToastDuration = Duration.seconds(8)
     /// Dictation that was stopped says when its recogniser and microphone are free; a summary loads
     /// its model then. Without word from the system Plain goes on after this long: the pages are
     /// still being read, so nobody waits for it.
@@ -1391,6 +1388,10 @@ public enum FixedChoices {
     /// (669 pt) 30% would be 200 pt, so it takes 250 and leaves the page 419, wider than the outer
     /// screen's 382.
     public static let sidePaneMinimumWidth: Double = 250
+    /// A list narrower than this puts a row's time after its address instead of beside its title.
+    /// Under the narrowest phone's 320 pt, so only a side pane does: there the time left the title
+    /// about 12 letters ("Web brows…" in the iPad mini's pane).
+    public static let timedRowOneLineWidth: Double = 320
     /// Find in the side pane lists at most this many matches (the count says how many there are):
     /// past a few hundred a list stops helping, and each match keeps a DOM range in the page.
     public static let findResultLimit = 300
@@ -1479,11 +1480,18 @@ public enum FixedChoices {
     /// read a few words and reach the button, gone before it is in the way. The gallery's Reopen
     /// toast uses it too.
     public static let toastDuration = Duration.seconds(4)
-    /// The switcher's "3 tabs archived · Show" after an archive pass (D5 of
-    /// docs/research/tab-model-2026-11-30.md) stays this long, twice a toast's: it reports
-    /// something that happened while the user was away, shows only once per pass, and is read
-    /// while the eye is still finding its tabs. A scroll keeps it; any other action ends it.
-    public static let archiveNoticeDuration = Duration.seconds(8)
+    /// A toast that says what to do ("Tap the mic on the keyboard to turn it on.") stays twice as
+    /// long: two lines to read and a thing to find. A question has its own time
+    /// (`autoFillSaveOfferDuration`).
+    public static let toastInstructionDuration = Duration.seconds(8)
+    /// "3 tabs archived" stays twice a toast's time too: Plain did it unasked and it took things out
+    /// of view, and this is the only word of it, once per pass. The same for anything like it.
+    public static let toastUnaskedDuration = Duration.seconds(8)
+    /// The widest toast: a line longer than this is slower to read than two shorter ones.
+    public static let toastWidth: Double = 420
+    /// Good news that waited behind a sheet or the switcher longer than this is not said any more:
+    /// what it tells is over, and its place (Downloads, the page) shows it. A failure always is.
+    public static let toastStaleAfter = Duration.seconds(120)
     /// A bar gesture with nothing to do (a sideways swipe with one tab, a swipe up with nothing to
     /// switch to) moves the page at most this far, rubber-banded, then springs back with the
     /// "nothing there" haptic: enough to read as an answer to the finger, never as a page moving.

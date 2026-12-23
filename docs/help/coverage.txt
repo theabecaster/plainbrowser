@@ -99,6 +99,7 @@ control 5. The tabs menu | Close N Other Tabs / Close N Other Private Tabs = clo
 control 5. The tabs menu | Close All N Private Tabs = close-tabs
 control 5. The tabs menu | Close All N Tabs = close-tabs
 control Side pane | The pane - wide-screen layout detail (iPad); the articles name the controls a person uses
+control Side pane | The pane while the tab switcher shows = side-pane
 control Side pane | Reader / Find / History / Messages picker = history
 control Side pane | The header's place - wide-screen layout detail (iPad); the articles name the controls a person uses
 control Side pane | The status items over the pane - wide-screen layout detail (iPad); the articles name the controls a person uses
@@ -138,6 +139,7 @@ control Search field | Remote suggestions = search-engine
 control Search field | Browse for Me = browse-for-me
 control Search field | The handle, a tap on the dimmed page, or a swipe down on the - the address bar works as in any browser; no question of its own
 control Search field | Fresh search over a page - the address bar works as in any browser; no question of its own
+control Tab gallery | What stands beside it = side-pane
 control Tab gallery | List shown first = tab-switcher
 control Tab gallery | Profile switcher = profiles
 control Tab gallery | Switcher menu = tab-switcher
@@ -164,8 +166,7 @@ control Tab gallery | Empty regular list = tab-switcher
 control Tab gallery | Card menu = tab-switcher
 control Tab gallery | A split's card - wide-screen layout detail (iPad); the articles name the controls a person uses
 control Links that belong to an app | "Open this link in another app?" = post-view
-control Links that belong to an app | Toast "Couldn't open this link." = post-view
-control Links that belong to an app | Toast "No app opened this link." = post-view
+control Links that belong to an app | Toast "Couldn't open this link" = post-view
 control Links that belong to an app | A new tab for a link from another app = post-view
 control Links that belong to an app | A tab Plain made for an outside link closes by itself = post-view
 control Messages: typing | Typing bubble - a passing state the screen explains in place

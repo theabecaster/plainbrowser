@@ -361,6 +361,11 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         setNeedsLayout()
     }
 
+    /// What `setProgress` moves and fades, for the render server (`RenderedMotion`).
+    var movingLayers: [CALayer] { [card, content, grabber, cancelButton].map(\.layer) }
+    /// The open card, as placed.
+    var placedCard: CGRect { placement?.card ?? .zero }
+
     /// How open the sheet is: 0 closed (nothing of it shows), 1 open. Transform and alpha only,
     /// plus the card's own height for a dropdown, whose content is pinned to its top and does not
     /// lay out with it.
@@ -626,9 +631,21 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        let hit = super.hitTest(point, with: event)
+        let hit = hitAsDrawn(point, with: event)
         if hit === self, passesTouch(point) { return nil }
         return hit
+    }
+
+    /// While the card is on its way (`RenderedMotion`) it already stands at the end: a touch
+    /// takes what is drawn under it, and the page around the card is still the page.
+    private func hitAsDrawn(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard let drawn = RenderedMotion.drawnFrame(of: card.layer) else { return super.hitTest(point, with: event) }
+        if drawn.contains(point) {
+            let end = card.frame
+            return super.hitTest(CGPoint(x: point.x + end.minX - drawn.minX, y: point.y + end.minY - drawn.minY), with: event)
+        }
+        guard card.frame.contains(point) else { return super.hitTest(point, with: event) }
+        return isUserInteractionEnabled && !isHidden && alpha > 0.01 ? self : nil
     }
 
     @objc private func backgroundTapped() {

@@ -324,6 +324,49 @@ import UIKit
         try await settle(screen) { $0.controller.leavingRowsForTests.isEmpty }
     }
 
+    /// A second Send while the first one's pictures still slide, the keyboard down in between: rows
+    /// that came back leave a second time, and no picture stays once the motion ends. A new width
+    /// takes them away at once (review of the leaving rows, 2 and 3).
+    @Test func aSecondSendLeavesNoPictureBehind() async throws {
+        guard !Motion.prefersCrossfade else { return }
+        let screen = try await open(history(60))
+        let controller = screen.controller
+        func sendVideo(_ number: Int) async throws {
+            var video = ChatMessage(
+                id: MessagesFixtureModel.id(71_130 + number), sender: me, isOwn: true, text: "", date: Date().addingTimeInterval(Double(number)), delivery: .sending)
+            video.media = [ChatMedia(id: "\(video.id.uuidString)/0", index: 0, kind: .video, aspect: 0.5625, durationSeconds: 22)]
+            screen.model.replaceHistory(screen.model.messages(in: conversation) + [video], in: conversation)
+            try await settle(screen, until: lastRowIs(video.id))
+        }
+        // Every picture there ever was. The slide is slowed a hundredfold, so it still runs at the next step.
+        var pictures: [UIView] = []
+        controller.onRowsShownForTests = { pictures += $0.leavingRowsForTests.values }
+        defer { controller.onRowsShownForTests = nil }
+        screen.window.layer.speed = 0.01
+        try await sendVideo(0)
+        let first = controller.leavingRowsForTests
+        #expect(!first.isEmpty)
+        screen.window.frame.size.height = Self.phoneHeight
+        controller.view.frame = screen.window.bounds
+        controller.view.layoutIfNeeded()
+        try await sendVideo(1)
+        let second = controller.leavingRowsForTests
+        #expect(first.contains { id, view in second[id].map { $0 !== view } ?? false }, "a row left twice")
+        screen.window.layer.speed = 1
+        try await settle(screen) { $0.controller.leavingRowsForTests.isEmpty }
+        #expect(pictures.allSatisfy { $0.superview == nil })
+
+        screen.window.layer.speed = 0.01
+        try await sendVideo(2)
+        #expect(!controller.leavingRowsForTests.isEmpty)
+        screen.window.frame.size.width = 320
+        controller.view.frame = screen.window.bounds
+        controller.view.layoutIfNeeded()
+        #expect(controller.leavingRowsForTests.isEmpty)
+        #expect(pictures.allSatisfy { $0.superview == nil })
+        screen.window.layer.speed = 1
+    }
+
     // MARK: The composer and the keyboard
 
     /// The field grows line by line, then empties on Send: the newest message stays over it.

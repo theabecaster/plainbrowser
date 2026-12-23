@@ -20478,7 +20478,6 @@ hidden, its constraints still on.
   A menu's button is only as large as its label, and the list keeps its margins around that, so the
   label takes those margins in: before, the button was the words' own strip (330 x 21 pt of a
   370 x 52 pt row, measured with a hit test) while VoiceOver was told the whole row.
-||||||| f440ca98a
 
 ## Dictate asks again after a no (2026-12-22)
 

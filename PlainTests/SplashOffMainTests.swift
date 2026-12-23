@@ -5,7 +5,7 @@ import XCTest
 
 /// The launch splash's renderer is built and run off the main thread while the app lays itself
 /// out. A Core Animation transaction that commits off the main thread, begun by hand or opened by
-/// itself when a layer's property is read or set, lays out every window of the app there, where Auto
+/// itself when a layer's property is set, lays out every window of the app there, where Auto
 /// Layout raises. So the renderer may open none, not even one that commits as its thread ends.
 ///
 /// Core Animation keeps what a thread marked for layout with that thread's transaction. What is
@@ -162,18 +162,19 @@ final class SplashOffMainTests: XCTestCase {
     func testTheLayerGoesWithItsRenderer() throws {
         let kit = try kit(), layout = layout, wanted = SplashFlag()
         weak var layer: CAMetalLayer?
-        do {
+        // The pool: the main thread keeps nothing of the layer, so the thread has the last of it.
+        let handoff = autoreleasepool {
             let surface = SplashLayer(layout: layout)
             layer = surface.metal
-            let handoff = Handoff(surface)
-            onAnEndingThread {
-                _ = try? SplashRenderer.make(surface: handoff.take(), kit: kit, layout: layout, t0: CACurrentMediaTime() + 60, slow: 1, wanted: wanted) { _ in }
-            }
+            return Handoff(surface)
+        }
+        onAnEndingThread {
+            _ = try? SplashRenderer.make(surface: handoff.take(), kit: kit, layout: layout, t0: CACurrentMediaTime() + 60, slow: 1, wanted: wanted) { _ in }
         }
         XCTAssertNotNil(layer, "let go off the main thread")
-        let drained = expectation(description: "the main queue ran")
-        DispatchQueue.main.async { DispatchQueue.main.async { drained.fulfill() } }
-        wait(for: [drained], timeout: 5)
+        // The GPU may still have the frame that `make` drew.
+        let deadline = Date().addingTimeInterval(5)
+        while layer != nil, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         XCTAssertNil(layer)
     }
 

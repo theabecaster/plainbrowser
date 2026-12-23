@@ -746,6 +746,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             guard let self else { return }
             self.picking.take(providers, limit: self.composer.mediaSlotsLeft, source: source)
         }
+        composer.onOpenPicked = { [weak self] draft in self?.openPicked(draft) }
         composer.onRemoveAttachment = { [weak self] draft in
             self?.picking.cancel(draft.id)
             Task.detached(priority: .background) { try? FileManager.default.removeItem(at: draft.file.deletingLastPathComponent()) }
@@ -1052,6 +1053,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        let room = composer.frame.maxY - header.frame.maxY
+        if room > 0 { composer.setRoom(room) }
         placeTeamEmpty()
         let width = columnWidth
         if width > 0, width != measuredWidth {
@@ -5446,6 +5449,43 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         present(viewer, animated: false)
     }
 
+    /// The photos and videos in the composer's tray, in its order, at the tapped one: the viewer a
+    /// sent one opens in, from its tile and back into it (owner, 2026-12-23). Nothing is copied:
+    /// it shows the picked files, which stay until they are sent or taken out.
+    private func openPicked(_ id: UUID) {
+        let drafts = composer.attachments.filter { $0.kind != .file && !$0.isReading }
+        guard presentedViewController == nil, let start = drafts.firstIndex(where: { $0.id == id }), let tile = composer.trayTile(of: id) else { return }
+        // A Send that waits for another item is over: nothing goes while someone looks at it.
+        composer.endWaitingSend()
+        openWhenHere = nil
+        let items = drafts.map { draft in
+            MediaViewerItem(
+                media: ChatMedia(
+                    id: "picked/\(draft.id.uuidString)", index: 0, kind: draft.kind == .video ? .video : .photo, aspect: draft.aspect ?? 1,
+                    thumb: draft.thumb, file: draft.file, durationSeconds: draft.durationSeconds
+                ),
+                message: draft.id, sender: "", date: Date(),
+                // Never in picture in picture: it would outlast the tray, whose file goes at Send.
+                isHidden: true, isPicked: true
+            )
+        }
+        let viewer = MediaViewerController(items: items, index: start, source: self, pictures: mediaPictures)
+        // The keyboard goes and takes the tray down with it: the picture leaves from where it was
+        // tapped, and the keyboard is back once the picture is.
+        viewer.origin = tile.convert(tile.bounds, to: nil)
+        let wasTyping = composer.textView.isFirstResponder
+        view.endEditing(true)
+        viewer.onClosed = { [weak self] in
+            guard let self else { return }
+            if wasTyping, self.isShowing, self.composer.textView.isEditable { self.composer.textView.becomeFirstResponder() }
+            UIAccessibility.post(notification: .layoutChanged, argument: self.composer.trayTile(of: id))
+        }
+        present(viewer, animated: false)
+    }
+
+    /// A picked photo or video is open over the chat.
+    var viewsPicked: Bool { (presentedViewController as? MediaViewerController)?.showsPicked == true }
+
     // MARK: Double tap: the quick reactions
 
     @objc private func doubleTapped(_ tap: UITapGestureRecognizer) {
@@ -5934,6 +5974,7 @@ extension MediaViewerController {
 
 extension ConversationViewController: MediaViewerSource, QLPreviewControllerDataSource {
     func viewerTile(for item: MediaViewerItem) -> ChatMediaTile? {
+        if item.isPicked { return composer.trayTile(of: item.message) }
         guard let index = indexByMessageForViewer(item.message),
               let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)) as? ChatMessageCell,
               let tile = cell.mediaViewIfLoaded?.view(forItem: item.media.index) as? ChatMediaTile, tile.window != nil
@@ -5944,18 +5985,22 @@ extension ConversationViewController: MediaViewerSource, QLPreviewControllerData
     }
 
     func viewerHide(_ item: MediaViewerItem?) {
+        composer.hideInTray(item?.isPicked == true ? item?.message : nil)
         for case let cell as ChatMessageCell in collectionView.visibleCells {
             cell.mediaViewIfLoaded?.setItemHidden(item != nil && cell.message?.id == item?.message ? item?.media.index : nil)
         }
     }
 
     func viewerFile(for item: MediaViewerItem) -> URL? {
+        if item.isPicked { return composer.attachments.first { $0.id == item.message }?.file }
         guard let message = chatMessages().last(where: { $0.id == item.message }) else { return nil }
         return message.file?.file ?? message.media.first { $0.id == item.media.id }?.file
     }
 
     func viewerSetChrome(visible: Bool) {
         let alpha: CGFloat = visible ? 1 : 0
+        // The picture lands in the tray: the composer is there whole before it does.
+        if visible, viewsPicked { composer.alpha = 1 }
         UIView.animate(visible ? Motion.galleryChromeArrive : Motion.galleryChromeLeave, changes: {
             for view in [self.header, self.composer] { view.alpha = alpha }
             if !visible { self.jumpButton.alpha = 0 }

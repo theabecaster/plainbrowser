@@ -49,6 +49,70 @@ final class VideoViewerTests: XCTestCase {
         XCTAssertFalse(bubble.label.contains("Sending"), bubble.label)
     }
 
+    /// What waits in the tray opens before it is sent (owner, 2026-12-23): the same viewer, with
+    /// nothing a message has, and the words, the picks and the keyboard as they were after it.
+    func testAPickOpensFromTheTrayBeforeItIsSent() throws {
+        let app = launch(["-PlainPickFiles", "mixed"])
+        let field = app.textViews["chat.composer.field"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("Look")
+        app.buttons["chat.composer.attach"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Files"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["Files"].firstMatch.tap()
+        let crosses = app.buttons.matching(identifier: "chat.composer.tray.remove")
+        XCTAssertTrue(crosses.element(boundBy: 4).waitForExistence(timeout: 20), "all five wait in the tray")
+        let film = app.descendants(matching: .any)["chat.composer.tray.open"].firstMatch
+        XCTAssertTrue(film.waitForExistence(timeout: 20))
+        pause(1)
+        shot("tray-five-end")
+        app.descendants(matching: .any)["chat.composer.tray"].firstMatch.swipeRight()
+        pause(1)
+        shot("tray-five-start")
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        pause(1)
+        shot("tray-five-keyboard")
+        film.tap()
+        let close = app.buttons["viewer.close"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 5), "a tap opens it")
+        XCTAssertTrue(app.buttons["viewer.playPause"].firstMatch.waitForExistence(timeout: 5), "and it plays")
+        XCTAssertFalse(app.buttons["viewer.save"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["viewer.share"].firstMatch.exists)
+        shot("tray-viewer")
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the keyboard is back")
+        XCTAssertEqual(field.value as? String, "Look")
+        XCTAssertEqual(crosses.count, 5)
+        pause(1)
+        shot("tray-after")
+        crosses.firstMatch.tap()
+        XCTAssertTrue(crosses.element(boundBy: 4).waitForNonExistence(timeout: 5), "its × takes one out, and opens nothing")
+        XCTAssertFalse(close.exists)
+    }
+
+    /// Pictures of one pick at a time, upright and on its side, with the keyboard.
+    func testOnePickInTheTray() throws {
+        for what in ["upright", "one", "photo"] {
+            let app = launch(["-PlainPickFiles", what])
+            app.buttons["chat.composer.attach"].firstMatch.tap()
+            XCTAssertTrue(app.buttons["Files"].firstMatch.waitForExistence(timeout: 5))
+            app.buttons["Files"].firstMatch.tap()
+            XCTAssertTrue(app.descendants(matching: .any)["chat.composer.tray.open"].firstMatch.waitForExistence(timeout: 20))
+            pause(1)
+            shot("tray-\(what)")
+            app.textViews["chat.composer.field"].firstMatch.tap()
+            pause(1.5)
+            shot("tray-\(what)-keyboard")
+            XCUIDevice.shared.orientation = .landscapeLeft
+            pause(1.5)
+            shot("tray-\(what)-side")
+            XCUIDevice.shared.orientation = .portrait
+            pause(1)
+        }
+    }
+
     /// One close button upright and on its side, with the controls shown and hidden.
     func testOneCloseButtonInEveryState() throws {
         for what in ["upright", "one"] {

@@ -21117,3 +21117,24 @@ item was read, and a video over about eight minutes was prepared for minutes and
   the limit, or a length no size fits, is too large. A cancelled message stops its export.
 - **Not chosen:** a bubble in a guessed shape while an item is read. It would jump, and the message
   would be lost if iOS closed Plain meanwhile.
+
+## What is picked opens before it is sent (2026-12-23, media-send-feel, part C)
+
+The owner: "there should be a way to view the videos once I've picked them and haven't sent yet,
+tapping on the preview above the textfield should play them the same way it does when you tap the
+message bubble with the preview, maybe making the present preview a bit bigger to properly show and
+access the x and play functions in that tile".
+
+- **One viewer.** The tile opens the viewer a sent picture opens in, on the picked file itself, and
+  the picture goes back into the tile. A photo opens the same way: one tile never behaves
+  differently from the next. The tile is the bubble's own (`ChatMediaTile`), so the play sign is too.
+- **What a message has is not there:** title, Save, Share, picture in picture (docs/state-rules.md).
+- **The tile is 112 pt high in the picture's shape**, 84 to 150 pt wide, and 72 pt high where the
+  header and the composer's foot are under 340 pt apart: decided by that room, never by the device,
+  so the keyboard, a phone on its side and a small window are one rule.
+- **The ×'s 44 pt target reaches 7 pt past the tile's corner**, so on the smallest tile it still
+  leaves the middle to Play.
+- **A Send that waits ends when a pick is opened.** Else the message could go from under the viewer,
+  and its file with it.
+- **The keyboard comes back after the picture has landed**, not before: the tray rises with the
+  keyboard, and a picture flying to it would miss.

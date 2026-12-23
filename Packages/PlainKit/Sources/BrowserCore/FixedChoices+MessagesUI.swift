@@ -287,8 +287,22 @@ extension FixedChoices {
     public static let messagesVideoSkip = 10.0
     /// The video row at its widest: past this a time line on a wide screen is a long reach.
     public static let messagesVideoRowWidth = 520.0
-    /// The composer's tray: a picked photo's side.
-    public static let messagesTrayThumb = 64.0
+    /// The composer's tray: a file's row, in points.
+    public static let messagesTrayFile = 64.0
+    /// A picked photo or video in the tray: this high, as wide as its shape makes it within these
+    /// widths, so the picture is worth looking at, and its × and its play sign are each easy to hit
+    /// (owner, 2026-12-23). An upright one stays upright; a panorama leaves room for the next.
+    public static let messagesTrayHeight = 112.0
+    public static let messagesTrayWidths = 84.0...150.0
+    /// The same on a short screen with the keyboard up, where the messages need the room. The
+    /// narrowest still keeps the ×'s 44 pt target off the play sign's middle.
+    public static let messagesTrayShortHeight = 72.0
+    public static let messagesTrayShortWidths = 76.0...112.0
+    /// The tray is the short one where the header and the foot of the composer are nearer than
+    /// this, in points: under it the tall one left less than three lines of the chat.
+    public static let messagesTrayShortRoom = 340.0
+    /// A picked item's small picture, in pixels on its long side: the widest tile at 3x.
+    public static let messagesTrayPixels = 450
     /// Decoded media pictures kept in memory (bubbles and grid tiles), in bytes: two screens of
     /// photos at 3x. The rest decode again off the main thread when scrolled back to.
     public static let messagesMediaCacheBytes = 64 * 1024 * 1024

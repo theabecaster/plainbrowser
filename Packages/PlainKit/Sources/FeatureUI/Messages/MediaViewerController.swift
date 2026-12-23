@@ -15,6 +15,9 @@ nonisolated struct MediaViewerItem: Hashable, Sendable {
     /// From a hidden message shown in this visit: its video never goes to picture in picture,
     /// which would outlive the visit (docs/state-rules.md, "Messages: hidden messages").
     var isHidden = false
+    /// Picked and not sent yet (the composer's tray): nobody sent it, and it is in the person's
+    /// photos already, so the viewer has no title, no Save and no Share (docs/state-rules.md).
+    var isPicked = false
 }
 
 /// Where the viewer zooms from and back to: the conversation's bubbles.
@@ -54,6 +57,12 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     /// reads a change and refuses a photo gone or covered meanwhile (review code-10). Nil in the
     /// conversation, whose list is the chat's own.
     var gate: (@MainActor (MediaViewerItem) async -> Bool)?
+    /// Where the opening flight starts, in the window, when the source moves as the viewer opens
+    /// (the tray, as the keyboard goes); nil: from the source's tile.
+    var origin: CGRect?
+    /// Called once it closed by itself (never when it was taken down).
+    var onClosed: (() -> Void)?
+    var showsPicked: Bool { items.first?.isPicked == true }
     private var loadingMore = false
     private weak var source: (any MediaViewerSource)?
     private let pictures: ChatMediaPictures
@@ -203,6 +212,8 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (viewer: MediaViewerController, _) in rim(viewer.traitCollection) }
         let trailing = UIStackView(arrangedSubviews: [saveButton, shareButton])
         trailing.spacing = Spacing.s
+        trailing.isHidden = showsPicked
+        titles.isHidden = showsPicked
         for view in [closeButton, titles, trailing] {
             view.translatesAutoresizingMaskIntoConstraints = false
             topBar.addSubview(view)
@@ -351,7 +362,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
             }, completion: { _ in end() })
             return
         }
-        let start = tile.convert(tile.bounds, to: view)
+        let start = origin.map { view.convert($0, from: nil) } ?? tile.convert(tile.bounds, to: view)
         let flight = UIImageView(image: image)
         flight.contentMode = .scaleAspectFill
         flight.clipsToBounds = true
@@ -424,7 +435,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
             guard let self else { return }
             self.source?.viewerHide(nil)
             Signposts.signposter.endInterval(Signposts.messagesViewerClose, interval)
-            self.dismiss(animated: false)
+            self.dismiss(animated: false, completion: self.onClosed)
         }
         let image = page?.image ?? tile?.imageView.image
         guard !Motion.prefersCrossfade, let page, let image else {
@@ -481,6 +492,11 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
 
     #if DEBUG
     var rowForTest: CGRect? { videoRow.map { $0.convert($0.bounds, to: view) } }
+    /// The top bar's controls and title that show, by identifier (the title is "title").
+    var barForTest: [String] {
+        [closeButton, saveButton, shareButton].filter { !$0.isHidden && $0.superview?.isHidden == false }.compactMap(\.accessibilityIdentifier)
+            + (titles.isHidden ? [] : ["title"])
+    }
     var titleForTest: CGRect { titles.convert(titles.bounds, to: view) }
     var saveForTest: CGRect { saveButton.convert(saveButton.bounds, to: view) }
     var chromeShownForTest: Bool { !chromeHidden && rowIsUp }
@@ -1090,7 +1106,8 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
         isCovered = false
         let video = item.media.kind == .video
         playButton.isHidden = !video || item.media.file == nil
-        imageView.accessibilityLabel = "\(video ? MessagesWording.video : MessagesWording.photo), \(item.sender)"
+        let what = video ? MessagesWording.video : MessagesWording.photo
+        imageView.accessibilityLabel = item.isPicked ? what : "\(what), \(item.sender)"
         let key = ChatMediaPictures.key(item.media) + (item.media.file?.lastPathComponent ?? "")
         if !(pictures.mayStart?(item.media.id) ?? true) {
             pictures.invalidateTickets(for: item.media.id)

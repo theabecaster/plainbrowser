@@ -831,6 +831,22 @@ final class ChatMediaTile: UIView {
         }
     }
 
+    /// The length stands at the leading foot (the tray, whose × is at the trailing corner).
+    private var lengthLeads = false
+
+    /// A photo or a video picked and not sent yet, in the composer's tray: its picture is handed
+    /// over. One still read has no play sign and no length.
+    func showPicked(_ draft: ChatAttachmentDraft, picture: UIImage?, radius: CGFloat) {
+        layer.cornerRadius = radius
+        lengthLeads = true
+        imageView.image = picture
+        guard draft.kind == .video, !draft.isReading else { return }
+        ensurePlayPlate().isHidden = false
+        let label = ensureDuration()
+        label.isHidden = false
+        label.text = draft.durationSeconds.map(MessagesWording.duration) ?? MessagesWording.video
+    }
+
     /// A symbol as the badge's text, in its font and color.
     private static func glyphText(_ symbol: String) -> NSAttributedString {
         let attachment = NSTextAttachment()
@@ -851,7 +867,8 @@ final class ChatMediaTile: UIView {
         }
         if let duration {
             duration.sizeToFit()
-            duration.frame.origin = CGPoint(x: bounds.maxX - duration.bounds.width - 8, y: bounds.maxY - duration.bounds.height - 8)
+            let atLeft = lengthLeads && effectiveUserInterfaceLayoutDirection == .leftToRight
+            duration.frame.origin = CGPoint(x: atLeft ? 8 : bounds.maxX - duration.bounds.width - 8, y: bounds.maxY - duration.bounds.height - 8)
             duration.layer.cornerRadius = duration.bounds.height / 2
         }
         if let badge {

@@ -531,7 +531,11 @@ extension ConversationViewController {
         sceneObservers = [
             observe(UIScene.willDeactivateNotification) { $0.raiseSwitcherCover() },
             observe(UIScene.didActivateNotification) { $0.lowerSwitcherCover() },
-            observe(UIScene.didEnterBackgroundNotification) { $0.endHiddenVisit("background") },
+            observe(UIScene.didEnterBackgroundNotification) {
+                // Under Hide Media a picked one closes too, as a shown one does.
+                if $0.hidesMedia, $0.viewsPicked { ($0.presentedViewController as? MediaViewerController)?.closeNow() }
+                $0.endHiddenVisit("background")
+            },
         ]
     }
 
@@ -540,7 +544,7 @@ extension ConversationViewController {
     /// switcher's picture.
     func raiseSwitcherCover() {
         guard FixedChoices.messagesHiddenCoverInSwitcher, switcherCover == nil, isShowing,
-              hiddenVisit.mayShow || hiddenVisit.showsAny, let window = view.window else { return }
+              hiddenVisit.mayShow || hiddenVisit.showsAny || (hidesMedia && viewsPicked), let window = view.window else { return }
         // Over the whole window, above anything presented (the viewer, Quick Look, a share sheet,
         // a post): the switcher's picture shows none of it.
         let cover = UIView(frame: window.bounds)

@@ -346,6 +346,11 @@ extension BrowserViewController {
         let ui = sheetUI
         guard ui.isLaidOutOpen else { return }
         let p = min(max(progress, 0), 1)
+        #if DEBUG
+        if isEditingAddress, ui.morphInterval != nil, p > 0.2, p < 0.8, focusUI.dictation.answerInMotion() {
+            if case .options(.some, _, _) = pill.accessory { assertionFailure("the microphone popped into a moving field") }
+        }
+        #endif
         sheet.setProgress(p)
         launchUI.frost.alpha = p
         pill.setFocusProgress(p)

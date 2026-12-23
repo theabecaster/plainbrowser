@@ -20439,3 +20439,21 @@ hidden, its constraints still on.
   is held, and the microphone fades in once the field is at rest, so someone who taps search right
   after launch has it on that visit. In a field at rest it fades in at once. Only while the field is
   empty; the field's own size does not change.
+
+## The search field's options (2026-12-22)
+
+Owner: "the circle clips the icon", again on the next build "still too small"; with the microphone
+"the browse for me thing disappears", and turning it on does not feel connected.
+
+- **One circle does it all.** Turning an option on is a circle that grows out of the glyph from the
+  finger; inside it the glyph is filled, outside it the outline stands, and at rest it is the disc. Turning it off runs
+  the same circle back. Before, the glyph, the disc and the color each changed on their own.
+- **40 pt, the most two neighbours allow** (44 pt targets), and glyphs of 0.41 of it: the binoculars
+  keep more than 5 pt on every side at every text size. The microphone has the same disc.
+- **Both stay while dictation listens.** They answer two questions: how the words come, and what
+  Return does with them. The narrowest phone keeps more than 120 pt for the words.
+- **One view for good** (`FieldOptions`) as the field's right view, instead of views swapped whole:
+  only so can a change move. That takes Plain's own Clear button; it clears as an edit, so undo
+  brings the text back.
+- **A longer text keeps the room it has** until it is edited or the field changes width: more room
+  would move all of it in one frame.

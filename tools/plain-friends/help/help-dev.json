@@ -15507,6 +15507,18 @@
      "text": "The window list names a private window \"Private Tab\"."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "dictate",
+     "text": "Dictation and Browse for Me stay side by side while you speak, and each fills in a larger circle from where you tap."
+    }
+   ]
   }
  ]
 }

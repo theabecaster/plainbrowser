@@ -4495,6 +4495,16 @@
         }
       }
     },
+    "Clear text" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Borrar texto"
+          }
+        }
+      }
+    },
     "Clear the last hour of history?" : {
       "localizations" : {
         "es" : {

@@ -19,6 +19,10 @@ public enum Motion {
     public static let searchSheet = Spring(duration: 0.28, bounce: 0)
     /// Small state changes: a row highlight, an armed indicator.
     public static let quick = Animation.snappy(duration: 0.15)
+    /// An option of the search field turning on or off (`FieldOptions`): its circle growing out of
+    /// the glyph under the finger, and back. Long enough to be seen as one thing that grows, most
+    /// of it done in 0.15 s; no bounce, so the circle never passes the field's edge.
+    public static let optionTurn = Spring(duration: 0.35, bounce: 0)
     /// `quick`'s curve as a Core Animation spring (`animate(spring:)`, drawn by the render server):
     /// SwiftUI's `snappy` is a spring with a bounce of 0.15. For a move that a later one may cut
     /// (the load bar).

@@ -84,6 +84,7 @@
       "paths": [
         "Packages/PlainKit/Sources/ShellUI/SearchSheet.swift",
         "Packages/PlainKit/Sources/ShellUI/SearchSheetGeometry.swift",
+        "Packages/PlainKit/Sources/ShellUI/FieldOptions.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+SearchSheet.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+DefaultAsk.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+SheetPaneTapScript.swift",
@@ -91,6 +92,7 @@
       ],
       "classes": [
         "SearchSheetTests",
+        "FieldOptionsCaptureTests",
         "SearchSheetIdleTests",
         "DefaultAskTests",
         "SidePaneSheetTapTests"

@@ -231,6 +231,16 @@ For a thing that becomes its full view: a photo bubble into the viewer, a post c
 - **Scale** only for growth from a source (a popover from its button, a zoom) and the press. No
   zoom-in entrances from nowhere.
 
+**The search field's options** (`FieldOptions`: Copy, the microphone, Browse for Me, Clear). Turning
+one on or off (`optionTurn`, 0.35 s, no bounce) is one circle growing out of the glyph from the
+finger, or shrinking back to that point: inside it the glyph is filled and Lagoon. Both keep their
+places, and "Ask Browse for Me" fades in within the same time. Buttons that come and go do it in
+order: what leaves fades and shrinks to `closeScale` (`stepFadeOut`, 0.08 s), what stays slides to
+its place (`quickSpring`, no bounce), what is new fades in where it belongs (`suggestionFade`,
+0.12 s); a listening microphone turns off before it leaves. A change in the middle of another goes
+on from what is on screen. Reduce Motion: fades only. The disc is 40 pt at the default text size (34
+at the smallest), always 4 pt or more inside the field's edge, and the glyphs are 0.41 of it.
+
 ### 4.3 Interruptions
 
 - Every move starts from what is on screen (`.beginFromCurrentState`, `SpringDriver`, SwiftUI's

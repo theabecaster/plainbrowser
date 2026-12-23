@@ -69,6 +69,7 @@ extension BrowserViewController {
         }
         updateButtons()
         guard isEditingAddress else { return }
+        updateFieldAccessory()
         // As `queryChanged` sees it: the page's own address, untouched, is not a query.
         let text = pill.textField.text ?? ""
         if updateBrowseForMe(query: text == pageAddress?.absoluteString ? "" : text) {

@@ -15720,8 +15720,8 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2612231636,
+   "order": 2612231636,
    "version": "1.1.0",
    "lines": [
     {
@@ -15733,7 +15733,14 @@
      "kind": "Changed",
      "article": "profiles",
      "text": "Changing profiles in the tab switcher turns the cards sideways, the way the menu lists them."
-    },
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
     {
      "kind": "Fixed",
      "article": "page-appearance-all",

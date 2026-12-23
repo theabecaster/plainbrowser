@@ -11,7 +11,9 @@ public nonisolated enum InAppNoticeLog {
 
     @MainActor public static func say(_ line: @autoclosure () -> String) {
         guard isOn else { return }
-        lines.append(String(format: "%.2f ", ProcessInfo.processInfo.systemUptime) + line())
+        // `Date`, not the system's uptime: that one needs a reason in the privacy manifest of every
+        // target this is linked into.
+        lines.append(String(format: "%.2f ", Date().timeIntervalSince1970) + line())
         changed?()
     }
     #else

@@ -310,11 +310,12 @@ extension BrowserViewController {
 
     /// After the first frame: warms the engine, then shows the last session's tab under the
     /// search sheet when the user has not opened a page meanwhile.
-    func startSession() {
+    @discardableResult
+    func startSession() -> Task<Void, Never> {
         data.firstFrameDidCommit()
         // After the first frame: is there a copied link to offer (asked without reading it)?
         refreshCopiedLink()
-        Task { [weak self, session] in
+        return Task { [weak self, session] in
             let selected = await session.start()
             guard let self else { return }
             // A tab opened meanwhile, in either mode, is the person's, not the launch's.

@@ -152,8 +152,7 @@ struct PrivateFlowWalkTests {
         defer { Self.tearDown(browser, in: window) }
         browser.openNewTab(private: isPrivate)
         let tab = try #require(browser.currentTab)
-        browser.startSession()
-        for _ in 0..<200 where !browser.tabsUI.isLaunchDone { try await Task.sleep(for: .milliseconds(50)) }
+        await browser.startSession().value
         try #require(browser.tabsUI.isLaunchDone)
         await Self.rest(browser)
         #expect(browser.currentTab === tab && !browser.session.tabs.isFallback(tab.id))

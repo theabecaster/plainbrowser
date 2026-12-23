@@ -320,8 +320,9 @@ Columns: interaction | haptic | exact moment | strength | where (file, function)
 | Tap a suggestion, favorite tile, history row | none: it opens | — | — | `BVC.swift` `open(_ pick:)` | A |
 | "Copied link" row: paste-and-go with no URL on the pasteboard | keep `.nothingThere` | — | soft | `BVC+AddressFocus.swift` `handleFocusPick` | A |
 | The field's Copy glyph (page's own address) | keep `.success` (via `copyPageAddress`) | on the tap, with the glyph's check | success | `AddressPill` `onCopy` | A, K |
-| Microphone: start / stop dictation | keep `.tap` (A lane). Starting the microphone is a commit with a small glyph change. iOS then mutes haptics while recording (rule 11), so stop rarely plays. Fine | on the tap | light | A `BVC+SearchSheet.swift` `toggleDictation` | A |
-| Browse for Me arm / disarm in the field | keep `.selection` (A lane): a toggle | on the tap | tick | A `toggleBrowseArmed` | A |
+| Microphone: start / stop dictation | start `.tap`, stop `.selection`, from the button's circle (owner, 2026-12-22). iOS mutes haptics while recording (rule 11): the start's plays 0.09 s after the tap, most likely before the microphone is open; the stop's may not play | as the circle's edge passes the glyph's | light / tick | `DesignSystem/OnCircle.swift` | on-circle |
+| Browse for Me arm / disarm in the field | arm `.tap`, disarm `.selection`, from the button's circle | as the circle's edge passes the glyph's | light / tick | `DesignSystem/OnCircle.swift` | on-circle |
+| Messages in a bar: opens / closes | **add** `.tap` / `.selection`, from the button's circle; none when Messages comes or goes any other way, or where it covers the button (a phone) | as the circle's edge passes the glyph's | light / tick | `DesignSystem/OnCircle.swift` | on-circle |
 | Swipe the search sheet down to close | **change** in A: remove `Haptic.selection.play()` on collapse. Sheets close silently (system parity, rule 1) | — | — | A `BVC+SearchSheet.swift` pan `.ended` | A. Ask A to drop it before merge, or remove in Phase 4 |
 | Edit Favorites (menu) | none: sheet | — | — | `ShellUI/SearchSheet.swift` | A |
 | Favorite tile long press | none of ours: context menu | — | system | `SearchSheet.swift` | A, S |
@@ -350,7 +351,7 @@ Columns: interaction | haptic | exact moment | strength | where (file, function)
 | …drop back where it started, or cancel | none: the preview flies home | — | — | `TabGalleryReorder.swift` `didEndWith` | — |
 | "+" New Tab | none: search opens | — | — | `newTab()` | — |
 | Private / regular switch | keep `.selection` (a segmented choice). P changes it to `showPrivate(_:)` and keeps the tick, with a guard against same-side taps. Good | on the switch | tick | `TabGalleryViewController.swift` `togglePrivate` / P `showPrivate` | P |
-| Profile switch (gallery menu) | keep `.selection` through `showList()`, but **add a parameter** `showList(tick: Bool = true)` so create and delete pass `false` | on the crossfade start | tick | `TabGalleryViewController.swift` `showList()`; `BVC+Profiles.swift` `showProfile`, `deleteProfile` | P, K edit `+Profiles`. Phase 4 |
+| Profile switch (gallery menu) | keep `.selection` through `showList()`, but **add a parameter** `showList(tick: Bool = true)` so create and delete pass `false` | as the cards' turn passes its middle (`CardsTurn.middle`, 2026-12-22); without the turn, on the crossfade start | tick | `TabGalleryViewController.swift` `showList()`; `BVC+Profiles.swift` `showProfile`, `deleteProfile` | P, K edit `+Profiles`. Phase 4 |
 | Reopen Closed Tab (gallery menu or toast) | **add** `.tap`: the card reappears off to one side, and a toast-button press has no other confirmation | after `reloadTabs`, as `scrollToTab` starts | light | `TabGalleryViewController.swift` `reopenClosedTab(offered:)` | P, C |
 | Reopen with nothing to reopen | keep `.nothingThere` | — | soft | `BVC+Gallery.swift` `galleryReopen` | — |
 | Close All Tabs: the action sheet appears | none (rule 6) | — | — | `confirmCloseAll` | — |
@@ -489,8 +490,8 @@ Columns: interaction | haptic | exact moment | strength | where (file, function)
 | Launch splash (fold and dive) | the fold's tap and the dive's build-up, Core Haptics (`SplashHaptics`; decisions.md, "Launch splash: the fold on every splash", 2026-12-07) | the corner landing; the dive's movement to its end | 0.8; 0.3 to 1.0 | `FeatureUI/Splash/LaunchSplash.swift` | — |
 | Start screen shortcuts (Private Tab, Reopen Tab, Archive) | Private Tab: none (the violet is the change). Reopen Tab: `.tap` via `reopenLastClosed`, **add**. Archive: none | after reopen succeeds | light | `BVC+Tabs.swift` `reopenLastClosed(source:)` | G, P, F. Phase 4 |
 | Spin the start-screen mark | none: a toy in continuous momentum (rule 5) | — | — | `TabGalleryUI/MarkView.swift` | P edits `EmptyTabView` |
-| New Private Tab (menus, "+" long press, start screen, a link's Open in Private Tab) | none: the chrome turns Night | — | — | `BVC+Tabs.swift` `openNewTab(private:)` | P |
-| Leave Private (P) | none: the chrome changes back | — | — | P | P |
+| Private, going in (every door that folds: menus, "+" long press, start screen, sidebar) | the fold's figure `privateIn` (`HapticFigure`, `PaperHaptics`): a soft tap, then a rigid one. Reduce Motion: one `.selection` | the sheet starts to turn; the crease lands (`PaperFold.leaves`, `lands`). Reduce Motion: halfway through the crossfade | soft 0.35; rigid 0.6 | `ShellUI/PaperHaptics.swift` | mode-motion |
+| Private, coming out | `privateOut`: the rigid tap, then the soft one. Reduce Motion: one `.selection` | the crease opens; the sheet lies flat | the same two | same | mode-motion |
 | Intro: the mark assembles and lands | keep `.tap` at `onLanded` | the fold's landing frame | light | `FeatureUI/Intro/IntroViewController.swift` `playSplash` | — |
 | Intro: Next, Skip, Not Now | none: the step changes | — | — | `IntroModel.next/skip/finish` | — |
 | Intro: icon tile picked | **add** `.selection` | `IntroModel.pick(_:)` when the choice changes | tick | `FeatureUI/Intro/IntroModel.swift` `pick` | — |
@@ -524,6 +525,7 @@ Columns: interaction | haptic | exact moment | strength | where (file, function)
 | Bubble zooming into the viewer, the viewer's swipe down and its close, the carousel, the grid opening | none: the motion says it (ui-motion §4.1 rule 7, §4.5) | — | — | `MediaViewerController`, `ChatMediaView` | media-ui |
 | The + menu, the pickers, Quick Look, the message menu | none: system controls keep their own (rule 7) | — | system | `ChatComposerView`, `ChatAttachmentPicking` | media-ui |
 | Double tap: the quick reactions, a pick | none: a tap whose result shows on screen (rule 1) | — | — | `ChatTapbackView` | media-ui |
+| The face at the end of the quick reactions | **add** `.tap`, from the button's circle; none when the message menu opens the emoji keyboard | as the circle's edge passes the glyph's | light | `DesignSystem/OnCircle.swift` | on-circle |
 
 ### 4.13 Counts
 

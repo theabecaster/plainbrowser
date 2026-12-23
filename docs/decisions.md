@@ -392,6 +392,10 @@ Each entry: what was chosen, and why. Newest last.
   does not reload (it would send the form again): it waits for the user's reload, as a restored
   one does; its sessionStorage still comes back for that reload. So does a hidden one kept for a
   download.
+- **A process that dies before the tab's first page begins: the address is loaded, not reloaded**
+  (2026-12-23). WebKit's `reload()` does nothing with no page committed, though the web view can
+  still name the address as its process ends: the tab stayed empty until it was left and shown
+  again. A form on its way to a new tab is not sent again; it waits for the user.
 - **A tab with the user's commands waiting is never discarded** (behind a restore or a held form
   result's own load): the commands would be lost. Tier limits apply to it again at the next
   enforcement, not when its commands have run: enforcing right then could discard the tab whose
@@ -16657,7 +16661,7 @@ tab." Design: docs/research/comment-mentions-design.md. The owner answered on 20
 
 ## A new device's journey: Use Another Device, the Start Fresh limit and notice (2026-12-09, new-device-journey)
 
-Design: `docs/research/key-recovery-design.md` (branch `key-recovery-design`), owner rulings of
+Design: `docs/research/key-recovery-design.md`, owner rulings of
 2026-12-09: recovery is iCloud Keychain, a scan from another signed-in device, or Start Fresh;
 never a passkey, recovery code, PIN or server-held key; Read Receipts keep the normal default.
 
@@ -16704,8 +16708,7 @@ never a passkey, recovery code, PIN or server-held key; Read Receipts keep the n
   key, and can show a phone a list under a key it does not hold so that Start Fresh replaces the
   real key in iCloud Keychain). Keeping the old key after the person chose to give it up would
   break the rule that a Start Fresh takes the retired key out of iCloud Keychain, so it never
-  signs again (`docs/messages-protocol.md` §4 rule 1; key-recovery-design §7.3, branch
-  `key-recovery-design`). If an honest server later disagrees (the old key current, this phone in
+  signs again (`docs/messages-protocol.md` §4 rule 1; `docs/research/key-recovery-design.md` §7.3). If an honest server later disagrees (the old key current, this phone in
   no list), the phone is signed out with that reason, then signing in asks for the key again (Use
   Another Device or Start Fresh), and Start Fresh works once:
   `NewDeviceJoinTests.aStartFreshTheServerLiedAboutEndsInAWayBack`.
@@ -19099,7 +19102,8 @@ on something the user can't see; none rests.
   neighbours do (owner, 2026-12-22).
 - **The selected Messages button** should never wear the unread dot (§3), and on the outer screen
   it still does: clearing the item's badge before it turns selected did not take it away (the
-  lane's after frames). Open.
+  lane's after frames). Closed 2026-12-23: the button is Plain's own now ("One
+  circle for every button that turns on").
 - Rejected: resting Back, Forward and More at Full Width (a dim control the user has to decode),
   and dimming the pill (it is the only sign of what is behind the chat).
 
@@ -20441,6 +20445,10 @@ gesture that lost its end once Plain is left and opened again. It is not known t
   finger, leaving with a finger down and an idle lock all cancelled their touches in the simulator.
 - **A test of this must show the freeze as its last step before leaving, and fail with the reset off.**
   Two earlier versions passed because the gesture had already ended by itself.
+- **The next freeze names its cause.** A finger that comes down while an older touch still holds a
+  gesture over it, or while an older finger has been silent for 10 s, writes one line to the system log
+  (category `gestures`): the kind, its name (Plain's gestures have one), the view's kind, its state and
+  its touches, never a page or a text. It only looks; nothing is reset there.
 
 ## A message while Plain is in front shows as a sticker (2026-12-22, in-app-notices)
 
@@ -20838,7 +20846,12 @@ A chat opened many times stayed unread until Plain was opened again (owner, 2026
 - **The engine knows every chat on screen,** and drops an older word on one that comes after a newer.
 - **A read the disk refused** is tried again while the chat shows, with the "visible" signal, and never
   after it left.
-- Tests: `OnScreenReadTests`, `MessagesReadingTests`.
+- **One place says which Messages shows** (`updateWhichMessagesShows`, unread-stuck-2): the pane's or the
+  full window's, worked out from what the window shows now. Before, the pane had to be told each time
+  that it was back, and closed and opened again, or folded and unfolded, on the same section it was not:
+  every message in the open chat stayed unread, with a notice for each (owner, 2026-12-23).
+- **A window's return counts by its scene,** also while a fold has the chat in no window.
+- Tests: `OnScreenReadTests`, `MessagesReadingTests`, `ChatOnScreenTests` (the real app, folded).
 
 ## A tab opens with its card's own face (2026-12-23, switcher-card-face)
 
@@ -20851,3 +20864,73 @@ sheet for the zoom.
   (`Motion.galleryBackdropLeave`).
 - Rejected: a snapshot of the card, which blurs when it grows to the page's size.
 - Open: a tab that was asleep still lands blank until its page draws (`docs/polish-backlog.md`).
+
+## One circle for every button that turns on (2026-12-22, on-circle)
+
+Owner: "I really like the animation on the mic and browse for me buttons when you enable them. the
+messages button on the side and maybe other places the circle is also too small and that animation
+would look good in it too"; then "all of these animations should get proper haptics too."
+
+- **One component** (`OnCircle`, DesignSystem) for the field's options, Messages in every bar and
+  the face at the end of a chat's reactions row: the round icon buttons that toggle in place. The
+  sidebar's Private row, tiles, pickers, the address pill's glyphs, the Site Comments heart and list
+  check marks keep their form.
+- **Messages in the Duo's vertical bar is a view of Plain's own** in the system's bar item. UIKit
+  draws a selected item's disc itself, 38 pt in a capsule of 48, and offers no size for it. The view
+  is as large as a system button, so the capsule and its places stay; the disc and the target are 44.
+- **The outline is never swapped.** A bar button whose image changed was rebuilt by the system and
+  lost every second fast tap (2026-12-09), so the circle lies over it.
+- **In a private tab the top bars' circle is Pine's mint; the vertical bar's stays blue.** There it is
+  on only while Messages fills the window, on Paper, and the capsule is light with it.
+- **A turn survives the bar.** The system's bar is ranked again as Messages opens and closes (its items
+  go out and come back), which takes a view's animations away: the circle goes on from where it was.
+- **Messages' disc is its whole 44 pt target,** and its bubbles shrink to 0.8 as they turn on. They
+  are wider than any other bar glyph; so they have clear room and are still as wide as Tabs beside
+  them. Shrunk further, in a 40 pt disc, they would look small in the row.
+- **One haptic per tap, from the circle:** `tap` on, `selection` off, as its edge passes the glyph's.
+  At full size, 0.26 s in, it would feel late. Dictate and Browse for Me gave up the ones they played
+  on the tap. Not `close` for off: that one says a tab or a pane is gone. Nothing for the pointer,
+  for keys, or when the state changes by itself.
+
+## Private folds, profiles turn (2026-12-22, mode-motion)
+
+Owner, choosing from three filmed prototypes (Fold, Leaf, Horizon): Fold for private, in and out;
+Horizon's sideways turn for profiles.
+
+- **Fold (`PaperFold`).** The regular page is a sheet of paper. It folds away from the mark's corner
+  along a straight crease, private under it; leaving, it folds back from where it went. A straight
+  crease needs no mesh: the flap is the mirror of the paper it left (Brand/identity.md), so the
+  whole motion is a render-server picture in clipped, shifted layers. Core Animation runs it; a busy
+  main thread holds no frame. No Metal, and nothing is kept after it: the flap's grain (a
+  256 KB tile, about 1.5 ms off the main thread) is made for each fold and goes with it.
+- **The page's underside is Pine** (`Palette.pineUnderside`), with the paper's grain, a soft light
+  along the bend, and one thin line of Pine's ink at the edge.
+- **The bars change colour in one step** as the edge passes their middle, with nothing fading. An
+  ease through the two materials was a muddy tan, and two lists' titles lay over each other. The tab
+  row lists the new mode's tabs, and the address bar's data takes the new mode, from the first frame,
+  so no title or tap is the mode left's. The pill's address waits for the colours: address, private
+  mark and colour change in one frame, so a private address never stands without its mark. A field
+  that opens brings them all with it.
+- **There and back.** One number says where a change is. A second change reads it off the screen and
+  starts there, with its own picture; the first one's is gone, so there are never two pages.
+- **Privacy.** Leaving locks the private tabs where the lock is on (a passcode is set, nothing
+  private plays, no other window shows private: `PrivateLock.closesOnLeaving`). Then the page is gone
+  with the tap, and the sheet folds back over bare private ground; the crossfade fades that ground
+  too. With the lock off the page's picture stays until the paper covers it: it is what the user was
+  looking at. No fold and no crossfade under the private shield or for 0.5 s after it
+  (`isUnderPrivateShield`). A picture is dropped when the shield comes up or the lock closes, the app
+  leaves the front, the window changes size, or the switcher opens.
+- **Profiles (`CardsTurn`).** Both lists lie on one wheel that turns a step sideways, by the menu's
+  order. The system's edge effect at the top of the cards is hidden: nothing scrolls under it, and
+  it drew a grey line across the turning picture.
+- **The switcher's Private | Tabs keeps its crossfade.** Its cards are many small pages; one sheet
+  folding over them says something else, and a fold per card is not simple.
+- **Fallback.** Reduce Motion, Low Power Mode and a phone at `serious` heat keep the crossfade.
+- **Felt (owner, 2026-12-22).** The fold plays two taps, a `HapticFigure` on its own moments: soft then
+  crisp on the way in, crisp then soft on the way out. The times are read from the motion's curve and
+  from the frame it starts on, never kept as numbers of their own. The profiles' turn moves the tick it
+  had on the tap to its middle. These answer a touch, so they are UI haptics: the system's generators
+  play them, readied as the press or the menu begins, and System Haptics rules them. Core Haptics
+  (`HapticCue`) stays with the splash and the intro: Apple documents no effect of that switch on it.
+  Turned back, dropped or covered, the taps still ahead are cancelled; one the main thread is too late
+  for is dropped.

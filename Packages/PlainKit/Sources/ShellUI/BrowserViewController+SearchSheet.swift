@@ -772,7 +772,7 @@ extension BrowserViewController {
         let dictation = focusUI.dictation
         let option = dictation.isListening ? "micStop" : "mic"
         Signposts.signposter.emitEvent(Signposts.fieldOption, "\(option, privacy: .public)")
-        Haptic.tap.play()
+        // The haptic is the button's own, with its circle (`OnCircle`).
         let listened = dictation.isListening
         dictation.toggle()
         if listened, !dictation.isListening { Self.sayDictationStopped() }
@@ -786,7 +786,6 @@ extension BrowserViewController {
         if focusUI.browseArmed { focusUI.completion?.reset() }
         let option = focusUI.browseArmed ? "browseArm" : "browseDisarm"
         Signposts.signposter.emitEvent(Signposts.fieldOption, "\(option, privacy: .public)")
-        Haptic.selection.play()
         updateFieldAccessory()
     }
 }

@@ -182,7 +182,9 @@ kind fits, add one here with a reason, and a test in `MotionKindsTests` for the 
 | A Plain Team device card after Share or Not Now (`TeamDeviceCardView`) | the rows and buttons out on `stepFadeOut`, then the capsule in over `crossfadeDuration`; the bubble and the rows below close up on `content` | 0.08 s, then 0.2 s; the spring 0.32 s | The card folds where it is, nothing slides; Reduce Motion: the chat crossfades it all (`Motion.crossfade`) |
 | A place a Plain Team card opened (the arrival mark, `PlaceMark`, `placeMarkRow`) | the target into view on `content`, then the pulse above with `Palette.pressed` in on `quick` and fading on `content`; a target over 60% of the window wide keeps the tint and does not scale; a menu item (UIKit draws menus) takes the accent on its glyph while the menu is open | 1.04; 0.45 s rest first (`FixedChoices.helpPlaceSettle`) | Once, after the screen has settled; Reduce Motion: the tint alone (docs/decisions.md, "Plain Team's places") |
 | A moment the user earned: an account made, the Passport printed, the first friend | `Motion.celebrate` | spring 0.5 s, bounce 0.15 | The one bounce no flick drives; at most one per flow |
-| A change of mode: into Private and out (Pine ⇄ paper) | `Motion.modeChange` (`modeChangeDuration`) | 0.35 s ease in and out, a crossfade | The whole screen at once: the page area from its picture, the chrome's material, the tab lists. A touch over Appearance's 0.3 s, since content changes too; the field opening with it rises inside it (2026-12-07) |
+| A change of mode: into Private and out | `PaperFold` (`Motion.paperDuration`); the bars change in one step as the page's edge passes them, the clock when it passes the clock | 0.5 s at most, bezier (0.4, 0.1, 0.35, 1) | The regular page is a sheet that folds away along a straight crease from the mark's corner, private under it, and folds back on the way out. The new mode takes taps from the first frame. A second change starts from where the first one is (docs/decisions.md, "Private folds") |
+| Another profile's cards in the switcher | `CardsTurn` (`Motion.paperDuration`) | 0.5 s at most | Two lists on one wheel, by the menu's order; back again turns back from where it is. The bar takes its new row in one step, with nothing fading |
+| Those two with Reduce Motion, Low Power Mode or a hot phone, and a mode change in the switcher | `Motion.modeChange` (`modeChangeDuration`) for the mode, `Motion.crossfade` for a list | 0.35 s ease in and out, a crossfade | The whole screen at once: the page area from its picture, the chrome's material, the tab lists. Another profile's cards fade alone, and the bar takes its new row in one step. A touch over Appearance's 0.3 s, since content changes too; the field opening with it rises inside it (2026-12-07) |
 | Crossfading two contents in one place (a photo over an initial, a new text) | `Motion.crossfadeDuration` or `suggestionFade` | 0.2 s / 0.12 s linear | Opacities add to one; nothing dims to empty |
 | Reduce Motion, any move | `Motion.animate(_:crossfading:)`, SwiftUI `Motion.orCrossfade(_:)` | 0.2 s crossfade | One fallback everywhere |
 
@@ -241,10 +243,18 @@ For a thing that becomes its full view: a photo bubble into the viewer, a post c
 - **Scale** only for growth from a source (a popover from its button, a zoom) and the press. No
   zoom-in entrances from nowhere.
 
-**The search field's options** (`FieldOptions`: Copy, the microphone, Browse for Me, Clear). Turning
-one on or off (`optionTurn`, 0.35 s, no bounce) is one circle growing out of the glyph from the
-finger, or shrinking back to that point: inside it the glyph is filled and Lagoon. Both keep their
-places. "Ask Browse for Me" takes the old words' turn in the same time: they fade out, then it fades in. Buttons that come and go do it in
+**On is a circle** (`OnCircle`): how a round icon button that toggles in place turns on: the
+search field's microphone and Browse for Me, the bars' Messages, the face at the end of a chat's
+reactions row. Tiles, pickers, list rows and check marks keep their own form. Turning on or off
+(`optionTurn`, 0.35 s, no bounce) is one circle growing out of the glyph from the finger, or
+shrinking back to that point: inside it the glyph is filled and in the accent, outside it the outline
+is untouched. At rest it is a 40 pt disc in a 44 pt target. The glyph's ink is about half the disc
+across. Messages in a bar takes its whole 44 pt target, and its two wide bubbles shrink to 0.8 with
+the circle, to the width of Tabs beside them. Reduce Motion:
+the two looks fade. Its haptic is in §4.5.
+
+**The search field's options** (`FieldOptions`: Copy, the microphone, Browse for Me, Clear) turn on
+as that circle, and both keep their places. "Ask Browse for Me" takes the old words' turn in the same time: they fade out, then it fades in. Buttons that come and go do it in
 order: what leaves fades and shrinks to `closeScale` (`stepFadeOut`, 0.08 s), what stays slides to
 its place (`quickSpring`, no bounce), what is new fades in where it belongs (`suggestionFade`,
 0.12 s); a listening microphone turns off before it leaves. A change in the middle of another goes
@@ -305,7 +315,11 @@ The rules are `docs/ui-reference.md`, "Haptics". For motion, in short:
 | A celebration | the outcome's haptic (`success`; a stamp pressed in is a `tap`), once, on the frame it lands |
 | The notice's sticker put on | its own two taps, as its first edge touches and as its last corner sticks (`NoticeStickerHaptics`) |
 | The notice's sticker ages, comes off and falls | nothing: nobody did it |
+| A round button turned on or off by a tap (`OnCircle`) | `tap` on, `selection` off, as the circle's edge passes the glyph's (`Motion.optionTurnFelt`, 0.09 s) |
 | System controls (menus, swipe actions, pickers, toggles) | theirs; never a second |
+| Private's fold, in | a soft low tap as the sheet starts to turn, a crisp one as the crease lands (`PaperHaptics`) |
+| Private's fold, out | the crisp tap as the crease opens, the soft one as the sheet lies flat |
+| Another profile's cards turn in | `selection`, once, as the turn passes its middle |
 
 Never decorative: no haptic for a crossfade, a scroll, a symbol effect or a list insert.
 

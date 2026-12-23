@@ -15674,8 +15674,8 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2612231330,
+   "order": 2612231330,
    "version": "1.1.0",
    "lines": [
     {
@@ -15687,11 +15687,57 @@
      "kind": "Fixed",
      "article": "messages",
      "text": "A message sticker always shows the words of the message it is about; if they come late, they take the place of \"New message\"."
+    }
+   ]
+  },
+  {
+   "build": 2612231521,
+   "order": 2612231521,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "The Messages button fills in the same larger circle as Dictate and Browse for Me, and each gives a light tap as it turns on."
+    }
+   ]
+  },
+  {
+   "build": 2612231611,
+   "order": 2612231611,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "A chat open beside a page stays read after the side pane is closed and opened again, or the iPhone is folded, with no notice for it."
     },
+    {
+     "kind": "Fixed",
+     "article": "fix-page-wont-load",
+     "text": "A page that iOS stops before it starts to show loads again by itself, not left empty."
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
     {
      "kind": "Changed",
      "article": "messages",
      "text": "A message sticker that leaves by itself dries first: its corners curl, its glue gives up, and it falls off the screen."
+    },
+    {
+     "kind": "Changed",
+     "article": "private-tabs",
+     "text": "Going into private folds the page away like a sheet of paper, and leaving private folds it back."
+    },
+    {
+     "kind": "Changed",
+     "article": "profiles",
+     "text": "Changing profiles in the tab switcher turns the cards sideways, the way the menu lists them."
     }
    ]
   }

@@ -1198,13 +1198,14 @@ extension BrowserViewController {
     }
 
     /// The tab row and the sidebar read their tabs again. At once while the private shield is up or
-    /// fading (`isUnderPrivateShield`).
+    /// fading (`isUnderPrivateShield`). With a folding page too: the lists are the new mode's from its
+    /// first frame, so no title or tap is the mode left's, and no two titles lie over each other.
     func reloadTabLists() {
         let reload = {
             self.duo.sidebar?.reloadTabs()
             self.duo.strip?.reloadTabs()
         }
-        if isUnderPrivateShield { UIView.performWithoutAnimation(reload) } else { reload() }
+        if isUnderPrivateShield || modeFoldUI.folds || modeFoldUI.fold != nil { UIView.performWithoutAnimation(reload) } else { reload() }
     }
 
     /// The second tab opened, or the tab list went back to one tab: the strip or the sidebar comes

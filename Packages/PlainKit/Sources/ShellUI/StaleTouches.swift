@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BrowserCore
 import OSLog
 import PerfSignposts
 import UIKit
@@ -51,10 +52,80 @@ enum StaleTouches {
         (window as? BrowserWindow)?.forgetFingers()
         watchers.forEach { $0.letGo() }
         for recognizer in stuck {
-            logger.notice("stale gesture reset: \(String(describing: type(of: recognizer)), privacy: .public) on \(recognizer.view.map { String(describing: type(of: $0)) } ?? "-", privacy: .public), state \(recognizer.state.rawValue)")
+            logger.notice("stale gesture reset: \(describe(recognizer), privacy: .public)")
             recognizer.cancelTouches()
         }
         return stuck
+    }
+
+    /// The last line written, so a freeze writes one and not one for every touch in it.
+    private static var lastLine: String?
+
+    /// A finger comes down (`BrowserWindow.sendEvent`, before any gesture hears of it): writes one
+    /// line when an older touch still holds something, so the next freeze names its cause. It only
+    /// looks, at the views under the finger. Kinds of gestures and views, never a page or a text.
+    static func touchesBegan(in event: UIEvent, of window: UIWindow) {
+        guard let found = held(at: event, of: window) else { return }
+        note(heldLine(found.gestures, silence: found.silence))
+    }
+
+    /// What older touches hold under the fingers that come down on `window` in `event`, and how long
+    /// the most silent older finger has been so (nil without one). Nil when no finger comes down.
+    static func held(at event: UIEvent, of window: UIWindow) -> (gestures: [UIGestureRecognizer], silence: TimeInterval?)? {
+        // An event can have touches of several windows: an older finger counts in any of them.
+        guard let touches = event.allTouches, touches.contains(where: { $0.phase == .began }) else { return nil }
+        let down = touches.filter { $0.phase == .began && $0.window === window }
+        guard !down.isEmpty else { return nil }
+        // One that lifts in this very event is still a finger to its gesture.
+        let silence = touches.filter { $0.phase != .began }.map { event.timestamp - $0.timestamp }.max()
+        // A second finger soon after the first: what the first holds is its own.
+        if let silence, silence <= silentTouch { return ([], silence) }
+        return (heldGestures(over: down.compactMap(\.view)), silence)
+    }
+
+    private static func note(_ line: String?) {
+        defer { lastLine = line }
+        guard let line, line != lastLine else { return }
+        logger.notice("\(line, privacy: .public)")
+        #if DEBUG
+        TestIsolation.note("heldTouch")
+        #endif
+    }
+
+    /// A finger this long without a move or a lift, while another comes down, is worth a line. A
+    /// thumb at rest can do that too, so nothing is reset for it.
+    private static let silentTouch: TimeInterval = 10
+
+    /// The gestures on `views` and the views they are in that an older touch still holds: in a
+    /// gesture, or over but waiting for that touch's end. A trackpad's scroll or pinch is in a gesture
+    /// with no touch at all: the line's `touches 0` tells it apart.
+    static func heldGestures(over views: [UIView]) -> [UIGestureRecognizer] {
+        var seen: Set<UIView> = []
+        let chain = views.flatMap { sequence(first: $0, next: \.superview).prefix { seen.insert($0).inserted } }
+        return chain.flatMap { $0.gestureRecognizers ?? [] }.filter {
+            $0.isEnabled && !($0 is UIHoverGestureRecognizer) && !($0 is any TouchWatching)
+                && ($0.state == .began || $0.state == .changed || ($0.state != .possible && $0.numberOfTouches > 0))
+        }
+    }
+
+    /// The line for `held` and the older finger's `silence`; nil when there is nothing to tell. The
+    /// active ones come first, then the rest, at most `lineLimit` in all.
+    static func heldLine(_ held: [UIGestureRecognizer], silence: TimeInterval?) -> String? {
+        let finger = silence.flatMap { $0 > silentTouch ? "an older finger silent for over \(Int(silentTouch)) s" : nil }
+        guard finger != nil || !held.isEmpty else { return nil }
+        let active = held.filter { $0.state == .began || $0.state == .changed }
+        let rest = held.filter { $0.state != .began && $0.state != .changed }
+        let names = (active + rest).prefix(lineLimit).map(describe)
+        return "touch down over a held touch: \(finger ?? "no older finger"); "
+            + (names.isEmpty ? "no gesture held" : "\(held.count) held: " + names.joined(separator: "; "))
+    }
+
+    private static let lineLimit = 8
+
+    private static func describe(_ recognizer: UIGestureRecognizer) -> String {
+        let name = recognizer.name.map { " \"\($0)\"" } ?? ""
+        let view = recognizer.view.map { String(describing: type(of: $0)) } ?? "-"
+        return "\(type(of: recognizer))\(name) on \(view), state \(recognizer.state.rawValue), touches \(recognizer.numberOfTouches)"
     }
 
     /// A pointer's hover is no touch, and is left alone.

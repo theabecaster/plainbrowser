@@ -1100,6 +1100,13 @@ import WebEngine
 
         let wideStaleTicket = wideBrowser.sidePaneUI.ticket()
         wideBrowser.sidePaneUI.set(requested: true, section: .history, cause: .user)
+        // The pane is on screen, as the layout has it once History is asked for.
+        wideBrowser.duo.layout = DuoLayout(DuoLayoutInput(
+            pageArea: CGRect(x: 0, y: 24, width: 951, height: 645),
+            isRegularWidth: true, isRegularHeight: true, tabLayout: .above, requestedSidebar: .rail,
+            paneCount: 1, tabCount: 1, division: nil, isDivisionActive: false,
+            sidePaneOpen: true, sidePaneWidth: .narrow, sidePaneTakesOver: false
+        ))
         let openedWidePane = wideBrowser.openMessages(
             conversationID: targetID.uuidString, cause: .late(wideStaleTicket, door: "notification")
         )

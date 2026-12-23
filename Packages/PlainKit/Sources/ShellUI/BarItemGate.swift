@@ -16,8 +16,7 @@ import WebKit
 final class BarItemGate {
     /// What changes. The latest change of a key wins.
     enum Key: Hashable {
-        case enabled(PageButton), menu(PageButton), value(PageButton)
-        case selected(PageButton), badge(PageButton), priority(PageButton)
+        case enabled(PageButton), menu(PageButton), value(PageButton), priority(PageButton)
         case buttonVisibility(PageButton), buttonValue(PageButton), buttonMenu(PageButton)
         case toolbarItems, sidebarMenu, sidebarToggle
     }

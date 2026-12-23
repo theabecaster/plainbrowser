@@ -212,6 +212,89 @@ import UIKit.UIGestureRecognizerSubclass
         #expect(!off.isEnabled, "one turned off stays off")
     }
 
+    /// The line a freeze leaves: what is held over the finger, active ones first, by name; nothing
+    /// from beside it, nothing at rest, and no line when nothing is held.
+    @Test func theLineNamesWhatIsHeldOverTheFinger() {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 300))
+        let root = UIView(), leaf = UIView(), beside = UIView()
+        window.addSubview(root)
+        root.addSubview(leaf)
+        root.addSubview(beside)
+        let swipe = Probe(), idle = Probe(), over = Probe(), other = Probe()
+        swipe.name = "Reader back"
+        swipe.fake = .changed
+        swipe.touches = 1
+        over.fake = .failed
+        over.touches = 1
+        other.fake = .changed
+        root.addGestureRecognizer(swipe)
+        leaf.addGestureRecognizer(idle)
+        leaf.addGestureRecognizer(over)
+        beside.addGestureRecognizer(other)
+        let held = StaleTouches.heldGestures(over: [leaf])
+        #expect(held == [over, swipe])
+        #expect(StaleTouches.heldGestures(over: [leaf, beside]) == [over, swipe, other], "two fingers, each gesture once")
+        #expect(StaleTouches.heldLine(held, silence: nil)
+            == "touch down over a held touch: no older finger; 2 held: Probe \"Reader back\" on UIView, state 2, touches 1; "
+                + "Probe on UIView, state 5, touches 1")
+        #expect(StaleTouches.heldLine([], silence: nil) == nil)
+        #expect(StaleTouches.heldLine([], silence: 2) == nil, "a second finger soon after the first")
+        #expect(StaleTouches.heldLine([], silence: 30)
+            == "touch down over a held touch: an older finger silent for over 10 s; no gesture held")
+    }
+
+    /// What a finger that comes down finds held: nothing while an older finger is live, at rest or
+    /// lifting in the same event, or when the finger is another window's.
+    @Test func aLiveFingersGestureIsNotCalledHeld() throws {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 300))
+        let page = UIView()
+        window.addSubview(page)
+        let swipe = Probe()
+        swipe.fake = .changed
+        swipe.touches = 1
+        window.addGestureRecognizer(swipe)
+        let down = Finger(.began, on: page)
+        for phase: UITouch.Phase in [.stationary, .moved, .ended, .cancelled] {
+            let found = try #require(StaleTouches.held(at: Fingers([down, Finger(phase, on: page, at: 59)], at: 60), of: window))
+            #expect(found.gestures.isEmpty, "an older finger: \(phase.rawValue)")
+            #expect(StaleTouches.heldLine(found.gestures, silence: found.silence) == nil)
+        }
+        #expect(StaleTouches.held(at: Fingers([Finger(.moved, on: page, at: 60)], at: 60), of: window) == nil, "no finger comes down")
+        #expect(StaleTouches.held(at: Fingers([down], at: 60), of: UIWindow()) == nil, "another window's finger")
+        let silent = try #require(StaleTouches.held(at: Fingers([down, Finger(.stationary, on: page, at: 30)], at: 60), of: window))
+        #expect(silent.gestures == [swipe] && silent.silence == 30)
+        let alone = try #require(StaleTouches.held(at: Fingers([down], at: 60), of: window))
+        #expect(alone.gestures == [swipe] && alone.silence == nil)
+    }
+
+    private final class Finger: UITouch {
+        private let fakePhase: UITouch.Phase
+        private let fakeView: UIView
+        private let time: TimeInterval
+        init(_ phase: UITouch.Phase, on view: UIView, at time: TimeInterval = 60) {
+            fakePhase = phase
+            fakeView = view
+            self.time = time
+            super.init()
+        }
+        override var phase: UITouch.Phase { fakePhase }
+        override var view: UIView? { fakeView }
+        override var window: UIWindow? { fakeView.window }
+        override var timestamp: TimeInterval { time }
+    }
+
+    private final class Fingers: UIEvent {
+        private let fakeTouches: Set<UITouch>
+        private let time: TimeInterval
+        init(_ touches: Set<UITouch>, at time: TimeInterval) {
+            fakeTouches = touches
+            self.time = time
+            super.init()
+        }
+        override var allTouches: Set<UITouch>? { fakeTouches }
+        override var timestamp: TimeInterval { time }
+    }
+
     private final class HoverProbe: UIHoverGestureRecognizer {
         var switched: (Bool) -> Void = { _ in }
         override var state: UIGestureRecognizer.State { get { .changed } set {} }
@@ -221,6 +304,8 @@ import UIKit.UIGestureRecognizerSubclass
     private final class Probe: UIGestureRecognizer {
         var fake: UIGestureRecognizer.State = .possible
         var switches: [Bool] = []
+        var touches = 0
+        override var numberOfTouches: Int { touches }
         override var state: UIGestureRecognizer.State { get { fake } set { fake = newValue } }
         override var isEnabled: Bool { didSet { switches.append(isEnabled) } }
     }

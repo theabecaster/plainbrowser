@@ -37,6 +37,7 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
 
     func install(on view: UIView, browser: BrowserViewController) {
         self.browser = browser
+        readerPan.name = "Reader back"
         readerPan.delegate = self
         readerPan.maximumNumberOfTouches = 1
         readerPan.addTarget(self, action: #selector(panned(_:)))
@@ -47,6 +48,7 @@ final class OpenerEdgeSwipe: NSObject, UIGestureRecognizerDelegate {
         view.registerForTraitChanges([UITraitLayoutDirection.self]) { [weak self] (view: UIView, _) in
             self?.pan.edges = Self.leadingEdge(of: view)
         }
+        pan.name = "opener back"
         pan.delegate = self
         pan.addTarget(self, action: #selector(panned(_:)))
         view.addGestureRecognizer(pan)

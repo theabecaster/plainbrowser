@@ -30,6 +30,9 @@ public enum Motion {
     /// the glyph under the finger, and back. Long enough to be seen as one thing that grows, most
     /// of it done in 0.15 s; no bounce, so the circle never passes the field's edge.
     public static let optionTurn = Spring(duration: 0.35, bounce: 0)
+    /// When the circle's edge passes the glyph's, half way out or back (0.09 s): the haptic plays
+    /// then. At full size, 0.26 s in, it would feel late, not like an answer (0.12 s is the most).
+    public static let optionTurnFelt = time(of: optionTurn, toReach: 0.5)
     /// `quick`'s curve as a Core Animation spring (`animate(spring:)`, drawn by the render server):
     /// SwiftUI's `snappy` is a spring with a bounce of 0.15. For a move that a later one may cut
     /// (the load bar).
@@ -362,7 +365,9 @@ public enum Motion {
 
     /// Swaps `view`'s contents for another mode's in one `modeChangeDuration` crossfade.
     public static func crossfadeMode(_ view: UIView, changes: @escaping () -> Void) {
-        guard !crossfadesAtOnce else { return changes() }
+        // `UIView.transition` fades even inside `performWithoutAnimation`: beside a folding page the
+        // two modes' tab titles lay over each other.
+        guard !crossfadesAtOnce, UIView.areAnimationsEnabled else { return changes() }
         UIView.transition(
             with: view, duration: modeChangeDuration,
             options: [.transitionCrossDissolve, .allowUserInteraction, .beginFromCurrentState],

@@ -100,6 +100,7 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
         stripView.addInteraction(UIPointerInteraction(delegate: self))
 
         pan.addTarget(self, action: #selector(panned(_:)))
+        pan.name = "side pane divider"
         pan.delegate = self
         pan.maximumNumberOfTouches = 1
         root.addGestureRecognizer(pan)

@@ -1,7 +1,7 @@
 #if os(iOS)
 import BrowserCore
 @testable import DesignSystem
-import FeatureUI
+@testable import FeatureUI
 import Foundation
 @testable import ShellUI
 import Storage
@@ -13,7 +13,7 @@ import UIKit
 /// Under the private shield, up or fading (`isUnderPrivateShield`), the tab row, the sidebar and
 /// the switcher's cards change at once. Most tests put the shield up by hand, so
 /// none needs a device with a passcode. The screen itself is in `PrivateLockTests.testCaptureLeaveMotion`.
-@MainActor @Suite(.serialized, .timeLimit(.minutes(2)))
+@MainActor @Suite(.serialized, .ownMotion, .timeLimit(.minutes(2)))
 struct PrivateShieldListTests {
     enum WayOut: CaseIterable {
         /// Leave Private on the locked screen: over a private page, over the switcher on a private
@@ -80,8 +80,10 @@ struct PrivateShieldListTests {
         Self.putUpShield(browser)
         browser.closeTab(hidden[tabs - 1], offer: .undoOnly)
         Self.expectAtOnce(browser)
+        #expect(browser.tabsUI.closeCovers.count == 0 && Self.pictures(in: window).isEmpty, "the close takes no picture")
         await Self.settle(browser)
         Self.expectAtOnce(browser)
+        #expect(browser.tabsUI.closeCovers.count == 0 && Self.pictures(in: window).isEmpty, "nor in the pass after it")
     }
 
     /// What is over the page goes with it: a message, a crossfade already running.
@@ -545,10 +547,14 @@ struct PrivateShieldListTests {
         #expect(picture.superview == nil && browser.duo.leavingTabLists.isEmpty)
     }
 
-    /// With no shield, a change of mode keeps its crossfade.
+    /// With no shield and no lock, a change of mode that does not fold keeps its crossfade.
     @Test func withNoShieldTheListsStillCrossfade() async throws {
+        Motion.debugPlaysPaper = false
+        defer { Motion.debugPlaysPaper = nil }
         let (browser, window) = try await Self.makeHost(layout: .above)
         defer { Self.tearDown(browser, in: window) }
+        // Said outright: a simulator may answer as a device with a passcode.
+        browser.privateLock.owner = DeviceOwner(arguments: ["-PlainPrivateLock", "noPasscode"])
         let regular = Self.open(1, private: false, in: browser)
         _ = Self.open(2, private: true, in: browser)
         await Self.settle(browser)
@@ -575,6 +581,11 @@ struct PrivateShieldListTests {
     private static func transitions(in layer: CALayer) -> [String] {
         (layer.animationKeys() ?? []).filter { layer.animation(forKey: $0) is CATransition }
             + (layer.sublayers ?? []).flatMap { transitions(in: $0) }
+    }
+
+    /// Every picture a `snapshotView` made that is still in `view`.
+    private static func pictures(in view: UIView) -> [UIView] {
+        (String(describing: type(of: view)).contains("Replicant") ? [view] : []) + view.subviews.flatMap { pictures(in: $0) }
     }
 
     private static func makeOtherWindow() -> UIWindow {

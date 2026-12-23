@@ -39,6 +39,8 @@ public struct InAppPush: Equatable, Sendable {
     /// A site claim's push: the site it names.
     public var site: String?
     public var deliveredAt: Date
+    /// For `InAppNoticeLog`: which push a line is about, without its words.
+    public var logName: String { "\(kind) \(Int(deliveredAt.timeIntervalSince1970 * 1000) % 1_000_000)" }
 
     public init(
         identifier: String, category: String, title: String, body: String, sounds: Bool, thread: String,

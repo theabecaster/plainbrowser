@@ -106,6 +106,13 @@ struct ToastViewTests {
         await until { label?.text == "Added to Favorites" }
         #expect(label?.text == "Added to Favorites")
         #expect(host.words.alpha == 1)
+        // A layout pass meanwhile gave the shadow its last shape at once, beside the paper.
+        host.toast.setNeedsLayout()
+        host.toast.layoutIfNeeded()
+        let shadow = host.toast.subviews[0].layer
+        #expect(shadow.shadowPath == nil, "it follows the paper")
+        await until { host.toast.layoutIfNeeded(); return shadow.shadowPath != nil }
+        #expect(shadow.shadowPath?.boundingBox.width == host.paper.width)
     }
 
     /// A closure written after `Toast(…)` is the button's, never the swipe's.

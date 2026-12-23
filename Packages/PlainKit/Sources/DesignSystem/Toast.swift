@@ -130,6 +130,8 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
     private var givesWay = false
     /// The old words are on their way out.
     private var isChangingWords = false
+    /// The paper is on its way to the new words' shape: its shadow follows it, with no path of its own.
+    private var isReshaping = false
     private var changes = 0
     private var isPrivate = false
 
@@ -323,6 +325,7 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
         guard before == .up else {
             changes += 1
             isChangingWords = false
+            isReshaping = false
             words.alpha = 1
             // Its place first (the keyboard tie, a rotation meanwhile), so only the arrival moves.
             fill()
@@ -359,9 +362,11 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
             isChangingWords = false
             guard phase != .hidden else { return }
             fill()
-            paper.layer.shadowPath = nil
-            Motion.animate(Motion.reflow, crossfading: self, changes: { self.layoutPaper(settled: false) }, completion: Motion.ensured(Motion.reflowSpring) { [weak self] in
-                self?.setNeedsLayout()
+            isReshaping = true
+            Motion.animate(Motion.reflow, crossfading: self, changes: { self.layoutPaper() }, completion: Motion.ensured(Motion.reflowSpring) { [weak self] in
+                guard let self, change == changes else { return }
+                isReshaping = false
+                setNeedsLayout()
             })
             let delay = Motion.prefersCrossfade ? 0 : Motion.selectionLabelInDelay
             UIView.animate(withDuration: Motion.selectionLabelIn, delay: delay, options: [.curveLinear, .allowUserInteraction]) {
@@ -555,7 +560,7 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
     }
 
     /// The paper around the words, in the middle of the room, its bottom on this view's.
-    private func layoutPaper(settled: Bool = true) {
+    private func layoutPaper() {
         guard let toast, bounds.width > 0 else { return }
         let buttonSize = toast.button == nil ? .zero : button.sizeThatFits(bounds.size)
         let buttonWidth = min(ceil(buttonSize.width), bounds.width)
@@ -578,9 +583,7 @@ public final class ToastView: UIView, UIGestureRecognizerDelegate {
         paper.bounds.size = size
         paper.center = CGPoint(x: bounds.midX, y: bounds.maxY - size.height / 2)
         paper.layer.cornerRadius = min(size.height, Metrics.tapTarget + Spacing.s) / 2
-        if settled {
-            paper.layer.shadowPath = UIBezierPath(roundedRect: paper.bounds, cornerRadius: paper.layer.cornerRadius).cgPath
-        }
+        paper.layer.shadowPath = isReshaping ? nil : UIBezierPath(roundedRect: paper.bounds, cornerRadius: paper.layer.cornerRadius).cgPath
         words.frame = paper.bounds
 
         let isRightToLeft = effectiveUserInterfaceLayoutDirection == .rightToLeft

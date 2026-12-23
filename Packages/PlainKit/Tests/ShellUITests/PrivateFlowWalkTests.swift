@@ -128,9 +128,11 @@ struct PrivateFlowWalkTests {
             #expect(Self.row(browser) == Self.open(browser, isPrivate), "new tab \(count)")
             #expect(strip.reloadApplies == applied + 1, "new tab \(count): one reload")
         }
+        let applied = strip.reloadApplies
         browser.closeTab(try #require(browser.currentTab), offer: .toast)
         await Self.rest(browser)
         #expect(Self.open(browser, isPrivate).count == before + 2)
+        #expect(strip.reloadApplies == applied + 1, "one closed: one reload")
         #expect(Self.row(browser) == Self.open(browser, isPrivate), "one closed")
 
         browser.openNewTab(private: !isPrivate)

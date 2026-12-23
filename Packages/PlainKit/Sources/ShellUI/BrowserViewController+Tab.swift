@@ -317,8 +317,7 @@ extension BrowserViewController {
         Task { [weak self, session] in
             let selected = await session.start()
             guard let self else { return }
-            // A tab opened meanwhile (a private one too, which the store then has selected) is the
-            // person's, not the launch's.
+            // A tab opened meanwhile, in either mode, is the person's, not the launch's.
             let restored = self.currentTab == nil ? selected : nil
             if let restored { self.show(restored) }
             // A window always shows a tab (principle 1), never a start screen over restored tabs.

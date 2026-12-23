@@ -19,6 +19,8 @@ struct PrivateCloseMotionTests {
     /// What a close did to the screen, compared between the two modes.
     private struct Outcome: Equatable {
         var modeSwaps = 0
+        /// How often the row was laid out again for the close.
+        var rowReloads = 0
         var modeCovers = 0
         var pageCovers = 0
         var staysInMode = false
@@ -139,6 +141,8 @@ struct PrivateCloseMotionTests {
         // Counted on the lists on screen now too: the row leaves with the last tab, its count with it.
         let lists = Self.lists(browser)
         let swaps = Self.modeSwaps(lists)
+        let strip = browser.duo.strip
+        let reloads = strip?.reloadApplies ?? 0
         switch close {
         case .shownTab, .lastTab: browser.closeTab(try #require(browser.currentTab), offer: .toast)
         case .otherTab: browser.closeTab(tabs[0], offer: .toast)
@@ -159,6 +163,7 @@ struct PrivateCloseMotionTests {
         await Self.settle(browser)
         let added = Self.lists(browser).filter { list in !lists.contains { $0 === list } }
         outcome.modeSwaps = Self.modeSwaps(lists + added) - swaps
+        outcome.rowReloads = (strip?.reloadApplies ?? 0) - reloads
         outcome.staysInMode = browser.showsPrivateMode == isPrivate && browser.currentTab?.isPrivate == isPrivate
         outcome.tabsLeft = browser.session.tabs.userTabCount(private: isPrivate)
         return outcome

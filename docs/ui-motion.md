@@ -226,7 +226,8 @@ For a thing that becomes its full view: a photo bubble into the viewer, a post c
    progress from a finger, `Motion.galleryZoomSpring` from a tap, turned around with it. The
    moving page goes under the pane. Reduce Motion: the pane fades in place (2026-12-22).
    A card with no picture zooms with its own face (icon, title, host on paper), never as an empty
-   sheet (2026-12-23).
+   sheet. Over a page that was asleep the face stays until the page has drawn, then fades on
+   `Motion.quick` (2026-12-23).
 7. Swipe down to dismiss: the view follows the finger 1:1, shrinking to at most 0.8 and fading
    the backdrop with distance. Release past 28% of the height or faster than 500 pt/s down
    commits, flying back into the source with the release velocity (`Motion.zoom`); else

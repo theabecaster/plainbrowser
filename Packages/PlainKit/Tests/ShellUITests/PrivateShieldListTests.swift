@@ -1,7 +1,7 @@
 #if os(iOS)
 import BrowserCore
 @testable import DesignSystem
-import FeatureUI
+@testable import FeatureUI
 import Foundation
 @testable import ShellUI
 import Storage
@@ -547,12 +547,14 @@ struct PrivateShieldListTests {
         #expect(picture.superview == nil && browser.duo.leavingTabLists.isEmpty)
     }
 
-    /// With no shield, a change of mode that does not fold keeps its crossfade.
+    /// With no shield and no lock, a change of mode that does not fold keeps its crossfade.
     @Test func withNoShieldTheListsStillCrossfade() async throws {
         Motion.debugPlaysPaper = false
         defer { Motion.debugPlaysPaper = nil }
         let (browser, window) = try await Self.makeHost(layout: .above)
         defer { Self.tearDown(browser, in: window) }
+        // Said outright: a simulator may answer as a device with a passcode.
+        browser.privateLock.owner = DeviceOwner(arguments: ["-PlainPrivateLock", "noPasscode"])
         let regular = Self.open(1, private: false, in: browser)
         _ = Self.open(2, private: true, in: browser)
         await Self.settle(browser)

@@ -68,6 +68,9 @@ struct ModeFoldTests {
             browser.show(hidden)
             await Self.rest(browser)
             browser.setClock(nil) // as private entered under the lock leaves it
+            // The test's page never loads: its address is put in the bar here.
+            browser.pill.display(url: URL(string: "https://hidden-page.invalid/private")!)
+            try #require(browser.pill.restingHostText?.string.contains("hidden") == true)
             browser.show(regular)
             try #require((browser.modeFoldUI.fold != nil) == folds)
             if folds { #expect(browser.modeFoldUI.clockStyle == .lightContent, "the system's own choice fades") }

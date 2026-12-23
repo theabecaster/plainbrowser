@@ -139,9 +139,11 @@ nonisolated struct NoticeStickerMotion: Sendable {
         case let .peel(direction):
             peel(&u, direction: direction, travel: travel, &way, &depth, &roll, &most, &at)
         case let .thrown(direction, speed, t):
-            peel(&u, direction: direction, travel: travel + speed * Float(t), &way, &depth, &roll, &most, &at)
-            at.z += 60 * Float(t)
-            u.light.w = 1 - Self.ease((t - 0.06) / (Self.thrownTime - 0.06))
+            // The rest lets go and it leaves the way it was thrown, still rolling, faster and faster.
+            let t32 = Float(t), gone = speed * 0.6 * t32 + 5000 * t32 * t32
+            peel(&u, direction: direction, travel: travel + speed * 0.4 * t32, &way, &depth, &roll, &most, &at)
+            at += SIMD3(direction * gone, 60 * t32)
+            u.light.w = 1 - Self.ease((t - 0.17) / (Self.thrownTime - 0.17))
         case let .fall(t):
             // The top edge comes away, the sheet swings on its last corner, and that one goes too.
             let off = Self.ease(t / 0.18), swing = Self.ease((t - 0.05) / 0.42)

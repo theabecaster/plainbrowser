@@ -204,11 +204,11 @@ func shot(at t: Double, dark: Bool) -> NoticeStickerUniforms? {
         if t < NoticeStickerMotion.pressed { return m.uniforms(.press(t), age: 0) }
         let up = SIMD2<Float>(0, -1), aside = SIMD2<Float>(1, 0)
         if n == 1 || n == 2 {
-            let way = n == 1 ? up : aside, start = 1.6, drag = 0.35, far: Float = n == 1 ? 58 : 150, age = m.age(at: min(t, start), of: stay)
+            let way = n == 1 ? up : aside, start = 1.6, drag = n == 1 ? 0.2 : 0.35, far: Float = n == 1 ? 58 : 150, age = m.age(at: min(t, start), of: stay)
             if t < start { return m.uniforms(.rest, age: age) }
             if t < start + drag {
-                let k = Float((t - start) / drag)
-                return m.uniforms(.peel(way), age: age, travel: far * k * k * (3 - 2 * k))
+                // A finger that is still speeding up as it lets go, at the throw's 900 pt/s.
+                return m.uniforms(.peel(way), age: age, travel: far * pow(Float((t - start) / drag), 900 * Float(drag) / far))
             }
             let gone = t - start - drag
             if gone < NoticeStickerMotion.thrownTime { return m.uniforms(.thrown(way, speed: 900, gone), age: age, travel: far) }
@@ -269,6 +269,7 @@ try strip("press", 8) { m.uniforms(.press(Double($0) * 0.04), age: 0) }
 try strip("fall", 8) { m.uniforms(.fall(0.04 + Double($0) * 0.06), age: NoticeStickerMotion.oldest) }
 try strip("up", 8) { m.uniforms(.peel(SIMD2(0, -1)), age: 0.3, travel: 4 + Float($0) * 12) }
 try strip("aside", 8) { m.uniforms(.peel(SIMD2(1, 0)), age: 0.3, travel: 10 + Float($0) * 45) }
+try strip("throw", 8) { m.uniforms(.thrown(SIMD2(1, 0), speed: 900, Double($0) * 0.03), age: 0.3, travel: 150) }
 gpu.removeAll()
 try await film(dark: false)
 try await film(dark: true)

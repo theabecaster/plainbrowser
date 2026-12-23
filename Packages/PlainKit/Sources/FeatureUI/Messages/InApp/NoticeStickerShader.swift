@@ -95,6 +95,8 @@ static float3 placed(float2 q, constant Uniforms &u, thread float &turn) {
 static float2 onSheet(uint vid, float margin, constant Uniforms &u) {
     float2 uv = float2(vid % COLUMNS, vid / COLUMNS) / float2(COLUMNS - 1, ROWS - 1) - 0.5;
     uv *= float2(u.curl.x < 0.0 ? -1.0 : 1.0, u.curl.y < 0.0 ? -1.0 : 1.0);
+    // Fading, the nearest is drawn first and hides the rest, or the words show through the back.
+    if (u.light.w < 1.0) { uv = -uv; }
     return uv * (u.sheet.xy + 2.0 * margin);
 }
 
@@ -108,10 +110,11 @@ static float outline(float2 q, float2 size, float r) {
 
 struct Shade {
     float4 position [[position]];
-    float2 q;
-    float z;
+    // Sampled inside the triangle: outside it a thin one gives any number, and a stray dark pixel.
+    float2 q [[centroid_perspective]];
+    float z [[centroid_perspective]];
     // How far inside the line where a roll's shadow folds back on itself.
-    float fold;
+    float fold [[centroid_perspective]];
 };
 
 // The sheet laid on the page along the light. Past its outline the nearest point of the sheet

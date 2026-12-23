@@ -241,10 +241,18 @@ For a thing that becomes its full view: a photo bubble into the viewer, a post c
 - **Scale** only for growth from a source (a popover from its button, a zoom) and the press. No
   zoom-in entrances from nowhere.
 
-**The search field's options** (`FieldOptions`: Copy, the microphone, Browse for Me, Clear). Turning
-one on or off (`optionTurn`, 0.35 s, no bounce) is one circle growing out of the glyph from the
-finger, or shrinking back to that point: inside it the glyph is filled and Lagoon. Both keep their
-places. "Ask Browse for Me" takes the old words' turn in the same time: they fade out, then it fades in. Buttons that come and go do it in
+**On is a circle** (`OnCircle`): how a round icon button that toggles in place turns on: the
+search field's microphone and Browse for Me, the bars' Messages, the face at the end of a chat's
+reactions row. Tiles, pickers, list rows and check marks keep their own form. Turning on or off
+(`optionTurn`, 0.35 s, no bounce) is one circle growing out of the glyph from the finger, or
+shrinking back to that point: inside it the glyph is filled and in the accent, outside it the outline
+is untouched. At rest it is a 40 pt disc in a 44 pt target. The glyph's ink is about half the disc
+across. Messages in a bar takes its whole 44 pt target, and its two wide bubbles shrink to 0.8 with
+the circle, to the width of Tabs beside them. Reduce Motion:
+the two looks fade. Its haptic is in §4.5.
+
+**The search field's options** (`FieldOptions`: Copy, the microphone, Browse for Me, Clear) turn on
+as that circle, and both keep their places. "Ask Browse for Me" takes the old words' turn in the same time: they fade out, then it fades in. Buttons that come and go do it in
 order: what leaves fades and shrinks to `closeScale` (`stepFadeOut`, 0.08 s), what stays slides to
 its place (`quickSpring`, no bounce), what is new fades in where it belongs (`suggestionFade`,
 0.12 s); a listening microphone turns off before it leaves. A change in the middle of another goes
@@ -304,6 +312,7 @@ The rules are `docs/ui-reference.md`, "Haptics". For motion, in short:
 | A held item dragged among others (tab gallery cards, pinned chats) | the system's lift; `selection` per new place; `drop` on landing in a new place, none back home |
 | A celebration | the outcome's haptic (`success`; a stamp pressed in is a `tap`), once, on the frame it lands |
 | The notice's sticker put on | its own two taps, as its first edge touches and as its last corner sticks (`NoticeStickerHaptics`) |
+| A round button turned on or off by a tap (`OnCircle`) | `tap` on, `selection` off, as the circle's edge passes the glyph's (`Motion.optionTurnFelt`, 0.09 s) |
 | System controls (menus, swipe actions, pickers, toggles) | theirs; never a second |
 
 Never decorative: no haptic for a crossfade, a scroll, a symbol effect or a list insert.

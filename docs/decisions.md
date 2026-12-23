@@ -19096,7 +19096,8 @@ on something the user can't see; none rests.
   neighbours do (owner, 2026-12-22).
 - **The selected Messages button** should never wear the unread dot (§3), and on the outer screen
   it still does: clearing the item's badge before it turns selected did not take it away (the
-  lane's after frames). Open.
+  lane's after frames). Closed 2026-12-23: the button is Plain's own now ("One
+  circle for every button that turns on").
 - Rejected: resting Back, Forward and More at Full Width (a dim control the user has to decode),
   and dimming the pill (it is the only sign of what is behind the chat).
 
@@ -20844,3 +20845,30 @@ sheet for the zoom.
   (`Motion.galleryBackdropLeave`).
 - Rejected: a snapshot of the card, which blurs when it grows to the page's size.
 - Open: a tab that was asleep still lands blank until its page draws (`docs/polish-backlog.md`).
+
+## One circle for every button that turns on (2026-12-22, on-circle)
+
+Owner: "I really like the animation on the mic and browse for me buttons when you enable them. the
+messages button on the side and maybe other places the circle is also too small and that animation
+would look good in it too"; then "all of these animations should get proper haptics too."
+
+- **One component** (`OnCircle`, DesignSystem) for the field's options, Messages in every bar and
+  the face at the end of a chat's reactions row: the round icon buttons that toggle in place. The
+  sidebar's Private row, tiles, pickers, the address pill's glyphs, the Site Comments heart and list
+  check marks keep their form.
+- **Messages in the Duo's vertical bar is a view of Plain's own** in the system's bar item. UIKit
+  draws a selected item's disc itself, 38 pt in a capsule of 48, and offers no size for it. The view
+  is as large as a system button, so the capsule and its places stay; the disc and the target are 44.
+- **The outline is never swapped.** A bar button whose image changed was rebuilt by the system and
+  lost every second fast tap (2026-12-09), so the circle lies over it.
+- **In a private tab the top bars' circle is Pine's mint; the vertical bar's stays blue.** There it is
+  on only while Messages fills the window, on Paper, and the capsule is light with it.
+- **A turn survives the bar.** The system's bar is ranked again as Messages opens and closes (its items
+  go out and come back), which takes a view's animations away: the circle goes on from where it was.
+- **Messages' disc is its whole 44 pt target,** and its bubbles shrink to 0.8 as they turn on. They
+  are wider than any other bar glyph; so they have clear room and are still as wide as Tabs beside
+  them. Shrunk further, in a 40 pt disc, they would look small in the row.
+- **One haptic per tap, from the circle:** `tap` on, `selection` off, as its edge passes the glyph's.
+  At full size, 0.26 s in, it would feel late. Dictate and Browse for Me gave up the ones they played
+  on the tap. Not `close` for off: that one says a tab or a pane is gone. Nothing for the pointer,
+  for keys, or when the state changes by itself.

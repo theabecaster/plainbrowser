@@ -54,6 +54,25 @@ final class HapticsTests: XCTestCase {
         return pill.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.5))
     }
 
+    // MARK: The search field's options
+
+    /// Each option is felt once per tap, with its circle: a light tap on, a tick off.
+    func testTheFieldsOptionsAreFeltOnceEachWay() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += [
+            XCUIApplication.hapticLogArgument, "-PlainInMemoryStore", "-PlainTestDictation", "-PlainTestDictationSilent", "-PlainTestSummaries",
+        ]
+        app.launch()
+        for id in ["field.browse", "field.mic"] {
+            let option = app.buttons[id].firstMatch
+            XCTAssertTrue(option.waitFor(timeout: 15))
+            pause(1)
+            app.expectHaptics(["tap"]) { option.tap() }
+            app.expectHaptics(["selection"]) { option.tap() }
+        }
+    }
+
     // MARK: Bar swipe
 
     /// A slow swipe arms once at half the width and lands silently; a flick that never armed

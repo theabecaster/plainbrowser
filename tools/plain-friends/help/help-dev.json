@@ -15670,11 +15670,6 @@
      "kind": "Fixed",
      "article": "chat-list",
      "text": "A chat you open is always marked read, so its blue dot and the red dot on Messages go away."
-    },
-    {
-     "kind": "Changed",
-     "article": "address-suggestions",
-     "text": "The address bar's colored border now grows from where you tap, and the address and Cancel fade in cleanly."
     }
    ]
   },
@@ -15743,6 +15738,11 @@
      "kind": "Fixed",
      "article": "page-appearance-all",
      "text": "The question about page appearance is readable beside the side pane, and a message notice never covers it."
+    },
+    {
+     "kind": "Changed",
+     "article": "address-suggestions",
+     "text": "The address bar's colored border now grows from where you tap, and the address and Cancel fade in cleanly."
     }
    ]
   }

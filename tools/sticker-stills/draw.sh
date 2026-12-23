@@ -7,5 +7,5 @@ rm -rf build/stills
 mkdir -p build/stills
 swiftc -O -suppress-warnings $S/Splash/PaperMetal.swift $S/Messages/InApp/NoticeSticker{Shader,Motion,Grain}.swift \
   tools/sticker-stills/main.swift -o build/stills/draw
-build/stills/draw build/stills/out
+build/stills/draw build/stills/out $1
 echo "stills ok"

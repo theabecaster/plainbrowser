@@ -119,26 +119,29 @@ func target(_ f: MTLPixelFormat, _ w: Int, _ h: Int, samples: Int = 1, mips: Boo
     return device.makeTexture(descriptor: d)!
 }
 
-func page(dark: Bool) -> CGContext {
-    draw(area) {
+let screen = CGSize(width: 402, height: 874)
+func page(dark: Bool, label: String = "") -> CGContext {
+    draw(screen) {
         (dark ? color(0x121212) : .white).setFill()
-        CGRect(origin: .zero, size: area).fill()
+        CGRect(origin: .zero, size: screen).fill()
         let text = dark ? color(0xE8E8E8) : .black
         ("3:14" as NSString).draw(at: CGPoint(x: 56, y: 22), withAttributes: [.font: NSFont.systemFont(ofSize: 17, weight: .semibold), .foregroundColor: text])
         ("The Quiet Page" as NSString).draw(at: CGPoint(x: 20, y: 140), withAttributes: [.font: NSFont.systemFont(ofSize: 34, weight: .bold), .foregroundColor: text])
-        ("By Plain Tester" as NSString).draw(at: CGPoint(x: 20, y: 210), withAttributes: [.font: NSFont.systemFont(ofSize: 17), .foregroundColor: text])
+        ("By Plain Tester" as NSString).draw(at: CGPoint(x: 20, y: 200), withAttributes: [.font: NSFont.systemFont(ofSize: 17), .foregroundColor: text])
+        let words = Array(repeating: "Reading on a phone should feel calm: the text sets the pace, the margins give it room, and nothing moves unless you ask it to.", count: 3).joined(separator: "\n\n")
+        (words as NSString).draw(in: CGRect(x: 20, y: 240, width: 362, height: 480), withAttributes: [.font: NSFont.systemFont(ofSize: 19), .foregroundColor: text])
+        (label as NSString).draw(at: CGPoint(x: 20, y: 800), withAttributes: [.font: NSFont.systemFont(ofSize: 22, weight: .bold), .foregroundColor: color(0xE0483A)])
     }
 }
 
 let w = Int(area.width * scale), h = Int(area.height * scale)
 let color = target(.bgra8Unorm, w, h), ms = target(.bgra8Unorm, w, h, samples: 4), depth = target(.depth32Float, w, h, samples: 4)
-let pages = [false: page(dark: false), true: page(dark: true)]
+let full = Int(screen.height * scale)
 var gpu: [Double] = []
 
 /// One frame over the page, into `pixels` (BGRA, `row` bytes a row).
-func render(_ uniforms: NoticeStickerUniforms?, dark: Bool, into pixels: UnsafeMutablePointer<UInt8>, row: Int) {
-    let back = pages[dark]!
-    for y in 0..<h { memcpy(pixels + y * row, back.data! + y * back.bytesPerRow, w * 4) }
+func render(_ uniforms: NoticeStickerUniforms?, over back: CGContext, down: Float = 0, into pixels: UnsafeMutablePointer<UInt8>, row: Int) {
+    for y in 0..<full { memcpy(pixels + y * row, back.data! + y * back.bytesPerRow, w * 4) }
     guard var u = uniforms else { return }
     let size = MemoryLayout<NoticeStickerUniforms>.stride
     let cb = queue.makeCommandBuffer()!
@@ -163,29 +166,18 @@ func render(_ uniforms: NoticeStickerUniforms?, dark: Bool, into pixels: UnsafeM
     var top = [UInt8](repeating: 0, count: w * h * 4)
     color.getBytes(&top, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
     top.withUnsafeBufferPointer { top in
-        for y in 0..<h { for x in 0..<w {
-            let i = (y * w + x) * 4, j = y * row + x * 4, a = Int(top[i + 3])
+        let shift = Int(down * Float(scale))
+        for y in 0..<min(h, max(full - shift, 0)) { for x in 0..<w {
+            let i = (y * w + x) * 4, j = (y + shift) * row + x * 4, a = Int(top[i + 3])
             if a == 0 { continue }
             for k in 0..<3 { pixels[j + k] = UInt8(min(255, Int(top[i + k]) + Int(pixels[j + k]) * (255 - a) / 255)) }
         } }
     }
 }
 
-func still(_ name: String, _ u: NoticeStickerUniforms, dark: Bool) throws {
-    let c = page(dark: dark), b = c.data!.assumingMemoryBound(to: UInt8.self)
-    render(u, dark: dark, into: b, row: c.bytesPerRow)
-    func linear(_ v: UInt8) -> Double { let c = Double(v) / 255; return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
-    var l: [Double] = []
-    // The words against their paper: the 2nd and 98th percentile of light round the name and line.
-    for y in Int(78 * scale)..<Int(120 * scale) { for x in Int(66 * scale)..<Int(245 * scale) {
-        let j = y * c.bytesPerRow + x * 4
-        l.append(0.0722 * linear(b[j]) + 0.7152 * linear(b[j + 1]) + 0.2126 * linear(b[j + 2]))
-    } }
-    l.sort()
-    print(name, dark ? "dark" : "light", String(format: "contrast %.1f : 1", (l[l.count * 98 / 100] + 0.05) / (l[l.count * 2 / 100] + 0.05)))
-    let png = NSBitmapImageRep(cgImage: c.makeImage()!).representation(using: .png, properties: [:])!
-    try png.write(to: out.appendingPathComponent("\(name)-\(dark ? "dark" : "light").png"))
-}
+typealias Leaving = NoticeStickerMotion.Leaving
+/// The two studies and today's.
+let ways: [(name: String, how: Leaving?)] = [("1  Lets go", .letsGo), ("2  Lifts off", .liftsOff), ("3  Today's", nil)]
 
 func motion(_ seed: UInt64, dark: Bool) -> NoticeStickerMotion {
     NoticeStickerMotion(
@@ -194,84 +186,65 @@ func motion(_ seed: UInt64, dark: Bool) -> NoticeStickerMotion {
     )
 }
 
-/// The film: one left alone, one thrown up, one thrown aside, and two more left alone.
-let stay = 4.0
-func shot(at t: Double, dark: Bool) -> NoticeStickerUniforms? {
-    var t = t - 0.4
-    for (n, seed) in [UInt64(11), 24, 35, 46, 57].enumerated() {
-        guard t >= 0 else { return nil }
-        let m = motion(seed, dark: dark)
-        if t < NoticeStickerMotion.stuck { return m.uniforms(.press(t), age: 0) }
-        let up = SIMD2<Float>(0, -1), aside = SIMD2<Float>(1, 0)
-        if n == 1 || n == 2 {
-            let way = n == 1 ? up : aside, start = 1.6, drag = n == 1 ? 0.2 : 0.35, far: Float = n == 1 ? 58 : 150, age = m.age(at: min(t, start), of: stay)
-            if t < start { return m.uniforms(.rest, age: age) }
-            if t < start + drag {
-                // A finger that is still speeding up as it lets go, at the throw's 900 pt/s.
-                return m.uniforms(.peel(way), age: age, travel: far * pow(Float((t - start) / drag), 900 * Float(drag) / far))
-            }
-            let gone = t - start - drag
-            if gone < NoticeStickerMotion.thrownTime { return m.uniforms(.thrown(way, speed: 900, gone), age: age, travel: far) }
-            t = gone - NoticeStickerMotion.thrownTime - 0.4
-            continue
-        }
-        if t < stay { return m.uniforms(.rest, age: m.age(at: t, of: stay)) }
-        if t < stay + NoticeStickerMotion.fallTime { return m.uniforms(.fall(t - stay), age: m.age(at: stay, of: stay)) }
-        t -= stay + NoticeStickerMotion.fallTime + 0.4
-    }
-    return nil
+/// `t` seconds after it began to go: what to draw and how far down its area has gone.
+func going(_ how: Leaving?, _ t: Double, _ m: NoticeStickerMotion) -> (NoticeStickerUniforms, Float)? {
+    let old = NoticeStickerMotion.oldest
+    if t < 0 { return (m.uniforms(.rest, age: old), 0) }
+    guard let how else { return t < NoticeStickerMotion.fallTime ? (m.uniforms(.fall(t), age: old), 0) : nil }
+    return t < NoticeStickerMotion.leaveTime(how) ? (m.uniforms(.leave(how, t), age: old), NoticeStickerMotion.carry(how, t)) : nil
 }
 
+let before = 1.0, after = 0.7
 func film(dark: Bool) async throws {
-    let url = out.appendingPathComponent("sticker-\(dark ? "dark" : "light").mp4")
+    let url = out.appendingPathComponent("leaving-\(dark ? "dark" : "light").mp4")
     let writer = try AVAssetWriter(url: url, fileType: .mp4)
     let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-        AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: w, AVVideoHeightKey: h,
-        AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 24_000_000],
+        AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: w, AVVideoHeightKey: full,
+        AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: 30_000_000],
     ])
     let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
-        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: w, kCVPixelBufferHeightKey as String: h,
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: w, kCVPixelBufferHeightKey as String: full,
     ])
     writer.add(input)
     writer.startWriting()
     writer.startSession(atSourceTime: .zero)
-    for n in 0..<Int(22.5 * 120) {
-        while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(2)) }
-        var buffer: CVPixelBuffer?
-        CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &buffer)
-        CVPixelBufferLockBaseAddress(buffer!, [])
-        render(shot(at: Double(n) / 120, dark: dark), dark: dark, into: CVPixelBufferGetBaseAddress(buffer!)!.assumingMemoryBound(to: UInt8.self),
-               row: CVPixelBufferGetBytesPerRow(buffer!))
-        CVPixelBufferUnlockBaseAddress(buffer!, [])
-        adaptor.append(buffer!, withPresentationTime: CMTime(value: CMTimeValue(n), timescale: 120))
-    }
+    var frame = 0
+    for (n, way) in ways.enumerated() { for speed in [1.0, 0.25] {
+        gpu.removeAll()
+        // Each way with its own sticker, the same one at both speeds.
+        let m = motion([UInt64(11), 24, 35][n], dark: dark), back = page(dark: dark, label: way.name + (speed < 1 ? ", quarter speed" : ""))
+        let length = way.how.map { NoticeStickerMotion.leaveTime($0) } ?? NoticeStickerMotion.fallTime
+        for k in 0..<Int((before + length / speed + after) * 120) {
+            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(2)) }
+            var buffer: CVPixelBuffer?
+            CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &buffer)
+            CVPixelBufferLockBaseAddress(buffer!, [])
+            let now = going(way.how, (Double(k) / 120 - before) * speed, m)
+            render(now?.0, over: back, down: now?.1 ?? 0, into: CVPixelBufferGetBaseAddress(buffer!)!.assumingMemoryBound(to: UInt8.self), row: CVPixelBufferGetBytesPerRow(buffer!))
+            CVPixelBufferUnlockBaseAddress(buffer!, [])
+            adaptor.append(buffer!, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: 120))
+            frame += 1
+        }
+        let moving = gpu.dropFirst(120).sorted()
+        print(way.name, speed, String(format: "gpu ms middle %.2f, worst of a hundred %.2f", moving[moving.count / 2], moving[moving.count * 99 / 100]))
+    } }
     input.markAsFinished()
     await writer.finishWriting()
     if let e = writer.error { print("film", e) }
 }
 
-/// Frames of a motion one under the other, `step` seconds apart.
-func strip(_ name: String, _ count: Int, _ frame: (Int) -> NoticeStickerUniforms) throws {
-    for n in 0..<count { try still(String(format: "strip-%@-%02d", name, n), frame(n), dark: false) }
-}
-
 try? FileManager.default.removeItem(at: out)
 try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-for dark in [false, true] {
-    let m = motion(11, dark: dark)
-    try still("1-fresh", m.uniforms(.rest, age: 0), dark: dark)
-    try still("2-oldest", m.uniforms(.rest, age: NoticeStickerMotion.oldest), dark: dark)
-    try still("3-peeled", m.uniforms(.peel(SIMD2(0, -1)), age: 0.3, travel: 40), dark: dark)
-    try still("4-fall", m.uniforms(.fall(0.30), age: NoticeStickerMotion.oldest), dark: dark)
+for dark in [false, true] { for (n, way) in ways.enumerated() {
+    let back = page(dark: dark)
+    for k in 0..<10 {
+        let c = page(dark: dark), now = going(way.how, Double(k) * 0.06, motion(11, dark: dark))
+        render(now?.0, over: back, down: now?.1 ?? 0, into: c.data!.assumingMemoryBound(to: UInt8.self), row: c.bytesPerRow)
+        let png = NSBitmapImageRep(cgImage: c.makeImage()!).representation(using: .png, properties: [:])!
+        try png.write(to: out.appendingPathComponent("\(n + 1)-\(dark ? "dark" : "light")-\(k).png"))
+    }
+} }
+if !CommandLine.arguments.contains("stills") {
+    try await film(dark: false)
+    try await film(dark: true)
 }
-let m = motion(11, dark: false)
-try strip("press", 8) { m.uniforms(.press(Double($0) * 0.06), age: 0) }
-try strip("fall", 8) { m.uniforms(.fall(0.04 + Double($0) * 0.06), age: NoticeStickerMotion.oldest) }
-try strip("up", 8) { m.uniforms(.peel(SIMD2(0, -1)), age: 0.3, travel: 4 + Float($0) * 12) }
-try strip("aside", 8) { m.uniforms(.peel(SIMD2(1, 0)), age: 0.3, travel: 10 + Float($0) * 45) }
-try strip("throw", 8) { m.uniforms(.thrown(SIMD2(1, 0), speed: 900, Double($0) * 0.03), age: 0.3, travel: 150) }
-gpu.removeAll()
-try await film(dark: false)
-try await film(dark: true)
-gpu.sort()
-print(String(format: "gpu ms a frame: middle %.2f, worst of a hundred %.2f", gpu[gpu.count / 2], gpu[gpu.count * 99 / 100]))

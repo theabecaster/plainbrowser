@@ -16,6 +16,26 @@ nonisolated struct NoticeStickerMotion: Sendable {
         case thrown(SIMD2<Float>, speed: Float, Double)
         /// Its time is over; the time since its top edge let go.
         case fall(Double)
+        /// A study of two other ways to go by itself; the time since its far corner loosened.
+        case leave(Leaving, Double)
+    }
+
+    enum Leaving: Sendable, CaseIterable {
+        /// The glue lets go from the far corner back to the words, and it drops.
+        case letsGo
+        /// The same, and the free sheet leaves over the top edge, the way it came.
+        case liftsOff
+    }
+
+    // Leaving: the line runs back, the last edge holds a blink, and the free sheet goes.
+    static let unstuck = 0.26
+    static let held = 0.30
+    static func leaveTime(_ how: Leaving) -> Double { how == .letsGo ? 0.58 : 0.54 }
+    /// How far the drawn area itself has gone down the page: the sheet falls past its area.
+    static func carry(_ how: Leaving, _ t: Double) -> Float {
+        guard how == .letsGo else { return 0 }
+        let d = Float(max(t - held, 0))
+        return 11_000 * d * d
     }
 
     // The times. It touches with one edge, is smoothed on toward the other, and its last corner
@@ -157,7 +177,10 @@ nonisolated struct NoticeStickerMotion: Sendable {
             u.bend = Self.four(simd_normalize(SIMD2(corner.x, -0.35)), 0.0014 * swing * wave, 0)
             u.light.w = 1 - Self.ease((t - 0.42) / (Self.fallTime - 0.42))
             u.sheet.w = 40
+        case .leave:
+            break
         }
+        if case let .leave(how, t) = phase { leave(&u, how, t, &way, &depth, &roll, &most, &at, &turnX, &turnZ, &pivot) }
         if depth > 0.01, most > 0.001 { u.curl = Self.four(way, edge(way) - depth, roll) }
         u.curl2.x = most
         let q = simd_quatf(angle: turnZ, axis: [0, 0, 1]) * simd_quatf(angle: turnY, axis: [0, 1, 0]) * simd_quatf(angle: turnX, axis: [1, 0, 0])
@@ -191,6 +214,45 @@ nonisolated struct NoticeStickerMotion: Sendable {
         at.z = 34 * left
         turnZ = tilt + (cameTilted - tilt) * left
         u.light.w = Float(min(t / 0.05, 1))
+        u.sheet.w = 60
+    }
+
+    /// Taken off as it was put on, backwards: the loose corner grows, the line runs back to where the
+    /// words begin, the last edge holds a blink and lets go. Solid all the way.
+    private func leave(_ u: inout NoticeStickerUniforms, _ how: Leaving, _ t: Double, _ way: inout SIMD2<Float>, _ depth: inout Float,
+                       _ roll: inout Float, _ most: inout Float, _ at: inout SIMD3<Float>, _ turnX: inout Float, _ turnZ: inout Float,
+                       _ pivot: inout SIMD2<Float>) {
+        let from = Self.ease(t / 0.10), restRoll = roll, restMost = most
+        way = simd_normalize(way * (1 - from) + simd_normalize(SIMD2(corner.x, corner.y * 0.42)) * from)
+        let whole = edge(way) + edge(-way)
+        // Slow while only the corner is loose, then faster, as glue gives; it slows on the last edge.
+        let p = Float(min(max(t / Self.unstuck, 0), 1)), run = pow(p, 1.9) * (1 + 0.35 * (1 - p))
+        depth += (whole - Self.lastCorner - depth) * run
+        let free = Self.ease((t - Self.held + 0.02) / 0.05), gone = Float(max(t - Self.held, 0))
+        depth += (whole - depth) * free
+        let curl = Self.curled * (0.65 + 0.35 * min(depth / 160, 1))
+        // In the air the bend eases out of it, or lets it roll up a little more.
+        let loose = Self.ease((t - Self.held) / 0.24)
+        let bent = curl * (how == .letsGo ? 1 - 0.40 * loose : 1 + 0.30 * loose)
+        roll = restRoll + (2 * bent / depth - restRoll) * from
+        most = restMost + (1.7 - restMost) * from
+        u.made.x = 5 + (max(depth, 5) - 5) * from
+        u.made.y = from * (1 - 0.5 * loose)
+        pivot = SIMD2(-corner.x * (0.5 * sheet.x - radius), 0)
+        switch how {
+        case .letsGo:
+            // The end that went first is the heavier: it leads the way down.
+            turnZ += corner.x * 0.16 * sway * loose
+            turnX = -0.25 * loose
+            at.z = 26 * loose
+        case .liftsOff:
+            turnZ -= corner.x * 0.10 * sway * loose
+            turnX = 0.20 * loose
+            at.z = 34 * loose
+            at.y -= 260 * gone + 3400 * gone * gone
+            // Its shadow is off the page before the sheet is off the screen.
+            u.light.z *= 1 - Self.ease((t - Self.held) / 0.12)
+        }
         u.sheet.w = 60
     }
 

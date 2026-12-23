@@ -85,24 +85,29 @@ struct ModeFoldTests {
             }
             #expect(browser.duo.strip?.items[hidden.id] == nil, "no private title in the live row")
             if locks { #expect(browser.modeFoldUI.held.isEmpty && browser.duo.strip?.view.layer.mask == nil, "nor in a picture of it") }
+            if locks, let strip = browser.duo.strip { #expect(!Self.hasTransition(strip.view.layer), "the row changes at once") }
         }
     }
 
-    /// A lock that closes late (a video had held it off) takes the page's picture with it.
-    @Test func aLockClosingMidwayDropsThePagesPicture() async throws {
+    /// A lock closing during the change ends it at once, folding or crossfading.
+    @Test(arguments: [true, false]) func aLockClosingMidwayEndsTheChange(folds: Bool) async throws {
         try await Self.withHost { browser, regular, hidden in
+            Motion.debugPlaysPaper = folds
             browser.show(hidden)
             await Self.rest(browser)
             browser.show(regular)
-            let fold = try #require(browser.modeFoldUI.fold)
+            try #require((browser.modeFoldUI.fold != nil) == folds && Self.covers(in: browser) == (folds ? 0 : 1))
             try #require(browser.modeFoldUI.picturesPrivate)
+            let strip = try #require(browser.duo.strip)
+            if !folds { try #require(Self.hasTransition(strip.view.layer)) }
             let lock = browser.privateLock
             lock.owner = DeviceOwner(arguments: ["-PlainPrivateLock", "faceID"])
             lock.hasPrivatePages = { true }
             lock.lockRestoredTabs()
             try #require(lock.isLocked)
-            #expect(browser.modeFoldUI.fold == nil && fold.superview == nil && !browser.pill.isPrivateTint)
-            #expect(browser.modeFoldUI.held.isEmpty)
+            #expect(Self.folds(in: browser) == 0 && Self.covers(in: browser) == 0 && !browser.pill.isPrivateTint)
+            #expect(browser.modeFoldUI.held.isEmpty && browser.modeFoldUI.fold == nil && !browser.modeFoldUI.picturesPrivate)
+            #expect(!Self.hasTransition(strip.view.layer))
         }
     }
 
@@ -206,6 +211,8 @@ struct ModeFoldTests {
             #expect(browser.modeFoldUI.fold == nil && fold.superview == nil && Self.folds(in: browser) == 0)
             #expect(!browser.modeFoldUI.holdsChrome && browser.pill.isPrivateTint == toPrivate)
             #expect(browser.modeFoldUI.held.isEmpty && browser.duo.strip?.view.layer.mask == nil)
+            #expect(!browser.modeFoldUI.picturesPrivate)
+            #expect(browser.modeFoldUI.clockStyle == (toPrivate ? .lightContent : nil), "the band's clock is the mode's")
         }
     }
 
@@ -517,12 +524,13 @@ struct ModeFoldTests {
         browser.privateLockUI.shield = shield
     }
 
-    private static func wait(until condition: () -> Bool) async throws {
+    private static func wait(until condition: () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
         for _ in 0..<500 where !condition() {
             // The interval of a bounded poll: the render server reports neither where it is nor
             // the end of a motion taken off.
             try await Task.sleep(for: .milliseconds(10))
         }
+        #expect(condition(), "the wait ran out", sourceLocation: sourceLocation)
     }
 
     /// Lets the tabs-changed pass (the next main-actor turn) and the layout after it run.

@@ -1686,7 +1686,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             engineUI.typedVisitTabs.remove(tab.id)
         }
         tab.load(url)
-        pill.display(url: url)
+        displayAddress(url, notSecure: false)
         pill.textField.text = url.absoluteString
         if isEditingAddress { endEditing() }
     }

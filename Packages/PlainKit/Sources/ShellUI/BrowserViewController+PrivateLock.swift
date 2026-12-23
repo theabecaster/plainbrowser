@@ -109,8 +109,11 @@ extension BrowserViewController {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                // Locked while the page left is still pictured (a video had held the lock off).
-                if self.modeFoldUI.picturesPrivate, self.privateLock.isLocked { self.dropModeCrossfades() }
+                // The lock closed during a change of mode: the change ends now.
+                if self.modeFoldUI.picturesPrivate, self.privateLock.isLocked {
+                    self.dropModeCrossfades()
+                    self.endTabListCrossfades()
+                }
                 self.updatePrivateShield(animated: true)
             }
         }

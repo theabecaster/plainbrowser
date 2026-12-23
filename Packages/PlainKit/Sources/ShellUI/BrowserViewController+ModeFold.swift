@@ -28,7 +28,7 @@ final class ModeFoldUIState {
     /// The picture on screen is a private page's.
     var picturesPrivate = false
     /// Bumped by every change, so a step of an earlier one does nothing.
-    fileprivate var generation = 0
+    fileprivate(set) var generation = 0
     fileprivate var interval: OSSignpostIntervalState?
 }
 
@@ -93,9 +93,11 @@ extension BrowserViewController {
         guard modeFoldUI.picturesPrivate, privateLock.closesOnLeaving else { return cover }
         modeFoldUI.picturesPrivate = false
         // Its address too: an empty private tab's pill, until the edge brings the next page's.
-        if modeFoldUI.holdsChrome { pill.display(url: nil) }
-        // And its tabs' titles: the new mode's row shows at once.
+        // Whole, Reload with it.
+        if modeFoldUI.holdsChrome { UIView.performWithoutAnimation { pill.display(url: nil) } }
+        // And its tabs' titles: the new mode's row shows at once, folding or crossfading.
         dropHeldBars()
+        endTabListCrossfades()
         let ground = UIView()
         ground.bounds = cover.bounds
         ground.center = cover.center
@@ -108,6 +110,17 @@ extension BrowserViewController {
         cover.superview?.insertSubview(ground, aboveSubview: cover)
         cover.removeFromSuperview()
         return ground
+    }
+
+    /// The tab row and the sidebar change to the new mode's tabs at once.
+    func endTabListCrossfades() {
+        for list in [duo.strip?.view, duo.sidebar?.view] { list?.layer.endTransitions() }
+    }
+
+    /// The change is over before its time: nothing of it is still to come, and no picture is left.
+    func forgetModeChange() {
+        modeFoldUI.generation += 1
+        modeFoldUI.picturesPrivate = false
     }
 
     /// The new mode is on screen under `cover`: the page folds away to show it, or back over it.
@@ -135,6 +148,7 @@ extension BrowserViewController {
             guard let self, let fold, modeFoldUI.fold === fold else { return }
             endModeFold()
             settleModeChrome()
+            modeFoldUI.picturesPrivate = false
         }
         // Turned back before it was drawn: it is over already.
         guard modeFoldUI.fold === fold else { return true }
@@ -241,8 +255,9 @@ extension BrowserViewController {
     func endModeFold(isReplaced: Bool = false) {
         modeFoldUI.holdsClock = false
         // The band stays dark while private does: left to the system there, the clock went black and
-        // out before it came back light.
-        if !isReplaced, !(showsPrivateMode && duo.topGeometry != nil) { setClock(nil) }
+        // out before it came back light. Said again here: a fold dropped before its edge reached the
+        // band still has the clock of the mode left.
+        if !isReplaced { setClock(showsPrivateMode && duo.topGeometry != nil ? .lightContent : nil) }
         guard let fold = modeFoldUI.fold else { return }
         modeFoldUI.fold = nil
         modeFoldUI.haptics.cancel()

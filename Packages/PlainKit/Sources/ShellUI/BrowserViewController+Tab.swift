@@ -581,7 +581,7 @@ extension BrowserViewController {
         }
         currentTab = nil
         updateHandoff(page: nil, title: "", isPrivate: false)
-        pill.display(url: nil)
+        displayAddress(nil, notSecure: false)
         pill.progressBar.finish()
         // An empty pane beside a private page is in the window's private mode.
         setPrivateChrome(showsPrivateMode)
@@ -885,12 +885,14 @@ extension BrowserViewController {
             UIView.animate(withDuration: Motion.modeChangeDuration / 2) { self?.updateStatusBarForStart() }
         }
         let state = signposter.beginInterval(Signposts.privateModeSwitch, "\(toPrivate ? "in" : "out")")
+        let change = modeFoldUI.generation
         UIView.animate(
             withDuration: Motion.modeChangeDuration, delay: 0,
             options: [.curveEaseInOut, .allowUserInteraction, .beginFromCurrentState],
             animations: { cover.alpha = 0 },
             completion: { [weak self] _ in
                 cover.removeFromSuperview()
+                if self?.modeFoldUI.generation == change { self?.modeFoldUI.picturesPrivate = false }
                 self?.updateStatusBarForStart()
                 signposter.endInterval(Signposts.privateModeSwitch, state)
                 #if DEBUG
@@ -919,6 +921,7 @@ extension BrowserViewController {
         }
         endModeFold()
         settleModeChrome()
+        forgetModeChange()
         updateStatusBarForStart()
     }
 

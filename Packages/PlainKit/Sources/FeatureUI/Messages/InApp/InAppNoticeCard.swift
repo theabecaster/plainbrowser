@@ -131,6 +131,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
 
     /// Its place changed size around it (a turn, a fold, a pane): drawn again for where it is.
     public func moved() {
+        guard !isGone else { return }
         freshen()
         drawnSize = .zero
         setNeedsLayout()
@@ -280,14 +281,20 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     public var isAging: Bool { sticker?.isLeaving == true }
     /// Main thread: it has aged, and goes now (`leave(.time)`).
     public var onAged: (() -> Void)?
-    /// It has begun to leave, and its last corner is still on the page.
+    /// It has begun to leave, and its last corner is still on the page (or was, a moment ago).
     public private(set) var holdsOn = false
 
     /// Begins to age. False: it does not, and goes when its time is over (Reduce Motion, no Metal).
     public func age() -> Bool {
         guard !isGone, isPressedOn, !Motion.prefersCrossfade, let sticker else { return false }
-        return sticker.age(in: self, scale: max(traitCollection.displayScale, 1))
+        guard sticker.age(in: self, scale: max(traitCollection.displayScale, 1)) else { return false }
+        ageing = CACurrentMediaTime()
+        return true
     }
+
+    private var ageing = 0.0
+    /// It should have said so long ago (its frames stopped): whoever waits for it stops waiting.
+    public var isAgingTooLong: Bool { isAging && CACurrentMediaTime() - ageing > Self.dries + 1 }
 
     /// Fresh again: something is still wanted of it.
     public func freshen() { sticker?.smooth() }
@@ -296,6 +303,10 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         layoutIfNeeded()
         isPressedOn = true
         let scale = max(traitCollection.displayScale, 1)
+        sticker?.onDry = { [weak self] in
+            guard let self, self.isAging, !self.isGone else { return }
+            self.onAged?()
+        }
         guard let sticker, !Motion.prefersCrossfade else {
             // Reduce Motion: the same sticker, there and gone in a fade, and it never ages.
             if let sticker { sticker.lay(on: self, scale: scale) } else { plate.isHidden = false }
@@ -304,10 +315,6 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
             alpha = 0
             UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: .allowUserInteraction) { self.alpha = 1 }
             return
-        }
-        sticker.onDry = { [weak self] in
-            guard let self, self.isAging, !self.isGone else { return }
-            self.onAged?()
         }
         sticker.press(on: self, scale: scale) { [weak self] figure, began in
             guard let self, !self.isGone else { return }
@@ -337,7 +344,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
             switch how {
             case .time where ages:
                 holdsOn = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + sticker.holdsFor) { [weak self] in self?.holdsOn = false }
+                DispatchQueue.main.asyncAfter(deadline: .now() + min(sticker.holdsFor, FixedChoices.inAppNoticeNextWait)) { [weak self] in self?.holdsOn = false }
                 return sticker.fall(done: done)
             // Something else needs its place, or it could not age: up and away, as thrown.
             case .time, .hurried: return sticker.throwAway(SIMD2(0, -1), speed: 0, done: done)

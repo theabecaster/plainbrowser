@@ -254,7 +254,10 @@ extension BrowserViewController {
                 card.moved()
             }
             guard !ui.isTouched, !card.accessibilityElementIsFocused() else { return card.freshen() }
-            guard !card.isAging else { return }
+            guard !card.isAging else {
+                if card.isAgingTooLong { leaveInAppNotice(.atOnce, why: "time") }
+                return
+            }
             ui.left -= step
             ui.shownFor += step
             // A sticker ages in the last part of its time, then says so itself (`onAged`).
@@ -285,7 +288,12 @@ extension BrowserViewController {
             // Let go, it is there a moment longer: a finger pressed it on again.
             if !$0, let left = ui?.left { ui?.left = max(left, FixedChoices.inAppNoticeMinimum) }
         }
-        card.onAged = { [weak self] in self?.leaveInAppNotice(.time, why: "time") }
+        card.onAged = { [weak self, weak card] in
+            guard let self, let card, self.inAppNoticeUI.card === card else { return }
+            // VoiceOver came to it since the last look.
+            if self.inAppNoticeUI.isTouched || card.accessibilityElementIsFocused() { return card.freshen() }
+            self.leaveInAppNotice(.time, why: "time")
+        }
         card.onCapture = { [weak self] in self?.inAppNoticeScreenChanged() }
         window.addSubview(card)
         card.frame = placeInAppNotice(card, in: window)

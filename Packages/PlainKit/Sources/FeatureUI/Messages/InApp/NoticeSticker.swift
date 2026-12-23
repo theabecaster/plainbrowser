@@ -227,8 +227,8 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
         case waiting, pressing(Double?), resting
         case peeling(SIMD2<Float>)
         case thrown(SIMD2<Float>, Float, Double?)
-        /// Drying, then falling, since then. `told`: the main thread knows its glue fails.
-        case leaving(NoticeStickerPaper, Double?, told: Bool)
+        /// Drying, then falling, since then. `onDry`: told once, as its glue fails.
+        case leaving(NoticeStickerPaper, Double?, onDry: (@Sendable () -> Void)?)
         /// Smoothed flat again from `at` of its leaving, since then; then peeled that way, if any.
         case laying(NoticeStickerPaper, at: Double, since: Double, peel: SIMD2<Float>?)
         case gone
@@ -285,8 +285,6 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
     private var depth: MTLTexture?
     /// The render thread: the press began, at this moment of the host clock.
     private let onPress: @Sendable (Double) -> Void
-    /// The render thread: it has dried, its glue fails from here on.
-    private let onDry: @Sendable () -> Void
     /// Main thread: it is out of sight.
     private let onGone: @MainActor @Sendable () -> Void
     #if DEBUG
@@ -294,13 +292,12 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
     #endif
 
     init(kit: NoticeStickerKit, scale: CGFloat, motion: NoticeStickerMotion, picture: NoticeStickerPicture,
-         onPress: @escaping @Sendable (Double) -> Void, onDry: @escaping @Sendable () -> Void,
+         onPress: @escaping @Sendable (Double) -> Void,
          onGone: @escaping @MainActor @Sendable () -> Void) {
         self.kit = kit
         self.scale = Float(scale)
         state = Mutex(State(motion: motion, picture: picture, old: picture))
         self.onPress = onPress
-        self.onDry = onDry
         self.onGone = onGone
         super.init()
         layer?.device = kit.device
@@ -332,12 +329,13 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
     func press() { change { $0.mode = .pressing(nil) } }
     func lay() { change { $0.mode = .resting } }
 
-    /// Its last part: it dries, its glue fails, it falls. Only from where it lies flat.
-    func leave(_ paper: NoticeStickerPaper) -> Bool {
+    /// Its last part: it dries, its glue fails, it falls. Only from where it lies flat. `onDry`: on
+    /// the render thread, once, as the glue fails.
+    func leave(_ paper: NoticeStickerPaper, onDry: @escaping @Sendable () -> Void) -> Bool {
         var leaves = false
         change {
             guard case .resting = $0.mode, $0.give.to == 0 else { return }
-            $0.mode = .leaving(paper, nil, told: false)
+            $0.mode = .leaving(paper, nil, onDry: onDry)
             leaves = true
         }
         return leaves
@@ -460,7 +458,7 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
         var picture: MTLTexture
         var old: MTLTexture
         var began = false
-        var isDry = false
+        var onDry: (@Sendable () -> Void)?
         var isLast = false
         var name = "rest"
     }
@@ -526,11 +524,11 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
                 s.mode = .thrown(direction, speed, from)
                 frame = made(.thrown(direction, speed: speed, time - from), "throw")
                 if time - from >= NoticeStickerMotion.thrownTime { s.mode = .gone; frame.isLast = true }
-            case let .leaving(paper, start, told):
+            case let .leaving(paper, start, onDry):
                 let from = start ?? time, t = time - from, isDry = t >= NoticeStickerPaper.dries
-                s.mode = .leaving(paper, from, told: told || isDry)
+                s.mode = .leaving(paper, from, onDry: isDry ? nil : onDry)
                 frame = made(s.motion.uniforms(leaving: paper, at: t, touch: touch), isDry ? "fall" : "age", paper.points(at: t))
-                frame.isDry = isDry && !told
+                if isDry { frame.onDry = onDry }
                 if t >= paper.end { s.mode = .gone; frame.isLast = true }
             case let .laying(paper, at, since, peel):
                 let x = Float(min(max((time - since) / Self.smoothing, 0), 1)), laid = x * (2 - x)
@@ -555,6 +553,8 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
             link.isPaused = true
             return
         }
+        // Even if this frame cannot be drawn: nothing else ends its stay.
+        frame.onDry?()
         if color?.width != target.width || color?.height != target.height {
             color = PaperMetal.multisampleTarget(device: kit.device, .bgra8Unorm, like: target)
             depth = PaperMetal.multisampleTarget(device: kit.device, .depth32Float, like: target)
@@ -567,7 +567,6 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
         cb.present(update.drawable)
         cb.commit()
         if frame.began { onPress(time) }
-        if frame.isDry { onDry() }
         if frame.isLast { DispatchQueue.main.async { [onGone] in MainActor.assumeIsolated { onGone() } } }
     }
 }

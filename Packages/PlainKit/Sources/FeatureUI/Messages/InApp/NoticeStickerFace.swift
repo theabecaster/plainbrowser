@@ -80,13 +80,14 @@ final class NoticeStickerFace {
 
     var isReady: Bool { first != nil }
 
-    /// The drawn area in the card: from the window's top edge to well under the card, side to side,
-    /// so nothing it does is cut.
+    /// The drawn area in the card: from the window's top edge to well under the card, or to the
+    /// bottom for the fall, and as far aside as it may drift, so nothing it does is cut. Its top
+    /// left corner is the same for both.
     private func area(of card: UIView, toTheBottom: Bool = false) -> CGRect {
         guard let window = card.window else { return card.bounds }
         let frame = card.frame
         let whole = CGRect(x: 0, y: 0, width: window.bounds.width, height: toTheBottom ? window.bounds.height : min(frame.maxY + 190, window.bounds.height))
-        let wide = whole.intersection(frame.insetBy(dx: -400, dy: -400))
+        let wide = whole.intersection(CGRect(x: frame.minX - 400, y: 0, width: frame.width + 800, height: whole.height))
         return wide.offsetBy(dx: -frame.minX, dy: -frame.minY)
     }
 
@@ -124,7 +125,6 @@ final class NoticeStickerFace {
         let area = area(of: card)
         let renderer = NoticeStickerRenderer(
             kit: kit, scale: scale, motion: motion(in: card, area: area), picture: first, onPress: onPress,
-            onDry: { DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.onDry?() } } },
             onGone: { [weak self] in self?.gone() }
         )
         self.renderer = renderer
@@ -149,7 +149,7 @@ final class NoticeStickerFace {
     /// Newer words, or another size: the same sticker, never a new one.
     private func change(to picture: NoticeStickerPicture, in card: UIView, scale: CGFloat) {
         guard let renderer, let layer = renderer.layer else { return }
-        let area = area(of: card)
+        let area = area(of: card, toTheBottom: isLeaving)
         place(layer, area, scale: scale)
         renderer.show(picture, motion: motion(in: card, area: area))
     }
@@ -169,7 +169,16 @@ final class NoticeStickerFace {
             }.value
             guard let self, let card, number == self.leavings, let renderer = self.renderer, let layer = renderer.layer else { return }
             // It is still coming or going back down: the next look asks again.
-            guard renderer.leave(paper) else { return self.isLeaving = false }
+            let isDry: @Sendable () -> Void = { [weak self] in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        // Pressed on again, or drying anew, since that frame.
+                        guard let self, number == self.leavings else { return }
+                        self.onDry?()
+                    }
+                }
+            }
+            guard renderer.leave(paper, onDry: isDry) else { return self.isLeaving = false }
             self.holdsFor = paper.free - NoticeStickerPaper.dries
             self.place(layer, self.area(of: card, toTheBottom: true), scale: scale)
         }

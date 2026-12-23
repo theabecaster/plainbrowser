@@ -108,6 +108,22 @@ final class InAppNoticeCaptureTests: XCTestCase {
         report(app, card)
     }
 
+    /// "New message" under the chat's name, then the message's own words in the same sticker.
+    func testCaptureLateWords() throws {
+        let (server, app, card) = try launch()
+        defer { server.stop() }
+        arrive(16)
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        pause(1)
+        attachMainScreen("late-before")
+        report(app, card)
+        XCTAssertTrue(card.wait(for: \.label, toEqual: "Ana Reyes, The table is by the window, and they only hold it for ten minutes", timeout: 5), card.label)
+        attachMainScreen("late-changing")
+        pause(0.8)
+        attachMainScreen("late-after")
+        report(app, card)
+    }
+
     /// Only the fall: over a page, then over a chat being typed in, with the keyboard up.
     func testCaptureFall() throws {
         var (server, app, card) = try launch()

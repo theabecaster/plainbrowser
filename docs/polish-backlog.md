@@ -700,5 +700,9 @@ Kept for the record, not to pick up: nothing here can be done with what the plat
   before the fix, none of these left one: a tap on a notice or notification (twice, over a hidden
   chat, during another chat's push, during Back, while Messages closes), a held notice closed or
   opened, Back and in again, a fold and an unfold, the switcher (`MessagesReadingTests`). Not tried:
-  a notification from outside Plain on a phone, and a tap or a held notice over a sheet. A Debug build logs "chat screen dropped" (category
+  a notification from outside Plain on a phone, and a tap or a held notice over a sheet:
+  a package test's window puts no sheet up, and a UI test can post a notice over one
+  (`-PlainInAppNotices`), but on made-up Messages (`MessagesFixtureModel`) that read at each opening
+  and count no screens, so it could not fail. Fix: let that model count its screens and show the
+  number to a UI test. A Debug build logs "chat screen dropped" (category
   `chatScreens`) when a screen goes that UIKit never said had left: start there.

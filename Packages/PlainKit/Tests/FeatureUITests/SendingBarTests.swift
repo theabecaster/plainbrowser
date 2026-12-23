@@ -1,0 +1,143 @@
+#if canImport(UIKit)
+import BrowserCore
+import DesignSystem
+@testable import FeatureUI
+import Foundation
+import Testing
+import UIKit
+
+/// The bar under a photo, a video or a file on its way up (owner 2026-12-22): in the row
+/// "Delivered" takes over, so nothing moves when it does.
+@MainActor
+@Suite(.serialized) struct SendingBarTests {
+    private let me = ChatPerson(id: MessagesFixtureModel.id(0), name: "Abe", handle: "abe")
+    private let date = Date(timeIntervalSince1970: 1_796_472_000)
+
+    private func video(_ number: Int, _ delivery: ChatDelivery) -> ChatMessage {
+        var message = text(number, delivery)
+        message.text = ""
+        message.media = [ChatMedia(id: "\(number)/0", index: 0, kind: .video, aspect: 0.5625, durationSeconds: 22)]
+        return message
+    }
+
+    private func text(_ number: Int, _ delivery: ChatDelivery) -> ChatMessage {
+        ChatMessage(
+            id: MessagesFixtureModel.id(900 + number), sender: me, isOwn: true, text: "words", date: date.addingTimeInterval(Double(number)),
+            delivery: delivery
+        )
+    }
+
+    private func statuses(_ messages: [ChatMessage], uploadAhead: Bool = false) -> [ChatTimeline.Status?] {
+        ChatTimeline(messages: messages, isGroup: false, now: date, uploadAhead: uploadAhead).rows
+            .compactMap { if case .bubble(_, let bubble) = $0 { bubble.status } else { nil } }
+    }
+
+    private func row(_ messages: [ChatMessage], fonts: ChatFonts) throws -> ChatRowLayout {
+        try #require(ChatMeasurer.measure(
+            ChatTimeline(messages: messages, isGroup: false, now: date).rows, width: 390, isGroup: false, fonts: fonts
+        ).last)
+    }
+
+    @Test func eachMessageSaysWhereItStands() {
+        #expect(statuses([video(1, .sending)]) == [.uploading])
+        // Two on their way: the first goes, the next waits its turn; a text only as the last.
+        #expect(statuses([video(1, .sending), video(2, .sending)]) == [.uploading, .waitingTurn])
+        #expect(statuses([video(1, .sending), text(2, .sending), text(3, .sending)]) == [.uploading, nil, .waitingTurn])
+        #expect(statuses([video(1, .delivered), video(2, .sending)]) == [nil, .uploading])
+        // Alone, a text on its way says nothing, as ever; the tail of a chat knows what is ahead.
+        #expect(statuses([text(1, .sending)]) == [.delivery(.sending)])
+        #expect(statuses([text(1, .sending)], uploadAhead: true) == [.waitingTurn])
+        #expect(statuses([video(1, .failed)]) == [.failed])
+    }
+
+    /// A covered message shows no bar: it would say that there is a picture under the cover.
+    @Test func aCoveredMessageShowsNoBar() {
+        var hidden = video(1, .sending)
+        hidden.isCovered = true
+        #expect(statuses([hidden]) == [.delivery(.sending)])
+    }
+
+    @Test(arguments: [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge])
+    func theRowIsAsTallAsDelivered(size: UIContentSizeCategory) throws {
+        let fonts = ChatFonts(category: size)
+        let sending = try row([video(1, .sending)], fonts: fonts), sent = try row([video(1, .sent)], fonts: fonts)
+        #expect(sending.height == sent.height)
+        #expect(sending.media == sent.media)
+        let bar = try #require(sending.footerBar), media = try #require(sending.media)
+        #expect(bar.minX == media.minX && bar.width == media.width && bar.minY > media.maxY)
+        #expect(bar.height == CGFloat(FixedChoices.messagesSendingBarHeight))
+        #expect(sending.footerSpoken == "Sending" && sending.footerText == nil && sent.footerBar == nil)
+    }
+
+    @Test func theBarFollowsTheTransferAndGivesWay() throws {
+        let fonts = ChatFonts(category: .large)
+        let sending = try row([video(1, .sending)], fonts: fonts), sent = try row([video(1, .sent)], fonts: fonts)
+        var fraction: Double? = 0.3
+        let media = ChatMediaContext(pictures: ChatMediaPictures(), stackTop: { _ in 0 }, transfer: { _ in fraction })
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 500))
+        let cell = ChatMessageCell(frame: CGRect(x: 0, y: 0, width: 390, height: sending.height))
+        window.addSubview(cell)
+        window.isHidden = false
+        defer { withExtendedLifetime(window) {} }
+        cell.configure(sending, fonts: fonts, pictures: ChatPictures(), media: media)
+        let bar = try #require(cell.sendingBarForTest)
+        #expect(bar.alpha == 1 && bar.progress == 0.3)
+        cell.setTransfer(0.6)
+        #expect(bar.progress == 0.6)
+        // No tick (a try that waits, or the engine told of nothing): it stays where it was.
+        cell.setTransfer(nil)
+        #expect(bar.progress == 0.6)
+        fraction = nil
+        cell.configure(sending, fonts: fonts, pictures: ChatPictures(), media: media)
+        #expect(bar.progress == 0.6 && bar.alpha == 1)
+        cell.configure(sent, fonts: fonts, pictures: ChatPictures(), media: media)
+        #expect(bar.progress == 1, "it fills once the server has the message")
+        cell.prepareForReuse()
+        #expect(bar.alpha == 0 && bar.progress == 0)
+    }
+
+    /// The message and its progress reach the list one after the other, in either order: whatever
+    /// the pair, the row shows the bar or says how the send ended, never nothing.
+    @Test func neverARowWithoutABarOrAWord() throws {
+        let fonts = ChatFonts(category: .large)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 500))
+        window.isHidden = false
+        defer { withExtendedLifetime(window) {} }
+        let last = FixedChoices.messagesUploadedShare
+        // Each step: what the message says, and what its progress says at that moment.
+        let ways: [[(ChatDelivery, Double?)]] = [
+            [(.sending, 0), (.sending, 0.5), (.sending, last), (.sent, last), (.delivered, last)],
+            [(.sending, 0.5), (.sending, nil), (.sent, nil), (.delivered, nil)],
+            [(.sending, 0.5), (.failed, 0.5), (.failed, nil), (.sending, nil), (.sending, 0), (.sent, last)],
+            [(.sending, nil), (.sending, 0), (.failed, 0)],
+        ]
+        for (index, way) in ways.enumerated() {
+            let cell = ChatMessageCell(frame: CGRect(x: 0, y: 0, width: 390, height: 400))
+            window.addSubview(cell)
+            for (step, (delivery, fraction)) in way.enumerated() {
+                let media = ChatMediaContext(pictures: ChatMediaPictures(), stackTop: { _ in 0 }, transfer: { _ in fraction })
+                let layout = try row([video(1, delivery)], fonts: fonts)
+                cell.configure(layout, fonts: fonts, pictures: ChatPictures(), media: media)
+                cell.setTransfer(fraction)
+                let bar = try #require(cell.sendingBarForTest)
+                if delivery == .sending {
+                    #expect(bar.alpha == 1 && !bar.isHidden && bar.frame.width > 0, "way \(index), step \(step): the bar stands")
+                } else {
+                    #expect(layout.footerText?.isEmpty == false && layout.footer != nil, "way \(index), step \(step): the word stands")
+                }
+            }
+            cell.removeFromSuperview()
+        }
+    }
+
+    @Test func aFailedSendShowsNoFullBar() throws {
+        let fonts = ChatFonts(category: .large)
+        let media = ChatMediaContext(pictures: ChatMediaPictures(), stackTop: { _ in 0 }, transfer: { _ in 0.5 })
+        let sending = try row([video(1, .sending)], fonts: fonts), failed = try row([video(1, .failed)], fonts: fonts)
+        let cell = ChatMessageCell(frame: CGRect(x: 0, y: 0, width: 390, height: sending.height))
+        cell.configure(sending, fonts: fonts, pictures: ChatPictures(), media: media)
+        cell.configure(failed, fonts: fonts, pictures: ChatPictures(), media: media)
+        #expect(cell.sendingBarForTest?.alpha == 0 && cell.sendingBarForTest?.progress == 0)
+    }
+}
+#endif

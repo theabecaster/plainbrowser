@@ -76,7 +76,7 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
             if case .bubble(_, let bubble) = row.row {
                 if ConversationViewController.moves(bubble.message) { moving.insert(bubble.message.id) }
                 switch bubble.status {
-                case .delivery: lastDeliveryMessage = bubble.message.id
+                case .delivery, .waitingTurn: lastDeliveryMessage = bubble.message.id
                 case .waitingForAccept(_, showsLine: true): lastHeldLineMessage = bubble.message.id
                 default: break
                 }

@@ -419,7 +419,9 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     /// The message waits for the other person to accept the request: the clock (`Glyph.waiting`)
     /// leads the footer, alone on all but the last such message.
     var footerWaits = false
-    /// What the footer says to VoiceOver when it differs from what it draws (a clock alone).
+    /// The sending bar: the picture's width, in the middle of the row `footer` keeps for it.
+    var footerBar: CGRect?
+    /// What the footer says to VoiceOver when it differs from what it draws (a clock alone, a bar).
     var footerSpoken: String?
 
     /// The room the footer's clock takes before its words.
@@ -1143,6 +1145,21 @@ nonisolated enum ChatMeasurer {
             layout.footerWaits = true
             // The clock alone still says it to VoiceOver.
             if showsLine { footerParts.append(line) } else { layout.footerSpoken = (footerParts + [line]).joined(separator: " · ") }
+        case .waitingTurn:
+            footerParts.append(MessagesWording.waitingToSend)
+        case .uploading:
+            layout.footerSpoken = (footerParts + [MessagesWording.sending]).joined(separator: " · ")
+            // The row "Delivered" takes over, as tall: nothing moves when it does. An edited
+            // caption's word comes back with it.
+            footerParts = []
+            layout.footerEdits = false
+            let row = ceil(("Sent" as NSString).size(withAttributes: fonts.footerStrongAttrs).height)
+            let wide = (layout.media ?? layout.bubble)?.width ?? 0
+            let height = CGFloat(FixedChoices.messagesSendingBarHeight)
+            let frame = place(CGSize(width: wide, height: row), at: y + 3)
+            layout.footer = frame
+            layout.footerBar = CGRect(x: frame.minX, y: frame.minY + ((row - height) / 2).rounded(), width: wide, height: height)
+            y = frame.maxY
         case nil:
             break
         }

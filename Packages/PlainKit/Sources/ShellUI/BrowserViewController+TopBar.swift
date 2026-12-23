@@ -11,6 +11,8 @@ final class TopBarLayout {
     var pillHeight: NSLayoutConstraint!
     /// The toast just above the pill (bottom row), or low on the page (top bar).
     var toastOverPill: NSLayoutConstraint!
+    /// The page's middle; under a top bar with the search open, its panel's (`centerToast`).
+    var toastCenter: NSLayoutConstraint!
     /// Low on the page, over the keyboard: made on first need and active only while a toast shows
     /// over the keyboard (a constraint to the root view's keyboard guide binds the whole root
     /// view's layout to keyboard animations).
@@ -491,6 +493,14 @@ extension BrowserViewController {
         return constraint
     }
 
+    /// Beside the status items the search's panel is not in the page's middle, and a toast there
+    /// hung over its edge. As the search closes the toast goes back with the keyboard.
+    func centerToast() {
+        let isOverPanel = duo.top.isPillOnTop && sheetUI.isLaidOutOpen && isEditingAddress
+        let shift = isOverPanel ? (sheetUI.panelMidX ?? duo.chromeLane.layoutFrame.midX) - duo.chromeLane.layoutFrame.midX : 0
+        if abs(duo.top.toastCenter.constant - shift) > 0.25 { duo.top.toastCenter.constant = shift }
+    }
+
     private func placeToastOverSearch() {
         let top = duo.top
         let isOver = !top.isPillOnTop && sheetUI.isLaidOutOpen && tabsUI.toast.isOnScreen
@@ -513,6 +523,7 @@ extension BrowserViewController {
     /// front) it rests at the safe area's bottom without making or keeping the keyboard tie.
     func placeLowToast() {
         placeToastOverSearch()
+        centerToast()
         let top = duo.top
         guard top.isPillOnTop, let rest = top.toastLowRest else { return }
         let overKeyboard = tabsUI.toast.isShowing && autoFillUI.shown == nil

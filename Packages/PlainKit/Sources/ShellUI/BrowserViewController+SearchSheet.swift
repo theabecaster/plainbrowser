@@ -21,6 +21,8 @@ final class SearchSheetUIState: NSObject, UIGestureRecognizerDelegate {
     /// The pill is laid out as the open sheet's field (and the sheet is in the view): from the
     /// first frame of an open to the last frame of a close.
     var isLaidOutOpen = false
+    /// The middle of the open search's card.
+    var panelMidX: CGFloat?
     /// The resting pill's frame, in the root view: where the field comes from and goes back to.
     /// Nil until the resting layout was seen (a launch straight into search).
     var rest: CGRect?
@@ -336,6 +338,8 @@ extension BrowserViewController {
         }
         ui.open = open
         ui.style = placement.style
+        ui.panelMidX = placement.card.midX
+        centerToast()
         sheet.place(placement)
         sheet.layoutIfNeeded()
         applyFocusProgress(ui.driver.value)

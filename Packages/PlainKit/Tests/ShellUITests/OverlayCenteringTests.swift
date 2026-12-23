@@ -184,6 +184,28 @@ struct OverlayCenteringTests {
         #expect(browser.duo.top.toastLow?.isActive != true, "nothing is tied to the keyboard at rest")
     }
 
+    /// Under a top bar the open search's panel makes room for the status items: the toast is in the
+    /// panel's middle, and in the page's once the search closes.
+    @Test(arguments: [CGSize(width: 669, height: 951), CGSize(width: 951, height: 669)])
+    func inTheMiddleOfTheOpenSearchPanel(_ size: CGSize) throws {
+        BrowserViewController.debugStatusCorner = CGRect(x: size.width - 124, y: 26, width: 124, height: 44)
+        defer { BrowserViewController.debugStatusCorner = nil }
+        let (browser, window) = try Self.host(size, wide: true)
+        defer { Self.tearDown(browser, in: window) }
+        browser.openSearchSheet(animated: false)
+        browser.tabsUI.toast.show("Tab closed", button: "Reopen")
+        for _ in 0..<2 {
+            browser.view.setNeedsLayout()
+            browser.view.layoutIfNeeded()
+        }
+        let panel = browser.sheet.card.frame
+        #expect(abs(panel.midX - size.width / 2) > 5, "the panel is off the middle, or this proves nothing")
+        #expect(abs(browser.tabsUI.toast.center.x - panel.midX) <= 0.5)
+        browser.closeSearchSheet(animated: false)
+        browser.view.layoutIfNeeded()
+        #expect(abs(browser.tabsUI.toast.center.x - size.width / 2) <= 0.5)
+    }
+
     private static func showBoth(_ browser: BrowserViewController) -> (toast: CGRect, card: CGRect) {
         let card = DarkPagesSuggestionView()
         card.translatesAutoresizingMaskIntoConstraints = false

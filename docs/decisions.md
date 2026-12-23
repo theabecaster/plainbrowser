@@ -20435,6 +20435,7 @@ place and time.
 - **The archive notice keeps its 8 s**: Plain did it unasked, and it took tabs out of view (lead).
 - **Over the open search a toast sits above the keyboard**, not above the field near the top of the
   screen: there it was far from the hand, and the first suggestions stay clear of it, on an SE too.
+  Under a top bar it is in the middle of the search's panel, which the status items push off the page's.
 - Tests: `ToastTests`, `WaitingToastsTests`, `OverlayCenteringTests`, `ToastKeyboardTieTests`.
 
 ## A card on the pill never sizes the pill (2026-12-22, duo-bar-card-width)

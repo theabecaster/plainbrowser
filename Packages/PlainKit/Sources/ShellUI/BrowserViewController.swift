@@ -554,6 +554,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             ]
         }
 
+        let toast = tabsUI.toast.fit(in: lane)
+        duo.top.toastCenter = toast[0]
         NSLayoutConstraint.activate([
             rest.heightAnchor.constraint(equalToConstant: 0),
             rest.topAnchor.constraint(lessThanOrEqualTo: safe.bottomAnchor),
@@ -604,7 +606,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             // The toast floats just above the pill (under a top bar: low on the page), in the
             // middle of the page.
             duo.top.toastOverPill as NSLayoutConstraint,
-        ] + tabsUI.toast.fit(in: lane) + capWidth(centerX: row.centerXAnchor, width: row.widthAnchor))
+        ] + toast + capWidth(centerX: row.centerXAnchor, width: row.widthAnchor))
 
         view.addLayoutGuide(pillFrameGuide)
         NSLayoutConstraint.activate([

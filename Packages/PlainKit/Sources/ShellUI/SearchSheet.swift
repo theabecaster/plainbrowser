@@ -377,7 +377,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         card.alpha = min(1, p / 0.15)
         let inner = min(1, max(0, (p - 0.05) / 0.3))
         content.alpha = inner
-        grabber.alpha = inner
+        grabber.alpha = SearchSheetGeometry.handles(progress: p).sheet
         cancelButton.alpha = placement.style == .dropdown ? SearchSheetGeometry.cancelAlpha(progress: p) : inner
         switch placement.style {
         case .sheet:

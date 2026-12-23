@@ -2438,6 +2438,7 @@ final class AddressPill: UIView {
     func setEditing(_ editing: Bool) {
         if editing, !isEditing, yieldWidth > 0 { leavingHostRoom = hostRoom }
         if !editing { leavingHostRoom = nil }
+        leavingReload = 0
         isEditing = editing
         if editing {
             // Opened without a finger (a key, a new tab): from the middle.
@@ -2681,12 +2682,15 @@ final class AddressPill: UIView {
         }
     }
 
+    /// How much of Reload still shows as the field opens (`setFocusProgress`).
+    private var leavingReload: CGFloat = 0
+
     private func applyReloadShown() {
         guard let reloadButton else { return }
-        let alpha = reloadFace == .hidden || reloadYields || isEditing || reloadWaits ? 0 : reloadFade
+        let alpha = reloadFace == .hidden || reloadYields || reloadWaits ? 0 : reloadFade * (isEditing ? leavingReload : 1)
         if reloadButton.alpha != alpha { reloadButton.alpha = alpha }
         // Only at rest: a tap on a collapsing pill brings the bar back, never reloads.
-        let interactive = alpha == 1
+        let interactive = alpha == 1 && !isEditing
         if reloadButton.isUserInteractionEnabled != interactive { reloadButton.isUserInteractionEnabled = interactive }
     }
 
@@ -2769,6 +2773,11 @@ final class AddressPill: UIView {
         let words = SearchSheetGeometry.words(progress: progress)
         if hostLabel.alpha != words.host { hostLabel.alpha = words.host }
         if textField.alpha != words.field { textField.alpha = words.field }
+        // Reload leaves with the name, in its place beside it.
+        if leavingReload != words.host {
+            leavingReload = words.host
+            applyReloadShown()
+        }
     }
 
     // MARK: The search sheet's morph

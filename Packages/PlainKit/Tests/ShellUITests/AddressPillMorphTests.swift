@@ -97,6 +97,25 @@ struct AddressPillMorphTests {
         #expect(pill.hostLabelView.attributedText?.string.contains("Not Secure") == true, "at rest a wide pill has room for the words")
     }
 
+    /// Reload goes with the name beside it, and takes no tap on its way out.
+    @Test func reloadLeavesWithTheName() throws {
+        func find(_ view: UIView) -> UIView? {
+            view.accessibilityIdentifier == "pill.reload" ? view : view.subviews.lazy.compactMap(find).first
+        }
+        let (pill, _) = pill(width: 600)
+        let reload = try #require(find(pill))
+        #expect(reload.alpha == 1)
+        pill.setEditing(true)
+        pill.setFocusProgress(0)
+        #expect(reload.alpha == 1 && !reload.isUserInteractionEnabled)
+        pill.setFocusProgress(0.1)
+        #expect(reload.alpha == pill.hostLabelView.alpha && reload.alpha < 1)
+        pill.setFocusProgress(1)
+        #expect(reload.alpha == 0)
+        pill.setEditing(false)
+        #expect(reload.alpha == 1 && reload.isUserInteractionEnabled)
+    }
+
     @Test func theScaleMatchesTheTransform() {
         let open = CGRect(x: 0, y: 0, width: 600, height: 44)
         let rest = CGRect(x: 100, y: 0, width: 300, height: 36)

@@ -15612,11 +15612,6 @@
      "kind": "Changed",
      "article": "private-tabs",
      "text": "Private is now deep green, with its own mark: Plain's P with its eye closed. It was dark grey and orange, with a hand."
-    },
-    {
-     "kind": "Changed",
-     "article": "address-suggestions",
-     "text": "The address bar's colored border now grows from where you tap, and the address and Cancel fade in cleanly."
     }
    ]
   },
@@ -15675,6 +15670,11 @@
      "kind": "Fixed",
      "article": "chat-list",
      "text": "A chat you open is always marked read, so its blue dot and the red dot on Messages go away."
+    },
+    {
+     "kind": "Changed",
+     "article": "address-suggestions",
+     "text": "The address bar's colored border now grows from where you tap, and the address and Cancel fade in cleanly."
     }
    ]
   },

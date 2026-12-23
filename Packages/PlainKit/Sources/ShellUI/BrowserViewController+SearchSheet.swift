@@ -467,7 +467,7 @@ extension BrowserViewController {
             // The bar's buttons ride up with the sheet and fade (Arc Search).
             buttonBar.transform = CGAffineTransform(translationX: 0, y: -ui.travel * p)
             buttonBar.alpha = barAlpha
-            pill.grabber.setFade(barAlpha)
+            pill.grabber.setFade(SearchSheetGeometry.handles(progress: p).bar)
         }
     }
 

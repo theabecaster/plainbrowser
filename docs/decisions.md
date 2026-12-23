@@ -20952,3 +20952,6 @@ round the field, a soft bloom, and a glint running along the border.
 - **Stop fades in where it stands.** On a new tab's first load the button was made while the field
   closed, with no place yet, and the next animated layout slid it over the name from the corner. It has
   its place as it is made, and waits for the close to end.
+- **The leaving name keeps its resting form,** and Reload fades with it in its place. Reload's room, free
+  at once, let the phone's "⚠ host" become "Not Secure — host" for a few pictures.
+- **One handle.** The bar's goes before the sheet's comes, and back. The two stood over each other.

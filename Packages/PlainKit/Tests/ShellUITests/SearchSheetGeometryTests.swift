@@ -73,7 +73,11 @@ struct SearchSheetGeometryTests {
             let next = p + 0.137
             #expect(words.host == 0 || SearchSheetGeometry.words(progress: next).field == 0, "\(p)")
             #expect(SearchSheetGeometry.barAlpha(progress: p) == 0 || SearchSheetGeometry.cancelAlpha(progress: next) == 0, "\(p)")
+            let handles = SearchSheetGeometry.handles(progress: p)
+            #expect(handles.bar == 0 || SearchSheetGeometry.handles(progress: next).sheet == 0, "one handle: \(p)")
         }
+        #expect(SearchSheetGeometry.handles(progress: 0) == (1, 0))
+        #expect(SearchSheetGeometry.handles(progress: 1) == (0, 1))
         #expect(SearchSheetGeometry.words(progress: 0) == (1, 0))
         #expect(SearchSheetGeometry.words(progress: 1) == (0, 1))
         #expect(SearchSheetGeometry.cancelAlpha(progress: 1) == 1)

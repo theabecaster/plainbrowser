@@ -54,6 +54,13 @@ enum SearchSheetGeometry {
         return (1 - min(max(progress / turn, 0), 1), min(max((progress - turn - turnGap) / 0.25, 0), 1))
     }
 
+    /// The bar's handle and the sheet's at `progress`: the sheet stands just over the bar as it
+    /// leaves, so one hands over to the other and two are never drawn.
+    static func handles(progress: CGFloat) -> (bar: CGFloat, sheet: CGFloat) {
+        let turn: CGFloat = 0.15
+        return (1 - min(max(progress / turn, 0), 1), min(max((progress - turn - turnGap) / 0.2, 0), 1))
+    }
+
     /// The progress under a finger that has moved `translation` points down from where it took
     /// the sheet at `start`, over a `travel`-point move. It never passes fully open: a pull up on
     /// the open sheet has nowhere to go.

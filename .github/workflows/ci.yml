@@ -42,6 +42,9 @@ jobs:
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
           "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate --quiet
+      - name: Go and Postgres
+        if: contains(inputs.command, 'server')
+        run: brew install --quiet go postgresql@17
       # scripts/ci.sh reads this step by its name, and the two files it writes.
       - name: Command
         shell: zsh {0}

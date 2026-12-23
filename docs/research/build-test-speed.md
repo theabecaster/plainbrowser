@@ -14,7 +14,7 @@ Ranked by slot-minutes saved per lane (a typical lane uses about 220 slot-minute
 
 | # | Change | Saves | Status |
 |---|---|---|---|
-| 1 | Run `swift test`, the build check and the full Smoke plan on GitHub's free hosted runners (`scripts/ci.sh`); rerun on a test Mac only the tests that did not pass there | about 50 slot-min per `test.sh` (65 min on a Mac becomes a rerun of about 10–20 tests, 5–10 min), about 100 per lane. Not faster for one lane: a hosted Smoke takes about 70 min | done; see 2.2 for its limits |
+| 1 | Run `swift test`, the build check and the full Smoke plan on GitHub's free hosted runners (`scripts/ci.sh`); rerun on a test Mac only the tests that did not pass there | about 50 slot-min per `test.sh` (65 min on a Mac becomes a rerun of about 10–20 tests, 5–10 min), about 100 per lane. Not faster for one lane: a hosted Smoke takes about 70 min | replaced 2026-12-23 by the queue's `actions` host (2.3) |
 | 2 | Keep two slots per test Mac, and stop work running outside them | two jobs at once: 1.8x the jobs per hour of one at a time (test Mac B, measured) | measured; runner kept at two |
 | 3 | Clone simulators from per-Mac templates (`scripts/lib/sim.zsh`) | `matrix.sh --quick` 610.8 s to 418.3 s (-32%, test Mac B); about 3 min per matrix, more under load | done (`test.sh`, `matrix.sh`) |
 | 4 | Build one simulator architecture (`scripts/build.sh`: `ARCHS=$(uname -m)`) | clean build 51.9 s to 35.6 s (-31%, test Mac B), 39.9 s to 28.6 s (-28%, this Mac); half the compile work on every edit | done |
@@ -196,34 +196,13 @@ So the hosted failures are the runner, except one test that is failing on `dev` 
 (`testDarkPagesSwitch...`, a real failure to fix in its own lane). Hosted Smoke is a filter, not
 a verdict: its passes count, and only what did not pass there goes to a test Mac.
 
-### 2.3 What runs where
+### 2.3 What replaced this (2026-12-23)
 
-| Work | Where | Why |
-|---|---|---|
-| `swift test` (PlainKit), build check, test isolation check | hosted, every verify round | reliable there, and it frees a Mac slot |
-| Smoke plan (`test.sh`) on Duo and iPhone 17 | hosted first; then on a test Mac only the tests listed as not passed | the biggest single cost on the Macs; hosted failures are mostly the slow runner (2.2) |
-| A lane's targeted UI tests | a test Mac (fast, about 25 s a test) or hosted (`--tests`) when the queue is long | hosted takes about 2x as long per test |
-| Matrix rows, flat screens | hosted (`--matrix`, `--rows`) when the Macs queue | each row its own runner |
-| Matrix rows, the Duo's real inner screen; Device Hub captures | test Mac B | hosted runners can't drive Device Hub; test Mac A's Device Hub scripting is broken now |
-| Perf gate, simulator | a test Mac | compared with earlier rows from the same kind of Mac; a 3-core runner would break the baseline |
-| Perf gate, device; installs on the Duo; device screenshots | this Mac | needs the phone |
-| Signing, TestFlight | test Mac B (`plain-release.zsh`) | needs the keychain and the App Store Connect key; no secrets go to GitHub |
+The workflow measured above (one job per test shard and matrix row, started by a push) is gone. The
+queue's `actions` host runs one command on one hosted Mac: `docs/testing.md`, "CI". The numbers of
+2.1 and 2.2 still say what to expect there.
 
-Capacity: a full hosted Smoke is about 6 jobs × 35–50 min, about 240 runner-minutes; with 5
-macOS jobs per account that is about one full Smoke an hour for all lanes together. Use it for
-verify rounds, not every fix round.
-
-### 2.4 How a lane uses it
-
-`scripts/ci.sh` (`docs/development.md`, "GitHub Actions"): it pushes one commit with no parents
-(HEAD's tree plus `.github/ci-request.json`) by "Plain CI" to `ci/<lane>`, waits with the GitHub
-CLI, prints each job, the Smoke results and the tests to rerun on a test Mac per device, brings
-matrix rows back and makes the sheets here, then deletes the branch (only if it is still its own
-commit) and the run. No history goes up, so no author email; `scripts/local.env`, the signing
-config, device ids and machine names are not in the tree (all gitignored). The workflow runs only
-on `ci/**` pushes (write access needed), never on pull requests, has `contents: read` and no
-secrets, and never pushes. Each Smoke job checks, before testing, that the shards together are
-exactly the tests Xcode enumerates for the Smoke plan (`smoke-shards.zsh --verify`).
+@@TIMES@@
 
 ## 3. What changed
 

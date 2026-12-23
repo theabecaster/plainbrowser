@@ -1838,11 +1838,17 @@ public final class MessagesFixtureModel: MessagesUIModel {
         conversations.sort { $0.date > $1.date }
     }
 
+    /// As the engine's outbox: a chat keeps its order. Only among the last few messages.
+    private func uploadsAhead(of message: UUID, in conversation: UUID) -> Bool {
+        let recent = (history[conversation] ?? []).suffix(8)
+        return recent.prefix { $0.id != message }.contains { transfers[$0.id] != nil && ChatTimeline.uploads($0) }
+    }
+
     private func deliver(_ message: UUID, in conversation: UUID, fails: Bool) {
         Task { [weak self, sendDelay] in
             try? await Task.sleep(for: sendDelay)
-            // Photos leave once their upload is done.
-            while self?.transfers[message] != nil { try? await Task.sleep(for: .milliseconds(100)) }
+            // Photos leave once their upload is done, and what was sent after them waits for them.
+            while self?.transfers[message] != nil || self?.uploadsAhead(of: message, in: conversation) == true { try? await Task.sleep(for: .milliseconds(100)) }
             self?.change(message, in: conversation) { $0.delivery = fails ? .failed : .sent }
             guard !fails else { return }
             try? await Task.sleep(for: sendDelay)

@@ -361,6 +361,42 @@ final class TabGalleryViewTests: XCTestCase {
         )
     }
 
+    /// A card with no picture hands the zoom the face it shows: its site and title on paper, in the
+    /// card's own proportions at the page's width, under the strip the page keeps for its bar.
+    func testACardWithNoPictureGivesThePageItsFace() throws {
+        let data = SplitPairData()
+        let gallery = show(data)
+        let item = data.tabs[0]
+        let size = CGSize(width: 800, height: 600)
+        XCTAssertNil(gallery.shownPicture(for: item.id))
+        let sheet = try XCTUnwrap(gallery.siteFace(for: item.id, size: size, top: 50))
+        XCTAssertEqual(sheet.bounds.size, size)
+        XCTAssertNotNil(sheet.backgroundColor)
+        let face = try XCTUnwrap(sheet.subviews.first { $0 is SiteFaceView })
+        XCTAssertEqual(face.frame.minX, 0, accuracy: 0.01)
+        XCTAssertEqual(face.frame.minY, 50, accuracy: 0.01)
+        XCTAssertEqual(face.frame.width, size.width, accuracy: 0.01)
+        let preview = try XCTUnwrap(gallery.cards[item.id]).thumbnailContainer.bounds
+        XCTAssertEqual(face.bounds.width, preview.width, accuracy: 0.5)
+        let words = face.subviews.compactMap { ($0 as? UILabel)?.text }
+        XCTAssertEqual(words, ["A", "a.example"])
+        let shown = try XCTUnwrap(gallery.cards[item.id]).thumbnailContainer.subviews.first { $0 is SiteFaceView }
+        XCTAssertEqual(shown?.isHidden, false, "the card shows the same view")
+        // Drawn for the size it is shown at, not a card's letters blown up.
+        window.addSubview(sheet)
+        let label = try XCTUnwrap(face.subviews.first { $0 is UILabel })
+        XCTAssertGreaterThan(label.contentScaleFactor, window.traitCollection.displayScale * 1.01)
+    }
+
+    func testATabWithNoPageHasNoFace() {
+        let data = SplitPairData()
+        data.tabs[1].url = nil
+        let gallery = show(data)
+        let size = CGSize(width: 400, height: 800)
+        XCTAssertNotNil(gallery.siteFace(for: data.tabs[0].id, size: size, top: 0))
+        XCTAssertNil(gallery.siteFace(for: data.tabs[1].id, size: size, top: 0))
+    }
+
     /// The card's edge has one owner while a page moves over it: the page. The card under it draws
     /// none (drawn by both, the card's edge showed through the page's edge as a sliver that
     /// flickered with every move of the finger); the page's edge depends on the progress alone,

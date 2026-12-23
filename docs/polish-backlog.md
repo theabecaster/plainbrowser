@@ -27,22 +27,9 @@ New items go under "Open" or "New".
 
 ### Tab switcher zoom (2026-12-22, switcher-no-pane)
 
-Both are older than that lane and the same with or without a side pane: read in the code, seen in
-its film of the open Duo (light), not filmed on `dev`.
-
-- **A gray second copy of the page while the switcher closes by a tap:** for about ten frames the
-  live page shows through beside the landing card. Cause: `TabGalleryTransition.apply` fades the
-  blurred backdrop over the last third of the way (`setBackdropFade(t * 3)`), which holds only when
-  a finger sets the pose frame by frame. A tap sets the end value once, inside the zoom's spring,
-  so the backdrop fades over the whole way, and a half-faded blur no longer blurs. Fix: give the
-  backdrop its own late fade in the tap run, as the bars have (`Motion.galleryChromeLeave`), and
-  move the even ground beside a pane (`placeSwitcherGround`) with it.
-- **A card with no picture opens as an empty white sheet:** its card shows the site's icon, title
-  and host on paper, but `BrowserViewController.cardPicture` draws only a stored picture and falls
-  back to plain `Palette.surface`; the live page under it is blank too until it has painted. Seen
-  with tabs that were put to sleep before they had a picture. Fix, in two steps: one view for the
-  card's face, taken out of `TabCardView` (`siteCard`) and drawn by both; then hold it over the
-  page until its first paint with the existing `PictureHold`.
+- **A page picked out of the switcher after a sleep is blank until it paints:** the zoom lands on the
+  card's face or picture, then the live page takes over before it has drawn anything. Fix: hold the
+  face over the page until its first paint with the existing `PictureHold` (switcher-card-face).
 
 ### Motion (2026-12-21, motion-audit)
 

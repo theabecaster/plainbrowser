@@ -120,7 +120,8 @@ One sheet bent on the GPU (`NoticeStickerMotion`, `NoticeStickerShader`), lit as
 |---|---|---|
 | Comes | Bent, as something just peeled from its backing sheet. The edge where the words begin touches first (0.12 s), the rest is smoothed on along a line that runs to the far side (0.36 s), and the last corner sticks (0.45 s). Its shadow closes in front of the line | How a hand puts one on. The name is down first, so it is read first |
 | Stays | One corner, on the side where the words end, lifts in three short gives. Nothing is drawn between them | It ages without being watched, and the GPU rests |
-| Its time is over | Silent, 0.52 s: the top edge lets go, it swings on its last lower corner, drops and fades. The page has the touches from the first frame | Tape that dried |
+| Its time is over | Silent: the top edge lets go, it swings on its last lower corner and falls, solid, until all of it is past the window's bottom edge (behind the keyboard where that is up; owner, 2026-12-23). Gravity and the way there decide how long: about 0.9 s on a phone. The page has the touches from the first frame | Tape that dried |
+| Read or muted elsewhere, or the caret comes under it | Silent: up and away, as thrown. It never falls over what is being typed | |
 | Finger on it | It gives by about a point, and its age waits | It is stuck to something |
 | Swiped up or aside | Its far edge comes up and moves with the finger point for point; past 24 pt up, 60 pt aside or with a flick it goes; let go early and it lies down again. The threshold ticks are the card's; a flick too quick for them is one light peel (`close`) | Peeling is what one does to a sticker |
 | Pulled down or held | The chat, as on the card | One meaning for each gesture |

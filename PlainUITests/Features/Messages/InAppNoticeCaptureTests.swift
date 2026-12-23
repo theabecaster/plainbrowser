@@ -108,6 +108,31 @@ final class InAppNoticeCaptureTests: XCTestCase {
         report(app, card)
     }
 
+    /// Only the fall: over a page, then over a chat being typed in, with the keyboard up.
+    func testCaptureFall() throws {
+        var (server, app, card) = try launch()
+        for (name, n) in [("page", 4), ("keyboard", 13)] {
+            if name == "keyboard" {
+                app.terminate()
+                server.stop()
+                (server, app, card) = try launch(extra: ["-PlainMessagesOpen", "conversation:1"])
+                let field = app.descendants(matching: .any)["chat.composer.field"].firstMatch
+                XCTAssertTrue(field.waitForExistence(timeout: 8))
+                field.tap()
+                XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+                pause(1)
+            }
+            arrive(n)
+            XCTAssertTrue(card.waitForExistence(timeout: 5), name)
+            step("fall", name)
+            XCTAssertTrue(card.waitForNonExistence(timeout: 12), "it left by itself")
+            step("fall", name + "-gone")
+            pause(1)
+        }
+        app.terminate()
+        server.stop()
+    }
+
     private func launch(extra: [String] = []) throws -> (TestServer, XCUIApplication, XCUIElement) {
         let server = try TestServer()
         try server.start()

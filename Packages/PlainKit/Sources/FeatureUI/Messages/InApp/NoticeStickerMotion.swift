@@ -29,7 +29,6 @@ nonisolated struct NoticeStickerMotion: Sendable {
     #else
     static let slower = 1.0
     #endif
-    static let fallTime = 0.52
     static let thrownTime = 0.24
     /// Ageing is a few short gives, not a slow slide: between them nothing is drawn.
     static let giveTime = 0.45
@@ -42,6 +41,22 @@ nonisolated struct NoticeStickerMotion: Sendable {
     var radius: Float
     var middle: SIMD2<Float>
     var isDark = false
+
+    /// When its last corner lets go, and how it falls from there: a start and gravity (points, seconds).
+    private static let letsGo = 0.20, startsAt: Float = 150, gravity: Float = 2700
+
+    /// How long it takes to fall off the bottom of its drawn area, all of it, however it has turned:
+    /// the way there decides, never a clock.
+    var fallTime: Double {
+        let turned = 0.5 * sheet.y + 0.23 * sheet.x + 40, way = max(0.5 * area.y - middle.y, 0) + turned
+        return Self.letsGo + Double((sqrt(Self.startsAt * Self.startsAt + 2 * Self.gravity * way) - Self.startsAt) / Self.gravity)
+    }
+
+    /// The same sticker in a drawn area of another size, whose top left corner has not moved.
+    mutating func fit(_ new: SIMD2<Float>) {
+        middle += 0.5 * (area - new)
+        area = new
+    }
 
     /// How far its free end is curled up as it comes, bent from its backing sheet (radians).
     private static let curled: Float = 1.25
@@ -163,23 +178,23 @@ nonisolated struct NoticeStickerMotion: Sendable {
         case let .fall(t):
             // The top edge comes away, the sheet swings on its last corner, and that one goes too.
             let off = Self.ease(t / 0.18), swing = Self.ease((t - 0.05) / 0.42)
-            let down = Float(max(t - 0.20, 0))
+            let down = Float(max(t - Self.letsGo, 0))
             way = simd_normalize(way * (1 - off) + SIMD2(corner.x * 0.35, -1) * off)
             depth += (sheet.y * 0.95 - depth) * off
             roll += (0.030 - roll) * off
             most += (1.05 - 0.45 * swing - most) * off
             pivot = SIMD2(-corner.x * (0.5 * sheet.x - radius), 0.5 * sheet.y - 4)
-            turnZ += corner.x * 0.20 * swing * sway
+            // The swing it had goes on turning it as it falls.
+            turnZ += corner.x * (0.20 * swing + 0.22 * down) * sway
             turnX = -0.34 * swing
             turnY = corner.x * 0.10 * swing
-            at.y += 150 * down + 1350 * down * down
+            at.y += Self.startsAt * down + 0.5 * Self.gravity * down * down
             at.x += corner.x * 10 * down
             // High enough that no end of the bent sheet goes through the page.
             at.z = 5 * off + 30 * swing + 26 * Self.ease(Double(down) / 0.3)
             // It never stops bending on its way: one slow wave through the sheet.
             let wave: Float = cos(Float(t) * 7 * sway)
             u.bend = Self.four(simd_normalize(SIMD2(corner.x, -0.35)), 0.0014 * swing * wave, 0)
-            u.light.w = 1 - Self.ease((t - 0.42) / (Self.fallTime - 0.42))
             u.sheet.w = 40
         }
         if depth > 0.01, most > 0.001 { u.curl = Self.four(way, edge(way) - depth, roll) }

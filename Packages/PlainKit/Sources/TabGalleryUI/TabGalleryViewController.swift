@@ -796,7 +796,8 @@ public final class TabGalleryViewController: UIViewController {
                 guard let self else { return false }
                 return !isTouching && view.window != nil && !view.isHidden
             }
-            // A list that lands without motion (the cards' turn) brings its whole row with it.
+            // A list that lands without motion (the cards' turn) brings its whole row with it, in one
+            // step: two rows of other widths drawn over each other cannot be read.
             bottomBar.animateRowChange(animated: UIView.areAnimationsEnabled && atRest(), canAnimate: atRest) { [weak self] in
                 guard let self else { return }
                 view.setNeedsLayout()
@@ -1027,7 +1028,7 @@ public final class TabGalleryViewController: UIViewController {
         dropCardsTurn()
         // What stands over the cards changes where it is. Plain layer fades: inside a
         // `UIView.transition` the new cards' own layout animated too, and their pictures grew.
-        for still in [profileButton, emptyView, pageDots, bottomBar] as [UIView] {
+        for still in [profileButton, emptyView, pageDots] as [UIView] {
             let fade = CATransition()
             fade.duration = Motion.crossfadeDuration
             still.layer.add(fade, forKey: kCATransition)

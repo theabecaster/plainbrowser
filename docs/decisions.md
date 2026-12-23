@@ -20862,6 +20862,10 @@ would look good in it too"; then "all of these animations should get proper hapt
   is as large as a system button, so the capsule and its places stay; the disc and the target are 44.
 - **The outline is never swapped.** A bar button whose image changed was rebuilt by the system and
   lost every second fast tap (2026-12-09), so the circle lies over it.
+- **In a private tab the top bars' circle is Pine's mint; the vertical bar's stays blue.** There it is
+  on only while Messages fills the window, on Paper, and the capsule is light with it.
+- **A turn survives the bar.** The system's bar is ranked again as Messages opens and closes (its items
+  go out and come back), which takes a view's animations away: the circle goes on from where it was.
 - **Messages' disc is its whole 44 pt target,** and its bubbles shrink to 0.8 as they turn on. They
   are wider than any other bar glyph; so they have clear room and are still as wide as Tabs beside
   them. Shrunk further, in a 40 pt disc, they would look small in the row.

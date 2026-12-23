@@ -15590,11 +15590,6 @@
      "kind": "Fixed",
      "article": "address-suggestions",
      "text": "The address bar opens in one smooth movement when you tap it, without a stutter as the keyboard comes up."
-    },
-    {
-     "kind": "Changed",
-     "article": "messages",
-     "text": "The Messages button fills in the same larger circle as Dictate and Browse for Me, and each gives a light tap as it turns on."
     }
    ]
   },
@@ -15617,6 +15612,11 @@
      "kind": "Changed",
      "article": "private-tabs",
      "text": "Private is now deep green, with its own mark: Plain's P with its eye closed. It was dark grey and orange, with a hand."
+    },
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "The Messages button fills in the same larger circle as Dictate and Browse for Me, and each gives a light tap as it turns on."
     }
    ]
   },

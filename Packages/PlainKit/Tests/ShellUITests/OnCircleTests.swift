@@ -70,6 +70,7 @@ import UIKit
         defer { window.isHidden = true }
         let circle = OnCircle()
         circle.frame = CGRect(x: 0, y: 0, width: 44, height: 44)
+        circle.onScale = 0.8
         window.addSubview(circle)
         circle.layoutIfNeeded()
         circle.setOn(true, animated: false)
@@ -83,6 +84,19 @@ import UIKit
         }
         let radii = try #require((mask.animation(forKey: "cornerRadius") as? CAKeyframeAnimation)?.values as? [CGFloat])
         #expect(radii.first == circle.discFrame.width / 2)
+        // The glyph too: as large as it stood, by its whole transform.
+        let glyph = try #require(circle.subviews.last?.subviews.first?.layer.animation(forKey: "turnScale") as? CAKeyframeAnimation)
+        #expect(glyph.keyPath == "transform")
+        let first = try #require(glyph.values?.first as? NSValue).caTransform3DValue
+        #expect(abs(first.m11 - 0.8) < 0.0001)
+        // The system's bar takes the button out and puts it back: the turn goes on, not anew.
+        circle.removeFromSuperview()
+        for key in keys { mask.removeAnimation(forKey: key) }
+        window.addSubview(circle)
+        for key in keys {
+            let turn = try #require(mask.animation(forKey: key), "\(key)")
+            #expect(turn.beginTime > 0 && turn.beginTime <= mask.convertTime(CACurrentMediaTime(), from: nil))
+        }
     }
 
     @Test func voiceOverHearsItsNameStateAndCount() throws {

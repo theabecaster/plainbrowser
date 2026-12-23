@@ -43,6 +43,9 @@ public final class OnCircle: UIView {
     /// A turn later than this after the finger lifts is not the press's: a refused tap never lends its
     /// place or its haptic to a change that comes by itself.
     private static let pressLasts: CFTimeInterval = 1
+    /// The turn on screen: when it began, how long it lasts and its parts, to go on with if the
+    /// button leaves the window and comes back meanwhile (`didMoveToWindow`).
+    private var turning: (began: CFTimeInterval, lasts: CFTimeInterval, parts: [(layer: CALayer, key: String, animation: CAAnimation)])?
     private var feeling: DispatchWorkItem?
     /// The haptic on its way, for the tests.
     public private(set) var pendingHaptic: Haptic?
@@ -99,8 +102,21 @@ public final class OnCircle: UIView {
 
     @objc private func motionSettingChanged() { settle() }
 
+    /// The system's bar takes its items out and puts them back when it ranks them again, as Messages
+    /// comes and goes; out of a window, a layer loses its animations. The turn goes on from the
+    /// moment it had come to.
+    public override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil, let turning, CACurrentMediaTime() < turning.began + turning.lasts else { return }
+        for part in turning.parts {
+            part.animation.beginTime = part.layer.convertTime(turning.began, from: nil)
+            part.layer.add(part.animation, forKey: part.key)
+        }
+    }
+
     /// At once as `isOn` says, whatever was moving.
     private func settle() {
+        turning = nil
         for layer in [circle, ring] { layer.removeAllAnimations() }
         for layer in [onGlyph.layer, offLook.layer, ringHost] { layer.removeAnimation(forKey: "turnScale") }
         for view in [onLook, offLook] { view.layer.removeAnimation(forKey: "opacity") }
@@ -199,13 +215,19 @@ public final class OnCircle: UIView {
         guard moves else { return settle() }
         if press?.isFelt == true { feel(on) }
         if Motion.prefersCrossfade {
-            UIView.animate(
-                withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction],
-                animations: stand
-            )
+            fade()
         } else {
             turn(from: isTurning)
         }
+    }
+
+    /// Reduce Motion: the two looks, from what is on screen to where they stand.
+    private func fade() {
+        let looks = [offLook.layer, onLook.layer]
+        let starts = looks.map { ($0.animation(forKey: "opacity") == nil ? $0 : $0.presentation() ?? $0).opacity }
+        UIView.performWithoutAnimation(stand)
+        turning = (CACurrentMediaTime(), Motion.crossfadeDuration, [])
+        for (layer, start) in zip(looks, starts) { add("opacity", [start, layer.opacity], to: layer) }
     }
 
     /// The circle from what is on screen to where it stands, both masks and the glyph by one spring.
@@ -215,6 +237,7 @@ public final class OnCircle: UIView {
             ? drawn(onGlyph.layer, true).value(forKeyPath: "transform.scale.x") as? CGFloat ?? onScale
             : isOn ? 1 : onScale
         stand()
+        turning = (CACurrentMediaTime(), Self.turnLasts, [])
         let radii = Self.values(from: starts[0].0, to: circle.bounds.width / 2)
         add("bounds", radii.map { NSValue(cgRect: CGRect(x: 0, y: 0, width: 2 * $0, height: 2 * $0)) }, to: circle)
         add("cornerRadius", radii, to: circle)
@@ -227,7 +250,9 @@ public final class OnCircle: UIView {
         // The layers' own scale never changes: on, the outline is wholly masked; off, the filled one.
         let scales = Self.values(from: startScale, to: isOn ? onScale : 1)
         for (layer, values) in [(onGlyph.layer, scales), (offLook.layer, scales), (ringHost, scales.map { 1 / $0 })] {
-            add("transform.scale", values, to: layer, as: "turnScale")
+            // The whole transform: `transform.scale` is drawn times the scale the layer already has
+            // (iOS 27.2: the bubbles turned at 0.64 and jumped to their 0.8 at rest).
+            add("transform", values.map { NSValue(caTransform3D: CATransform3DMakeScale($0, $0, 1)) }, to: layer, as: "turnScale")
         }
     }
 
@@ -251,10 +276,11 @@ public final class OnCircle: UIView {
     private func add(_ keyPath: String, _ values: [Any], to layer: CALayer, as key: String? = nil) {
         let turn = CAKeyframeAnimation(keyPath: keyPath)
         turn.values = values
-        turn.duration = Self.turnLasts
+        turn.duration = turning?.lasts ?? Self.turnLasts
         turn.fillMode = .backwards
         turn.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
         layer.add(turn, forKey: key ?? keyPath)
+        turning?.parts.append((layer, key ?? keyPath, turn))
     }
 
     /// Everything as `isOn` says. Reduce Motion: the circle is whole, and the two looks fade.

@@ -206,6 +206,11 @@ public final class OnCircle: UIView {
         feeling?.cancel()
         pendingHaptic = nil
         let moves = animated && window != nil && UIView.areAnimationsEnabled
+        // One transaction for where the turn ends and the way there. `stand` has its own, and with
+        // none open around it that one went to the screen at once: the outline showed for a frame or
+        // two as Messages turned off beside a page, until the animations came with the pane's layout.
+        CATransaction.begin()
+        defer { CATransaction.commit() }
         let isTurning = circle.animation(forKey: "bounds") != nil
         if on, !isTurning {
             // Out of the glyph's own ink, not from beside it, however far off the finger is.
@@ -275,10 +280,8 @@ public final class OnCircle: UIView {
         }
     }
 
-    /// The spring's values as keyframes, begun at the tap's own moment. With no `beginTime` a turn
-    /// begins at its commit, and a frame drawn for a moment before that showed where it ends, spring
-    /// or keyframes, whatever the `fillMode` (iOS 27.2: the outline flashed for one frame as Messages
-    /// turned off beside a page). Keyframes, so the hole can undo a scale exactly.
+    /// The spring's values as keyframes, so the hole can undo a scale exactly, from the turn's own
+    /// moment, which `didMoveToWindow` goes on from.
     private func add(_ keyPath: String, _ values: [Any], to layer: CALayer, as key: String? = nil) {
         let turn = CAKeyframeAnimation(keyPath: keyPath)
         turn.values = values

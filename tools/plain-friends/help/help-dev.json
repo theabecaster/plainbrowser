@@ -15629,6 +15629,11 @@
      "kind": "Changed",
      "article": "messages",
      "text": "The paper sticker for a new message sits a little lower, clear of the top edge."
+    },
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "A message sticker that leaves by itself now falls all the way off the bottom of the screen."
     }
    ]
   }

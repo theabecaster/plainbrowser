@@ -307,6 +307,21 @@ its film of the open Duo (light), not filmed on `dev`.
   duo-inner-portrait at 48f13f17f), never again: 18 menu opens on dev and on the lane head, with
   the first responder logged (`BrowserViewController`, no text input, keyboard down;
   build/menu-keyboard-diag-proof/runs/diag.log, diag-lane.log). Watch for it in the device pass.
+- **A keyboard shows over Settings when a row's menu opens, seen only on simulators; the cause is
+  open** (settings-keyboard, 2026-12-23). Opening Appearance's menu raised it on the closed and the
+  open iPhone Duo and on the iPhone 17, on both test Macs, on `dev` before and after the Settings rows
+  changed; it goes after a choice. It comes and goes: the same steps showed it in two runs and not
+  in the third.
+  - Not the cause: a field (none has the focus, and no responder asked for it between Settings
+    opening and the keyboard), the launch search (the same with `-PlainNoLaunchSearch`), our
+    test-only keyboard patch (`TestKeyboard`; the same without it).
+  - iOS does post keyboard-will-show for it here, unlike in the runs docs/testing.md describes
+    ("A keyboard with no first responder").
+  - Not settled: whether an app with nothing of Plain in it gets it too. A window with one button
+    and its menu showed none, but in that run Plain's own menu showed none either.
+  - Next time it shows on a simulator, run both in the same launch order. On a phone, open
+    Settings, then Appearance: a keyboard there makes it Plain's bug, in 1.0 too.
+  - Pictures and logs: build/tidy-layouts-proof/keyboard-bug/.
 
 ### Open Copied Link (2026-12-09, copied-link-row design round)
 

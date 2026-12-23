@@ -1,7 +1,6 @@
 ---
 version: 1.1.0
 ---
-- Changed windows: The window list names a private window "Private Tab".
 - Fixed new-tab: With no tabs open you can now add tabs, regular or private: + on iPad and iPhone Duo, More then New Tab on iPhone.
 - Fixed private-tabs: The start screen's buttons no longer go missing, in private or regular tabs.
 - Fixed new-tab: On iPad and the unfolded iPhone Duo, the empty band under the address bar is gone when no tabs are open.

@@ -21,6 +21,8 @@ final class SearchSheetUIState: NSObject, UIGestureRecognizerDelegate {
     /// The pill is laid out as the open sheet's field (and the sheet is in the view): from the
     /// first frame of an open to the last frame of a close.
     var isLaidOutOpen = false
+    /// The middle of the open search's card.
+    var panelMidX: CGFloat?
     /// The resting pill's frame, in the root view: where the field comes from and goes back to.
     /// Nil until the resting layout was seen (a launch straight into search).
     var rest: CGRect?
@@ -115,6 +117,7 @@ extension BrowserViewController {
             ui.isLaidOutOpen = true
             ui.driver.jump(to: 0)
             updatePillRestConstraint()
+            placeLowToast()
             view.setNeedsLayout()
             // Before the first frame of the motion: the field, the card and the rows in place.
             if view.window != nil {
@@ -159,6 +162,7 @@ extension BrowserViewController {
         // Where the pill will rest now: the page, the bar's shape or the screen may have changed
         // while the sheet was open.
         measureRestingPill()
+        placeLowToast()
         let velocity = ui.releaseVelocity
         ui.releaseVelocity = nil
         driveSearchSheet(to: 0, animated: true, velocity: velocity)
@@ -231,6 +235,8 @@ extension BrowserViewController {
         sheet.setProgress(0)
         sheet.endFades()
         sheet.isHidden = true
+        // One that stays (a closed account) comes back over the page.
+        showPendingToast()
         // The next open starts from an empty list: its rows are there on its first frame, with
         // nothing of this search to crossfade from.
         sheet.clear()
@@ -241,6 +247,7 @@ extension BrowserViewController {
         buttonBar.transform = .identity
         // The resting layout as measured, so nothing moves in this frame.
         updatePillRestConstraint()
+        placeLowToast()
         view.setNeedsLayout()
         UIView.performWithoutAnimation {
             view.layoutIfNeeded()
@@ -332,6 +339,8 @@ extension BrowserViewController {
         }
         ui.open = open
         ui.style = placement.style
+        ui.panelMidX = placement.card.midX
+        centerToast()
         sheet.place(placement)
         sheet.layoutIfNeeded()
         applyFocusProgress(ui.driver.value)
@@ -346,6 +355,11 @@ extension BrowserViewController {
         let ui = sheetUI
         guard ui.isLaidOutOpen else { return }
         let p = min(max(progress, 0), 1)
+        #if DEBUG
+        if isEditingAddress, ui.morphInterval != nil, p > 0.2, p < 0.8, focusUI.dictation.answerInMotion() {
+            if case .options(.some, _, _) = pill.accessory { assertionFailure("the microphone popped into a moving field") }
+        }
+        #endif
         sheet.setProgress(p)
         launchUI.frost.alpha = p
         pill.setFocusProgress(p)
@@ -538,7 +552,7 @@ extension BrowserViewController {
     // MARK: The field's options
 
     /// What sits at the field's trailing end now: Copy on the page's own address, the empty
-    /// field's options (dictation, Browse for Me), or nothing (the clear button while typing).
+    /// field's options (dictation, Browse for Me), or Clear while typing.
     func updateFieldAccessory() {
         let text = pill.textField.text ?? ""
         let untouched = isEditingAddress && focusUI.intent == .pageAddress && !text.isEmpty
@@ -550,15 +564,18 @@ extension BrowserViewController {
         guard isEditingAddress else { return pill.setAccessory(.none) }
         if untouched { return pill.setAccessory(.copy) }
         let dictation = focusUI.dictation
-        // Listening: the microphone stays, filled, whatever was heard so far.
-        if dictation.isListening { return pill.setAccessory(.dictating) }
         let browse = session.summaries.isAvailable
         if !browse { focusUI.browseArmed = false }
+        // Listening: both options keep their places whatever was heard so far, the microphone in
+        // its listening look, and Browse for Me still arms and disarms.
+        if dictation.isListening {
+            return pill.setAccessory(.options(mic: .listening, browse: browse, armed: focusUI.browseArmed))
+        }
         // Armed, Browse for Me stays in the field while typing, so what Return does is in sight.
-        guard text.isEmpty || focusUI.browseArmed else { return pill.setAccessory(.none) }
+        guard text.isEmpty || focusUI.browseArmed else { return pill.setAccessory(.clear) }
         let mic = dictation.isAvailable && text.isEmpty && !focusUI.microphoneWaits
         guard mic || browse else { return pill.setAccessory(.none) }
-        pill.setAccessory(.options(mic: mic, browse: browse, armed: focusUI.browseArmed))
+        pill.setAccessory(.options(mic: mic ? .resting : nil, browse: browse, armed: focusUI.browseArmed))
     }
 
     /// The field's microphone: wires it once and finds out whether dictation can run here.
@@ -618,7 +635,7 @@ extension BrowserViewController {
         else { return }
         focusUI.microphoneWaits = false
         guard pill.textField.text?.isEmpty != false else { return }
-        Motion.crossfade(pill.textField, changes: { self.updateFieldAccessory() })
+        updateFieldAccessory()
     }
 
     @objc private func fieldChangedByHand() { focusUI.dictation.stop() }

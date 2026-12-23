@@ -138,10 +138,6 @@ New items go under "Open" or "New".
   (docs/ui-motion.md §3). Fix: give the collapse the cover's rise, shrink and fade over the
   remaining page, transform and opacity only, with a crossfade under Reduce Motion. Found by Codex
   review round 1.
-- **The "Tab closed / Reopen" toast wraps "Tab closed" onto two lines on the iPhone SE at Large
-  text.** Seen in the tab-close frame strips on `se` after a close; it predates this lane, which
-  does not touch `ShellToast` or its strings. Fix: fit the label on one line, by a tighter layout
-  or a shorter string, without truncating Reopen.
 - **Frame-strip captures under Reduce Motion never go idle at `-PlainAnimationSpeed 0.05`.** On
   the `17-motion` matrix row, every XCUITest idle wait in `TabCloseCaptureTests` ran its full
   ~120 s (the long press at 14 s, the Close Tab tap at 136 s, the next tap at 267 s), and the test

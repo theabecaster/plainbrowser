@@ -1,4 +1,6 @@
 #if canImport(UIKit)
+import BrowserCore
+import DesignSystem
 import FeatureUI
 import Messages
 import Observation
@@ -65,24 +67,23 @@ extension BrowserViewController {
             return
         }
         center.didShow(toast)
-        tabsUI.toast.show(toast.message, button: NoticesCenter.Toast.button) { [weak self] in
+        // A closed account stays until it is touched: it is never missed for looking away.
+        tabsUI.toast.show(Toast(
+            toast.message, button: Toast.Button(NoticesCenter.Toast.button),
+            stay: toast.kind == .closed ? .untilTouched : .timed(FixedChoices.toastDuration), id: "notice"
+        ) { [weak self] in
             // Signed out while it showed: nothing of that account to open.
             guard let self, center.isThisSessions(toast) else { return }
             PassportHost.shared.present(route: .notices, from: self.navigationController ?? self)
-        }
+        })
         Signposts.signposter.emitEvent(Signposts.noticesToast)
         // Notices or the ban notice drew its entry while it shows (an iPad's sheet leaves the
         // page in view): the entry is on screen there, so the toast goes.
         center.onTold = { [weak self] ids in
-            guard let self, ids.contains(where: { $0.id == toast.id }),
-                  self.tabsUI.toast.message == toast.message else { return }
-            self.tabsUI.toast.hide(animated: true)
+            if ids.contains(where: { $0.id == toast.id }) { self?.tabsUI.toast.remove("notice") }
         }
         // The account's session ended while it shows: its toast goes with it.
-        center.onReset = { [weak self] in
-            guard let self, self.tabsUI.toast.message == toast.message else { return }
-            self.tabsUI.toast.hide(animated: true)
-        }
+        center.onReset = { [weak self] in self?.tabsUI.toast.remove("notice") }
     }
 
     /// Whether the attached center owes a retry once the page is free (O(1) check for window

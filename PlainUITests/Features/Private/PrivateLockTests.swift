@@ -320,7 +320,14 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertFalse(app.buttons["addressPill"].exists, "VoiceOver finds nothing under the cover")
         // Playback runs on for a moment under the cover
         pause(2)
-        XCUIDevice.shared.press(.home)
+        if isDuoDevice {
+            // The Duo simulator drops Home presses: a swipe up from the bottom edge closes it.
+            let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+            springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.999))
+                .press(forDuration: 0.05, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)))
+        } else {
+            XCUIDevice.shared.press(.home)
+        }
         XCTAssertTrue(waitForGone(app.otherElements["privateShield"], timeout: 5), "active again: the cover goes")
         XCTAssertEqual(app.state, .runningForeground)
     }
@@ -603,6 +610,8 @@ final class PrivateLockTests: XCTestCase {
         XCTAssertTrue(leave.waitFor(timeout: 5), "locked after another app")
         pause(2)
 
+        // The Duo simulator drops Home presses: the Home Screen and the app switcher are shot elsewhere.
+        guard !isDuoDevice else { return }
         XCUIDevice.shared.press(.home)
         XCTAssertTrue(app.waitForBackground())
         pause(2)

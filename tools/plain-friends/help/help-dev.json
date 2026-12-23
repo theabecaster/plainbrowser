@@ -15699,6 +15699,11 @@
      "kind": "Changed",
      "article": "messages",
      "text": "The Messages button fills in the same larger circle as Dictate and Browse for Me, and each gives a light tap as it turns on."
+    },
+    {
+     "kind": "Fixed",
+     "article": "fix-page-wont-load",
+     "text": "A page that iOS stops before it starts to show loads again by itself, not left empty."
     }
    ]
   }

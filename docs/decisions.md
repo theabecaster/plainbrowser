@@ -20531,3 +20531,25 @@ that it's still sending".
 - **A photo or video that came as a file** opens in the viewer. No change to the protocol.
 - **The second X** is the system player's own; it comes with its controls at any size near the
   window's, and has no public switch. A row of Plain's own replaces those controls next.
+
+## New Tab with no tabs, and a start screen that never loses its buttons (2026-12-22)
+
+Owner, on the unfolded Duo: "when I close all tabs in regular mode, there's no way to add more empty
+tabs if I wanted to", and a private start screen whose buttons came back only after he left the app.
+States, causes and Safari: docs/research/tabs-private-flow.md.
+
+- **New Tab stays with no tabs,** in both modes: the bar's "+", and More's chip on the phone bar. "No
+  tabs" itself stays (2026-12-07). The first New Tab makes the empty tab on screen the user's, so the
+  row or the count shows it; the next adds one. This reverses the "+" part of "Always a tab".
+- **No tabs, no row.** The tab row goes with the last tab and returns with the first, on the spring
+  the sidebar uses, the start screen moving with it. Until now its empty 44 pt stayed. D7 A holds:
+  with one tab the row shows.
+- **Under the wide top bar the start screen's column is centred** in the room between the bar and the
+  home indicator. It sat 26 pt higher, for a reserve nothing used.
+- **Taking the fallback is a change of the tabs** (`EngineTabs.takeFallback`), announced as any other.
+- **The start screen reads where the keyboard is** (its layout guide) and keeps no record of the
+  keyboard's notifications: one show with no hide left Search and the shortcuts clear until the next
+  keyboard.
+- **Tabs keeps its place in the wide top bar with nothing open** (the lead's call; it narrows the
+  owner's rule of 2026-11-26, which stays for the phone and the Duo's outer screen). It opens the
+  switcher on its empty list. A commit of its own, so it can be taken out alone.

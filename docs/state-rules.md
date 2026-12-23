@@ -266,7 +266,12 @@ everywhere".
 | A split's focused pane | a new tab of its own, alone in the window; the split stays an entry | its start screen; a tap on the split's entry brings the split back | New Tab from a split is a tab of its own (docs/research/split-tab-entry.md). |
 | Duo inner, outer, iPad, iPhone | the same on every screen; the phone has no "+" (the page sheet's chip, the tabs menu, ⌘T) | the same | One path: `openNewTab`; `dismissSearchSheet` only ends the field. |
 
-**Changing mode moves as one crossfade** (owner, 2026-12-07: "the transition when I tap leave
+**Changing mode folds the page** (owner, 2026-12-22; docs/decisions.md, "Private folds"): the
+regular page folds away to show private, and folds back on the way out. Under the private lock and
+on every way out of it nothing folds or fades. With Reduce Motion, Low Power Mode or a hot phone
+the change is the crossfade below.
+
+**The crossfade** (owner, 2026-12-07: "the transition when I tap leave
 private is too abrupt make it smoother"). Every way into private or out of it outside the switcher
 (Leave Private from More, the start screen or the locked screen; New Private Tab; a link opened
 in a private tab; the sidebar's switch) turns the whole screen Pine to paper, or back, in one

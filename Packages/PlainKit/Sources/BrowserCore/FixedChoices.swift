@@ -146,6 +146,17 @@ public enum FixedChoices {
     /// so the page comes up toward the viewer instead of sitting flat behind a growing circle.
     public static let splashContentZoom: Double = 1.08
 
+    // MARK: Private's fold, felt (docs/ui-reference.md, "Haptics", signature motions)
+
+    /// The sheet starts to turn (in) or lies flat again (out): the soft generator, low, like paper
+    /// lifted. The same both ways, so the two differ by order and not by strength.
+    public static let paperHapticSoft = 0.35
+    /// The crease lands (in) or opens (out): the rigid generator, the figure's one clear moment, as
+    /// strong as a card dropped in its place and no stronger, since it is felt many times a day.
+    public static let paperHapticCrisp = 0.6
+    /// Turned back within this share of the way, nothing is felt: nothing was seen to turn.
+    public static let paperHapticsMinimumWay = 0.1
+
     // MARK: Launch splash: the fold first (docs/decisions.md, "Launch splash: the fold first")
 
     /// Every splash folds: the P's corner lies flat as paper on the first frame and turns over

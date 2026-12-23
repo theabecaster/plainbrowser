@@ -6,6 +6,19 @@ import PerfSignposts
 import UIKit
 import WebEngine
 
+/// From one profile's list to another's. `isForward`: further down the profiles' menu.
+public struct ProfileStep {
+    let from: ProfileID
+    let to: ProfileID
+    let isForward: Bool
+
+    public init(from: ProfileID, to: ProfileID, isForward: Bool) {
+        self.from = from
+        self.to = to
+        self.isForward = isForward
+    }
+}
+
 /// The tab gallery: every open tab as a card (docs/plan.md, sections 5 and 6;
 /// docs/research/arc-tab-switcher.md).
 ///
@@ -97,17 +110,22 @@ public final class TabGalleryViewController: UIViewController {
     private var backgroundSwipe: UIPanGestureRecognizer?
     /// Cards rising away after a close, with where they sit on screen.
     private var departing: [ObjectIdentifier: (card: TabCardView, screenX: CGFloat)] = [:]
+    /// Another profile's cards on their way in.
+    private(set) weak var cardsTurn: CardsTurn?
+    private var turningStep: ProfileStep?
+    /// The cards as the profiles' menu was pressed, for the turn it may start, and where they were.
+    private(set) var cardsPicture: (view: UIView, offset: CGPoint, size: CGSize)?
     /// Card closes whose reflow or departing flight has not yet finished (tests).
     private(set) var pendingCardCloses = 0
 
-    private let bottomBar = GalleryBottomBar()
+    let bottomBar = GalleryBottomBar()
     /// The grid's pages, as dots between the cards and the bar.
     private let pageDots = GalleryPageDots()
     /// Reopen after a close, or "3 tabs archived · Show" once after an archive pass.
     private let toast = ToastView()
     private let emptyView = GalleryEmptyView()
     /// The profile switcher over the cards, with a second profile.
-    private let profileButton = GalleryProfileButton()
+    let profileButton = GalleryProfileButton()
     private var scrollInterval: OSSignpostIntervalState?
     private var didFocusSelection = false
 
@@ -185,6 +203,9 @@ public final class TabGalleryViewController: UIViewController {
         scroll.delaysContentTouches = false
         scroll.accessibilityIdentifier = "tabGallery"
         scroll.accessibilityProvider = self
+        // The cards scroll sideways and nothing passes under the top: the system's edge effect only
+        // drew a line across the cards' picture as they turn to another profile's.
+        scroll.topEdgeEffect.isHidden = true
         cardClip.clipsToBounds = true
         root.addSubview(cardClip)
         cardClip.addSubview(scroll)
@@ -225,6 +246,11 @@ public final class TabGalleryViewController: UIViewController {
             Signposts.signposter.emitEvent(Signposts.galleryMenu, "profiles")
             completion(self?.dataSource.profileMenuElements() ?? [])
         }])
+        profileButton.button.addAction(UIAction { [weak self] _ in self?.pictureCards() }, for: .touchDown)
+        profileButton.button.addAction(
+            UIAction { [weak self] _ in self?.dropPictureWithoutMenu() }, for: [.touchUpInside, .touchUpOutside, .touchCancel]
+        )
+        profileButton.button.onMenuGone = { [weak self] in self?.cardsPicture = nil }
         root.addSubview(profileButton)
     }
 
@@ -244,6 +270,7 @@ public final class TabGalleryViewController: UIViewController {
 
     override public func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        dropCardsTurn()
         // Leaving the window stops a departing card's update link; finish any running close
         // flight now so the card retires to the pool and `gallery.cardClose` ends.
         for entry in Array(departing.values) {
@@ -258,6 +285,7 @@ public final class TabGalleryViewController: UIViewController {
     public func prepareToShow() {
         loadViewIfNeeded()
         if reorder != nil { cancelReorder() }
+        dropCardsTurn()
         toast.hide(animated: false)
         isLeavingEmpty = false
         motion.reset()
@@ -286,7 +314,10 @@ public final class TabGalleryViewController: UIViewController {
         let clipLeft = barOnLeft ? safe.left : 0
         let clipRight = barOnRight ? safe.right : 0
         let clip = CGRect(x: clipLeft, y: 0, width: max(0, bounds.width - clipLeft - clipRight), height: bounds.height)
-        if cardClip.frame != clip { cardClip.frame = clip }
+        if cardClip.frame != clip {
+            dropCardsTurn()
+            cardClip.frame = clip
+        }
         // Size and center, not the frame: the open and close transitions zoom the scroll view
         // with a transform, and a layout pass mid-zoom must not undo it. It keeps the root's
         // coordinates inside the clip.
@@ -572,6 +603,7 @@ public final class TabGalleryViewController: UIViewController {
 
     private func reloadTabs(animated: Bool, completion: (() -> Void)?) {
         guard isViewLoaded else { completion?(); return }
+        cardsPicture = nil
         let state = Signposts.signposter.beginInterval(Signposts.galleryReload)
         let tabs = dataSource.tabs
         let previous = items
@@ -764,7 +796,9 @@ public final class TabGalleryViewController: UIViewController {
                 guard let self else { return false }
                 return !isTouching && view.window != nil && !view.isHidden
             }
-            bottomBar.animateRowChange(animated: atRest(), canAnimate: atRest) { [weak self] in
+            // A list that lands without motion (another profile's) brings its whole row with it, in one
+            // step: two rows of other widths drawn over each other cannot be read.
+            bottomBar.animateRowChange(animated: UIView.areAnimationsEnabled && atRest(), canAnimate: atRest) { [weak self] in
                 guard let self else { return }
                 view.setNeedsLayout()
                 view.layoutIfNeeded()
@@ -848,6 +882,7 @@ public final class TabGalleryViewController: UIViewController {
                     guard let card, card.thumbnailKey == thumbKey else { return }
                     // Nothing yet: forget the request, so the next configure asks again.
                     if image == nil { card.thumbnailKey = nil }
+                    cardsPicture = nil
                     card.setThumbnail(image)
                 }
             }
@@ -866,6 +901,7 @@ public final class TabGalleryViewController: UIViewController {
                     }
                     guard let card, card.faviconKey == iconKey else { return }
                     if image == nil { card.faviconKey = nil }
+                    self.cardsPicture = nil
                     card.setFavicon(image, style: self.iconStyles[iconKey], animated: card.window != nil)
                 }
             }
@@ -911,6 +947,8 @@ public final class TabGalleryViewController: UIViewController {
     // MARK: Actions
 
     private func open(_ id: UUID) {
+        // The card zooms from where it is.
+        dropCardsTurn()
         toast.hide(animated: true)
         dataSource.selectTab(id)
         // Move the selection ring now; the shell has already hidden the card it zooms.
@@ -947,25 +985,125 @@ public final class TabGalleryViewController: UIViewController {
     /// The shell changed which list the data source shows (another profile's, from the
     /// switcher): the cards cross-fade to it, as for the private toggle. `tick: false` where the
     /// caller already played a haptic (deleting a profile), so it never fires twice.
-    public func showList(tick: Bool = true) {
-        if tick { Haptic.selection.play() }
+    /// `turning`: from one profile's list to another's; the
+    /// cards turn sideways to it (`CardsTurn`).
+    public func showList(tick: Bool = true, turning step: ProfileStep? = nil) {
         toast.hide(animated: true)
-        crossfadeToList()
+        // The turn's one tick comes as it passes its middle; the crossfade's with the crossfade.
+        let turns = step.map { turnToList($0, tick: tick) } ?? false
+        if !turns {
+            if tick { Haptic.selection.play() }
+            crossfadeToList()
+        }
         // Another profile's list: its own archive pass, if one is unsaid.
         showArchiveNotice(animated: true)
     }
 
     private func crossfadeToList() {
-        Motion.crossfade(view, changes: { [weak self] in
-            guard let self else { return }
-            reloadTabs(animated: false)
-            if let selectedID, let slot = slots[selectedID] {
-                scroll(to: metrics.restingOffset(for: slot), animated: false)
-            } else {
-                scroll(to: 0, animated: false)
+        dropCardsTurn()
+        // Between private and regular the ground changes too: the whole screen fades.
+        guard isShowingPrivate == dataSource.isShowingPrivateTabs else {
+            return Motion.crossfade(view, changes: { [weak self] in self?.applyList() })
+        }
+        if !Motion.crossfadesAtOnce { fadeInPlace([cardClip]) }
+        UIView.performWithoutAnimation { applyList() }
+    }
+
+    /// `parts`, and what stands over the cards, fade to what they show next where they are. Never the
+    /// bar: it takes its new row whole. Plain layer fades: inside a `UIView.transition` the new cards'
+    /// own layout animated too, and their pictures grew.
+    private func fadeInPlace(_ parts: [UIView] = []) {
+        for part in parts + [profileButton, emptyView, pageDots] {
+            let fade = CATransition()
+            fade.duration = Motion.crossfadeDuration
+            part.layer.add(fade, forKey: kCATransition)
+        }
+    }
+
+    private func applyList() {
+        reloadTabs(animated: false)
+        if let selectedID, let slot = slots[selectedID] {
+            scroll(to: metrics.restingOffset(for: slot), animated: false)
+        } else {
+            scroll(to: 0, animated: false)
+        }
+        layoutCards()
+    }
+
+    /// The other profile's cards come in from the side, live and under the finger from the first
+    /// frame, as a picture of the ones left goes off the other (`CardsTurn`). Back again midway, it
+    /// turns back from where it is; a third profile midway ends the first turn.
+    /// False: it does not turn, and the caller crossfades.
+    private func turnToList(_ step: ProfileStep, tick: Bool) -> Bool {
+        guard Motion.playsPaper, view.window != nil,
+              let cards = pressedPicture() ?? cardClip.snapshotView(afterScreenUpdates: false) else {
+            return false
+        }
+        let turnsBack = turningStep.map { $0.from == step.to && $0.to == step.from } ?? false
+        let share = turnsBack ? cardsTurn?.shareOnScreen : nil
+        dropCardsTurn()
+        fadeInPlace()
+        UIView.performWithoutAnimation { applyList() }
+        cards.frame = cardClip.bounds
+        let turn = CardsTurn(picture: cards, over: cardClip, forward: step.isForward)
+        view.insertSubview(turn, aboveSubview: cardClip)
+        cardsTurn = turn
+        turningStep = step
+        turn.play(from: share) {}
+        if tick { tickMidway(turn) }
+        return true
+    }
+
+    /// One tick as the turn passes its middle. A turn turned back before it takes its tick along; one
+    /// turned back after it passes the middle again.
+    private func tickMidway(_ turn: CardsTurn) {
+        guard cardsTurn === turn, !Haptic.isSuppressed, let middle = turn.middle else { return }
+        Haptic.selection.prepare(in: view)
+        turn.onStart { [weak self, weak turn] time in
+            let wait = time(middle) - CACurrentMediaTime()
+            Task {
+                try? await Task.sleep(for: .seconds(max(0, wait)), tolerance: .zero)
+                guard let self, let turn, self.cardsTurn === turn else { return }
+                Haptic.selection.play(in: self.view)
             }
-            layoutCards()
-        })
+        }
+    }
+
+    /// The press on the profiles' menu: the picture of the cards, the turn's one cost the crossfade
+    /// does not have (4 to 6 ms), is taken here and not at the choice. It goes with the menu, and as
+    /// soon as a card shows something else; the turn then takes a new one.
+    func pictureCards() {
+        guard Motion.playsPaper, cardsTurn == nil, !dataSource.isShowingPrivateTabs, view.window != nil,
+              !motion.hasMovingCards, departing.isEmpty,
+              let picture = cardClip.snapshotView(afterScreenUpdates: false) else { return cardsPicture = nil }
+        cardsPicture = (picture, scrollView.contentOffset, cardClip.bounds.size)
+    }
+
+    /// The finger is up, or the press became something else. The system also cancels a press as its
+    /// menu lifts, and the menu reports itself only then: looked at after that, no menu, no picture.
+    private func dropPictureWithoutMenu() {
+        guard let pressed = cardsPicture?.view else { return }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(FixedChoices.barMenuLiftGrace))
+            guard let self, cardsPicture?.view === pressed, !profileButton.button.isMenuOpen else { return }
+            cardsPicture = nil
+        }
+    }
+
+    /// The press's picture, while the cards still are where it shows them.
+    private func pressedPicture() -> UIView? {
+        defer { cardsPicture = nil }
+        guard let cardsPicture, cardsTurn == nil, cardsPicture.offset == scrollView.contentOffset,
+              cardsPicture.size == cardClip.bounds.size else { return nil }
+        return cardsPicture.view
+    }
+
+    /// The turn ends now: the cards are the new profile's already.
+    public func dropCardsTurn() {
+        cardsPicture = nil
+        cardsTurn?.removeFromSuperview()
+        cardsTurn = nil
+        turningStep = nil
     }
 
     /// Tracks one close's `gallery.cardClose` interval until both its reflow and every departing

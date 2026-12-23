@@ -567,8 +567,9 @@ final class PrivateModeTests: XCTestCase {
     /// stays private: it opens on the private list, where the empty private tab is its card, on
     /// Pine (owner, 2026-11-29: "it should stay in private if I'm in private regardless of the
     /// amount of actual tabs open on private"; and an empty tab is a tab, the same day). Leaving it
-    /// without a choice (the empty space, Escape, after a look at the Tabs side) comes back to the
-    /// private start. A regular card leaves.
+    /// without a choice (the empty space, Escape, also after a look at the Tabs side) comes back to
+    /// the private start. A regular card leaves, and so does the Tabs side's empty space: it goes to
+    /// that list's own tab (owner, 2026-12-23).
     func testSwitcherFromPrivateStartComesBackPrivate() throws {
         let app = try launch()
         go(app, to: "/a")
@@ -594,10 +595,7 @@ final class PrivateModeTests: XCTestCase {
             app.buttons["galleryRegular"].tap()
             XCTAssertTrue(self.waitForSelected(app.buttons["galleryRegular"]))
         }
-        var exits: [(String, (XCUIElement) -> Void)] = [
-            ("the empty space", emptySpace),
-            ("Tabs side, then the empty space", { gallery in lookAtRegular(); emptySpace(gallery) }),
-        ]
+        var exits: [(String, (XCUIElement) -> Void)] = [("the empty space", emptySpace)]
         if !isWide(app) {
             exits.append(("Show All Tabs again", { _ in showAllTabs() }))
             exits.append(("Tabs side, then Show All Tabs", { _ in lookAtRegular(); showAllTabs() }))
@@ -610,15 +608,28 @@ final class PrivateModeTests: XCTestCase {
             XCTAssertEqual(fastWait(for: [gone], timeout: 3), .completed, "\(name): the switcher left")
             expectPrivateStart(app, "after \(name)")
         }
-        // A regular card is a choice: it leaves private.
-        let gallery = openGallery(app)
-        expectPrivateNewTabCard(app, gallery, "before the regular card")
-        lookAtRegular()
-        let card = gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
-        XCTAssertTrue(card.waitFor(timeout: 2))
-        card.tap()
-        waitForPage(app, "Page A")
-        XCTAssertEqual(app.buttons["addressPill"].label, "Address")
+        // The Tabs side's own tab, by the space around its card or by the card: both leave private.
+        let regularCard: (XCUIElement) -> Void = { gallery in
+            let card = gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
+            XCTAssertTrue(card.waitFor(timeout: 2))
+            card.tap()
+        }
+        for (name, leave) in [("the Tabs side's empty space", emptySpace), ("the regular card", regularCard)] {
+            if !app.staticTexts["start.privateTitle"].exists {
+                // Back in private, by its card.
+                let gallery = openGallery(app)
+                app.buttons["galleryPrivate"].tap()
+                XCTAssertTrue(waitForSelected(app.buttons["galleryPrivate"]))
+                gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch.tap()
+                expectPrivateStart(app, "before \(name)")
+            }
+            let gallery = openGallery(app)
+            expectPrivateNewTabCard(app, gallery, "before \(name)")
+            lookAtRegular()
+            leave(gallery)
+            waitForPage(app, "Page A")
+            XCTAssertEqual(app.buttons["addressPill"].label, "Address", "after \(name)")
+        }
     }
 
     /// Every way into the switcher from an empty private tab, with a regular page open, opens the

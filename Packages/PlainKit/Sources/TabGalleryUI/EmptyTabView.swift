@@ -84,6 +84,8 @@ public final class EmptyTabView: UIView {
 
     /// The main button was tapped.
     public var onAction: (() -> Void)?
+    /// A finger came down on a shortcut.
+    public var onPressShortcut: ((_ id: String) -> Void)?
 
     /// The search field is open (Editing mode): the main button and the shortcuts step aside, as
     /// they do for the keyboard, even when a hardware keyboard keeps the software one down.
@@ -382,6 +384,7 @@ public final class EmptyTabView: UIView {
             item.setBadge(shortcut.badge, spoken: shortcut.accessibilityValue)
             item.titleLabel?.numberOfLines = 2
             item.addAction(UIAction { _ in shortcut.action() }, for: .primaryActionTriggered)
+            item.addAction(UIAction { [weak self] _ in self?.onPressShortcut?(shortcut.id) }, for: .touchDown)
             item.widthAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget).isActive = true
             // Columns side by side stay narrow; one alone has the row, so its caption keeps one line.
             if shortcuts.count > 1 { item.widthAnchor.constraint(lessThanOrEqualToConstant: 108).isActive = true }

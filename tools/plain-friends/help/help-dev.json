@@ -15716,6 +15716,16 @@
      "kind": "Fixed",
      "article": "fix-page-wont-load",
      "text": "A page that iOS stops before it starts to show loads again by itself, not left empty."
+    },
+    {
+     "kind": "Changed",
+     "article": "private-tabs",
+     "text": "Going into private folds the page away like a sheet of paper, and leaving private folds it back."
+    },
+    {
+     "kind": "Changed",
+     "article": "profiles",
+     "text": "Changing profiles in the tab switcher turns the cards sideways, the way the menu lists them."
     }
    ]
   }

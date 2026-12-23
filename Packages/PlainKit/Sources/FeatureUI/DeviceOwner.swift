@@ -16,13 +16,15 @@ public final class DeviceOwner {
 
     #if DEBUG
     /// `-PlainPrivateLock faceID|touchID|opticID|none` (test runs): Plain behaves as on a device
-    /// with that enrolled and a passcode, and `-PlainPrivateLockAnswer fail|cancel|unlock` is what
+    /// with that enrolled and a passcode (`noPasscode`: on one without, whatever the simulator says),
+    /// and `-PlainPrivateLockAnswer fail|cancel|unlock` is what
     /// the asks get, in turn, the last one for every later ask (`cancel,unlock`: the first ask is
     /// cancelled, the next one confirms; none given: every ask confirms). The simulator has no
     /// passcode. One queue of answers for the app: the private lock and hidden messages take
     /// them in the order they ask.
     private let debugBiometry: PrivateLockBiometry?
     private var debugAnswers: [Outcome]
+    private let debugLacksPasscode: Bool
     #endif
 
     init(arguments: [String] = ProcessInfo.processInfo.arguments) {
@@ -30,6 +32,7 @@ public final class DeviceOwner {
         func value(after flag: String) -> String? {
             arguments.firstIndex(of: flag).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
         }
+        debugLacksPasscode = value(after: "-PlainPrivateLock") == "noPasscode"
         debugBiometry = value(after: "-PlainPrivateLock").flatMap(PrivateLockBiometry.init(rawValue:))
         debugAnswers = (value(after: "-PlainPrivateLockAnswer") ?? "").split(separator: ",").map { answer in
             switch answer {
@@ -46,6 +49,7 @@ public final class DeviceOwner {
     public func availability() -> (canAsk: Bool, biometry: PrivateLockBiometry) {
         #if DEBUG
         if let debugBiometry { return (true, debugBiometry) }
+        if debugLacksPasscode { return (false, .none) }
         #endif
         // A test run never asks for the owner's face or passcode: only `-PlainPrivateLock` asks.
         if TestIsolation.isActive { return (false, .none) }
@@ -67,6 +71,7 @@ public final class DeviceOwner {
     public func lacksPasscode() -> Bool {
         #if DEBUG
         if debugBiometry != nil { return false }
+        if debugLacksPasscode { return true }
         #endif
         if TestIsolation.isActive { return true }
         var error: NSError?

@@ -55,6 +55,24 @@ public enum Paper {
         return Tiles.shared.pattern(sheet, scale: scale) ?? flat
     }
 
+    /// The paper's grain on the underside of a folding sheet: made off the main thread (about
+    /// 1.5 ms) as the fold starts, and gone with `view`. Flat until then, and with Increase
+    /// Contrast or Reduce Transparency.
+    static func applyPineUnderside(to view: UIView, traits: UITraitCollection) {
+        guard let pine = Palette.pineUnderside.last else { return }
+        view.backgroundColor = pine
+        var (r, g, b, a) = (CGFloat(0), CGFloat(0), CGFloat(0), CGFloat(0))
+        pine.getRed(&r, green: &g, blue: &b, alpha: &a)
+        let base = (r: Double(r) * 255, g: Double(g) * 255, b: Double(b) * 255)
+        guard traits.accessibilityContrast != .high, !Surfaces.shared.reduceTransparency else { return }
+        let scale = traits.displayScale
+        Task { [weak view] in
+            let tile = await Task.detached(priority: .userInitiated) { PaperTexture.makeImage(.pine, dyed: base) }.value
+            guard let view, let tile else { return }
+            view.backgroundColor = UIColor(patternImage: UIImage(cgImage: tile, scale: max(1, scale), orientation: .up))
+        }
+    }
+
     /// The memory the generated tiles hold, in bytes.
     public static var tileBytes: Int { Tiles.shared.bytes }
 

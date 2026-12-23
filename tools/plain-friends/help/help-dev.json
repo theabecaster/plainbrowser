@@ -15687,6 +15687,11 @@
      "kind": "Fixed",
      "article": "messages",
      "text": "A message sticker always shows the words of the message it is about; if they come late, they take the place of \"New message\"."
+    },
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "A message sticker that leaves by itself dries first: its corners curl, its glue gives up, and it falls off the screen."
     }
    ]
   }

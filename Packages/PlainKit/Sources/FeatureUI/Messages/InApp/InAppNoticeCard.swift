@@ -294,7 +294,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
 
     private var ageing = 0.0
     /// It should have said so long ago (its frames stopped): whoever waits for it stops waiting.
-    public var isAgingTooLong: Bool { isAging && CACurrentMediaTime() - ageing > Self.dries + 1 }
+    public var isAgingTooLong: Bool { isAging && CACurrentMediaTime() - ageing > Self.dries + 4 }
 
     /// Fresh again: something is still wanted of it.
     public func freshen() { sticker?.smooth() }

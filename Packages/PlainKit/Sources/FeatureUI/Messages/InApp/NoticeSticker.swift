@@ -580,6 +580,12 @@ nonisolated final class NoticeStickerProbe: Sendable {
     private let phases = Mutex<[String: Phase]>([:])
     private static let isOn = ProcessInfo.processInfo.arguments.contains("-PlainStickerProbe")
 
+    static func say(_ what: String) {
+        guard isOn else { return }
+        print("[sticker] " + what)
+        fflush(stdout)
+    }
+
     func note(_ name: String, at time: Double, cpu: Double, _ cb: MTLCommandBuffer) {
         guard Self.isOn else { return }
         phases.withLock {

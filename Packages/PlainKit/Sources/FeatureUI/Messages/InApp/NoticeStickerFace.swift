@@ -166,7 +166,11 @@ final class NoticeStickerFace {
         let mirrored = card.effectiveUserInterfaceLayoutDirection == .rightToLeft, seed = seed &+ UInt64(number)
         Task { [weak self, weak card] in
             let paper = await Task.detached(priority: .userInitiated) {
-                NoticeStickerPaper(sheet: sheet, room: room, mirrored: mirrored, seed: seed)
+                #if DEBUG
+                let start = CACurrentMediaTime()
+                defer { NoticeStickerProbe.say(String(format: "its leaving solved in %.1f ms", (CACurrentMediaTime() - start) * 1000)) }
+                #endif
+                return NoticeStickerPaper(sheet: sheet, room: room, mirrored: mirrored, seed: seed)
             }.value
             guard let self, let card, number == self.leavings, let renderer = self.renderer, let layer = renderer.layer else { return }
             // It is still coming or going back down: the next look asks again.

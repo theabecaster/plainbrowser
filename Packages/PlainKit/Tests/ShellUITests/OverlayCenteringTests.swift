@@ -59,6 +59,8 @@ struct OverlayCenteringTests {
         browser.show(tab)
         browser.view.layoutIfNeeded()
         browser.closeTab(tab, offer: .toast)
+        // The launch's field was still closing: a package test gets no frames to end its motion.
+        browser.sheetUI.driver.complete()
         browser.view.setNeedsLayout()
         browser.view.layoutIfNeeded()
         let toast = browser.tabsUI.toast
@@ -66,9 +68,8 @@ struct OverlayCenteringTests {
         #expect(!toast.isHidden && toast.bounds.width > 100, "the offer shows")
         #expect(!browser.tabsUI.start.isHidden)
         #expect(!browser.isEditingAddress, "it rests, with the field closed")
-        if size.width < 800 {
-            #expect(abs(browser.pill.center.x - size.width / 2) > 20, "the pill is off the middle, or this proves nothing")
-        }
+        #expect(!browser.sheetUI.isLaidOutOpen)
+        #expect(abs(browser.pill.center.x - size.width / 2) <= 0.5, "the pill \(browser.pill.center.x) in \(size)")
         #expect(abs(toast.center.x - size.width / 2) <= 0.5, "toast \(toast.center.x) in \(size)")
         #expect(abs(mark.convert(mark.bounds, to: browser.view).midX - toast.center.x) <= 0.5)
     }

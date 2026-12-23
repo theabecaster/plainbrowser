@@ -96,8 +96,10 @@ struct PrivateFlowWalkTests {
         // In the tap's own turn: the row and the tab come in with the field.
         #expect(browser.duo.layout?.showsStrip == true)
         #expect(browser.duo.strip?.items.count == 1)
+        // The first press's reload has run before the second press asks for its own.
+        await Self.rest(browser)
         browser.newTabButtonTapped()
-        _ = await Self.chromeAtRest(browser)
+        await Self.rest(browser)
         let strip = try #require(browser.duo.strip)
         #expect(strip.items.count == 2)
         // Both on screen, sharing the row.
@@ -107,40 +109,82 @@ struct PrivateFlowWalkTests {
         #expect(widths.count == 2 && widths.allSatisfy { $0 < strip.view.bounds.width / 2 }, "\(widths)")
     }
 
-    /// Every new tab reaches the row on its own, each press at rest before the next; the row follows
-    /// the tabs as they close, and as private is left and entered again.
+    /// Every new tab reaches the row on its own, each press at rest before the next, in one reload;
+    /// the row follows the tabs as they close, and as private is left and entered again.
     @Test(arguments: [false, true])
     func eachNewTabShowsInTheRow(isPrivate: Bool) async throws {
         let (browser, window) = try await Self.makeHost(width: .wide, layout: .above)
         defer { Self.tearDown(browser, in: window) }
-        func rest() async {
-            browser.dismissSearchSheet(.escape)
-            _ = await Self.chromeAtRest(browser)
-            await Self.settle(browser)
-        }
-        func row() -> Set<UUID> { browser.duo.layout?.showsStrip == true ? Set(browser.duo.strip?.items.keys.map { $0 } ?? []) : [] }
-        func open(private mode: Bool) -> Set<UUID> { Set(browser.session.tabs.galleryItems(private: mode).map(\.id)) }
-
         browser.openNewTab(private: isPrivate)
-        await rest()
-        let before = open(private: isPrivate).count
-        #expect(row() == open(private: isPrivate))
+        await Self.rest(browser)
+        let before = Self.open(browser, isPrivate).count
+        #expect(Self.row(browser) == Self.open(browser, isPrivate))
+        let strip = try #require(browser.duo.strip)
         for count in 1...3 {
+            let applied = strip.reloadApplies
             browser.newTabButtonTapped()
-            await rest()
-            #expect(open(private: isPrivate).count == before + count)
-            #expect(row() == open(private: isPrivate), "new tab \(count)")
+            await Self.rest(browser)
+            #expect(Self.open(browser, isPrivate).count == before + count)
+            #expect(Self.row(browser) == Self.open(browser, isPrivate), "new tab \(count)")
+            #expect(strip.reloadApplies == applied + 1, "new tab \(count): one reload")
         }
         browser.closeTab(try #require(browser.currentTab), offer: .toast)
-        await rest()
-        #expect(open(private: isPrivate).count == before + 2 && row() == open(private: isPrivate), "one closed")
+        await Self.rest(browser)
+        #expect(Self.open(browser, isPrivate).count == before + 2)
+        #expect(Self.row(browser) == Self.open(browser, isPrivate), "one closed")
 
         browser.openNewTab(private: !isPrivate)
-        await rest()
-        #expect(row() == open(private: !isPrivate), "the other mode's row")
+        await Self.rest(browser)
+        #expect(Self.row(browser) == Self.open(browser, !isPrivate), "the other mode's row")
         browser.openNewTab(private: isPrivate)
-        await rest()
-        #expect(open(private: isPrivate).count == before + 3 && row() == open(private: isPrivate), "back again")
+        await Self.rest(browser)
+        #expect(Self.open(browser, isPrivate).count == before + 3)
+        #expect(Self.row(browser) == Self.open(browser, isPrivate), "back again")
+    }
+
+    /// A window a page opened is in the row before its page has an address or a title.
+    @Test(arguments: [false, true])
+    func aPopupShowsInTheRow(isPrivate: Bool) async throws {
+        let (browser, window) = try await Self.makeHost(width: .wide, layout: .above)
+        defer { Self.tearDown(browser, in: window) }
+        browser.openNewTab(private: isPrivate)
+        await Self.rest(browser)
+        let opener = try #require(browser.currentTab)
+        let child = browser.session.pool.makeTab(isPrivate: isPrivate)
+        browser.pool(browser.session.pool, didOpen: child, from: opener, ticket: nil)
+        await Self.rest(browser)
+        #expect(Self.open(browser, isPrivate).contains(child.id))
+        #expect(Self.row(browser) == Self.open(browser, isPrivate))
+    }
+
+    /// A page that joins the list ("Open as Tab") is in the row, with nothing new to load.
+    @Test func aPageThatJoinsTheListShowsInTheRow() async throws {
+        let (browser, window) = try await Self.makeHost(width: .wide, layout: .above)
+        defer { Self.tearDown(browser, in: window) }
+        browser.openNewTab(private: false)
+        await Self.rest(browser)
+        let page = browser.session.tabs.makeDetachedTab()
+        browser.session.tabs.adoptDetached(page)
+        browser.show(page)
+        await Self.rest(browser)
+        #expect(Self.open(browser, false).contains(page.id))
+        #expect(Self.row(browser) == Self.open(browser, false))
+    }
+
+    /// The field closed, the chrome still, and every reload asked for done.
+    private static func rest(_ browser: BrowserViewController) async {
+        browser.dismissSearchSheet(.escape)
+        _ = await chromeAtRest(browser)
+        await settle(browser)
+    }
+
+    private static func row(_ browser: BrowserViewController) -> Set<UUID> {
+        guard browser.duo.layout?.showsStrip == true, let strip = browser.duo.strip else { return [] }
+        return Set(strip.items.keys)
+    }
+
+    private static func open(_ browser: BrowserViewController, _ isPrivate: Bool) -> Set<UUID> {
+        Set(browser.session.tabs.galleryItems(private: isPrivate).map(\.id))
     }
 
     /// With nothing open, Tabs in the wide top bar opens the switcher on its empty list, in the mode

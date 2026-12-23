@@ -131,22 +131,26 @@ import UniformTypeIdentifiers
     }
 
     /// Every item has its place before any is read, in the order picked, and Send waits for them.
-    @Test func itemsHaveTheirPlacesAtOnceAndSendWaitsForThem() async throws {
+    @Test func itemsHaveTheirPlacesAtOnceAndSendWaitsForThem() async {
         let composer = ChatComposerView(frame: CGRect(x: 0, y: 0, width: 390, height: 120))
         let picking = ChatAttachmentPicking()
-        var sent: [[ChatAttachmentDraft]] = []
-        composer.onSendAttachments = { _, drafts in sent.append(drafts) }
         picking.onPlaces = { composer.addAttachments($0) }
         picking.onRead = { composer.fillAttachment($0, picture: $1) }
-        picking.take([Self.provider(Self.png(10, 20), .png), Self.provider(Self.png(30, 10), .png)], limit: 10, source: "paste")
-        let places = composer.attachments
-        #expect(places.count == 2 && places.allSatisfy(\.isReading), "in the same turn as the pick")
-        composer.send()
-        #expect(sent.isEmpty && composer.sendsWhenRead)
-        for _ in 0 ..< 400 where sent.isEmpty { try? await Task.sleep(for: .milliseconds(25)) }
-        let went = try #require(sent.first)
+        var sends = 0
+        var places: [ChatAttachmentDraft] = []
+        let went = await withCheckedContinuation { (sent: CheckedContinuation<[ChatAttachmentDraft], Never>) in
+            composer.onSendAttachments = { _, drafts in
+                sends += 1
+                if sends == 1 { sent.resume(returning: drafts) }
+            }
+            picking.take([Self.provider(Self.png(10, 20), .png), Self.provider(Self.png(30, 10), .png)], limit: 10, source: "paste")
+            places = composer.attachments
+            #expect(places.count == 2 && places.allSatisfy(\.isReading), "in the same turn as the pick")
+            composer.send()
+            #expect(sends == 0 && composer.sendsWhenRead)
+        }
         defer { Self.remove(went) }
-        #expect(sent.count == 1 && went.map(\.id) == places.map(\.id) && !went.contains(where: \.isReading))
+        #expect(sends == 1 && went.map(\.id) == places.map(\.id) && !went.contains(where: \.isReading))
         #expect((went[0].aspect ?? 0) < 1 && (went[1].aspect ?? 0) > 1)
         #expect(went.allSatisfy { composer.trayPicture(of: $0.id) != nil }, "their pictures are ready as they go")
     }

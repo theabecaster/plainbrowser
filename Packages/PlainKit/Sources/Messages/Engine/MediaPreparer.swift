@@ -30,6 +30,19 @@ enum MediaPreparer {
         case tooLarge
     }
 
+    /// Whether an export stopped for a reason that passes, so the same file is worth another try:
+    /// iOS took the encoder away (Plain left the screen, a call), its media services restarted, or
+    /// memory was short. Anything else is the file's own fault and would fail again.
+    static func isInterruption(_ error: any Error) -> Bool {
+        var next: NSError? = error as NSError
+        while let error = next {
+            // operationInterrupted, sessionWasInterrupted, mediaServicesWereReset, outOfMemory
+            if error.domain == AVFoundationErrorDomain, [-11847, -11818, -11819, -11801].contains(error.code) { return true }
+            next = error.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return false
+    }
+
     // MARK: Photos
 
     static func preparePhoto(_ source: URL, into directory: URL) throws -> Prepared {
@@ -110,6 +123,7 @@ enum MediaPreparer {
     static func prepareVideo(
         _ source: URL, into directory: URL, progress: @escaping @Sendable (Double) -> Void = { _ in }
     ) async throws -> Prepared {
+        try Task.checkCancellation()
         let asset = AVURLAsset(url: source)
         guard let track = try? await asset.loadTracks(withMediaType: .video).first,
               let (natural, transform) = try? await track.load(.naturalSize, .preferredTransform)

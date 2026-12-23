@@ -52,9 +52,13 @@ extension PaneGateTests {
 
         /// Folded or not: the pane beside the page only where it is wide.
         func size(wide: Bool) {
-            window.frame = wide ? CGRect(x: 0, y: 0, width: 951, height: 669) : CGRect(x: 0, y: 0, width: 402, height: 874)
+            size(wide ? CGSize(width: 951, height: 669) : CGSize(width: 402, height: 874), wide ? .regular : .compact)
+        }
+
+        func size(_ size: CGSize, _ width: UIUserInterfaceSizeClass) {
+            window.frame = CGRect(origin: .zero, size: size)
             browser.view.frame = window.bounds
-            browser.traitOverrides.horizontalSizeClass = wide ? .regular : .compact
+            browser.traitOverrides.horizontalSizeClass = width
             browser.traitOverrides.verticalSizeClass = .regular
             browser.updateTraitsIfNeeded()
             browser.updateDuoLayout()
@@ -62,6 +66,15 @@ extension PaneGateTests {
         }
 
         func showing(_ chat: UUID) -> Int { model.screensShowing[chat]?.count ?? 0 }
+        /// A message comes for `chat`: whether its notice may show, by the app's own rule and word.
+        func noticeShows(for chat: UUID) -> Bool {
+            let id = chat.uuidString.lowercased()
+            let push = InAppPush(
+                identifier: "reading", category: NotificationChoices.category, title: "Ana", body: "Here?", sounds: true, thread: id,
+                userInfo: [NotificationChoices.conversationKey: id], deliveredAt: Date()
+            )
+            return InAppNoticeRules.notice(for: push, app: .init(account: "test", conversation: id, isOnScreen: service.isVisible(id))) != nil
+        }
         func say(_ visible: Bool, _ chat: UUID, _ screen: UUID) { model.setVisible(visible, conversation: chat, screen: screen) }
         /// How often the engine heard that `chat` is on screen: each time it reads it.
         func opened(_ chat: UUID) async -> Int {
@@ -146,6 +159,33 @@ extension PaneGateTests {
         NotificationCenter.default.post(name: UIScene.didActivateNotification, object: scene)
         #expect(s.showing(chat) == 1)
         #expect(await s.opened(chat) == before + 1)
+    }
+
+    /// The return comes while a fold has the chat in no window: it is read once it is back in it.
+    @Test func aReturnDuringAFoldIsHeard() async throws {
+        let s = try await Screen()
+        defer { s.end() }
+        let chat = s.model.conversations[0].id
+        let host = MessagesViewController(model: s.model, style: .held)
+        let screen = ConversationViewController(conversation: chat, model: s.model, host: host, showsBack: false), quiet = Quiet()
+        quiet.addChild(screen)
+        quiet.view.addSubview(screen.view)
+        screen.didMove(toParent: quiet)
+        s.window.addSubview(quiet.view)
+        screen.beginAppearanceTransition(true, animated: false)
+        screen.endAppearanceTransition()
+        await s.settle()
+        #expect(s.showing(chat) == 1)
+        let scene = try #require(s.window.windowScene)
+        NotificationCenter.default.post(name: UIScene.didEnterBackgroundNotification, object: scene)
+        #expect(s.showing(chat) == 0)
+        quiet.view.removeFromSuperview()
+        NotificationCenter.default.post(name: UIScene.willEnterForegroundNotification, object: scene)
+        NotificationCenter.default.post(name: UIScene.didActivateNotification, object: scene)
+        s.window.addSubview(quiet.view)
+        await s.settle()
+        #expect(s.showing(chat) == 1)
+        quiet.view.removeFromSuperview()
     }
 
     /// A screen kept by something and out of sight, though UIKit never said that it left: a message
@@ -244,7 +284,8 @@ extension PaneGateTests {
         case tap, tapTwice, tapHiddenSame, tapHiddenOther, tapWhileOtherPushes, tapWhileBack, tapWhileLeaving
         case holdClose, holdOpen, holdOpenHiddenSame, holdCloseAtOnce, holdOpenAtOnce
         case leaveWhileBack, listAndBack, foldOpen, unfoldOpen, switcher
-        var isWide: Bool { self == .foldOpen }
+        case paneAgain, paneAgainOther, paneAgainPad, paneFoldUnfold, paneSectionAndBack, paneOtherSectionFirst, paneSwitcher
+        var isWide: Bool { self == .foldOpen || rawValue.hasPrefix("pane") }
         /// A tap on the sticker or on the system's notification: one way in.
         static let taps = allCases.filter { $0.rawValue.hasPrefix("tap") }
         static let others = allCases.filter { !$0.rawValue.hasPrefix("tap") }
@@ -253,9 +294,26 @@ extension PaneGateTests {
     @Test(arguments: Way.taps) func noTapLeavesAScreenCounted(_ way: Way) async throws { try await walk(way) }
     @Test(arguments: Way.others) func noScreenStaysCounted(_ way: Way) async throws { try await walk(way) }
 
+    /// The pane asked again for what it shows, and laid out again: nothing new is said or read.
+    @Test func aPaneAlreadyShownSaysNothingAgain() async throws {
+        let s = try await Screen(wide: true)
+        defer { s.end() }
+        let chat = s.model.conversations[0].id
+        s.tap(chat)
+        await Self.until("the chat on screen") { s.showing(chat) == 1 }
+        await s.settle()
+        let before = await s.said(chat)
+        s.browser.openSidePane(.messages, cause: .user)
+        s.browser.updateDuoLayout()
+        s.size(wide: true)
+        await s.settle()
+        #expect(await s.said(chat) == before)
+    }
+
     private func walk(_ way: Way) async throws {
         let s = try await Screen(wide: way.isWide)
         defer { s.end() }
+        if way == .paneAgainPad { s.size(CGSize(width: 1180, height: 820), .regular); await s.settle() }
         let a = s.model.conversations[0].id, b = s.model.conversations[1].id
         func surface() throws -> MessagesViewController { try #require(s.browser.messagesUI.surface) }
         func note(_ what: String) { print("READING \(way) \(what): a \(s.showing(a)) b \(s.showing(b))") }
@@ -285,13 +343,32 @@ extension PaneGateTests {
         case .foldOpen: s.tap(a); await s.settle(); note("pane"); s.size(wide: false)
         case .unfoldOpen: s.tap(a); await s.settle(); note("surface"); s.size(wide: true)
         case .switcher: s.tap(a); await s.settle(); s.browser.perform(.showTabs, cause: .user)
+        case .paneAgain, .paneAgainPad: s.tap(a); await s.settle(); s.leave(); await s.settle(); note("closed"); s.tap(a)
+        case .paneAgainOther: s.tap(b); await s.settle(); s.leave(); await s.settle(); note("closed"); s.tap(a)
+        case .paneFoldUnfold:
+            s.tap(a); await s.settle(); s.size(wide: false); await s.settle(); note("folded"); s.size(wide: true)
+        case .paneSectionAndBack:
+            s.tap(a); await s.settle(); s.browser.showSidePaneSection(.history, cause: .user); await s.settle(); note("history")
+            s.browser.showSidePaneSection(.messages, cause: .user)
+        case .paneOtherSectionFirst:
+            s.tap(a); await s.settle(); s.browser.showSidePaneSection(.history, cause: .user); await s.settle()
+            s.browser.closeSidePane(animated: true, cause: .user); await s.settle(); note("closed")
+            s.browser.openSidePane(cause: .user); await s.settle(); note("history")
+            s.browser.showSidePaneSection(.messages, cause: .user)
+        case .paneSwitcher:
+            s.tap(a); await s.settle(); s.browser.perform(.showTabs, cause: .user); await s.settle(1.2); note("switcher")
+            s.browser.dismissGalleryFading()
         }
         await s.settle(1.2)
         note("after")
+        if way.rawValue.hasPrefix("pane") { #expect(s.browser.isMessagesInPane, "the pane is not what shows: this proves nothing") }
         if ![.holdClose, .holdCloseAtOnce, .leaveWhileBack, .switcher].contains(way) {
             await Self.until("\(way): the chat on screen") { s.showing(a) == 1 }
             await s.settle(0.3)
             #expect(s.showing(a) == 1, "\(way): the chat on screen")
+            #expect(s.service.isVisible(a.uuidString), "\(way): what comes now is read")
+            #expect(!s.noticeShows(for: a), "\(way): a notice for the chat on screen")
+            #expect(await s.said(a).last == true, "\(way): the engine's last word")
         }
         print("READING \(way) said: \(await s.said(a))")
         s.leave()
@@ -301,6 +378,7 @@ extension PaneGateTests {
         note("left")
         #expect(s.showing(a) == 0, "\(way): the chat left the screen")
         #expect(s.showing(b) == 0, "\(way): the other chat")
+        #expect(s.noticeShows(for: a), "\(way): out of sight, its notice shows")
     }
 }
 }

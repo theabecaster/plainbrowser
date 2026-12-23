@@ -1178,6 +1178,7 @@ extension BrowserViewController {
         MessagesUnreadWatch.add(self)
         #if DEBUG
         startInAppNoticeTestsIfAsked()
+        startOnScreenProbeIfAsked()
         #endif
         guard let request = MessagesEntry.openRequest, let model = messagesModel else { return }
         let parts = request.split(separator: ":")

@@ -28,6 +28,11 @@ extension MessagesService {
         await (backend as? PreviewBackend)?.debugRefuseAccept(refuse)
     }
 
+    /// Preview only (tests): a message comes for a chat (`BrowserViewController.startOnScreenProbeIfAsked`).
+    public func debugPreviewArrive(in conversationID: String) async {
+        await (backend as? PreviewBackend)?.debugArrive(in: conversationID)
+    }
+
     /// Preview only (tests): a friend's key change waits in a DM; its conversation id.
     public func debugPreviewKeyChange() async -> String? {
         await (backend as? PreviewBackend)?.debugKeyChange()
@@ -1000,9 +1005,20 @@ actor PreviewBackend: MessagesBackend {
         publishLists()
     }
 
+    #if DEBUG
+    /// A message comes from someone else, read at once only while its chat is on screen, as with the
+    /// engine.
+    func debugArrive(in conversationID: String) {
+        if !visibleForTests.contains(conversationID) { byID[conversationID]?.summary.unreadCount += 1 }
+        _ = receiveForTests(.text("Are you there?"), in: conversationID)
+    }
+    private var visibleForTests: Set<String> = []
+    #endif
+
     func setVisible(_ visible: Bool, conversationID: String, order: Int?) {
         #if DEBUG
         visibilityCallsForTests.append((visible, conversationID))
+        if visible { visibleForTests.insert(conversationID) } else { visibleForTests.remove(conversationID) }
         #endif
         if visible { markRead(conversationID: conversationID) }
     }

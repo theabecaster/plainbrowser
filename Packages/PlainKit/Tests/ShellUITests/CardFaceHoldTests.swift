@@ -106,20 +106,21 @@ import UIKit
 
     /// The page is the person's: nothing seen lies over it but what `before` had, or its own message
     /// (an error with Reload), and a touch in its middle is the page's.
-    private func expectThePageIsBare(in world: World, before: [UIView], _ comment: Comment) {
+    /// Waits for the fades to end; a cover that stays fails here.
+    private func expectThePageIsBare(in world: World, before: [UIView], _ comment: Comment) async {
         let browser = world.browser
+        func covers() -> [UIView] {
+            let message = browser.engineUI.madePageState
+            return coversOfThePage(in: world).filter { view in view !== message && !before.contains { $0 === view } }
+        }
+        await world.spin { browser.tabsUI.cardFace == nil && covers().isEmpty }
         #expect(browser.tabsUI.cardFace == nil, comment)
-        let message = browser.engineUI.madePageState
-        let covers = coversOfThePage(in: world).filter { view in view !== message && !before.contains { $0 === view } }
-        #expect(covers.isEmpty, comment)
+        #expect(covers().isEmpty, comment)
         guard let tab = browser.currentTab, tab.loadError == nil, let page = browser.session.pool.existingWebView(for: tab) else { return }
         let container = browser.webContainer
         let hit = container.hitTest(CGPoint(x: container.bounds.midX, y: container.bounds.midY), with: nil)
         #expect(hit?.isDescendant(of: page) == true, comment)
     }
-
-    /// Longer than any motion that ends a hold: what is still there then stays.
-    private func settle(_ time: Duration = .seconds(1)) async throws { try await Task.sleep(for: time) }
 
     /// A page slower than the limit: the face goes at the limit and the page, drawn later, is seen.
     @Test func aPageSlowerThanTheLimitIsNeverLeftCovered() async throws {
@@ -136,14 +137,12 @@ import UIKit
         let held = ContinuousClock.now - picked
         #expect(held >= FixedChoices.cardFaceMaxHold)
         #expect(held < FixedChoices.cardFaceMaxHold + .seconds(3))
-        try await settle()
-        expectThePageIsBare(in: world, before: before, "the page has not come yet")
+        await expectThePageIsBare(in: world, before: before, "the page has not come yet")
         server.release()
         let tab = try #require(world.browser.currentTab)
         await world.spin { !tab.isLoading && tab.title == "Held" }
         #expect(tab.title == "Held")
-        try await settle()
-        expectThePageIsBare(in: world, before: before, "the page has come")
+        await expectThePageIsBare(in: world, before: before, "the page has come")
     }
 
     /// A page that commits and never draws, one with nothing to draw, and one that cannot load.
@@ -160,9 +159,9 @@ import UIKit
         await world.landSwitcher(at: .page)
         await world.spin { face.superview == nil }
         #expect(face.superview == nil)
-        try await settle(FixedChoices.cardFaceMaxHold + .seconds(1))
+        if gone { await world.spin { world.browser.currentTab?.loadError != nil } }
         if gone { #expect(world.browser.currentTab?.loadError != nil) }
-        expectThePageIsBare(in: world, before: before, "\(path)")
+        await expectThePageIsBare(in: world, before: before, "\(path)")
     }
 
     /// The page's process dies under the face: the page starts again, and the face still leaves.
@@ -180,7 +179,7 @@ import UIKit
         let page = try #require(browser.session.pool.existingWebView(for: tab))
         await world.spin { tab.navigationCount > 0 && server.paths.contains("/begun") }
         try #require(browser.tabsUI.cardFace != nil, "it dies while the face is there")
-        let kill = NSSelectorFromString("_killWebContentProcess")
+        let kill = NSSelectorFromString("_killWebContentProcessAndResetState")
         try #require(page.responds(to: kill))
         page.perform(kill)
         await world.spin { server.paths.filter { $0 == "/begun" }.count > 1 }
@@ -189,8 +188,7 @@ import UIKit
         await world.spin { face.superview == nil }
         #expect(face.superview == nil)
         if comesBack { await world.spin { !tab.isLoading } }
-        try await settle(FixedChoices.cardFaceMaxHold + .seconds(1))
-        expectThePageIsBare(in: world, before: before, comesBack ? "it came back" : "it never came back")
+        await expectThePageIsBare(in: world, before: before, comesBack ? "it came back" : "it never came back")
     }
 
     /// Away and back while the face is there, by a tab switch and through the switcher, and on to
@@ -210,7 +208,7 @@ import UIKit
         #expect(face.superview == nil)
         browser.show(slow)
         #expect(face.superview == nil)
-        expectThePageIsBare(in: world, before: before, "back by a tab switch")
+        await expectThePageIsBare(in: world, before: before, "back by a tab switch")
 
         browser.presentGallery(source: "test")
         await world.landSwitcher(at: .gallery)
@@ -222,13 +220,11 @@ import UIKit
         browser.galleryOpenTab(slow.id)
         #expect(second?.superview == nil, "another tab's face is not over this page")
         await world.landSwitcher(at: .page)
-        try await settle(FixedChoices.cardFaceMaxHold + .seconds(1))
         #expect(browser.currentTab === slow)
-        expectThePageIsBare(in: world, before: before, "back through the switcher")
+        await expectThePageIsBare(in: world, before: before, "back through the switcher")
         server.release()
         await world.spin { slow.title == "Held" }
-        try await settle()
-        expectThePageIsBare(in: world, before: before, "the page has come")
+        await expectThePageIsBare(in: world, before: before, "the page has come")
     }
 }
 #endif

@@ -114,6 +114,22 @@ The push path decides, once. The card reads the notification iOS hands the app a
 | The chat disappears while held | It closes |
 | Wrong tap | Nothing is marked read by the card; only the chat on screen reads |
 
+## The sticker (prototype)
+
+On its own branch until the owner picks it. The card above stays the version that ships, and shows whenever the sticker cannot: Low Power Mode, a hot phone, Reduce Motion, or its picture not made in time.
+
+| Moment | What happens | Why |
+|---|---|---|
+| Comes | Pressed on in 0.30 s: close and 1 to 2 degrees askew, on the page after 0.14 s, then flat from where it touched outward. The haptic plays at contact | A hand sticking it there |
+| Stays | One corner, on the side where the words end, lifts in three short gives. Nothing is drawn between them | It ages without being watched, and the GPU rests |
+| Its time is over | 0.52 s: the top edge lets go, it swings on its last lower corner, drops and fades. The page has the touches from the first frame | Tape that dried |
+| Finger on it | It gives by about a point, and its age waits | It is stuck to something |
+| Swiped up or aside | Its far edge comes up under the finger; let go early and it lies down again | Peeling is what one does to a sticker |
+| Pulled down or held | The chat, as on the card | One meaning for each gesture |
+| Newer words from the same chat | They cross over on the same sticker | A new sticker for each message would be noise |
+
+What the photos of real stickers gave (Flickr, through Openverse; studied, none copied): the uncut white border has a thin bright edge toward the light and a dark one away from it; the shadow is a hairline where the sheet is stuck and wide and pale where it stands off; a lifted corner rolls round one line and shades itself; the back is a dull grey, not the front's color; no two lie quite level. Left out on purpose: stains, tears, dirt and creases.
+
 ## Sources
 
 1. Telegram-iOS, `NotificationItemContainerNode.swift`, `NotificationContainerControllerNode.swift`, `ChatMessageNotificationItem.swift`, `ApplicationContext.swift`: https://github.com/TelegramMessenger/Telegram-iOS

@@ -68,6 +68,8 @@ nonisolated struct NoticeStickerMotion: Sendable {
         sway = random(0.85, 1.15)
     }
 
+    private static func four(_ a: SIMD2<Float>, _ z: Float, _ w: Float) -> SIMD4<Float> { SIMD4(a.x, a.y, z, w) }
+
     private static func ease(_ x: Double) -> Float {
         let t = Float(min(max(x, 0), 1))
         return t * t * (3 - 2 * t)
@@ -105,8 +107,8 @@ nonisolated struct NoticeStickerMotion: Sendable {
 
     func uniforms(_ phase: Phase, age: Float, touch: SIMD3<Float> = .zero, travel: Float = 0) -> NoticeStickerUniforms {
         var u = NoticeStickerUniforms(
-            view: SIMD4(area, 900, isDark ? 0 : 1), sheet: SIMD4(sheet, radius, 6), curl: .zero, curl2: SIMD4(0, 0.25, age, 1),
-            bend: SIMD4(1, 0, 0, 0), press: SIMD4(landsAt, 1000, 0), touch: SIMD4(touch, 0),
+            view: Self.four(area, 900, isDark ? 0 : 1), sheet: Self.four(sheet, radius, 6), curl: .zero, curl2: SIMD4(0, 0.25, age, 1),
+            bend: SIMD4(1, 0, 0, 0), press: Self.four(landsAt, 1000, 0), touch: SIMD4(touch, 0),
             row0: .zero, row1: .zero, row2: .zero, light: SIMD4(-0.1 + 0.08 * age, -0.12, isDark ? 1.5 : 1, 1)
         )
         // The corner's lift: it reaches in as it ages, and stands up more.
@@ -127,7 +129,8 @@ nonisolated struct NoticeStickerMotion: Sendable {
             u.light.w = Float(min(t / 0.05, 1))
             // Then pressed flat from where it touched, outward.
             let flat = Float(max(t - Self.contact, 0) / (Self.pressed - Self.contact))
-            u.press = SIMD4(landsAt, flat * flat * 60 + flat * 440 - 40, 8 * (1 - 0.6 * flat))
+            let front: Float = flat * flat * 60 + flat * 440 - 40, high: Float = 8 * (1 - 0.6 * flat)
+            u.press = Self.four(landsAt, front, high)
             if flat >= 1 { u.press.w = 0 }
             size *= 1 - 0.006 * sin(.pi * min(flat * 1.4, 1))
             u.sheet.w = 24
@@ -155,11 +158,12 @@ nonisolated struct NoticeStickerMotion: Sendable {
             at.x += corner.x * 10 * down
             at.z = 5 * off + 26 * Self.ease(Double(down) / 0.3)
             // It never stops bending on its way: one slow wave through the sheet.
-            u.bend = SIMD4(simd_normalize(SIMD2(corner.x, -0.35)), 0.0022 * swing * cos(Float(t) * 7 * sway), 0)
+            let wave: Float = cos(Float(t) * 7 * sway)
+            u.bend = Self.four(simd_normalize(SIMD2(corner.x, -0.35)), 0.0022 * swing * wave, 0)
             u.light.w = 1 - Self.ease((t - 0.36) / (Self.fallTime - 0.36))
             u.sheet.w = 40
         }
-        if depth > 0.01, most > 0.001 { u.curl = SIMD4(way, edge(way) - depth, roll) }
+        if depth > 0.01, most > 0.001 { u.curl = Self.four(way, edge(way) - depth, roll) }
         u.curl2.x = most
         let q = simd_quatf(angle: turnZ, axis: [0, 0, 1]) * simd_quatf(angle: turnY, axis: [0, 1, 0]) * simd_quatf(angle: turnX, axis: [1, 0, 0])
         let m = simd_float3x3(q) * size

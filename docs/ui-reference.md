@@ -474,7 +474,7 @@ Site Comments and Messages. Never a second one.
   | `nothingThere` | soft impact, 0.5, at most once a second | instant refusal, nothing to do | Return in an empty field, a swipe with nowhere to go, Find with no matches |
 
   Rules:
-  1. A haptic marks a moment, not a tap. A button whose result is on screen (Back, Tabs, Reload, Share, Done, a sheet opening) plays nothing.
+  1. A haptic marks a moment, not a tap. A button whose result is on screen (Back, Tabs, Reload, Share, Done, a sheet opening) plays nothing. Exception (owner, 2026-12-22): Plain's signature motions are felt as well as seen: private's fold in and out, and the profiles' turn. One tap uses `Haptic`; two or three are a `HapticFigure` on the motion's own moments: the system's generators, so System Haptics rules them, and the gates of every other kind; at most three taps, never two figures at once. Turned back or dropped, what is still ahead is not felt. Reduce Motion: no figure, one tick with the crossfade. Nothing over a locked or covered private page.
   2. Outcomes after a wait, or invisible ones, get `success` or `failed`. Instant visible outcomes get nothing.
   3. One haptic per gesture outcome. A threshold announced while the finger was down makes the release silent; a flick that commits without arming plays once, as the spring starts.
   4. Thresholds play both ways: `threshold` crossing in, `selection` crossing back, with 10 pt of hysteresis (`ThresholdLatch`, `FixedChoices.hapticThresholdHysteresis`).

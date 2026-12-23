@@ -362,7 +362,9 @@ public enum Motion {
 
     /// Swaps `view`'s contents for another mode's in one `modeChangeDuration` crossfade.
     public static func crossfadeMode(_ view: UIView, changes: @escaping () -> Void) {
-        guard !crossfadesAtOnce else { return changes() }
+        // `UIView.transition` fades even inside `performWithoutAnimation`: beside a folding page the
+        // two modes' tab titles lay over each other.
+        guard !crossfadesAtOnce, UIView.areAnimationsEnabled else { return changes() }
         UIView.transition(
             with: view, duration: modeChangeDuration,
             options: [.transitionCrossDissolve, .allowUserInteraction, .beginFromCurrentState],

@@ -107,7 +107,12 @@ extension BrowserViewController {
         privateLockUI.observer = NotificationCenter.default.addObserver(
             forName: PrivateLock.didChange, object: privateLock, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.updatePrivateShield(animated: true) }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                // Locked while the page left is still pictured (a video had held the lock off).
+                if self.modeFoldUI.picturesPrivate, self.privateLock.isLocked { self.dropModeCrossfades() }
+                self.updatePrivateShield(animated: true)
+            }
         }
     }
 
@@ -116,6 +121,7 @@ extension BrowserViewController {
     public func privateSceneWillResignActive() {
         // Nothing is drawn for a screen that is going, and no one's words are in its snapshot.
         dropInAppNotices()
+        tabsUI.gallery?.dropCardsTurn()
         // A mode crossfade's picture may still show a private page just left: gone before the
         // system's snapshot.
         dropModeCrossfades()
@@ -198,6 +204,8 @@ extension BrowserViewController {
         // The last private page closed while the window is inactive: the lock turns into the cover,
         // which later leaves with nothing to settle.
         if look != .locked { settleUnderShield() }
+        // No picture of a page moves under it, and the bars take the mode with nothing fading.
+        if privateLockUI.shield == nil { UIView.performWithoutAnimation { dropModeCrossfades() } }
         guard let scene = privateLockUI.browserWindow?.windowScene else { return }
         let isNew = privateLockUI.shield == nil
         let shield = privateLockUI.shield ?? makePrivateShield(in: scene)

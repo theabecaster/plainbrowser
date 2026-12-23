@@ -516,6 +516,7 @@ extension BrowserViewController: GalleryHost {
         let running = tabsUI.galleryTransition
         tabsUI.galleryTransition = nil
         running?.cancel()
+        tabsUI.gallery?.dropCardsTurn()
     }
 
     /// Fades the gallery out with no zoom (a new tab, the last tab closed).
@@ -889,6 +890,9 @@ extension BrowserViewController: GalleryHost {
             start.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             start.buttonTitle = String(localized: "Search")
             start.onAction = { [weak self] in self?.beginAddressEditing() }
+            start.onPressShortcut = { [weak self] id in
+                if id == "start.privateTab" || id == "start.regularTab" { self?.modeFoldUI.haptics.prepare(in: self?.view) }
+            }
             webContainer.addSubview(start)
             updateStartChrome()
         }

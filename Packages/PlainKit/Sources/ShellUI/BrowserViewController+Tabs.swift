@@ -120,6 +120,7 @@ extension BrowserViewController {
     private func tabsMenuElements(recordingOpen: Bool = true) -> [UIMenuElement] {
         if recordingOpen { TabsMenuTip.menuOpened() }
         let rules = currentRules()
+        if recordingOpen, rules.menuNewPrivateTab || showsPrivateMode { modeFoldUI.haptics.prepare(in: view) }
         var opening: [UIMenuElement] = []
         if rules.menuNewTab {
             let newTab = UIAction(title: String(localized: "New Tab"), image: UIImage(systemName: "plus")) { [weak self] _ in
@@ -197,6 +198,8 @@ extension BrowserViewController {
     /// Tab, Reopen Closed Tab and Archived Tabs live with the tabs they act on: the switcher, the
     /// tabs menu and the start screen (docs/decisions.md, "The page sheet, simplified").
     func leavePrivateAction() -> UIAction {
+        // The sheet with it opens now.
+        modeFoldUI.haptics.prepare(in: view)
         let action = UIAction(title: String(localized: "Leave Private"), image: UIImage(glyph: .leavePrivate)) { [weak self] _ in
             self?.leavePrivate()
         }
@@ -331,6 +334,7 @@ extension BrowserViewController {
         UIMenu(children: [
             UIDeferredMenuElement.uncached { [weak self] completion in
                 let isPrivate = self?.showsPrivateMode ?? false
+                self?.modeFoldUI.haptics.prepare(in: self?.view)
                 let other = UIAction(
                     title: isPrivate ? String(localized: "New Tab") : String(localized: "New Private Tab"), image: UIImage(symbol: isPrivate ? "plus" : Glyph.privateBrowsing.rawValue)
                 ) { [weak self] _ in

@@ -350,7 +350,7 @@ Columns: interaction | haptic | exact moment | strength | where (file, function)
 | …drop back where it started, or cancel | none: the preview flies home | — | — | `TabGalleryReorder.swift` `didEndWith` | — |
 | "+" New Tab | none: search opens | — | — | `newTab()` | — |
 | Private / regular switch | keep `.selection` (a segmented choice). P changes it to `showPrivate(_:)` and keeps the tick, with a guard against same-side taps. Good | on the switch | tick | `TabGalleryViewController.swift` `togglePrivate` / P `showPrivate` | P |
-| Profile switch (gallery menu) | keep `.selection` through `showList()`, but **add a parameter** `showList(tick: Bool = true)` so create and delete pass `false` | on the crossfade start | tick | `TabGalleryViewController.swift` `showList()`; `BVC+Profiles.swift` `showProfile`, `deleteProfile` | P, K edit `+Profiles`. Phase 4 |
+| Profile switch (gallery menu) | keep `.selection` through `showList()`, but **add a parameter** `showList(tick: Bool = true)` so create and delete pass `false` | as the cards' turn passes its middle (`CardsTurn.middle`, 2026-12-22); without the turn, on the crossfade start | tick | `TabGalleryViewController.swift` `showList()`; `BVC+Profiles.swift` `showProfile`, `deleteProfile` | P, K edit `+Profiles`. Phase 4 |
 | Reopen Closed Tab (gallery menu or toast) | **add** `.tap`: the card reappears off to one side, and a toast-button press has no other confirmation | after `reloadTabs`, as `scrollToTab` starts | light | `TabGalleryViewController.swift` `reopenClosedTab(offered:)` | P, C |
 | Reopen with nothing to reopen | keep `.nothingThere` | — | soft | `BVC+Gallery.swift` `galleryReopen` | — |
 | Close All Tabs: the action sheet appears | none (rule 6) | — | — | `confirmCloseAll` | — |
@@ -489,8 +489,8 @@ Columns: interaction | haptic | exact moment | strength | where (file, function)
 | Launch splash (fold and dive) | the fold's tap and the dive's build-up, Core Haptics (`SplashHaptics`; decisions.md, "Launch splash: the fold on every splash", 2026-12-07) | the corner landing; the dive's movement to its end | 0.8; 0.3 to 1.0 | `FeatureUI/Splash/LaunchSplash.swift` | — |
 | Start screen shortcuts (Private Tab, Reopen Tab, Archive) | Private Tab: none (the violet is the change). Reopen Tab: `.tap` via `reopenLastClosed`, **add**. Archive: none | after reopen succeeds | light | `BVC+Tabs.swift` `reopenLastClosed(source:)` | G, P, F. Phase 4 |
 | Spin the start-screen mark | none: a toy in continuous momentum (rule 5) | — | — | `TabGalleryUI/MarkView.swift` | P edits `EmptyTabView` |
-| New Private Tab (menus, "+" long press, start screen, a link's Open in Private Tab) | none: the chrome turns Night | — | — | `BVC+Tabs.swift` `openNewTab(private:)` | P |
-| Leave Private (P) | none: the chrome changes back | — | — | P | P |
+| Private, going in (every door that folds: menus, "+" long press, start screen, sidebar) | the fold's figure `privateIn` (`HapticFigure`, `PaperHaptics`): a soft tap, then a rigid one. Reduce Motion: one `.selection` | the sheet starts to turn; the crease lands (`PaperFold.leaves`, `lands`). Reduce Motion: halfway through the crossfade | soft 0.35; rigid 0.6 | `ShellUI/PaperHaptics.swift` | mode-motion |
+| Private, coming out | `privateOut`: the rigid tap, then the soft one. Reduce Motion: one `.selection` | the crease opens; the sheet lies flat | the same two | same | mode-motion |
 | Intro: the mark assembles and lands | keep `.tap` at `onLanded` | the fold's landing frame | light | `FeatureUI/Intro/IntroViewController.swift` `playSplash` | — |
 | Intro: Next, Skip, Not Now | none: the step changes | — | — | `IntroModel.next/skip/finish` | — |
 | Intro: icon tile picked | **add** `.selection` | `IntroModel.pick(_:)` when the choice changes | tick | `FeatureUI/Intro/IntroModel.swift` `pick` | — |

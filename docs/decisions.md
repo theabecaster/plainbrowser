@@ -20844,3 +20844,46 @@ sheet for the zoom.
   (`Motion.galleryBackdropLeave`).
 - Rejected: a snapshot of the card, which blurs when it grows to the page's size.
 - Open: a tab that was asleep still lands blank until its page draws (`docs/polish-backlog.md`).
+
+## Private folds, profiles turn (2026-12-22, mode-motion)
+
+Owner, choosing from three filmed prototypes (Fold, Leaf, Horizon): Fold for private, in and out;
+Horizon's sideways turn for profiles.
+
+- **Fold (`PaperFold`).** The regular page is a sheet of paper. It folds away from the mark's corner
+  along a straight crease, private under it; leaving, it folds back from where it went. A straight
+  crease needs no mesh: the flap is the mirror of the paper it left (Brand/identity.md), so the
+  whole motion is a render-server picture in clipped, shifted layers. Core Animation runs it; a busy
+  main thread holds no frame. No Metal, and nothing is kept after it: the flap's grain (a
+  256 KB tile, about 1.5 ms off the main thread) is made for each fold and goes with it.
+- **The page's underside is Pine** (`Palette.pineUnderside`), with the paper's grain, a soft light
+  along the bend, and one thin line of Pine's ink at the edge.
+- **The bars change colour in one step** as the edge passes their middle, with nothing fading. An
+  ease through the two materials was a muddy tan, and two lists' titles lay over each other. The tab
+  row lists the new mode's tabs, and the address bar's data takes the new mode, from the first frame,
+  so no title or tap is the mode left's. The pill's address waits for the colours: address, private
+  mark and colour change in one frame, so a private address never stands without its mark. A field
+  that opens brings them all with it.
+- **There and back.** One number says where a change is. A second change reads it off the screen and
+  starts there, with its own picture; the first one's is gone, so there are never two pages.
+- **Privacy.** Leaving locks the private tabs where the lock is on (a passcode is set, nothing
+  private plays, no other window shows private: `PrivateLock.closesOnLeaving`). Then the page is gone
+  with the tap, and the sheet folds back over bare private ground; the crossfade fades that ground
+  too. With the lock off the page's picture stays until the paper covers it: it is what the user was
+  looking at. No fold and no crossfade under the private shield or for 0.5 s after it
+  (`isUnderPrivateShield`). A picture is dropped when the shield comes up or the lock closes, the app
+  leaves the front, the window changes size, or the switcher opens.
+- **Profiles (`CardsTurn`).** Both lists lie on one wheel that turns a step sideways, by the menu's
+  order. The system's edge effect at the top of the cards is hidden: nothing scrolls under it, and
+  it drew a grey line across the turning picture.
+- **The switcher's Private | Tabs keeps its crossfade.** Its cards are many small pages; one sheet
+  folding over them says something else, and a fold per card is not simple.
+- **Fallback.** Reduce Motion, Low Power Mode and a phone at `serious` heat keep the crossfade.
+- **Felt (owner, 2026-12-22).** The fold plays two taps, a `HapticFigure` on its own moments: soft then
+  crisp on the way in, crisp then soft on the way out. The times are read from the motion's curve and
+  from the frame it starts on, never kept as numbers of their own. The profiles' turn moves the tick it
+  had on the tap to its middle. These answer a touch, so they are UI haptics: the system's generators
+  play them, readied as the press or the menu begins, and System Haptics rules them. Core Haptics
+  (`HapticCue`) stays with the splash and the intro: Apple documents no effect of that switch on it.
+  Turned back, dropped or covered, the taps still ahead are cancelled; one the main thread is too late
+  for is dropped.

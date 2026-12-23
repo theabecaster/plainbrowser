@@ -522,9 +522,8 @@ final class GestureTests: XCTestCase {
         XCTAssertEqual(fastWait(for: [one], timeout: 4), .completed, "the link's tab closed")
     }
 
-    /// An edge swipe whose end the system never delivers holds back every scroll and tap in every
-    /// tab, while the Duo's bar buttons work; leaving Plain and returning frees them (owner,
-    /// 2026-12-22, iPhone Duo: every page frozen after a fold and a lock, until a restart).
+    /// An edge swipe whose end the system never delivers holds the page, its scrolls and taps and
+    /// Plain's own bar for good; leaving Plain and returning ends it (`StaleTouches`).
     func testASwipeThatLostItsEndFreezesNothingAfterAReturn() throws {
         let app = try launch(["-PlainTestLoseSwipeEnd"])
         app.go(to: server.address("/opener-long"), heading: "Long Opener")
@@ -532,7 +531,10 @@ final class GestureTests: XCTestCase {
         app.waitForPage("Long Read")
         let heading = app.webViews.staticTexts["Long Read"].firstMatch
         let window = app.windows.firstMatch
-        let rest = heading.frame.minX
+        // The web view's own frame: the heading's comes from the web process and can still say "at
+        // rest" while the page is held off its place (seen on the Duo).
+        let page = app.webViews.containing(.staticText, identifier: "Long Read").firstMatch
+        let rest = page.frame.minX
         let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 1, dy: 0))
         edge.press(
             forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)),
@@ -542,9 +544,9 @@ final class GestureTests: XCTestCase {
         // Still held as Plain is left: the page is off its place. No touch before this: one can end
         // this swipe while Plain is in front (it takes every new touch), and the return would then
         // prove nothing.
-        XCTAssertGreaterThan(heading.frame.minX, rest + 10, "the swipe still holds the page as Plain is left")
+        XCTAssertGreaterThan(page.frame.minX, rest + 10, "the swipe still holds the page as Plain is left")
         leaveAndSettle(app)
-        XCTAssertEqual(heading.frame.minX, rest, accuracy: 2, "the page is back in its place after the return")
+        XCTAssertEqual(page.frame.minX, rest, accuracy: 2, "the page is back in its place after the return")
         // The bar first: a scroll tucks it away, and a tap then only brings it back.
         checkBarWorks(app, "the bar after the return")
         // The page's own gestures had the lost touch too, and UIKit keeps it for them until the next
@@ -564,10 +566,9 @@ final class GestureTests: XCTestCase {
         }
     }
 
-    /// What the owner saw on the open Duo (2026-12-22): no page and no Messages list scrolls, while
-    /// Plain's own bar works. The side pane's divider is such a pan: it sits on the browser's view
-    /// and takes no touch off its strip. Its drag loses its end; after a return all of it scrolls.
-    /// How the phone lost the touch is not shown here.
+    /// The side pane's divider is a pan on the browser's view. When its drag loses its end, no page
+    /// and no Messages list scrolls, while Plain's own bar works. After a return all of it scrolls:
+    /// a return ends this one even without `StaleTouches`, so it does not prove the reset.
     func testADividerDragThatLostItsEndFreezesNothingAfterAReturn() throws {
         let app = try launch([
             "-PlainTestLoseSwipeEnd", "-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list",

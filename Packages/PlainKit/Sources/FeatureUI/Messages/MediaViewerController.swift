@@ -435,6 +435,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     }
 
     #if DEBUG
+    var isOpeningForTest: Bool { opening || !didOpen }
     var collectionViewItemCount: Int { items.count }
     var pagesView: UICollectionView { pages }
     func walkBackdrop(alpha: CGFloat) {

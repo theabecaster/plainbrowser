@@ -935,11 +935,10 @@ import UIKit
                 controller.listedForTest.contains { $0.id == item.id && $0.file?.file == video }
             }
             controller.tapForTest(item.id)
-            for _ in 0..<200 where controller.presentedViewController == nil { try await Task.sleep(for: .milliseconds(50)) }
+            try await untilEachTurn("the viewer opens") { controller.presentedViewController != nil }
             let viewer = try #require(controller.presentedViewController as? MediaViewerController)
             let page = { viewer.pagesView.cellForItem(at: IndexPath(item: 0, section: 0)) as? MediaViewerPage }
-            for _ in 0..<200 where page()?.isPlaying != true { try await Task.sleep(for: .milliseconds(50)) }
-            #expect(page()?.isPlaying == true && page()?.image != nil)
+            try await untilEachTurn("it plays, over its picture") { page()?.isPlaying == true && page()?.image != nil }
             page()?.stop()
             host.covered = [item.message]
             page()?.playForTest()

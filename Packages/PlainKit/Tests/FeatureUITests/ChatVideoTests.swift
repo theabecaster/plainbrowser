@@ -12,7 +12,7 @@ import UniformTypeIdentifiers
 /// pick from Files is what its content says, the user's own plays while it goes, and a video whose
 /// file moved or went never leaves a black page.
 @MainActor
-@Suite(.serialized) struct ChatVideoTests {
+@Suite(.serialized) struct ChatVideoTests: ChatGalleryTestSupport {
     final class Folder {
         let url = FileManager.default.temporaryDirectory.appending(path: "chat-video-\(UUID().uuidString)", directoryHint: .isDirectory)
         init() throws { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
@@ -177,9 +177,8 @@ import UniformTypeIdentifiers
         try #require(viewer.pagesView.cellForItem(at: IndexPath(item: 0, section: 0)) as? MediaViewerPage)
     }
 
-    private func wait(_ what: String, _ viewer: MediaViewerController, _ done: () -> Bool) async {
-        for _ in 0..<600 where !done() { try? await Task.sleep(for: .milliseconds(50)) }
-        #expect(done(), "\(what): \((try? page(viewer).playerStateForTest) ?? "no page")")
+    private func wait(_ what: String, _ viewer: MediaViewerController, _ done: () -> Bool) async throws {
+        try await untilEachTurn("\(what): \((try? page(viewer).playerStateForTest) ?? "no page")", seconds: 30, done)
     }
 
     /// The picked file goes once the smaller one is made: a viewer opened before that plays the
@@ -195,7 +194,7 @@ import UniformTypeIdentifiers
         try page(viewer).playForTest()
         // The model hears of the move a moment later.
         source.now = made
-        await wait("it plays", viewer) { (try? page(viewer).playedForTest) ?? 0 > 0.2 }
+        try await wait("it plays", viewer) { (try? page(viewer).playedForTest) ?? 0 > 0.2 }
         try page(viewer).stop()
     }
 
@@ -207,10 +206,10 @@ import UniformTypeIdentifiers
         let (viewer, window) = viewer(picked, source: source)
         defer { window.isHidden = true }
         try page(viewer).playForTest()
-        await wait("it plays", viewer) { (try? page(viewer).playedForTest) ?? 0 > 0.5 }
+        try await wait("it plays", viewer) { (try? page(viewer).playedForTest) ?? 0 > 0.5 }
         source.now = try folder.copy(picked, as: "made.mp4")
         try FileManager.default.removeItem(at: picked)
-        await wait("it goes on to near its end", viewer) { (try? page(viewer).playedForTest) ?? 0 > 8 }
+        try await wait("it goes on to near its end", viewer) { (try? page(viewer).playedForTest) ?? 0 > 8 }
         try page(viewer).stop()
     }
 
@@ -220,12 +219,12 @@ import UniformTypeIdentifiers
         let film = try folder.copy(await FixtureMedia.video(), as: "film.mp4"), source = Source()
         let (opened, first) = viewer(film, source: source)
         defer { first.isHidden = true }
-        await wait("it plays by itself", opened) { (try? page(opened).playedForTest) ?? 0 > 0.1 }
+        try await wait("it plays by itself", opened) { (try? page(opened).playedForTest) ?? 0 > 0.1 }
         try page(opened).stop()
         let (covered, second) = viewer(film, source: source)
         defer { second.isHidden = true }
         covered.closeNow()
-        try await Task.sleep(for: .seconds(1.5))
+        try await untilEachTurn("its opening ended") { !covered.isOpeningForTest }
         #expect(try page(covered).isPlaying == false)
     }
 
@@ -235,7 +234,7 @@ import UniformTypeIdentifiers
         let (viewer, window) = viewer(broken, source: Source())
         defer { window.isHidden = true }
         try page(viewer).playForTest()
-        await wait("Play is back", viewer) { (try? page(viewer).playShownForTest) == true && (try? page(viewer).isPlaying) == false }
+        try await wait("Play is back", viewer) { (try? page(viewer).playShownForTest) == true && (try? page(viewer).isPlaying) == false }
         func labels(_ view: UIView) -> [String] { ((view as? UILabel)?.text).map { [$0] } ?? view.subviews.flatMap(labels) }
         #expect(labels(viewer.view).contains(MessagesWording.couldNotRead), "\(labels(viewer.view))")
     }

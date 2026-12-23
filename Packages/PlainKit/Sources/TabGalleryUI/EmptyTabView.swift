@@ -371,6 +371,10 @@ public final class EmptyTabView: UIView {
                     forTextStyle: .footnote,
                     compatibleWith: UITraitCollection(preferredContentSizeCategory: category > limit ? limit : category)
                 )
+                // `titleAlignment` places the title's box; two lines in it stood left-aligned.
+                let centered = NSMutableParagraphStyle()
+                centered.alignment = .center
+                attributes.paragraphStyle = centered
                 return attributes
             }
             let item = ShortcutButton(configuration: configuration)
@@ -381,7 +385,8 @@ public final class EmptyTabView: UIView {
             item.titleLabel?.numberOfLines = 2
             item.addAction(UIAction { _ in shortcut.action() }, for: .primaryActionTriggered)
             item.widthAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget).isActive = true
-            item.widthAnchor.constraint(lessThanOrEqualToConstant: 108).isActive = true
+            // Columns side by side stay narrow; one alone has the row, so its caption keeps one line.
+            if shortcuts.count > 1 { item.widthAnchor.constraint(lessThanOrEqualToConstant: 108).isActive = true }
             item.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget).isActive = true
             shortcutRow.addArrangedSubview(item)
         }

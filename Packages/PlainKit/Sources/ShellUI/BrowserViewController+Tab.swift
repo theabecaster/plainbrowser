@@ -938,6 +938,9 @@ extension BrowserViewController {
             self.duo.sidebarScrim?.setPrivateAccent(isPrivate)
             self.verticalBarGround.setPrivate(isPrivate)
             self.buttonBar.setPrivate(isPrivate)
+            // The closed Duo's side bar: the system draws its capsule from this toolbar's items,
+            // pale with black glyphs unless the toolbar is dark.
+            self.navigationController?.toolbar.setPrivateLook(isPrivate)
             for slot in self.panes.slots { slot.setPrivate(isPrivate) }
             self.tabsUI.toast.setPrivate(isPrivate)
             // The strip under the status bar too, so the whole screen says private, quietly.

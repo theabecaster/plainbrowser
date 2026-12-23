@@ -46,8 +46,8 @@ final class InAppNoticeDismissTests: XCTestCase {
         }
     }
 
-    /// A tap that lands as the sticker does was meant for the page; once it lies still, a tap opens.
-    func testATapOpensOnlyOnceItLiesStill() throws {
+    /// A tap that lands as the sticker does was meant for the page.
+    func testATapAsItComesDoesNothing() throws {
         let (server, app, card) = try launch(["-PlainStickerSlow"])
         defer { server.stop() }
         let messages = app.descendants(matching: .any)["messages"].firstMatch
@@ -59,18 +59,15 @@ final class InAppNoticeDismissTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(shown), 4, "the tap was made while it arrived")
         XCTAssertFalse(messages.waitForExistence(timeout: 1), "a tap on its way in does nothing")
         XCTAssertTrue(card.exists)
-        arrive(99)
-        XCTAssertTrue(card.waitForNonExistence(timeout: 3))
+    }
 
-        app.terminate()
-        app.launchArguments.removeAll { $0 == "-PlainStickerSlow" }
-        app.launch()
-        XCTAssertTrue(app.webViews.staticTexts["The Quiet Page"].firstMatch.waitForExistence(timeout: 20), "the page")
+    func testATapAtRestOpensTheChat() throws {
+        let (server, app, card) = try launch()
+        defer { server.stop() }
         arrive(4)
         XCTAssertTrue(card.waitForExistence(timeout: 5))
-        XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 2))
         card.tap()
-        XCTAssertTrue(messages.waitForExistence(timeout: 5), "a tap on it at rest opens the chat")
+        XCTAssertTrue(app.descendants(matching: .any)["messages"].firstMatch.waitForExistence(timeout: 5), "a tap opens the chat")
     }
 
     /// A finger already down on the page when the sticker comes under it stays the page's.

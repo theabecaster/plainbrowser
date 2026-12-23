@@ -84,11 +84,12 @@ import UIKit
         }
         let radii = try #require((mask.animation(forKey: "cornerRadius") as? CAKeyframeAnimation)?.values as? [CGFloat])
         #expect(radii.first == circle.discFrame.width / 2)
-        // The glyph too: as large as it stood, by its whole transform.
+        // The glyph too: from the size it stood at to the outline's, by the view around it.
         let glyph = try #require(circle.subviews.last?.subviews.first?.layer.animation(forKey: "turnScale") as? CAKeyframeAnimation)
         #expect(glyph.keyPath == "transform")
         let first = try #require(glyph.values?.first as? NSValue).caTransform3DValue
-        #expect(abs(first.m11 - 0.8) < 0.0001)
+        let last = try #require(glyph.values?.last as? NSValue).caTransform3DValue
+        #expect(abs(first.m11 - 1) < 0.0001 && abs(last.m11 * 0.8 - 1) < 0.001)
         // The system's bar takes the button out and puts it back: the turn goes on, not anew.
         circle.removeFromSuperview()
         for key in keys { mask.removeAnimation(forKey: key) }

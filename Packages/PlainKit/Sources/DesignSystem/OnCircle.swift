@@ -25,6 +25,9 @@ public final class OnCircle: UIView {
     private let glyph: UIImageView?
     private let onLook = UIView()
     private let onGlyph = UIImageView()
+    /// Around the filled glyph, which keeps its own scale (`onScale`) at all times: a turn moves
+    /// this one, from or to the outline's size.
+    private let onGlyphHost = UIView()
     private let circle = CALayer()
     /// What `circle` leaves of the outline: a ring whose hole is the circle.
     private let ring = CALayer()
@@ -88,7 +91,8 @@ public final class OnCircle: UIView {
             offLook.addSubview(glyph)
             addSubview(offLook)
         }
-        onLook.addSubview(onGlyph)
+        onGlyphHost.addSubview(onGlyph)
+        onLook.addSubview(onGlyphHost)
         addSubview(onLook)
         applyOnColor()
         stand()
@@ -118,7 +122,7 @@ public final class OnCircle: UIView {
     private func settle() {
         turning = nil
         for layer in [circle, ring] { layer.removeAllAnimations() }
-        for layer in [onGlyph.layer, offLook.layer, ringHost] { layer.removeAnimation(forKey: "turnScale") }
+        for layer in [onGlyphHost.layer, offLook.layer, ringHost] { layer.removeAnimation(forKey: "turnScale") }
         for view in [onLook, offLook] { view.layer.removeAnimation(forKey: "opacity") }
         UIView.performWithoutAnimation(stand)
     }
@@ -137,9 +141,9 @@ public final class OnCircle: UIView {
     public override func layoutSubviews() {
         super.layoutSubviews()
         let middle = CGPoint(x: bounds.midX, y: bounds.midY)
-        let views: [UIView] = (glyph.map { [offLook, $0] } ?? []) + [onLook, onGlyph]
+        let views: [UIView] = (glyph.map { [offLook, $0] } ?? []) + [onLook, onGlyphHost, onGlyph]
         for view in views {
-            let center = view === onGlyph ? CGPoint(x: middle.x, y: middle.y + glyphOffset) : middle
+            let center = view === onGlyphHost ? CGPoint(x: middle.x, y: middle.y + glyphOffset) : middle
             // Not the frame: the nudge scales a glyph.
             if view.bounds.size != bounds.size { view.bounds.size = bounds.size }
             if view.center != center { view.center = center }
@@ -234,7 +238,7 @@ public final class OnCircle: UIView {
     private func turn(from isTurning: Bool) {
         let starts = [circle, ring].map { drawn($0, isTurning) }.map { ($0.bounds.width / 2, $0.borderWidth, $0.position) }
         let startScale = isTurning
-            ? drawn(onGlyph.layer, true).value(forKeyPath: "transform.scale.x") as? CGFloat ?? onScale
+            ? drawn(onGlyphHost.layer, true).transform.m11 * onScale
             : isOn ? 1 : onScale
         stand()
         turning = (CACurrentMediaTime(), Self.turnLasts, [])
@@ -249,9 +253,10 @@ public final class OnCircle: UIView {
         guard onScale != 1 else { return }
         // The layers' own scale never changes: on, the outline is wholly masked; off, the filled one.
         let scales = Self.values(from: startScale, to: isOn ? onScale : 1)
-        for (layer, values) in [(onGlyph.layer, scales), (offLook.layer, scales), (ringHost, scales.map { 1 / $0 })] {
-            // The whole transform: `transform.scale` is drawn times the scale the layer already has
-            // (iOS 27.2: the bubbles turned at 0.64 and jumped to their 0.8 at rest).
+        // The filled glyph's own scale stays out of it: animated on the image view itself, by either
+        // key path, a turn was drawn times the 0.8 it already had, and jumped at both its ends
+        // (recorded on iOS 27.2).
+        for (layer, values) in [(onGlyphHost.layer, scales.map { $0 / onScale }), (offLook.layer, scales), (ringHost, scales.map { 1 / $0 })] {
             add("transform", values.map { NSValue(caTransform3D: CATransform3DMakeScale($0, $0, 1)) }, to: layer, as: "turnScale")
         }
     }

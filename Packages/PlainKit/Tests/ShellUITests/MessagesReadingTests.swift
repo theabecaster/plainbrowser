@@ -331,6 +331,67 @@ extension PaneGateTests {
         #expect(s.showing(chat) == 0)
     }
 
+    /// A post fills the window over its chat, opened there or brought there by a fold: what comes is
+    /// not read, and gives its notice. Closed, the chat is read again (owner, 2026-12-23).
+    @Test(arguments: [false, true]) func aChatUnderAPostReadsNothing(folded: Bool) async throws {
+        let s = try await Screen(wide: folded)
+        defer { s.end() }
+        let chat = s.model.conversations[0].id
+        s.tap(chat)
+        await Self.until("the chat on screen") { s.showing(chat) == 1 }
+        await s.settle(1.2)
+        let from = try #require(folded ? s.pane : s.browser.messagesUI.surface)
+        #expect(s.browser.openPostViewer(Self.post(in: chat), from: from, cause: .user))
+        await s.settle(1.2)
+        if folded {
+            #expect(s.showing(chat) == 1, "beside the post the chat is on screen")
+            s.size(wide: false)
+            await s.settle(1.2)
+        }
+        #expect(s.browser.isShowingPostViewer, "no post is open: this proves nothing")
+        #expect(s.showing(chat) == 0, "read under the post")
+        #expect(!s.service.isVisible(chat.uuidString))
+        #expect(s.noticeShows(for: chat), "its notice is kept back")
+        #expect(await s.said(chat) == [true, false], "it was read on the way")
+        s.browser.closePostViewer()
+        await Self.until("the chat on screen again") { s.showing(chat) == 1 }
+        #expect(!s.noticeShows(for: chat))
+        #expect(await s.said(chat) == [true, false, true])
+    }
+
+    /// Covered is not left: hidden messages shown on this visit stay shown under a post, and
+    /// leaving the chat still ends the visit.
+    @Test func aPostKeepsTheHiddenVisit() async throws {
+        let s = try await Screen()
+        defer { s.end() }
+        let chat = s.model.conversations[0].id
+        s.tap(chat)
+        await Self.until("the chat on screen") { s.showing(chat) == 1 }
+        await s.settle(1.2)
+        let surface = try #require(s.browser.messagesUI.surface)
+        let screen = try #require(surface.openConversationControllerForTests)
+        screen.hiddenVisit.confirm()
+        #expect(screen.hiddenVisit.mayShow)
+        #expect(s.browser.openPostViewer(Self.post(in: chat), from: surface, cause: .user))
+        await s.settle(1.2)
+        #expect(s.browser.isShowingPostViewer, "no post is open: this proves nothing")
+        #expect(s.showing(chat) == 0, "read under the post")
+        #expect(screen.hiddenVisit.mayShow, "the post ended the visit")
+        s.browser.closePostViewer()
+        await Self.until("the chat on screen again") { s.showing(chat) == 1 }
+        #expect(screen.hiddenVisit.mayShow, "the way back ended the visit")
+        s.leave()
+        await Self.until("the chat gone") { s.showing(chat) == 0 }
+        #expect(!screen.hiddenVisit.mayShow, "leaving kept the visit")
+    }
+
+    private static func post(in chat: UUID) -> MessagesPost {
+        MessagesPost(conversation: chat, message: UUID(), card: PostCard(
+            url: URL(string: "https://example.com/post")!, platform: nil, authorName: nil, handle: nil, caption: nil, title: "Post",
+            imageAspect: nil, isVideo: false, durationSeconds: nil
+        ))
+    }
+
     /// Not here: over a sheet (UIKit puts none up in this test's window).
     enum Way: String, CaseIterable {
         case tap, tapTwice, tapHiddenSame, tapHiddenOther, tapWhileOtherPushes, tapWhileBack, tapWhileLeaving
@@ -440,11 +501,7 @@ extension PaneGateTests {
         case .paneUnfoldUnderPost:
             // An unfold while a post opens over the chat, and the post goes before its zoom ends.
             s.size(wide: false); await s.settle(); s.tap(a); await s.settle(1.2)
-            let card = PostCard(
-                url: URL(string: "https://example.com/post")!, platform: nil, authorName: nil, handle: nil, caption: nil, title: "Post",
-                imageAspect: nil, isVideo: false, durationSeconds: nil
-            )
-            #expect(s.browser.openPostViewer(MessagesPost(conversation: a, message: UUID(), card: card), from: try surface(), cause: .user))
+            #expect(s.browser.openPostViewer(Self.post(in: a), from: try surface(), cause: .user))
             s.size(wide: true)
             // The layout's own turn, which leaves Messages to the zoom.
             await withCheckedContinuation { turn in DispatchQueue.main.async { turn.resume() } }

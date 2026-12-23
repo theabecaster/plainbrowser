@@ -56,18 +56,23 @@ static float3 placed(float2 q, constant Uniforms &u, thread float &turn) {
     float3 p = float3(q, 0.0);
     turn = 0.0;
     if (s > 0.0 && u.curl.w > 0.0) {
-        float k = u.curl.w * (1.0 + u.curl2.y * clamp(t / 60.0, -1.0, 1.0));
-        // It leaves the page gently, then rolls: the turn grows with s squared before it is even.
+        float k = u.curl.w * (1.0 + u.curl2.y * clamp(t / (0.5 * dot(abs(along), u.sheet.xy)), -1.0, 1.0));
+        // It leaves the page gently, the turn growing with s squared, then rolls evenly up to its
+        // most, then runs straight. Only the gentle start needs steps.
         const float ease = 5.0;
-        float x = 0.0, z = 0.0, step = s / 20.0;
-        for (int i = 0; i < 20; i++) {
-            float m = (float(i) + 0.5) * step;
-            float a = m < ease ? k * m * m / (2.0 * ease) : k * (m - 0.5 * ease);
-            a = min(a, u.curl2.x);
+        float x = 0.0, z = 0.0, from = min(s, ease), step = from / 8.0;
+        for (int i = 0; i < 8; i++) {
+            float m = (float(i) + 0.5) * step, a = min(k * m * m / (2.0 * ease), u.curl2.x);
             x += cos(a) * step;
             z += sin(a) * step;
         }
-        turn = min(s < ease ? k * s * s / (2.0 * ease) : k * (s - 0.5 * ease), u.curl2.x);
+        turn = min(k * from * from / (2.0 * ease), u.curl2.x);
+        if (s > ease) {
+            float even = clamp((u.curl2.x - turn) / k, 0.0, s - ease), a = turn + k * even;
+            x += (sin(a) - sin(turn)) / k + cos(a) * (s - ease - even);
+            z += (cos(turn) - cos(a)) / k + sin(a) * (s - ease - even);
+            turn = a;
+        }
         p = float3(q + d * (x - s), z);
     }
     // Not yet pressed flat past the front; a finger's give.

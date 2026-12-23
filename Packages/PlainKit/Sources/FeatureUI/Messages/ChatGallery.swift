@@ -341,6 +341,9 @@ nonisolated enum ChatMessageMenuRules {
         /// A message that left, the user's own or someone else's: gone from this account's
         /// phones only (`MessagesService.deleteLocally`, record kind 4).
         case deleteForMe
+        /// Photos, videos or a file still going up with no Undo Send left: the upload stops and the
+        /// message goes, as a tap on its ring does.
+        case cancelUpload
     }
 
     static func removals(for message: ChatMessage, now: Date = Date()) -> [Removal] {
@@ -351,6 +354,8 @@ nonisolated enum ChatMessageMenuRules {
         var out: [Removal] = []
         if message.canUnsend, message.isOwn, now.timeIntervalSince(message.date) < FixedChoices.messagesUnsendWindow {
             out.append(.undoSend)
+        } else if message.isOwn, message.delivery == .sending, !message.media.isEmpty || message.file != nil {
+            out.append(.cancelUpload)
         }
         // A cover shows no message to act on; notices, waiting rows and key changes are the
         // conversation's own lines; one still sending has not left yet.

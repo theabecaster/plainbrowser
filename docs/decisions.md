@@ -20511,3 +20511,23 @@ views". The switcher opened under a pane beside the page, so the pane covered pa
   page draws nothing, so its card's picture stands in for it under the leaving pane.
 - Rejected: closing and reopening the pane (two relayouts of the page, and its section, draft and
   scroll place to restore), and laying the cards out in the width beside the pane.
+
+## A video in a chat plays, from the first moment (2026-12-22, files-video)
+
+Owner: "I just shared a video in plain and it doesn't play within our app", with "two X's on the top
+left"; and "if I'm the sender I should be able to play the media and then something else indicates
+that it's still sending".
+
+- **The file under an open viewer went.** A picked video is made smaller before it goes, and the
+  picked copy is deleted then. A viewer opened before that kept its path, Play failed, and nobody
+  looked at the failure. The viewer now asks the chat where the file is at Play, Save and Share. A
+  video already playing keeps its open file and is never touched.
+- **A video that can't play says so**: Play comes back with "Couldn't open that item".
+- **The ring left the middle.** It sat where everybody taps to play, and a tap on it threw the
+  message away. It is 28 pt in the corner, and its 44 pt target never reaches the middle.
+- **Files sends a photo or video as one**, judged by its content. A video is made smaller first, so
+  the 100 MB limit holds for what goes as it is; a video's source may be 4 GB. An animated GIF stays
+  a file, because a sent photo is one still picture and Quick Look keeps it moving.
+- **A photo or video that came as a file** opens in the viewer. No change to the protocol.
+- **The second X** is the system player's own; it comes with its controls at any size near the
+  window's, and has no public switch. A row of Plain's own replaces those controls next.

@@ -15541,6 +15541,11 @@
      "kind": "Changed",
      "article": "side-pane",
      "text": "The side pane steps aside while the tab switcher is open, and comes back as it was."
+    },
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "A video you send plays right away, also while it is still sending, and videos picked in Files go as videos."
     }
    ]
   }

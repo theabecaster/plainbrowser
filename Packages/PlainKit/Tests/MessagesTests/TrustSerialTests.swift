@@ -186,6 +186,24 @@ import Testing
         await stop(f, ben3)
     }
 
+    /// The same late list of a friend nobody verified: the lists between are fetched and the newest
+    /// key is taken.
+    @Test func aLateListOfAnUncheckedFriendIsTaken() async throws {
+        let f = try await friends(), engine = f.engine, ben = f.ben
+        await engine.setActive(false)
+        // Two changes, so the newest list does not follow the pin's.
+        let ben2 = try await newKey(f)
+        await ben2.engine.setActive(false)
+        await ben2.probe.stop()
+        let ben3 = try await Pair.replaceKey(of: "ben", on: f.pair.server)
+        let third = try #require(await ben3.engine.pin(of: ben)).pinnedKey
+        #expect(await engine.pin(of: ben)?.pinnedKey == f.first && third != f.first)
+        _ = try await engine.refreshDevices(ben)
+        #expect(await engine.pin(of: ben)?.pinnedKey == third)
+        #expect(await engine.pin(of: ben)?.state == .tofu)
+        await stop(f, ben3)
+    }
+
     /// A key accepted on another phone is taken here without writing it back: by then the record
     /// may have a newer choice.
     @Test func aKeyTakenFromTheRecordIsNotWrittenBack() async throws {

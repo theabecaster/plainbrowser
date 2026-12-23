@@ -80,8 +80,10 @@ struct PrivateShieldListTests {
         Self.putUpShield(browser)
         browser.closeTab(hidden[tabs - 1], offer: .undoOnly)
         Self.expectAtOnce(browser)
+        #expect(browser.tabsUI.closeCovers.count == 0 && Self.pictures(in: window).isEmpty, "the close takes no picture")
         await Self.settle(browser)
         Self.expectAtOnce(browser)
+        #expect(browser.tabsUI.closeCovers.count == 0 && Self.pictures(in: window).isEmpty, "nor in the pass after it")
     }
 
     /// What is over the page goes with it: a message, a crossfade already running.
@@ -575,6 +577,11 @@ struct PrivateShieldListTests {
     private static func transitions(in layer: CALayer) -> [String] {
         (layer.animationKeys() ?? []).filter { layer.animation(forKey: $0) is CATransition }
             + (layer.sublayers ?? []).flatMap { transitions(in: $0) }
+    }
+
+    /// Every picture a `snapshotView` made that is still in `view`.
+    private static func pictures(in view: UIView) -> [UIView] {
+        (String(describing: type(of: view)).contains("Replicant") ? [view] : []) + view.subviews.flatMap { pictures(in: $0) }
     }
 
     private static func makeOtherWindow() -> UIWindow {

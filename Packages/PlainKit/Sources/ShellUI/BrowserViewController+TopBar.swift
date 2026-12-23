@@ -352,11 +352,15 @@ extension BrowserViewController {
         let priority: UILayoutPriority = cornered || open ? .defaultHigh + 1 : .defaultHigh - 1
         if top.pillCentered.priority != priority { top.pillCentered.priority = priority }
         if !open { Self.set(top.pillCentered, 0) } else { setPillOpenRoom() }
+        // At the accessibility text sizes the open field wants its full width first, up to the clock,
+        // and is in the middle only where that fits: reading comes before centring.
+        let isLargeText = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         Self.set(top.pillLeastWidth, CGFloat(
-            open ? FixedChoices.topBarFieldCenteredMinWidth : FixedChoices.topBarPillCenteredMinWidth
+            !open ? FixedChoices.topBarPillCenteredMinWidth
+                : isLargeText ? FixedChoices.topBarPillMaxWidth : FixedChoices.topBarFieldCenteredMinWidth
         ))
-        if top.pillLeastWidth.isActive != cornered {
-            top.pillLeastWidth.isActive = cornered
+        if top.pillLeastWidth.isActive != (cornered || open) {
+            top.pillLeastWidth.isActive = cornered || open
         }
         // The phone bar's pill and the one between the Duo's pairs are narrow enough to need the
         // narrow pill's fitting rules.

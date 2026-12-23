@@ -313,8 +313,9 @@ final class AddressPill: UIView {
         Pointer.highlight(self)
         // The resting capsule keeps its height, so its host stops growing at the largest
         // non-accessibility size, as Safari's address field does: past it the text overflowed the
-        // capsule and the head truncation left "…Secure — host". The field being typed in is not
-        // capped: what the user types keeps their text size, and the field scrolls sideways.
+        // capsule and the head truncation left "…Secure — host". The field being typed in grows
+        // further, to the largest size whose line its 44 pt hold (33 pt text, 39 pt lines); past it the
+        // letters were cut at the bottom. It scrolls sideways.
         hostLabel.maximumContentSizeCategory = .extraExtraExtraLarge
 
         hostLabel.font = .preferredFont(forTextStyle: .body)
@@ -337,7 +338,8 @@ final class AddressPill: UIView {
         textField.attributedPlaceholder = NSAttributedString(
             string: PillWords.placeholder, attributes: [.foregroundColor: Palette.placeholderInk]
         )
-        textField.font = .preferredFont(forTextStyle: .body)
+        textField.maximumContentSizeCategory = .accessibilityLarge
+        textField.font = .preferredFont(forTextStyle: .body, compatibleWith: textField.traitCollection)
         textField.adjustsFontForContentSizeCategory = true
         textField.textColor = Palette.textPrimary
         textField.keyboardType = .webSearch
@@ -2501,7 +2503,7 @@ final class AddressPill: UIView {
         drawnInset = inset
         setNeedsLayout()
         hostLabel.font = .preferredFont(forTextStyle: hostStyle)
-        textField.font = .preferredFont(forTextStyle: hostStyle)
+        textField.font = .preferredFont(forTextStyle: hostStyle, compatibleWith: textField.traitCollection)
         let end = compact ? CGFloat(FixedChoices.compactPillEndInset) : Spacing.l
         if hostLeading.constant != end { hostLeading.constant = end }
         applyReloadRoom()

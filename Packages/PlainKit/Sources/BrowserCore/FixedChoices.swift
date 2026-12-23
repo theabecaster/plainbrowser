@@ -1333,7 +1333,8 @@ public enum FixedChoices {
     /// `topBarPillCenteredMinWidth` for the open field: at least this wide before the sheet around
     /// it and Cancel leaves the middle. Only the narrow page feels it (the Duo upright, where the
     /// centered sheet is 405 pt, a phone's width, and the field 320); on its side the field has its
-    /// full 560. At 440 the upright field alone goes back to growing off the middle.
+    /// full 560. At 440 the upright field alone goes back to growing off the middle. At the
+    /// accessibility text sizes the field's full width comes first instead (`arrangeTopBar`).
     public static let topBarFieldCenteredMinWidth: Double = 280
     /// The top bar's address while reading, relative to its resting size: the pill's text
     /// (Body, 17 pt by default) shrinks into the collapsed band's host (13 pt, Footnote's size),

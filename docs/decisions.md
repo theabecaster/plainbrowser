@@ -21039,6 +21039,10 @@ and to decide on data. The lead chose B2 (docs/research/duo-bar-composition.md h
   field at its full 560; upright 132 to 537 of 669, where the clock's room starts, and the field is 320
   (it was 448, with the sheet 65 pt off the middle). The upright width can go back alone:
   `FixedChoices.topBarFieldCenteredMinWidth` at 440.
+- **At the accessibility text sizes the open field's full width comes before the middle** (lead, 2026-12-23):
+  upright the sheet runs from the page's edge to the clock, as before, or its rows end in "…" sooner.
+- **The text being typed grows to 33 pt** (`accessibilityLarge`), what the 44 pt field holds. Uncapped, its
+  letters were cut at the bottom at the two largest sizes.
 - **Beside the side pane** the pill takes the room between its neighbours, 6 pt from each, at every
   width of the pane, and does not hold on to a middle. Held in the middle of the page it left 94 pt empty
   before New Tab (design lead, 2026-12-23: a hole, which the owner had ruled out). On its side Back,

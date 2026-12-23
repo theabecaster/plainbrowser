@@ -61,11 +61,21 @@ final class GestureTests: XCTestCase {
         try keyRightAfterABarSwipe(app, handOffWaits: true)
     }
 
-    private func keyRightAfterABarSwipe(_ app: XCUIApplication, handOffWaits: Bool = false) throws {
+    /// The keyboard connects only after the swipe: the browser held the keys through it, for want of
+    /// one, and the page now on screen takes them as it connects.
+    func testAKeyboardConnectedAfterABarSwipeGivesThePageOnScreenTheKeys() throws {
+        let app = try launch(["-PlainTestKeyboardConnects"])
+        try keyRightAfterABarSwipe(app, connectsAfter: true)
+    }
+
+    /// The keyboard is connected before the swipe, or with `connectsAfter` between it and the key.
+    private func keyRightAfterABarSwipe(_ app: XCUIApplication, handOffWaits: Bool = false, connectsAfter: Bool = false) throws {
         // Not a path /key-count starts: the field would complete that address to the one visited.
         app.go(to: server.address("/tally"), heading: "Key Count Two")
         // Without one the browser keeps the keys, by design, and the rest would say nothing.
-        XCTAssertTrue(app.waitForNote("hardwareKeyboard", after: 0, timeout: 5), "no hardware keyboard stands in: the test's setup, not the hand-off")
+        if !connectsAfter {
+            XCTAssertTrue(app.waitForNote("hardwareKeyboard", after: 0, timeout: 5), "no hardware keyboard stands in: the test's setup, not the hand-off")
+        }
         app.openTabsMenu()
         let newTab = app.buttons["menu.newTab"]
         XCTAssertTrue(newTab.waitFor(timeout: 3))
@@ -77,9 +87,13 @@ final class GestureTests: XCTestCase {
         pill.swipeRight(velocity: .fast)
         XCTAssertTrue(app.webViews.staticTexts["Key Count Two"].firstMatch.waitFor(timeout: 3),
                       "the swipe did not bring the first page back")
+        if connectsAfter {
+            XCTAssertEqual(app.noted("keysClaimedByPage"), 0, "no keyboard yet: the browser holds the keys")
+            connectKeyboard(app)
+        }
         let settledBefore = app.noted("keyHandoffBeforeKey") ?? 0
         let onScreenBefore = app.noted("keyToPageOnScreen") ?? 0
-        // At once: no tap on the page first, nothing that would hand it the keys itself.
+        // No tap on the page first, nothing that would hand it the keys itself.
         try app.typeKeyReachingPlain("x", modifierFlags: [])
         if handOffWaits {
             XCTAssertTrue(app.waitForNote("keyHandoffBeforeKey", after: settledBefore, timeout: 3),

@@ -231,6 +231,8 @@ public enum InAppNoticeRules {
             // asks for it. Its own message's words, checked by the app's engine, or "New message"
             // under the chat's name: never another message's words.
             guard let chat = app.chat, !chat.isBlocked, app.message != .over else { return nil }
+            // A push that names no message: only a chat with something unread has a new one.
+            guard push.seq != nil || chat.unread > 0 else { return nil }
             notice.body = NotificationChoices.genericBody
             if case let .message(id, line, carriesMedia) = app.message {
                 notice.push.made = NotificationRows.Made(messageID: id, carriesMedia: carriesMedia)

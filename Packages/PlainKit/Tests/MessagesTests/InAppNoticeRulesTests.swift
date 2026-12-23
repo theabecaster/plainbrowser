@@ -97,6 +97,10 @@ import Testing
         #expect(unopened(.over, chat: known()) == nil)
         #expect(unopened(.missing, chat: known(blocked: true)) == nil)
         #expect(unopened(.missing, chat: nil) == nil)
+        // It names no message: only while something is unread.
+        let unnamed = push(body: NotificationChoices.genericBody)
+        #expect(InAppNoticeRules.notice(for: unnamed, app: .init(account: "me", conversation: chat, chat: known(unread: 0))) == nil)
+        #expect(InAppNoticeRules.notice(for: unnamed, app: .init(account: "me", conversation: chat, chat: known()))?.body == NotificationChoices.genericBody)
     }
 
     /// A hidden message or Hide Media holds back only the message it is about, and never lets go

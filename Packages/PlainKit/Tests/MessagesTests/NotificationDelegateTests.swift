@@ -287,6 +287,12 @@ import UserNotifications
         #expect(await Self.willPresent(delegate, again).map(\.options) == [0])
         try await eventually("the next") { await MainActor.run { card.notices.count == 3 } }
         #expect(card.notices.last?.body == "Its line" && card.notices.last?.isLate == false)
+        // Read or unsent meanwhile, with others in the chat still unread: it goes.
+        let shown = try #require(card.notices.last)
+        #expect(delegate.inAppStanding(shown) == .unread)
+        store = .over
+        try await eventually("it goes") { await MainActor.run { delegate.inAppStanding(shown) == .over } }
+        #expect(card.notices.count == 3)
     }
 
     // MARK: Calling as the system does

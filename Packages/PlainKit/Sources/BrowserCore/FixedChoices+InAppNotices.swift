@@ -21,9 +21,9 @@ extension FixedChoices {
     public static let inAppNoticeCheck: TimeInterval = 0.25
     /// How long an unopened push waits for the app to have its message.
     public static let inAppNoticeMessageWait: TimeInterval = 2
-    /// How long after that its words may still take the place of "New message": as long as one
-    /// that waited for its turn can be up.
-    public static let inAppNoticeLateWords: TimeInterval = 12
+    /// How long its message is followed after that, for its late words, a read or an unsend: as
+    /// long as one that waited for its turn or the caret can be up.
+    public static let inAppNoticeFollowed: TimeInterval = 40
     /// The widest the card gets: a phone's width, so it reads the same on an iPad.
     public static let inAppNoticeMaxWidth: Double = 420
     /// The first notice waits this long for the sticker's pipelines, out of sight: a second's

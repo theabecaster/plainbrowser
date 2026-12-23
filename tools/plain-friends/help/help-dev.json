@@ -15590,6 +15590,11 @@
      "kind": "Fixed",
      "article": "address-suggestions",
      "text": "The address bar opens in one smooth movement when you tap it, without a stutter as the keyboard comes up."
+    },
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "The Messages button fills in the same larger circle as Dictate and Browse for Me, and each gives a light tap as it turns on."
     }
    ]
   },

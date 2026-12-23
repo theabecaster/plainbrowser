@@ -158,7 +158,6 @@ import UniformTypeIdentifiers
         func viewerTile(for item: MediaViewerItem) -> ChatMediaTile? { nil }
         func viewerHide(_ item: MediaViewerItem?) {}
         func viewerFile(for item: MediaViewerItem) -> URL? { now }
-        func viewerSay(_ text: String) {}
         func viewerSetChrome(visible: Bool) {}
     }
 
@@ -237,7 +236,8 @@ import UniformTypeIdentifiers
         defer { window.isHidden = true }
         try page(viewer).playForTest()
         await wait("Play is back", viewer) { (try? page(viewer).playShownForTest) == true && (try? page(viewer).isPlaying) == false }
-        #expect(viewer.view.subviews.contains { ($0 as? UILabel)?.text == MessagesWording.couldNotRead })
+        func labels(_ view: UIView) -> [String] { ((view as? UILabel)?.text).map { [$0] } ?? view.subviews.flatMap(labels) }
+        #expect(labels(viewer.view).contains(MessagesWording.couldNotRead), "\(labels(viewer.view))")
     }
 }
 #endif

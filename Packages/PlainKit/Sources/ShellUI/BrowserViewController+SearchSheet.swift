@@ -21,6 +21,8 @@ final class SearchSheetUIState: NSObject, UIGestureRecognizerDelegate {
     /// The pill is laid out as the open sheet's field (and the sheet is in the view): from the
     /// first frame of an open to the last frame of a close.
     var isLaidOutOpen = false
+    /// The middle of the open search's card.
+    var panelMidX: CGFloat?
     /// The resting pill's frame, in the root view: where the field comes from and goes back to.
     /// Nil until the resting layout was seen (a launch straight into search).
     var rest: CGRect?
@@ -115,6 +117,7 @@ extension BrowserViewController {
             ui.isLaidOutOpen = true
             ui.driver.jump(to: 0)
             updatePillRestConstraint()
+            placeLowToast()
             view.setNeedsLayout()
             // Before the first frame of the motion: the field, the card and the rows in place.
             if view.window != nil {
@@ -159,6 +162,7 @@ extension BrowserViewController {
         // Where the pill will rest now: the page, the bar's shape or the screen may have changed
         // while the sheet was open.
         measureRestingPill()
+        placeLowToast()
         let velocity = ui.releaseVelocity
         ui.releaseVelocity = nil
         driveSearchSheet(to: 0, animated: true, velocity: velocity)
@@ -231,6 +235,8 @@ extension BrowserViewController {
         sheet.setProgress(0)
         sheet.endFades()
         sheet.isHidden = true
+        // One that stays (a closed account) comes back over the page.
+        showPendingToast()
         // The next open starts from an empty list: its rows are there on its first frame, with
         // nothing of this search to crossfade from.
         sheet.clear()
@@ -241,6 +247,7 @@ extension BrowserViewController {
         buttonBar.transform = .identity
         // The resting layout as measured, so nothing moves in this frame.
         updatePillRestConstraint()
+        placeLowToast()
         view.setNeedsLayout()
         UIView.performWithoutAnimation {
             view.layoutIfNeeded()
@@ -332,6 +339,8 @@ extension BrowserViewController {
         }
         ui.open = open
         ui.style = placement.style
+        ui.panelMidX = placement.card.midX
+        centerToast()
         sheet.place(placement)
         sheet.layoutIfNeeded()
         applyFocusProgress(ui.driver.value)

@@ -1,5 +1,6 @@
 #if os(iOS)
 import BrowserCore
+import DesignSystem
 import Foundation
 @testable import ShellUI
 import Storage
@@ -7,7 +8,7 @@ import Testing
 import UIKit
 
 /// The toast and the Page Appearance card stand in the middle of the page under a top bar, whose
-/// pill does not (owner, iPhone Duo's inner screen, 2026-12-22), and over the pill on a phone.
+/// pill does not (owner, iPhone Duo's inner screen, 2026-12-22), and on a phone.
 @MainActor
 @Suite(.serialized)
 struct OverlayCenteringTests {
@@ -155,9 +156,51 @@ struct OverlayCenteringTests {
             #expect(browser.duo.top.overlayOnLane.isActive == wide)
             let (toast, card) = Self.showBoth(browser)
             let middle = wide ? 951 / 2 : browser.pill.center.x
-            #expect(abs(toast.midX - middle) <= 0.5)
+            #expect(abs(toast.midX - browser.view.bounds.midX) <= 0.5, "the page's middle, on every screen")
             #expect(abs(card.midX - middle) <= 0.5)
         }
+    }
+
+    /// Over the open search a toast is low, clear of the field and the first rows under it, and
+    /// back above the pill once the search closes.
+    @Test func lowOverTheOpenSearchOnAPhone() throws {
+        let (browser, window) = try Self.host(CGSize(width: 375, height: 667), wide: false)
+        defer { Self.tearDown(browser, in: window) }
+        let rest = browser.pill.frame
+        browser.openSearchSheet(animated: false)
+        let toast = browser.tabsUI.toast
+        toast.show("Tab closed", button: "Reopen")
+        browser.view.layoutIfNeeded()
+        #expect(browser.pill.frame.maxY < rest.minY - 200, "the field stands high, or this proves nothing")
+        #expect(abs(toast.frame.maxY - (rest.minY - Spacing.s)) <= 0.5, "no keyboard here: above the resting pill")
+        browser.closeSearchSheet(animated: false)
+        browser.view.layoutIfNeeded()
+        #expect(abs(toast.frame.maxY - (browser.pill.frame.minY - Spacing.s)) <= 0.5)
+        toast.hide(animated: false)
+        #expect(browser.duo.top.toastOverPill.isActive)
+        #expect(browser.duo.top.toastLow?.isActive != true, "nothing is tied to the keyboard at rest")
+    }
+
+    /// Under a top bar the open search's panel makes room for the status items: the toast is in the
+    /// panel's middle, and in the page's once the search closes.
+    @Test(arguments: [CGSize(width: 669, height: 951), CGSize(width: 951, height: 669)])
+    func inTheMiddleOfTheOpenSearchPanel(_ size: CGSize) throws {
+        BrowserViewController.debugStatusCorner = CGRect(x: size.width - 124, y: 26, width: 124, height: 44)
+        defer { BrowserViewController.debugStatusCorner = nil }
+        let (browser, window) = try Self.host(size, wide: true)
+        defer { Self.tearDown(browser, in: window) }
+        browser.openSearchSheet(animated: false)
+        browser.tabsUI.toast.show("Tab closed", button: "Reopen")
+        for _ in 0..<2 {
+            browser.view.setNeedsLayout()
+            browser.view.layoutIfNeeded()
+        }
+        let panel = browser.sheet.card.frame
+        #expect(abs(panel.midX - size.width / 2) > 5, "the panel is off the middle, or this proves nothing")
+        #expect(abs(browser.tabsUI.toast.center.x - panel.midX) <= 0.5)
+        browser.closeSearchSheet(animated: false)
+        browser.view.layoutIfNeeded()
+        #expect(abs(browser.tabsUI.toast.center.x - size.width / 2) <= 0.5)
     }
 
     private static func showBoth(_ browser: BrowserViewController) -> (toast: CGRect, card: CGRect) {
@@ -213,6 +256,9 @@ struct OverlayCenteringTests {
         window.makeKeyAndVisible()
         browser.view.semanticContentAttribute = direction
         resize(browser, window, to: size, wide: wide)
+        // It starts in search, whose panel would take the toast's middle.
+        browser.closeSearchSheet(animated: false)
+        browser.view.layoutIfNeeded()
         return (browser, window)
     }
 

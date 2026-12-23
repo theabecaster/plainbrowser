@@ -1294,7 +1294,6 @@ private final class StubViewerSource: MediaViewerSource {
     func viewerTile(for item: MediaViewerItem) -> ChatMediaTile? { nil }
     func viewerHide(_ item: MediaViewerItem?) {}
     func viewerFile(for item: MediaViewerItem) -> URL? { nil }
-    func viewerSay(_ text: String) {}
     func viewerSetChrome(visible: Bool) {}
 }
 

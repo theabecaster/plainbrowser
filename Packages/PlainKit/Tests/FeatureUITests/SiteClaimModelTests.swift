@@ -1,5 +1,6 @@
 #if os(iOS)
 import BrowserCore
+import DesignSystem
 @testable import FeatureUI
 import Foundation
 import Messages
@@ -273,7 +274,7 @@ import Testing
         await settle { model.isIdleForTesting }
         let back = try #require(model.threads.first { $0.id == thread.id })
         #expect(back.isExpanded && back.replies.map(\.id) == replies && model.hiddenCount == 3)
-        #expect(model.toast == SiteCommentsWording.couldNotHide)
+        #expect(model.toast == Toast.line(SiteCommentsWording.couldNotHide))
     }
 
     /// Two pins at once: the server hears them in order.

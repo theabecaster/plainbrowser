@@ -215,7 +215,7 @@ enum SiteCommentsWording {
     static let couldNotPin = String(localized: "Couldn't pin.")
     static let couldNotChange = String(localized: "Couldn't change that.")
 
-    static let reported = String(localized: "Report sent. Thank you.")
+    static let reported = String(localized: "Report sent")
     static let empty = String(localized: "No comments yet.")
     static let field = String(localized: "Add a comment")
     static let posting = String(localized: "Posting…")

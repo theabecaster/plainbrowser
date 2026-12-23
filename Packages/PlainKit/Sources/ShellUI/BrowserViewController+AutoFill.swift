@@ -509,9 +509,10 @@ extension BrowserViewController {
             guard let self else { return }
             Signposts.signposter.emitEvent(Signposts.autoFillSave, "\(saved ? "saved" : "failed", privacy: .public)")
             // The save shows nowhere else on screen: the toast says where it went.
-            showToastWhenFree { [weak self] in
+            showToastWhenFree(isFailure: !saved) { [weak self] in
                 self?.tabsUI.toast.show(
-                    saved ? AutoFillRules.savedMessage : AutoFillRules.saveFailedMessage, haptic: saved ? .success : .failed
+                    saved ? AutoFillRules.savedMessage : AutoFillRules.saveFailedMessage, haptic: saved ? .success : .failed,
+                    duration: saved ? FixedChoices.toastDuration : FixedChoices.toastInstructionDuration
                 )
             }
         }

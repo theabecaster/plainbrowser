@@ -27,8 +27,6 @@ protocol MediaViewerSource: AnyObject {
     /// Where `item`'s file is now. An own photo or video on its way is made smaller first, and its
     /// smaller file takes the picked one's place: a path from the opening can be gone by the tap.
     func viewerFile(for item: MediaViewerItem) -> URL?
-    /// One quiet line (Save's outcome).
-    func viewerSay(_ text: String)
     /// The conversation's own chrome (header, composer) leaves while the viewer's shows: two
     /// sets of controls never show at once (ui-motion §4.1, step 4).
     func viewerSetChrome(visible: Bool)
@@ -624,13 +622,9 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
                 file, video: video, allowed: { [weak self] in await self?.saveAllowed(item) ?? false }, now: { [weak self] in self?.file(of: item) }
             )
             guard let self else { return }
-            if saved {
-                Haptic.success.play(in: self.view)
-                self.say(MessagesWording.saved)
-            } else {
-                Haptic.failed.play(in: self.view)
-                self.say(MessagesWording.couldNotSave)
-            }
+            (saved ? Haptic.success : Haptic.failed).play(in: self.view)
+            self.toast.place(in: self.view, above: self.view.safeAreaLayoutGuide.bottomAnchor)
+            self.toast.show(MediaSaving.toast(saved: saved))
         }
     }
 
@@ -656,30 +650,13 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     }
     #endif
 
-    /// One line over the viewer's foot, gone by itself.
+    /// One line over the viewer's foot.
     fileprivate func say(_ text: String) {
-        let label = PaddedLabel()
-        label.text = text
-        label.font = .preferredFont(forTextStyle: .footnote)
-        label.textColor = Palette.ink
-        label.backgroundColor = Palette.paperCard
-        label.insets = UIEdgeInsets(top: 8, left: 14, bottom: 8, right: 14)
-        label.numberOfLines = 2
-        label.textAlignment = .center
-        label.layer.cornerRadius = 16
-        label.clipsToBounds = true
-        let size = label.sizeThatFits(CGSize(width: view.bounds.width - 48, height: 100))
-        label.frame = CGRect(
-            x: view.bounds.midX - size.width / 2, y: view.bounds.maxY - view.safeAreaInsets.bottom - size.height - Spacing.l,
-            width: size.width, height: size.height
-        )
-        label.alpha = 0
-        view.addSubview(label)
-        UIAccessibility.post(notification: .announcement, argument: text)
-        UIView.animate(withDuration: Motion.crossfadeDuration, animations: { label.alpha = 1 }, completion: { _ in
-            UIView.animate(withDuration: Motion.crossfadeDuration, delay: 2, animations: { label.alpha = 0 }, completion: { _ in label.removeFromSuperview() })
-        })
+        toast.place(in: view, above: view.safeAreaLayoutGuide.bottomAnchor)
+        toast.show(Toast(text))
     }
+
+    private lazy var toast = ToastView()
 
     // MARK: Swipe down to close (ui-motion §4.1, rule 7)
 

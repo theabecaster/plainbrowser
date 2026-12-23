@@ -191,13 +191,12 @@ final class CardsArchiveTests: XCTestCase {
         // The pass runs once the settings are in.
         Thread.sleep(forTimeInterval: 2)
         _ = openGallery(app)
-        let notice = app.otherElements["archiveNotice"]
+        let notice = app.buttons["archiveNotice.show"]
         XCTAssertTrue(notice.waitFor(timeout: 3), "the switcher says the pass archived tabs")
         XCTAssertTrue(app.staticTexts["2 tabs archived"].exists, "it counts the two idle tabs")
         keep("archive-notice")
-        let show = app.buttons["archiveNotice.show"]
-        XCTAssertTrue(show.isHittable)
-        show.tap()
+        XCTAssertTrue(notice.isHittable)
+        notice.tap()
         let sheet = app.otherElements["archiveSheet"]
         XCTAssertTrue(sheet.waitFor(timeout: 4), "Show opens Archived Tabs")
         // The sheet shows before its rows: they load from the database in the view's task.
@@ -216,7 +215,7 @@ final class CardsArchiveTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
         keep("archive-second-open")
         // A faded view can stay in the accessibility tree: what counts is that none shows.
-        let text = app.staticTexts["archiveNotice.text"]
+        let text = app.staticTexts["2 tabs archived"]
         XCTAssertFalse(text.exists && text.isHittable, "the notice shows once per pass")
     }
 

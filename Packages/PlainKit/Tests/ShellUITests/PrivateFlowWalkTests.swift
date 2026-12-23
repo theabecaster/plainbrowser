@@ -109,6 +109,22 @@ struct PrivateFlowWalkTests {
         #expect(widths.count == 2 && widths.allSatisfy { $0 < strip.view.bounds.width / 2 }, "\(widths)")
     }
 
+    /// The phone bar's New Tab is More's first place, and first in the menu More's hold opens: both
+    /// are there with no tabs.
+    @Test(arguments: [false, true])
+    func thePhoneBarHasNewTabWithNoTabs(isPrivate: Bool) async throws {
+        let (browser, window) = try await Self.makeHost(width: .phone, layout: .above)
+        defer { Self.tearDown(browser, in: window) }
+        browser.openNewTab(private: isPrivate)
+        await Self.rest(browser)
+        browser.closeTab(try #require(browser.currentTab), offer: .toast)
+        await Self.rest(browser)
+        #expect(Self.open(browser, isPrivate).isEmpty && browser.showsPrivateMode == isPrivate)
+        #expect(browser.newTabItemForMore(browser.currentRules()).count == 1)
+        let more = browser.buttonBar.button(.more)
+        #expect(more.alpha == 1 && more.isEnabled && more.menu != nil)
+    }
+
     /// With the tabs at the side the bar has no New Tab: the sidebar's own is there with no tabs, in
     /// both modes, and adds one with each press. Hidden, the sidebar is one tap away, as with tabs.
     @Test(arguments: [false, true])

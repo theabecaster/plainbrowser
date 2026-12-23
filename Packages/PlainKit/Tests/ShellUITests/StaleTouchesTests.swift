@@ -212,6 +212,34 @@ import UIKit.UIGestureRecognizerSubclass
         #expect(!off.isEnabled, "one turned off stays off")
     }
 
+    /// The line a freeze leaves: what is held over the finger, active ones first, by name; nothing
+    /// from beside it, nothing at rest, and no line when nothing is held.
+    @Test func theLineNamesWhatIsHeldOverTheFinger() {
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 300))
+        let root = UIView(), leaf = UIView(), beside = UIView()
+        window.addSubview(root)
+        root.addSubview(leaf)
+        root.addSubview(beside)
+        let swipe = Probe(), idle = Probe(), over = Probe(), other = Probe()
+        swipe.name = "Reader back"
+        swipe.fake = .changed
+        over.fake = .failed
+        over.touches = 1
+        other.fake = .changed
+        root.addGestureRecognizer(swipe)
+        leaf.addGestureRecognizer(idle)
+        leaf.addGestureRecognizer(over)
+        beside.addGestureRecognizer(other)
+        let held = StaleTouches.heldGestures(over: leaf)
+        #expect(held == [over, swipe])
+        #expect(StaleTouches.heldLine(held, silence: nil)
+            == "touch down over a held touch: no older finger; 2 held: Probe \"Reader back\" on UIView, state 2; Probe on UIView, state 5")
+        #expect(StaleTouches.heldLine([], silence: nil) == nil)
+        #expect(StaleTouches.heldLine([], silence: 2) == nil, "a second finger soon after the first")
+        #expect(StaleTouches.heldLine([], silence: 30)
+            == "touch down over a held touch: an older finger silent for over 10 s; no gesture held")
+    }
+
     private final class HoverProbe: UIHoverGestureRecognizer {
         var switched: (Bool) -> Void = { _ in }
         override var state: UIGestureRecognizer.State { get { .changed } set {} }
@@ -221,6 +249,8 @@ import UIKit.UIGestureRecognizerSubclass
     private final class Probe: UIGestureRecognizer {
         var fake: UIGestureRecognizer.State = .possible
         var switches: [Bool] = []
+        var touches = 0
+        override var numberOfTouches: Int { touches }
         override var state: UIGestureRecognizer.State { get { fake } set { fake = newValue } }
         override var isEnabled: Bool { didSet { switches.append(isEnabled) } }
     }

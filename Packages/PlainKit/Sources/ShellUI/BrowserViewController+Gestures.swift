@@ -16,6 +16,7 @@ extension BrowserViewController {
     func installGestures() {
         let delegate = PinchToSummarize(browser: self)
         let pinch = UIPinchGestureRecognizer(target: delegate, action: #selector(PinchToSummarize.pinched(_:)))
+        pinch.name = "pinch to summarize"
         pinch.delegate = delegate
         // It only watches: WebKit's own pinch zoom gets every touch, as before.
         pinch.cancelsTouchesInView = false

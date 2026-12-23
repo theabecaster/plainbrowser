@@ -621,8 +621,10 @@ final class GestureTests: XCTestCase {
             withVelocity: .slow, thenHoldForDuration: 0.4
         )
         XCTAssertTrue(app.waitForNote("swipeEndLost", after: 0, timeout: 5), "the swipe's end reached the app")
+        let lines = app.noted("heldTouch") ?? 0
         checkBarWorks(app, "the bar beside the frozen Reader")
         checkScroll(of: line, at: CGVector(dx: 0.6, dy: 0.65), in: window, moves: false, "Reader, frozen")
+        XCTAssertTrue(app.waitForNote("heldTouch", after: lines, timeout: 3), "a touch over the held one writes the log line")
         leaveAndSettle(app)
         checkBarWorks(app, "the bar after the return")
         checkScroll(of: line, at: CGVector(dx: 0.6, dy: 0.65), in: window, moves: true, "Reader after the return")

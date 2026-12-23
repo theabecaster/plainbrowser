@@ -527,6 +527,77 @@ public final class EmptyTabView: UIView {
     }
 }
 
+// MARK: - Pressed into the paper
+
+extension EmptyTabView {
+    /// The smallest mark whose imprint still reads as one.
+    static let smallestImprint: CGFloat = 80
+
+    /// The start screen as `StartRelief` presses it, laid out as it is now. Nil where it plays the
+    /// plain motion instead: an offer or a turned or small mark, accessibility text, flat paper
+    /// (Increase Contrast, Reduce Transparency).
+    func reliefScene() -> StartRelief.Scene? {
+        let traits = traitCollection
+        guard offer == nil, buttonTitle != nil, mark.isUpright, mark.bounds.width >= Self.smallestImprint,
+              !traits.preferredContentSizeCategory.isAccessibilityCategory,
+              traits.accessibilityContrast != .high, !UIAccessibility.isReduceTransparencyEnabled,
+              let look = reliefLook else { return nil }
+        let scale = traits.displayScale > 0 ? traits.displayScale : 3
+        var shapes: [StartReliefMotion.Part: StartRelief.Shape] = [:]
+        shapes[.mark] = StartRelief.Shape(
+            art: .init(frame: mark.convert(mark.bounds, to: self), stamps: mark.reliefStamps, wall: .mark), tracks: mark.reliefTracks
+        )
+        let search = button.convert(button.bounds, to: self)
+        let capsule = UIBezierPath(roundedRect: button.bounds, cornerRadius: button.bounds.height / 2).cgPath
+        let inner = search.insetBy(dx: 5, dy: 5)
+        var searchTracks = [StartRelief.Track.color(button.layer, rank: 0.6)]
+        if let title = button.titleLabel { searchTracks.append(StartRelief.Track(layer: title.layer) { $0.words }) }
+        shapes[.button] = StartRelief.Shape(
+            art: .init(frame: search, stamps: [.fill(capsule, level: 1)], wall: .button), tracks: searchTracks,
+            fill: (UIBezierPath(roundedRect: inner, cornerRadius: inner.height / 2).cgPath, Palette.accent.resolvedColor(with: traits).cgColor)
+        )
+        var captions: [CALayer] = [], names: [String] = []
+        if !shortcutRow.isHidden, let row = reliefSymbols(scale: scale) {
+            shapes[.shortcuts] = row.shape
+            captions = row.captions
+            names = row.names
+        }
+        let frames = shapes.sorted { $0.key.rawValue < $1.key.rawValue }.map { "\($0.value.art.frame)" }
+        return StartRelief.Scene(
+            shapes: shapes, words: [.sentence: [label.layer, privateTitle.layer], .captions: captions], look: look, scale: scale,
+            key: ([isPrivate ? "private" : "\(traits.userInterfaceStyle.rawValue)", "\(scale)", "\(traits.legibilityWeight.rawValue)"] + frames + names).joined(separator: "|")
+        )
+    }
+
+    private var reliefLook: StartReliefArt.Look? {
+        // Private's own paper comes with its own look.
+        isPrivate ? nil : traitCollection.userInterfaceStyle == .dark ? .night : .day
+    }
+
+    /// The shortcuts' symbols as one shape: their picture, drawn here once.
+    private func reliefSymbols(scale: CGFloat) -> (shape: StartRelief.Shape, captions: [CALayer], names: [String])? {
+        let items = shortcutRow.arrangedSubviews.compactMap { $0 as? UIButton }
+        let symbols = items.compactMap { item in item.imageView.map { ($0, $0.convert($0.bounds, to: self)) } }.filter { !$0.1.isEmpty }
+        guard let first = symbols.first else { return nil }
+        let box = symbols.reduce(first.1) { $0.union($1.1) }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = false
+        let ink = UIGraphicsImageRenderer(size: box.size, format: format).image { _ in
+            for (view, frame) in symbols { view.image?.draw(in: frame.offsetBy(dx: -box.minX, dy: -box.minY)) }
+        }
+        guard let picture = ink.cgImage else { return nil }
+        let captions = items.flatMap { item in item.subviews.filter { $0 !== item.imageView }.map(\.layer) }
+        return (
+            StartRelief.Shape(
+                art: .init(frame: box, stamps: [.ink(picture)], wall: .symbols),
+                tracks: symbols.map { .color($0.0.layer, rank: 0.9) }
+            ),
+            captions, items.map { "\($0.accessibilityIdentifier ?? "")" }
+        )
+    }
+}
+
 /// A start screen shortcut that can wear a red count at its symbol's top trailing corner.
 private final class ShortcutButton: UIButton {
     private var badge: UnreadCountBadge?

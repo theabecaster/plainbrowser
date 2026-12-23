@@ -1,16 +1,11 @@
+import DesignSystem
+
 /// What the splash's renderer and the Passport card's turn share (below). The light is plain text,
 /// so the splash's shader source, which uses it, is the same on every platform.
 nonisolated enum PaperMetal {
-    /// The dive's light on paper whose unit normal is `n`: top left, in front; ambient and diffuse
-    /// normalized so flat paper facing the viewer gets exactly 1, so a still frame is its picture.
-    /// Declares `L`, `ka`, `kd` and `lit`. Interpolated into the dive's shader where the dive had
-    /// these four lines, byte for byte.
-    static let lightSource = """
-        float3 L = normalize(float3(-0.35, -0.55, 0.75));     // top left, in front
-        const float ka = 0.55, kd = 0.45;
-        // Normalized so the flat sheet gets exactly 1.
-        float lit = (ka + kd * max(dot(n, L), 0.0)) / (ka + kd * L.z);
-    """
+    /// The dive's light on paper whose unit normal is `n` (`PaperLight`, shared with pictures made
+    /// ahead on the CPU).
+    static let lightSource = PaperLight.source
 }
 
 #if canImport(UIKit)

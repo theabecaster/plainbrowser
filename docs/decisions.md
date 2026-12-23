@@ -20633,3 +20633,7 @@ is the answer.
 - **`pageIsCoveredForItsBar` keeps its outer half.** A menu held open on Back while a notification
   opens Messages can still pick a page, and that page must come into view.
 - The tabs menu's tip never points at a Tabs that rests.
+- **Messages stays in the bar the keyboard shortens.** Since 388870b22 its priority went up only as
+  Messages opened, and the system's bar ranks its items only as they are put in: it went to the
+  overflow, on dev too. The items are now taken out and put in again when the priority changes
+  (setting the same items again does nothing). A fast run of taps on Messages loses none.

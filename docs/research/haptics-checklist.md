@@ -112,6 +112,6 @@ two-hit pattern. A *bump* is a faint soft impact, at most one a second.
 
 ## In-app notices (in-app-notices lane, 2026-12-22)
 
-- [ ] A message arrives while you read a page: one light tap as the card comes. Three more from the same chat: nothing.
-- [ ] Push the card up slowly: one firm tap at the point, a tick if you come back, silence when it leaves. A quick flick: one firm tap.
-- [ ] Hold the card: one firm tap as the chat opens, nothing more when you let go.
+- [ ] A message arrives while you read a page: a soft tap as the sticker touches and a light, crisp one as its last corner sticks. Three more from the same chat: nothing.
+- [ ] Push the sticker up slowly: one firm tap at the point, a tick if you come back, silence when it leaves. A quick flick: one soft tap.
+- [ ] Hold the sticker: one firm tap as the chat opens, nothing more when you let go.

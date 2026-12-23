@@ -59,7 +59,7 @@ The push path decides, once. The card reads the notification iOS hands the app a
 | Notifications off for Plain, or Deliver Quietly | No: same answer the person gave the push |
 | Several windows | Only the active one with the keys |
 
-**Behaviour.** Under the clock, or under the top band where the controls are on top (iPad, unfolded Duo), in the middle of the page: beside a side pane or a sidebar, of what is left for it. At most 420 pt wide. 4 s, 6 s for a second line, 12 s with VoiceOver or Switch Control; the time stops under a finger or VoiceOver's focus. A chat's next message changes its card in place. Another chat's card follows after 2.5 s; two wait at most, and the unread mark has the rest. Anything delivered before the person came back to Plain is the unread mark's.
+**Behaviour.** A sticker put on the page (below), under the clock, or under the top band where the controls are on top (iPad, unfolded Duo), in the middle of the page: beside a side pane or a sidebar, of what is left for it. At most 420 pt wide. 4 s, 6 s for a second line, 12 s with VoiceOver or Switch Control; the time stops under a finger or VoiceOver's focus. A chat's next message changes its card in place. Another chat's card follows after 2.5 s; two wait at most, and the unread mark has the rest. Anything delivered before the person came back to Plain is the unread mark's.
 
 | Hand | Result |
 |---|---|
@@ -72,19 +72,17 @@ The push path decides, once. The card reads the notification iOS hands the app a
 
 | Moment | Token | Why |
 |---|---|---|
-| Arrives | `tap`, only if its push would have sounded | The push rules already make a run of messages sound once |
-| Finger down | None | The tilt answers |
+| Put on | A `HapticFigure` of two: soft and firm as its first edge touches, rigid and light as its last corner sticks. Only if its push would have sounded. While a toast is speaking, one `tap` once it has finished | The push rules already make a run of messages sound once |
+| Finger down | None | It gives under the finger |
+| Flicked off before the point | `close` | It peels off, once |
+| Falls off by itself | None | Nobody touched it, and a phone on a table must not tap |
 | Hold opens; pull or push passes its point | `threshold` | A new outcome under the finger |
 | Back over the point | `selection` | As every gesture in Plain |
 | Let go | None | The threshold already said it |
 | Reply sent, reaction | The chat's own | Same screen |
 | Sound | Never | Plain is silent in front today, and a card in view does not need one |
 
-**The 3D.** Transforms, opacities and one flat layer of light that the render server draws: a perspective, a hinge at the top edge, a tilt of up to 7 degrees toward the finger and one soft glint. Low Power Mode, a hot phone and Reduce Motion drop the depth; Reduce Motion fades. The sender's picture is decoded off the main thread before the card exists, and the card is drawn once out of sight before it moves, so its first moving frame makes nothing.
-
-**What `PaperMetal`'s light would add: nothing on a flat card.** Its light is one number for each direction the paper faces (ambient 0.55, diffuse 0.45, flat exactly 1). A flat card faces one way, so the whole card has one number: about 0.63 as it swings in at 52 degrees, and within 4% of 1 under a finger. One layer over the card draws exactly that. It would add something only if the card bent, with light changing across it. The cost would be the card's pictures drawn and uploaded for every message, a Metal layer with its multisampled targets, a render thread and display link, and a hand-over to the live view at both ends. Choose Metal only if the card must curl. Lane mode-motion also uses Core Animation only, so there is no renderer to share.
-
-**Looks tried**, of which Paper was kept: *Paper* (opaque card, comes down on its hinge), *Glass* (flat, the app's toast material), *Fold* (a note that unfolds; it must first draw itself to a picture on the main thread, so it costs the most as it arrives).
+**Looks tried**, on the way: *Paper* (an opaque card on a hinge, Core Animation), *Glass* (the app's toast material), *Fold* (a note that unfolds) and *Sticker*. The owner saw Paper and Sticker as films and chose Sticker (2026-12-22). Only its code is left.
 
 ## Never two at once with the phone
 
@@ -114,20 +112,23 @@ The push path decides, once. The card reads the notification iOS hands the app a
 | The chat disappears while held | It closes |
 | Wrong tap | Nothing is marked read by the card; only the chat on screen reads |
 
-## The sticker (prototype)
+## The sticker
 
-On its own branch until the owner picks it. The card above stays the version that ships, and shows whenever the sticker cannot: Low Power Mode, a hot phone, Reduce Motion, or its picture not made in time.
+One sheet bent on the GPU (`NoticeStickerMotion`, `NoticeStickerShader`), lit as the splash's paper is. The words are drawn once on the main thread, their paper made on another, and every frame on the renderer's own. It is drawn only while something moves.
 
 | Moment | What happens | Why |
 |---|---|---|
-| Comes | Pressed on in 0.30 s: close and 1 to 2 degrees askew, on the page after 0.14 s, then flat from where it touched outward. Felt as one press in two taps: firm and a little soft on the frame it touches, lighter and sharper as its last edge sticks. Both times come from the press's own curve. Only if its push would have sounded | A hand sticking it there |
+| Comes | Bent, as something just peeled from its backing sheet. The edge where the words begin touches first (0.12 s), the rest is smoothed on along a line that runs to the far side (0.36 s), and the last corner sticks (0.45 s). Its shadow closes in front of the line | How a hand puts one on. The name is down first, so it is read first |
 | Stays | One corner, on the side where the words end, lifts in three short gives. Nothing is drawn between them | It ages without being watched, and the GPU rests |
 | Its time is over | Silent, 0.52 s: the top edge lets go, it swings on its last lower corner, drops and fades. The page has the touches from the first frame | Tape that dried |
 | Finger on it | It gives by about a point, and its age waits | It is stuck to something |
 | Swiped up or aside | Its far edge comes up under the finger; let go early and it lies down again. The threshold ticks are the card's; a flick too quick for them is one light peel (`close`) | Peeling is what one does to a sticker |
 | Pulled down or held | The chat, as on the card | One meaning for each gesture |
-| The phone's haptic engine cannot play (another app's music, no Taptic Engine) | One `tap` at contact, as the card's | The arrival is still felt |
 | Newer words from the same chat | They cross over on the same sticker | A new sticker for each message would be noise |
+| Dark | The same light sticker, a little dimmer | A real one does not turn grey |
+| Reduce Motion | It fades in flat, does not age, and fades out | The words are the point |
+| Increase Contrast | A dark line along its cut | White on a white page has no edge |
+| No Metal, or its picture not made within a second | The same sticker as a still view, faded | Never a message lost for a drawing |
 
 What the photos of real stickers gave (Flickr, through Openverse; studied, none copied): the uncut white border has a thin bright edge toward the light and a dark one away from it; the shadow is a hairline where the sheet is stuck and wide and pale where it stands off; a lifted corner rolls round one line and shades itself; the back is a dull grey, not the front's color; no two lie quite level. Left out on purpose: stains, tears, dirt and creases.
 

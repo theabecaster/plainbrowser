@@ -803,9 +803,8 @@ merged. Where the code had moved on:
 
 | Moment | Haptic | When | Feel | Code | Lane |
 |---|---|---|---|---|---|
-| A card arrives | `.tap`, only if its push would have sounded (a run of messages sounds once) | as it starts to move | light | `BVC+InAppNotices.swift` `arriveInAppNotice` | in-app-notices |
-| Held, or pulled or pushed past 24 pt | `.threshold`; a flick that leaves before the point plays it as it goes | the crossing | medium | `InAppNoticeCard` `lift`, `panned` | in-app-notices |
+| A sticker is put on | `HapticFigure` "noticeSticker", two taps, only if its push would have sounded (a run of messages sounds once). `.tap` under Reduce Motion, and once a speaking toast has finished | 0.12 s in, as its first edge touches; 0.45 s, as its last corner sticks | soft 0.8; rigid 0.45 | `NoticeStickerHaptics`, `BVC+InAppNotices.swift` `speakInAppNotice` | in-app-notices |
+| Held, or pulled or pushed past 24 pt | `.threshold` | the crossing | medium | `InAppNoticeCard` `lift`, `panned` | in-app-notices |
 | Back over the point | `.selection` | the crossing back | tick | same | in-app-notices |
 | Let go, updated in place, leaves by itself | none | | | | in-app-notices |
-| The sticker (prototype) is pressed on, instead of the card's `.tap` | `HapticCue` "noticeSticker", two taps, only if its push would have sounded; one `.tap` when the engine cannot play | contact (0.14 s in), then the last edge sticking, from the press's curve | 0.7 at sharpness 0.35; 0.4 at 0.75 | `NoticeStickerHaptics`, `NoticeStickerMotion.lastEdgeSticks` | notice-sticker |
-| The sticker flicked off before the point | `.close` | the release, as it peels off | soft | `InAppNoticeCard` `peeled` | notice-sticker |
+| Flicked off before the point | `.close` | the release, as it peels off | soft | `InAppNoticeCard` `peeled` | in-app-notices |

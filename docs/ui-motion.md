@@ -293,7 +293,7 @@ The rules are `docs/ui-reference.md`, "Haptics". For motion, in short:
 | Nothing to do (Return refused, a swipe with nowhere to go) | `nothingThere` |
 | A held item dragged among others (tab gallery cards, pinned chats) | the system's lift; `selection` per new place; `drop` on landing in a new place, none back home |
 | A celebration | the outcome's haptic (`success`; a stamp pressed in is a `tap`), once, on the frame it lands |
-| The notice's sticker pressed on (prototype) | its own two taps, on the frame it touches and as its last edge sticks (`NoticeStickerHaptics`) |
+| The notice's sticker put on | its own two taps, as its first edge touches and as its last corner sticks (`NoticeStickerHaptics`) |
 | System controls (menus, swipe actions, pickers, toggles) | theirs; never a second |
 
 Never decorative: no haptic for a crossfade, a scroll, a symbol effect or a list insert.

@@ -324,13 +324,15 @@ extension BrowserViewController {
         var wanted: [NSLayoutConstraint] = []
         if let pair {
             let leading = pair == .leading
-            wanted = top.pillRestPlace + [
-                leading ? top.pairLeading : top.pairTrailing, top.pillRestEnd[leading ? 1 : 0], top.pillRestAir[leading ? 0 : 1],
-            ]
+            wanted = top.pillRestPlace
+            wanted.append(leading ? top.pairLeading : top.pairTrailing)
+            wanted.append(top.pillRestEnd[leading ? 1 : 0])
+            wanted.append(top.pillRestAir[leading ? 0 : 1])
             if !open { wanted += top.pillOnRest }
         }
-        let all: [NSLayoutConstraint] = top.pillRestPlace + [top.pairLeading, top.pairTrailing]
-            + top.pillRestEnd + top.pillRestAir + top.pillOnRest
+        // One step at a time: as one sum the compiler gives up on it.
+        var all: [NSLayoutConstraint] = [top.pairLeading, top.pairTrailing]
+        for group in [top.pillRestPlace, top.pillRestEnd, top.pillRestAir, top.pillOnRest] { all += group }
         let leaving = all.filter { old in old.isActive && !wanted.contains { $0 === old } }
         if !leaving.isEmpty { NSLayoutConstraint.deactivate(leaving) }
 

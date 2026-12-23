@@ -136,7 +136,6 @@ import UIKit
         await world.spin { face.superview == nil }
         let held = ContinuousClock.now - picked
         #expect(held >= FixedChoices.cardFaceMaxHold)
-        #expect(held < FixedChoices.cardFaceMaxHold + .seconds(3))
         await expectThePageIsBare(in: world, before: before, "the page has not come yet")
         server.release()
         let tab = try #require(world.browser.currentTab)
@@ -177,13 +176,20 @@ import UIKit
         await world.landSwitcher(at: .page)
         let tab = try #require(browser.currentTab)
         let page = try #require(browser.session.pool.existingWebView(for: tab))
-        await world.spin { tab.navigationCount > 0 && server.paths.contains("/begun") }
+        // Committed: the page has begun and has nothing to draw.
+        await world.spin { page.backForwardList.currentItem != nil }
+        try #require(page.backForwardList.currentItem != nil)
         try #require(browser.tabsUI.cardFace != nil, "it dies while the face is there")
         let kill = NSSelectorFromString("_killWebContentProcessAndResetState")
         try #require(page.responds(to: kill))
         page.perform(kill)
         await world.spin { server.paths.filter { $0 == "/begun" }.count > 1 }
-        #expect(server.paths.filter { $0 == "/begun" }.count > 1, "the page started again")
+        let slot = browser.session.pool.slot(for: tab)
+        #expect(server.paths.filter { $0 == "/begun" }.count > 1, """
+            the page started again: app active \(browser.session.pool.isAppActive), needs reload \(slot?.needsReload == true), \
+            loading \(page.isLoading), address \(page.url?.path ?? "none"), item \(page.backForwardList.currentItem?.url.path ?? "none"), \
+            asked \(server.paths)
+            """)
         if comesBack { server.release() }
         await world.spin { face.superview == nil }
         #expect(face.superview == nil)

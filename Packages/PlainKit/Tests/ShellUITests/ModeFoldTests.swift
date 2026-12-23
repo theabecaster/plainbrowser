@@ -503,6 +503,13 @@ struct ModeFoldTests {
             // No direction (the private list, a profile deleted): the crossfade.
             gallery.showList(tick: false)
             #expect(gallery.cardsTurn == nil)
+            // Without paper the cards fade in place, and the bar still takes its row whole.
+            Motion.debugPlaysPaper = false
+            await Self.rest(browser)
+            browser.showProfile(home, tick: false)
+            #expect(gallery.cardsTurn == nil && Self.hasTransition(gallery.view.layer))
+            #expect(gallery.view.layer.animation(forKey: kCATransition) == nil && !Self.hasTransition(gallery.bottomBar.layer))
+            #expect(!done.isHidden && done.alpha == 1)
         }
     }
 

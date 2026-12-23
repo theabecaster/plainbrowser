@@ -796,7 +796,7 @@ public final class TabGalleryViewController: UIViewController {
                 guard let self else { return false }
                 return !isTouching && view.window != nil && !view.isHidden
             }
-            // A list that lands without motion (the cards' turn) brings its whole row with it, in one
+            // A list that lands without motion (another profile's) brings its whole row with it, in one
             // step: two rows of other widths drawn over each other cannot be read.
             bottomBar.animateRowChange(animated: UIView.areAnimationsEnabled && atRest(), canAnimate: atRest) { [weak self] in
                 guard let self else { return }
@@ -1001,7 +1001,23 @@ public final class TabGalleryViewController: UIViewController {
 
     private func crossfadeToList() {
         dropCardsTurn()
-        Motion.crossfade(view, changes: { [weak self] in self?.applyList() })
+        // Between private and regular the ground changes too: the whole screen fades.
+        guard isShowingPrivate == dataSource.isShowingPrivateTabs else {
+            return Motion.crossfade(view, changes: { [weak self] in self?.applyList() })
+        }
+        if !Motion.crossfadesAtOnce { fadeInPlace([cardClip]) }
+        UIView.performWithoutAnimation { applyList() }
+    }
+
+    /// `parts`, and what stands over the cards, fade to what they show next where they are. Never the
+    /// bar: it takes its new row whole. Plain layer fades: inside a `UIView.transition` the new cards'
+    /// own layout animated too, and their pictures grew.
+    private func fadeInPlace(_ parts: [UIView] = []) {
+        for part in parts + [profileButton, emptyView, pageDots] {
+            let fade = CATransition()
+            fade.duration = Motion.crossfadeDuration
+            part.layer.add(fade, forKey: kCATransition)
+        }
     }
 
     private func applyList() {
@@ -1026,13 +1042,7 @@ public final class TabGalleryViewController: UIViewController {
         let turnsBack = turningStep.map { $0.from == step.to && $0.to == step.from } ?? false
         let share = turnsBack ? cardsTurn?.shareOnScreen : nil
         dropCardsTurn()
-        // What stands over the cards changes where it is. Plain layer fades: inside a
-        // `UIView.transition` the new cards' own layout animated too, and their pictures grew.
-        for still in [profileButton, emptyView, pageDots] as [UIView] {
-            let fade = CATransition()
-            fade.duration = Motion.crossfadeDuration
-            still.layer.add(fade, forKey: kCATransition)
-        }
+        fadeInPlace()
         UIView.performWithoutAnimation { applyList() }
         cards.frame = cardClip.bounds
         let turn = CardsTurn(picture: cards, over: cardClip, forward: step.isForward)

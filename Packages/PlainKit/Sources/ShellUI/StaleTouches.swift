@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import BrowserCore
 import OSLog
 import PerfSignposts
 import UIKit

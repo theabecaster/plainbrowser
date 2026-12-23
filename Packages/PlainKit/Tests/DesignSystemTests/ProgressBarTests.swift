@@ -1,5 +1,5 @@
 #if canImport(UIKit)
-import DesignSystem
+@testable import DesignSystem
 import Testing
 import UIKit
 
@@ -61,16 +61,17 @@ import UIKit
     }
 
     /// With the page's creep, but fast: the same wait moves a bar that has one and leaves the other.
-    @Test func onlyABarWithACreepMovesByItself() async throws {
+    @Test func onlyABarWithACreepMovesByItself() {
         let still = ProgressBar(track: .gray)
-        let creeping = ProgressBar(creep: .init(interval: 0.02, quiet: 0, ceiling: 0.35, step: 0.12))
+        let creeping = ProgressBar(creep: .init(interval: 60, quiet: 0, ceiling: 0.35, step: 0.12))
         let windows = [shown(still), shown(creeping)]
         defer { withExtendedLifetime(windows) {} }
         for bar in [still, creeping] {
             bar.begin()
             bar.setProgress(0.1)
         }
-        for _ in 0..<200 where creeping.progress == 0.1 { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(creeping.creepForTest())
+        #expect(!still.creepForTest(), "it has no timer at all")
         #expect(creeping.progress > 0.1)
         #expect(still.progress == 0.1, "a transfer shows only what happened")
         creeping.reset()

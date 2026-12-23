@@ -1153,7 +1153,7 @@ nonisolated enum ChatMeasurer {
             // caption's word comes back with it.
             footerParts = []
             layout.footerEdits = false
-            let row = ceil(("Sent" as NSString).size(withAttributes: fonts.footerStrongAttrs).height)
+            let row = ceil((MessagesWording.delivered as NSString).size(withAttributes: fonts.footerStrongAttrs).height)
             let wide = (layout.media ?? layout.bubble)?.width ?? 0
             let height = CGFloat(FixedChoices.messagesSendingBarHeight)
             let frame = place(CGSize(width: wide, height: row), at: y + 3)

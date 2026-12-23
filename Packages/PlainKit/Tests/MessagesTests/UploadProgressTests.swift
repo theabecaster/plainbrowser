@@ -53,7 +53,7 @@ import Testing
             for step in 1...10 {
                 progress(Double(step) / 10)
                 progress(Double(step - 1) / 10)
-                try await Task.sleep(for: .milliseconds(5))
+                await Task.yield()
                 if first, step == 8 { throw URLError(.networkConnectionLost) }
             }
             var request = request
@@ -72,6 +72,7 @@ import Testing
         let clock = TestClock()
         let sleep: @Sendable (TimeInterval) async -> Void = { seconds in
             clock.advance(seconds)
+            // The engine's waits pass on the test clock; a real moment keeps its loops from spinning.
             try? await Task.sleep(for: .milliseconds(5))
         }
         let ana = await TestDevice.make(transport: Drops(server), baseURL: Pair.base, secret: "x", sleep: sleep, now: { clock.now })

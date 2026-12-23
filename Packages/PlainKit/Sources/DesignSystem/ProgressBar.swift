@@ -149,6 +149,13 @@ public final class ProgressBar: UIView {
         creepTimer = timer
     }
 
+    /// Runs the creep's next step now. False when the bar has none.
+    func creepForTest() -> Bool {
+        guard let creepTimer else { return false }
+        creepTimer.fire()
+        return true
+    }
+
     private func stopCreep() {
         creepTimer?.invalidate()
         creepTimer = nil

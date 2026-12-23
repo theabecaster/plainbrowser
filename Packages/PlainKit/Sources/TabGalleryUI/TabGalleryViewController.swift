@@ -118,7 +118,7 @@ public final class TabGalleryViewController: UIViewController {
     /// Card closes whose reflow or departing flight has not yet finished (tests).
     private(set) var pendingCardCloses = 0
 
-    private let bottomBar = GalleryBottomBar()
+    let bottomBar = GalleryBottomBar()
     /// The grid's pages, as dots between the cards and the bar.
     private let pageDots = GalleryPageDots()
     /// Reopen after a close, or "3 tabs archived · Show" once after an archive pass.
@@ -796,7 +796,8 @@ public final class TabGalleryViewController: UIViewController {
                 guard let self else { return false }
                 return !isTouching && view.window != nil && !view.isHidden
             }
-            bottomBar.animateRowChange(animated: atRest(), canAnimate: atRest) { [weak self] in
+            // A list that lands without motion (the cards' turn) brings its whole row with it.
+            bottomBar.animateRowChange(animated: UIView.areAnimationsEnabled && atRest(), canAnimate: atRest) { [weak self] in
                 guard let self else { return }
                 view.setNeedsLayout()
                 view.layoutIfNeeded()
@@ -1026,7 +1027,7 @@ public final class TabGalleryViewController: UIViewController {
         dropCardsTurn()
         // What stands over the cards changes where it is. Plain layer fades: inside a
         // `UIView.transition` the new cards' own layout animated too, and their pictures grew.
-        for still in [profileButton, emptyView, pageDots] as [UIView] {
+        for still in [profileButton, emptyView, pageDots, bottomBar] as [UIView] {
             let fade = CATransition()
             fade.duration = Motion.crossfadeDuration
             still.layer.add(fade, forKey: kCATransition)

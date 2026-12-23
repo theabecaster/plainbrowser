@@ -451,12 +451,16 @@ struct ModeFoldTests {
             browser.showProfile(work, tick: false)
             let there = try #require(gallery.cardsTurn)
             #expect(!there.isUserInteractionEnabled && tabs.tabs.map(\.id) == [other.id])
+            // The bar has its new row at once: no control comes or goes after the others.
+            let done = gallery.bottomBar.doneButton
+            #expect(done.isHidden)
             try await Self.wait { there.superview == nil || there.shareOnScreen > 0.1 }
             try #require(there.superview != nil)
             browser.showProfile(home, tick: false)
             let back = try #require(gallery.cardsTurn)
             #expect(back !== there && there.superview == nil && tabs.tabs.contains { $0.id == regular.id })
             #expect(back.duration < Motion.paperDuration, "it turns back from where it is")
+            #expect(!done.isHidden && done.alpha == 1)
             // A third profile is a turn of its own, not the way back of the one it ends.
             let third = try #require(browser.session.tabs.addProfile(named: "Third"))
             browser.showProfile(third, tick: false)

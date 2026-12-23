@@ -159,8 +159,10 @@ import UIKit
         await world.landSwitcher(at: .gallery)
 
         browser.openMessagesFromNotification(conversationID: MessagesFixtureModel.Conversation.ana.uuidString, cause: .user)
-        await world.spin { !browser.isShowingGallery && !browser.sidePaneUI.isAnimating }
+        await world.spin { !browser.isShowingGallery }
         #expect(!browser.isShowingGallery)
+        // The pane's own slide runs on the screen's clock, which a package test does not have.
+        browser.settleSidePane()
         #expect(browser.isMessagesInPane)
         #expect(world.paneIsOnScreen)
         #expect(browser.sidePaneUI.controller?.messages?.openConversation == MessagesFixtureModel.Conversation.ana)

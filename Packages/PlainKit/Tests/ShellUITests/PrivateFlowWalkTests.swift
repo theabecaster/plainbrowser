@@ -98,7 +98,13 @@ struct PrivateFlowWalkTests {
         #expect(browser.duo.strip?.items.count == 1)
         browser.newTabButtonTapped()
         _ = await Self.chromeAtRest(browser)
-        #expect(browser.duo.strip?.items.count == 2)
+        let strip = try #require(browser.duo.strip)
+        #expect(strip.items.count == 2)
+        // Both on screen, sharing the row.
+        strip.collectionView.layoutIfNeeded()
+        let widths = strip.collectionView.visibleCells.map(\.frame.width)
+        #expect(browser.view.subviews.filter { $0 is StripWell }.count == 1, "one row")
+        #expect(widths.count == 2 && widths.allSatisfy { $0 < strip.view.bounds.width / 2 }, "\(widths)")
     }
 
     /// With nothing open, Tabs in the wide top bar opens the switcher on its empty list, in the mode

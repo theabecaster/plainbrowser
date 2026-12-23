@@ -120,7 +120,7 @@ final class NewTabTests: XCTestCase {
             let strip = app.descendants(matching: .any).matching(identifier: "tabStrip").firstMatch
             guard strip.exists else { continue }
             let tabs = strip.descendants(matching: .any).matching(identifier: "stripTab")
-            XCTAssertTrue(waitUntil(timeout: 3) { tabs.count == count }, "\(count) in the row; found \(tabs.count)")
+            XCTAssertTrue(waitUntil(timeout: 3) { tabs.count == count }, "\(count) in the row; found \(tabs.count), \(app.descendants(matching: .any).matching(identifier: "tabStrip").count) rows, \(strip.value ?? "")")
             let widest = tabs.allElementsBoundByIndex.map(\.frame.width).max() ?? 0
             XCTAssertLessThan(widest, strip.frame.width / CGFloat(count) + 1, "the tabs share the row")
         }

@@ -192,22 +192,13 @@ final class NoticeStickerFace {
         return true
     }
 
-    /// Room to fall, just before any of it hangs lower than its area so far. A whole screen of three
-    /// pixels a point costs 3.6 ms a frame (iPhone 14 Pro), so a moment later it has two: by then
-    /// the sheet moves too fast for anyone to read it.
+    /// Room to fall, just before any of it hangs lower than its area so far. A whole screen costs
+    /// 3.6 ms a frame (iPhone 14 Pro) and is needed for about 0.6 s; fewer pixels a point would be
+    /// cheaper, but its words went soft in one frame (docs/perf-log.md, 2026-12-23).
     private func makeRoom(on card: UIView, scale: CGFloat, in wait: Double, number: Int) {
         DispatchQueue.main.asyncAfter(deadline: .now() + max(wait - 0.05, 0)) { [weak self, weak card] in
             guard let self, let card, number == self.leavings, let layer = self.renderer?.layer else { return }
             self.place(layer, self.area(of: card, toTheBottom: true), scale: scale)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-                guard let self, number == self.leavings, let layer = self.renderer?.layer else { return }
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
-                // The frame on screen fills the same place with its own pixels until the next.
-                layer.contentsGravity = .resize
-                layer.drawableSize = CGSize(width: (layer.bounds.width * 2).rounded(), height: (layer.bounds.height * 2).rounded())
-                CATransaction.commit()
-            }
         }
     }
 

@@ -766,3 +766,22 @@ on these numbers: dev's own worst over both screens is 248 ms, and the 34 ms was
 openings. Not measured yet: the test iPhone, 20 openings per version. A late keyboard there is a hotfix.
 Main thread held for 300 ms after the tap (iPhone 17 simulator, 6 openings each): the keyboard is
 announced 60 ms after the field starts on dev (46 to 75), 65 ms with the change (46 to 82).
+
+## The sticker ages and falls (2026-12-23, lane `notice-leaving`)
+
+Test iPhone (14 Pro, 120 Hz, optimized build), three stickers with fixed seeds. GPU per frame, ms.
+"Falls" is counted from its glue failing until it is off the screen.
+
+| | Middle | 95th | Worst |
+|---|---|---|---|
+| Pressed on (as on dev) | 1.6 to 1.8 | 1.9 to 2.0 | 2.5 to 3.4 |
+| Ages | 1.0 | 1.0 | 1.0 |
+| Falls, full scale (chosen) | 3.6 | 3.7 to 3.8 | 3.8 |
+| Falls, two pixels a point from just before the last corner lets go | 1.0 | 1.9 to 2.0 | 3.1 to 3.6 |
+
+- Chosen by the lead: full scale throughout. With fewer pixels a point the words went soft in one
+  frame, seen in enlarged frames. The target was 1.8 ms; 3.6 ms fits a frame of 8.3 ms and is needed
+  for about 0.6 s.
+- 0 hitches in 5 scrolls while it leaves, and in 5 each with and without a sticker.
+- CPU per frame 0.1 to 0.2 ms. Its whole leaving is solved once, off the main thread, in 70 ms.
+- The cost follows the pixels of the drawn area, not the sheet's: about 1 ms for each million.

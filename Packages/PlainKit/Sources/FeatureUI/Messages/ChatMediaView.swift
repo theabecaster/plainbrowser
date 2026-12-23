@@ -835,6 +835,12 @@ final class ChatMediaTile: UIView {
         return NSAttributedString(attachment: attachment)
     }
 
+    /// The width of the length label, 0 with none: the sending ring keeps clear of it.
+    var lengthWidth: CGFloat {
+        guard let duration, !duration.isHidden else { return 0 }
+        return duration.intrinsicContentSize.width
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         imageView.frame = bounds
@@ -1250,12 +1256,45 @@ final class ChatMediaView: UIView {
         fileRing.isHidden = true
         ring.isHidden = !shows
         guard shows else { return }
-        ring.showsCancel = uploading
-        let side: CGFloat = 44
-        let anchor = layout.style == .stack ? (layout.tiles.first ?? bounds) : CGRect(origin: .zero, size: layout.size)
-        ring.frame = CGRect(x: anchor.midX - side / 2, y: anchor.midY - side / 2, width: side, height: side)
+        if uploading {
+            // The user's own plays while it goes: its ring keeps to the corner, beside the length.
+            let tile = layout.style == .stack ? cards.first : layout.style == .grid ? tiles.prefix(layout.tiles.count).last : tiles.first
+            let place = Self.sendingRing(in: sendingAnchor, length: tile?.lengthWidth ?? 0)
+            ring.frame = place.ring
+            ring.showsCancel = place.cancels
+        } else {
+            ring.showsCancel = false
+            let side: CGFloat = 44
+            let anchor = layout.style == .stack ? (layout.tiles.first ?? bounds) : CGRect(origin: .zero, size: layout.size)
+            ring.frame = CGRect(x: anchor.midX - side / 2, y: anchor.midY - side / 2, width: side, height: side)
+        }
         ring.set(fraction)
         bringSubviewToFront(ring)
+    }
+
+    /// The picture whose corner has the sending ring: the top card, or the grid's last tile.
+    private var sendingAnchor: CGRect {
+        guard let layout else { return bounds }
+        return (layout.style == .stack ? layout.tiles.first : layout.tiles.last) ?? CGRect(origin: .zero, size: layout.size)
+    }
+
+    /// Where the sending ring sits in `picture` (bottom trailing, before a video's length, which
+    /// never moves for it), and whether a tap on it cancels: only while its 44 pt target stays
+    /// clear of the middle, where a tap plays. Else the ring only shows; the menu cancels.
+    nonisolated static func sendingRing(in picture: CGRect, length: CGFloat) -> (ring: CGRect, cancels: Bool) {
+        let side = CGFloat(FixedChoices.messagesSendingRing), inset = CGFloat(8)
+        let x = picture.maxX - inset - (length > 0 ? length + 6 : 0) - side
+        let ring = CGRect(x: x, y: picture.maxY - inset - side, width: side, height: side)
+        let middle = CGRect(x: picture.midX - 22, y: picture.midY - 22, width: 44, height: 44)
+        return (ring, !target(of: ring).intersects(middle))
+    }
+
+    #if DEBUG
+    var sendingRingForTest: CGRect { ring.isHidden ? .null : ring.frame }
+    #endif
+
+    private nonisolated static func target(of ring: CGRect) -> CGRect {
+        ring.insetBy(dx: min(0, (ring.width - 44) / 2), dy: min(0, (ring.height - 44) / 2))
     }
 
     // MARK: Hit testing
@@ -1264,7 +1303,7 @@ final class ChatMediaView: UIView {
 
     func part(at point: CGPoint) -> Part {
         guard let layout, let message else { return .none }
-        if !ring.isHidden, ring.showsCancel, ring.frame.insetBy(dx: -10, dy: -10).contains(point) { return .cancel }
+        if !ring.isHidden, ring.showsCancel, Self.target(of: ring.frame).contains(point) { return .cancel }
         if !fileRing.isHidden, fileRing.showsCancel, fileRing.frame.insetBy(dx: -10, dy: -10).contains(point) { return .cancel }
         switch layout.style {
         case .file:

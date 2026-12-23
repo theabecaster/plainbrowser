@@ -362,7 +362,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         // replacement plan lands (independent review 13).
         let mayStart: (String) -> Bool = { [weak self] mediaID in
             guard let self, !self.closed,
-                  let id = self.byMedia[mediaID],
+                  let id = self.byMedia[mediaID] ?? (self.shownFile?.media == mediaID ? self.shownFile?.item : nil),
                   !self.isGone(id),
                   let item = self.byID[id] else { return false }
             return !(self.host?.galleryIsCovered(self.liveQuery(item)) ?? false)
@@ -3287,7 +3287,14 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             #endif
             return
         }
-        if let id = openWhenHere, let item = byID[id], item.media?.state == .ready, item.media?.file != nil, presentedViewController == nil {
+        if let id = openWhenHere, let item = byID[id], item.file?.state == .ready, item.file?.file != nil, presentedViewController == nil {
+            openWhenHere = nil
+            // Its row still on screen and Plain in front; else it stays, ready for a tap.
+            guard isLooking(at: id) else { return }
+            gate(id) { controller, now in
+                if let file = now.file, file.state == .ready { controller.openFile(file, of: now, loaded: true) }
+            }
+        } else if let id = openWhenHere, let item = byID[id], item.media?.state == .ready, item.media?.file != nil, presentedViewController == nil {
             openWhenHere = nil
             // Through the gate, as the tap was: a change since this plan's read (an Undo Send, a
             // delete) is read before the viewer opens (review code-12).
@@ -3703,6 +3710,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private var shownItems: [String: ChatGalleryItem] = [:]
     /// The listed items on their way (`ListPlan.loadingIDs`).
     private var loadingIDs: [String] = []
+    /// The photo or video that came as a file and shows in the viewer: its media id, and its
+    /// listed item, which decides whether it may still show.
+    private var shownFile: (media: String, item: String)?
     /// The listed item of each photo or video, by media id (`ListPlan.byMedia`).
     private var byMedia: [String: String] = [:]
     /// The viewer's pages as last applied, with their media-id index and id set (`ListPlan`).
@@ -4922,30 +4932,69 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         case .file(let file):
             switch file.state {
             case .ready:
-                guard let url = file.file, lease.canOpen else { return }
-                Signposts.signposter.emitEvent(Signposts.messagesGalleryOpenItem, "file")
-                quickLookFile = url
-                #if DEBUG
-                let preview: UIViewController
-                if let make = quickLookForTest {
-                    preview = make(url)
-                } else {
-                    let sheet = QLPreviewController()
-                    sheet.dataSource = self
-                    preview = sheet
-                }
-                #else
-                let preview = QLPreviewController()
-                preview.dataSource = self
-                #endif
-                lease.open(preview, holding: .item(item.id), from: selectedTab, animated: true)
+                openFile(file, of: item)
             case .remote:
                 Signposts.signposter.emitEvent(Signposts.messagesLoadMedia, "gallery-file")
+                openWhenHere = item.id
                 model.loadGalleryItem(item, in: conversation)
-            case .loading, .unavailable:
+            case .loading:
+                openWhenHere = item.id
+            case .unavailable:
                 Haptic.nothingThere.play(in: view)
             }
         }
+    }
+
+    /// A file: in the viewer when it is a photo or video Plain can show, as in the chat; else in
+    /// Quick Look.
+    /// - Parameter loaded: opened by its load's end, not by a tap: only while its row still shows.
+    private func openFile(_ file: ChatFile, of item: ChatGalleryItem, loaded: Bool = false) {
+        guard let url = file.file, lease.canOpen else { return }
+        guard ChatAttachmentPicking.mediaKind(of: url) != nil else { return quickLook(url, of: item) }
+        let tab = selectedTab
+        Task { [weak self] in
+            let media = await file.shown(in: item.message)
+            guard let self, !self.closed, self.selectedTab == tab else { return }
+            // Read off the main thread: through the gate again, as the tap was.
+            self.gate(item.id) { controller, now in
+                guard now.file?.file == url, controller.lease.canOpen, !loaded || controller.isLooking(at: now.id) else { return }
+                guard let media else { return controller.quickLook(url, of: now) }
+                Signposts.signposter.emitEvent(Signposts.messagesGalleryOpenItem, "file-viewer")
+                controller.shownFile = (media.id, now.id)
+                let summary = controller.model.summary(controller.conversation)
+                let shown = MediaViewerItem(
+                    media: media, message: now.message, sender: now.isOwn ? MessagesWording.youName : now.sender.name, date: now.date,
+                    isHidden: now.isHidden || Self.isMarked(now, marks: summary?.hiddenMessageIDs) || summary?.hidesMedia == true
+                )
+                let viewer = MediaViewerController(items: [shown], index: 0, source: controller, pictures: controller.viewerPictures)
+                viewer.gate = { [weak controller] _ in await controller?.gated(now.id) != nil }
+                controller.lease.open(viewer, holding: .item(now.id), from: tab, animated: false)
+            }
+        }
+    }
+
+    private func isLooking(at id: String) -> Bool {
+        guard UIApplication.shared.applicationState != .background, let place = indexPath(forGalleryID: id) else { return false }
+        return collectionView.indexPathsForVisibleItems.contains(place)
+    }
+
+    private func quickLook(_ url: URL, of item: ChatGalleryItem) {
+        Signposts.signposter.emitEvent(Signposts.messagesGalleryOpenItem, "file")
+        quickLookFile = url
+        #if DEBUG
+        let preview: UIViewController
+        if let make = quickLookForTest {
+            preview = make(url)
+        } else {
+            let sheet = QLPreviewController()
+            sheet.dataSource = self
+            preview = sheet
+        }
+        #else
+        let preview = QLPreviewController()
+        preview.dataSource = self
+        #endif
+        lease.open(preview, holding: .item(item.id), from: selectedTab, animated: true)
     }
 
     /// The viewer over Info, paging through the gallery's photos and videos in its order (pinned,
@@ -6190,6 +6239,11 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             guard let indexPath = indexPath(forGalleryID: changed) else { continue }
             (collectionView.cellForItem(at: indexPath) as? ChatGalleryTileCell)?.tile.isHidden = changed == hiddenTile
         }
+    }
+
+    func viewerFile(for item: MediaViewerItem) -> URL? {
+        if let id = byMedia[item.media.id] { return byID[id]?.media?.file }
+        return byMessage[item.message]?.lazy.compactMap { self.byID[$0]?.file?.file }.first
     }
 
     func viewerSay(_ text: String) { notice.say(text) }

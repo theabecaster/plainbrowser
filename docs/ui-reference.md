@@ -162,7 +162,14 @@ Every text field lays out on every screen Plain supports with the keyboard up
   or more stack as cards (Messages since iOS 17) that a sideways swipe goes through and a tap
   opens as a grid. A tap on a photo zooms it out of its bubble into the viewer (ui-motion §4.1),
   which pages through the conversation's photos and videos, pinches, double-taps, and swipes down
-  back into the bubble. Files are bubbles with their icon, name and size, opened in Quick Look.
+  back into the bubble. A video opened by a tap plays by itself. The user's own plays from the
+  moment its bubble is there, whatever its send does: the sending ring is small, in the bottom
+  trailing corner before the length, and only a tap on it cancels. Files are bubbles with their
+  icon, name and size, opened in Quick Look.
+- **A photo or video picked in Files goes as what it is** (2026-12-22): by its content, the photo
+  picker's way. What Plain can't show, an animated GIF, a picture of several pages, RAW and
+  Photoshop files stay files. A photo or video that came as a file keeps its row, and a tap opens
+  it in the same viewer. What a tap loads opens once it is here, if the person is still looking.
   Plain never asks to read the photo library: the system picker hands copies over, and Save adds
   with add-only access.
 - **A shared post opens over the chat, not in a tab (2026-12-07, owner: "a sort of web view that

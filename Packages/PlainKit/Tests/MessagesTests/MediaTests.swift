@@ -1,3 +1,4 @@
+import AVFoundation
 import BrowserCore
 import CoreGraphics
 import Foundation
@@ -103,6 +104,41 @@ import UniformTypeIdentifiers
         #expect(await pair.server.reservedKinds.allSatisfy { $0 == "image" })
         let list = await pair.ben.probe.conversations.first { $0.id == pair.conversation }
         #expect(list?.preview == "the trip")
+        await pair.stop()
+    }
+
+    /// An upright video from the photo library, the whole way: made smaller, sealed, sent, opened
+    /// and playable on both phones. The sender's bubble plays from the start, and after its smaller
+    /// file took the picked one's place the message names the new file (the viewer asks again).
+    /// `PLAIN_FILM` sends a real one instead.
+    @Test(.timeLimit(.minutes(5))) func anUprightVideoPlaysOnBothPhones() async throws {
+        let pair = try await Pair.make()
+        let picks = Picks()
+        try await introduce(pair)
+        let film = ProcessInfo.processInfo.environment["PLAIN_FILM"].map { URL(fileURLWithPath: $0) }
+        let made: URL = if let film { film } else { try await LiveMediaTests.movie(in: picks.folder, width: 1080, height: 1920, seconds: 2) }
+        let id = await send([OutgoingAttachment(kind: .video, file: made)], from: pair.ana, in: pair.conversation)
+        let first = try #require(Self.media(await item(id, on: pair.ana, in: pair.conversation)).first?.file)
+        try await eventually("Ben's video is here", seconds: 240) {
+            let v = Self.media(await self.item(id, on: pair.ben, in: pair.conversation)).first
+            if v?.state == .remote { await pair.ben.engine.loadAttachment(messageID: id, index: 0, conversationID: pair.conversation) }
+            return v?.state == .ready
+        }
+        let mine = try #require(Self.media(await item(id, on: pair.ana, in: pair.conversation)).first)
+        let theirs = try #require(Self.media(await item(id, on: pair.ben, in: pair.conversation)).first)
+        #expect(!FileManager.default.fileExists(atPath: first.path) && mine.file != first, "the picked copy went")
+        for video in [mine, theirs] {
+            let file = try #require(video.file)
+            #expect(file.pathExtension == "mp4")
+            let asset = AVURLAsset(url: file)
+            #expect(try await asset.load(.isPlayable))
+            let track = try #require(try await asset.loadTracks(withMediaType: .video).first)
+            let (size, turn) = try await track.load(.naturalSize, .preferredTransform)
+            let shown = size.applying(turn)
+            #expect(abs(shown.height) > abs(shown.width), "still upright")
+            #expect(video.height > video.width && Double(video.durationMs ?? 0) > 1_500)
+            print("sent video: \(video.width)x\(video.height), \(video.byteSize) bytes, \(video.durationMs ?? 0) ms")
+        }
         await pair.stop()
     }
 

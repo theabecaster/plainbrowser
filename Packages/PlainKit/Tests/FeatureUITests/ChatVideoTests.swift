@@ -1,0 +1,243 @@
+#if os(iOS)
+import AVFoundation
+import BrowserCore
+import Foundation
+import ImageIO
+import Testing
+import UIKit
+import UniformTypeIdentifiers
+@testable import FeatureUI
+
+/// Videos in a chat (owner, 2026-12-22: "I just shared a video in plain and it doesn't play"): a
+/// pick from Files is what its content says, the user's own plays while it goes, and a video whose
+/// file moved or went never leaves a black page.
+@MainActor
+@Suite(.serialized) struct ChatVideoTests {
+    final class Folder {
+        let url = FileManager.default.temporaryDirectory.appending(path: "chat-video-\(UUID().uuidString)", directoryHint: .isDirectory)
+        init() throws { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+        deinit { try? FileManager.default.removeItem(at: url) }
+
+        func write(_ name: String, _ data: Data) throws -> URL {
+            let file = url.appending(path: name)
+            try data.write(to: file)
+            return file
+        }
+
+        func copy(_ source: URL?, as name: String) throws -> URL {
+            let file = url.appending(path: name)
+            try FileManager.default.copyItem(at: #require(source), to: file)
+            return file
+        }
+
+        func picture(_ name: String, _ type: UTType, frames: Int = 1) throws -> URL {
+            let file = url.appending(path: name)
+            let destination = try #require(CGImageDestinationCreateWithURL(file as CFURL, type.identifier as CFString, frames, nil))
+            for _ in 0..<frames {
+                let image = UIGraphicsImageRenderer(size: CGSize(width: 30, height: 20)).image { $0.fill(CGRect(x: 0, y: 0, width: 30, height: 20)) }
+                CGImageDestinationAddImage(destination, try #require(image.cgImage), nil)
+            }
+            #expect(CGImageDestinationFinalize(destination))
+            return file
+        }
+
+        /// A movie file with sound and no picture.
+        func soundOnly(_ name: String) throws -> URL {
+            let file = url.appending(path: name)
+            let writer = try AVAssetWriter(outputURL: file, fileType: .mov)
+            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+                AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 16,
+                AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false,
+            ])
+            writer.add(input)
+            #expect(writer.startWriting())
+            writer.startSession(atSourceTime: .zero)
+            input.markAsFinished()
+            writer.endSession(atSourceTime: CMTime(value: 1, timescale: 1))
+            let done = DispatchSemaphore(value: 0)
+            writer.finishWriting { done.signal() }
+            done.wait()
+            return file
+        }
+
+        /// A file of `bytes`, none of them written.
+        func hollow(_ name: String, bytes: UInt64) throws -> URL {
+            let file = try write(name, Data())
+            let handle = try FileHandle(forWritingTo: file)
+            try handle.truncate(atOffset: bytes)
+            try handle.close()
+            return file
+        }
+    }
+
+    // MARK: Picks from Files
+
+    @Test func aPickFromFilesIsWhatItsContentSays() async throws {
+        let folder = try Folder()
+        let video = await FixtureMedia.video()
+        let picks = [
+            try folder.copy(video, as: "a.mp4"), try folder.write("words.mp4", Data("only words".utf8)),
+            try folder.picture("still.jpg", .jpeg), try folder.copy(video, as: "b.mov"), try folder.picture("moving.gif", .gif, frames: 3),
+            try folder.copy(FixtureMedia.document(named: "Doc.pdf"), as: "Doc.pdf"), try folder.copy(FixtureMedia.document(named: "Doc.pdf"), as: "pdf.png"),
+            try folder.soundOnly("sound.mov"), try folder.write("clip.mkv", Data([0x1A, 0x45, 0xDF, 0xA3])),
+        ]
+        let made = await ChatAttachmentPicking.drafts(ofFiles: picks)
+        defer { ChatAttachmentPicking.discard(made.drafts) }
+        #expect(made.refused == nil)
+        #expect(made.drafts.map(\.kind) == [.video, .file, .photo, .video, .file, .file, .file, .file, .file])
+        #expect(made.drafts.map(\.name) == ["a.mp4", "words.mp4", "still.jpg", "b.mov", "moving.gif", "Doc.pdf", "pdf.png", "sound.mov", "clip.mkv"])
+        let first = try #require(made.drafts.first)
+        #expect(first.thumb != nil && (first.durationSeconds ?? 0) > 5 && abs((first.aspect ?? 0) - 16.0 / 9) < 0.01)
+    }
+
+    /// The server's size holds for what goes as it is; a video is made smaller first.
+    @Test func onlyAFileThatGoesAsItIsMeetsTheSizeLimit() async throws {
+        let folder = try Folder()
+        let big = UInt64(FixedChoices.messagesVideoMaxBytes) + 1
+        let video = try folder.copy(await FixtureMedia.video(), as: "big.mp4")
+        let handle = try FileHandle(forWritingTo: video)
+        // Free space at its end (a `free` atom's reader stops at the last whole atom).
+        let end = try handle.seekToEnd()
+        var atom = UInt32(big).bigEndian
+        try handle.write(contentsOf: withUnsafeBytes(of: &atom) { Data($0) } + Data("free".utf8))
+        try handle.truncate(atOffset: end + big)
+        try handle.close()
+        let picks = [video, try folder.hollow("disk.bin", bytes: big), try folder.hollow("broken.mp4", bytes: big)]
+        let made = await ChatAttachmentPicking.drafts(ofFiles: picks)
+        defer { ChatAttachmentPicking.discard(made.drafts) }
+        #expect(made.drafts.map(\.name) == ["big.mp4"] && made.drafts.first?.kind == .video)
+        #expect(made.refused == MessagesWording.fileTooLarge)
+    }
+
+    /// A video that went as a file is found again on the other side; a document is not.
+    @Test func aVideoSentAsAFileShowsInTheViewer() async throws {
+        let id = UUID()
+        let video = await ChatFile(name: "film.mp4", mimeType: "video/mp4", byteSize: 1, file: FixtureMedia.video()).shown(in: id)
+        #expect(video?.kind == .video && video?.id == "\(id.uuidString)/0")
+        #expect(await ChatFile(name: "Doc.pdf", mimeType: "application/pdf", byteSize: 1, file: FixtureMedia.document(named: "Doc.pdf")).shown(in: id) == nil)
+    }
+
+    // MARK: The sending ring
+
+    private func sending(_ media: [ChatMedia]) -> ChatMediaView {
+        var message = ChatMessage(
+            id: UUID(), sender: ChatPerson(id: UUID(), name: "You", handle: "me"), isOwn: true, text: "", date: Date(), delivery: .sending
+        )
+        message.media = media
+        let fonts = ChatFonts(category: .large)
+        let layout = ChatMediaLayout(message: message, maxWidth: 300, expanded: false, fonts: fonts)
+        let view = ChatMediaView(frame: CGRect(origin: .zero, size: layout.size))
+        view.configure(message, layout: layout, fonts: fonts, pictures: ChatMediaPictures(), stackTop: 0, transfer: 0.4)
+        view.layoutIfNeeded()
+        return view
+    }
+
+    @Test func theMiddlePlaysAndOnlyTheSmallRingCancels() {
+        for (kind, aspect) in [(ChatMedia.Kind.video, 16.0 / 9), (.video, 0.5625), (.photo, 0.75), (.photo, 1.5)] {
+            let one = ChatMedia(id: "a/0", index: 0, kind: kind, aspect: aspect, durationSeconds: kind == .video ? 754 : nil)
+            for media in [[one], [one, ChatMedia(id: "a/1", index: 1, kind: .photo, aspect: 1)]] {
+                let view = sending(media)
+                let size = view.bounds.size
+                #expect(view.part(at: CGPoint(x: size.width / 2, y: size.height / 2)) == .item(0), "\(kind) \(aspect) \(media.count)")
+                let ring = view.sendingRingForTest
+                #expect(ring.minX > size.width / 2 && ring.minY > size.height / 2 && view.bounds.contains(ring))
+                #expect(view.part(at: CGPoint(x: ring.midX, y: ring.midY)) == .cancel)
+            }
+        }
+    }
+
+    @Test func aTinyPictureOnlyShowsItsRing() {
+        #expect(!ChatMediaView.sendingRing(in: CGRect(x: 0, y: 0, width: 90, height: 60), length: 0).cancels)
+        #expect(ChatMediaView.sendingRing(in: CGRect(x: 0, y: 0, width: 240, height: 135), length: 36).cancels)
+    }
+
+    // MARK: Playing
+
+    private final class Source: MediaViewerSource {
+        var now: URL?
+        func viewerTile(for item: MediaViewerItem) -> ChatMediaTile? { nil }
+        func viewerHide(_ item: MediaViewerItem?) {}
+        func viewerFile(for item: MediaViewerItem) -> URL? { now }
+        func viewerSay(_ text: String) {}
+        func viewerSetChrome(visible: Bool) {}
+    }
+
+    private func viewer(_ file: URL, source: Source) -> (MediaViewerController, UIWindow) {
+        let media = ChatMedia(id: "v/0", index: 0, kind: .video, aspect: 16.0 / 9, file: file, durationSeconds: 10)
+        let viewer = MediaViewerController(
+            items: [MediaViewerItem(media: media, message: UUID(), sender: "Ana", date: Date())], index: 0, source: source, pictures: ChatMediaPictures()
+        )
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = viewer
+        window.isHidden = false
+        window.layoutIfNeeded()
+        return (viewer, window)
+    }
+
+    private func page(_ viewer: MediaViewerController) throws -> MediaViewerPage {
+        try #require(viewer.pagesView.cellForItem(at: IndexPath(item: 0, section: 0)) as? MediaViewerPage)
+    }
+
+    private func wait(_ what: String, _ viewer: MediaViewerController, _ done: () -> Bool) async {
+        for _ in 0..<600 where !done() { try? await Task.sleep(for: .milliseconds(50)) }
+        #expect(done(), "\(what): \((try? page(viewer).playerStateForTest) ?? "no page")")
+    }
+
+    /// The picked file goes once the smaller one is made: a viewer opened before that plays the
+    /// new one.
+    @Test func aVideoWhoseFileMovedPlaysFromItsNewPlace() async throws {
+        let folder = try Folder()
+        let picked = try folder.copy(await FixtureMedia.video(), as: "picked.mp4"), source = Source()
+        source.now = picked
+        let (viewer, window) = viewer(picked, source: source)
+        defer { window.isHidden = true }
+        let made = try folder.copy(picked, as: "made.mp4")
+        try FileManager.default.removeItem(at: picked)
+        try page(viewer).playForTest()
+        // The model hears of the move a moment later.
+        source.now = made
+        await wait("it plays", viewer) { (try? page(viewer).playedForTest) ?? 0 > 0.2 }
+        try page(viewer).stop()
+    }
+
+    /// Its file replaced while it plays: the player goes on.
+    @Test func aPlayingVideoGoesOnWhenItsFileIsReplaced() async throws {
+        let folder = try Folder()
+        let picked = try folder.copy(await FixtureMedia.video(), as: "picked.mp4"), source = Source()
+        source.now = picked
+        let (viewer, window) = viewer(picked, source: source)
+        defer { window.isHidden = true }
+        try page(viewer).playForTest()
+        await wait("it plays", viewer) { (try? page(viewer).playedForTest) ?? 0 > 0.5 }
+        source.now = try folder.copy(picked, as: "made.mp4")
+        try FileManager.default.removeItem(at: picked)
+        await wait("it goes on to near its end", viewer) { (try? page(viewer).playedForTest) ?? 0 > 8 }
+        try page(viewer).stop()
+    }
+
+    /// It plays by itself once open, and not when it was covered on the way there.
+    @Test func anOpenedVideoPlaysByItselfUnlessItClosedMeanwhile() async throws {
+        let folder = try Folder()
+        let film = try folder.copy(await FixtureMedia.video(), as: "film.mp4"), source = Source()
+        let (opened, first) = viewer(film, source: source)
+        defer { first.isHidden = true }
+        await wait("it plays by itself", opened) { (try? page(opened).playedForTest) ?? 0 > 0.1 }
+        try page(opened).stop()
+        let (covered, second) = viewer(film, source: source)
+        defer { second.isHidden = true }
+        covered.closeNow()
+        try await Task.sleep(for: .seconds(1.5))
+        #expect(try page(covered).isPlaying == false)
+    }
+
+    @Test func aVideoThatCannotPlaySaysSo() async throws {
+        let folder = try Folder()
+        let broken = try folder.write("broken.mp4", Data("no video".utf8))
+        let (viewer, window) = viewer(broken, source: Source())
+        defer { window.isHidden = true }
+        try page(viewer).playForTest()
+        await wait("Play is back", viewer) { (try? page(viewer).playShownForTest) == true && (try? page(viewer).isPlaying) == false }
+        #expect(viewer.view.subviews.contains { ($0 as? UILabel)?.text == MessagesWording.couldNotRead })
+    }
+}
+#endif

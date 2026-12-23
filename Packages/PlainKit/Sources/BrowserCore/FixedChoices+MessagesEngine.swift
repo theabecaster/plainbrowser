@@ -271,6 +271,9 @@ extension FixedChoices {
     /// encrypted. A file larger than this is refused at the pick with one line.
     public static let messagesPhotoMaxBytes = 25 << 20
     public static let messagesVideoMaxBytes = 100 << 20
+    /// The largest video a pick from Files takes: it is made smaller before it goes, read as a
+    /// stream, so its size costs time and the disk its copy takes, not memory.
+    public static let messagesVideoSourceMaxBytes: Int64 = 4 << 30
     /// Videos up to this size load by themselves on arrival; larger ones on a tap, with their
     /// size shown (plan §8, storage S12.3). Photos always load by themselves.
     public static let messagesAutoLoadVideoBytes = 25 << 20

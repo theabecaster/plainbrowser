@@ -15519,6 +15519,18 @@
      "text": "Dictation and Browse for Me stay side by side while you speak, and each fills in a larger circle from where you tap."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "A video you send plays right away, also while it is still sending, and videos picked in Files go as videos."
+    }
+   ]
   }
  ]
 }

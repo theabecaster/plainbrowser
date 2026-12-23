@@ -47,6 +47,12 @@ final class ChatAttachmentPicking: NSObject {
             picker.delegate = self
             controller.present(picker, animated: true)
         case .files:
+            #if DEBUG
+            if let picks = Self.picksForTests {
+                Task { [weak self] in self?.takeFiles(await picks()) }
+                return
+            }
+            #endif
             let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
             picker.allowsMultipleSelection = true
             picker.delegate = self
@@ -147,6 +153,32 @@ final class ChatAttachmentPicking: NSObject {
         )
     }
 
+    /// What a file is by its type: a picture, a video, or neither (nothing is read).
+    nonisolated static func mediaKind(of file: URL) -> ChatMedia.Kind? {
+        guard let type = UTType(filenameExtension: file.pathExtension) else { return nil }
+        if type.conforms(to: .movie) { return .video }
+        return type.conforms(to: .image) ? .photo : nil
+    }
+
+    /// A file as the photo or video it really is, by its content: nil for one Plain can't show, or
+    /// that is more than one still picture (an animated GIF, a scan of many pages), or a picture
+    /// whose makings would be lost (RAW, Photoshop). Those stay files.
+    nonisolated static func mediaDraft(ofFile file: URL) async -> ChatAttachmentDraft? {
+        switch mediaKind(of: file) {
+        case .video:
+            guard (try? await AVURLAsset(url: file).load(.isPlayable)) == true else { return nil }
+            return await videoDraft(file)
+        case .photo:
+            guard let source = CGImageSourceCreateWithURL(file as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+                  CGImageSourceGetCount(source) == 1, let type = (CGImageSourceGetType(source) as String?).flatMap({ UTType($0) }),
+                  type.conforms(to: .image), !type.conforms(to: .rawImage), type.identifier != "com.adobe.photoshop-image"
+            else { return nil }
+            return photoDraft(file)
+        case nil:
+            return nil
+        }
+    }
+
     nonisolated static func fileDraft(_ file: URL) -> ChatAttachmentDraft {
         ChatAttachmentDraft(
             kind: .file, file: file, name: file.lastPathComponent, typeIdentifier: UTType(filenameExtension: file.pathExtension)?.identifier,
@@ -163,6 +195,21 @@ final class ChatAttachmentPicking: NSObject {
 
     /// A file the server can never take: refused at the pick, with one line.
     nonisolated static func fits(_ bytes: Int64) -> Bool { bytes <= Int64(FixedChoices.messagesVideoMaxBytes) - 65_536 }
+}
+
+extension ChatFile {
+    /// This file as the viewer's photo or video, read off the main thread; nil when Plain can't
+    /// show it (`mediaDraft`).
+    nonisolated func shown(in message: UUID) async -> ChatMedia? {
+        guard let file else { return nil }
+        return await Task.detached(priority: .userInitiated) {
+            guard let draft = await ChatAttachmentPicking.mediaDraft(ofFile: file) else { return nil }
+            return ChatMedia(
+                id: "\(message.uuidString)/0", index: 0, kind: draft.kind == .video ? .video : .photo, aspect: draft.aspect ?? 1,
+                thumb: draft.thumb, file: file, durationSeconds: draft.durationSeconds
+            )
+        }.value
+    }
 }
 
 // MARK: Photos
@@ -313,23 +360,57 @@ extension ChatAttachmentPicking: UIImagePickerControllerDelegate, UINavigationCo
 
 extension ChatAttachmentPicking: UIDocumentPickerDelegate {
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-        finish {
-            var drafts: [ChatAttachmentDraft] = []
-            var refused: String?
-            for url in urls {
-                guard Self.fits(Self.size(of: url)) else {
-                    refused = MessagesWording.fileTooLarge
-                    continue
-                }
-                // A copy the picker made for Plain: moved, not copied again.
-                guard let kept = Self.keep(url, move: true) ?? Self.keep(url) else {
-                    refused = MessagesWording.couldNotRead
-                    continue
-                }
-                drafts.append(Self.fileDraft(kept))
+        takeFiles(urls)
+    }
+
+    func takeFiles(_ urls: [URL]) {
+        finish { await Self.drafts(ofFiles: urls) }
+    }
+
+    /// Picked files as drafts, in order: a photo or a video as what it is (the photo picker's way),
+    /// the rest as files. A video is made smaller before it goes, so only its source's own limit
+    /// holds here; everything else must fit as it is.
+    nonisolated static func drafts(ofFiles urls: [URL]) async -> (drafts: [ChatAttachmentDraft], refused: String?) {
+        var drafts: [ChatAttachmentDraft] = []
+        var refused: String?
+        for url in urls {
+            let bytes = size(of: url)
+            guard fits(bytes) || (mediaKind(of: url) == .video && bytes <= FixedChoices.messagesVideoSourceMaxBytes) else {
+                refused = MessagesWording.fileTooLarge
+                continue
             }
-            return (drafts, refused)
+            // A copy the picker made for Plain: moved, not copied again.
+            guard let kept = keep(url, move: true) ?? keep(url) else {
+                refused = MessagesWording.couldNotRead
+                continue
+            }
+            if let media = await mediaDraft(ofFile: kept) {
+                drafts.append(media)
+            } else if fits(bytes) {
+                drafts.append(fileDraft(kept))
+            } else {
+                refused = MessagesWording.fileTooLarge
+                try? FileManager.default.removeItem(at: kept.deletingLastPathComponent())
+            }
+        }
+        return (drafts, refused)
+    }
+
+    #if DEBUG
+    /// `-PlainPickFiles`: Files hands over a video (`upright`: an upright one; `all`: a photo and a PDF too) at once, in place of the
+    /// system's picker, which runs out of process where a test can't pick.
+    private static var picksForTests: (() async -> [URL])? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let at = arguments.firstIndex(of: "-PlainPickFiles") else { return nil }
+        let what = at + 1 < arguments.count ? arguments[at + 1] : ""
+        return {
+            await Task.detached {
+                // Copies: a pick is moved into Plain's folder.
+                [await FixtureMedia.video(upright: what == "upright"), FixtureMedia.photo(seed: 3, aspect: 1.5, name: "picked"), FixtureMedia.document(named: "Picked.pdf")]
+                    .prefix(what == "all" ? 3 : 1).compactMap { $0.flatMap { ChatAttachmentPicking.keep($0) } }
+            }.value
         }
     }
+    #endif
 }
 #endif

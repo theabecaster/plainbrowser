@@ -24,6 +24,9 @@ protocol MediaViewerSource: AnyObject {
     func viewerTile(for item: MediaViewerItem) -> ChatMediaTile?
     /// Hides `item`'s tile while the viewer owns its picture (nil shows every tile again).
     func viewerHide(_ item: MediaViewerItem?)
+    /// Where `item`'s file is now. An own photo or video on its way is made smaller first, and its
+    /// smaller file takes the picked one's place: a path from the opening can be gone by the tap.
+    func viewerFile(for item: MediaViewerItem) -> URL?
     /// One quiet line (Save's outcome).
     func viewerSay(_ text: String)
     /// The conversation's own chrome (header, composer) leaves while the viewer's shows: two
@@ -74,6 +77,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     /// it (a tap's flight is 0.3 s), so two moves never fight over one picture.
     private var opening = false
     private var closeWhenOpen = false
+    private var silenced = false
     private let dismissPan = UIPanGestureRecognizer()
     private var dragLatched = false
     private var openInterval: OSSignpostIntervalState?
@@ -262,6 +266,9 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
 
     // MARK: Opening and closing (matched geometry, ui-motion §4.1)
 
+    private var page: MediaViewerPage? { pages.cellForItem(at: IndexPath(item: index, section: 0)) as? MediaViewerPage }
+    /// `item`'s file as it is now (`MediaViewerSource.viewerFile`), else as it was at the opening.
+    func file(of item: MediaViewerItem) -> URL? { source?.viewerFile(for: item) ?? item.media.file }
     private var current: MediaViewerItem? { items.indices.contains(index) ? items[index] : nil }
     /// The item the title names: Save and Share act on it, so mid-swipe they act on what the
     /// title says (Codex review).
@@ -282,6 +289,10 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
             self.openInterval = nil
             self.opening = false
             if self.closeWhenOpen { return self.close() }
+            // Covered during the flight: nothing starts any more.
+            guard !self.closing, !self.silenced else { return }
+            // Opened by a tap on a video: it plays (Messages' way), once, not when paged to.
+            if item?.media.kind == .video { self.page?.play() }
             UIAccessibility.post(notification: .screenChanged, argument: self.pages)
         }
         guard !Motion.prefersCrossfade, let tile, let image, let item else {
@@ -327,6 +338,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     /// Stops every page at once (their decodes and playback), before the close that follows when
     /// UIKit allows it (the gallery's lease, revoked during a transition).
     func silenceNow() {
+        silenced = true
         for case let page as MediaViewerPage in pages.visibleCells { page.silence() }
         loadMore = nil
     }
@@ -582,7 +594,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     }
 
     private func share() {
-        guard let item = shown, let file = item.media.file else { return }
+        guard let item = shown, let file = file(of: item) else { return }
         Signposts.signposter.emitEvent(Signposts.messagesViewerAction, "share")
         guard let gate else { return presentShare(file) }
         Task { [weak self] in
@@ -599,12 +611,13 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     }
 
     private func save() {
-        guard let item = shown, let file = item.media.file else { return }
+        guard let item = shown, let file = file(of: item) else { return }
         Signposts.signposter.emitEvent(Signposts.messagesViewerAction, "save")
         let video = item.media.kind == .video
         Task { [weak self] in
             // The viewer closed meanwhile (its message covered): nothing is saved.
-            let saved = await MediaSaving.save(file, video: video) { [weak self] in
+            // Photos' question can outlast the picked file: where it is then is what is saved.
+            let saved = await MediaSaving.save(file, video: video, now: { [weak self] in self?.file(of: item) }) { [weak self] in
                 await self?.saveAllowed(item) ?? false
             }
             guard let self else { return }
@@ -641,7 +654,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     #endif
 
     /// One line over the viewer's foot, gone by itself.
-    private func say(_ text: String) {
+    fileprivate func say(_ text: String) {
         let label = PaddedLabel()
         label.text = text
         label.font = .preferredFont(forTextStyle: .footnote)
@@ -676,7 +689,9 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         guard gestureRecognizer === dismissPan else { return true }
         guard !closing, !opening else { return false }
         let page = pages.cellForItem(at: IndexPath(item: index, section: 0)) as? MediaViewerPage
-        guard page?.isZoomed != true, page?.isPlaying != true else { return false }
+        guard page?.isZoomed != true else { return false }
+        // While a video plays its time line is at the foot: a finger there moves the time.
+        if page?.isPlaying == true, dismissPan.location(in: view).y > view.bounds.maxY - view.safeAreaInsets.bottom - CGFloat(FixedChoices.messagesViewerTimeLine) { return false }
         let velocity = dismissPan.velocity(in: view)
         return velocity.y > 0 && abs(velocity.y) > abs(velocity.x) * 1.2
     }
@@ -831,6 +846,8 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
     /// The viewer's play disc: its glyph a plate's share of it.
     private static let playSide: CGFloat = 72
     private var player: AVPlayerViewController?
+    /// Looks at the playing video until it plays or fails.
+    private var watching: Task<Void, Never>?
     private weak var host: UIViewController?
     private var item: MediaViewerItem?
     private var shownKey: String?
@@ -902,6 +919,11 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
     #if DEBUG
     var playShownForTest: Bool { !playButton.isHidden }
     func playForTest() { play() }
+    var playerStateForTest: String {
+        guard let player = player?.player else { return "no player" }
+        return "item \(player.currentItem?.status.rawValue ?? -1), player \(player.status.rawValue), control \(player.timeControlStatus.rawValue), \(player.currentItem?.error.map { "\($0)" } ?? "no error")"
+    }
+    var playedForTest: Double { player?.player?.currentTime().seconds ?? 0 }
     #endif
 
     /// Clears any retained image and invalidates full decode when a kept cell redisplays after the
@@ -939,7 +961,7 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
             self.imageView.image = image
         } }
         setNeedsLayout()
-        guard let file = item.media.file else { return }
+        guard let file = (host as? MediaViewerController)?.file(of: item) ?? item.media.file else { return }
         let maxPixels = Int(max(bounds.width, bounds.height) * 3 * CGFloat(FixedChoices.messagesViewerDoubleTapZoom) / 2)
         if let old = fullTicket {
             old.invalidate()
@@ -1068,13 +1090,14 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
         }
     }
 
-    private func play() {
-        guard let item, let file = item.media.file, let host, player == nil, !isCovered else { return }
+    fileprivate func play() {
+        guard let item, let host, let file = (host as? MediaViewerController)?.file(of: item) ?? item.media.file, player == nil, !isCovered else { return }
         // Covered since the page last asked: the tap plays nothing.
         guard mayStart?(item.media.id) ?? true else { return clearCovered() }
         let controller = AVPlayerViewController()
         controller.allowsPictureInPicturePlayback = item.isHidden != true
-        controller.player = AVPlayer(url: file)
+        let movie = AVPlayerItem(url: file)
+        controller.player = AVPlayer(playerItem: movie)
         controller.view.backgroundColor = .clear
         host.addChild(controller)
         controller.view.frame = content.bounds
@@ -1084,6 +1107,36 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
         playButton.isHidden = true
         Signposts.signposter.emitEvent(Signposts.messagesViewerAction, "play")
         controller.player?.play()
+        watch(movie, from: file)
+    }
+
+    /// A video that can't play never stays a black page: a file that moved just now (its smaller
+    /// one took its place) plays from its new one; else Play comes back, with one line.
+    private func watch(_ movie: AVPlayerItem, from file: URL) {
+        watching?.cancel()
+        watching = Task { [weak self] in
+            while movie.status == .unknown {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled, self != nil else { return }
+            }
+            if movie.status == .readyToPlay {
+                // It can still break off on the way (a damaged file).
+                let broke = NotificationCenter.default.notifications(named: AVPlayerItem.failedToPlayToEndTimeNotification, object: movie).map { _ in () }
+                for await _ in broke { break }
+            }
+            for _ in 0..<FixedChoices.messagesViewerFileTries {
+                guard !Task.isCancelled, let self, let item = self.item, self.player?.player?.currentItem === movie else { return }
+                if let now = (self.host as? MediaViewerController)?.file(of: item), now != file {
+                    self.stop()
+                    return self.play()
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            guard !Task.isCancelled, let self, self.player?.player?.currentItem === movie else { return }
+            self.stop()
+            (self.host as? MediaViewerController)?.say(MessagesWording.couldNotRead)
+            Haptic.failed.play(in: self)
+        }
     }
 
     /// Ends everything the page does now: its full picture's decode and its playback (the
@@ -1098,6 +1151,7 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
             if isCovered { playButton.isHidden = true }
             return
         }
+        watching?.cancel()
         player.player?.pause()
         player.willMove(toParent: nil)
         player.view.removeFromSuperview()

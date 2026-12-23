@@ -163,6 +163,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// Who reacted with what, while it shows (`showReactions`).
     var reactionsCard: ChatReactionsCard?
     var quickLookFile: URL?
+    /// The item a tap asked for, which opens once it is here; `began` once its load was seen.
+    private var openWhenHere: (message: UUID, index: Int, began: Bool)?
+    /// The message whose file is being looked at, before it opens.
+    private var openingFile: UUID?
     /// A scroll by the finger, from the drag to rest (`messages.mediaScroll`; the scroll test reads it).
     private var scrollInterval: OSSignpostIntervalState?
 
@@ -867,6 +871,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        openWhenHere = nil
+        openingFile = nil
         teamActions += 1
         header.crossfade(with: transitionCoordinator, appearing: false)
     }
@@ -1069,6 +1075,8 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     private func modelChanged() {
+        // A turn later: opening is not this change's work.
+        if openWhenHere != nil { DispatchQueue.main.async { [weak self] in self?.openIfHere() } }
         #if DEBUG
         let started = ContinuousClock.now
         defer { lastModelChange = ContinuousClock.now - started }
@@ -4189,6 +4197,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     private func draftChanged(_ text: String) {
+        // Writing now: what loads stays ready for a tap.
+        openWhenHere = nil
+        openingFile = nil
         guard editingMessage == nil, summary?.isReadOnly != true else { return }
         // Writing a message (not editing a sent one): the other side may be told. Plain Team is
         // never told: what is typed there goes nowhere (design §2.1).
@@ -4372,7 +4383,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         if message.isOwn, message.delivery == .sending, !message.media.isEmpty || message.file != nil {
             out.append(UIAccessibilityCustomAction(name: MessagesWording.cancelUpload, image: UIImage(systemName: "xmark")) { [weak self] _ in
                 guard let self else { return false }
-                self.model.discard(message.id, in: self.conversationID)
+                self.cancelUpload(message.id)
                 return true
             })
         }
@@ -4380,7 +4391,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             out.append(UIAccessibilityCustomAction(name: MessagesWording.tapToLoad, image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in
                 guard let self else { return false }
                 let index = message.media.firstIndex { $0.state == .remote } ?? 0
-                self.model.load(message.id, item: index, in: self.conversationID)
+                self.load(message.id, item: index)
                 return true
             })
         }
@@ -4592,6 +4603,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                     guard let self else { return }
                     Signposts.signposter.emitEvent(Signposts.messagesDiscard)
                     self.model.discard(message.id, in: self.conversationID)
+                }
+            case .cancelUpload:
+                return UIAction(title: MessagesWording.cancelUpload, image: UIImage(glyph: .close), attributes: .destructive) { [weak self] _ in
+                    self?.cancelUpload(message.id)
                 }
             case .undoSend:
                 let unsend = UIAction(
@@ -4915,6 +4930,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // menu too (Delete).
             case .footer where !takesRetries: return showFailedMenu(for: message, at: point)
             case .footer, .none: break
+            // The user's own picture or video opens whatever its send's state; the footer has
+            // Retry, the menu both.
+            case .media(.item), .media(.collapse): break
             default: return showFailedMenu(for: message, at: point)
             }
         }
@@ -4971,9 +4989,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private func tappedMedia(_ part: ChatMediaView.Part, of message: ChatMessage, cell: ChatMessageCell) {
         switch part {
         case .cancel:
-            // The upload stops and the message goes: it never left.
-            Signposts.signposter.emitEvent(Signposts.messagesCancelUpload)
-            model.discard(message.id, in: conversationID)
+            cancelUpload(message.id)
         case .collapse:
             Signposts.signposter.emitEvent(Signposts.messagesStack, "collapse")
             expandedStacks.remove(message.id)
@@ -4983,17 +4999,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             guard let file = message.file else { return }
             switch file.state {
             case .ready:
-                guard let url = file.file else { return }
-                Signposts.signposter.emitEvent(Signposts.messagesLoadMedia, "quicklook")
-                noteOpened(message)
-                quickLookFile = url
-                let preview = QLPreviewController()
-                preview.dataSource = self
-                present(preview, animated: true)
+                openFile(message)
             case .remote:
                 Signposts.signposter.emitEvent(Signposts.messagesLoadMedia, "file")
-                model.load(message.id, item: 0, in: conversationID)
-            case .loading, .unavailable:
+                load(message.id, item: 0)
+            case .loading:
+                // Its ring shows the way; it opens once here.
+                openWhenHere = (message.id, 0, true)
+            case .unavailable:
                 Haptic.nothingThere.play(in: view)
             }
         case .item(let index):
@@ -5007,7 +5020,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             switch item.state {
             case .remote:
                 Signposts.signposter.emitEvent(Signposts.messagesLoadMedia, "media")
-                model.load(message.id, item: index, in: conversationID)
+                load(message.id, item: index)
             case .unavailable:
                 Haptic.nothingThere.play(in: view)
                 host?.conversation(self, say: MessagesWording.noLongerAvailable)
@@ -5015,11 +5028,84 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 openViewer(message: message, index: index)
             case .loading:
                 // Its ring shows the way; it opens once here.
-                break
+                openWhenHere = (message.id, index, true)
             }
         case .none:
             break
         }
+    }
+
+    /// The upload stops and the message goes: it never left.
+    private func cancelUpload(_ id: UUID) {
+        Signposts.signposter.emitEvent(Signposts.messagesCancelUpload)
+        model.discard(id, in: conversationID)
+    }
+
+    /// A tap on what is still on the server: it loads, and opens once here (`openIfHere`).
+    private func load(_ id: UUID, item index: Int) {
+        openWhenHere = (id, index, false)
+        model.load(id, item: index, in: conversationID)
+    }
+
+    /// What a tap asked for has loaded: it opens, if the person is still looking at that message
+    /// with nothing else going on. Else it stays, ready for a tap.
+    private func openIfHere() {
+        guard let wish = openWhenHere else { return }
+        guard let message = shownMessages().last(where: { $0.id == wish.message }), !message.isCovered,
+              let state = message.file?.state ?? (message.media.indices.contains(wish.index) ? message.media[wish.index].state : nil)
+        else { return openWhenHere = nil }
+        switch state {
+        case .remote:
+            // It failed: a later try by itself opens nothing.
+            if wish.began { openWhenHere = nil }
+        case .loading:
+            openWhenHere?.began = true
+        case .unavailable:
+            openWhenHere = nil
+        case .ready:
+            openWhenHere = nil
+            guard isLooking(at: message.id) else { return }
+            if message.file != nil { openFile(message, loaded: true) } else { openViewer(message: message, index: wish.index) }
+        }
+    }
+
+    /// The message is on screen and nothing is open over it, no menu, no typing, Plain in front.
+    private func isLooking(at id: UUID) -> Bool {
+        guard isShowing, view.window != nil, presentedViewController == nil, menuPhase == .none, tapback == nil,
+              UIApplication.shared.applicationState == .active,
+              let index = indexByMessage[id], let frame = layout.frame(at: index) else { return false }
+        let seen = CGRect(origin: collectionView.contentOffset, size: collectionView.bounds.size).inset(by: collectionView.adjustedContentInset)
+        return seen.intersects(frame)
+    }
+
+    /// A file: a photo or video Plain can show opens in the viewer as any other does (an older
+    /// Plain sent every pick from Files as a file); the rest in Quick Look.
+    /// - Parameter loaded: opened by its load's end, not by a tap: only while the person still looks.
+    private func openFile(_ message: ChatMessage, loaded: Bool = false) {
+        guard let file = message.file, let url = file.file, openingFile == nil else { return }
+        guard ChatAttachmentPicking.mediaKind(of: url) != nil else { return quickLook(url, of: message) }
+        let id = message.id
+        openingFile = id
+        Task { [weak self] in
+            let media = await file.shown(in: id)
+            guard let self, self.openingFile == id else { return }
+            self.openingFile = nil
+            guard !loaded || self.isLooking(at: id) else { return }
+            // Looked at off the main thread: still here, uncovered, and nothing opened meanwhile.
+            guard self.isShowing, self.view.window != nil, self.presentedViewController == nil,
+                  let now = self.shownMessages().last(where: { $0.id == id }), !now.isCovered, now.file?.file == url else { return }
+            guard let media else { return self.quickLook(url, of: now) }
+            self.present([self.viewerItem(media, of: now)], at: 0)
+        }
+    }
+
+    private func quickLook(_ url: URL, of message: ChatMessage) {
+        Signposts.signposter.emitEvent(Signposts.messagesLoadMedia, "quicklook")
+        noteOpened(message)
+        quickLookFile = url
+        let preview = QLPreviewController()
+        preview.dataSource = self
+        present(preview, animated: true)
     }
 
     /// A pile of photos opens as a grid, in full view.
@@ -5086,18 +5172,25 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     private func viewerItems() -> [MediaViewerItem] {
         // Only what is here: an item still on the server loads from its bubble (a tap) first.
         shownMessages().flatMap { message in
-            message.media.filter { $0.state == .ready && $0.file != nil }.map {
-                MediaViewerItem(
-                    media: $0, message: message.id, sender: message.isOwn ? MessagesWording.youName : message.sender.name, date: message.date,
-                    isHidden: message.isHidden || HiddenMessages.isHiddenByChat(message, hidesMedia: hidesMedia)
-                )
-            }
+            message.media.filter { $0.state == .ready && $0.file != nil }.map { viewerItem($0, of: message) }
         }
+    }
+
+    private func viewerItem(_ media: ChatMedia, of message: ChatMessage) -> MediaViewerItem {
+        MediaViewerItem(
+            media: media, message: message.id, sender: message.isOwn ? MessagesWording.youName : message.sender.name, date: message.date,
+            isHidden: message.isHidden || HiddenMessages.isHiddenByChat(message, hidesMedia: hidesMedia)
+        )
     }
 
     private func openViewer(message: ChatMessage, index: Int) {
         let items = viewerItems()
         guard let start = items.firstIndex(where: { $0.message == message.id && $0.media.index == index }) else { return }
+        present(items, at: start)
+    }
+
+    private func present(_ items: [MediaViewerItem], at start: Int) {
+        openWhenHere = nil
         view.endEditing(true)
         // The viewer closes when any message it can page to covers.
         openedHidden.formUnion(items.map(\.message))
@@ -5606,6 +5699,11 @@ extension ConversationViewController: MediaViewerSource, QLPreviewControllerData
         for case let cell as ChatMessageCell in collectionView.visibleCells {
             cell.mediaViewIfLoaded?.setItemHidden(item != nil && cell.message?.id == item?.message ? item?.media.index : nil)
         }
+    }
+
+    func viewerFile(for item: MediaViewerItem) -> URL? {
+        guard let message = chatMessages().last(where: { $0.id == item.message }) else { return nil }
+        return message.file?.file ?? message.media.first { $0.id == item.media.id }?.file
     }
 
     func viewerSay(_ text: String) { host?.conversation(self, say: text) }

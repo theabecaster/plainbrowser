@@ -751,6 +751,7 @@
         "SafetyMenusTests",
         "MessagesMediaCaptureTests",
         "MessagesPasteTests",
+        "VideoViewerTests",
         "PostViewerCaptureTests",
         "MessagesTypingCaptureTests",
         "PlainTeamTests",

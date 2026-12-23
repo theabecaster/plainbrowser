@@ -7,3 +7,4 @@ version: 1.1.0
 - Fixed private-tabs: The start screen's buttons no longer go missing, in private or regular tabs.
 - Fixed new-tab: On iPad and the unfolded iPhone Duo, the empty band under the address bar is gone when no tabs are open.
 - Fixed about-plain: Plain no longer closes by itself as its opening animation starts.
+- Changed appearance: In Settings, a tap anywhere on a row with a menu opens it. Lists line up the same way across Plain.

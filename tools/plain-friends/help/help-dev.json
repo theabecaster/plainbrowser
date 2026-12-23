@@ -15566,6 +15566,11 @@
      "kind": "Fixed",
      "article": "about-plain",
      "text": "Plain no longer closes by itself as its opening animation starts."
+    },
+    {
+     "kind": "Changed",
+     "article": "appearance",
+     "text": "In Settings, a tap anywhere on a row with a menu opens it. Lists line up the same way across Plain."
     }
    ]
   }

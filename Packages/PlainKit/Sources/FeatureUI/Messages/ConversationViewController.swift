@@ -2092,7 +2092,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // A key change accepted: its card folds into one line and what is below follows it.
             // The same for an accepted request: what waited goes, its clocks leave and the rows
             // close up.
-            let settles = plan.settles || animates || seenMoved || coverMovesRunning > 0
+            // "Sent" arriving lifts the chat by its line the same way, not in one frame. With Reduce
+            // Motion it is there at once: a crossfade of the history for every message is no better.
+            let lineGlides = plan.lineArrives && !Motion.prefersCrossfade
+            let settles = plan.settles || animates || seenMoved || coverMovesRunning > 0 || lineGlides
             // A reconfigure lays every visible row out in its new place at once, so a move does
             // it after its own layout pass (Hide Again jumped in one frame, docs/research/hidden-rework.md).
             if !settles || Motion.prefersCrossfade { reconfigureKept(reshaped) }

@@ -121,28 +121,77 @@ struct TopBarPairsTests {
         }
     }
 
-    /// Beside the side pane: in the middle of the page on its side; upright the buttons leave 119 pt,
-    /// as before the pairs, and the pill takes all of it.
+    /// Beside the side pane the pill takes the room between its neighbours, with the same 6 pt on both
+    /// sides, at every width the pane rests at and in a private tab (owner: never a hole where a button
+    /// would be; 2026-12-23: 94 pt stood empty on the pill's right). Where the page is wide enough the
+    /// buttons before the pill stay where they are without the pane.
+    @Test(arguments: [landscape, portrait], [UISemanticContentAttribute.unspecified, .forceRightToLeft])
+    func besideTheSidePane(_ size: CGSize, _ direction: UISemanticContentAttribute) throws {
+        let (browser, window) = try Self.host(size, corner: Self.corner(size), direction: direction)
+        defer { Self.tearDown(browser, in: window) }
+        let isRTL = direction == .forceRightToLeft
+        let alone = Self.frames(browser)
+        for section in [SidePaneSection.history, .messages, .find] {
+            for width in SidePaneWidth.allCases {
+                browser.sidePaneUI.restore(requested: false, section: section, restWidth: width, takesOver: false)
+                #expect(browser.openSidePane(section, cause: .user))
+                browser.settleSidePane()
+                for isPrivate in [false, true] {
+                    browser.buttonBar.setPrivate(isPrivate)
+                    browser.pill.setPrivate(isPrivate)
+                    browser.view.setNeedsLayout()
+                    browser.view.layoutIfNeeded()
+                    let lane = browser.duo.chromeLane.layoutFrame
+                    let pill = Self.frame(browser.pill)
+                    let x = Self.frames(browser)
+                    let name = "\(section) \(width) private \(isPrivate): pill \(pill) lane \(lane)"
+                    #expect(lane.width < size.width, "\(name)")
+                    let left = x.values.filter { $0.midX < pill.midX }.map(\.maxX).max() ?? 0
+                    let right = x.values.filter { $0.midX > pill.midX }.map(\.minX).min() ?? 0
+                    print("PANE|\(Int(size.width))|\(isRTL ? "rtl" : "ltr")|\(name)|gaps \(pill.minX - left) \(right - pill.maxX)")
+                    guard browser.buttonBar.pairSide != nil else { continue }
+                    #expect(abs(pill.minX - left - 6) <= 0.5 && abs(right - pill.maxX - 6) <= 0.5, "\(name): \(left) \(right)")
+                    #expect(pill.width >= 100, "\(name)")
+                    let sorted = x.values.sorted { $0.minX < $1.minX }
+                    for (a, b) in zip(sorted, sorted.dropFirst()) { #expect(a.maxX <= b.minX + 0.5, "\(name): \(a) \(b)") }
+                    if !isRTL, pill.width > 201 {
+                        for kind in [PageButton.back, .forward, .messages, .tabs] {
+                            #expect(Self.same(x[kind]!, alone[kind]!), "\(name): \(kind) \(x[kind]!) was \(alone[kind]!)")
+                        }
+                    }
+                }
+                browser.buttonBar.setPrivate(false)
+                browser.pill.setPrivate(false)
+                browser.closeSidePane(animated: false, cause: .user)
+                browser.settleSidePane()
+            }
+        }
+    }
+
+    /// As the pane slides the row follows the page's width in small steps: no button or edge of the
+    /// pill jumps on the way, and the gaps beside the pill stay equal.
     @Test(arguments: [landscape, portrait])
-    func besideTheSidePane(_ size: CGSize) throws {
+    func theRowFollowsThePageWidth(_ size: CGSize) throws {
         let (browser, window) = try Self.host(size, corner: Self.corner(size))
         defer { Self.tearDown(browser, in: window) }
         #expect(browser.openSidePane(.history, cause: .user))
         browser.settleSidePane()
-        browser.view.setNeedsLayout()
         browser.view.layoutIfNeeded()
-        let lane = browser.duo.chromeLane.layoutFrame
-        let pill = Self.frame(browser.pill)
-        let x = Self.frames(browser)
-        #expect(lane.maxX < size.width)
-        #expect(x[.forward]!.maxX <= x[.messages]!.minX + 0.5)
-        #expect(abs(pill.minX - x[.tabs]!.maxX - 6) <= 0.5)
-        #expect(x[.newTab]!.minX >= pill.maxX + 5.5 && x[.more]!.maxX <= lane.maxX)
-        if size.width > 900 {
-            #expect(abs(pill.midX - lane.midX) <= 0.5, "pill \(pill) lane \(lane)")
-        } else {
-            #expect(abs(pill.width - (x[.newTab]!.minX - x[.tabs]!.maxX - 12)) <= 0.5, "all the room there is")
-            #expect(pill.width >= 100)
+        let end = browser.duo.chromeLane.layoutFrame.width
+        // The slide's own way of moving the lane: only its constants change.
+        browser.sidePaneUI.slideLane = (from: 0...end, fromOffset: 0, to: 0...end, toOffset: 0)
+        browser.sidePaneUI.slideBoundsSize = browser.view.bounds.size
+        defer { browser.sidePaneUI.slideLane = nil }
+        var last: [CGFloat] = []
+        for width in stride(from: end, through: size.width, by: 2) {
+            browser.duo.laneWidth.constant = width
+            browser.view.layoutIfNeeded()
+            let pill = Self.frame(browser.pill)
+            let x = Self.frames(browser)
+            #expect(abs(pill.minX - x[.tabs]!.maxX - 6) <= 0.5 && abs(x[.newTab]!.minX - pill.maxX - 6) <= 0.5, "\(width): \(pill)")
+            let now = PageButton.allCases.map { x[$0]!.minX } + [pill.minX, pill.maxX]
+            for (a, b) in zip(last, now) { #expect(abs(a - b) <= 2.5, "\(width): \(b) was \(a)") }
+            last = now
         }
     }
 

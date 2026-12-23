@@ -21026,7 +21026,7 @@ and to decide on data. The lead chose B2 (docs/research/duo-bar-composition.md h
   the row to stand against and from 948 pt its pill was in the middle already: unchanged.
 - **The spare 32 pt.** The middle leaves 32 pt on the left that the pill cannot take, as New Tab stops
   it on the right. All of it before Messages would look like a missing button. So 20 pt stand before
-  Messages and 12 between Messages and Tabs (`FixedChoices.topBarPairGap`): 35, 40 and 28 pt between
+  Messages and 12 between Messages and Tabs (`FixedChoices.topBarPairLead`, `topBarPairGap`): 35, 40 and 28 pt between
   the glyphs, from Back to Tabs. Every target stays 44 pt.
 - **Never a hole.** Owner, on the bar with no tabs: "notice the bar is aligned left and there's a bunch
   of empty [space] on the right of it". The pill stands in the middle in every state, and with New Tab
@@ -21039,10 +21039,12 @@ and to decide on data. The lead chose B2 (docs/research/duo-bar-composition.md h
   field at its full 560; upright 132 to 537 of 669, where the clock's room starts, and the field is 320
   (it was 448, with the sheet 65 pt off the middle). The upright width can go back alone:
   `FixedChoices.topBarFieldCenteredMinWidth` at 440.
-- **Beside the side pane:** in the middle of the page on its side (the page is what the bar acts on).
-  Upright the page is 419 pt and six buttons take 264 of it: the pill gets the same 119 pt as before,
-  between the same pairs. Moving Messages and Tabs back across the pill while the pane slides was
-  worse than standing 44 pt off the middle, which it did before too, to the other side.
+- **Beside the side pane** the pill takes the room between its neighbours, 6 pt from each, at every
+  width of the pane, and does not hold on to a middle. Held in the middle of the page it left 94 pt empty
+  before New Tab (design lead, 2026-12-23: a hole, which the owner had ruled out). On its side Back,
+  Forward, Messages and Tabs stay exactly where they are without the pane; only the pill's end, New Tab
+  and More move. Upright the page is 419 pt and six buttons take 264 of it: the gaps in the row go and
+  the pill gets the same 119 pt as before.
 - **Beside the sidebar** the bar has no Tabs, New Tab or More: the pill is in the middle of the page.
 - **Right to left** the status items stay at the right, beside Back and Forward. A true mirror would
   put four buttons beside the clock and leave the pill 41 pt, so the pair stands on the pill's other side.

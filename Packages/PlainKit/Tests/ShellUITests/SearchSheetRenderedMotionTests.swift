@@ -1,6 +1,6 @@
 #if os(iOS)
 import BrowserCore
-@_spi(Testing) import DesignSystem
+@_spi(Testing) @testable import DesignSystem
 import Foundation
 @testable import ShellUI
 import Storage
@@ -97,6 +97,20 @@ import UIKit
         #expect(browser.pill.transform == .identity)
         #expect(browser.pill.layer.animation(forKey: key) == nil)
         #expect(rim.layer.mask == nil && rim.alpha == 0)
+    }
+
+    /// Reduce Motion: the open sheet fades in where it stands. It rode up inside the crossfade.
+    @Test func underReduceMotionNothingMoves() throws {
+        Motion.debugReducesMotion = true
+        defer { Motion.debugReducesMotion = false }
+        let (browser, window) = try Self.host(size: CGSize(width: 390, height: 844))
+        defer { Self.close(browser, in: window) }
+        browser.applyEditingLayout(true, animated: true)
+        #expect(browser.sheetUI.driver.value == 1 && !browser.sheetUI.isPlaying)
+        for layer in browser.sheet.movingLayers + browser.pill.movingLayers {
+            let moves = (layer.animationKeys() ?? []).filter { $0.hasPrefix("transform") || $0.hasPrefix("position") || $0.hasPrefix("bounds") }
+            #expect(moves.isEmpty, "\(moves) on \(layer.delegate.map { "\(type(of: $0))" } ?? "a layer")")
+        }
     }
 
     /// A hardware keyboard, or a notice that never comes: the opening starts by itself, ends, and

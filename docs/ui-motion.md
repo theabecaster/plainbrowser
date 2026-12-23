@@ -234,7 +234,7 @@ For a thing that becomes its full view: a photo bubble into the viewer, a post c
 **The search field's options** (`FieldOptions`: Copy, the microphone, Browse for Me, Clear). Turning
 one on or off (`optionTurn`, 0.35 s, no bounce) is one circle growing out of the glyph from the
 finger, or shrinking back to that point: inside it the glyph is filled and Lagoon. Both keep their
-places, and "Ask Browse for Me" fades in within the same time. Buttons that come and go do it in
+places. "Ask Browse for Me" takes the old words' turn in the same time: they fade out, then it fades in. Buttons that come and go do it in
 order: what leaves fades and shrinks to `closeScale` (`stepFadeOut`, 0.08 s), what stays slides to
 its place (`quickSpring`, no bounce), what is new fades in where it belongs (`suggestionFade`,
 0.12 s); a listening microphone turns off before it leaves. A change in the middle of another goes

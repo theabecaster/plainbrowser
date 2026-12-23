@@ -2901,20 +2901,34 @@ final class AddressPill: UIView {
         let armed = if case .options(_, _, true) = next { true } else { false }
         let placeholder = armed ? PillWords.askBrowseForMe : PillWords.placeholder
         if textField.placeholder != placeholder {
-            // With the circle, in its time. The words' own label, not the field: a fade of the field
-            // would show the options twice.
-            let old = textField.placeholder
-            if animated, (textField.text ?? "").isEmpty,
-               let words = textField.subviews.lazy.compactMap({ $0 as? UILabel }).first(where: { $0.text == old }) {
-                let fade = CATransition()
-                fade.type = .fade
-                fade.duration = Motion.prefersCrossfade ? Motion.crossfadeDuration : Motion.optionTurn.duration
-                words.layer.add(fade, forKey: "placeholder")
-            }
+            if animated, (textField.text ?? "").isEmpty { turnPlaceholder(textField.placeholder) }
             textField.attributedPlaceholder = NSAttributedString(
                 string: placeholder, attributes: [.foregroundColor: Palette.placeholderInk]
             )
         }
+    }
+
+    /// The placeholder's words change while the circle grows: the old ones fade out, then the new
+    /// ones in, never over each other. The words' own label, not the field: a fade of the field
+    /// would show the options twice.
+    private func turnPlaceholder(_ old: String?) {
+        guard let words = textField.subviews.lazy.compactMap({ $0 as? UILabel }).first(where: { $0.text == old }) else { return }
+        if let leaving = words.snapshotView(afterScreenUpdates: false) {
+            leaving.frame = words.frame
+            leaving.alpha = CGFloat(words.layer.presentation()?.opacity ?? 1)
+            leaving.isUserInteractionEnabled = false
+            textField.insertSubview(leaving, belowSubview: words)
+            UIView.animate(withDuration: Motion.stepFadeOut, delay: 0, options: .curveLinear) {
+                leaving.alpha = 0
+            } completion: { _ in leaving.removeFromSuperview() }
+        }
+        let arrive = CABasicAnimation(keyPath: "opacity")
+        arrive.fromValue = 0
+        arrive.toValue = 1
+        arrive.duration = Motion.suggestionFade
+        arrive.beginTime = words.layer.convertTime(CACurrentMediaTime(), from: nil) + Motion.stepFadeOut
+        arrive.fillMode = .backwards
+        words.layer.add(arrive, forKey: "placeholder")
     }
 
     /// The listening microphone swells once: it still listens.

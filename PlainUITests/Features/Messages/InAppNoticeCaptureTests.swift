@@ -176,7 +176,9 @@ final class InAppNoticeCaptureTests: XCTestCase {
         XCTAssertTrue(held.waitForExistence(timeout: 5), "the hold opened the chat")
         pause(1.5)
         attachMainScreen(name + "-held")
-        XCTAssertTrue(app.buttons["inAppNotice.mute"].exists)
+        for id in ["inAppNotice.mute", "inAppNotice.open"] {
+            XCTAssertTrue(app.frame.contains(app.buttons[id].frame), "\(id) is whole on the screen, at any text size")
+        }
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).tap()
         XCTAssertTrue(held.waitForNonExistence(timeout: 5), "a tap outside closed it")
         pause(1)

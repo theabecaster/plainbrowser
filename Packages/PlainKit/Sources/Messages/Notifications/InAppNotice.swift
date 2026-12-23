@@ -24,6 +24,7 @@ public struct InAppPush: Equatable, Sendable {
         case empty
     }
 
+    public var identifier: String
     public var kind: Kind
     public var category: String
     public var title: String
@@ -35,6 +36,8 @@ public struct InAppPush: Equatable, Sendable {
     /// The conversation's opaque ref, which names a row the extension could not open.
     public var thread: String
     public var made: NotificationRows.Made?
+    /// The place in the chat of the message the push is about.
+    public var seq: UInt64?
     public var commentMention: CommentMentionTap?
     /// A site claim's push: the site it names.
     public var site: String?
@@ -52,6 +55,7 @@ public struct InAppPush: Equatable, Sendable {
         identifier: String, category: String, title: String, body: String, sounds: Bool, thread: String,
         userInfo: [AnyHashable: Any], deliveredAt: Date
     ) {
+        self.identifier = identifier
         self.category = category
         self.title = title
         self.body = body
@@ -61,6 +65,8 @@ public struct InAppPush: Equatable, Sendable {
         conversation = userInfo[NotificationChoices.conversationKey] as? String
         originAccount = userInfo[NotificationChoices.originAccountKey] as? String
         made = NotificationRows.Made(userInfo: userInfo)
+        let info = NotificationProcessor.info(userInfo: userInfo)
+        seq = info?.s
         commentMention = NotificationComposer.commentMentionTap(category: category, userInfo: userInfo)
         site = NotificationChoices.site(category: category, userInfo: userInfo)
         kind = if identifier.hasPrefix(CountdownNotifications.reminderPrefix) {
@@ -72,7 +78,7 @@ public struct InAppPush: Equatable, Sendable {
         } else if category == NotificationChoices.requestCategory {
             .request
         } else if NotificationChoices.isMessageCategory(category) {
-            NotificationProcessor.info(userInfo: userInfo)?.k == .mentions ? .mention : .message
+            info?.k == .mentions ? .mention : .message
         } else {
             .other
         }
@@ -80,6 +86,22 @@ public struct InAppPush: Equatable, Sendable {
 
     /// The extension could not open it: "New message", and no chat named.
     public var isUnopened: Bool { (kind == .message || kind == .mention) && conversation == nil }
+
+    func isSame(as other: InAppPush) -> Bool { identifier == other.identifier && deliveredAt == other.deliveredAt && seq == other.seq }
+}
+
+/// The message a push is about, found in the store by its chat and its place there: that one,
+/// never another unread one.
+public enum PushedMessage: Equatable, Sendable {
+    /// Not here yet.
+    case missing
+    /// The app is past its place and has no message of someone else's there it can put into
+    /// words: a reaction, a countdown's change, one that could not be opened.
+    case unnamed
+    /// Read, unsent, or from someone blocked here.
+    case over
+    /// Its line in the list, or nil: it is hidden here.
+    case message(ID16, line: String?, carriesMedia: Bool)
 }
 
 /// What the card says and what a tap opens.
@@ -99,6 +121,10 @@ public struct InAppNotice: Equatable, Sendable {
     public var alwaysNeutral: Bool
     /// Whose it is.
     public var account: String
+    /// The push's message is not known yet: "New message" for now.
+    public var awaitsWords = false
+    /// Brings the words of one that shows or waits already, and shows nothing by itself.
+    public var isLate = false
 
     public init(
         push: InAppPush, account: String, conversation: String?, title: String, body: String, neutralBody: String?,
@@ -126,17 +152,17 @@ public enum InAppNoticeRules {
         public var isGroup: Bool
         public var isMuted: Bool
         public var unread: Int
-        /// The last message's line, nil when it is the person's own.
-        public var preview: String?
         public var hiding: NotificationRows.Hiding
+        /// The other person of a DM is blocked.
+        public var isBlocked: Bool
 
-        public init(title: String, isGroup: Bool, isMuted: Bool, unread: Int, preview: String?, hiding: NotificationRows.Hiding) {
+        public init(title: String, isGroup: Bool, isMuted: Bool, unread: Int, hiding: NotificationRows.Hiding, isBlocked: Bool = false) {
             self.title = title
             self.isGroup = isGroup
             self.isMuted = isMuted
             self.unread = unread
-            self.preview = preview
             self.hiding = hiding
+            self.isBlocked = isBlocked
         }
     }
 
@@ -150,12 +176,14 @@ public enum InAppNoticeRules {
         public var activeSince: Date
         public var conversation: String?
         public var chat: Chat?
+        /// For a push the extension could not open.
+        public var message: PushedMessage
         /// This chat is on screen, in any window.
         public var isOnScreen: Bool
 
         public init(
             account: String?, alertsOff: Bool = false, previewsOff: Bool = false, activeSince: Date = .distantPast,
-            conversation: String? = nil, chat: Chat? = nil, isOnScreen: Bool = false
+            conversation: String? = nil, chat: Chat? = nil, message: PushedMessage = .missing, isOnScreen: Bool = false
         ) {
             self.account = account
             self.alertsOff = alertsOff
@@ -163,6 +191,7 @@ public enum InAppNoticeRules {
             self.activeSince = activeSince
             self.conversation = conversation
             self.chat = chat
+            self.message = message
             self.isOnScreen = isOnScreen
         }
     }
@@ -193,15 +222,22 @@ public enum InAppNoticeRules {
         // Muted since the extension read its snapshot: only a group's mention or reply.
         if let chat = app.chat, chat.isMuted, !(chat.isGroup && push.kind == .mention) { return nil }
         var notice = InAppNotice(
-            push: push, account: account, conversation: app.conversation ?? push.conversation, title: app.chat?.title ?? push.title,
+            push: push, account: account, conversation: app.conversation ?? push.conversation,
+            title: app.chat.flatMap { $0.title.isEmpty ? nil : $0.title } ?? push.title,
             body: push.body, neutralBody: NotificationChoices.genericBody, alwaysNeutral: app.previewsOff
         )
         if push.isUnopened {
             // With Plain open the app often takes the message off the queue before the extension
-            // asks for it. The app has it then, checked by its own engine: its line in the list.
-            // Nothing unread there: nothing Plain can vouch for (a blocked or unverified sender).
-            guard let chat = app.chat, chat.unread > 0 else { return nil }
-            if let preview = chat.preview, !preview.isEmpty, !chat.hiding.any { notice.body = preview }
+            // asks for it. Its own message's words, checked by the app's engine, or "New message"
+            // under the chat's name: never another message's words.
+            guard let chat = app.chat, !chat.isBlocked, app.message != .over else { return nil }
+            notice.body = NotificationChoices.genericBody
+            if case let .message(id, line, carriesMedia) = app.message {
+                notice.push.made = NotificationRows.Made(messageID: id, carriesMedia: carriesMedia)
+                if let line, !line.isEmpty, !NotificationRows.reveals(notice.push.made, under: chat.hiding) { notice.body = line }
+            } else {
+                notice.awaitsWords = true
+            }
         } else if let chat = app.chat, NotificationRows.reveals(push.made, under: chat.hiding) {
             // Hidden, or Hide Media, since the extension judged it.
             notice.body = NotificationChoices.genericBody
@@ -225,7 +261,7 @@ public enum InAppNoticeRules {
         guard notice.conversation != nil, notice.push.kind == .message || notice.push.kind == .mention else { return .unread }
         guard let chat else { return .read }
         if notice.body != NotificationChoices.genericBody,
-           NotificationRows.reveals(notice.push.made, under: chat.hiding) || (notice.push.isUnopened && chat.hiding.any) { return .gone }
+           NotificationRows.reveals(notice.push.made, under: chat.hiding) { return .gone }
         if chat.isMuted, !(chat.isGroup && notice.push.kind == .mention) { return .over }
         return chat.unread > 0 ? .unread : .read
     }
@@ -264,7 +300,7 @@ public enum InAppNoticeRules {
 /// One card at a time: a chat's newer message takes its card over in place, other chats follow
 /// one by one, and past `limit` the oldest waiting goes (the unread mark has it).
 public struct InAppNoticeQueue: Equatable, Sendable {
-    public enum Change: Equatable, Sendable { case show, update, wait }
+    public enum Change: Equatable, Sendable { case show, update, wait, tooLate }
 
     public private(set) var shown: InAppNotice?
     public private(set) var waiting: [InAppNotice] = []
@@ -273,6 +309,15 @@ public struct InAppNoticeQueue: Equatable, Sendable {
     public init(limit: Int) { self.limit = limit }
 
     public mutating func add(_ notice: InAppNotice) -> Change {
+        if notice.isLate {
+            if let current = shown, current.push.isSame(as: notice.push) {
+                shown = notice
+                return .update
+            }
+            guard let n = waiting.firstIndex(where: { $0.push.isSame(as: notice.push) }) else { return .tooLate }
+            waiting[n] = notice
+            return .wait
+        }
         guard let current = shown else {
             shown = notice
             return .show

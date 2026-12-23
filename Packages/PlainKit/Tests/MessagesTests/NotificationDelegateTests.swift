@@ -247,6 +247,48 @@ import UserNotifications
         #expect(card.notices.map(\.body) == ["See you at 7", "On again"])
     }
 
+    /// The extension could not open it and the message is not here either: after the wait, the
+    /// chat's name and "New message", then its own words in the same notice. Never another
+    /// message's.
+    @Test func anUnopenedPushTakesItsWordsWhenTheyCome() async throws {
+        let service = MessagesService.preview()
+        try await eventually("the list") { await MainActor.run { service.account.isReady && !service.conversations.isEmpty } }
+        let chat = try #require(service.conversations.first { $0.unreadCount > 0 && ($0.mutedUntil ?? .distantPast) < Date() })
+        let delegate = MessagesNotifications(
+            service: service, secrets: nil, environment: nil, outbox: nil, registerForRemote: {}, keepAlive: { {} }, open: { _ in },
+            resolveThread: { $0 == "ref" ? chat.id : nil }
+        )
+        let card = Shown()
+        var store = PushedMessage.missing, asked: Set<String> = []
+        delegate.alertSettings = { (false, false) }
+        delegate.showInApp = { card.notices.append($0) }
+        delegate.pushedMessage = { id, seq in
+            asked.insert("\(id == chat.id) \(seq)")
+            return store
+        }
+        let push = try Self.notification(
+            category: NotificationChoices.category, conversation: nil, body: NotificationChoices.genericBody, thread: "ref",
+            p: ["k": "m", "r": "ref", "s": 41, "rs": 2, "n": 1, "w": 0, "f": 9]
+        )
+        let start = ContinuousClock.now
+        #expect(await Self.willPresent(delegate, push).map(\.options) == [0])
+        try await eventually("the name") { await MainActor.run { !card.notices.isEmpty } }
+        #expect(ContinuousClock.now - start >= .seconds(FixedChoices.inAppNoticeMessageWait))
+        #expect(card.notices.first?.title == chat.title && card.notices.first?.body == NotificationChoices.genericBody)
+        store = .message(ID16.random(), line: "Its line", carriesMedia: false)
+        try await eventually("its words") { await MainActor.run { card.notices.count == 2 } }
+        #expect(card.notices.last?.body == "Its line" && card.notices.last?.isLate == true)
+        #expect(asked == ["true 41"], "only the message the push names")
+        // There from the start: its words at once, and once.
+        let again = try Self.notification(
+            category: NotificationChoices.category, conversation: nil, body: NotificationChoices.genericBody, thread: "ref",
+            p: ["k": "m", "r": "ref", "s": 42, "rs": 2, "n": 1, "w": 0, "f": 9]
+        )
+        #expect(await Self.willPresent(delegate, again).map(\.options) == [0])
+        try await eventually("the next") { await MainActor.run { card.notices.count == 3 } }
+        #expect(card.notices.last?.body == "Its line" && card.notices.last?.isLate == false)
+    }
+
     // MARK: Calling as the system does
 
     /// Calls `userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:` and
@@ -311,12 +353,16 @@ import UserNotifications
 
     /// UserNotifications has no public way to make a notification or a response, so these use its
     /// own class factories by name. Test code only.
-    private static func notification(category: String, conversation: String, title: String = "", body: String = "") throws -> UNNotification {
+    private static func notification(
+        category: String, conversation: String?, title: String = "", body: String = "", thread: String = "", p: [String: Any]? = nil
+    ) throws -> UNNotification {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         content.categoryIdentifier = category
-        content.userInfo = [NotificationChoices.conversationKey: conversation]
+        content.threadIdentifier = thread
+        if let conversation { content.userInfo[NotificationChoices.conversationKey] = conversation }
+        if let p { content.userInfo["p"] = p }
         let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
         let factory = NSSelectorFromString("notificationWithRequest:date:")
         let made = (UNNotification.self as AnyObject).responds(to: factory)

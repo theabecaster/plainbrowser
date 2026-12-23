@@ -123,12 +123,16 @@ import Testing
     @Test func a10PutBackDoesNotTurnTheWeekIntoADay() async throws {
         let install = try Install()
         let database = try await install.start()
-        _ = try await database.updateSettings { $0.archiveAfter = .oneWeek }
         // 1.0's `applyArchiveDay`, as it shipped.
         try await database.writer.write { db in
             guard try String.fetchOne(db, sql: "SELECT value FROM setting WHERE key = 'archiveDayApplied'") == nil else { return }
             try db.execute(sql: "UPDATE setting SET value = 'oneDay' WHERE key = 'archiveAfter' AND value = 'oneWeek'")
         }
+        // 1.0 reads the saved row; without one its own default, a day, would apply.
+        let saved = try await database.writer.read { db in
+            try String.fetchOne(db, sql: "SELECT value FROM setting WHERE key = 'archiveAfter'")
+        }
+        #expect(saved == "oneWeek")
         #expect(try await install.start().settings().archiveAfter == .oneWeek)
     }
 }

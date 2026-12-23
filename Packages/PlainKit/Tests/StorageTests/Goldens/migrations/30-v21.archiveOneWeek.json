@@ -7,6 +7,10 @@
       ],
       "rows" : [
         [
+          "text:617263686976654166746572",
+          "text:6f6e655765656b"
+        ],
+        [
           "text:617263686976654461794170706c696564",
           "text:31"
         ]
@@ -909,14 +913,14 @@
       "decodedArguments" : [
 
       ],
-      "expanded" : "UPDATE setting SET value = 'oneWeek' WHERE key = 'archiveAfter'",
+      "expanded" : "INSERT OR REPLACE INTO setting (key, value) VALUES ('archiveAfter', 'oneWeek')",
       "index" : 6,
       "kind" : "application",
       "parameterNames" : [
 
       ],
       "readonly" : false,
-      "sql" : "UPDATE setting SET value = 'oneWeek' WHERE key = 'archiveAfter'"
+      "sql" : "INSERT OR REPLACE INTO setting (key, value) VALUES ('archiveAfter', 'oneWeek')"
     },
     {
       "decodedArguments" : [

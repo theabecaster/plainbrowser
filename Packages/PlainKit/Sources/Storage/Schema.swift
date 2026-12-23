@@ -299,11 +299,11 @@ extension Schema {
         // renumber this step. Doing so would throw away what people chose since.
         // Every saved Archive Tabs choice becomes One Week, 12 Hours, 1 Day and Never too; whatever
         // is chosen afterwards stays for good (docs/decisions.md, "Archive after a week, for
-        // everyone"). With nothing saved, the default (One Week) applies.
-        // `archiveDayApplied` is the mark of 1.0's own one-time change, One Week to One Day: with
-        // it written here too, a 1.0 opened on this database cannot make that change.
+        // everyone"). Both rows are written even where nothing was saved, for a 1.0 put back on
+        // this database: it reads One Week, not its own default of a day, and `archiveDayApplied`,
+        // the mark of its one-time change from One Week to One Day, keeps it from making that.
         migrator.registerMigration("v21.archiveOneWeek") { db in
-            try db.execute(sql: "UPDATE \(setting) SET value = 'oneWeek' WHERE key = 'archiveAfter'")
+            try db.execute(sql: "INSERT OR REPLACE INTO \(setting) (key, value) VALUES ('archiveAfter', 'oneWeek')")
             try db.execute(sql: "INSERT OR IGNORE INTO \(setting) (key, value) VALUES ('archiveDayApplied', '1')")
         }
     }

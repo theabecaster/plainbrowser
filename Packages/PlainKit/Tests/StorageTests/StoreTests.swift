@@ -124,7 +124,7 @@ import Testing
         let database = try AppDatabase.inMemory()
         try await database.writer.write { db in
             try db.execute(sql: """
-                INSERT INTO setting (key, value) VALUES
+                INSERT OR REPLACE INTO setting (key, value) VALUES
                 ('searchEngine', 'altavista'), ('tabLayout', 'ribbon'), ('archiveAfter', 'fortnight'), ('appearance', 'sepia')
                 """)
         }

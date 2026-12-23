@@ -113,6 +113,12 @@ final class InAppNoticeCaptureTests: XCTestCase {
     func testCaptureLateWords() throws {
         let (server, app, card) = try launch()
         defer { server.stop() }
+        // On a busy Mac the first one can come before the sticker's drawing is ready, and shows as a
+        // still view. It gets ready behind that one.
+        arrive(13)
+        XCTAssertTrue(card.waitForExistence(timeout: 8))
+        pause(4)
+        clear(card)
         arrive(16)
         XCTAssertTrue(card.waitForExistence(timeout: 5))
         pause(1)

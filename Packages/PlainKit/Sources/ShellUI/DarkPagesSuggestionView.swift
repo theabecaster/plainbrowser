@@ -175,6 +175,9 @@ final class DarkPagesSuggestionView: UIView {
         configuration.title = title
         configuration.baseForegroundColor = color
         configuration.contentInsets = .init(top: 0, leading: Spacing.s, bottom: 0, trailing: Spacing.s)
+        // One line, always: a title that may wrap kept the width of an earlier, narrower layout and
+        // stayed on two lines where it had room for one. Without room the answers stack.
+        configuration.titleLineBreakMode = .byTruncatingTail
         configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { [weak button] attributes in
             var attributes = attributes
             // The button's own size, which the card caps.
@@ -184,6 +187,8 @@ final class DarkPagesSuggestionView: UIView {
         }
         button.configuration = configuration
         button.accessibilityIdentifier = id
+        // Under every width the card may be given: the answers stack, they never widen it.
+        button.setContentCompressionResistancePriority(.init(650), for: .horizontal)
         button.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget).isActive = true
     }
 

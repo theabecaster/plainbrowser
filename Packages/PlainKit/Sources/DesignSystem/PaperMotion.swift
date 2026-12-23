@@ -250,7 +250,7 @@ public final class PaperFold: PaperMotion {
 
         // The sheet's shade on what lies beyond the crease.
         let black = UIColor.black
-        let cast = GradientView(
+        let cast = FoldGradientView(
             [black.withAlphaComponent(look.castShade), black.withAlphaComponent(look.castShade * 0.3), .clear], at: [0, 0.35, 1]
         )
         cast.bounds = CGRect(x: 0, y: 0, width: look.castWidth, height: size)
@@ -281,7 +281,7 @@ public final class PaperFold: PaperMotion {
         holder.addSubview(flap)
         place(flap, mirrored)
         // A soft light along the bend, on the paper so its grain shows through.
-        let light = GradientView([Palette.pineUnderside[0].withAlphaComponent(0), Palette.pineUnderside[0].withAlphaComponent(0.9)], at: [0, 1])
+        let light = FoldGradientView([Palette.pineUnderside[0].withAlphaComponent(0), Palette.pineUnderside[0].withAlphaComponent(0.9)], at: [0, 1])
         light.bounds = CGRect(x: 0, y: 0, width: crease.reach * look.lightReach, height: size)
         light.layer.anchorPoint = CGPoint(x: 1, y: 0.5)
         light.transform = mirror.inverted()
@@ -380,7 +380,7 @@ private final class StartListener: NSObject, CAAnimationDelegate {
     }
 }
 
-private final class GradientView: UIView {
+private final class FoldGradientView: UIView {
     override class var layerClass: AnyClass { CAGradientLayer.self }
 
     init(_ colors: [UIColor], at stops: [Double]) {

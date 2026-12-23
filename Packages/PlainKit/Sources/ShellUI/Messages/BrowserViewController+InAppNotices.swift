@@ -447,7 +447,7 @@ extension BrowserViewController {
         }
     }
 
-    fileprivate func clearInAppNoticeForTest() { endInAppNotices(.time, why: "test") }
+    fileprivate func clearInAppNoticeForTest() { endInAppNotices(.hurried, why: "test") }
 }
 
 @MainActor

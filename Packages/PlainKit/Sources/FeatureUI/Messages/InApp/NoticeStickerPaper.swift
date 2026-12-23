@@ -42,6 +42,8 @@ nonisolated struct NoticeStickerPaper: Sendable {
     private static let urges: Float = 38, last: Float = 150
     /// What the last corner holds, in weights of one point: more than the sheet's, so it swings.
     private static let holds: Float = 265
+    /// However softly it swings, that corner is tired after this long.
+    private static let tires: Float = 0.45
     /// How tightly a dry corner curls, how far in, and how lazily all loose paper does.
     private static let dryCurl: Float = 1 / 30, dryReach = SIMD3<Float>(56, 48, 38), looseCurl: Float = 1 / 170
     private static let shear: Float = 4e-7, damping: Float = 0.05
@@ -103,7 +105,7 @@ nonisolated struct NoticeStickerPaper: Sendable {
         let giveX = pow(hx, 4) / (bends * dt * dt), giveY = pow(hy, 4) / (bends * dt * dt)
         let giveShear = Self.shear / (dt * dt), giveGlue = 1 / (1 + Self.glueGive / (dt * dt))
         var x = rest, v = [SIMD3<Float>](repeating: .zero, count: n), was = x, normal = [SIMD3<Float>](repeating: SIMD3(0, 0, 1), count: n), eased = v
-        var stuck = [Bool](repeating: true, count: n), worn = [Float](repeating: 0, count: n), loose = worn, left = n
+        var stuck = [Bool](repeating: true, count: n), worn = [Float](repeating: 0, count: n), loose = worn, left = n, alone: Float = 0
         points.reserveCapacity(n * 420)
 
         x.withUnsafeMutableBufferPointer { x in v.withUnsafeMutableBufferPointer { v in was.withUnsafeMutableBufferPointer { was in
@@ -169,7 +171,10 @@ nonisolated struct NoticeStickerPaper: Sendable {
                             x[k] -= (x[k] - rest[k]) * giveGlue
                             let off = x[k] - rest[k], up = abs(off.z) / Self.glueGive, aside = simd_length(SIMD2(off.x, off.y)) / Self.glueGive
                             if k == last {
-                                if left == 1, aside > hold { gone.append(k) }
+                                if left == 1 {
+                                    alone += dt
+                                    if aside > hold || alone > Self.tires { gone.append(k) }
+                                }
                                 continue
                             }
                             // Only the line where it is already loose gives, and the edge at a dry corner. Until

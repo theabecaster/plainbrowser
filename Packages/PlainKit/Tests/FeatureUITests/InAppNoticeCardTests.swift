@@ -81,10 +81,10 @@ import UIKit
         var aged = 0
         card.onAged = { aged += 1 }
         card.arrive()
-        // Not while it is still being put on: the browser asks again at its next look.
-        try await until { card.isAging || !card.age() || card.isAging }
+        #expect(card.age() && card.isAging)
         card.freshen()
         #expect(!card.isAging)
+        // Refused while it is still being put on: asked again, as the browser does at its next look.
         try await until {
             if !card.isAging { _ = card.age() }
             return aged > 0

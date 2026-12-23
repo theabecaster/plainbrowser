@@ -158,6 +158,7 @@ final class NoticeStickerFace {
     /// (`NoticeStickerPaper`, solved here off the main thread while it still lies flat).
     /// False: it cannot yet.
     func age(in card: UIView, scale: CGFloat) -> Bool {
+        if isLeaving { return true }
         guard renderer != nil, kit.canLeave, let window = card.window else { return false }
         leavings += 1
         isLeaving = true

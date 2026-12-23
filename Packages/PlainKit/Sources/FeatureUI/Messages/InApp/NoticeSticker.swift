@@ -354,6 +354,8 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
         change {
             $0.old = $0.picture
             $0.picture = picture
+            // Still being smoothed flat at its old size: the words crossing over hide the rest of it.
+            if case .laying = $0.mode, $0.motion.sheet != motion.sheet { $0.mode = .resting }
             $0.motion = motion
             $0.changed = CACurrentMediaTime()
         }

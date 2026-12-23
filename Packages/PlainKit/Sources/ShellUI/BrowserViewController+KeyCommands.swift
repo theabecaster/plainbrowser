@@ -296,6 +296,8 @@ extension BrowserViewController {
             if Self.hardwareKeyboardAttached(), pageIsInSight, let tab = currentTab, !session.tabs.isEmpty(tab.id),
                let page = engineUI.reader.webView ?? session.pool.webView(for: tab), page.window != nil,
                page.becomeFirstResponder() {
+                // UI tests read it: a page got the keys by a claim (GestureTests).
+                TestIsolation.note("keysClaimedByPage")
                 return
             }
             // A menu still up (a sidebar row's, as its tab is dropped to make a split) lets neither
@@ -308,6 +310,26 @@ extension BrowserViewController {
                     self?.claimKeyFocusIfFree()
                 }
             }
+        }
+    }
+
+    /// A hardware keyboard connected while a page was already open: the page takes the keys the
+    /// browser held for want of one, by the same claim and its same limits.
+    func claimKeysWhenAKeyboardConnects() {
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(hardwareKeyboardConnected), name: .GCKeyboardDidConnect, object: nil
+        )
+        #if DEBUG
+        KeyboardStandIn.connectsWhenAsked()
+        #endif
+    }
+
+    /// GameController promises no thread for its notification.
+    @objc nonisolated private func hardwareKeyboardConnected() {
+        DispatchQueue.main.async { [weak self] in
+            self?.claimKeyFocusIfFree()
+            // UI tests read it: the claim above, on the next turn, has run.
+            DispatchQueue.main.async { TestIsolation.note("keyboardConnected") }
         }
     }
 
@@ -369,8 +391,18 @@ extension BrowserViewController {
         return holder.isDescendant(of: page)
     }
 
-    /// A hardware keyboard is attached (GameController's, read only here). Tests stand one in.
-    static var hardwareKeyboardAttached: () -> Bool = { GCKeyboard.coalesced != nil }
+    /// A hardware keyboard is attached (GameController's, read only here). UI tests stand one in.
+    static func hardwareKeyboardAttached() -> Bool {
+        #if DEBUG
+        if let standIn = KeyboardStandIn.isAttached {
+            // The test fails without it (GestureTests), rather than take a missing keyboard for a
+            // wrong hand-off.
+            if standIn { TestIsolation.note("hardwareKeyboard") }
+            return standIn
+        }
+        #endif
+        return GCKeyboard.coalesced != nil
+    }
 
     /// Nothing over the focused page: the one test of whether a key may reach it
     /// (`claimKeyFocusIfFree`). Over it can be the switcher, Messages (its surface, Back's zoom
@@ -582,4 +614,39 @@ private extension KeyShortcut {
     }
     #endif
 }
+
+#if DEBUG
+/// Isolated test runs only: a hardware keyboard that is attached whatever GameController says.
+/// XCTest's own keyboard comes and goes around each typed text, so the app often sees none at the
+/// moment a test needs one. `-PlainTestHardwareKeyboard` attaches it from launch on;
+/// `-PlainTestKeyboardConnects` when the test posts the Darwin notification `connects`, and until
+/// then none is attached.
+@MainActor enum KeyboardStandIn {
+    private static let waits = has("-PlainTestKeyboardConnects")
+    /// Nil without either argument: the real keyboard counts.
+    private(set) static var isAttached: Bool? = has("-PlainTestHardwareKeyboard") ? true : waits ? false : nil
+    private static let connects = "com.theabecaster.plain.test.keyboardConnects"
+
+    private static func has(_ argument: String) -> Bool {
+        TestIsolation.isActive && ProcessInfo.processInfo.arguments.contains(argument)
+    }
+
+    private static var isListening = false
+
+    static func connectsWhenAsked() {
+        guard waits, !isListening else { return }
+        isListening = true
+        CFNotificationCenterAddObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(), nil,
+            { _, _, _, _, _ in
+                Task { @MainActor in
+                    KeyboardStandIn.isAttached = true
+                    NotificationCenter.default.post(name: .GCKeyboardDidConnect, object: nil)
+                }
+            },
+            connects as CFString, nil, .deliverImmediately
+        )
+    }
+}
+#endif
 #endif

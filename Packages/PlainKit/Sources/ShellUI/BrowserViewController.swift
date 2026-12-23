@@ -466,6 +466,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         for name in [NSNotification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(browserUndoDidAct), name: name, object: undo)
         }
+        claimKeysWhenAKeyboardConnects()
         // A page's form taking the keyboard brings the whole bar back, so it is there when the
         // keyboard leaves (state rules §7, item 8).
         NotificationCenter.default.addObserver(
@@ -740,7 +741,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             MainActor.assumeIsolated {
                 self?.barGate.appLeftFront()
                 // Its watchers wait for no touch from before, ended or not (`StaleTouches`).
-                self?.barWatchers.forEach { $0.cancelTouches() }
+                self?.barWatchers.forEach { $0.letGo() }
             }
         }
     }

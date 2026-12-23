@@ -20408,21 +20408,34 @@ drop-downs and modals stand to the left, upright and on its side.
 
 ## Touches whose end never comes (2026-12-22, gesture-freeze)
 
-The owner's Duo, twice, after a fold and a lock: no page scrolled or took a tap, in any tab or in
-Messages, while buttons worked, until a restart.
+The owner's Duo, twice, after a fold and a lock: no page scrolled or took a tap, in any tab, and
+Messages' lists did not scroll, while the bar's buttons and taps on thread rows worked. Leaving Plain
+and coming back did not end it; a restart did. **Its cause is still open.** The change below ends a
+gesture that lost its end once Plain is left and opened again. It is not known to end that freeze.
 
-- **What a simulator shows.** When the browser's edge swipe never hears its finger lift, it stays
-  active on the browser's view, and UIKit lets no scroll or tap under that view begin. New tabs load
-  and are as stuck. The Duo's system bar is outside that view, so its buttons work. Leaving and
-  returning does not end it. That is the owner's picture. It is not
-  proved that the phone lost a touch this way: folding open or closed under a finger, leaving with a finger
-  down and an idle lock all cancelled their touches properly in the simulator.
+- **What a simulator shows.** A gesture on the browser's view that never hears its finger lift stays
+  active, and UIKit then lets no scroll or tap of the page begin. Tested by losing the end of one
+  drag (`-PlainTestLoseSwipeEnd`), then leaving and returning, with the reset and without it:
+  - Reader's swipe back: page dead, bar alive, and a return does not end it. The reset does.
+  - The swipe back to the opener: a return does not end it either, and it kills Plain's own bar too
+    (it takes every new touch). With the reset all works again, except that the first touch on the
+    page after the return can do nothing: the page's own gestures had the lost touch as well, and
+    turning them off and on does not take it from them. Resetting every gesture that is not at rest,
+    instead of the active ones, changes nothing about that (tried).
+  - The side pane's divider: page and Messages dead, bar alive, but a return ends it without the reset.
 - **Off the screen, nothing holds a touch.** When the window's scene enters the background, and again
   as it returns, every recognizer in the window still in a gesture is turned off and on, UIKit's own
-  way to cancel it (`StaleTouches`). It takes the path it takes when the system cancels it. A log
-  line names it, so the next report says which one it was.
-- **The bar watcher was not the cause**: the freeze came with it, without it, and with it failing. It
-  now fails once its last touch is over all the same, as the other watchers do.
+  way to cancel it (`StaleTouches`). It takes the path it takes when the system cancels it.
+- **Ruled out for the owner's freeze:** the divider (a return ends it); the swipe back to the opener
+  (the bar would be dead); the bar watcher (the freeze came with it, without it, and with it failing);
+  a cover over the page, a pane's own gesture or one page's scrolling switched off (Messages' lists
+  would scroll); a suspended web process (new sites loaded, and Messages is not a web page).
+- **Left:** Reader's swipe fits what the owner saw, but the screen captured during the freeze shows no
+  Reader, no side pane and the page in its place, and the owner remembers neither. Or iOS itself still
+  counted a finger as down, which nothing here shows or excludes: folding open or closed under a
+  finger, leaving with a finger down and an idle lock all cancelled their touches in the simulator.
+- **A test of this must show the freeze as its last step before leaving, and fail with the reset off.**
+  Two earlier versions passed because the gesture had already ended by itself.
 
 ## One toast (2026-12-22, one-toast)
 

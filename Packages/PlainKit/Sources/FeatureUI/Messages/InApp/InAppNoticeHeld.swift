@@ -102,7 +102,7 @@ public final class InAppNoticeHeld: UIViewController {
         let x = min(max(middle - width / 2, safe.minX + Spacing.s), safe.maxX - Spacing.s - width)
         let floor = min(safe.maxY, view.keyboardLayoutGuide.layoutFrame.minY) - Spacing.s - barSize.height - Spacing.m
         let least = min(Self.leastHeight, floor - safe.minY - Spacing.s)
-        let y = min(from.minY, floor - least)
+        let y = max(min(from.minY, floor - least), safe.minY)
         return CGRect(x: x.rounded(), y: y, width: width, height: min(Self.height, floor - y))
     }
 
@@ -159,6 +159,8 @@ public final class InAppNoticeHeld: UIViewController {
             })
         }
         mute.configuration?.imagePadding = Spacing.xs
+        // Unmute is the longer word.
+        if hasArrived, !isClosing { placeBar(under: target) }
     }
 
     @objc private func unmute() { model.setMute(nil, for: conversation) }
@@ -262,7 +264,8 @@ public final class InAppNoticeHeld: UIViewController {
                 self.removeFromParent()
                 return done()
             }
-            self.presentingViewController?.dismiss(animated: false, completion: done)
+            guard let presenter = self.presentingViewController else { return done() }
+            presenter.dismiss(animated: false, completion: done)
         }
         // A picture of it leaves: the live chat would lay itself out again for the safe area it
         // crosses, and its header would jump.

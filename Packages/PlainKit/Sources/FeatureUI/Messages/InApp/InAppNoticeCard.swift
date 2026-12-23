@@ -114,8 +114,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         }
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitUserInterfaceStyle.self]) { (card: InAppNoticeCard, _) in
             card.setFonts()
-            card.superview?.setNeedsLayout()
-            card.setNeedsLayout()
+            card.moved()
         }
         registerForTraitChanges([UITraitSceneCaptureState.self]) { (card: InAppNoticeCard, _) in card.onCapture?() }
     }
@@ -176,7 +175,8 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         plate.frame = bounds
         plate.layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: Self.radius).cgPath
         arrange(width: bounds.width, place: true)
-        if isPressedOn { drawSticker() }
+        // Newer words that come while the first picture is still being made are the ones it shows.
+        if isPressedOn || whenReady != nil { drawSticker() }
     }
 
     // MARK: The sticker
@@ -295,6 +295,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         guard !isGone else { return }
         isGone = true
         isUserInteractionEnabled = false
+        accessibilityElementsHidden = true
         if case .atOnce = how {
             isHidden = true
             return done()
@@ -395,6 +396,8 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         if gesture.state == .began { peeling = nil }
         if peeling == nil, gesture.state == .began || gesture.state == .changed {
             if abs(moved.x) > abs(moved.y) { peeling = SIMD2(moved.x < 0 ? -1 : 1, 0) } else if moved.y < 0 { peeling = SIMD2(0, -1) }
+            // It was being pulled down first.
+            if peeling != nil, transform != .identity { settle() }
         }
         guard let way = peeling else { return false }
         let isUp = way.y != 0
@@ -435,6 +438,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     }
 
     public override func accessibilityPerformEscape() -> Bool {
+        guard !isGone else { return false }
         onThrow?(0)
         return true
     }
@@ -443,7 +447,8 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         get {
             guard content?.chat != nil, onLift != nil else { return nil }
             return [UIAccessibilityCustomAction(name: MessagesWording.reply) { [weak self] _ in
-                self?.onLift?()
+                guard let self, !self.isGone else { return false }
+                self.onLift?()
                 return true
             }]
         }

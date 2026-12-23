@@ -114,6 +114,8 @@ extension BrowserViewController {
     /// The scene stops being active: the private tabs are covered now, before the system takes
     /// the app switcher's snapshot.
     public func privateSceneWillResignActive() {
+        // Nothing is drawn for a screen that is going, and no one's words are in its snapshot.
+        dropInAppNotices()
         // A mode crossfade's picture may still show a private page just left: gone before the
         // system's snapshot.
         dropModeCrossfades()

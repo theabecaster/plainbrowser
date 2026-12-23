@@ -29,6 +29,7 @@ final class InAppNoticeUIState {
     let haptics = HapticFigurePlayer()
     /// The card's arrival: its picture, then its turn to be felt and heard.
     var speech: Task<Void, Never>?
+    var hasSpoken = false
     /// The last notice being made ready: they show in the order they came.
     var preparing: Task<Void, Never>?
     /// Goes up as the window leaves the screen: what was being made ready then stays away.
@@ -152,6 +153,7 @@ extension BrowserViewController {
         let ui = inAppNoticeUI
         ui.form = .wait
         ui.wasUnread = false
+        ui.hasSpoken = false
         ui.waited = 0
         tickInAppNotice(0)
         guard ui.queue.shown != nil, ui.watch == nil else { return }
@@ -180,6 +182,8 @@ extension BrowserViewController {
             card.layoutIfNeeded()
         }
         ui.left = Self.readingTime(notice)
+        // Heard as the first one was; until that one is spoken, it is the newer words' turn.
+        if ui.hasSpoken { announceInAppNotice(card) }
         Signposts.signposter.emitEvent(Signposts.inAppNotice, "update")
     }
 
@@ -199,7 +203,7 @@ extension BrowserViewController {
 
     private func tickInAppNotice(_ step: TimeInterval) {
         let ui = inAppNoticeUI
-        guard let notice = ui.queue.shown, let window = view.window else { return endInAppNotices(.time, why: "screen") }
+        guard let notice = ui.queue.shown, let window = view.window else { return endInAppNotices(.atOnce, why: "screen") }
         // Read, unsent or muted somewhere else: the card has nothing left to say.
         switch ui.hooks?.standing(notice) ?? .unread {
         case .gone: return leaveInAppNotice(.atOnce, why: "screen")
@@ -304,6 +308,7 @@ extension BrowserViewController {
     }
 
     private func announceInAppNotice(_ card: InAppNoticeCard) {
+        inAppNoticeUI.hasSpoken = true
         guard let label = card.accessibilityLabel else { return }
         ToastView.speaksUntil = .now + ToastView.speech(of: label)
         // After what VoiceOver is saying, as the system's own notices are.

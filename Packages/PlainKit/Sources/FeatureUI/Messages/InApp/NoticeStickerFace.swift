@@ -23,6 +23,9 @@ final class NoticeStickerFace {
         self.kit = kit
     }
 
+    /// Its window went away without a word: the render thread never outlives the card.
+    deinit { renderer?.stop() }
+
     private static func newSeed() -> UInt64 {
         #if DEBUG
         // The recordings compare one sticker with its drawn film.
@@ -117,16 +120,19 @@ final class NoticeStickerFace {
             onGone: { [weak self] in self?.gone() }
         )
         self.renderer = renderer
-        place(renderer.layer, area, scale: scale)
-        card.layer.addSublayer(renderer.layer)
+        if let layer = renderer.layer {
+            place(layer, area, scale: scale)
+            card.layer.addSublayer(layer)
+        }
+        renderer.start()
         return renderer
     }
 
     /// Newer words, or another size: the same sticker, never a new one.
     private func change(to picture: NoticeStickerPicture, in card: UIView, scale: CGFloat) {
-        guard let renderer else { return }
+        guard let renderer, let layer = renderer.layer else { return }
         let area = area(of: card)
-        place(renderer.layer, area, scale: scale)
+        place(layer, area, scale: scale)
         renderer.show(picture, motion: motion(in: card, area: area))
     }
 
@@ -159,7 +165,7 @@ final class NoticeStickerFace {
         #if DEBUG
         renderer.probe.report(main: cost)
         #endif
-        renderer.layer.removeFromSuperlayer()
+        renderer.layer?.removeFromSuperlayer()
         self.renderer = nil
     }
 }

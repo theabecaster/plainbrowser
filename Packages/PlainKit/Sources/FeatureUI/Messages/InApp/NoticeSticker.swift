@@ -256,7 +256,8 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
 
     /// Made, sized and let go on the main thread only: a layer changed anywhere else commits there,
     /// and a commit lays out every window. The render thread asks for drawables, draws and presents.
-    let layer = CAMetalLayer()
+    /// Nil once that thread is done.
+    private(set) var layer: CAMetalLayer? = CAMetalLayer()
     private let kit: NoticeStickerKit
     private let whole: Double
     private let state: Mutex<State>
@@ -284,12 +285,16 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
         self.onPress = onPress
         self.onGone = onGone
         super.init()
-        layer.device = kit.device
-        layer.pixelFormat = .bgra8Unorm
-        layer.colorspace = SplashColor.space
-        layer.isOpaque = false
-        layer.framebufferOnly = true
-        layer.maximumDrawableCount = 2
+        layer?.device = kit.device
+        layer?.pixelFormat = .bgra8Unorm
+        layer?.colorspace = SplashColor.space
+        layer?.isOpaque = false
+        layer?.framebufferOnly = true
+        layer?.maximumDrawableCount = 2
+    }
+
+    /// Once its layer has its size and its place.
+    func start() {
         let thread = Thread { [self] in run() }
         thread.name = "PlainNoticeSticker"
         thread.qualityOfService = .userInteractive
@@ -387,23 +392,30 @@ nonisolated final class NoticeStickerRenderer: NSObject, CAMetalDisplayLinkDeleg
         }
     }
 
-    private func run() {
-        RunLoop.current.add(NSMachPort(), forMode: .default)
+    private func makeLink() {
+        guard let layer else { return }
         let link = CAMetalDisplayLink(metalLayer: layer)
         link.preferredFrameLatency = 1
         link.delegate = self
         link.add(to: .current, forMode: .default)
         self.link = link
+    }
+
+    private func run() {
+        RunLoop.current.add(NSMachPort(), forMode: .default)
+        autoreleasepool { makeLink() }
         loop.withLock { $0 = CFRunLoopGetCurrent() }
         while wanted.load(ordering: .relaxed) { _ = RunLoop.current.run(mode: .default, before: .distantFuture) }
         loop.withLock { $0 = nil }
         if let timer { CFRunLoopTimerInvalidate(timer) }
-        link.invalidate()
-        self.link = nil
+        autoreleasepool {
+            link?.invalidate()
+            link = nil
+        }
         color = nil
         depth = nil
-        // This thread may hold it last, and a layer that goes off the main thread commits there.
-        DispatchQueue.main.async { [layer] in _ = layer }
+        // This thread may hold the renderer last, and a layer let go off the main thread commits there.
+        DispatchQueue.main.async { [self] in layer = nil }
     }
 
     private func sleep(until time: Double?) {

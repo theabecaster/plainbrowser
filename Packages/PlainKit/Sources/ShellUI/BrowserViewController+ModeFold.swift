@@ -154,6 +154,9 @@ extension BrowserViewController {
         }
         let generation = modeFoldUI.generation
         if duo.topGeometry != nil {
+            // Said outright from the first frame, as it already looks: a clock still on the system's
+            // own choice (private entered under the lock) faded out and in at the band's step.
+            if modeFoldUI.clockStyle == nil { setClock(bandClock(inPrivate: !toPrivate)) }
             // The clock stands on the band: it goes first in the band's own step. Asked a turn later,
             // the system had seen the new ground and was fading the clock itself (0.2 s).
             step(at: fold.time(passing: barsMiddle), of: generation) {
@@ -218,7 +221,12 @@ extension BrowserViewController {
         // In one step with what is behind it: a fade took it off the screen on the way.
         updateStatusBarForStart()
         guard duo.topGeometry != nil else { return setClock(nil) }
-        setClock(showsPrivateMode || traitCollection.userInterfaceStyle == .dark ? .lightContent : .darkContent)
+        setClock(bandClock(inPrivate: showsPrivateMode))
+    }
+
+    /// The clock on the wide screen's band.
+    private func bandClock(inPrivate isPrivate: Bool) -> UIStatusBarStyle {
+        isPrivate || traitCollection.userInterfaceStyle == .dark ? .lightContent : .darkContent
     }
 
     /// `style` over the system's own choice; nil leaves it to the system again.

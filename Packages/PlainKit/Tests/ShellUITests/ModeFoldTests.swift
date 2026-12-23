@@ -67,8 +67,10 @@ struct ModeFoldTests {
             Motion.debugPlaysPaper = folds
             browser.show(hidden)
             await Self.rest(browser)
+            browser.setClock(nil) // as private entered under the lock leaves it
             browser.show(regular)
             try #require((browser.modeFoldUI.fold != nil) == folds)
+            if folds { #expect(browser.modeFoldUI.clockStyle == .lightContent, "the system's own choice fades") }
             let picture = try #require(
                 browser.modeFoldUI.fold?.picture ?? browser.view.subviews.first { $0.tag == BrowserViewController.modeCoverTag }
             )

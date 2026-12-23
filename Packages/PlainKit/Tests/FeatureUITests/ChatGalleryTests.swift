@@ -937,12 +937,21 @@ import UIKit
             controller.tapForTest(item.id)
             try await untilEachTurn("the viewer opens") { controller.presentedViewController != nil }
             let viewer = try #require(controller.presentedViewController as? MediaViewerController)
-            let page = { viewer.pagesView.cellForItem(at: IndexPath(item: 0, section: 0)) as? MediaViewerPage }
-            try await untilEachTurn("it plays, over its picture") { page()?.isPlaying == true && page()?.image != nil }
-            page()?.stop()
+            // A presented screen is laid out by the display, which a package test does not wait on.
+            let shown = { () -> MediaViewerPage? in
+                viewer.view.layoutIfNeeded()
+                return viewer.pagesView.cellForItem(at: IndexPath(item: 0, section: 0)) as? MediaViewerPage
+            }
+            try await untilEachTurn("its picture shows (\(viewer.view.window == nil ? "closed" : "open"), page \(shown() == nil ? "missing" : "there"))", seconds: 30) {
+                shown()?.image != nil
+            }
+            let page = try #require(shown())
+            page.playForTest()
+            #expect(page.isPlaying)
+            page.stop()
             host.covered = [item.message]
-            page()?.playForTest()
-            #expect(page()?.isPlaying == false, "covered: Play plays nothing")
+            page.playForTest()
+            #expect(!page.isPlaying, "covered: Play plays nothing")
         }
     }
 

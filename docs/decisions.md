@@ -20438,6 +20438,31 @@ gesture that lost its end once Plain is left and opened again. It is not known t
 - **A test of this must show the freeze as its last step before leaving, and fail with the reset off.**
   Two earlier versions passed because the gesture had already ended by itself.
 
+## A message while Plain is in front shows as a sticker (2026-12-22, in-app-notices)
+
+Owner: "when the app is open and people receive messages [...] we can have those notifications still
+show to the user within the app".
+
+- **Plain's own card, not the system's banner.** The system's would cover the chrome, open nothing in
+  place and say Plain's name. The push path still decides: iOS asks Plain first (`willPresent`), the
+  answer stays "show nothing", and the card takes the row's words. `InAppNoticeRules` can only take away.
+- **It is the chat's header.** Same picture, serif name and places as the chat, so a hold
+  grows it into the chat (`MessagesViewController`, `Style.held`) without anything changing place.
+  Telegram does the same with its own; a menu with a copy of the message would have been a second chat.
+- **Two lines at most.** The row's "4 new" and "Ana and 3 more" are left out: the unread mark counts.
+- **Its words leave at once, or within a quarter of a second.** At once, with no fade: private tabs begin to
+  show, the screen is recorded or shared, or Plain leaves the front, since someone else may be looking.
+  At the next check, up to 0.25 s later: the person signs out or hides the message. They did that
+  themselves inside Messages, so no one else gains a look (lead, 2026-12-22).
+- **A sticker, drawn in Metal.** A card on a hinge (Core Animation) was built first. The owner saw both as
+  films and chose the sticker, then asked for an arrival more like one: it comes bent from its sheet and
+  is smoothed on. A bent sheet needs `PaperMetal`'s shading, so it has a renderer, which draws only while
+  something moves and is let go when memory is short.
+- **The held chat is a child of the browser**, presented only over a sheet: presenting made iOS
+  lay out the Duo's status items again, and the top band moved.
+- **No setting.** Mute, Show Previews, Focus and Plain's own notifications switch already say it.
+- Research, sources and every state: docs/research/in-app-notices.md.
+
 ## One toast (2026-12-22, one-toast)
 
 Eight places drew their own toast: the page (glass), the switcher's Reopen and its archive notice, the

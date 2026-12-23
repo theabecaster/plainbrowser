@@ -15,6 +15,7 @@
 5 Packages/PlainKit/Tests/FeatureUITests/HiddenVoiceOverTests.swift
 2 Packages/PlainKit/Tests/FeatureUITests/HistoryAndFavoritesModelTests.swift
 2 Packages/PlainKit/Tests/FeatureUITests/ImportModelTests.swift
+1 Packages/PlainKit/Tests/FeatureUITests/InAppNoticeCardTests.swift
 1 Packages/PlainKit/Tests/FeatureUITests/MessagesNewPhoneUITests.swift
 4 Packages/PlainKit/Tests/FeatureUITests/MessagesSafetyTests.swift
 4 Packages/PlainKit/Tests/FeatureUITests/MessagesUITests.swift
@@ -140,6 +141,7 @@
 39 PlainTests/ShareSheetTests.swift
 14 PlainUITests/Capture/CaptureTests.swift
 2 PlainUITests/Features/Launch/IntroTests.swift
+1 PlainUITests/Features/Messages/InAppNoticeCaptureTests.swift
 3 PlainUITests/Features/Messages/MessagesEntryCaptureTests.swift
 1 PlainUITests/Features/Messages/MessagesTypingCaptureTests.swift
 3 PlainUITests/Features/Pages/BlockedPageCaptureTests.swift

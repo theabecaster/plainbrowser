@@ -82,6 +82,8 @@ Packages/PlainKit/Sources/FeatureUI/Messages/ChatMeasurer.swift	X\nX	sample lett
 Packages/PlainKit/Sources/FeatureUI/Messages/ConversationViewController+Reactions.swift	reactions read named nobody: counts only (\(…) emoji)	log text, never shown
 Packages/PlainKit/Sources/FeatureUI/Messages/ConversationViewController+Reactions.swift	reactions read: \(…) emoji, \(…) people	log text, never shown
 Packages/PlainKit/Sources/FeatureUI/Messages/ConversationViewController+Reactions.swift	reactions tap: \(…) emoji, \(…) in all	log text, never shown
+Packages/PlainKit/Sources/FeatureUI/Messages/InApp/NoticeSticker.swift	no Metal device	renderer errors for logs, never shown
+Packages/PlainKit/Sources/FeatureUI/Messages/InApp/NoticeSticker.swift	no index buffer	renderer errors for logs, never shown
 Packages/PlainKit/Sources/FeatureUI/Messages/MessagesFixtures+Gallery.swift	*	made-up Messages world, only under the fixtures launch arguments, never for a person
 Packages/PlainKit/Sources/FeatureUI/Messages/MessagesFixtures.swift	*	made-up Messages world: only under the -PlainMessagesFixtures/-PlainMessagesDesign launch arguments (captures, UI tests, App Store shots), never for a person
 Packages/PlainKit/Sources/FeatureUI/Messages/Team/FixtureTeamTransport.swift	*	made-up help answers, only under the fixtures launch arguments, never for a person

@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 import MessagesCore
 
@@ -59,6 +60,11 @@ public enum NotificationChoices {
               let aps = userInfo["aps"] as? [AnyHashable: Any], let alert = aps["alert"] as? [AnyHashable: Any]
         else { return false }
         return alert["loc-key"] as? String == accountUpdateKey
+    }
+    /// The site a claim's push names: a push with no category and a `site` that is a thread's key.
+    static func site(category: String, userInfo: [AnyHashable: Any]) -> String? {
+        guard category.isEmpty, let site = userInfo["site"] as? String, CommentHost.isKey(site) else { return nil }
+        return site
     }
     /// `userInfo` member the extension adds to a request row (local only): the asker's account id,
     /// so the app removes the row once that request is answered.

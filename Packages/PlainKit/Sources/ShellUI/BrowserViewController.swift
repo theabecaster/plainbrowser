@@ -105,6 +105,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     #endif
     /// Messages on this window: its full-screen surface and the post tabs' ways back (`Messages/`).
     let messagesUI = MessagesShellState()
+    /// The card for a message that arrives while Plain is in front (`Messages/+InAppNotices`).
+    let inAppNoticeUI = InAppNoticeUIState()
     let summaryUI = SummaryUIState()
     /// Listen to Page in this window: the tab it reads and the pill's menu (`+Listen`).
     let listenUI = ListenUIState()

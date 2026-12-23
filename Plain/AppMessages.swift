@@ -137,6 +137,15 @@ extension AppServices {
             effectsRunner: effectsRunner,
             activityKit: activityKit
         )
+        // A push while Plain is in front: the app's own card, in the window in front
+        // (docs/research/in-app-notices.md). A tap goes the way its notification's does.
+        MessagesNotifications.current?.showInApp = { [weak self] notice in
+            self?.frontBrowser?.showInAppNotice(notice, hooks: InAppNoticeHooks(
+                open: { MessagesNotifications.current?.open($0, sceneID: $1) },
+                standing: { MessagesNotifications.current?.inAppStanding($0) ?? .gone },
+                isOnScreen: { service.isVisible($0) }
+            ))
+        }
         // Moderation notices (docs/research/mod-notices-design.md §4): read when Plain becomes
         // active with a session, never at launch; the Passport shows them.
         let notices = NoticesCenter.live(messages: service)

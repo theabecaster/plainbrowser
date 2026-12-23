@@ -7,7 +7,7 @@ import UIKit
 #endif
 
 /// Plain's haptic language (docs/ui-reference.md, "Haptics"; docs/research/haptics.md). Eight
-/// kinds, each with one meaning. A haptic marks a moment, never a tap whose result is on screen.
+/// kinds, each with one meaning, and the taps of a signature motion's figure. A haptic marks a moment, never a tap whose result is on screen.
 /// Haptics follow System Haptics, which UIKit's generators already respect: there is no switch.
 public enum Haptic: String, Sendable, CaseIterable {
     /// The tick: a value or state changed in place, or a gesture crossed back over its threshold.
@@ -27,6 +27,9 @@ public enum Haptic: String, Sendable, CaseIterable {
     case failed
     /// Instant refusal, nothing to do (Back with no history). At most one per `nothingThereGap`.
     case nothingThere
+    /// One tap of a signature motion's figure: played by `HapticFigurePlayer` only, which gives it
+    /// its style and strength.
+    case figure
 }
 
 // MARK: - Gates (throttle, suppression, recorder, signpost): platform-free, so `swift test` runs them
@@ -82,6 +85,9 @@ extension Haptic {
         return try body()
     }
 
+    /// Inside `withoutFeedback`: what is felt later (a motion's moment) decides with this now.
+    public static var isSuppressed: Bool { Gate.suppression > 0 }
+
     /// The clock, injectable for tests.
     static var now: () -> CFTimeInterval {
         get { Gate.now }
@@ -121,6 +127,9 @@ private enum Gate {
     static var now: () -> CFTimeInterval = CACurrentMediaTime
     static var lastPlay: CFTimeInterval = -.infinity
     static var lastNothingThere: CFTimeInterval = -.infinity
+    #if DEBUG && canImport(UIKit)
+    static var asked: ((Haptic, UIView?) -> Void)?
+    #endif
 }
 
 /// `prepare()` once per gesture: the flag holds until the next fire on that generator or until
@@ -186,6 +195,9 @@ extension Haptic {
     /// Pencil Pro, haptic trackpads). No view: the foreground key window. Plays nothing while the
     /// app is not active: an outcome that finished in the background plays with its toast.
     public func play(in view: UIView? = nil, at point: CGPoint? = nil) {
+        #if DEBUG
+        Self.asked?(self, view)
+        #endif
         guard UIApplication.shared.applicationState == .active else { return }
         // The window first: a play with nowhere to go neither records nor holds the throttle.
         guard let window = Self.window(for: view), admit() else { return }
@@ -193,11 +205,35 @@ extension Haptic {
         WindowGenerators.for(window).fire(self, at: location, in: window)
     }
 
+    #if DEBUG
+    /// Tests: every play asked for, before the gates. A package's test host has no window scene, so
+    /// `recorder` hears nothing there.
+    public static var asked: ((Haptic, UIView?) -> Void)? {
+        get { Gate.asked }
+        set { Gate.asked = newValue }
+    }
+    #endif
+
     /// Readies this kind's generator for a fire expected within about a second (a gesture's
     /// `.began`, a pull past half its threshold). Cheap to repeat: it prepares once until a fire.
     public func prepare(in view: UIView? = nil) {
         guard let window = Self.window(for: view) else { return }
         WindowGenerators.for(window).prepare(self, in: window)
+    }
+
+    /// One tap of a figure, through the same gates as every play.
+    static func playFigure(_ tap: HapticFigure.Tap, in view: UIView?) {
+        #if DEBUG
+        asked?(.figure, view)
+        #endif
+        guard UIApplication.shared.applicationState == .active else { return }
+        guard let window = window(for: view), Haptic.figure.admit() else { return }
+        WindowGenerators.for(window).fire(tap, in: window)
+    }
+
+    static func prepareFigure(_ style: HapticFigure.Style, in view: UIView?) {
+        guard let window = window(for: view) else { return }
+        WindowGenerators.for(window).prepare(WindowGenerators.slot(style), in: window)
     }
 
     private static func window(for view: UIView?) -> UIWindow? {
@@ -234,7 +270,7 @@ private final class WindowGenerators {
         return generators
     }
 
-    private enum Slot: Int, CaseIterable { case selection, light, medium, rigid, soft, notification }
+    enum Slot: Int, CaseIterable { case selection, light, medium, rigid, soft, notification }
 
     private var selection: UISelectionFeedbackGenerator?
     private var impacts: [UIImpactFeedbackGenerator?] = [nil, nil, nil, nil, nil, nil]
@@ -249,7 +285,7 @@ private final class WindowGenerators {
         case .tap: .light
         case .threshold: .medium
         case .drop: .rigid
-        case .close, .nothingThere: .soft
+        case .close, .nothingThere, .figure: .soft
         case .success, .failed: .notification
         }
     }
@@ -268,7 +304,7 @@ private final class WindowGenerators {
             let type: UINotificationFeedbackGenerator.FeedbackType = kind == .success ? .success : .warning
             let generator = notificationGenerator(window)
             if let location { generator.notificationOccurred(type, at: location) } else { generator.notificationOccurred(type) }
-        case .tap, .threshold, .drop, .close, .nothingThere:
+        case .tap, .threshold, .drop, .close, .nothingThere, .figure:
             let intensity: CGFloat = switch kind {
             case .threshold: 0.7
             case .drop: 0.6
@@ -280,8 +316,27 @@ private final class WindowGenerators {
         }
     }
 
-    func prepare(_ kind: Haptic, in window: UIWindow) {
-        let slot = Self.slot(kind)
+    static func slot(_ style: HapticFigure.Style) -> Slot {
+        switch style {
+        case .soft: .soft
+        case .light: .light
+        case .medium: .medium
+        case .rigid: .rigid
+        }
+    }
+
+    func fire(_ tap: HapticFigure.Tap, in window: UIWindow) {
+        #if DEBUG
+        HardwareProbe.hapticFires.add(1, ordering: .relaxed)
+        #endif
+        let slot = Self.slot(tap.style)
+        flags[slot.rawValue].fired()
+        impact(slot, window).impactOccurred(intensity: CGFloat(tap.intensity))
+    }
+
+    func prepare(_ kind: Haptic, in window: UIWindow) { prepare(Self.slot(kind), in: window) }
+
+    func prepare(_ slot: Slot, in window: UIWindow) {
         guard flags[slot.rawValue].shouldPrepare(at: CACurrentMediaTime()) else { return }
         switch slot {
         case .selection: selectionGenerator(window).prepare()

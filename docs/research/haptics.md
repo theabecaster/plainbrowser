@@ -798,3 +798,13 @@ merged. Where the code had moved on:
 | Share extension: some picks did not go | `.failed` with the line that says which | `show(_:)`, `finish` | notification warning | same | glyph-sweep |
 | Dictate heard nothing for 8 s | `.tap`, once per run, with the microphone's one swell; let through the open microphone for that moment (rule 11) | the swell's start | light | `BVC+SearchSheet.swift` `prepareDictation` (`onNudge`) | dictate-patience |
 | Dictate ended by itself (30 s without a new word, a call, the recogniser) | `.close`, once the microphone is free | the end, with the fade | soft | same (`onEnded`) | dictate-patience |
+
+### In-app notices (2026-12-22, in-app-notices)
+
+| Moment | Haptic | When | Feel | Code | Lane |
+|---|---|---|---|---|---|
+| A sticker is put on | `HapticFigure` "noticeSticker", two taps, only if its push would have sounded (a run of messages sounds once). `.tap` under Reduce Motion, and once a speaking toast has finished | 0.12 s in, as its first edge touches; 0.45 s, as its last corner sticks | soft 0.8; rigid 0.45 | `NoticeStickerHaptics`, `BVC+InAppNotices.swift` `speakInAppNotice` | in-app-notices |
+| Held, or pulled or pushed past 24 pt | `.threshold` | the crossing | medium | `InAppNoticeCard` `lift`, `panned` | in-app-notices |
+| Back over the point | `.selection` | the crossing back | tick | same | in-app-notices |
+| Let go, updated in place, leaves by itself | none | | | | in-app-notices |
+| Flicked off before the point | `.close` | the release, as it peels off | soft | `InAppNoticeCard` `peeled` | in-app-notices |

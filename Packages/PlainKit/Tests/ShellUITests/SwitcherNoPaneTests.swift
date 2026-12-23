@@ -2,6 +2,7 @@
 import BrowserCore
 @testable import DesignSystem
 @testable import FeatureUI
+import Messages
 @testable import ShellUI
 @testable import Storage
 @testable import TabGalleryUI
@@ -167,6 +168,37 @@ import UIKit
         #expect(world.paneIsOnScreen)
         #expect(browser.sidePaneUI.controller?.messages?.openConversation == MessagesFixtureModel.Conversation.ana)
         #expect(browser.sidePaneUI.controller?.messages?.isShown == true)
+    }
+
+    /// An in-app notice over the switcher: the chat list put away with its pane keeps nothing back,
+    /// the card is in the middle of the window, and a link in its held chat shows its page.
+    @Test func aNoticeOverTheSwitcher() async throws {
+        let world = try await World.make()
+        defer { world.end() }
+        let browser = world.browser
+        try world.openPane(.messages, width: .narrow)
+        world.window.makeKeyAndVisible()
+        browser.view.layoutIfNeeded()
+        let id = MessagesFixtureModel.Conversation.ana.uuidString.lowercased()
+        let push = InAppPush(
+            identifier: "one", category: NotificationChoices.category, title: "Ana Reyes", body: "Hello", sounds: true, thread: id,
+            userInfo: [NotificationChoices.conversationKey: id], deliveredAt: Date()
+        )
+        let notice = try #require(InAppNoticeRules.notice(for: push, app: .init(account: "test", previewsOff: false, conversation: id)))
+        try #require(browser.sidePaneUI.controller?.messages?.isListShownAlone == true)
+        #expect(browser.inAppNoticeForm(notice) == .nothing, "the list shows it")
+
+        browser.presentGallery(source: "test")
+        await world.landSwitcher(at: .gallery)
+        #expect(browser.inAppNoticeForm(notice) != .nothing, "the list is out of sight")
+        let card = InAppNoticeCard(isPrivate: false)
+        card.show(.init(title: "Ana Reyes", body: "Hello", chat: nil))
+        #expect(abs(browser.placeInAppNotice(card, in: world.window).midX - world.window.bounds.midX) <= 1)
+
+        let url = try #require(URL(string: "about:blank"))
+        browser.openInAppNoticeLink(url)
+        await world.spin { !browser.isShowingGallery }
+        #expect(!browser.isShowingGallery)
     }
 
     /// The chat is out of sight: it marks nothing read, its keyboard goes and its draft stays.

@@ -1,5 +1,8 @@
 import CoreGraphics
 @testable import DesignSystem
+#if canImport(UIKit)
+import UIKit
+#endif
 import XCTest
 
 /// The haptic gates (docs/research/haptics.md §3.1, §6.1): the throttle keeps the first of two
@@ -114,9 +117,53 @@ final class HapticTests: XCTestCase {
     func testEveryKindHasAName() {
         XCTAssertEqual(
             Haptic.allCases.map(\.rawValue),
-            ["selection", "tap", "threshold", "drop", "close", "success", "failed", "nothingThere"]
+            ["selection", "tap", "threshold", "drop", "close", "success", "failed", "nothingThere", "figure"]
         )
     }
+
+    // MARK: Figures
+
+    func testAFigureIsAFewTapsApartInOrder() {
+        func figure(_ times: [Double], intensity: Double = 0.5) -> HapticFigure {
+            HapticFigure("test", taps: times.map { .init(time: $0, style: .soft, intensity: intensity) })
+        }
+        XCTAssertTrue(figure([0, 0.06, 0.4]).keepsLimits())
+        XCTAssertFalse(figure([0, 0.05]).keepsLimits(), "two that close are one")
+        XCTAssertFalse(figure([0.4, 0]).keepsLimits())
+        XCTAssertFalse(figure([0, 0.1, 0.2, 0.3]).keepsLimits(), "a buzz")
+        XCTAssertFalse(figure([0], intensity: 1.1).keepsLimits())
+    }
+
+    /// A figure's taps pass the gates of every haptic, both ways.
+    func testAFiguresTapSharesTheGapWithTheOtherKinds() {
+        play(.close)
+        play(.figure, after: 0.03)
+        play(.figure, after: 0.05)
+        play(.selection, after: 0.03)
+        Haptic.withoutFeedback { play(.figure, after: 1) }
+        XCTAssertEqual(played, [.close, .figure])
+    }
+
+    #if canImport(UIKit) && DEBUG
+    /// Late is dropped, not felt late; what was still ahead of a cancel never comes.
+    func testALateTapAndACancelledOneAreNotPlayed() async throws {
+        let view = UIView()
+        var asked = 0
+        Haptic.asked = { kind, asking in if asking === view, kind == .figure { asked += 1 } }
+        defer { Haptic.asked = nil }
+        let player = HapticFigurePlayer()
+        var sent: [String?] = []
+        player.recorder = { sent.append($0?.name) }
+        let tap = HapticFigure.Tap(time: 0, style: .soft, intensity: 0.3)
+        player.play(HapticFigure("late", taps: [tap]), in: view, from: CACurrentMediaTime() - 1)
+        await Task.yield()
+        player.play(HapticFigure("ahead", taps: [tap]), in: view, from: CACurrentMediaTime() + 3600)
+        player.cancel()
+        player.cancel()
+        XCTAssertEqual(asked, 0)
+        XCTAssertEqual(sent.suffix(2), ["ahead", nil], "cancelled once")
+    }
+    #endif
 
     // MARK: prepare
 

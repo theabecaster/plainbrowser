@@ -114,6 +114,8 @@ extension BrowserViewController {
     /// The scene stops being active: the private tabs are covered now, before the system takes
     /// the app switcher's snapshot.
     public func privateSceneWillResignActive() {
+        // Nothing is drawn for a screen that is going, and no one's words are in its snapshot.
+        dropInAppNotices()
         // A mode crossfade's picture may still show a private page just left: gone before the
         // system's snapshot.
         dropModeCrossfades()
@@ -142,6 +144,7 @@ extension BrowserViewController {
     /// The scene went to the background (another window may stay in front) or away for good: it
     /// shows nothing private now; the last window to stop showing private locks it.
     public func privateSceneDidLeave() {
+        dropInAppNotices()
         privateLock.window(self, showsPrivate: false)
         // The return is a new appearance of the locked screen: it may ask once more.
         privateLockUI.askedThisAppearance = false
@@ -172,6 +175,7 @@ extension BrowserViewController {
     /// the mode on screen or the switcher's list changes, and as the scene comes and goes.
     func updatePrivateShield(animated: Bool) {
         defer { endHidingItemsIfLeft() }
+        inAppNoticeScreenChanged()
         // A full screen over the page takes the browser's view out of its window for a while.
         if let window = view.window { privateLockUI.browserWindow = window }
         let shows = showsPrivateContent

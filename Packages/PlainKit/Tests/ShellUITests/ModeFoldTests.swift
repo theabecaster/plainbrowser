@@ -577,12 +577,15 @@ struct ModeFoldTests {
             window.isHidden = true
             window.rootViewController = nil
         }
-        if locks { stores.privateLock.owner = DeviceOwner(arguments: ["-PlainPrivateLock", "faceID"]) }
+        // Said either way: a simulator may answer as a device with a passcode.
+        stores.privateLock.owner = DeviceOwner(arguments: ["-PlainPrivateLock", locks ? "faceID" : "noPasscode"])
         _ = await session.tabs.restoreSession()
         browser.tabsUI.isLaunchDone = true
         browser.duo.tabLayout = layout
         browser.updateDuoLayout()
         browser.view.layoutIfNeeded()
+        // The launch leaves the field open, and a change with the field open holds no bars.
+        browser.endAddressEditing()
         let regular = session.tabs.newTab(url: URL(string: "https://example.invalid/regular")!)
         browser.show(regular)
         let hidden = session.tabs.newTab(url: URL(string: "https://hidden.example.invalid/private")!, isPrivate: true)

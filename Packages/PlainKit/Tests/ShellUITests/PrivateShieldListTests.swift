@@ -547,8 +547,10 @@ struct PrivateShieldListTests {
         #expect(picture.superview == nil && browser.duo.leavingTabLists.isEmpty)
     }
 
-    /// With no shield, a change of mode keeps its crossfade.
+    /// With no shield, a change of mode that does not fold keeps its crossfade.
     @Test func withNoShieldTheListsStillCrossfade() async throws {
+        Motion.debugPlaysPaper = false
+        defer { Motion.debugPlaysPaper = nil }
         let (browser, window) = try await Self.makeHost(layout: .above)
         defer { Self.tearDown(browser, in: window) }
         let regular = Self.open(1, private: false, in: browser)

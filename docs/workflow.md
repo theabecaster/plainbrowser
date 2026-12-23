@@ -60,25 +60,19 @@ TestFlight build from `dev`, quickly. It skips the queue of bigger work; the per
 
 ## Branches
 
-`dev` is where work happens, and every TestFlight build is cut from `dev`. `main` is always what is
-in production (owner, 2026-12-22).
+The release process is in `AGENTS.md`, "Git". Where things stand (owner, 2026-12-23):
 
-| Branch | Version | Holds |
-|---|---|---|
-| `main`, tag `v1.0` | 1.0 | What is in production: released 2026-12-22, build 2612220022 |
-| `release/1.0.0` | 1.0 | The same commit; closed |
-| `release/1.0.1` | 1.0.1 | The next App Store release: bug fixes only, cut from `main` |
-| `dev` | 1.1.0 | Everything else, and every fix too; TestFlight builds |
+| Branch | Holds |
+|---|---|
+| `main`, tag `v1.0` | What is in production: 1.0, released 2026-12-22, build 2612220022 |
+| `release/1.0.0` | The same commit; closed |
+| `dev` | The next release, `1.1.0`: features and bug fixes; TestFlight builds |
 
-The number says what changed: the last one goes up for bug fixes (1.0.1), the middle one for new
-features (1.1.0), the first for a new kind of Plain (2.0.0).
-
-A feature release gets its `release/<version>` branch from `dev` at its release candidate; a bug-fix
-release gets it from `main`. A rejection is fixed on that branch and built from it. When it ships:
-merge the release branch into `main`, tag it `v<version>`, and merge it into `dev`, so the next
-version has every fix. `dev` always carries a higher version than any release branch. TestFlight got
-builds called 1.0.1 from `dev` on 2026-12-22, before 1.0 was out; the App Store's 1.0.1 is the one
-from `release/1.0.1`.
+There is no 1.0.1: its fixes are in `dev` and ship with 1.1.0. `release/1.1.0` is cut from `dev` when the
+owner says it is ready. The number says what changed: the middle one goes up for a release with new
+features, the last one for bug fixes alone, the first for a new kind of Plain (2.0.0). After a release
+`dev` carries a higher version than any release branch. TestFlight also got builds called 1.0.1 on
+2026-12-22 and 2026-12-23; none went to the App Store.
 
 ## Keeping it lean
 

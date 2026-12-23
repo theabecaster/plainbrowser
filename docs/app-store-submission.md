@@ -33,7 +33,7 @@ Checked in App Store Connect on 2026-12-08: items 3 (App Privacy, published with
    sees with and without it: `docs/app-review-guide.md`, "Notifications".
 1. **Marketing version: set on the release candidate, not on `dev`** (owner, 2026-12-09).
    **Done: 1.0 was submitted on 2026-12-22 with build 2612220022. It was
-   approved and released the same day (tag `v1.0`). Next: `release/1.0.1`; `dev` is `1.1.0`**
+   approved and released the same day (tag `v1.0`). Next: `1.1.0`, from `dev`**
    (`docs/workflow.md`, "Branches"). Before that:
    `dev` builds stayed `0.1.0`; when the owner names a release candidate, set
    `MARKETING_VERSION: "1.0"` in `project.yml` on the commit merged into `main`, the ASC
@@ -506,7 +506,7 @@ one Codex design round:
    - **If it stops after the upload:** `scripts/testflight.sh <notes-file> --app-store
      --skip-upload --build N` attaches build N again (harmless when it is already there).
    - **After 1.0 is approved,** App Store Connect takes no more builds of 1.0 or lower: set
-     `MARKETING_VERSION` to the next version (`1.0.1` for a hotfix, `1.1`) before the next
+     `MARKETING_VERSION` to the next version (`docs/workflow.md`, "Branches") before the next
      TestFlight build (`docs/development.md`, TestFlight).
 2. Export compliance: no question appears (`ITSAppUsesNonExemptEncryption = NO`). If it does
    appear: "Uses encryption: Yes, only encryption within Apple's operating system; exempt", no documents.

@@ -31,7 +31,15 @@ Plain is an iOS web browser built for speed and feel. It has a UIKit shell, uses
 
 ## Git
 
-- `dev` is where work happens, and every TestFlight build is cut from `dev`. `main` is always what is in production. Each App Store version has a `release/<version>` branch and, once it is out, a tag (`v1.0`, released 2026-12-22, is `release/1.0.0`). The next one is `release/1.0.1`, cut from `main` for bug fixes only: a fix production needs is committed there, merged into `main` when it ships, and into `dev` too (owner, 2026-12-22). Commit everything else to `dev`, whose version is the next one (`1.1.0` now).
+- **Branches.** `main` is what is in production, nothing else. `dev` is the next release: features and bug fixes all go there, and it runs ahead of `main`. `release/<version>` is one App Store version, named with the full version number. Only one release is in the making at a time: a bug found in production is fixed in `dev` and ships with the next release. No separate patch line, unless the owner asks for one.
+- **How a release goes:**
+  1. **Build it.** Work lands on `dev`, and TestFlight builds are cut from `dev`.
+  2. **Freeze.** When the owner says `dev` is ready, cut `release/<version>` from `dev`. From then on that branch takes only fixes the release needs. New features wait on `dev` for the release after.
+  3. **Submit.** Build the release branch, test that build on TestFlight, and submit it to App Review after the owner's yes. A fix from testing or review is committed on the release branch.
+  4. **Release.** Once the version is approved and out in the App Store, merge `release/<version>` into `main` and tag `main` `v<version>`. `main` never moves before the version is out.
+  5. **Bring it back.** Merge `main` into `dev`, so `dev` has every fix made after the freeze. Raise `dev` to the next version number, and plan the next release from there.
+- The release branch and its tag stay after the release: they are the record of what shipped. The newest shipped release branch and `main` are the same commit.
+- Work branches start from `dev`, merge back into `dev`, and are deleted, with their worktrees, once merged.
 - A bug TestFlight testers hit gets a small hotfix lane: fix, `dev`, a TestFlight build from `dev`, quickly.
 - Commit small and often, then push.
 - Never commit secrets, device IDs or machine names. Local values go in the gitignored `scripts/local.env`; the test Macs are `mac1` and `mac2` there (`PLAIN_BUILD_HOSTS`), and docs call them test Mac 1 and test Mac 2.

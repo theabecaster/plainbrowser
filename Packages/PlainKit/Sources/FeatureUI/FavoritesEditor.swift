@@ -50,7 +50,7 @@ public struct FavoritesEditor: View {
             }
             .environment(\.editMode, $editMode)
             .animation(reduceMotion ? nil : Motion.reflow, value: isEditing)
-            .paperSheet()
+            .paperList()
             .overlay {
                 if model.loadFailed {
                     ReadFailedView(message: Wording.favoritesReadFailed, systemImage: "star") { await model.load() }

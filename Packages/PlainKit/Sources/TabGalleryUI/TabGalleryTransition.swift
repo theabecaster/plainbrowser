@@ -230,7 +230,7 @@ public final class TabGalleryTransition {
 
         wrapper.clipsToBounds = true
         wrapper.layer.cornerCurve = .continuous
-        wrapper.layer.borderColor = border.color ?? Palette.accent.cgColor
+        wrapper.layer.borderColor = border.color ?? Palette.accent.resolvedColor(with: container.traitCollection).cgColor
         wrapper.backgroundColor = Palette.surface
         // The page keeps the page's appearance over the gallery's always-dark views: its paper is
         // the page's paper.
@@ -264,6 +264,14 @@ public final class TabGalleryTransition {
     /// Animates to the current destination.
     public func run() {
         animate(to: destination)
+    }
+
+    /// Puts what moves (the page, the cards held above it) under `sibling`, a view of the same
+    /// container: the shell's side pane, which leaves and comes back over the page.
+    public func moveBelow(_ sibling: UIView) {
+        guard !isFinished, sibling.superview === container else { return }
+        container.insertSubview(wrapper, belowSubview: sibling)
+        if let heldClip { container.insertSubview(heldClip, belowSubview: sibling) }
     }
 
     /// Turns around mid-flight, from where it is on screen.

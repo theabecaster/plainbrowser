@@ -13,6 +13,8 @@ public struct HistoryView: View {
     private let onDone: (() -> Void)?
     private let isInPane: Bool
     @State private var pendingClear: HistoryClearRange?
+    /// The list is a side pane's width: a row's time goes under its title.
+    @State private var isNarrow = false
 
     public init(model: HistoryModel, onOpen: @escaping (URL) -> Void, onDone: (() -> Void)? = nil, isInPane: Bool = false) {
         self.model = model
@@ -72,7 +74,7 @@ public struct HistoryView: View {
         HStack(spacing: 8) {
             HStack(spacing: CGFloat(FixedChoices.sidePaneFieldSymbolGap)) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Search History", text: $model.query)
+                TextField("Search", text: $model.query)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .submitLabel(.search)
@@ -110,7 +112,7 @@ public struct HistoryView: View {
 
     private func list(searchRow: Bool) -> some View {
         List {
-            if searchRow, !isEmptyHistory { SheetSearchRow(prompt: String(localized: "Search History"), text: $model.query) }
+            if searchRow, !isEmptyHistory { SheetSearchRow(prompt: String(localized: "Search"), text: $model.query) }
             ForEach(model.days) { day in
                 Section(day.title) {
                     ForEach(day.rows) { row in
@@ -136,7 +138,9 @@ public struct HistoryView: View {
                 }
             }
         }
-        .paperSheet()
+        .paperList()
+        .environment(\.listIsNarrow, isNarrow)
+        .onGeometryChange(for: Bool.self) { $0.size.width < CGFloat(FixedChoices.timedRowOneLineWidth) } action: { isNarrow = $0 }
         .overlay {
             if model.loadFailed {
                 ReadFailedView(message: Wording.historyReadFailed, systemImage: "clock") { await model.load() }

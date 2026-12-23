@@ -113,4 +113,21 @@ import Testing
         #expect(queue.next() == nil)
         #expect(queue.shown == nil)
     }
+
+    /// A card that waits or shows is asked again: another account or a hide takes its words away,
+    /// a muted group's mention stays.
+    @Test func aNoticeKeepsItsStandingOnlyWhileItsWordsMayShow() throws {
+        let notice = try #require(InAppNoticeRules.notice(for: push(conversation: chat), app: .init(account: "me", conversation: chat, chat: known())))
+        #expect(InAppNoticeRules.standing(of: notice, account: "me", chat: known()) == .unread)
+        #expect(InAppNoticeRules.standing(of: notice, account: nil, chat: known()) == .gone)
+        #expect(InAppNoticeRules.standing(of: notice, account: "other", chat: known()) == .gone)
+        #expect(InAppNoticeRules.standing(of: notice, account: "me", chat: known(unread: 0)) == .read)
+        #expect(InAppNoticeRules.standing(of: notice, account: "me", chat: nil) == .read)
+        #expect(InAppNoticeRules.standing(of: notice, account: "me", chat: known(true)) == .over)
+        var mention = notice
+        mention.push.kind = .mention
+        #expect(InAppNoticeRules.standing(of: mention, account: "me", chat: known(true, group: true)) == .unread)
+        let unopened = try #require(InAppNoticeRules.notice(for: push(), app: .init(account: "me", conversation: chat, chat: known())))
+        #expect(InAppNoticeRules.standing(of: unopened, account: "me", chat: known(hiding: .init(media: true, marks: []))) == .gone)
+    }
 }

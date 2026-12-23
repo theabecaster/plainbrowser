@@ -210,7 +210,16 @@ gate's self-test (`scripts/lib/phone-gate-test.zsh`) runs in `check.sh --lint`.
   and the lane that fixes it. Tiers 1 and 2 skip it; tier 3 still runs it. Package tests have no
   quarantine: `scripts/test.sh` retries a failed one alone and reports it FLAKY. A package test that
   flakes twice in a week gets a fix lane from the lead at once.
+- Flaked once, not studied yet (a second time within a week needs its fix lane):
+  `MessagesTests/MessagesEngineTests/unsendCommittedRecordsGalleryRemovalBeforeMessagesChanged()`
+  (macOS run, 2026-12-22, lane files-video).
 - A test that fails twice is a failure.
+
+Seen flaking, once each so far (a second time within a week sends a UI test to the quarantine):
+
+- `PlainUITests/SiteClaimTests/testHidingAndUnhiding`, iPhone 17, 2026-12-22, `SiteClaimTests.swift`
+  line 94: Hide did not show within 5 s of the tap on a comment's More; it passed alone. Cause not
+  found (lane switcher-no-pane, which does not touch that screen).
 
 An idle guard (`xcb_idle_guard` in `scripts/lib/sim.zsh`) watches each simulator `xcodebuild` run
 and stops it (`TERM`, then `KILL` after 30 s) if it writes nothing to its log for too long,

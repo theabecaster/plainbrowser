@@ -152,6 +152,7 @@ struct SiteClaimView: View {
             }
             .paperRows()
         }
+        .paperListSpacing()
         .animation(reduceMotion ? nil : Motion.content, value: status)
     }
 
@@ -238,6 +239,7 @@ struct SitesView: View {
                     }
                     .paperRows()
                 }
+                .paperListSpacing()
             }
         }
         .paperSheet()

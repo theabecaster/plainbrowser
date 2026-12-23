@@ -137,7 +137,9 @@ struct StepView: View {
                 .font(.body.weight(.semibold))
                 .lineLimit(1)
                 .foregroundStyle(ground == .sky ? Color.white : IntroStyle.text)
-                .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+                // "Setup"'s cap, beside it in the row: larger, both were cut on a small screen.
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .minimumScaleFactor(0.8)
                 .padding(.horizontal, IntroLayout.controlPadding)
                 .frame(minHeight: 44)
                 .contentShape(.rect.inset(by: -IntroLayout.targetOutset))
@@ -305,7 +307,7 @@ private struct InsideStep: View {
         [
             ("shield.lefthalf.filled", String(localized: "Blocking Everywhere"), String(localized: "Ads, trackers and cookie banners stay off every site.")),
             ("archivebox.fill", String(localized: "Tabs Tidy Themselves"), String(localized: "Tabs you leave for a day move to a searchable archive.")),
-            ("eye.slash.fill", String(localized: "Private Tabs"), String(localized: "No history, and their site data goes when you close them.")),
+            (Glyph.privateMark.rawValue, String(localized: "Private Tabs"), String(localized: "No history, and their site data goes when you close them.")),
             ("shippingbox.fill", String(localized: "Packages, Tracked"), String(localized: "Tracking numbers in chats open the carrier's page.")),
         ] + (canUnfold ? [("rectangle.split.2x1.fill", String(localized: "Made for iPhone Duo"), String(localized: "Unfold for two pages side by side."))] : [])
     }
@@ -338,7 +340,7 @@ struct FeatureRow: View {
 
     var body: some View {
         HStack(spacing: 14) {
-            Image(systemName: symbol)
+            Image(symbol: symbol)
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(IntroStyle.text.opacity(0.85))
                 .frame(width: 38, height: 38)

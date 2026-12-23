@@ -3517,12 +3517,12 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "Open More and tap History. Type in Search History at the top. Swipe a row to Delete it, or touch and hold it for Open, Copy Link or Delete.",
-    "es": "Abre More y toca History. Busca en Search History y desliza una fila para Delete."
+    "en": "Open More and tap History. Type in Search at the top. Swipe a row to Delete it, or touch and hold it for Open, Copy Link or Delete.",
+    "es": "Abre More y toca History. Busca en Search y desliza una fila para Delete."
    },
    "body": {
-    "en": "Open More and tap History. Type in Search History at the top. Swipe a row to Delete it, or touch and hold it for Open, Copy Link or Delete.\n\nClear… removes the Last Hour, Today or All History.",
-    "es": "Abre More y toca History. Busca en Search History y desliza una fila para Delete.\n\nToca Clear… y elige Last Hour, Today o All History."
+    "en": "Open More and tap History. Type in Search at the top. Swipe a row to Delete it, or touch and hold it for Open, Copy Link or Delete.\n\nClear… removes the Last Hour, Today or All History.",
+    "es": "Abre More y toca History. Busca en Search y desliza una fila para Delete.\n\nToca Clear… y elige Last Hour, Today o All History."
    },
    "changed": []
   },
@@ -8378,8 +8378,8 @@
     "es": "El panel lateral pone Reader, Find, History y Messages junto a tu página. Toca More › Side Pane para abrirlo; vuelve a tocarlo, o toca la × del panel, para cerrarlo. Para cambiar el ancho, mantén pulsado el divisor: Narrow, Half, Two Thirds o Full Width. Solo en pantallas anchas."
    },
    "body": {
-    "en": "The side pane puts Reader, Find, History and Messages next to your page. Tap More › Side Pane to open it; tap it again, or the × on the pane, to close it. It shows on a wide screen, like an iPad or the iPhone Duo unfolded.\n\nPick the section at the top. Messages is there only if you use Messages.\n\nTo change the width, drag the divider (double-tap it for the first width), or touch and hold it for Narrow, Half, Two Thirds, Full Width or Hide Side Pane. On a narrow screen the first choice is Beside the Page. Show Page brings the page back.\n\nOn a keyboard, Control-Command-S opens and closes it, and Control-Command-] and Control-Command-[ make it wider or narrower.\n\nA swipe in from the pane's side of the screen opens it, and swiping the pane away closes it.",
-    "es": "El panel lateral pone Reader, Find, History y Messages junto a tu página. Toca More › Side Pane para abrirlo; vuelve a tocarlo, o toca la × del panel, para cerrarlo. Para cambiar el ancho, mantén pulsado el divisor: Narrow, Half, Two Thirds o Full Width. Solo en pantallas anchas.\n\nArrastra el divisor para cambiar el ancho; tócalo dos veces para volver al ancho inicial. Hide Side Pane, en su menú, cierra el panel. Sale en una pantalla ancha, como un iPad o el iPhone Duo abierto.\n\nElige la sección arriba. Messages solo está si usas Messages. En una pantalla estrecha la primera opción es Beside the Page, y Show Page te devuelve la página.\n\nCon un teclado, Control-Command-S lo abre y lo cierra, y Control-Command-] y Control-Command-[ lo ensanchan o lo estrechan.\n\nDeslizar desde el lado del panel en la pantalla lo abre, y deslizar el panel hacia fuera lo cierra."
+    "en": "The side pane puts Reader, Find, History and Messages next to your page. Tap More › Side Pane to open it; tap it again, or the × on the pane, to close it. It shows on a wide screen, like an iPad or the iPhone Duo unfolded.\n\nPick the section at the top. Messages is there only if you use Messages.\n\nTo change the width, drag the divider (double-tap it for the first width), or touch and hold it for Narrow, Half, Two Thirds, Full Width or Hide Side Pane. On a narrow screen the first choice is Beside the Page. Show Page brings the page back.\n\nOn a keyboard, Control-Command-S opens and closes it, and Control-Command-] and Control-Command-[ make it wider or narrower.\n\nA swipe in from the pane's side of the screen opens it, and swiping the pane away closes it.\n\nThe pane steps aside while the tab switcher is open, and comes back as it was.",
+    "es": "El panel lateral pone Reader, Find, History y Messages junto a tu página. Toca More › Side Pane para abrirlo; vuelve a tocarlo, o toca la × del panel, para cerrarlo. Para cambiar el ancho, mantén pulsado el divisor: Narrow, Half, Two Thirds o Full Width. Solo en pantallas anchas.\n\nArrastra el divisor para cambiar el ancho; tócalo dos veces para volver al ancho inicial. Hide Side Pane, en su menú, cierra el panel. Sale en una pantalla ancha, como un iPad o el iPhone Duo abierto.\n\nElige la sección arriba. Messages solo está si usas Messages. En una pantalla estrecha la primera opción es Beside the Page, y Show Page te devuelve la página.\n\nCon un teclado, Control-Command-S lo abre y lo cierra, y Control-Command-] y Control-Command-[ lo ensanchan o lo estrechan.\n\nDeslizar desde el lado del panel en la pantalla lo abre, y deslizar el panel hacia fuera lo cierra.\n\nEl panel se aparta mientras el selector de pestañas está abierto, y vuelve como estaba."
    },
    "changed": []
   },
@@ -11224,7 +11224,7 @@
    "name": "New Tab",
    "where": "Bar, + (iPad, Duo unfolded)",
    "does": "opens a new empty tab; touch and hold it for a tab of the other kind",
-   "shows": "on iPad and the Duo, on every page and new tab; not on other iPhones (by design: New Tab is in More); not with the sidebar layout (it's in the sidebar)",
+   "shows": "on iPad and the Duo, on every page and new tab, with no tabs too; not on other iPhones (by design: New Tab is in More); not with the sidebar layout (it's in the sidebar)",
    "article": "new-tab"
   },
   {
@@ -11736,7 +11736,7 @@
    "name": "New Tab",
    "where": "More, New Tab (iPhone bar only)",
    "does": "opens a new tab",
-   "shows": "on iPhone, where the bar has no +; not on the Duo or iPad, whose bar has + (by design); not when no tab is open at all",
+   "shows": "on iPhone, where the bar has no +; not on the Duo or iPad, whose bar has + (by design)",
    "article": "new-tab"
   },
   {
@@ -12634,7 +12634,7 @@
   },
   {
    "row": "Library › History search",
-   "name": "Search History",
+   "name": "Search",
    "where": "More, History, search field",
    "does": "finds pages in your history",
    "shows": "at the top of History once there is any history",
@@ -15529,6 +15529,89 @@
      "kind": "Changed",
      "article": "reopen-tab",
      "text": "Short notices such as Tab closed share one paper look and stand in the middle, above the bar. Swipe one down to put it away."
+    }
+   ]
+  },
+  {
+   "build": 2612230033,
+   "order": 2612230033,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "side-pane",
+     "text": "The side pane steps aside while the tab switcher is open, and comes back as it was."
+    }
+   ]
+  },
+  {
+   "build": 2612230113,
+   "order": 2612230113,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "A video you send plays right away, also while it is still sending, and videos picked in Files go as videos."
+    },
+    {
+     "kind": "Fixed",
+     "article": "new-tab",
+     "text": "With no tabs open you can now add tabs, regular or private: + on iPad and iPhone Duo, More then New Tab on iPhone."
+    },
+    {
+     "kind": "Fixed",
+     "article": "private-tabs",
+     "text": "The start screen's buttons no longer go missing, in private or regular tabs."
+    },
+    {
+     "kind": "Fixed",
+     "article": "new-tab",
+     "text": "On iPad and the unfolded iPhone Duo, the empty band under the address bar is gone when no tabs are open."
+    },
+    {
+     "kind": "Fixed",
+     "article": "about-plain",
+     "text": "Plain no longer closes by itself as its opening animation starts."
+    },
+    {
+     "kind": "Changed",
+     "article": "appearance",
+     "text": "In Settings, a tap anywhere on a row with a menu opens it. Lists line up the same way across Plain."
+    }
+   ]
+  },
+  {
+   "build": 2612230133,
+   "order": 2612230133,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "address-suggestions",
+     "text": "The address bar opens in one smooth movement when you tap it, without a stutter as the keyboard comes up."
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "On the closed iPhone Duo, the page's side buttons rest while Messages is open. Tap Messages to go back to your page."
+    },
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "A message that comes in while Plain is open shows as a paper sticker. Tap it to open the chat, hold it to answer, or peel it off."
+    },
+    {
+     "kind": "Changed",
+     "article": "private-tabs",
+     "text": "Private is now deep green, with its own mark: Plain's P with its eye closed. It was dark grey and orange, with a hand."
     }
    ]
   }

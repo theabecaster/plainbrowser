@@ -7,8 +7,13 @@ import UIKit
 public enum Palette {
     // MARK: Brand
 
-    /// Lagoon Blue, the tint for controls and links.
-    public static let accent = UIColor(rgb: 0x2973FF)
+    /// Lagoon Blue, the tint for controls and links; Pine's ink inside what is private
+    /// (`PrivateLook`).
+    public static let accent = UIColor(regular: lagoon, private: pineInk)
+    /// Lagoon Blue itself, whatever the view (the brand's gradients).
+    public static let lagoon = UIColor(rgb: 0x2973FF)
+    /// Words on a button filled with `accent`: white on Lagoon, dark Pine on mint.
+    public static let onAccent = UIColor(regular: .white, private: pineDeep)
     /// Shallows Mint, the light end of the focus rim and progress gradient.
     public static let mint = UIColor(rgb: 0x33DBC7)
     /// Curl Coral, used sparingly: the one thing that matters on screen (the progress bar's tip).
@@ -46,7 +51,8 @@ public enum Palette {
     public static let background = UIColor(light: UIColor(rgb: 0xFFF6E6), dark: UIColor(rgb: 0x0A2133))
 
     /// Something that sits on the background: a favorite's tile, a pressed row.
-    public static let surface = UIColor(light: .white, dark: UIColor(rgb: 0x16344A))
+    /// Lifted Pine inside what is private.
+    public static let surface = UIColor(regular: UIColor(light: .white, dark: UIColor(rgb: 0x16344A)), private: pineLifted)
 
     /// The tint mixed into Liquid Glass on floating controls: Paper's warmth in light, Deep
     /// Lagoon's navy in dark. Light enough that the glass still refracts and blurs the page and
@@ -78,86 +84,88 @@ public enum Palette {
         light: UIColor(rgb: 0xFFFFFF, alpha: 0.35), dark: UIColor(rgb: 0x16344A, alpha: 0.45)
     )
 
-    // MARK: Private browsing: Night and Horizon
+    // MARK: Private browsing: Pine
 
     // Private reads at a glance by three things that are not colour alone: the chrome turns to
-    // Night (dark glass in a light app and a dark one), the hand mark and the word "Private" lead
-    // the address, and the shown side of the Private | Tabs switch is filled in Horizon. Owner,
-    // 2026-11-28: the violet "takes away the premium feel and gives AI-slop vibes"; the two
-    // colours come from the mark itself (docs/decisions.md, "Private as a clear mode on wide
-    // screens, in Night and Horizon").
+    // Pine (deep green paper, in a light app and a dark one), the private mark and the word
+    // "Private" lead the address, and the shown side of the Private | Tabs switch is filled in
+    // Pine's ink. Owner, 2026-12-22: the graphite read brown and the orange light did not fit;
+    // before that the violet "gives AI-slop vibes". Green alone, so it is never the dark app's
+    // navy, a dark page's black, or the regular mint-to-blue rim (docs/decisions.md, "Private in
+    // Pine, with its own mark").
 
-    /// Night: a warm graphite, the mark's night sky with the colour taken out. Neutral, so it
-    /// never reads as the dark app's Deep Lagoon navy glass, and warm, so it sits with Paper.
-    public static let night = UIColor(rgb: 0x1B1A19)
-    /// Night a step lifted, for glass in the dark app, so it still separates from a black page.
-    public static let nightLifted = UIColor(rgb: 0x242321)
-    /// Horizon: the mark's dawn where it meets the planet (Brand/identity.md, "View sky" `#FFC08E`).
-    /// The one warm light on Night: the private mark, the filled Private side. 8:1 or more on the
-    /// private glass over any page.
-    public static let horizon = UIColor(rgb: 0xFFC08E)
+    /// Pine: deep green paper, the ground of everything private.
+    public static let pine = UIColor(rgb: 0x17362E)
+    /// Pine a step lifted: a card or the tab on screen, on Pine.
+    public static let pineLifted = UIColor(rgb: 0x21483D)
+    /// Pine a step deeper: the address capsule and the floating buttons on Pine, and words on
+    /// mint.
+    public static let pineDeep = UIColor(rgb: 0x122B24)
+    /// The ink on Pine: a pale mint. The private mark, the word "Private", the filled Private
+    /// side. 8:1 or more on the private glass over any page.
+    public static let pineInk = UIColor(rgb: 0xA6E6CF)
+    /// The underside of a folded sheet of Pine, crease to free edge.
+    public static let pineUnderside: [UIColor] = [UIColor(rgb: 0x35695A), UIColor(rgb: 0x1D4237)]
 
-    /// A live glyph on the private (Night) glass: the bar's buttons and the pill's Reload and
-    /// Stop. White, fixed: the glass picks its content's style from the page behind it, and a
-    /// glyph left to it drew dark or dimmed on Night. 10:1 or more on the private glass over any
-    /// page, with or without Increase Contrast.
+    /// A live glyph on the private (Pine) glass: the bar's buttons and the pill's Reload and
+    /// Stop. Pure white, fixed: the glass picks its content's style from the page behind it, and a
+    /// glyph left to it drew dark or dimmed on the private glass. Only white itself keeps its full
+    /// light there under Increase Contrast: a white with a trace of green came out a fifth dimmer.
+    /// 10:1 or more on it over any page, with or without Increase Contrast.
     public static let privateGlyph = UIColor.white
 
-    /// A bar glyph that cannot act right now, on the private (Night) glass: half of the white a
-    /// live glyph has. Plainly dimmer than a live one, and still a chevron you can read (about
-    /// 5:1 on Night): a dimmed Back alone in its capsule must not look like empty glass.
-    public static let privateGlyphDimmed = UIColor(white: 1, alpha: 0.5)
+    /// A bar glyph that cannot act right now, on the private (Pine) glass: about half of a live
+    /// glyph's light. Plainly dimmer than a live one, and still a chevron you can read (5:1 on
+    /// Pine): a dimmed Back alone in its capsule must not look like empty glass.
+    public static let privateGlyphDimmed = privateGlyph.withAlphaComponent(0.55)
 
-    /// The glass tint of the chrome while a private tab is on screen: Night in both appearances,
-    /// drawn with the dark style (light text and glyphs), as Safari darkens its bar. White text on
-    /// it is 10:1 or more over a white page.
-    public static let privateGlassTint = UIColor(
-        light: night.withAlphaComponent(0.9), dark: nightLifted.withAlphaComponent(0.86)
-    )
+    /// The glass tint of the chrome while a private tab is on screen: Pine in both appearances,
+    /// drawn with the dark style (light text and glyphs), as Safari darkens its bar. Text on it is
+    /// 10:1 or more over a white page.
+    public static let privateGlassTint = pineDeep.withAlphaComponent(0.92)
 
-    /// The top band's private tint: Night, a little lighter, so the capsules on it read as their
-    /// own layer; drawn dark like them (`TopBand.setPrivate`).
-    public static let privateBandGlassTint = UIColor(
-        light: night.withAlphaComponent(0.8), dark: nightLifted.withAlphaComponent(0.74)
-    )
+    /// The top band's private tint: Pine itself, so the band and the sidebar beside it are one
+    /// sheet and the capsules on it, a step deeper, read as their own layer; drawn dark like them
+    /// (`TopBand.setPrivate`). Solid: at 0.94 a white page washed it out beside the sidebar.
+    public static let privateBandGlassTint = pine
 
-    /// The Duo outer screen's side bar in a private tab (`VerticalBarGround`): Night, a step
+    /// The Duo outer screen's side bar in a private tab (`VerticalBarGround`): Pine, a step
     /// lifted in the dark app, as the private glass.
-    public static let privateBarGround = UIColor(light: night, dark: nightLifted)
+    public static let privateBarGround = pine
 
-    /// The private mark (`hand.raised.fill`) on the private glass and the start screen: Horizon.
-    public static let privateAccent = horizon
+    /// The private mark on the private glass and the start screen: Pine's ink.
+    public static let privateAccent = pineInk
 
-    /// The selected Private side of the Private | Tabs switch: a Horizon capsule with ink on it
-    /// (`privateSelectionInk`, 10:1).
-    public static let privateSelection = horizon
-    /// A private tab's title in the strip while it is not on screen: white at 78% on Night
-    /// (10:1), a step over the secondary ink.
-    public static let privateInactiveTitle = UIColor(white: 1, alpha: 0.78)
+    /// The selected Private side of the Private | Tabs switch: a capsule of Pine's ink with
+    /// `privateSelectionInk` on it (12:1).
+    public static let privateSelection = pineInk
+    /// A private tab's title in the strip while it is not on screen: the live glyph's light at 80%
+    /// on Pine (10:1), a step over the secondary ink.
+    public static let privateInactiveTitle = privateGlyph.withAlphaComponent(0.8)
     /// The text on `privateSelection`.
-    public static let privateSelectionInk = UIColor(rgb: 0x0A2133)
+    public static let privateSelectionInk = pineDeep
 
     /// The tab switcher's selected Tabs segment (on the always-dark gallery) and the text on it.
     public static let galleryModeLight = UIColor(rgb: 0xF4F1EA)
     public static let galleryModeInk = UIColor(rgb: 0x0A2133)
 
     /// The background of what is private and drawn dark (the gallery's private list, the private
-    /// start screen, the sidebar in private): Night, a step deeper than the glass. In a light app
-    /// the strip behind the status bar takes the light step: Paper in shadow, with no hue.
-    public static let privateBackground = UIColor(light: UIColor(rgb: 0xE9E7E3), dark: UIColor(rgb: 0x121110))
+    /// start screen, the sidebar in private): Pine, a step deeper than the glass. In a light app
+    /// the strip behind the status bar takes the light step: Paper in a green shadow.
+    public static let privateBackground = UIColor(light: UIColor(rgb: 0xE4EAE5), dark: pine)
 
-    /// The search sheet's card in a private tab: Night over the blur, drawn dark (opaque under
+    /// The search sheet's card in a private tab: Pine over the blur, drawn dark (opaque under
     /// Increase Contrast), so the field, the rows and the dark keyboard read as one private surface.
     public static let privateSheetTint = UIColor.anyThread { traits in
-        UIColor(rgb: 0x1B1A19, alpha: traits.accessibilityContrast == .high ? 1 : 0.84)
+        UIColor(rgb: 0x17362E, alpha: traits.accessibilityContrast == .high ? 1 : 0.96)
     }
 
-    /// The private start screen's glow: a low Horizon at the bottom, the dawn before it breaks.
-    public static let privateGlow = horizon.withAlphaComponent(0.12)
+    /// The private start screen's glow: Pine's ink, low at the bottom.
+    public static let privateGlow = pineInk.withAlphaComponent(0.1)
 
     /// Lagoon Blue for text and symbols on glass: in dark mode a lighter step of the same blue,
     /// so labels keep their contrast on the dark glass.
-    public static let accentOnGlass = UIColor(light: accent, dark: UIColor(rgb: 0x8DB6FF))
+    public static let accentOnGlass = UIColor(regular: UIColor(light: lagoon, dark: UIColor(rgb: 0x8DB6FF)), private: pineInk)
 
     /// Lagoon Blue for an action's words on a glass card (the Dark Pages suggestion's Turn On):
     /// 4.5:1 or more on the card's glass whatever page is behind it. A step deeper than
@@ -173,11 +181,17 @@ public enum Palette {
     public static let floatingShadow = UIColor(light: UIColor(rgb: 0x0A2133), dark: .black)
 
     /// A row or button under the finger.
-    public static let pressed = UIColor(light: UIColor(rgb: 0x2973FF, alpha: 0.10), dark: UIColor(rgb: 0x2973FF, alpha: 0.22))
+    public static let pressed = UIColor(
+        regular: UIColor(light: UIColor(rgb: 0x2973FF, alpha: 0.10), dark: UIColor(rgb: 0x2973FF, alpha: 0.22)),
+        private: UIColor(rgb: 0xA6E6CF, alpha: 0.16)
+    )
 
     /// What dims the page and the bar under the sidebar's drawer (portrait), so the drawer reads as
     /// a layer over them: Deep Lagoon, lighter than the gallery's dim.
-    public static let drawerScrim = UIColor(light: UIColor(rgb: 0x0A2133, alpha: 0.22), dark: UIColor(rgb: 0x000000, alpha: 0.4))
+    public static let drawerScrim = UIColor(
+        regular: UIColor(light: UIColor(rgb: 0x0A2133, alpha: 0.22), dark: UIColor(rgb: 0x000000, alpha: 0.4)),
+        private: UIColor(rgb: 0x061511, alpha: 0.4)
+    )
 
     // MARK: Tab plates
 
@@ -186,8 +200,8 @@ public enum Palette {
     /// (owner, on the Duo: "non-selected tabs [...] are just part of the whole bar"). Half the
     /// card's weight: the tab on screen stays the one solid card.
     public static let tabPlate = UIColor(light: UIColor(rgb: 0xFFFFFF, alpha: 0.5), dark: UIColor(rgb: 0x16344A, alpha: 0.55))
-    /// A private tab's plate: Night, as its glass (the private list is drawn dark).
-    public static let privateTabPlate = UIColor(light: UIColor(rgb: 0xE9E7E3, alpha: 0.85), dark: UIColor(rgb: 0x2C2A28, alpha: 0.85))
+    /// A private tab's plate: Pine lifted, as its glass (the private list is drawn dark).
+    public static let privateTabPlate = UIColor(light: UIColor(rgb: 0xE4EAE5, alpha: 0.85), dark: UIColor(rgb: 0x21483D, alpha: 0.55))
     /// The hairline around a tab's plate: it keeps the plate's edge over a white page or a dark one.
     public static let tabPlateEdge = UIColor(light: UIColor(rgb: 0x0A2133, alpha: 0.12), dark: UIColor(rgb: 0xFFF6E6, alpha: 0.14))
     /// The hairline at a switcher card's edge in the dark: the paper's light tone, so a dark page
@@ -261,6 +275,7 @@ public enum Palette {
     /// the accent 4.7:1 on it. Increase Contrast keeps white cards.
     public static let paperCard = UIColor.anyThread { traits in
         let high = traits.accessibilityContrast == .high
+        if traits[PrivateLook.self] { return UIColor(rgb: high ? 0x2A584B : 0x21483D) }
         return traits.userInterfaceStyle == .dark
             ? UIColor(rgb: high ? 0x1A3850 : 0x11293D)
             : UIColor(rgb: high ? 0xFFFFFF : 0xFFF9EE)
@@ -294,11 +309,15 @@ public enum Palette {
 
     /// Over the page while the search sheet is open: the page stays sharp and readable, a step
     /// dimmer, so the sheet is in front and the page is clearly a place to tap back to.
-    public static let sheetScrim = UIColor(light: UIColor(rgb: 0x0A2133, alpha: 0.22), dark: UIColor(rgb: 0x000000, alpha: 0.36))
+    public static let sheetScrim = UIColor(
+        regular: UIColor(light: UIColor(rgb: 0x0A2133, alpha: 0.22), dark: UIColor(rgb: 0x000000, alpha: 0.36)),
+        private: UIColor(rgb: 0x061511, alpha: 0.36)
+    )
 
     /// Lagoon Blue for actions and checkmarks on paper: a step deeper by day (`#2366F0`, 4.7:1 on
     /// the card, where Lagoon itself gives 4.1:1) and the lighter glass step by night.
     public static let accentOnPaper = UIColor.anyThread { traits in
+        if traits[PrivateLook.self] { return UIColor(rgb: 0xA6E6CF) }
         let high = traits.accessibilityContrast == .high
         return traits.userInterfaceStyle == .dark
             ? UIColor(rgb: high ? 0xB3CEFF : 0x8DB6FF)
@@ -308,24 +327,28 @@ public enum Palette {
     // MARK: Gradients
 
     /// The URL field's rim while it is focused, start to end.
-    public static let focusRim: [UIColor] = [mint, accent]
-    /// The URL field's rim in a private tab: Horizon alone, a step deeper at its end.
-    public static let privateFocusRim: [UIColor] = [horizon, UIColor(rgb: 0xE8946A)]
+    public static let focusRim: [UIColor] = [mint, lagoon]
+    /// The URL field's rim in a private tab: Pine's ink into a leaf green. Green alone, never the
+    /// regular rim's blue.
+    public static let privateFocusRim: [UIColor] = [pineInk, UIColor(rgb: 0x5DB58C)]
     /// The load-progress bar, start to end. It ends in a coral tip.
-    public static let progress: [UIColor] = [mint, accent, coral]
+    public static let progress: [UIColor] = [mint, lagoon, coral]
+    /// The load-progress bar in a private tab: leaf green into Pine's ink, with a white tip. No
+    /// blue inside private.
+    public static let privateProgress: [UIColor] = [UIColor(rgb: 0x5DB58C), pineInk, privateGlyph]
     /// Pull to refresh's color loop: dawn teal, Lagoon, the icon's violet bloom, Curl Coral, the
     /// order the icon's dawn runs (the shell keeps each in a lightness band that reads on its
     /// ground).
-    public static let pullCycle: [UIColor] = [mint, accent, BrandArt.bloomViolet, coral]
-    /// The same loop in a private tab: Horizon and two deeper steps of the same dawn, warm light
-    /// only, as the private chrome (Night and Horizon, never violet).
-    public static let privatePullCycle: [UIColor] = [horizon, UIColor(rgb: 0xE8946A), UIColor(rgb: 0xC9775A)]
-    /// An armed pull's fill in a private tab, where a regular tab's is Lagoon: Night, with the
-    /// white arrow on it (17:1).
-    public static let privatePullFill = night
-    /// The pull's one color under Reduce Motion in a private tab: Night by day, Horizon by night,
+    public static let pullCycle: [UIColor] = [mint, lagoon, BrandArt.bloomViolet, coral]
+    /// The same loop in a private tab: Pine's ink and two deeper steps of the same green, as the
+    /// private chrome.
+    public static let privatePullCycle: [UIColor] = [pineInk, UIColor(rgb: 0x5DB58C), UIColor(rgb: 0x3A8F6B)]
+    /// An armed pull's fill in a private tab, where a regular tab's is Lagoon: Pine, with the
+    /// white arrow on it (16:1).
+    public static let privatePullFill = pine
+    /// The pull's one color under Reduce Motion in a private tab: Pine by day, its ink by night,
     /// for contrast on the page.
-    public static let privatePullRest = UIColor(light: night, dark: horizon)
+    public static let privatePullRest = UIColor(light: pine, dark: pineInk)
 }
 
 extension UIColor {
@@ -343,6 +366,13 @@ extension UIColor {
             blue: CGFloat(rgb & 0xFF) / 255,
             alpha: alpha
         )
+    }
+
+    /// One color on Paper and another inside what is private (`PrivateLook`).
+    nonisolated convenience init(regular: UIColor, private: UIColor) {
+        self.init(dynamicProvider: { @Sendable traits in
+            traits[PrivateLook.self] ? `private` : regular.resolvedColor(with: traits)
+        })
     }
 
     nonisolated convenience init(light: UIColor, dark: UIColor) {

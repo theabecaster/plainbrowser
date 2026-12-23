@@ -70,14 +70,6 @@ public final class InAppNoticeHeld: UIViewController {
         openButton.accessibilityIdentifier = "inAppNotice.open"
         mute.accessibilityIdentifier = "inAppNotice.mute"
         for view in [scrim, shadow, panel, bar] { self.view.addSubview(view) }
-        addChild(messages)
-        // Its own size before anything in it is made: the rows are measured for the width they
-        // are given, and a chat laid out at another size first shows it.
-        messages.view.frame = CGRect(x: 0, y: 0, width: from.width, height: Self.height)
-        panel.addSubview(messages.view)
-        messages.didMove(toParent: self)
-        messages.open(conversation, animated: false)
-
         MessagesObservation.track(self) { [weak self] in self?.updateMute() }
     }
 
@@ -102,11 +94,18 @@ public final class InAppNoticeHeld: UIViewController {
         let x = min(max(middle - width / 2, safe.minX + Spacing.s), safe.maxX - Spacing.s - width)
         let floor = min(safe.maxY, view.keyboardLayoutGuide.layoutFrame.minY) - Spacing.s - barSize.height - Spacing.m
         let least = min(Self.leastHeight, floor - safe.minY - Spacing.s)
-        let y = min(from.minY, floor - least)
+        let y = max(min(from.minY, floor - least), safe.minY)
         return CGRect(x: x.rounded(), y: y, width: width, height: min(Self.height, floor - y))
     }
 
-    private var barSize: CGSize { bar.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize) }
+    /// Side by side, or one over the other where large text leaves no room for both.
+    private var barSize: CGSize {
+        bar.axis = .horizontal
+        let size = bar.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+        guard size.width > view.bounds.inset(by: view.safeAreaInsets).width - 2 * Spacing.s else { return size }
+        bar.axis = .vertical
+        return bar.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+    }
 
     public override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
@@ -159,9 +158,24 @@ public final class InAppNoticeHeld: UIViewController {
             })
         }
         mute.configuration?.imagePadding = Spacing.xs
+        // Unmute is the longer word.
+        if hasArrived, !isClosing { placeBar(under: target) }
     }
 
     @objc private func unmute() { model.setMute(nil, for: conversation) }
+
+    /// The chat, once this is in the window and has its text size: rows measured at another size
+    /// first may keep a line of it. Its own size before anything in it is made, for the same reason.
+    private func openChat() {
+        addChild(messages)
+        // Its size is given (`settle`), never the panel's change added to it: from the panel's
+        // first, empty size that made the chat twice as wide, and its own messages were cut off.
+        messages.view.autoresizingMask = []
+        messages.view.frame = CGRect(x: 0, y: 0, width: from.width, height: Self.height)
+        panel.addSubview(messages.view)
+        messages.didMove(toParent: self)
+        messages.open(conversation, animated: false)
+    }
 
     // MARK: Coming and going
 
@@ -198,6 +212,7 @@ public final class InAppNoticeHeld: UIViewController {
         UIView.performWithoutAnimation {
             // The safe area and the keyboard's place are known once it is laid out.
             view.layoutIfNeeded()
+            openChat()
             scrim.frame = view.bounds
             settle(at: place())
             view.layoutIfNeeded()
@@ -262,7 +277,8 @@ public final class InAppNoticeHeld: UIViewController {
                 self.removeFromParent()
                 return done()
             }
-            self.presentingViewController?.dismiss(animated: false, completion: done)
+            guard let presenter = self.presentingViewController else { return done() }
+            presenter.dismiss(animated: false, completion: done)
         }
         // A picture of it leaves: the live chat would lay itself out again for the safe area it
         // crosses, and its header would jump.

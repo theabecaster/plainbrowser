@@ -171,7 +171,7 @@ extension BrowserViewController {
 
     // MARK: Drawing
 
-    /// What a start picture shows: the mode (private is always Night), the appearance, text size,
+    /// What a start picture shows: the mode (private is always Pine), the appearance, text size,
     /// contrast and bold text, the size, safe area and bar it is drawn in, the strip left out at the
     /// top, its sentence (the profile's name), the default-browser card and its shortcuts.
     func startPictureKey(private isPrivate: Bool, profile: ProfileID) -> String {
@@ -262,7 +262,7 @@ extension BrowserViewController {
         let copy = EmptyTabView(resting: true)
         copy.frame = host.bounds
         host.addSubview(copy)
-        // Private is always Night (`setPrivate`); regular follows the window, through the host.
+        // Private is always Pine (`setPrivate`); regular follows the window, through the host.
         copy.setPrivate(isPrivate)
         configure(copy)
         host.updateTraitsIfNeeded()

@@ -113,7 +113,7 @@ extension BrowserViewController {
         let count = rules.state.closableInList
         let action = UIAction(
             title: CloseAllWording.title(count: count, isPrivate: isPrivate),
-            image: UIImage(systemName: isPrivate ? "hand.raised.slash" : "xmark.square"), attributes: .destructive
+            image: UIImage(symbol: isPrivate ? Glyph.leavePrivate.rawValue : "xmark.square"), attributes: .destructive
         ) { [weak self] _ in
             self?.confirmCloseAllTabs(count: count)
         }

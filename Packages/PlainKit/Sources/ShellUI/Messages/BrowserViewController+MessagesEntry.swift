@@ -109,7 +109,12 @@ extension BrowserViewController {
             var priority = item.visibilityPriority
             priority = .high
             if isMessagesSurfaceOpen { priority = .init(rawValue: priority.rawValue + 1) }
-            barGate.update(.priority(.messages), current: { item.visibilityPriority }, to: priority) { item.visibilityPriority = $0 }
+            barGate.update(.priority(.messages), current: { item.visibilityPriority }, to: priority) { [weak self] in
+                item.visibilityPriority = $0
+                // The system's bar ranks its items as they are put in, not when a priority changes,
+                // and the same items set again count as no change: out, then in.
+                if let self, let items = toolbarItems, !items.isEmpty { setToolbarItems([], animated: false); setToolbarItems(items, animated: false) }
+            }
             // The system bar's item keeps one image: selected is the system's own look
             // (`isSelected`). Changing the item's image makes the bar rebuild its button, and the
             // next tap, if it comes fast, is lost (measured 2026-12-09 on the Duo closed: with the

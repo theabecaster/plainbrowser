@@ -150,6 +150,8 @@ final class InAppNoticeCaptureTests: XCTestCase {
         step(name, "arrive")
         arrive(4)
         XCTAssertTrue(card.waitForExistence(timeout: 5), "the card came")
+        // The first one of a launch is still being drawn when it is found.
+        pause(2)
         attachMainScreen(name + "-card")
         XCTAssertTrue(card.waitForNonExistence(timeout: 12), "it left by itself")
         pause(1)
@@ -176,7 +178,9 @@ final class InAppNoticeCaptureTests: XCTestCase {
         XCTAssertTrue(held.waitForExistence(timeout: 5), "the hold opened the chat")
         pause(1.5)
         attachMainScreen(name + "-held")
-        XCTAssertTrue(app.buttons["inAppNotice.mute"].exists)
+        for id in ["inAppNotice.mute", "inAppNotice.open"] {
+            XCTAssertTrue(app.frame.contains(app.buttons[id].frame), "\(id) is whole on the screen, at any text size")
+        }
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).tap()
         XCTAssertTrue(held.waitForNonExistence(timeout: 5), "a tap outside closed it")
         pause(1)

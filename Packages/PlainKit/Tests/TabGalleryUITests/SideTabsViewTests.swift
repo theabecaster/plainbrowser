@@ -51,6 +51,35 @@ final class SideTabsViewTests: XCTestCase {
         return nil
     }
 
+    /// In the dark app going private changes neither light nor dark: the ring round the tab on
+    /// screen still turns from Lagoon to mint, and back.
+    func testTheRingFollowsThePrivateLookInTheDarkApp() throws {
+        let mint = Palette.privateAccent.cgColor
+        let strip = TabStripCell(frame: CGRect(x: 0, y: 0, width: 200, height: TabStripViewController.touchHeight))
+        let row = SideTabCell(frame: CGRect(x: 0, y: 0, width: 200, height: 48))
+        window.overrideUserInterfaceStyle = .dark
+        window.makeKeyAndVisible()
+        let data = FakeSideTabs(count: 1, cached: true)
+        let item = TabGalleryItem(id: UUID(), title: "New Tab", url: nil, isPrivate: true)
+        strip.configure(item: item, isFocused: true, isInOtherPane: false, icons: data)
+        row.configure(item: item, isFocused: true, isInOtherPane: false, visibleWidth: 200, icons: data)
+        for cell in [strip, row] as [UIView] {
+            window.addSubview(cell)
+            window.layoutIfNeeded()
+            XCTAssertFalse(rings(in: cell).contains(mint), "\(type(of: cell))")
+            cell.setPrivateLook(true)
+            cell.updateTraitsIfNeeded()
+            XCTAssertTrue(rings(in: cell).contains(mint), "\(type(of: cell))")
+            cell.setPrivateLook(false)
+            cell.updateTraitsIfNeeded()
+            XCTAssertFalse(rings(in: cell).contains(mint), "\(type(of: cell))")
+        }
+    }
+
+    private func rings(in view: UIView) -> [CGColor] {
+        (view.layer.borderWidth > 0 ? [view.layer.borderColor].compactMap { $0 } : []) + view.subviews.flatMap { rings(in: $0) }
+    }
+
     func testARowShowsItsIconAtOnceWhenItIsInMemory() throws {
         let data = FakeSideTabs(count: 3, cached: true)
         let sidebar = showSidebar(data, width: SidebarState.rail.width)

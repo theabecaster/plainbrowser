@@ -268,7 +268,12 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         Paper.apply(to: view)
         view.tintColor = Palette.accent
         // The switcher shows the status items whatever the bar behind it is doing.
-        tabsUI.onGalleryChange = { [weak self] in self?.reconcileStatusItems() }
+        tabsUI.onGalleryChange = { [weak self] in
+            guard let self else { return }
+            reconcileStatusItems()
+            // The pane under the clock is put away, or back (`isSidePanePutAway`).
+            if sidePaneUI.holdsStatusItems { setNeedsStatusBarAppearanceUpdate() }
+        }
         startPrivateLock()
         installAutoFill()
         defer { updateStartScreen() }
@@ -463,6 +468,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         for name in [NSNotification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(browserUndoDidAct), name: name, object: undo)
         }
+        claimKeysWhenAKeyboardConnects()
         // A page's form taking the keyboard brings the whole bar back, so it is there when the
         // keyboard leaves (state rules §7, item 8).
         NotificationCenter.default.addObserver(
@@ -737,7 +743,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             MainActor.assumeIsolated {
                 self?.barGate.appLeftFront()
                 // Its watchers wait for no touch from before, ended or not (`StaleTouches`).
-                self?.barWatchers.forEach { $0.cancelTouches() }
+                self?.barWatchers.forEach { $0.letGo() }
             }
         }
     }
@@ -1035,7 +1041,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// Light over the private start screen, which is always drawn dark; otherwise the system's,
     /// also where the side pane's paper is under the status items (`holdsStatusItems`).
     override public var preferredStatusBarStyle: UIStatusBarStyle {
-        tabsUI.prefersLightStatusBar && !sidePaneUI.holdsStatusItems ? .lightContent : .default
+        tabsUI.prefersLightStatusBar && !(sidePaneUI.holdsStatusItems && !isSidePanePutAway) ? .lightContent : .default
     }
 
     /// Hidden while the top bar is collapsed where the status items share its row (the Duo's
@@ -1871,6 +1877,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     }
 
     @objc private func keyboardWillShow() {
+        startHeldSheet()
         hideDarkPagesSuggestion()
         guard !isEditingAddress else { return }
         revealChrome(.keyboard)
@@ -2387,7 +2394,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// Whether something the user chose covers the page while its bar is there: the side pane
     /// with the whole width (a chat filling the window under the top bar), or Messages filling
-    /// the window beside the Duo's vertical bar.
+    /// the window beside the Duo's vertical bar. There the bar's buttons rest, but a menu of
+    /// theirs that was open when Messages came up can still pick a page.
     var pageIsCoveredForItsBar: Bool {
         let wholePane = sidePaneUI.isRequested && (sidePaneUI.takesOver || sidePaneUI.widthChoice.takesOver)
         return wholePane || (isMessagesSurfaceOpen && currentRules().state.usesVerticalBar)
@@ -2395,7 +2403,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// The bar belongs to the page behind what covers it: a control that acts on the page brings
     /// it forward first (the chat steps back beside it, or Messages goes down), then acts, so no
-    /// control acts on something the user can't see (design lead, 2026-12-18, pending the owner;
+    /// control acts on something the user can't see (design lead, 2026-12-18;
     /// docs/state-rules.md, "A page covered by Messages").
     func bringPageForwardForItsBar() {
         guard pageIsCoveredForItsBar else { return }
@@ -2501,7 +2509,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             if presentedViewController !== pageSheet { endPageSheetShow() }
             return
         }
-        let controller = PageSheetController { [weak self] in
+        let isPrivate = currentTab?.isPrivate == true
+        let controller = PageSheetController(isPrivate: isPrivate) { [weak self] in
             self?.pageSheetModel(marks: self?.lastPageMarks) ?? PageSheetModel()
         }
         controller.onEditAddress = { [weak self, weak controller] in
@@ -2525,7 +2534,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
                 popover.permittedArrowDirections = [.up, .down]
                 // Arrow and card as one paper surface (PaperPopoverBackground), not a glass arrow
                 // and rim around a paper card.
-                popover.popoverBackgroundViewClass = PaperPopoverBackground.self
+                popover.popoverBackgroundViewClass = isPrivate ? PinePopoverBackground.self : PaperPopoverBackground.self
                 popover.delegate = controller
                 controller.fit(popover.adaptiveSheetPresentationController)
             }
@@ -2791,7 +2800,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         guard !sections.isEmpty else { return nil }
         let menu = UIMenu(
-            title: String(localized: "Site Settings"), subtitle: url.host().map(Self.siteName), image: UIImage(systemName: "slider.horizontal.3"),
+            // No host under it: the page sheet's header names the site.
+            title: String(localized: "Site Settings"), image: UIImage(systemName: "slider.horizontal.3"),
             children: sections
         )
         menu.accessibilityIdentifier = "menu.siteSettings"

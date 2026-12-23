@@ -157,7 +157,7 @@ final class SplitStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing
         Pointer.highlight(self, .rounded(Radius.large))
         isAccessibilityElement = true
         accessibilityIdentifier = "stripSplit"
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (cell: SplitStripCell, _) in cell.resolveBorder() }
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, PrivateLook.self]) { (cell: SplitStripCell, _) in cell.resolveBorder() }
     }
 
     @available(*, unavailable)
@@ -454,7 +454,7 @@ final class SplitSideCell: UICollectionViewCell, SideRowWidthFollowing, TabDragH
         contentView.addSubview(closeButton)
         isAccessibilityElement = true
         accessibilityIdentifier = "sideSplit"
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (cell: SplitSideCell, _) in cell.resolveBorder() }
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, PrivateLook.self]) { (cell: SplitSideCell, _) in cell.resolveBorder() }
     }
 
     @available(*, unavailable)
@@ -536,7 +536,7 @@ final class SplitSideCell: UICollectionViewCell, SideRowWidthFollowing, TabDragH
 
     private func applyMark() {
         if split?.isOnScreen == true {
-            mark.backgroundColor = Palette.pressed
+            mark.backgroundColor = isPrivate ? Palette.pineLifted : Palette.pressed
             mark.layer.borderWidth = TabPlateEdge.onScreen
         } else {
             // Not on screen: a plate that holds the two icons together, so the pair reads as one

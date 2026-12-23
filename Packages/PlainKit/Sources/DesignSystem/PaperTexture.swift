@@ -16,9 +16,9 @@ import Foundation
 /// Every layer wraps around the tile's edges (the lattice and the fibres live on a torus), so
 /// tiles meet without a seam. The result is deterministic: the same seed draws the same sheet.
 public nonisolated enum PaperTexture {
-    /// The two sheets: day paper on Paper, night paper on Deep Lagoon.
+    /// The sheets: day paper on Paper, night paper on Deep Lagoon, and Pine, private's.
     public enum Sheet: Sendable, CaseIterable {
-        case day, night
+        case day, night, pine
     }
 
     /// The tile's side in pixels. At 3x that is about 85 pt, wide enough that the eye finds no
@@ -51,6 +51,19 @@ public nonisolated enum PaperTexture {
             base: (10, 33, 51), channel: (0.75, 0.9, 1.0),
             formation: 0.28, tooth: 1.1, fibres: 529, fibreStrength: 1.98 ... 4.25, fibreContrary: 0.25
         )
+        /// `Palette.pine`, as quiet as night paper, its sheen green.
+        static let pine = Recipe(
+            base: (23, 54, 46), channel: (0.75, 1.0, 0.9),
+            formation: 0.28, tooth: 1.1, fibres: 529, fibreStrength: 1.98 ... 4.25, fibreContrary: 0.25
+        )
+
+        static func of(_ sheet: Sheet) -> Recipe {
+            switch sheet {
+            case .day: .day
+            case .night: .night
+            case .pine: .pine
+            }
+        }
     }
 
     /// The tile, opaque RGB (no alpha), `side` × `side` pixels. About 1.5 ms optimized;
@@ -68,7 +81,8 @@ public nonisolated enum PaperTexture {
 
     /// The tile's pixels, RGBX, row by row.
     public static func pixels(_ sheet: Sheet) -> [UInt8] {
-        let recipe: Recipe = sheet == .day ? .day : .night
+        let recipe = Recipe.of(sheet)
+        // Pine shares night's seed: the same sheet of paper, dyed green.
         var random = SplitMix(seed: sheet == .day ? 0x5041_5045_5201 : 0x4E49_4748_5401)
         let n = side
         let formation = normalized(valueNoise(cell: 16, &random), weight: 0.6)

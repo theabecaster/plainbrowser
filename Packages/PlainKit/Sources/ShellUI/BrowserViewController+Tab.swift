@@ -310,17 +310,21 @@ extension BrowserViewController {
 
     /// After the first frame: warms the engine, then shows the last session's tab under the
     /// search sheet when the user has not opened a page meanwhile.
-    func startSession() {
+    @discardableResult
+    func startSession() -> Task<Void, Never> {
         data.firstFrameDidCommit()
         // After the first frame: is there a copied link to offer (asked without reading it)?
         refreshCopiedLink()
-        Task { [weak self, session] in
-            let restored = await session.start()
+        return Task { [weak self, session] in
+            let selected = await session.start()
             guard let self else { return }
-            if let restored, self.currentTab == nil { self.show(restored) }
+            // A tab opened meanwhile, in either mode, is the person's, not the launch's.
+            let restored = self.currentTab == nil ? selected : nil
+            if let restored { self.show(restored) }
             // A window always shows a tab (principle 1), never a start screen over restored tabs.
             let landed = self.currentTab == nil ? self.showTabAfterRestore() : nil
-            self.markLoneEmptyTabAsFallback()
+            // Only the tab the launch showed: one the user opened meanwhile is theirs.
+            if let launched = restored ?? landed, launched === self.currentTab { self.markLoneEmptyTabAsFallback() }
             self.launchSessionRestored(restored ?? landed)
             // From here a spare gallery may be built at idle: never inside the launch.
             self.tabsUI.isLaunchDone = true
@@ -791,11 +795,11 @@ extension BrowserViewController {
     /// has a tab even before the load commits (a lone fallback counts as no tabs).
     func tabForArrivingContent(private isPrivate: Bool) -> Tab {
         if let current = currentTab, current.isPrivate == isPrivate, session.tabs.isFallback(current.id) {
-            session.tabs.store.endFallback(current.id)
+            session.tabs.takeFallback(current.id)
             return current
         }
         if let fallback = offscreenLoneFallback(private: isPrivate, profile: nil) {
-            session.tabs.store.endFallback(fallback.id)
+            session.tabs.takeFallback(fallback.id)
             show(fallback)
             return fallback
         }
@@ -837,7 +841,7 @@ extension BrowserViewController {
 
     // MARK: Changing mode
 
-    /// The page area's picture before a change of mode (Night to paper or back), laid over the
+    /// The page area's picture before a change of mode (Pine to paper or back), laid over the
     /// page area to crossfade into what shows next (docs/ui-motion.md, "Crossfade or slide": a
     /// mode change keeps its place). Above the panes only: the chrome over it changes its own
     /// material on the same curve (`setPrivateChrome`), so the pill and the field that rise
@@ -925,18 +929,23 @@ extension BrowserViewController {
         // with a change rises from the pill in the new mode. On the long ease their glass and blur
         // kept the old mode's dark through the change and then switched in one frame; the pill's
         // glass set at once vanished while it rose (frame strips, 2026-12-07).
-        UIView.performWithoutAnimation { sheet.setPrivate(isPrivate) }
+        UIView.performWithoutAnimation {
+            sheet.setPrivate(isPrivate)
+            launchUI.frost.setPrivateAccent(isPrivate)
+        }
         Motion.animate(Motion.quick) { self.pill.setPrivate(isPrivate) }
         // The whole screen changes mode together: the material on the page area's crossfade.
         Motion.animate(Motion.modeChange) {
             self.duo.top.band.setPrivate(isPrivate)
             self.duo.strip?.setPrivate(isPrivate)
             self.duo.sidebar?.setPrivate(isPrivate)
+            self.duo.sidebarScrim?.setPrivateAccent(isPrivate)
             self.verticalBarGround.setPrivate(isPrivate)
             self.buttonBar.setPrivate(isPrivate)
+            for slot in self.panes.slots { slot.setPrivate(isPrivate) }
             self.tabsUI.toast.setPrivate(isPrivate)
             // The strip under the status bar too, so the whole screen says private, quietly.
-            self.view.backgroundColor = isPrivate ? Palette.privateBackground : Paper.background
+            self.view.backgroundColor = isPrivate ? Paper.privateBackground : Paper.background
         }
         // The tab lists swap to the mode's own tabs (one crossfade each, `reloadTabs`).
         reloadTabLists()

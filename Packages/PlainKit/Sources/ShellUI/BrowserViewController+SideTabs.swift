@@ -35,7 +35,8 @@ extension BrowserViewController {
         sidebar.view.isHidden = layout.sidebar == .hidden
         // Open over the bar (the inner screen's portrait): above the chrome before it widens. It
         // goes back under once it rests narrower (`setSidebar`'s completion), never mid-spring.
-        let isDrawer = layout.sidebarFloats && layout.expandedSidebarCoversChrome
+        // Not over the switcher (a window made narrower under it): it opens as the switcher leaves.
+        let isDrawer = layout.sidebarFloats && layout.expandedSidebarCoversChrome && !isShowingGallery
         if isDrawer { raiseSidebarOverChrome(true) } else if duo.sidebarInterval == nil { raiseSidebarOverChrome(false) }
         // The page and the bar dim under the drawer (inside a spring, with it).
         duo.sidebarScrim?.alpha = isDrawer ? 1 : 0
@@ -57,6 +58,7 @@ extension BrowserViewController {
             let scrim = UIView(frame: view.bounds)
             scrim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             scrim.backgroundColor = Palette.drawerScrim
+            scrim.setPrivateAccent(pill.isPrivateTint)
             scrim.alpha = 0
             scrim.accessibilityIdentifier = "sideTabs.scrim"
             scrim.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(sidebarScrimTapped)))

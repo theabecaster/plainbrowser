@@ -153,7 +153,7 @@ AutoFill	Card bar over the keyboard	Fill | Scan Card | Add Card	Tap a card field
 AutoFill	Save prompt	(Save this address?) | Save	After filling a form by hand	dev	autofill	covered	
 AutoFill	Passcode required	(Set a passcode to save cards.)	Saving a card with no passcode	dev	autofill	covered	
 AutoFill	Passwords	(system Passwords bar)	Tap a password field	dev	passwords	covered	Plain has no password store on dev
-Library	History search	Search History	More › History › search field	dev	history	covered	
+Library	History search	Search	More › History › search field	dev	history	covered	
 Library	History row actions	Open | Copy Link | Delete | (swipe or touch and hold)	More › History › row	dev	history	covered	
 Library	History Clear…	Clear… | Last Hour | Today | All History	More › History › Clear…	dev	history	covered	
 Library	Reading List swipes	Mark Read | Mark Unread | Delete	More › Reading List › swipe a row	dev	reading-list	covered	

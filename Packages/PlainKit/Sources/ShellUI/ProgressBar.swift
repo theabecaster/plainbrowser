@@ -4,7 +4,7 @@ import DesignSystem
 import UIKit
 
 /// The load-progress bar along the URL pill's bottom edge (Brand/identity.md): mint to blue,
-/// ending in a coral tip. It shows only while the page loads (docs/ui-reference.md, Chrome).
+/// ending in a coral tip; in a private tab leaf green to Pine's ink. It shows only while the page loads (docs/ui-reference.md, Chrome).
 ///
 /// Progress moves a full-width gradient with a transform, so an update never relayouts. Each move
 /// is a Core Animation spring (`Motion.quickSpring`): the render server draws it, and a new load's
@@ -34,7 +34,7 @@ final class ProgressBar: UIView {
         clipsToBounds = true
         alpha = 0
         resolveColors()
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (bar: ProgressBar, _) in bar.resolveColors() }
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, PrivateLook.self]) { (bar: ProgressBar, _) in bar.resolveColors() }
         fill.gradient.locations = [0, 0.82, 1]
         fill.gradient.startPoint = CGPoint(x: 0, y: 0.5)
         fill.gradient.endPoint = CGPoint(x: 1, y: 0.5)
@@ -58,7 +58,8 @@ final class ProgressBar: UIView {
     }
 
     private func resolveColors() {
-        fill.gradient.colors = Palette.progress.map { $0.resolvedColor(with: traitCollection).cgColor }
+        let colors = traitCollection[PrivateLook.self] ? Palette.privateProgress : Palette.progress
+        fill.gradient.colors = colors.map { $0.resolvedColor(with: traitCollection).cgColor }
     }
 
     /// Shows the bar and moves it to `value` (0...1). Progress never runs backwards within a load.

@@ -233,7 +233,7 @@ struct AddressPillPrivateFitTests {
         #expect(try #require(pill.restingHostText).string.hasSuffix("Private  developer.apple.com"))
     }
 
-    /// Reload on Night is the bar's live glyph colour in every state the button can be in.
+    /// Reload on Pine is the bar's live glyph colour in every state the button can be in.
     @Test func reloadIsThePrivateGlyph() throws {
         let url = try #require(URL(string: "https://example.com"))
         let pill = pill(width: 300, url: url)

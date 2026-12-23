@@ -699,7 +699,7 @@ final class TabSwipe: NSObject, UIGestureRecognizerDelegate {
         } else if side > 0, (gestureRules ?? browser.currentRules()).offersNewTabCard {
             // Past the last tab, from any tab: New Tab always adds one.
             swipe.isNewTabCard = true
-            swipe.preview.addSubview(NewTabCard(frame: swipe.preview.bounds))
+            swipe.preview.addSubview(NewTabCard(frame: swipe.preview.bounds, isPrivate: browser.currentTab?.isPrivate == true))
             browser.pill.beginHostSlide(to: nil)
         }
     }
@@ -1017,12 +1017,14 @@ private final class NewTabCard: UIView {
     /// Looked up once: the card is made during a swipe.
     private static let title = String(localized: "New Tab")
 
-    override init(frame: CGRect) {
+    /// `isPrivate`: the tab it opens is private, so the card is Pine, drawn dark.
+    init(frame: CGRect, isPrivate: Bool) {
         super.init(frame: frame)
         autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        Paper.apply(to: self)
+        if isPrivate { setPrivateLook(true) }
+        Paper.apply(to: self, private: isPrivate)
         let symbol = UIImageView(image: UIImage(systemName: "plus.circle", withConfiguration: UIImage.SymbolConfiguration(textStyle: .largeTitle)))
-        symbol.tintColor = Palette.accent
+        symbol.tintColor = isPrivate ? Palette.privateAccent : Palette.accent
         let label = UILabel()
         label.text = Self.title
         label.font = .preferredFont(forTextStyle: .headline)

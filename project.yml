@@ -134,6 +134,8 @@ targets:
           - Info.plist
       # The app's String Catalog: an extension looks strings up in its own bundle.
       - path: Localization/Localizable.xcstrings
+      # Plain's own symbols: the system draws a control's symbol from the extension's bundle.
+      - path: Packages/PlainKit/Sources/DesignSystem/Resources/Symbols.xcassets
     dependencies:
       - package: PlainKit
         product: WidgetUI

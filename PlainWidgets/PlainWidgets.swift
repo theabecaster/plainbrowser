@@ -39,7 +39,7 @@ struct PrivateTabControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: Self.kind) {
             ControlWidgetButton(action: OpenPlainIntent(target: .privateTab)) {
-                Label("New Private Tab", systemImage: "hand.raised")
+                Label("New Private Tab", image: "plain.private")
             }
         }
         .displayName(LocalizedStringResource("New Private Tab"))

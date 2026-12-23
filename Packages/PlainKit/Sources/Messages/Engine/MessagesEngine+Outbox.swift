@@ -726,7 +726,10 @@ extension MessagesEngine {
                     for account in wire?.accounts ?? [] {
                         var outcome = ListOutcome.unchanged
                         if let list = try? account.list.parsed() {
-                            outcome = await offerList(list, of: account.accountID, source: .outOfBand(nowMs: nowMs))
+                            // Not stored: the same send would get the same answer again at once.
+                            do { outcome = try await offerList(list, of: account.accountID, source: .outOfBand(nowMs: nowMs)) } catch {
+                                return s.live && s.token == token ? .retry(after: nil) : .stop
+                            }
                         }
                         guard s.live, s.token == token else { return .stop }
                         noteOffered(account.accountID, account.devices)
@@ -1302,11 +1305,10 @@ extension MessagesEngine {
         if !toRefresh.isEmpty {
             let fetched = await fetchDevicesBatch(toRefresh)
             guard scope != nil else { throw SealRefusal.stopped }
+            let isStored = await applyDevicesResponses(Self.answered(fetched)).isEmpty
+            guard scope != nil else { throw SealRefusal.stopped }
             for (account, result) in fetched {
-                switch result {
-                case .success(let answer):
-                    await applyDevicesResponse(answer, of: account, source: nil)
-                case .failure(let error):
+                if case .failure(let error) = isStored ? result : result.flatMap({ _ in .failure(.notStored) }) {
                     if case .noLocalToken = error { throw SealRefusal.stopped }
                     if error.isUnknownOutcome {
                         throw item.lastError == OutboxItem.prekeyWait ? SealRefusal.waitForPrekey : SealRefusal.offline
@@ -1361,16 +1363,15 @@ extension MessagesEngine {
                 }
             }
             // Fetched together (bounded), as the members' lists are above.
-            for (account, result) in await fetchDevicesBatch(planned.waiting) {
-                switch result {
-                case .success(let answer):
-                    await applyDevicesResponse(answer, of: account, source: nil)
-                case .failure(let error):
-                    if case .noLocalToken = error { throw SealRefusal.stopped }
-                    // Offline while waiting: the wait's own backoff, never the give-up.
-                    if error.isUnknownOutcome { throw SealRefusal.waitForPrekey }
-                }
+            let fetched = await fetchDevicesBatch(planned.waiting)
+            let isStored = await applyDevicesResponses(Self.answered(fetched)).isEmpty
+            for (_, result) in fetched {
+                guard case .failure(let error) = result else { continue }
+                if case .noLocalToken = error { throw SealRefusal.stopped }
+                // Offline while waiting: the wait's own backoff, never the give-up.
+                if error.isUnknownOutcome { throw SealRefusal.waitForPrekey }
             }
+            guard isStored else { throw SealRefusal.waitForPrekey }
             guard scope != nil else { throw SealRefusal.stopped }
             guard case .success(let again) = planAudience() else { throw SealRefusal.cannotSend("no_keys") }
             planned = again

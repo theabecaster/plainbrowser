@@ -25,6 +25,25 @@ New items go under "Open" or "New".
 
 ## New
 
+### Tab switcher zoom (2026-12-22, switcher-no-pane)
+
+Both are older than that lane and the same with or without a side pane: read in the code, seen in
+its film of the open Duo (light), not filmed on `dev`.
+
+- **A gray second copy of the page while the switcher closes by a tap:** for about ten frames the
+  live page shows through beside the landing card. Cause: `TabGalleryTransition.apply` fades the
+  blurred backdrop over the last third of the way (`setBackdropFade(t * 3)`), which holds only when
+  a finger sets the pose frame by frame. A tap sets the end value once, inside the zoom's spring,
+  so the backdrop fades over the whole way, and a half-faded blur no longer blurs. Fix: give the
+  backdrop its own late fade in the tap run, as the bars have (`Motion.galleryChromeLeave`), and
+  move the even ground beside a pane (`placeSwitcherGround`) with it.
+- **A card with no picture opens as an empty white sheet:** its card shows the site's icon, title
+  and host on paper, but `BrowserViewController.cardPicture` draws only a stored picture and falls
+  back to plain `Palette.surface`; the live page under it is blank too until it has painted. Seen
+  with tabs that were put to sleep before they had a picture. Fix, in two steps: one view for the
+  card's face, taken out of `TabCardView` (`siteCard`) and drawn by both; then hold it over the
+  page until its first paint with the existing `PictureHold`.
+
 ### Motion (2026-12-21, motion-audit)
 
 - **One still frame after a release:** a page let go in a swipe stands still for one frame (8 ms at
@@ -43,6 +62,23 @@ New items go under "Open" or "New".
   and direct `UIView.animate(springDuration:)`), which carry no finger's speed.
   The one place that hands a finger's speed to one, the photo viewer closing on a swipe, was: five
   closes on the iPhone 14 Pro, optimized build, no wait (2026-12-21).
+
+### ShellUITests' process dies in a layout commit (2026-12-22, gesture-freeze)
+
+- **Open, cause not found.** `EXC_BAD_ACCESS` on the main thread in `objc_msgSend`, called from
+  `-[UIView(CALayerDelegate) layoutSublayersOfLayer:]` (+2744), under `-[CALayer layoutSublayers]`,
+  `CA::Layer::perform_update_`, `CA::Context::commit_transaction` and the run loop's Core Animation
+  observer. No Plain frame in all 28, so the report names neither the view nor who freed it.
+- **Dates:** reports with that same whole stack from 2026-12-16 07:04, 12-21 06:34, and 12-22 13:17,
+  13:46 and 14:21. The 14:21 one ran without the gesture-freeze change, so that change is not needed
+  for it. Earlier ones (12-11, twice, and 12-13) are known by signature only.
+- **Where it came on 12-22:** once in all of ShellUITests; twice in a short run of BarItemGateTests,
+  DatabaseMemoryReleaseTests, HostLabelDrawingTests, CommentMentionsClearTests and ChromeHideTests
+  (once with StaleTouchesTests too), which died in 2 of 10 runs. The smallest set known to die is
+  those five classes.
+- **Not measured: the rate,** and whether any change moves it. The tests it names are the ones
+  running when the process died, not failures of their own.
+- Reports and the runs' log: build/gesture-freeze-proof (`crash-without-the-change.ips`, `bisect.log`).
 
 ### Side pane (2026-12-16)
 
@@ -619,3 +655,17 @@ Kept for the record, not to pick up: nothing here can be done with what the plat
   back gets "No messages to report." and Block, as a member whose only message is that far back
   already did (ugc-report-block). Fix: the engine finds the member's latest reportable item
   (message or group line, evidence kept) whatever the window, and the sheet lists it.
+
+- **A rotation or fold in the 0.3 s of the search sheet's opening** (field-focus-motion review,
+  2026-12-23, open; the same before that change): where the pill rests is measured once, as the
+  opening starts, so the rest of that one motion runs from the old screen's place. It ends right, and
+  the close measures again. Fix: `layOutSearchSheet` measures again while opening, as while closing.
+
+- **A rounded shape under the clock with the sidebar open** (private-look, 2026-12-22, lead accepted):
+  on the Duo's inner screen, one row of chrome (74 pt), a capsule about 107 pt wide around the status
+  items (x 821-928) reaches about 1 pt below the bar's edge: a small dent in it, clear on Pine, faint on
+  Paper. Not Plain's: no view of ours is placed there (every glass view, the band and the page's edge
+  effect, which is off under the top bar, checked in code); it follows the status items, so it reads as
+  the system's own backing for them. It was there in the old grey private look too. With the tab row shown the bar is taller and it does not show.
+  Fix if wanted: a bar that ends a few points lower there. Proof:
+  build/private-look-proof/round3-duo/pl-10-sidebar-private.png.

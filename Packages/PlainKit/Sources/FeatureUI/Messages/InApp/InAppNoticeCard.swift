@@ -9,7 +9,7 @@ import UIKit
 /// accessibility; `NoticeStickerFace` draws it, and nothing is drawn while it lies still. Where
 /// there is no Metal the same sticker shows as a still view.
 public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
-    public enum Leaving: Sendable { case time, thrown(velocity: CGFloat), opened }
+    public enum Leaving: Sendable { case time, thrown(velocity: CGFloat), opened, atOnce }
 
     /// What it says. `chat` gives the picture; nil: Plain's Messages glyph and no one's name.
     public struct Content: Equatable {
@@ -33,6 +33,8 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     public var onThrow: ((CGFloat) -> Void)?
     /// A finger is on it: its time waits.
     public var onTouch: ((Bool) -> Void)?
+    /// The screen began or stopped being recorded, mirrored or shared.
+    public var onCapture: (() -> Void)?
 
     public private(set) var content: Content?
     /// The words and the picture. Seen only when the sticker cannot be drawn.
@@ -46,11 +48,13 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     private let pan = UIPanGestureRecognizer()
     private let tap = UITapGestureRecognizer()
     private var isArmed = false
-    /// It lies still in its place. Until then every touch goes to what is under it: a finger on its
-    /// way to a page's button lands on the page (lead, 2026-12-22).
-    private(set) var isSettled = false
-    /// For the tests: told once, as it settles.
-    var onSettled: (() -> Void)?
+    /// When it lies still. A finger on its way to a link as the card lands must not open a chat, so a
+    /// tap that began before this does nothing; a swipe, a flick and a hold are meant for it at any
+    /// time (owner and lead, 2026-12-22).
+    private var stillAt = CFTimeInterval.infinity
+    private var isTapMeant = false
+    /// Where the finger came down. A pan counts only from where it was recognized, some 10 pt later.
+    private var downAt: CGPoint?
     private var isGone = false
     private var sticker: NoticeStickerFace?
     /// Which way a finger is peeling it, once it has chosen.
@@ -66,7 +70,8 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     private static let avatarSide: CGFloat = 32
     /// How far a pull or a push goes before it means something.
     private static let threshold: CGFloat = 24
-    private static let asideThreshold: CGFloat = 90
+    /// Within a thumb's slow small swipe on a big phone.
+    private static let asideThreshold: CGFloat = 60
 
     public init(isPrivate: Bool) {
         super.init(frame: .zero)
@@ -116,13 +121,19 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         }
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitUserInterfaceStyle.self]) { (card: InAppNoticeCard, _) in
             card.setFonts()
-            card.superview?.setNeedsLayout()
-            card.setNeedsLayout()
+            card.moved()
         }
+        registerForTraitChanges([UITraitSceneCaptureState.self]) { (card: InAppNoticeCard, _) in card.onCapture?() }
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    /// Its place changed size around it (a turn, a fold, a pane): drawn again for where it is.
+    public func moved() {
+        drawnSize = .zero
+        setNeedsLayout()
+    }
 
     private func setFonts() {
         let name = UIFontDescriptor.preferredFontDescriptor(withTextStyle: .headline, compatibleWith: traitCollection)
@@ -171,7 +182,8 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         plate.frame = bounds
         plate.layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: Self.radius).cgPath
         arrange(width: bounds.width, place: true)
-        if isPressedOn { drawSticker() }
+        // Newer words that come while the first picture is still being made are the ones it shows.
+        if isPressedOn || whenReady != nil { drawSticker() }
     }
 
     // MARK: The sticker
@@ -257,17 +269,8 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     }
 
     public override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        isSettled ? super.hitTest(point, with: event) : nil
-    }
-
-    /// How long until it is still enough to be aimed at.
-    private func settle(after time: TimeInterval) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + time) { [weak self] in
-            guard let self, !self.isGone else { return }
-            self.isSettled = true
-            self.onSettled?()
-            self.onSettled = nil
-        }
+        // Its own from the first moment it is seen (owner, 2026-12-22); until then the page's.
+        isPressedOn ? super.hitTest(point, with: event) : nil
     }
 
     /// `stays`: how long it will be there if nobody touches it.
@@ -278,15 +281,15 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         guard let sticker, !Motion.prefersCrossfade else {
             // Reduce Motion: the same sticker, there and gone in a fade, and it never ages.
             if let sticker { sticker.lay(on: self, scale: scale) } else { plate.isHidden = false }
-            settle(after: Motion.crossfadeDuration)
+            stillAt = CACurrentMediaTime() + Motion.crossfadeDuration
             onArrive?(nil, CACurrentMediaTime())
             alpha = 0
             UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: .allowUserInteraction) { self.alpha = 1 }
             return
         }
-        settle(after: NoticeStickerMotion.stuck)
         sticker.press(on: self, scale: scale, stays: stays) { [weak self] figure, began in
             guard let self, !self.isGone else { return }
+            self.stillAt = began + NoticeStickerMotion.stuck * NoticeStickerMotion.slower
             self.onArrive?(figure, began)
         }
     }
@@ -301,12 +304,17 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         guard !isGone else { return }
         isGone = true
         isUserInteractionEnabled = false
+        accessibilityElementsHidden = true
+        if case .atOnce = how {
+            isHidden = true
+            return done()
+        }
         let done = Motion.ensured(within: 0.6, done)
         if let sticker, isPressedOn, !Motion.prefersCrossfade {
             switch how {
             case .time: return sticker.fall(done: done)
             case .thrown(let velocity): return sticker.throwAway(peeling ?? SIMD2(0, -1), speed: abs(velocity), done: done)
-            case .opened: break
+            case .opened, .atOnce: break
             }
         }
         UIView.animate(
@@ -332,6 +340,8 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     @objc private func pressed(_ gesture: UILongPressGestureRecognizer) {
         switch gesture.state {
         case .began:
+            downAt = gesture.location(in: superview)
+            isTapMeant = CACurrentMediaTime() >= stillAt
             Haptic.threshold.prepare(in: self)
             onTouch?(true)
             give(at: gesture.location(in: self))
@@ -355,7 +365,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     }
 
     @objc private func tapped() {
-        guard !isGone else { return }
+        guard !isGone, isTapMeant else { return }
         onTap?()
     }
 
@@ -393,10 +403,13 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     /// A sticker comes off up or to a side, its edge under the finger. Down is the pull that opens
     /// the chat, as on the card.
     private func peeled(_ gesture: UIPanGestureRecognizer) -> Bool {
-        let moved = gesture.translation(in: superview), speed = gesture.velocity(in: superview)
+        let at = gesture.location(in: superview), from = downAt ?? at
+        let moved = CGPoint(x: at.x - from.x, y: at.y - from.y), speed = gesture.velocity(in: superview)
         if gesture.state == .began { peeling = nil }
         if peeling == nil, gesture.state == .began || gesture.state == .changed {
             if abs(moved.x) > abs(moved.y) { peeling = SIMD2(moved.x < 0 ? -1 : 1, 0) } else if moved.y < 0 { peeling = SIMD2(0, -1) }
+            // It was being pulled down first.
+            if peeling != nil, transform != .identity { settle() }
         }
         guard let way = peeling else { return false }
         let isUp = way.y != 0
@@ -437,6 +450,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     }
 
     public override func accessibilityPerformEscape() -> Bool {
+        guard !isGone else { return false }
         onThrow?(0)
         return true
     }
@@ -445,7 +459,8 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         get {
             guard content?.chat != nil, onLift != nil else { return nil }
             return [UIAccessibilityCustomAction(name: MessagesWording.reply) { [weak self] _ in
-                self?.onLift?()
+                guard let self, !self.isGone else { return false }
+                self.onLift?()
                 return true
             }]
         }

@@ -48,7 +48,7 @@ final class BarTouchTracker: UIGestureRecognizer, UIGestureRecognizerDelegate, T
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         // One finger only: the swipe up is a one-finger gesture.
-        guard self.touches.count == 1, let touch = touches.first else { return }
+        guard self.touches.count == 1, let touch = touches.first(where: self.touches.contains) else { return }
         onMove?(touch)
     }
 
@@ -56,11 +56,13 @@ final class BarTouchTracker: UIGestureRecognizer, UIGestureRecognizerDelegate, T
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { lift(touches) }
 
     private func lift(_ ended: Set<UITouch>) {
+        let wasDown = isDown
         touches.subtract(ended)
         guard touches.isEmpty else { return }
         // Nothing to recognize: back to possible for the next touch.
         state = .failed
-        onLift?()
+        // A finger it had let go of (`letGo`) lifts unheard: that lift was told already.
+        if wasDown { onLift?() }
     }
 
     override func reset() {

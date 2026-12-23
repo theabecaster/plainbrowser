@@ -390,9 +390,14 @@ final class SearchSheetTests: XCTestCase {
         for (name, arguments, line, button) in cases {
             let app = try launch(["-PlainTestDictation"] + arguments)
             let field = focus(app)
-            field.typeText(XCUIKeyboardKey.delete.rawValue)
+            // The keyboard's own key: on some Macs the simulator puts its keyboard away after a typed
+            // one, and brings it back at the next tap.
+            app.keyboards.keys["delete"].firstMatch.tap()
             let mic = app.buttons["field.mic"]
             XCTAssertTrue(mic.waitFor(timeout: 2))
+            // One line points at the keyboard's microphone; without a keyboard it is another one
+            // (`FieldDictationTests`).
+            XCTAssertTrue(app.keyboards.firstMatch.exists, "\(name): the keyboard is up")
             mic.tap()
             let toast = app.staticTexts[line]
             XCTAssertTrue(toast.waitFor(timeout: 3), "\(name): nothing said why")

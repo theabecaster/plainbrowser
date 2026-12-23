@@ -33,7 +33,7 @@ enum SheetItem: Hashable {
     /// A recently closed batch: its first tab's title and address, and how many tabs it holds.
     case closed(batch: UUID, url: URL?, title: String?, count: Int)
     /// One sentence when there is nothing else to show (first run).
-    case hint(String)
+    case hint(String, isPrivate: Bool = false)
     /// An open tab that matches what is typed: "Switch to Tab" (docs/state-rules.md, "Search
     /// field"). `isInOtherWindow`: the tab is in another window, which a pick brings forward.
     case openTab(id: UUID, url: URL, title: String?, isInOtherWindow: Bool)
@@ -209,7 +209,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
     /// Over and under a row's text.
     static let rowTextInset: CGFloat = 5
 
-    /// The card's look: Paper over the blur, or Night drawn dark while private, as the field on
+    /// The card's look: Paper over the blur, or Pine drawn dark while private, as the field on
     /// it and the keyboard under it, so typing in a private tab looks private from edge to edge
     /// (docs/decisions.md, "Private as a clear mode on wide screens"). Set inside the chrome's
     /// mode change.
@@ -218,7 +218,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
     func setPrivate(_ isPrivate: Bool) {
         guard isPrivate != self.isPrivate else { return }
         self.isPrivate = isPrivate
-        overrideUserInterfaceStyle = isPrivate ? .dark : .unspecified
+        setPrivateLook(isPrivate)
         tint.backgroundColor = isPrivate ? Palette.privateSheetTint : Palette.sheetTint
     }
 
@@ -360,6 +360,11 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         self.placement = placement
         setNeedsLayout()
     }
+
+    /// What `setProgress` moves and fades, for the render server (`RenderedMotion`).
+    var movingLayers: [CALayer] { [card, content, grabber, cancelButton].map(\.layer) }
+    /// The open card, as placed.
+    var placedCard: CGRect { placement?.card ?? .zero }
 
     /// How open the sheet is: 0 closed (nothing of it shows), 1 open. Transform and alpha only,
     /// plus the card's own height for a dropdown, whose content is pinned to its top and does not
@@ -626,9 +631,21 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        let hit = super.hitTest(point, with: event)
+        let hit = hitAsDrawn(point, with: event)
         if hit === self, passesTouch(point) { return nil }
         return hit
+    }
+
+    /// While the card is on its way (`RenderedMotion`) it already stands at the end: a touch
+    /// takes what is drawn under it, and the page around the card is still the page.
+    private func hitAsDrawn(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard let drawn = RenderedMotion.drawnFrame(of: card.layer) else { return super.hitTest(point, with: event) }
+        if drawn.contains(point) {
+            let end = card.frame
+            return super.hitTest(CGPoint(x: point.x + end.minX - drawn.minX, y: point.y + end.minY - drawn.minY), with: event)
+        }
+        guard card.frame.contains(point) else { return super.hitTest(point, with: event) }
+        return isUserInteractionEnabled && !isHidden && alpha > 0.01 ? self : nil
     }
 
     @objc private func backgroundTapped() {
@@ -1329,9 +1346,9 @@ final class SuggestionRow: UIControl {
             accessibilityIdentifier = "suggestion.tab.\(index)"
             accessibilityHint = isInOtherWindow
                 ? String(localized: "Shows this tab in its window") : String(localized: "Shows this open tab")
-        case .hint(let sentence):
+        case .hint(let sentence, let isPrivate):
             setLines(sentence, nil)
-            setSymbol("binoculars")
+            setSymbol(isPrivate ? Glyph.privateBrowsing.rawValue : "binoculars")
             pick = nil
             isEnabled = false
             accessibilityIdentifier = "focus.hint"
@@ -1444,7 +1461,7 @@ final class SuggestionRow: UIControl {
             let configuration = UIPasteControl.Configuration()
             configuration.displayMode = .labelOnly
             configuration.cornerStyle = .capsule
-            configuration.baseForegroundColor = .white
+            configuration.baseForegroundColor = Palette.onAccent
             configuration.baseBackgroundColor = Palette.accent
             let control = UIPasteControl(configuration: configuration)
             control.target = self
@@ -1535,7 +1552,7 @@ final class SuggestionRow: UIControl {
     private func setSymbol(_ name: String) {
         guard name != symbol else { return }
         symbol = name
-        icon.image = UIImage(systemName: name)
+        icon.image = UIImage(symbol: name)
     }
 
     /// An address as people read it: host without `www.`, then the path, no scheme.

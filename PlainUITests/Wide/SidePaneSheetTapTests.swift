@@ -61,7 +61,7 @@ final class SidePaneSheetTapTests: XCTestCase {
             "sidePane.section.history did not become selected from the single tap"
         )
         let historyEmpty = pane.descendants(matching: .any)["sheetEmptyState"].firstMatch
-        let historySearch = pane.textFields["Search History"].firstMatch
+        let historySearch = pane.textFields["Search"].firstMatch
         XCTAssertTrue(
             waitUntil(timeout: 5) { historyEmpty.exists || historySearch.exists },
             "History content did not appear in the side pane from the single tap"

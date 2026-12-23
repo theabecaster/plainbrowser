@@ -67,6 +67,7 @@ final class GalleryBottomBar: UIView {
         done.titleLineBreakMode = .byTruncatingTail
         doneButton.configuration = done
         doneButton.accessibilityIdentifier = "galleryDone"
+        doneButton.accessibilityLabel = String(localized: "Done")
         for button in [menuButton, newTabButton, doneButton] { Pointer.highlight(button) }
 
         modeSwitch.isHidden = true
@@ -166,7 +167,7 @@ final class GalleryBottomBar: UIView {
     @discardableResult
     func setMode(isPrivate: Bool, regularCount: Int, privateCount: Int) -> Bool {
         if isPrivate != modeSwitch.isPrivate {
-            // Over the private list the bar is the private chrome's Night, as the address bar is
+            // Over the private list the bar is the private chrome's Pine, as the address bar is
             // (design review: the blue-grey glass read as borrowed from the regular list).
             let effect = UIGlassEffect(style: .regular)
             effect.tintColor = isPrivate ? Palette.privateGlassTint : Palette.glassTintOnPaper
@@ -179,30 +180,72 @@ final class GalleryBottomBar: UIView {
     }
 
     /// The controls in the row, in order, with their widths.
-    private func row(fitting size: CGSize) -> [(UIView, CGFloat)] {
+    private func row(switchWidth: CGFloat, squeeze: Squeeze) -> [(UIView, CGFloat)] {
         var row: [(UIView, CGFloat)] = []
         let side = Metrics.tapTarget
         if showsMenu { row.append((menuButton, side)) }
-        if showsPrivateButton { row.append((modeSwitch, modeSwitch.sizeThatFits(size).width)) }
+        if showsPrivateButton { row.append((modeSwitch, switchWidth)) }
         if showsNewTab { row.append((newTabButton, side)) }
-        if showsDone {
-            // At the largest text "Done" truncates rather than push the capsule off the screen.
-            let done = min(max(side, doneButton.sizeThatFits(size).width), Self.maxDoneWidth)
-            row.append((doneButton, done))
-        }
+        if showsDone { row.append((doneButton, squeeze.doneIsMark ? side : doneWordWidth())) }
         return row
+    }
+
+    private var currentRow: [(UIView, CGFloat)] {
+        row(switchWidth: modeSwitch.sizeThatFits(.zero).width, squeeze: squeeze)
     }
 
     /// The space between two controls: the glyphs' usual gap, closer beside the switch, whose
     /// capsule is its own edge.
-    private func gap(_ a: UIView, _ b: UIView) -> CGFloat {
-        a === modeSwitch || b === modeSwitch ? Spacing.s : Spacing.xl
+    private func gap(_ a: UIView, _ b: UIView, squeeze: Squeeze) -> CGFloat {
+        a === modeSwitch || b === modeSwitch ? min(Spacing.s, squeeze.gap) : squeeze.gap
     }
 
-    private func width(of row: [(UIView, CGFloat)]) -> CGFloat {
+    /// What gives way, in order, when the bar is wider than its room (large text on a narrow
+    /// phone, where More and Done were cut by the screen's edges): Done becomes a check mark, the
+    /// glyphs close up, then the switch's words take a smaller size, and the smallest one on a
+    /// phone zoomed to 320 pt (Spanish).
+    enum Squeeze: Int, CaseIterable {
+        case none, mark, close, words, smallest
+        var doneIsMark: Bool { rawValue >= Squeeze.mark.rawValue }
+        var gap: CGFloat { self == .smallest ? Spacing.xs : rawValue >= Squeeze.close.rawValue ? Spacing.s : Spacing.xl }
+        /// The switch's own text size; nil follows the person's.
+        var switchText: UIContentSizeCategory? {
+            switch self {
+            case .none, .mark, .close: nil
+            case .words: .medium
+            case .smallest: .extraSmall
+            }
+        }
+    }
+
+    private(set) var squeeze = Squeeze.none {
+        didSet {
+            guard squeeze != oldValue else { return }
+            if squeeze.doneIsMark != oldValue.doneIsMark {
+                doneButton.configuration?.title = squeeze.doneIsMark ? nil : String(localized: "Done")
+                doneButton.configuration?.image = squeeze.doneIsMark ? UIImage(systemName: "checkmark") : nil
+            }
+            modeSwitch.smallText = squeeze.switchText
+            setNeedsLayout()
+        }
+    }
+
+    /// "Done" in the bar's size with the button's insets, measured whether or not it shows.
+    private func doneWordWidth() -> CGFloat {
+        let font = UIFont.preferredFont(forTextStyle: .headline, compatibleWith: doneButton.traitCollection)
+        let word = ceil((String(localized: "Done") as NSString).size(withAttributes: [.font: font]).width)
+        return max(Metrics.tapTarget, word + Spacing.m * 2)
+    }
+
+    private func width(of row: [(UIView, CGFloat)], squeeze: Squeeze) -> CGFloat {
         var width = Self.padding * 2 + row.reduce(0) { $0 + $1.1 }
-        for index in row.indices.dropFirst() { width += gap(row[index - 1].0, row[index].0) }
+        for index in row.indices.dropFirst() { width += gap(row[index - 1].0, row[index].0, squeeze: squeeze) }
         return width
+    }
+
+    /// The bar's width in a form it does not have yet.
+    private func width(counts: Bool, squeeze: Squeeze) -> CGFloat {
+        width(of: row(switchWidth: modeSwitch.fittingWidth(showingCounts: counts, text: squeeze.switchText), squeeze: squeeze), squeeze: squeeze)
     }
 
     /// Fits the bar into `width`: the switch drops its counts before the bar outgrows the screen
@@ -210,17 +253,16 @@ final class GalleryBottomBar: UIView {
     /// the answer does. Returns the bar's size.
     func fit(width available: CGFloat) -> CGSize {
         let size = CGSize(width: available, height: Self.height)
-        if showsPrivateButton {
-            let counted = modeSwitch.fittingWidth(showingCounts: true)
-            let withCounts = row(fitting: size).map { $0.0 === modeSwitch ? ($0.0, counted) : $0 }
-            let fits = width(of: withCounts) <= available
-            if modeSwitch.showsCounts != fits { modeSwitch.showsCounts = fits }
-        }
+        // Every width is measured before anything changes: a pass with the same answer changes nothing.
+        let forms: [(counts: Bool, squeeze: Squeeze)] = [(true, .none)] + Squeeze.allCases.map { (false, $0) }
+        let form = forms.first { width(counts: $0.counts, squeeze: $0.squeeze) <= available } ?? (false, .smallest)
+        if modeSwitch.showsCounts != form.counts { modeSwitch.showsCounts = form.counts }
+        squeeze = form.squeeze
         return sizeThatFits(size)
     }
 
     override func sizeThatFits(_ size: CGSize) -> CGSize {
-        CGSize(width: max(width(of: row(fitting: size)), Self.height), height: Self.height)
+        CGSize(width: max(width(of: currentRow, squeeze: squeeze), Self.height), height: Self.height)
     }
 
     override func layoutSubviews() {
@@ -232,21 +274,19 @@ final class GalleryBottomBar: UIView {
         let y = ((bounds.height - side) / 2).rounded()
         var x = Self.padding
         var previous: UIView?
-        for (view, width) in row(fitting: bounds.size) {
-            if let previous { x += gap(previous, view) }
+        for (view, width) in currentRow {
+            if let previous { x += gap(previous, view, squeeze: squeeze) }
             view.frame = CGRect(x: x, y: y, width: width, height: side)
             x += width
             previous = view
         }
     }
 
-    /// "Done" never takes more than this, in points.
-    private static let maxDoneWidth: CGFloat = 120
 }
 
 /// The switcher's two lists as one two-state control, Safari's "Private | N Tabs": Private on the
 /// leading side (Safari's order), each side named, with its count. The side shown sits on a
-/// filled capsule: Horizon for Private, light for Tabs, so the mode reads from across the room and
+/// filled capsule: Pine's ink for Private, light for Tabs, so the mode reads from across the room and
 /// the way back is the other word, one tap away (owner, 2026-11-27: "confusing how to turn off
 /// private mode"; NN/g: name the modes, show the active one, keep the exit labelled).
 ///
@@ -267,6 +307,15 @@ final class GalleryModeSwitch: UIView {
     /// The counts show while the bar fits them (`GalleryBottomBar`); the words always do.
     var showsCounts = true {
         didSet { if showsCounts != oldValue { applyTitles() } }
+    }
+    /// A text size of the bar's choosing, with closer sides: its last way to stay on a narrow
+    /// screen. Nil follows the person's.
+    var smallText: UIContentSizeCategory? {
+        didSet {
+            guard smallText != oldValue else { return }
+            applyTitles()
+            setNeedsLayout()
+        }
     }
     /// A side was tapped: true for Private.
     var onSelect: (Bool) -> Void = { _ in }
@@ -294,7 +343,7 @@ final class GalleryModeSwitch: UIView {
         tabsSide.accessibilityIdentifier = "galleryRegular"
         tabsSide.accessibilityLabel = String(localized: "Tabs")
         tabsSide.largeContentTitle = String(localized: "Tabs")
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitUserInterfaceStyle.self]) {
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitUserInterfaceStyle.self, PrivateLook.self]) {
             (view: GalleryModeSwitch, _) in view.applyTitles()
         }
         applyTitles()
@@ -317,15 +366,17 @@ final class GalleryModeSwitch: UIView {
         return (fittingWidth(showingCounts: showsCounts), fittingWidth(showingCounts: true)) != before
     }
 
-    /// The text of a side: ink on the filled capsule (Horizon, or the light Tabs one), light on
+    /// The text of a side: ink on the filled capsule (Pine's ink, or the light Tabs one), light on
     /// the gallery's dark glass.
     private func textColor(selected: Bool, privateSide isPrivateSide: Bool) -> UIColor {
         if selected { return isPrivateSide ? Palette.privateSelectionInk : Palette.galleryModeInk }
         return .white
     }
 
-    private func title(privateSide isPrivateSide: Bool, showingCounts: Bool) -> NSAttributedString {
-        let font = UIFont.preferredFont(forTextStyle: textStyle, compatibleWith: traitCollection)
+    private func title(privateSide isPrivateSide: Bool, showingCounts: Bool, text: UIContentSizeCategory?) -> NSAttributedString {
+        let font = UIFont.preferredFont(
+            forTextStyle: textStyle, compatibleWith: text.map { UITraitCollection(preferredContentSizeCategory: $0) } ?? traitCollection
+        )
         let selected = isPrivateSide == isPrivate
         let count = isPrivateSide ? counts.private : counts.regular
         let color = textColor(selected: selected, privateSide: isPrivateSide).resolvedColor(with: traitCollection)
@@ -345,25 +396,25 @@ final class GalleryModeSwitch: UIView {
     private func applyTitles() {
         for (button, isPrivateSide) in [(privateSide, true), (tabsSide, false)] {
             let count = isPrivateSide ? counts.private : counts.regular
-            button.setAttributedTitle(title(privateSide: isPrivateSide, showingCounts: showsCounts), for: .normal)
+            button.setAttributedTitle(title(privateSide: isPrivateSide, showingCounts: showsCounts, text: smallText), for: .normal)
             button.accessibilityValue = String(localized: "\(count) tabs")
             button.accessibilityTraits = isPrivateSide == isPrivate ? [.button, .selected] : .button
         }
         thumb.backgroundColor = isPrivate ? Palette.privateSelection : Palette.galleryModeLight
     }
 
-    private func sideWidth(_ title: NSAttributedString) -> CGFloat {
-        max(minSide, ceil(title.size().width) + sideInset * 2)
+    private func sideWidth(_ title: NSAttributedString, close: Bool) -> CGFloat {
+        close ? max(Metrics.tapTarget, ceil(title.size().width) + Spacing.s * 2) : max(minSide, ceil(title.size().width) + sideInset * 2)
     }
 
     private func sideWidth(_ button: UIButton) -> CGFloat {
-        sideWidth(button.attributedTitle(for: .normal) ?? NSAttributedString())
+        sideWidth(button.attributedTitle(for: .normal) ?? NSAttributedString(), close: smallText != nil)
     }
 
     /// The switch's width with or without the counts, measured without changing what it shows.
-    func fittingWidth(showingCounts: Bool) -> CGFloat {
-        sideWidth(title(privateSide: true, showingCounts: showingCounts))
-            + sideWidth(title(privateSide: false, showingCounts: showingCounts))
+    func fittingWidth(showingCounts: Bool, text: UIContentSizeCategory? = nil) -> CGFloat {
+        sideWidth(title(privateSide: true, showingCounts: showingCounts, text: text), close: text != nil)
+            + sideWidth(title(privateSide: false, showingCounts: showingCounts, text: text), close: text != nil)
     }
 
     override func sizeThatFits(_ size: CGSize) -> CGSize {
@@ -468,6 +519,7 @@ final class GalleryEmptyView: UIView {
         var configuration = UIButton.Configuration.filled()
         configuration.title = String(localized: "New Tab")
         configuration.baseBackgroundColor = Palette.accent
+        configuration.baseForegroundColor = Palette.onAccent
         configuration.cornerStyle = .capsule
         configuration.contentInsets = .init(top: Spacing.m, leading: Spacing.xl, bottom: Spacing.m, trailing: Spacing.xl)
         button.configuration = configuration
@@ -480,6 +532,7 @@ final class GalleryEmptyView: UIView {
 
     /// The sentence and button for regular or private tabs.
     func setPrivate(_ isPrivate: Bool) {
+        mark.isPrivate = isPrivate
         label.text = isPrivate
             ? String(localized: "Private tabs show up here, and Plain keeps no history of them.")
             : String(localized: "Your open tabs show up here.")

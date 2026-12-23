@@ -17,7 +17,10 @@ import UIKit
 ///
 /// The content draws nothing behind itself in a popover (`PageSheetController`), so the paper
 /// here is the only background: no seam between arrow and card.
-final class PaperPopoverBackground: UIPopoverBackgroundView {
+class PaperPopoverBackground: UIPopoverBackgroundView {
+    /// Pine for a private page's sheet (`PinePopoverBackground`).
+    class var isPrivate: Bool { false }
+
     /// The card's corner: concentric with the sheet's cards (`Radius.large`, inset `Spacing.l`).
     static let cornerRadius = Radius.large + Spacing.l
 
@@ -43,7 +46,8 @@ final class PaperPopoverBackground: UIPopoverBackgroundView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        Paper.apply(to: fill)
+        if Self.isPrivate { setPrivateLook(true) }
+        Paper.apply(to: fill, private: Self.isPrivate)
         fill.layer.mask = fillMask
         addSubview(fill)
         edge.fillColor = nil
@@ -139,5 +143,10 @@ final class PaperPopoverBackground: UIPopoverBackgroundView {
         }
         return path.copy(using: [turn]) ?? path
     }
+}
+
+/// The same shape in Pine, for the page sheet over a private page.
+final class PinePopoverBackground: PaperPopoverBackground {
+    override class var isPrivate: Bool { true }
 }
 #endif

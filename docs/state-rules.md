@@ -42,10 +42,10 @@ the state of the app."
    capsule only while there is somewhere forward, and the pill gives it its 44 pt. Only the
    pill's leading end moves, in one spring, and never while a finger is on the bar (§3, "The
    phone bar"). The Duo's system vertical bar packs its items itself, so there nothing hides
-   inside a mode; it dims. The gallery's bar is the other exception (lead, 2026-11-27, UX audit item
-   10): a control it leaves out (More, Done, "+") is taken out of the row and the rest re-centre,
-   since an empty slot left the row visibly off-centre. The change waits until no finger is on
-   the gallery: the leaving control fades, then the others glide with a short spring.
+   inside a mode; it dims. The gallery's bar leaves a control out (More, Done, "+") with its piece
+   of glass, and every other control keeps its place (lead, 2026-12-23; from 2026-11-27 the rest
+   re-centred, so Private | Tabs moved under the thumb). The change fades in place, and lands
+   without motion while a finger is on the gallery.
 6. **Menus hide what does not apply and dim what is at a limit.** An item that never applies to
    this kind of page (Show Reader on a page with no article, Save PDF on HTML) is left out, as
    Apple asks of context menus. An item that applies but cannot go further right now (Zoom In at

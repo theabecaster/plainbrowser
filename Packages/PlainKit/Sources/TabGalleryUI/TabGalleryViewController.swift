@@ -328,7 +328,7 @@ public final class TabGalleryViewController: UIViewController {
         // Floating controls center on the safe area: on the Duo's outer screen the system's
         // vertical bar takes one side.
         let midX = (safe.left + (bounds.width - safe.right)) / 2
-        let barSize = bottomBar.fit(width: bounds.width - safe.left - safe.right - Spacing.l * 2)
+        let barSize = bottomBar.fit(width: bounds.width - safe.left - safe.right - Spacing.m * 2)
         let barBottom = bounds.height - max(safe.bottom, Spacing.l)
         bottomBar.frame = CGRect(
             x: (midX - barSize.width / 2).rounded(), y: barBottom - barSize.height,
@@ -787,9 +787,8 @@ public final class TabGalleryViewController: UIViewController {
         emptyView.isHidden = !isEmpty || isLeavingEmpty
         // With the private toggle, the bar stays: it is the way between regular and private tabs.
         bottomBar.isHidden = isEmpty && !dataSource.supportsPrivateTabs
-        // Each control by docs/state-rules.md §6. A control that leaves is taken out of the row
-        // and the rest re-centre (UX audit, 2026-11-27); while a finger is on the gallery the
-        // change waits for no one and lands without motion, so nothing moves under the thumb.
+        // Each control by docs/state-rules.md §6, each at its one place; while a finger is on the
+        // gallery a change waits for no one and lands without motion.
         let rules = GalleryRules(galleryState)
         if bottomBar.setShown(menu: rules.more, newTab: rules.newTabButton, done: rules.done) {
             let atRest = { [weak self] in
@@ -797,7 +796,7 @@ public final class TabGalleryViewController: UIViewController {
                 return !isTouching && view.window != nil && !view.isHidden
             }
             // A list that lands without motion (another profile's) brings its whole row with it, in one
-            // step: two rows of other widths drawn over each other cannot be read.
+            // step: controls of two lists drawn over each other cannot be read.
             bottomBar.animateRowChange(animated: UIView.areAnimationsEnabled && atRest(), canAnimate: atRest) { [weak self] in
                 guard let self else { return }
                 view.setNeedsLayout()

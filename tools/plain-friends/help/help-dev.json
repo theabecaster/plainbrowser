@@ -15726,6 +15726,11 @@
      "kind": "Changed",
      "article": "profiles",
      "text": "Changing profiles in the tab switcher turns the cards sideways, the way the menu lists them."
+    },
+    {
+     "kind": "Changed",
+     "article": "tab-switcher",
+     "text": "In the tab switcher, Private and Tabs stay in place when the buttons beside them come or go, and Done is a check mark."
     }
    ]
   }

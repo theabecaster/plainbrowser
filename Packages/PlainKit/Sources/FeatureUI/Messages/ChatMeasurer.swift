@@ -485,6 +485,12 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
         return parts.dropFirst().reduce(first) { $0.union($1) }
     }
 
+    /// The message this row shows, nil for a separator.
+    var shownMessage: ChatMessage? {
+        guard case .bubble(_, let bubble) = row else { return nil }
+        return bubble.message
+    }
+
     /// A message with no line under it.
     var hasNoStatus: Bool {
         guard case .bubble(_, let bubble) = row else { return false }

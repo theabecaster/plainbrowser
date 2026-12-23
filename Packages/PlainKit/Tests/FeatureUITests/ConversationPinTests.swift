@@ -270,8 +270,12 @@ import UIKit
         video.media = [ChatMedia(id: "\(video.id.uuidString)/0", index: 0, kind: .video, aspect: 0.5625, durationSeconds: 22)]
         // Read as the rows show: the move lasts a moment only.
         var leaving: [ChatTimeline.RowID: CGFloat] = [:]
+        var attached = true
         controller.onRowsShownForTests = { shown in
-            if leaving.isEmpty { leaving = shown.leavingRowsForTests.mapValues(\.center.y) }
+            guard leaving.isEmpty else { return }
+            leaving = shown.leavingRowsForTests.mapValues(\.center.y)
+            // In the history, and on their way: they start where the eye saw them.
+            attached = shown.leavingRowsForTests.values.allSatisfy { $0.superview === screen.list && ConversationViewController.transformMoves($0) }
         }
         defer { controller.onRowsShownForTests = nil }
         screen.model.replaceHistory(screen.model.messages(in: conversation) + [video], in: conversation)
@@ -289,9 +293,35 @@ import UIKit
         for (id, place) in leaving {
             #expect(place == controller.rows.firstIndex { $0.id == id }.flatMap { controller.layout.frame(at: $0)?.midY })
         }
-        // A message covered meanwhile takes them away at once.
-        controller.dropLeavingRows()
-        #expect(controller.leavingRowsForTests.isEmpty)
+        #expect(attached)
+        // They go by themselves once the move is over.
+        try await settle(screen) { $0.controller.leavingRowsForTests.isEmpty }
+    }
+
+    /// A row unsent or edited while its picture slides away under a finger: the picture goes with
+    /// the old words, at once (review of the leaving rows, 4).
+    @Test func aChangedMessagesPictureNeverStays() async throws {
+        let screen = try await open(history(60))
+        let controller = screen.controller
+        var video = ChatMessage(id: MessagesFixtureModel.id(71_121), sender: me, isOwn: true, text: "", date: Date(), delivery: .sending)
+        video.media = [ChatMedia(id: "\(video.id.uuidString)/0", index: 0, kind: .video, aspect: 0.5625, durationSeconds: 22)]
+        var held: Set<ChatTimeline.RowID> = []
+        controller.onRowsShownForTests = { shown in
+            guard held.isEmpty, !shown.leavingRowsForTests.isEmpty else { return }
+            // The finger comes down in the same frame: nothing moves on, nothing goes by itself.
+            shown.fingerDown()
+            held = Set(shown.leavingRowsForTests.keys)
+        }
+        defer { controller.onRowsShownForTests = nil }
+        screen.model.replaceHistory(screen.model.messages(in: conversation) + [video], in: conversation)
+        try await settle(screen, until: lastRowIs(video.id))
+        guard !Motion.prefersCrossfade else { return }
+        let id = try #require(held.first { $0.part == .message })
+        #expect(Set(controller.leavingRowsForTests.keys) == held)
+        screen.model.change(id.message, in: conversation) { $0.text = String($0.text.reversed()) }
+        try await settle(screen) { $0.controller.leavingRowsForTests[id] == nil }
+        controller.fingerUp()
+        try await settle(screen) { $0.controller.leavingRowsForTests.isEmpty }
     }
 
     // MARK: The composer and the keyboard

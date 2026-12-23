@@ -839,6 +839,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             controller.fonts = ChatFonts(category: controller.traitCollection.preferredContentSizeCategory)
             controller.measureCache = ChatMeasureCache()
             controller.layoutEpoch += 1
+            controller.dropLeavingRows()
             controller.measuredWidth = 0
             controller.view.setNeedsLayout()
         }
@@ -1359,7 +1360,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     ///   that read "Hidden message"): applied to the rows made here on the main thread, and to the
     ///   whole history off it, so a long chat with something hidden is never copied here.
     func measure(_ messages: [ChatMessage], patches: [UUID: HiddenPatch] = [:], width: CGFloat) {
-        if width != measuredWidth { layoutEpoch += 1 }
+        if width != measuredWidth {
+            layoutEpoch += 1
+            dropLeavingRows()
+        }
         measuredWidth = width
         Self.swap(&measuredMessages, messages)
         measuredPatches = patches
@@ -2025,6 +2029,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             case .tail(let splice):
                 layout.replaceTail(from: splice.from, heights: splice.heights, width: width)
             }
+            dropOutdatedLeavingRows()
         }
 
         if !hasShownFirstRows {
@@ -2236,13 +2241,14 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                 }
                 // Stand-ins still on their way out go on from where they are drawn.
                 for old in leavingRows.values {
-                    _ = Self.stopTransformMotion(old)
-                    old.transform = old.transform.translatedBy(x: 0, y: shift)
+                    _ = Self.stopTransformMotion(old.view)
+                    old.view.transform = old.view.transform.translatedBy(x: 0, y: shift)
                 }
-                for (id, view) in leaving {
-                    collectionView.insertSubview(view, at: 0)
-                    view.transform = CGAffineTransform(translationX: 0, y: shift)
-                    leavingRows[id] = view
+                for (id, picture) in leaving {
+                    leavingRows[id]?.view.removeFromSuperview()
+                    collectionView.insertSubview(picture.view, at: 0)
+                    picture.view.transform = CGAffineTransform(translationX: 0, y: shift)
+                    leavingRows[id] = picture
                 }
                 leavingMove += 1
                 let leavingMove = leavingMove
@@ -2267,7 +2273,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
                         cell.alpha = 1
                         cell.transform = .identity
                     }
-                    for view in self.leavingRows.values { view.transform = .identity }
+                    for picture in self.leavingRows.values { picture.view.transform = .identity }
                     if handoff {
                         self.typingView.alpha = 0
                         self.typingView.transform = .identity
@@ -2643,6 +2649,12 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         if team != nil { teamNoticeWillDisplay(cell) }
+        // A drag brought back a row that was on its way out: the row itself shows, where its
+        // picture stood.
+        if !leavingRows.isEmpty, rows.indices.contains(indexPath.item), let picture = leavingRows[rows[indexPath.item].id] {
+            picture.view.isHidden = true
+            cell.transform = frozenRows[rows[indexPath.item].id] ?? .identity
+        }
         // A row a glide's copy flies to, scrolled in mid-glide: its answer face waits too.
         if let cell = cell as? ChatMessageCell {
             remeasureIfCountdownMovedOn(cell)
@@ -2654,6 +2666,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     }
 
     func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        if !leavingRows.isEmpty, rows.indices.contains(indexPath.item) { leavingRows[rows[indexPath.item].id]?.view.isHidden = false }
         guard let id = (cell as? ChatMessageCell)?.message?.id, transferWatch.ids.contains(id) else { return }
         transferWatch.ids.remove(id)
     }
@@ -3598,36 +3611,59 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// just sent): the list has no cell for them any longer, so the chat went blank until the
     /// message arrived. They leave with the rows, then go (owner, 2026-12-22: "kind of buggy and
     /// stuttery"). In the history's own coordinates, so a scroll carries them.
-    private var leavingRows: [ChatTimeline.RowID: UIView] = [:]
+    private var leavingRows: [ChatTimeline.RowID: LeavingRow] = [:]
+    /// A row's picture, and the message it shows: it goes the moment the row says something else.
+    private struct LeavingRow {
+        let view: UIView
+        /// Nil for a date or a notice.
+        let message: ChatMessage?
+    }
     /// Bumped by every move that carries them: an older move's end leaves a newer one's alone.
     private var leavingMove = 0
     #if DEBUG
-    var leavingRowsForTests: [ChatTimeline.RowID: UIView] { leavingRows }
+    var leavingRowsForTests: [ChatTimeline.RowID: UIView] { leavingRows.mapValues(\.view) }
     #endif
 
-    private func standInsForLeavingRows(newOffset: CGFloat) -> [(id: ChatTimeline.RowID, view: UIView)] {
+    private func standInsForLeavingRows(newOffset: CGFloat) -> [(id: ChatTimeline.RowID, picture: LeavingRow)] {
         collectionView.visibleCells.compactMap { cell in
+            // Only a message drawn as its row says it now: one unsent, edited or covered in the
+            // same change is still drawn as it was.
             guard let index = collectionView.indexPath(for: cell)?.item, rows.indices.contains(index), let frame = layout.frame(at: index),
-                  frame.maxY <= newOffset, let view = cell.snapshotView(afterScreenUpdates: false) else { return nil }
+                  frame.maxY <= newOffset else { return nil }
+            let message = (cell as? ChatMessageCell)?.message
+            guard message == rows[index].shownMessage, let view = cell.snapshotView(afterScreenUpdates: false) else { return nil }
             view.isUserInteractionEnabled = false
             view.accessibilityElementsHidden = true
             view.frame = frame
-            return (rows[index].id, view)
+            return (rows[index].id, LeavingRow(view: view, message: message))
         }
     }
 
-    /// They go at once when their rows change places or a message is covered.
+    /// They go at once when a message is covered, or the history takes another width or text size.
     func dropLeavingRows() {
         leavingMove += 1
-        for view in leavingRows.values { view.removeFromSuperview() }
+        for picture in leavingRows.values { picture.view.removeFromSuperview() }
         leavingRows = [:]
     }
 
+    /// Rows changed: a picture stays only while its row is there, in its place, with its message.
+    private func dropOutdatedLeavingRows() {
+        for (id, picture) in leavingRows {
+            // A date stands right above its message.
+            if let index = indexByMessage[id.message].map({ id.part == .separator ? $0 - 1 : $0 }), rows.indices.contains(index),
+               rows[index].id == id, rows[index].shownMessage == picture.message,
+               let frame = layout.frame(at: index), frame.size == picture.view.bounds.size,
+               abs(frame.midY - picture.view.center.y) < 0.5 { continue }
+            picture.view.removeFromSuperview()
+            leavingRows[id] = nil
+        }
+    }
+
     private func freezeRowMotion() {
-        for (id, view) in leavingRows where Self.stopTransformMotion(view) {
+        for (id, picture) in leavingRows where Self.stopTransformMotion(picture.view) {
             leavingMove += 1
             // Its own row, if a drag brings it back, stands in the same place.
-            frozenRows[id] = view.transform
+            frozenRows[id] = picture.view.transform
         }
         for cell in collectionView.visibleCells where Self.stopTransformMotion(cell) {
             if !cell.transform.isIdentity, let index = collectionView.indexPath(for: cell)?.item, rows.indices.contains(index) {
@@ -3675,7 +3711,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         let leavingMove = leavingMove
         Motion.animate(spring: Motion.contentSpring) {
             for cell in cells { cell.transform = .identity }
-            for view in self.leavingRows.values { view.transform = .identity }
+            for picture in self.leavingRows.values { picture.view.transform = .identity }
             if typing { self.typingView.transform = .identity }
         } completion: {
             if leavingMove == self.leavingMove { self.dropLeavingRows() }

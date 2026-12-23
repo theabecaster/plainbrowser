@@ -15703,8 +15703,8 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2612231611,
+   "order": 2612231611,
    "version": "1.1.0",
    "lines": [
     {
@@ -15716,7 +15716,14 @@
      "kind": "Fixed",
      "article": "fix-page-wont-load",
      "text": "A page that iOS stops before it starts to show loads again by itself, not left empty."
-    },
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
     {
      "kind": "Changed",
      "article": "private-tabs",

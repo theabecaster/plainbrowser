@@ -20955,3 +20955,4 @@ round the field, a soft bloom, and a glint running along the border.
 - **The leaving name keeps its resting form,** and Reload fades with it in its place. Reload's room, free
   at once, let the phone's "⚠ host" become "Not Secure — host" for a few pictures.
 - **One handle.** The bar's goes before the sheet's comes, and back. The two stood over each other.
+- **Reduce Motion really fades.** The crossfade also animated the sheet's move, so it still rode up.

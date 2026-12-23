@@ -63,6 +63,8 @@ final class DarkPagesSuggestionView: UIView {
         // carries the hierarchy.
         message.textColor = Palette.textPrimary
         message.numberOfLines = 0
+        // The words wrap in the width the card is given; they never ask for a wider one.
+        for label in [title, message] { label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal) }
 
         configure(noThanks, title: String(localized: "No Thanks"), color: Palette.textPrimary, weight: .regular, id: "darkPagesSuggestion.noThanks")
         configure(turnOn, title: "", color: Palette.accentTextOnGlass, weight: .semibold, id: "darkPagesSuggestion.turnOn")
@@ -111,8 +113,8 @@ final class DarkPagesSuggestionView: UIView {
     }
 
     /// The narrowest it is under a top bar, where the pill can be a third of this (beside a side
-    /// pane on the open Duo, upright): the question in two or three lines, its answers whole.
-    static let narrowest: CGFloat = 300
+    /// pane on the open Duo, upright): the question in two lines, its answers whole.
+    static let narrowest: CGFloat = 360
 
     /// At the accessibility sizes the words take the icon's room (beside it they broke mid-word).
     private func fitTextSize() {
@@ -123,8 +125,9 @@ final class DarkPagesSuggestionView: UIView {
 
     /// The buttons stand one over the other where they don't fit whole side by side, at any size.
     private func stackButtonsIfNeeded() {
+        // Two gaps: the spacer before them has one too.
         let open = CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude)
-        let needed = noThanks.sizeThatFits(open).width + turnOn.sizeThatFits(open).width + buttons.spacing
+        let needed = noThanks.sizeThatFits(open).width + turnOn.sizeThatFits(open).width + 2 * buttons.spacing
         let stacked = needed > bounds.width - Spacing.l - Spacing.s
         let axis: NSLayoutConstraint.Axis = stacked ? .vertical : .horizontal
         guard buttons.axis != axis else { return }

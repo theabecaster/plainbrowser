@@ -360,6 +360,8 @@ import UIKit
         browser.presentGallery(source: "test")
         let ground = try #require(browser.tabsUI.switcherGround)
         #expect(ground.backgroundColor == Paper.privateBackground)
+        // UIKit hands a new view its traits with the next layout.
+        ground.updateTraitsIfNeeded()
         #expect(ground.traitCollection.userInterfaceStyle == .dark, "Pine itself, not its light step")
         await world.landSwitcher(at: .gallery)
         browser.galleryOpenTab(world.first)

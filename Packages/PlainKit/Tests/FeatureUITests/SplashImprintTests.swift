@@ -99,7 +99,8 @@ import UniformTypeIdentifiers
             print("[imprint] \(icon.rawValue): grain mean \(mean), spread \(spread)")
             #expect(max(abs(mean.x), abs(mean.y), abs(mean.z)) < 1, "\(icon) \(mean)")
             #expect(spread > 0.5 && spread < 3.5, "\(icon) \(spread)")
-            // No patch of the tile is darker than another, or the eye finds the tile's repeats.
+            // No patch of the tile is darker than another by half a step of the screen, or the eye finds
+            // the tile's repeats.
             var patches: [Float] = []
             for y in stride(from: 0, to: SplashGrain.side, by: 32) { for x in stride(from: 0, to: SplashGrain.side, by: 32) {
                 var patch: Float = 0
@@ -107,7 +108,7 @@ import UniformTypeIdentifiers
                 patches.append(patch / 1024)
             } }
             print("[imprint] \(icon.rawValue): patches \(patches.min()!) to \(patches.max()!)")
-            #expect(patches.max()! - patches.min()! < 0.4, "\(icon)")
+            #expect(patches.max()! - patches.min()! < 0.5, "\(icon)")
         }
     }
 

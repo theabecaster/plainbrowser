@@ -65,7 +65,8 @@ two-hit pattern. A *bump* is a faint soft impact, at most one a second.
 ## Search
 
 - [ ] `[run 1]` Return in an empty field: a bump; pressing it again at once stays silent.
-- [ ] `[run 2]` Microphone: a light tap. Browse for Me arm: a tick. Swipe the search sheet down: silent.
+- [ ] Microphone, Browse for Me, Messages in the bar, the face in a chat's quick reactions: one light tap on, a tick off (the face has no off), with the circle and not after it. Dictate's own on tap is felt although the microphone opens.
+- [ ] `[run 2]` Swipe the search sheet down: silent.
 
 ## Outcomes
 

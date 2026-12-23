@@ -320,8 +320,9 @@ Columns: interaction | haptic | exact moment | strength | where (file, function)
 | Tap a suggestion, favorite tile, history row | none: it opens | — | — | `BVC.swift` `open(_ pick:)` | A |
 | "Copied link" row: paste-and-go with no URL on the pasteboard | keep `.nothingThere` | — | soft | `BVC+AddressFocus.swift` `handleFocusPick` | A |
 | The field's Copy glyph (page's own address) | keep `.success` (via `copyPageAddress`) | on the tap, with the glyph's check | success | `AddressPill` `onCopy` | A, K |
-| Microphone: start / stop dictation | keep `.tap` (A lane). Starting the microphone is a commit with a small glyph change. iOS then mutes haptics while recording (rule 11), so stop rarely plays. Fine | on the tap | light | A `BVC+SearchSheet.swift` `toggleDictation` | A |
-| Browse for Me arm / disarm in the field | keep `.selection` (A lane): a toggle | on the tap | tick | A `toggleBrowseArmed` | A |
+| Microphone: start / stop dictation | start `.tap`, stop `.selection`, from the button's circle (owner, 2026-12-22). iOS mutes haptics while recording (rule 11): the start's plays 0.09 s after the tap, most likely before the microphone is open; the stop's may not play | as the circle's edge passes the glyph's | light / tick | `DesignSystem/OnCircle.swift` | on-circle |
+| Browse for Me arm / disarm in the field | arm `.tap`, disarm `.selection`, from the button's circle | as the circle's edge passes the glyph's | light / tick | `DesignSystem/OnCircle.swift` | on-circle |
+| Messages in a bar: opens / closes | **add** `.tap` / `.selection`, from the button's circle; none when Messages comes or goes any other way, or where it covers the button (a phone) | as the circle's edge passes the glyph's | light / tick | `DesignSystem/OnCircle.swift` | on-circle |
 | Swipe the search sheet down to close | **change** in A: remove `Haptic.selection.play()` on collapse. Sheets close silently (system parity, rule 1) | — | — | A `BVC+SearchSheet.swift` pan `.ended` | A. Ask A to drop it before merge, or remove in Phase 4 |
 | Edit Favorites (menu) | none: sheet | — | — | `ShellUI/SearchSheet.swift` | A |
 | Favorite tile long press | none of ours: context menu | — | system | `SearchSheet.swift` | A, S |
@@ -524,6 +525,7 @@ Columns: interaction | haptic | exact moment | strength | where (file, function)
 | Bubble zooming into the viewer, the viewer's swipe down and its close, the carousel, the grid opening | none: the motion says it (ui-motion §4.1 rule 7, §4.5) | — | — | `MediaViewerController`, `ChatMediaView` | media-ui |
 | The + menu, the pickers, Quick Look, the message menu | none: system controls keep their own (rule 7) | — | system | `ChatComposerView`, `ChatAttachmentPicking` | media-ui |
 | Double tap: the quick reactions, a pick | none: a tap whose result shows on screen (rule 1) | — | — | `ChatTapbackView` | media-ui |
+| The face at the end of the quick reactions | **add** `.tap`, from the button's circle; none when the message menu opens the emoji keyboard | as the circle's edge passes the glyph's | light | `DesignSystem/OnCircle.swift` | on-circle |
 
 ### 4.13 Counts
 

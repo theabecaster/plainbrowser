@@ -128,6 +128,7 @@ final class ButtonBar: UIView {
             button.accessibilityIdentifier = kind.identifier
             button.isEnabled = false
             if kind == .messages {
+                button.turnsOn = true
                 button.configurationUpdateHandler = { button in ButtonBar.applyGlassButtonLook(button) }
             }
             // The glyphs keep their size at every text size: a long press shows them large, each
@@ -502,8 +503,8 @@ final class ButtonBar: UIView {
         button(kind).accessibilityValue = value
     }
 
-    /// The Messages button's face: bubbles, filled in the accent while Messages is on screen
-    /// (`ControlRules.messagesButtonSelected`); its red dot while something is unread, and
+    /// The Messages button's face: bubbles, in the accent's circle while Messages is on screen
+    /// (`ControlRules.messagesButtonSelected`, `OnCircle`); its red dot while something is unread, and
     /// VoiceOver's value ("3 unread").
     func setMessages(selected: Bool, unread: MessagesUnread) {
         guard let button = buttons[.messages] as? BarButton else { return }
@@ -537,12 +538,6 @@ final class ButtonBar: UIView {
             if isPrivate {
                 // Over a white page the glass still drew the glyphs dark on Pine.
                 button.configurationUpdateHandler = { [weak self] button in
-                    if (button as? BarButton)?.isActive == true {
-                        // Messages on screen: the private accent (Pine's ink), as the pill's selected glyph.
-                        button.configuration?.baseForegroundColor = Palette.privateAccent
-                        button.configuration?.imageColorTransformer = nil
-                        return
-                    }
                     guard self?.keepsDimmedGlyphReadable == true else {
                         button.configuration?.baseForegroundColor = button.isEnabled ? Palette.privateGlyph : UIColor(white: 1, alpha: 0.45)
                         button.configuration?.imageColorTransformer = nil
@@ -557,8 +552,7 @@ final class ButtonBar: UIView {
             } else if isBare {
                 // Bare, on the band: ink, and the system's disabled weight of it when dimmed.
                 button.configurationUpdateHandler = { button in
-                    let active = (button as? BarButton)?.isActive == true
-                    button.configuration?.baseForegroundColor = active ? Palette.accentOnGlass : button.isEnabled ? Palette.ink : Palette.inkDisabled
+                    button.configuration?.baseForegroundColor = button.isEnabled ? Palette.ink : Palette.inkDisabled
                     button.configuration?.imageColorTransformer = nil
                 }
             } else {
@@ -568,11 +562,10 @@ final class ButtonBar: UIView {
         }
     }
 
-    /// The glass's own tint, or the accent while Messages is on screen.
+    /// The glass's own tint.
     private static func applyGlassButtonLook(_ button: UIButton) {
         guard var configuration = button.configuration else { return }
-        let active = (button as? BarButton)?.isActive == true
-        configuration.baseForegroundColor = active ? Palette.accentOnGlass : nil
+        configuration.baseForegroundColor = nil
         configuration.imageColorTransformer = nil
         button.configuration = configuration
     }
@@ -598,28 +591,142 @@ final class ButtonBar: UIView {
     }
 }
 
+extension BarButton {
+    /// Messages in the Duo's vertical bar: the same button as in Plain's own bars, as its item's
+    /// custom view. The system draws the capsule around it; the glyph takes the bar's ink, and grows
+    /// with the text as its neighbours there do. The view has the size of the system's own buttons,
+    /// so the capsule and every place in it stay as they were; the disc and the target reach past it.
+    static func forVerticalBar() -> BarButton {
+        var configuration = UIButton.Configuration.plain()
+        configuration.image = UIImage(glyph: .messages)
+        configuration.preferredSymbolConfigurationForImage = messagesSymbolConfiguration
+        configuration.contentInsets = .zero
+        configuration.baseForegroundColor = .label
+        let button = BarButton(configuration: configuration)
+        button.turnsOn = true
+        button.accessibilityLabel = PageButton.messages.title
+        button.accessibilityIdentifier = PageButton.messages.identifier
+        LargeContent.show(button, title: PageButton.messages.title, image: configuration.image)
+        Pointer.highlight(button, .circle)
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.widthAnchor.constraint(equalToConstant: systemButtonSide).isActive = true
+        button.heightAnchor.constraint(equalToConstant: systemButtonSide).isActive = true
+        button.isInSystemBar = true
+        button.applyTextSize()
+        button.registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (button: BarButton, _) in button.applyTextSize() }
+        return button
+    }
+
+    /// A button's side in the system's vertical bar (iOS 27.2: 38 pt in a slot of 48; a larger view
+    /// makes its slot, and the capsule, as much longer).
+    private static let systemButtonSide: CGFloat = 38
+
+    /// The system's bar draws its symbols by the text size, up to Extra Extra Large and no further.
+    private func applyTextSize() {
+        let size = UIFontMetrics(forTextStyle: .body).scaledValue(for: 17, compatibleWith: traitCollection)
+        glyphSize = min(max(size.rounded(), 17), 21)
+    }
+}
+
 /// A bar button whose long-press menu (Tabs, New Tab, Back and Forward) lifts only the button's own
 /// round slot of glass, on the ground the bar's glass shows (Paper, or Pine in a private tab).
 /// Left to UIKit, the lift took a blurred rectangle with the soft glow under the glass
 /// (`ChromeScrim`) in it.
 final class BarButton: MenuReportingButton {
     /// The private tint's ground in place of Paper (`ButtonBar.setPrivate`).
-    var isPrivate = false
+    var isPrivate = false { didSet { onCircle?.onColor = onColor } }
     /// Messages' unread dot (`ButtonBar.setMessages`), made the first time it shows.
     private var dot: UnreadDot?
-    /// Messages is on screen: the glyph in the accent (`ButtonBar.setMessages`).
-    var isActive = false
-    /// Guards against re-entrant runs when `configurationUpdateHandler` is applied synchronously.
-    private var isApplyingConfigurationHandler = false
+    /// Messages: a tap turns it on or off.
+    var turnsOn = false
+    /// In the system's vertical bar (`forVerticalBar`).
+    fileprivate var isInSystemBar = false
+    /// Messages' symbol size.
+    fileprivate var glyphSize: CGFloat = 17 {
+        didSet {
+            guard glyphSize != oldValue else { return }
+            configuration?.preferredSymbolConfigurationForImage = Self.messagesSymbol(glyphSize)
+            sizeCircle()
+            setNeedsLayout()
+        }
+    }
+    /// Messages on screen: the circle, made at the first press or turn. The button's own image
+    /// stays the outline in every state; the circle covers it where it has come.
+    private(set) var onCircle: OnCircle?
+    private var onColor: UIColor { isPrivate ? Palette.privateAccent : Palette.accentOnGlass }
 
-    /// Runs `configurationUpdateHandler` synchronously when `isActive` or `isPrivate` changes so
-    /// `configuration` updates immediately rather than waiting for UIKit's next update pass (where
-    /// UIKit invokes `configurationUpdateHandler` once after `updateConfiguration()`).
-    func applyConfigurationHandler() {
-        guard !isApplyingConfigurationHandler, let handler = configurationUpdateHandler else { return }
-        isApplyingConfigurationHandler = true
-        defer { isApplyingConfigurationHandler = false }
-        handler(self)
+    /// The button's bounds, a whole target at the least where the system's bar gives it less.
+    private var target: CGRect {
+        guard isInSystemBar else { return bounds }
+        return bounds.insetBy(dx: min(0, (bounds.width - Metrics.tapTarget) / 2), dy: min(0, (bounds.height - Metrics.tapTarget) / 2))
+    }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        super.point(inside: point, with: event) || target.contains(point)
+    }
+
+    override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        if turnsOn { makeCircle()?.pressed(touch) }
+        return super.beginTracking(touch, with: event)
+    }
+
+    override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
+        onCircle?.pressEnded()
+        super.endTracking(touch, with: event)
+    }
+
+    override func cancelTracking(with event: UIEvent?) {
+        onCircle?.pressCancelled()
+        super.cancelTracking(with: event)
+    }
+
+    override func accessibilityActivate() -> Bool {
+        if turnsOn, UIAccessibility.isVoiceOverRunning { makeCircle()?.pressed(at: nil, isFelt: true) }
+        return super.accessibilityActivate()
+    }
+
+    private func setOn(_ on: Bool) {
+        guard on != (onCircle?.isOn ?? false) else { return }
+        makeCircle()?.setOn(on, animated: alpha > 0)
+    }
+
+    private func makeCircle() -> OnCircle? {
+        if let onCircle { return onCircle }
+        guard let imageView else { return nil }
+        let circle = OnCircle(outline: imageView)
+        circle.setImages(off: UIImage(glyph: .messages), on: UIImage(glyph: .messagesShown))
+        circle.onColor = onColor
+        onCircle = circle
+        sizeCircle()
+        UIView.performWithoutAnimation {
+            addSubview(circle)
+            if let dot { bringSubviewToFront(dot) }
+            setNeedsLayout()
+            layoutIfNeeded()
+        }
+        return circle
+    }
+
+    private func sizeCircle() {
+        guard let onCircle else { return }
+        let symbol = Self.messagesSymbol(glyphSize)
+        onCircle.symbolConfiguration = symbol
+        onCircle.glyphOffset = Self.offset(of: UIImage(glyph: .messagesShown), onto: UIImage(glyph: .messages), symbol)
+        // Two bubbles are wide: on, they come down to about the width of Tabs beside them, a little
+        // further where the text size makes them larger than the disc has room for.
+        onCircle.onScale = 0.8 - 0.02 * (glyphSize - 17)
+    }
+
+    /// How far down the filled glyph moves so its baseline is the outline's: the two images are
+    /// centered, and the filled one is taller.
+    private static func offset(of filled: UIImage?, onto outline: UIImage?, _ symbol: UIImage.SymbolConfiguration) -> CGFloat {
+        func baseline(_ image: UIImage?) -> CGFloat? {
+            guard let image = image?.applyingSymbolConfiguration(symbol),
+                  let up = image.baselineOffsetFromBottom else { return nil }
+            return image.size.height / 2 - up
+        }
+        guard let filled = baseline(filled), let outline = baseline(outline) else { return 0 }
+        return outline - filled
     }
 
     /// A button whose hold opens a menu (Back with history, Forward, Tabs, New Tab) has no
@@ -644,21 +751,23 @@ final class BarButton: MenuReportingButton {
     }
 
     /// The Messages glyph's symbol configuration: two bubbles are wider than the other bar glyphs,
-    /// so a step smaller keeps every row balanced.
-    static let messagesSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 17, weight: .medium)
+    /// so a step smaller keeps every row balanced. The scale is a button's own default, said here so
+    /// the circle's glyph, drawn outside the button, is the same size.
+    static let messagesSymbolConfiguration = messagesSymbol(17)
+    private static func messagesSymbol(_ size: CGFloat) -> UIImage.SymbolConfiguration {
+        UIImage.SymbolConfiguration(pointSize: size, weight: .medium, scale: .large)
+    }
 
-    /// Draws Messages' face on this button: bubbles (filled in the accent while selected), unread
-    /// red dot, large-content image and VoiceOver value ("3 unread").
+    /// Its disc is its whole target: a bar has no field's edge to keep clear of, and the wide glyph
+    /// needs the room (owner, 2026-12-22: "the circle is also too small").
+    static let messagesDisc = Metrics.tapTarget
+
+    /// Draws Messages' face on this button: the outline bubbles, or the accent's circle with the
+    /// filled ones while Messages is on screen; the unread red dot, the large-content image and
+    /// VoiceOver's value ("3 unread").
     func applyMessagesFace(selected: Bool, unread: MessagesUnread) {
-        let activeChanged = isActive != selected
-        if activeChanged { isActive = selected }
-        let image = UIImage(glyph: selected ? .messagesShown : .messages)
-        if configuration?.image != image { configuration?.image = image }
-        LargeContent.set(self, title: PageButton.messages.title, image: image)
-        if activeChanged {
-            setNeedsUpdateConfiguration()
-            applyConfigurationHandler()
-        }
+        LargeContent.set(self, title: PageButton.messages.title, image: UIImage(glyph: selected ? .messagesShown : .messages))
+        setOn(selected)
         let traits: UIAccessibilityTraits = selected ? [.button, .selected] : .button
         if accessibilityTraits != traits { accessibilityTraits = traits }
         setDot(unread.showsDot && !selected)
@@ -679,6 +788,12 @@ final class BarButton: MenuReportingButton {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        if let onCircle {
+            if onCircle.frame != target { onCircle.frame = target }
+            onCircle.discSide = min(Self.messagesDisc, target.width, target.height)
+            onCircle.setNeedsLayout()
+            onCircle.layoutIfNeeded()
+        }
         if let dot, let image = imageView { UnreadDot.place(dot, on: image.frame, in: self) }
     }
 

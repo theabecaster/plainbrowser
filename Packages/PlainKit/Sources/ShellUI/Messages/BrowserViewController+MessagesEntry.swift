@@ -97,41 +97,52 @@ extension BrowserViewController {
     /// drawn again on every change of it (`sideRequestDidChange`). Cheap: each view acts only on
     /// a change.
     func applyMessagesEntry() {
-        // Under the full-screen Messages surface the bar is out of sight: its glyph and dots
-        // change at once. Animated there, the fades never ended (a conversation read on a phone:
-        // UIKit kept their animation states open, and a UI test waited 60 s a step for them).
+        if let item = barItems[.messages] { applyVerticalMessages(item) }
+        // Under the full-screen Messages surface Plain's own bar is out of sight: its glyph and
+        // dots change at once. Animated there, the fades never ended (a conversation read on a
+        // phone: UIKit kept their animation states open, and a UI test waited 60 s a step for
+        // them). The Duo's vertical bar stays in sight beside it, and turns above.
         if isMessagesSurfaceOpen, UIView.areAnimationsEnabled {
-            return UIView.performWithoutAnimation(applyMessagesEntry)
+            UIView.performWithoutAnimation(applyOwnMessagesFaces)
+        } else {
+            applyOwnMessagesFaces()
         }
+    }
+
+    private func applyOwnMessagesFaces() {
         let unread = MessagesUnreadWatch.unread
         pill.setMessages(.hidden, unread: unread)
-        let selected = rules.messagesButtonSelected
-        buttonBar.setMessages(selected: selected, unread: unread)
-        if let item = barItems[.messages] {
-            // Messages overflows with its neighbours, except while it fills the window: there it is
-            // the way back, and the keyboard shortens the vertical bar, so More goes first (design
-            // lead, 2026-12-18). Never while someone types an address (owner, 2026-12-22).
-            var priority = item.visibilityPriority
-            priority = .high
-            if isMessagesSurfaceOpen { priority = .init(rawValue: priority.rawValue + 1) }
-            barGate.update(.priority(.messages), current: { item.visibilityPriority }, to: priority) { [weak self] in
-                item.visibilityPriority = $0
-                // The system's bar ranks its items as they are put in, not when a priority changes,
-                // and the same items set again count as no change: out, then in.
-                if let self, let items = toolbarItems, !items.isEmpty { setToolbarItems([], animated: false); setToolbarItems(items, animated: false) }
-            }
-            // The system bar's item keeps one image: selected is the system's own look
-            // (`isSelected`). Changing the item's image makes the bar rebuild its button, and the
-            // next tap, if it comes fast, is lost (measured 2026-12-09 on the Duo closed: with the
-            // image swapped, every second tap of a fast run did nothing; `isSelected` and the
-            // badge cost no tap). A symbol transition (`setSymbolImage`) loses it too.
-            // Through the bars' gate: never under a press or an open menu (`BarItemGate`).
-            barGate.update(.selected(.messages), current: { item.isSelected }, to: selected) { item.isSelected = $0 }
-            let dot = unread.showsDot && !selected
-            barGate.update(.badge(.messages), current: { item.badge != nil }, to: dot) { item.badge = $0 ? .indicator() : nil }
-            barGate.update(.value(.messages), current: { item.accessibilityValue }, to: unread.spoken) { item.accessibilityValue = $0 }
-        }
+        buttonBar.setMessages(selected: rules.messagesButtonSelected, unread: unread)
         sidePaneUI.controller?.setMessagesUnread(unread)
+    }
+
+    /// The Duo's vertical bar: the item holds Plain's own button (`BarButton.forVerticalBar`), so
+    /// its face is drawn at once, under a finger too. Only the item's own properties go through
+    /// the bars' gate: a system item whose image changes is rebuilt by the bar, and the next fast
+    /// tap is lost (measured 2026-12-09); nothing of the item changes with this button's face.
+    private func applyVerticalMessages(_ item: UIBarButtonItem) {
+        if let button = item.customView as? BarButton {
+            if button.isEnabled != item.isEnabled { button.isEnabled = item.isEnabled }
+            if button.isPrivate != showsPrivateMode { button.isPrivate = showsPrivateMode }
+            button.applyMessagesFace(selected: rules.messagesButtonSelected, unread: MessagesUnreadWatch.unread)
+        }
+        // The overflow menu's row wears a check mark. The same action, changed in place: a new one
+        // set on the item could have the bar build it again under a finger.
+        (item.menuRepresentation as? UIAction)?.state = rules.messagesButtonSelected ? .on : .off
+        // Messages overflows with its neighbours, except while it fills the window: there it is
+        // the way back, and the keyboard shortens the vertical bar, so More goes first (design
+        // lead, 2026-12-18). Never while someone types an address (owner, 2026-12-22).
+        // After the face: the button leaves the window and comes back, and a turn it already began
+        // goes on there (`OnCircle.didMoveToWindow`); one asked for while it is out has no motion.
+        var priority = item.visibilityPriority
+        priority = .high
+        if isMessagesSurfaceOpen { priority = .init(rawValue: priority.rawValue + 1) }
+        barGate.update(.priority(.messages), current: { item.visibilityPriority }, to: priority) { [weak self] in
+            item.visibilityPriority = $0
+            // The system's bar ranks its items as they are put in, not when a priority changes,
+            // and the same items set again count as no change: out, then in.
+            if let self, let items = toolbarItems, !items.isEmpty { setToolbarItems([], animated: false); setToolbarItems(items, animated: false) }
+        }
     }
 }
 

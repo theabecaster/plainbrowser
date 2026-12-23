@@ -118,7 +118,7 @@ These are the key facts from seven research reports, kept for builders. The plan
   - `UIViewController.preferredVerticalBarBehavior` (`.automatic/.disabled`).
   - `UIBarButtonItem.axisBehavior` (`.verticalPreferred`) and `visibilityPriority`.
   - `UIView.LayoutRegion.bar(onEdge:extent:)` with `view.layoutGuide(for:)`.
-  - An item with only a custom view never goes vertical.
+  - An item with only a custom view goes vertical when its `axisBehavior` is `.verticalPreferred`, and shares the capsule with the system's items (seen on iOS 27.2, 2026-12-23); by default it does not. Its slot is the view's height plus 10 pt: 38 pt, a system button's own side, keeps the capsule as it was. The bar draws its own symbols larger up to Extra Extra Large text; a custom view has to do so itself. Glass brightens the view's colors a little, as it does the system's.
 - **`UIHingeInteraction`:** for hinge-as-input only, never for layout.
 - **Size classes:** outer screen is compact/regular. Inner full-width is regular/regular. Inner in Split View is compact width. Pro Max in landscape is regular width with compact height.
 - **No device check:** there is no "is Duo" API and no posture value. Never use `UIScreen.main`, idiom or orientation for layout. Use `windowScene.displayLink(target:selector:)` (iOS 27).

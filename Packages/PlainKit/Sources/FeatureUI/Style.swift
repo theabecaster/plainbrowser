@@ -83,19 +83,19 @@ extension View {
 }
 
 extension EnvironmentValues {
-    /// The sheet speaks for private tabs (Search Tabs over the private list): Night instead of
+    /// The sheet speaks for private tabs (Search Tabs over the private list): Pine instead of
     /// Paper, drawn dark, as the private search sheet is (docs/ui-reference.md, "Private mode
     /// shows in the chrome itself"). The host sets the dark appearance, so ink and the keyboard
     /// follow.
-    @Entry var sheetIsNight = false
+    @Entry var sheetIsPrivate = false
 }
 
-/// The sheet's ground: Paper, or Night for a private sheet.
+/// The sheet's ground: Paper, or Pine for a private sheet.
 struct SheetGround: View {
-    @Environment(\.sheetIsNight) private var isNight
+    @Environment(\.sheetIsPrivate) private var isPrivate
 
     var body: some View {
-        if isNight { Color(uiColor: Palette.night) } else { PaperBackground() }
+        PaperBackground(private: isPrivate)
     }
 }
 
@@ -109,11 +109,11 @@ private struct PaperSheetModifier: ViewModifier {
 }
 
 private struct PaperRowsModifier: ViewModifier {
-    @Environment(\.sheetIsNight) private var isNight
+    @Environment(\.sheetIsPrivate) private var isPrivate
 
     func body(content: Content) -> some View {
         content
-            .listRowBackground(isNight ? Color(uiColor: Palette.nightLifted) : Style.card)
+            .listRowBackground(isPrivate ? Color(uiColor: Palette.pineLifted) : Style.card)
             .listRowSeparatorTint(Style.hairline)
             .listSectionSeparatorTint(Style.hairline)
     }
@@ -366,15 +366,15 @@ struct SheetSearchRow: View {
     var focus: FocusState<Bool>.Binding?
     /// The field's identifier (UI tests).
     var identifier: String?
-    @Environment(\.sheetIsNight) private var isNight
+    @Environment(\.sheetIsPrivate) private var isPrivate
 
     var body: some View {
         HStack(spacing: 6) {
-            // A private sheet's field carries the private mark in Horizon, as the private
+            // A private sheet's field carries the private mark in Pine's ink, as the private
             // address field does.
             Group {
-                if isNight {
-                    Image(systemName: "hand.raised.fill").foregroundStyle(Color(uiColor: Palette.horizon))
+                if isPrivate {
+                    Image(glyph: .privateMark).foregroundStyle(Color(uiColor: Palette.privateAccent))
                 } else {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                 }

@@ -10,8 +10,8 @@ import UIKit
 /// The texture is an opaque tile baked onto the Paper color, drawn by Core Animation as a pattern
 /// in the layer's background color: no extra layer, no blending, no offscreen pass, nothing per
 /// frame. Each tile (day, night) is generated once, off the main thread, the first time an
-/// appearance needs it, and kept: 256 KB each. Until it is ready, and whenever Increase Contrast
-/// or Reduce Transparency is on, the surface is the flat `Palette.background`, which the texture
+/// appearance needs it (Pine's once private is opened), and kept: 256 KB each. Until it is ready,
+/// and whenever Increase Contrast or Reduce Transparency is on, the surface is the flat `Palette.background`, which the texture
 /// averages to, so the change can't be seen.
 ///
 /// Never put it on web content and never animate it. Glass stays glass: the texture is for the
@@ -22,55 +22,67 @@ public enum Paper {
     /// tile is ready or Reduce Transparency changes.
     public static var background: UIColor { Surfaces.shared.current }
 
+    /// The ground of what is private: textured Pine drawn dark, `Palette.privateBackground`'s
+    /// light step in a light app. The same rules as `background`.
+    public static var privateBackground: UIColor { Surfaces.shared.currentPrivate }
+
     /// Made outside the main actor: a provider written in main-actor code is the main actor's, and
     /// Swift checks that on entry, before the thread guard below could run (b91's tilt crash shape).
-    nonisolated static func makeDynamicColor() -> UIColor {
+    nonisolated static func makeDynamicColor(private isPrivate: Bool = false) -> UIColor {
         UIColor { @Sendable traits in
             // UIKit resolves views' colors on the main thread; anywhere else, the flat color.
-            guard Thread.isMainThread else { return flat(for: traits) }
-            return MainActor.assumeIsolated { resolved(for: traits) }
+            guard Thread.isMainThread else { return flat(for: traits, private: isPrivate) }
+            return MainActor.assumeIsolated { resolved(for: traits, private: isPrivate) }
         }
     }
 
-    /// Gives `view` the textured Paper background and keeps it current.
-    public static func apply(to view: UIView) {
+    /// Gives `view` the textured Paper background, or private's Pine, and keeps it current.
+    public static func apply(to view: UIView, private isPrivate: Bool = false) {
         Surfaces.shared.add(view)
-        view.backgroundColor = background
+        view.backgroundColor = isPrivate ? privateBackground : background
     }
 
     /// Paper for these traits: the textured pattern when its tile is ready and texture is wanted,
     /// otherwise the flat color. Starts making the tile when it is missing.
-    public static func resolved(for traits: UITraitCollection) -> UIColor {
-        guard traits.accessibilityContrast != .high, !Surfaces.shared.reduceTransparency else { return flat(for: traits) }
-        let sheet: PaperTexture.Sheet = traits.userInterfaceStyle == .dark ? .night : .day
+    public static func resolved(for traits: UITraitCollection, private isPrivate: Bool = false) -> UIColor {
+        let flat = flat(for: traits, private: isPrivate), dark = traits.userInterfaceStyle == .dark
+        guard traits.accessibilityContrast != .high, !Surfaces.shared.reduceTransparency else { return flat }
+        // Private's light step is a strip behind the status bar: no sheet of its own.
+        if isPrivate, !dark { return flat }
+        let sheet: PaperTexture.Sheet = isPrivate ? .pine : dark ? .night : .day
         // A trait collection outside a window has no scale yet; every iPhone Plain runs on is 3x.
         let scale = traits.displayScale > 0 ? traits.displayScale : 3
-        return Tiles.shared.pattern(sheet, scale: scale) ?? flat(for: traits)
+        return Tiles.shared.pattern(sheet, scale: scale) ?? flat
     }
 
     /// The memory the generated tiles hold, in bytes.
     public static var tileBytes: Int { Tiles.shared.bytes }
 
-    private nonisolated static func flat(for traits: UITraitCollection) -> UIColor {
-        traits.userInterfaceStyle == .dark ? Flat.night : Flat.day
+    private nonisolated static func flat(for traits: UITraitCollection, private isPrivate: Bool) -> UIColor {
+        let dark = traits.userInterfaceStyle == .dark
+        return isPrivate ? (dark ? Flat.pine : Flat.pineDay) : (dark ? Flat.night : Flat.day)
     }
 
-    /// `Palette.background`'s two colors, readable from any thread.
+    /// `Palette.background`'s and `Palette.privateBackground`'s colors, readable from any thread.
     private nonisolated enum Flat {
         static let day = UIColor(red: 1, green: 246 / 255, blue: 230 / 255, alpha: 1)
         static let night = UIColor(red: 10 / 255, green: 33 / 255, blue: 51 / 255, alpha: 1)
+        static let pineDay = UIColor(red: 228 / 255, green: 234 / 255, blue: 229 / 255, alpha: 1)
+        static let pine = UIColor(red: 23 / 255, green: 54 / 255, blue: 46 / 255, alpha: 1)
     }
 }
 
 /// Paper behind a SwiftUI screen: `.background(PaperBackground())`. A plain UIKit view with
 /// `Paper.apply`, so SwiftUI draws the same tile the same way.
 public struct PaperBackground: UIViewRepresentable {
-    public init() {}
+    private let isPrivate: Bool
+
+    public init(private isPrivate: Bool = false) { self.isPrivate = isPrivate }
 
     public func makeUIView(context: Context) -> UIView {
         let view = UIView()
         view.isUserInteractionEnabled = false
-        Paper.apply(to: view)
+        Paper.apply(to: view, private: isPrivate)
         return view
     }
 
@@ -87,6 +99,7 @@ final class Surfaces {
     /// The dynamic color the views were given. A refresh swaps in a new one, so UIKit resolves it
     /// again, and only on views that still show the old one (not one since set to clear).
     private(set) var current = Paper.makeDynamicColor()
+    private(set) var currentPrivate = Paper.makeDynamicColor(private: true)
     private(set) var reduceTransparency = UIAccessibility.isReduceTransparencyEnabled
 
     private init() {
@@ -105,10 +118,15 @@ final class Surfaces {
     }
 
     func refresh() {
-        let old = current
+        let old = current, oldPrivate = currentPrivate
         current = Paper.makeDynamicColor()
-        for view in views.allObjects where view.backgroundColor === old {
-            view.backgroundColor = current
+        currentPrivate = Paper.makeDynamicColor(private: true)
+        for view in views.allObjects {
+            if view.backgroundColor === old {
+                view.backgroundColor = current
+            } else if view.backgroundColor === oldPrivate {
+                view.backgroundColor = currentPrivate
+            }
         }
     }
 }

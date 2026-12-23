@@ -57,6 +57,7 @@ extension BrowserViewController {
             let scrim = UIView(frame: view.bounds)
             scrim.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             scrim.backgroundColor = Palette.drawerScrim
+            scrim.setPrivateAccent(pill.isPrivateTint)
             scrim.alpha = 0
             scrim.accessibilityIdentifier = "sideTabs.scrim"
             scrim.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(sidebarScrimTapped)))

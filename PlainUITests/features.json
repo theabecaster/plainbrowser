@@ -293,6 +293,7 @@
         "PrivateModeTests",
         "PrivateLockTests",
         "PrivateWideTests",
+        "PrivateLookCaptureTests",
         "TabsTests/testPrivateTabLeavesNoHistory"
       ]
     },

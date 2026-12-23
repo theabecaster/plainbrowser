@@ -27,7 +27,7 @@ nonisolated public enum LinkMenuItem: String, Sendable, Equatable, CaseIterable 
     public var symbolName: String {
         switch self {
         case .openInNewTab: "plus.square.on.square"
-        case .openInPrivateTab: "hand.raised"
+        case .openInPrivateTab: "plain.private"
         case .openInBackground: "square.on.square.dashed"
         case .openInOtherPane: "rectangle.split.2x1"
         case .openInNewWindow: "macwindow.badge.plus"

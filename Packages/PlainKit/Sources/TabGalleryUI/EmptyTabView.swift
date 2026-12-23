@@ -55,7 +55,7 @@ public final class EmptyTabView: UIView {
         if animated, isOnScreen { Motion.crossfade(self, changes: changes) } else { changes() }
     }
 
-    /// An empty private tab: the screen is drawn dark on Night, and "Private" with the
+    /// An empty private tab: the screen is drawn dark on Pine, and "Private" with the
     /// private mark heads the sentence (docs/decisions.md, "Private mode you can't miss"). One
     /// background and one label's visibility change; nothing is laid out anew besides the title.
     public private(set) var isPrivate = false
@@ -63,18 +63,15 @@ public final class EmptyTabView: UIView {
     public func setPrivate(_ isPrivate: Bool) {
         guard isPrivate != self.isPrivate else { return }
         self.isPrivate = isPrivate
-        overrideUserInterfaceStyle = isPrivate ? .dark : .unspecified
-        if isPrivate {
-            backgroundColor = Palette.privateBackground
-        } else {
-            Paper.apply(to: self)
-        }
+        setPrivateLook(isPrivate)
+        Paper.apply(to: self, private: isPrivate)
         privateTitle.isHidden = !isPrivate
+        mark.isPrivate = isPrivate
         applyGlow()
     }
 
     /// The screen's flat ground for what continues beside it (the Duo outer screen's system
-    /// column, `VerticalBarGround`): the private Night, drawn dark. Nil on Paper, whose texture
+    /// column, `VerticalBarGround`): the private Pine, drawn dark. Nil on Paper, whose texture
     /// the column's own veil already is.
     public var groundColor: UIColor? {
         isPrivate ? Palette.privateBackground.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark)) : nil
@@ -159,7 +156,7 @@ public final class EmptyTabView: UIView {
     }
 
     public let mark = MarkView()
-    /// "Private" with the private mark, over the sentence of an empty private tab.
+    /// "Private", under the private mark and over the sentence of an empty private tab.
     private let privateTitle = UILabel()
     private let label = UILabel()
     private let button = UIButton(type: .system)
@@ -235,6 +232,7 @@ public final class EmptyTabView: UIView {
 
         var configuration = UIButton.Configuration.filled()
         configuration.baseBackgroundColor = Palette.accent
+        configuration.baseForegroundColor = Palette.onAccent
         configuration.cornerStyle = .capsule
         configuration.contentInsets = .init(top: Spacing.m, leading: Spacing.xl, bottom: Spacing.m, trailing: Spacing.xl)
         button.configuration = configuration
@@ -263,19 +261,9 @@ public final class EmptyTabView: UIView {
         shortcutRow.distribution = .fillEqually
         shortcutRow.spacing = Spacing.s
         shortcutRow.accessibilityIdentifier = "startShortcuts"
-        let title = NSMutableAttributedString()
-        let headline = UIFont.preferredFont(forTextStyle: .title3).withWeight(.semibold)
-        if let symbol = UIImage(systemName: "hand.raised.fill", withConfiguration: UIImage.SymbolConfiguration(font: headline, scale: .medium))?
-            .withTintColor(Palette.privateAccent, renderingMode: .alwaysOriginal) {
-            let attachment = NSTextAttachment(image: symbol)
-            attachment.bounds = CGRect(
-                x: 0, y: ((headline.capHeight - symbol.size.height) / 2).rounded(), width: symbol.size.width, height: symbol.size.height
-            )
-            title.append(NSAttributedString(attachment: attachment))
-            title.append(NSAttributedString(string: " "))
-        }
-        title.append(NSAttributedString(string: String(localized: "Private"), attributes: [.font: headline, .foregroundColor: Palette.textPrimary]))
-        privateTitle.attributedText = title
+        privateTitle.text = String(localized: "Private")
+        privateTitle.font = UIFont.preferredFont(forTextStyle: .title3).withWeight(.semibold)
+        privateTitle.textColor = Palette.textPrimary
         privateTitle.textAlignment = .center
         privateTitle.accessibilityLabel = String(localized: "Private")
         privateTitle.accessibilityTraits = .header
@@ -363,7 +351,7 @@ public final class EmptyTabView: UIView {
         shortcutRow.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for shortcut in shortcuts {
             var configuration = UIButton.Configuration.plain()
-            configuration.image = UIImage(systemName: shortcut.symbol)
+            configuration.image = UIImage(symbol: shortcut.symbol)
             configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body)
             configuration.imagePlacement = .top
             configuration.imagePadding = Spacing.xs
@@ -461,8 +449,8 @@ public final class EmptyTabView: UIView {
     /// the glow color at the bottom edge. The shell carries it under the system's vertical bar.
     public static let glowLocations: [NSNumber] = [0.35, 1]
 
-    /// The wash's colors. Private: the screen is drawn dark on Night, and the glow is a low
-    /// Horizon, the dawn before it breaks.
+    /// The wash's colors. Private: the screen is drawn dark on Pine, and the glow is Pine's
+    /// ink, low at the bottom.
     public static func glowColors(private isPrivate: Bool, traits: UITraitCollection) -> [CGColor] {
         let color = isPrivate ? Palette.privateGlow : Palette.startGlow.resolvedColor(with: traits)
         return [UIColor.clear.cgColor, color.cgColor]

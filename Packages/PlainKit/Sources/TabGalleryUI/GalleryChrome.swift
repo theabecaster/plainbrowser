@@ -166,7 +166,7 @@ final class GalleryBottomBar: UIView {
     @discardableResult
     func setMode(isPrivate: Bool, regularCount: Int, privateCount: Int) -> Bool {
         if isPrivate != modeSwitch.isPrivate {
-            // Over the private list the bar is the private chrome's Night, as the address bar is
+            // Over the private list the bar is the private chrome's Pine, as the address bar is
             // (design review: the blue-grey glass read as borrowed from the regular list).
             let effect = UIGlassEffect(style: .regular)
             effect.tintColor = isPrivate ? Palette.privateGlassTint : Palette.glassTintOnPaper
@@ -246,7 +246,7 @@ final class GalleryBottomBar: UIView {
 
 /// The switcher's two lists as one two-state control, Safari's "Private | N Tabs": Private on the
 /// leading side (Safari's order), each side named, with its count. The side shown sits on a
-/// filled capsule: Horizon for Private, light for Tabs, so the mode reads from across the room and
+/// filled capsule: Pine's ink for Private, light for Tabs, so the mode reads from across the room and
 /// the way back is the other word, one tap away (owner, 2026-11-27: "confusing how to turn off
 /// private mode"; NN/g: name the modes, show the active one, keep the exit labelled).
 ///
@@ -294,7 +294,7 @@ final class GalleryModeSwitch: UIView {
         tabsSide.accessibilityIdentifier = "galleryRegular"
         tabsSide.accessibilityLabel = String(localized: "Tabs")
         tabsSide.largeContentTitle = String(localized: "Tabs")
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitUserInterfaceStyle.self]) {
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitUserInterfaceStyle.self, PrivateLook.self]) {
             (view: GalleryModeSwitch, _) in view.applyTitles()
         }
         applyTitles()
@@ -317,7 +317,7 @@ final class GalleryModeSwitch: UIView {
         return (fittingWidth(showingCounts: showsCounts), fittingWidth(showingCounts: true)) != before
     }
 
-    /// The text of a side: ink on the filled capsule (Horizon, or the light Tabs one), light on
+    /// The text of a side: ink on the filled capsule (Pine's ink, or the light Tabs one), light on
     /// the gallery's dark glass.
     private func textColor(selected: Bool, privateSide isPrivateSide: Bool) -> UIColor {
         if selected { return isPrivateSide ? Palette.privateSelectionInk : Palette.galleryModeInk }
@@ -685,6 +685,7 @@ final class GalleryEmptyView: UIView {
         var configuration = UIButton.Configuration.filled()
         configuration.title = String(localized: "New Tab")
         configuration.baseBackgroundColor = Palette.accent
+        configuration.baseForegroundColor = Palette.onAccent
         configuration.cornerStyle = .capsule
         configuration.contentInsets = .init(top: Spacing.m, leading: Spacing.xl, bottom: Spacing.m, trailing: Spacing.xl)
         button.configuration = configuration
@@ -697,6 +698,7 @@ final class GalleryEmptyView: UIView {
 
     /// The sentence and button for regular or private tabs.
     func setPrivate(_ isPrivate: Bool) {
+        mark.isPrivate = isPrivate
         label.text = isPrivate
             ? String(localized: "Private tabs show up here, and Plain keeps no history of them.")
             : String(localized: "Your open tabs show up here.")

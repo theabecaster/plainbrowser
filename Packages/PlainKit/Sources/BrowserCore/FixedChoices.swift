@@ -1206,7 +1206,7 @@ public enum FixedChoices {
     public static let tabStripPlateSolid = true
     /// A flat tab's title in the strip (not on screen, a regular tab): the label's ink at this
     /// opacity, light and dark. One step over the system's secondary ink (0.6), which read faint
-    /// on the band, most in dark on its grey (design review, 2026-11-30). Dark matches Night's
+    /// on the band, most in dark on its grey (design review, 2026-11-30). Dark matches Pine's
     /// inactive title (`Palette.privateInactiveTitle`, 0.78), so the two modes scan alike.
     public static let tabStripFlatTitleInk: (light: CGFloat, dark: CGFloat) = (0.62, 0.78)
     /// The hairlines that tell flat tabs apart in the strip and the sidebar: between two flat
@@ -1246,15 +1246,17 @@ public enum FixedChoices {
     /// the bar's background "more translucent in the color it currently shows in each respective
     /// theme", "a better feel than the solid color". High enough that the column keeps the
     /// theme's hue and the system's status items their contrast over any page (a black page
-    /// under Paper, a white one under Deep Lagoon or Night); low enough that a white page
-    /// lightens the paper and a dark one deepens it.
-    public static let verticalBarVeil: (light: Double, dark: Double, night: Double) = (0.86, 0.86, 0.9)
+    /// under Paper, a white one under Deep Lagoon or Pine); low enough that a white page
+    /// lightens the paper and a dark one deepens it. Pine's is the densest: at 0.9 a white page
+    /// washed the column to a grey green beside the private capsule (measured (46,74,67) for
+    /// Pine's (23,54,46)), and private has to read as green paper at arm's length.
+    public static let verticalBarVeil: (light: Double, dark: Double, pine: Double) = (0.86, 0.86, 0.96)
     /// Beside the page the ground lets this much more of the page's color through, fading out
     /// over this width, so the page meets a short ramp rather than a hard step. Kept faint and
     /// narrow: at 28 pt and 30% it read as a shadow along the bar, a bevel (design review).
     public static let verticalBarSeam: (width: Double, bleed: Double) = (16, 0.12)
-    /// Beside the private start screen the same ramp starts at the start screen's own Night (all
-    /// of it) and eases into the column's lifted Night over the seam's width: a flat ground with
+    /// Beside the private start screen the same ramp starts at the start screen's own Pine (all
+    /// of it) and eases into the column's lifted Pine over the seam's width: a flat ground with
     /// nothing on it reads as one surface turning into the column, not as a shadow, where the
     /// page's faint bleed left a hard vertical line (start lane design review, 2026-11-30).
     public static let verticalBarStartSeamBleed: Double = 1
@@ -1621,7 +1623,7 @@ public enum FixedChoices {
     public static let tabsTipOpens = 2
     /// A private page in the phone bar's narrow pill keeps the word Private only while at least
     /// this many characters of the host fit beside it; with fewer the site would be unreadable
-    /// ("Private …com"), so the word gives its room to the host. The mark and the Night glass
+    /// ("Private …com"), so the word gives its room to the host. The mark and the Pine glass
     /// still say private (docs/research/phone-bar.md, design review round 3). The same floor holds
     /// the Page Appearance glyph in the narrow pill: the host is cut at its head first, and the
     /// glyph yields only when fewer characters than this would be left (2026-11-29: it came and
@@ -1895,7 +1897,7 @@ public enum FixedChoices {
     /// upper middle where the eye lands, leaving the lower part to the buttons in thumb reach.
     public static let privateLockMarkHeight: CGFloat = 0.36
     /// While the app is not active (the app switcher, Control Center, a call), a window showing
-    /// private tabs is covered with the private Night and the mark: the system's snapshot of the
+    /// private tabs is covered with the private Pine and the mark: the system's snapshot of the
     /// app shows nothing of them, locked or not.
     public static let privateCoverInSwitcher = true
     /// Search from Shortcuts, Siri and the widget uses the engine chosen in Settings, with no

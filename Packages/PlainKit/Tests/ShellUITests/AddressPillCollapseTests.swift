@@ -1543,10 +1543,10 @@ struct AddressPillCollapseTests {
         let url = try #require(URL(string: "http://localhost/"))
         let font = UIFont.preferredFont(forTextStyle: .body)
         for lead: PillLead in [.notSecure, .reader, .translated] {
-            for onNight in [false, true] {
-                let a = try #require(AddressPill.compactLeadText(for: url, lead: lead, font: font, onNight: onNight))
-                let b = try #require(AddressPill.compactLeadText(for: url, lead: lead, font: font, onNight: onNight))
-                #expect(a.isEqual(to: b), "two \(lead) texts of one host differ (night: \(onNight))")
+            for onPine in [false, true] {
+                let a = try #require(AddressPill.compactLeadText(for: url, lead: lead, font: font, onPine: onPine))
+                let b = try #require(AddressPill.compactLeadText(for: url, lead: lead, font: font, onPine: onPine))
+                #expect(a.isEqual(to: b), "two \(lead) texts of one host differ (night: \(onPine))")
             }
         }
     }

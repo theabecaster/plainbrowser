@@ -837,7 +837,7 @@ extension BrowserViewController {
 
     // MARK: Changing mode
 
-    /// The page area's picture before a change of mode (Night to paper or back), laid over the
+    /// The page area's picture before a change of mode (Pine to paper or back), laid over the
     /// page area to crossfade into what shows next (docs/ui-motion.md, "Crossfade or slide": a
     /// mode change keeps its place). Above the panes only: the chrome over it changes its own
     /// material on the same curve (`setPrivateChrome`), so the pill and the field that rise
@@ -925,18 +925,23 @@ extension BrowserViewController {
         // with a change rises from the pill in the new mode. On the long ease their glass and blur
         // kept the old mode's dark through the change and then switched in one frame; the pill's
         // glass set at once vanished while it rose (frame strips, 2026-12-07).
-        UIView.performWithoutAnimation { sheet.setPrivate(isPrivate) }
+        UIView.performWithoutAnimation {
+            sheet.setPrivate(isPrivate)
+            launchUI.frost.setPrivateAccent(isPrivate)
+        }
         Motion.animate(Motion.quick) { self.pill.setPrivate(isPrivate) }
         // The whole screen changes mode together: the material on the page area's crossfade.
         Motion.animate(Motion.modeChange) {
             self.duo.top.band.setPrivate(isPrivate)
             self.duo.strip?.setPrivate(isPrivate)
             self.duo.sidebar?.setPrivate(isPrivate)
+            self.duo.sidebarScrim?.setPrivateAccent(isPrivate)
             self.verticalBarGround.setPrivate(isPrivate)
             self.buttonBar.setPrivate(isPrivate)
+            for slot in self.panes.slots { slot.setPrivate(isPrivate) }
             self.tabsUI.toast.setPrivate(isPrivate)
             // The strip under the status bar too, so the whole screen says private, quietly.
-            self.view.backgroundColor = isPrivate ? Palette.privateBackground : Paper.background
+            self.view.backgroundColor = isPrivate ? Paper.privateBackground : Paper.background
         }
         // The tab lists swap to the mode's own tabs (one crossfade each, `reloadTabs`).
         reloadTabLists()

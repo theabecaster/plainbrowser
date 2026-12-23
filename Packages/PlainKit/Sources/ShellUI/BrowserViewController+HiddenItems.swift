@@ -351,7 +351,7 @@ final class HideItemsBar: UIView {
         effect.tintColor = isPrivate ? Palette.privateGlassTint : Palette.glassTint
         effect.isInteractive = true
         glass.effect = effect
-        overrideUserInterfaceStyle = isPrivate ? .dark : .unspecified
+        setPrivateLook(isPrivate)
     }
 
     /// Arrives as the arriving bar of a hand-over does (`galleryChromeArrive`: after the sheet

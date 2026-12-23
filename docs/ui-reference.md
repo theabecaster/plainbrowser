@@ -190,7 +190,7 @@ Every text field lays out on every screen Plain supports with the keyboard up
 Addresses and cards fill web forms with one tap (docs/decisions.md, "AutoFill for addresses and
 cards"; when each part shows: docs/state-rules.md, "AutoFill").
 
-- **The suggestions float over the keyboard's top edge** in one glass capsule (Paper; Night in a
+- **The suggestions float over the keyboard's top edge** in one glass capsule (Paper; Pine in a
   private tab), as wide as its content, centered, arriving and leaving as a toast does. Each is a
   glyph and a few words: the address glyph and the name ("Ada Lovelace"), the card glyph and
   "•••• 4242" (the brand before it with more than one card). More than fit scroll sideways. The
@@ -251,19 +251,20 @@ Every text field's Return says what it does and does it, as iOS users expect:
   Back and Forward in a capsule at the leading end (both slots kept; Forward hides in place), the
   pill in a fixed place, Messages and More in a capsule at the trailing end, the grabber inside the pill. About 17% of the height at rest, nothing while reading.
 - **A New Tab card:** an empty tab's card is its start screen in miniature (the mark, the sentence, the
-  Search button and shortcuts as the tab showed them), titled "New Tab", Night on a private one, with a
+  Search button and shortcuts as the tab showed them), titled "New Tab", Pine on a private one, with a
   neutral magnifier where a page's card has its site icon. In the strip and the sidebar its row is
   "New Tab" with the same magnifier on the tile (the private mark on a private one), never a blank
   tile or a globe.
-- **Tab cards carry a ×:** top-trailing in the title row, a 24 pt plate (ink veil; Night on private cards) inside a 44 pt target, a bold 10 pt glyph in secondary text. A tap closes the tab with the same lift-and-fade as the flick, and a soft haptic. The target never takes a lift or a sideways scroll: a drag that starts on it still lifts or scrolls. VoiceOver: "Close <title>", right after its card.
+- **Tab cards carry a ×:** top-trailing in the title row, a 24 pt plate (ink veil; Pine on private cards) inside a 44 pt target, a bold 10 pt glyph in secondary text. A tap closes the tab with the same lift-and-fade as the flick, and a soft haptic. The target never takes a lift or a sideways scroll: a drag that starts on it still lifts or scrolls. VoiceOver: "Close <title>", right after its card.
 
 
-- **Private mode shows in the chrome itself, never on the page:** Night glass (a warm graphite,
-  `Palette.night`) drawn dark on the pill and buttons, the private mark (`hand.raised.fill`, in
-  Horizon, `Palette.horizon`) and the word "Private" before the host, the mark in the field over a
-  dark keyboard and a Night search sheet, the empty private tab's start screen drawn dark on Night
-  with a low Horizon glow and titled "Private", and the "Private | Tabs" switch with the shown side
-  filled (Horizon with ink for Private). Never violet, never a colour alone: Night, the mark and
+- **Private mode shows in the chrome itself, never on the page:** Pine glass (deep green
+  paper, `Palette.pine`) drawn dark on the pill and buttons, the private mark (Plain's P with
+  its eye closed, `Glyph.privateMark`, in Pine's pale mint ink, `Palette.pineInk`) and the word "Private" before the host, the mark in the field over a
+  dark keyboard and a Pine search sheet, the empty private tab's start screen drawn dark on Pine
+  with a low glow of its ink, the big mark's window Pine with the eye closed, and titled "Private", and the "Private | Tabs" switch with the shown side
+  filled (Pine's ink, dark words on it, for Private). Never violet, brown or orange, never navy or
+  black (the dark app, a dark page), never a colour alone: Pine, the mark and
   the word say it together. The two sides are always named; the way out is the other word
   ("Tabs") or "Leave Private", which More holds on every private tab, a page too (owner D2 = B,
   2026-11-30: no Private label on the strip or the sidebar). Closing tabs never leaves private:
@@ -278,7 +279,7 @@ Every text field's Return says what it does and does it, as iOS users expect:
   tabs are"); the strip has none (owner, 2026-11-28: "keep the main interface clean"). Quiet ways in: the "+" long
   press, the tabs menu and More (New Private Tab), ⇧⌘N, a link's Open in Private Tab. Ways out:
   More's Leave Private, the "+" long press (New Tab), the switcher's Tabs side.
-  While private the strip, the band and the whole sidebar column are Night. A split shows one
+  While private the strip, the band and the whole sidebar column are Pine. A split shows one
   mode.
 - **Wide screens (the Duo's inner screen) follow Safari there:** one top bar under the status bar,
   Back and Forward at its leading end, the address in the middle (at most 560 pt), Tabs, New Tab
@@ -291,7 +292,7 @@ Every text field's Return says what it does and does it, as iOS users expect:
   after the pill with Right, the tabs slot's place; its long press the tabs menu), Back, Forward
   and a compact pill (36 pt of glass in the 44 pt row, subheadline text, a small Reload); no Tabs, "+" or More. The sidebar holds what left the bar: New Tab
   on its first row, then the tabs, then a footer under a hairline with the Private switch (a
-  filled hand on a Horizon tile while on), All Tabs (the switcher; its long press the tabs menu),
+  filled private mark on a tile of Pine's ink while on), All Tabs (the switcher; its long press the tabs menu),
   More (the page sheet, Settings inside) and Show Titles. It shows from the first tab, never
   coming or going as tabs open and close; the toggle hides it (the page takes the width back in
   the same spring) and a swipe in from its edge shows it again where the page has no history that way (with history the edge goes back or forward, as without the sidebar). Two tabs side by side are one entry, one entry's space everywhere (owner, 2026-12-01): one
@@ -318,7 +319,7 @@ Every text field's Return says what it does and does it, as iOS users expect:
   comes back; the strip collapses with the field, riding up on the band's edge and tucking under
   the row's band line (never a fade), and on a move up mid-page it comes back with the bar
   (the band's bottom moving with the page under the finger, a fixed header moving down with it);
-  the page moving on its own never brings it out mid-page. Private, the band, the host capsule, the strip and the sidebar are Night, drawn dark. The page's first line starts under the expanded band and slides under the glass. To
+  the page moving on its own never brings it out mid-page. Private, the band, the host capsule, the strip and the sidebar are Pine, drawn dark. The page's first line starts under the expanded band and slides under the glass. To
   type an address, the pill stays in the bar and the search sheet grows down from it, with Cancel
   beside the field. Chrome at rest: about 11% of the landscape inner screen with one tab, 17.5% with
   the strip at a page's top; 11% while reading.
@@ -421,7 +422,7 @@ Every text field's Return says what it does and does it, as iOS users expect:
   Content Viewer").
 - Corner radii of 6–10 pt for controls and chips. Grouped paper rows in sheets are exempt: they keep the system's inset-grouped radius (about 26 pt), the iOS look (lead's call, 2026-11-27). Liquid Glass only on floating controls, built with one shared helper.
 - **Messages wears the sheets' look** (`MessagesDesign`): a screen's title, a conversation's name included, in New York at the headline size; avatars a New York initial on the person's wash, the same wash in Messages and the Passport; one main button (Lagoon a step deeper, headline, capsule) for the one action of a screen, with Apple's own control for Continue with Apple; the search field the sheets' flat capsule; destructive rows in red.
-- **Sheet headers stay.** Every sheet's title and Done (and Back on a pushed screen) sit in a header pinned above the list (`sheetTitle` in `FeatureUI/Style.swift`), never in the system's bar, which hides on scroll at a compact height (the Duo's outer screen). Done sits in the trailing corner and Back in the leading one, lined up with the cards' edges (16 pt in, counting the safe area; the largest iPhones' lists take 20, so there the controls sit 4 pt nearer the edge); header controls are plain accent text or symbols, not glass, with Done in semibold. A list's search field is its first row and scrolls away with the rows; Search Tabs, whose field is the sheet's purpose, keeps it pinned under the header with the keyboard up. Over the private list Search Tabs is Night, drawn dark, as the private search sheet.
+- **Sheet headers stay.** Every sheet's title and Done (and Back on a pushed screen) sit in a header pinned above the list (`sheetTitle` in `FeatureUI/Style.swift`), never in the system's bar, which hides on scroll at a compact height (the Duo's outer screen). Done sits in the trailing corner and Back in the leading one, lined up with the cards' edges (16 pt in, counting the safe area; the largest iPhones' lists take 20, so there the controls sit 4 pt nearer the edge); header controls are plain accent text or symbols, not glass, with Done in semibold. A list's search field is its first row and scrolls away with the rows; Search Tabs, whose field is the sheet's purpose, keeps it pinned under the header with the keyboard up. Over the private list Search Tabs is Pine, drawn dark, as the private search sheet.
 - **Split: which pane has the focus.** The pane the bar acts on looks as it always does; the
   other one dims a little (a dark veil over its page: about 90% of a white page's brightness by
   day, a step stronger at night, `FixedChoices.paneUnfocusedDim`). No border. The dim is deliberately faint: both
@@ -509,7 +510,7 @@ Every text field's Return says what it does and does it, as iOS users expect:
   A post card's Open in App with no app: "No app opened this link." (docs/research/app-links.md).
 - An item captioned under its symbol uses the same short caption everywhere it shows (the page menu's rows and the start screen's shortcuts: "Private Tab", "Reopen Tab", "Archive"), with the full name for VoiceOver.
 - The same action has the same symbol everywhere: Copy Link is `link`, Share `square.and.arrow.up`, Close Tab `xmark`.
-- The private lock uses Safari's words: "Private Browsing is Locked", and a button that names what will ask: "Unlock with Face ID", "Unlock with Touch ID", "Unlock with Optic ID", or "Unlock" when only the passcode can (read on the device at lock time, never from the model). Its glyph is the system's: `faceid`, `touchid`, `opticid`, `lock.fill`. Its button is a Horizon capsule on Night, the private side's filled look (the switcher's Private side), not the Lagoon accent. docs/state-rules.md, "Private lock".
+- The private lock uses Safari's words: "Private Browsing is Locked", and a button that names what will ask: "Unlock with Face ID", "Unlock with Touch ID", "Unlock with Optic ID", or "Unlock" when only the passcode can (read on the device at lock time, never from the model). Its glyph is the system's: `faceid`, `touchid`, `opticid`, `lock.fill`. Its button is a capsule of Pine's ink on Pine, the private side's filled look (the switcher's Private side), not the Lagoon accent. docs/state-rules.md, "Private lock".
 
 ## iPad
 
@@ -536,7 +537,7 @@ Every text field's Return says what it does and does it, as iOS users expect:
   stays in the app. Links dropped on the strip or the sidebar open in new tabs.
 - **The lifted tab:** a tab held in the strip or the sidebar lifts as its own plate and nothing
   else: the plate's rounded shape (`Radius.large`), the system's lift and shadow following that
-  shape, on a solid fill of the list's ground (Paper, Deep Lagoon in dark mode, Night while
+  shape, on a solid fill of the list's ground (Paper, Deep Lagoon in dark mode, Pine while
   private), so it reads as one object held above any page. Never the cell's rectangle or its
   touch padding. The long-press menu lifts the same shape, the list opens a gap where the tab
   will land and ticks per place, and the drop or a cancel settles back into the plate's shape

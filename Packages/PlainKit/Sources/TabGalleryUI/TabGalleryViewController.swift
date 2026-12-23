@@ -88,7 +88,9 @@ public final class TabGalleryViewController: UIViewController {
     /// other side runs to the screen's edge, as the app switcher's cards do past the Dynamic
     /// Island in landscape (UX audit, 2026-11-27).
     private let cardClip = UIView()
-    private var isShowingPrivate = false
+    /// The list the ground is drawn for; nil before the first.
+    private var isShowingPrivate: Bool?
+    private let shade = GalleryShade(frame: .zero)
     /// The last tab just closed and the shell is taking the gallery away: no empty state meanwhile.
     private var isLeavingEmpty = false
     /// A swipe up on the empty space: back to the page.
@@ -167,7 +169,7 @@ public final class TabGalleryViewController: UIViewController {
         root.addSubview(backdrop)
         // Depth under the cards: the blur deepens toward the bottom, where the bar floats, so the
         // backdrop is not one flat slate and the bar's glyphs stand out.
-        let shade = GalleryShade(frame: root.bounds)
+        shade.frame = root.bounds
         shade.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         backdrop.contentView.addSubview(shade)
         view = root
@@ -733,11 +735,17 @@ public final class TabGalleryViewController: UIViewController {
 
     private func updateChrome() {
         let isPrivate = dataSource.isShowingPrivateTabs
-        // Private tabs: the same blur, tinted with Night.
-        let dim = isPrivate ? Palette.privateBackground.withAlphaComponent(0.7) : Palette.galleryDim
-        if backdrop.contentView.backgroundColor != dim || isShowingPrivate != isPrivate {
+        // Private tabs: Pine paper over the page, not a tinted blur (a white page behind it read
+        // as grey fog), and no shade: the paper is the ground.
+        if isShowingPrivate != isPrivate {
             isShowingPrivate = isPrivate
-            backdrop.contentView.backgroundColor = dim
+            view.setPrivateAccent(isPrivate)
+            if isPrivate {
+                Paper.apply(to: backdrop.contentView, private: true)
+            } else {
+                backdrop.contentView.backgroundColor = Palette.galleryDim
+            }
+            shade.isHidden = isPrivate
             emptyView.setPrivate(isPrivate)
         }
         // The switch names both lists with their counts; only a new digit count lays out again.

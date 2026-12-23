@@ -171,7 +171,7 @@ private struct PlaceMarkRow: ViewModifier {
     @Environment(\.placeMarkListWidth) private var listWidth
     @Environment(\.placeMarkViewport) private var viewport
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.sheetIsNight) private var isNight
+    @Environment(\.sheetIsPrivate) private var isPrivate
     @State private var tint: Double = 0
     @State private var scale: CGFloat = 1
     @State private var frame: CGRect = .zero
@@ -194,7 +194,7 @@ private struct PlaceMarkRow: ViewModifier {
                     .background(wash.padding(.horizontal, -Spacing.m).padding(.vertical, -Spacing.s)
                         .clipShape(.rect(cornerRadius: Radius.large)))
                     .scaleEffect(scale)
-                    .listRowBackground(isNight ? Color(uiColor: Palette.nightLifted) : Style.card)
+                    .listRowBackground(isPrivate ? Color(uiColor: Palette.pineLifted) : Style.card)
                     .listRowSeparatorTint(Style.hairline)
                     .listSectionSeparatorTint(Style.hairline)
             } else {

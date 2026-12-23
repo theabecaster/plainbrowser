@@ -207,7 +207,7 @@ final class ShellToast: UIView {
         effect.tintColor = isPrivate ? Palette.privateGlassTint : Palette.glassTint
         effect.isInteractive = true
         glass.effect = effect
-        overrideUserInterfaceStyle = isPrivate ? .dark : .unspecified
+        setPrivateLook(isPrivate)
         glass.overrideUserInterfaceStyle = overrideUserInterfaceStyle
     }
 

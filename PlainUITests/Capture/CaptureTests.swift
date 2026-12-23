@@ -1260,7 +1260,7 @@ extension CaptureTests {
     }
 
     /// New Private Tab over a page, closed untouched (it stays: another mode), Tabs: its private
-    /// New Tab card on Night, then back into it.
+    /// New Tab card on Pine, then back into it.
     func testCapturePrivateNewTabCard() throws {
         try prepareEmptyTab()
         let app = emptyTabLaunch()
@@ -1544,7 +1544,7 @@ extension CaptureTests {
 // MARK: - PrivateBar (was PrivateBarCaptureTests)
 
 /// Screenshots of the phone bar in a private tab for design review (design review 2026-12-01):
-/// the pill's Reload on Night, "Private" with a short, a long and a not-secure host, the same
+/// the pill's Reload on Pine, "Private" with a short, a long and a not-secure host, the same
 /// beside the Page Appearance glyph in dark Plain, and Forward beside Back. A regular page
 /// first, for comparison. Not a test of behavior: it skips unless `PLAIN_CAPTURE=1` reaches the
 /// runner; the matrix rows give the screen, the orientation and the system appearance.

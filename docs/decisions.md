@@ -4092,6 +4092,8 @@ limits: docs/research/perf-pass-3.md.
 
 ## Private as a clear mode on wide screens, in Night and Horizon (2026-11-28)
 
+**Colour and mark superseded 2026-12-22** by "Private in Pine, with its own mark"; the mode's rules below stand.
+
 Owner, on TestFlight: "Private mode on regular phone screens and the Duo outer screen is great and
 clear. However it doesn't go very well for the inner Duo and iPad layouts: it mixes the private
 and regular tabs. It should be more like the outer screen, where it's a clear mode ... as well as
@@ -20457,3 +20459,59 @@ Owner: "the circle clips the icon", again on the next build "still too small"; w
   brings the text back.
 - **A longer text keeps the room it has** until it is edited or the field changes width: more room
   would move all of it in one frame.
+
+## Private in Pine, with its own mark (2026-12-22, private-look)
+
+Owner: "im not a big fan of the private orange color ... that brown is ugly, but something more fitting
+that does the job and has a more paper like feel to it, that shows still it's in private", "look at
+what we were trying to solve when we changed it so we dont undo it", "the logo for private is pretty
+slop too, make our own that makes sense with the use". Supersedes the colours and the hand of "Private
+as a clear mode on wide screens, in Night and Horizon" (2026-11-28); that entry's mode rules stand.
+
+- **What stays solved.** Private is unmistakable on every screen, the unfolded Duo and iPad above all.
+  No purple. Never mistaken for the dark app (navy) or a dark page (so not black). Never by colour
+  alone: the mark, the word "Private" and the named, filled switch side say it too.
+- **Pine: green paper, pale mint ink** (`Palette.pine` and its steps, values in Brand/identity.md). On
+  white the old graphite turned brown beside its orange. Green is the one dark colour the app did not
+  use: the dark app is navy, sites are black or grey, violet is other browsers' private mode. It is
+  green alone, so the focus rim ends in leaf green, not the regular rim's blue.
+- **One family, light enough to be green** (lead, 2026-12-22): the first Pine was so dark that the bar,
+  the sidebar and the start screen read as black. The band, the sidebar, the start screen, the lock, the
+  switcher and the page sheet are one ground; the address capsule is a step deeper; a card and the tab
+  on screen a step lighter. Measured on screen: ground (23,54,46), capsule on the Duo (24,46,40), the
+  tab on screen (33,72,61). The band's tint is solid: at 0.94 a white page washed it to (34,64,57) beside
+  the sidebar. The switcher's private side is paper too: a tinted blur over a white page
+  read as grey fog. The closed Duo's side bar keeps its translucent veil (owner), at 96% in private
+  (was 90%, which a white page washed to (46,74,67)).
+- **No blue inside private.** The loading line runs leaf green to mint with a white tip. `Palette.accent` and its steps, a press, a card and a filled button's words
+  follow a trait (`PrivateLook`, set with `setPrivateLook` where a surface turns private): mint on Pine,
+  Lagoon on Paper. A view that resolves one of them for a layer watches the trait too: in the dark app
+  going private changes neither light nor dark, and the ring round a new private tab stayed blue. What
+  dims the page behind the search sheet and the drawer is Pine's shade too, not navy. A control moved into
+  private is right without a line of its own. The system keyboard's blue key stays.
+- **The page sheet over a private page is Pine**, sheet and popover, so the dark app shows no navy there.
+  Settings, History and the other sheets stay regular: they are the app's, not the tab's.
+- **Contrast** (`InkContrastTests.testPineKeepsItsContrastOverAnyPage`), over a white and a black page,
+  light and dark app, with and without Increase Contrast: words and live glyphs (pure white: the glass
+  dims any other light glyph by a fifth under Increase Contrast) 10:1 or more, the mark
+  and "Private" 8:1 or more, a glyph that cannot act 4:1 or more.
+- **Paper.** What is solid in private carries the grain the regular paper has: a third tile
+  (`PaperTexture.Sheet.pine`, 256 KB, made off the main thread the first time private shows), drawn by
+  Core Animation as a pattern colour, nothing per frame. Flat under Increase Contrast and Reduce
+  Transparency. The bars and the search sheet stay glass and blur, as in regular; nothing is added over
+  a page.
+- **The mark: Plain's P with a closed eye in its window.** Plain isn't looking. The outline is the way
+  in, the filled one says private is on, and the eye opens to leave. The lid is two thirds of the bowl
+  with three short, thin lashes, at every size: without lashes it read as a smile, with thick ones as a
+  moustache at 13 pt; a slash over the closed eye was noise at 17 pt. The hand meant "stop" and was
+  every app's.
+- **The private start screen's big mark is the private one**: the paper P and its coral fold, Pine and the
+  closed eye in its window, no sunrise, and the title is the word alone. Before, three Ps stood under
+  each other. The empty private list and a private New Tab card show the same mark (`MarkView.isPrivate`:
+  layers built once per size, as the dawn's).
+- **One symbol asset** (`Symbols.xcassets` in DesignSystem, drawn by
+  `Brand/tools/gen_private_symbol.swift`): nine weights in three scales, so it sits on the baseline,
+  grows with Dynamic Type and works in menus and controls. Names that start with `plain.` load from it
+  (`UIImage(symbol:)`, `Glyph`). The widget extension carries it too, since the system draws a control's
+  symbol from there. An App Shortcut takes only a system symbol by name, so Shortcuts and Spotlight show
+  `sunglasses` (`eye.slash` is Hide in Plain).

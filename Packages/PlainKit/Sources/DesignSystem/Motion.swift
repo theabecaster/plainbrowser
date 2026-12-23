@@ -322,7 +322,7 @@ public enum Motion {
         return high
     }
 
-    /// A change of mode (into private or out of it): the whole screen turns Night to paper or
+    /// A change of mode (into private or out of it): the whole screen turns Pine to paper or
     /// back in one crossfade, nothing moving: the page area crossfades from its picture, the
     /// chrome's material and the root's ground ease with it (`modeChange`), and a tab list swaps
     /// its rows in it (docs/decisions.md, "Private mode you can't miss"; owner, 2026-12-07: "the

@@ -205,7 +205,7 @@ public enum HelpPlace: String, CaseIterable, Sendable, Codable, Hashable {
         case .pagePopups: "rectangle.on.rectangle.angled"
         case .pageDesktopSite: "desktopcomputer"
         case .tabsSwitcher: "square.on.square"
-        case .tabsPrivate: "hand.raised"
+        case .tabsPrivate: "plain.private"
         case .tabsArchived: "archivebox"
         case .tabsMenu: "arrow.uturn.backward"
         case .history: "clock"

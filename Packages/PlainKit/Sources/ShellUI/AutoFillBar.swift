@@ -93,7 +93,7 @@ final class AutoFillBar: UIView {
         effect.tintColor = isPrivate ? Palette.privateGlassTint : Palette.glassTint
         effect.isInteractive = true
         glass.effect = effect
-        overrideUserInterfaceStyle = isPrivate ? .dark : .unspecified
+        setPrivateLook(isPrivate)
     }
 
     func set(_ suggestions: [Suggestion]) {

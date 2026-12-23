@@ -569,7 +569,13 @@ extension BrowserViewController: GalleryHost {
     private func cardPicture(for id: TabID, top: CGFloat, size: CGSize? = nil) -> UIView {
         let size = size ?? webContainer.bounds.size
         let view = UIView(frame: CGRect(origin: .zero, size: size))
-        view.backgroundColor = Palette.surface
+        // A private page with no picture is Pine, as its card is.
+        if session.tabs.entry(id)?.isPrivate == true {
+            view.setPrivateLook(true)
+            Paper.apply(to: view, private: true)
+        } else {
+            view.backgroundColor = Palette.surface
+        }
         view.clipsToBounds = true
         let thumbnail = session.tabs.isEmpty(id) ? startPicture(for: id) : session.pool.thumbnails.cachedThumbnail(for: id)
         if let image = thumbnail ?? tabsUI.previews[id], image.size.width > 0 {
@@ -851,7 +857,7 @@ extension BrowserViewController: GalleryHost {
         if showsStart, !isEditingAddress, start.isReceded { start.setReceded(false, animated: true) }
         if showsStart {
             applyStartShortcuts()
-            // An empty private tab says what it is, on Night; with profiles, the
+            // An empty private tab says what it is, on Pine; with profiles, the
             // window's is named.
             start.setPrivate(showsPrivateMode)
             updateStartScreenMessage()
@@ -976,7 +982,7 @@ extension BrowserViewController: GalleryHost {
     func startShortcutItem(_ shortcut: StartShortcut) -> EmptyTabView.Shortcut {
         switch shortcut {
         case .privateTab:
-            EmptyTabView.Shortcut(id: "start.privateTab", title: String(localized: "Private Tab"), symbol: "hand.raised") {
+            EmptyTabView.Shortcut(id: "start.privateTab", title: String(localized: "Private Tab"), symbol: Glyph.privateBrowsing.rawValue) {
                 [weak self] in self?.openNewTab(private: true)
             }
         case .regularTab:
@@ -984,7 +990,7 @@ extension BrowserViewController: GalleryHost {
             // goes (UX audit item 26), with the switcher's word for the other side.
             EmptyTabView.Shortcut(
                 id: "start.regularTab", title: String(localized: "Leave Private"),
-                accessibilityLabel: String(localized: "Leave Private Browsing"), symbol: "hand.raised.slash"
+                accessibilityLabel: String(localized: "Leave Private Browsing"), symbol: Glyph.leavePrivate.rawValue
             ) {
                 [weak self] in self?.leavePrivate()
             }

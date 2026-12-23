@@ -31,8 +31,8 @@ import Testing
     /// One symbol, one meaning (docs/ui-motion.md §2.1): the hand is private browsing, never
     /// content blocking; Messages' bubbles are Messages', never Site Comments'.
     @Test func glyphsKeepTheirMeaning() {
-        #expect(HelpPlace.tabsPrivate.glyph == "hand.raised")
-        #expect(HelpPlace.pageContentBlocking.glyph != "hand.raised")
+        #expect(HelpPlace.tabsPrivate.glyph == "plain.private")
+        #expect(HelpPlace.pageContentBlocking.glyph != "plain.private")
         #expect(HelpPlace.pageComments.glyph != HelpPlace.messages.glyph)
         #expect(HelpPlace.messages.glyph == "bubble.left.and.bubble.right")
     }

@@ -60,7 +60,7 @@ final class ButtonBar: UIView {
     private(set) var buttons: [PageButton: UIButton] = [:]
     /// Beside the pill on the start screen: only the buttons that show, each a round glass slot.
     private(set) var isBesidePill = false
-    /// The phone bar: a dimmed glyph on the private (Night) glass is drawn in
+    /// The phone bar: a dimmed glyph on the private (Pine) glass is drawn in
     /// `Palette.privateGlyphDimmed`, whatever UIKit would dim it to. There a dimmed Back sits
     /// alone in its capsule and must still read as a chevron. Off in the top bar, as it was.
     var keepsDimmedGlyphReadable = false {
@@ -510,7 +510,7 @@ final class ButtonBar: UIView {
         button.applyMessagesFace(selected: selected, unread: unread)
     }
 
-    /// The glass tint: Paper, or Night while a private tab is on screen, drawn dark
+    /// The glass tint: Paper, or Pine while a private tab is on screen, drawn dark
     /// so the glyphs stay light on it (as the pill).
     func setPrivate(_ isPrivate: Bool) {
         self.isPrivate = isPrivate
@@ -529,16 +529,16 @@ final class ButtonBar: UIView {
         trailingGlass.effect = effect
         scrim.isPrivate = isPrivate
         for case let button as BarButton in buttons.values { button.isPrivate = isPrivate }
-        overrideUserInterfaceStyle = isPrivate ? .dark : .unspecified
+        setPrivateLook(isPrivate)
         // Glass picks its content's style from what is behind it unless told (AddressPill).
         glass.overrideUserInterfaceStyle = overrideUserInterfaceStyle
         trailingGlass.overrideUserInterfaceStyle = overrideUserInterfaceStyle
         for button in buttons.values {
             if isPrivate {
-                // Over a white page the glass still drew the glyphs dark on Night.
+                // Over a white page the glass still drew the glyphs dark on Pine.
                 button.configurationUpdateHandler = { [weak self] button in
                     if (button as? BarButton)?.isActive == true {
-                        // Messages on screen: the private accent (Horizon), as the pill's selected glyph.
+                        // Messages on screen: the private accent (Pine's ink), as the pill's selected glyph.
                         button.configuration?.baseForegroundColor = Palette.privateAccent
                         button.configuration?.imageColorTransformer = nil
                         return
@@ -550,7 +550,7 @@ final class ButtonBar: UIView {
                     }
                     let color: UIColor = button.isEnabled ? Palette.privateGlyph : Palette.privateGlyphDimmed
                     button.configuration?.baseForegroundColor = color
-                    // A disabled button dims its color again on its own: on Night that left a
+                    // A disabled button dims its color again on its own: on Pine that left a
                     // lone Back as an empty capsule. The transformer has the last word.
                     button.configuration?.imageColorTransformer = UIConfigurationColorTransformer { _ in color }
                 }
@@ -599,7 +599,7 @@ final class ButtonBar: UIView {
 }
 
 /// A bar button whose long-press menu (Tabs, New Tab, Back and Forward) lifts only the button's own
-/// round slot of glass, on the ground the bar's glass shows (Paper, or Night in a private tab).
+/// round slot of glass, on the ground the bar's glass shows (Paper, or Pine in a private tab).
 /// Left to UIKit, the lift took a blurred rectangle with the soft glow under the glass
 /// (`ChromeScrim`) in it.
 final class BarButton: MenuReportingButton {

@@ -42,7 +42,7 @@ only one screen uses may stay a literal; when a second screen needs it, it moves
 
 | Meaning | Glyph | Symbol |
 |---|---|---|
-| Private browsing (action / state / leave) | `privateBrowsing`, `privateMark`, `leavePrivate` | `hand.raised`, `hand.raised.fill`, `hand.raised.slash` |
+| Private browsing (action / state / leave) | `privateBrowsing`, `privateMark`, `leavePrivate` | `plain.private`, `plain.private.fill`, `plain.private.leave` (Plain's own: the P with its eye closed; open to leave) |
 | Reply / replying (the composer's line) | `reply` | `arrowshape.turn.up.left` (`.fill` on the line) |
 | Copy, Copy Link, Share | `copy`, `copyLink`, `share` | `doc.on.doc`, `link`, `square.and.arrow.up` |
 | Save, Files | `save`, `files` | `square.and.arrow.down`, `folder` |
@@ -84,7 +84,9 @@ Rules:
 - **In Messages, clock means waiting to send and Coral means did not send.** No other delivery
   or status mark uses them. (History's clock and the progress bar's Coral tip are outside
   Messages and stay.)
-- **The hand is private browsing.** Never Block, never a content blocker.
+- **The P with a closed eye is private browsing** ("Plain isn't looking"). Never Block, never a content
+  blocker, never Hide. Plain's own symbols start with `plain.` and are drawn by
+  `Brand/tools/gen_private_symbol.swift`; load any symbol kept as a name with `UIImage(symbol:)`.
 
 ### 2.2 Sizes and weights
 
@@ -106,7 +108,7 @@ plates.
 - Weight follows the text. Only header controls, disclosure chevrons and plates go to
   semibold; nothing goes bold except a plate glyph at 12 pt or under (a tab card's ×).
 - **Rendering:** monochrome, tinted by role: accent for actions and row symbols, secondary ink
-  for status, Coral for failure, Horizon for private. Hierarchical only for a filled circle
+  for status, Coral for failure, Pine's ink for private. Hierarchical only for a filled circle
   button (`submit`, `dismiss`), so the circle reads lighter than its arrow. Palette only for
   `checked` sitting on a picture or an avatar (a white check on accent, as Photos does), so it
   reads on any image. Never multicolor.
@@ -180,7 +182,7 @@ kind fits, add one here with a reason, and a test in `MotionKindsTests` for the 
 | A Plain Team device card after Share or Not Now (`TeamDeviceCardView`) | the rows and buttons out on `stepFadeOut`, then the capsule in over `crossfadeDuration`; the bubble and the rows below close up on `content` | 0.08 s, then 0.2 s; the spring 0.32 s | The card folds where it is, nothing slides; Reduce Motion: the chat crossfades it all (`Motion.crossfade`) |
 | A place a Plain Team card opened (the arrival mark, `PlaceMark`, `placeMarkRow`) | the target into view on `content`, then the pulse above with `Palette.pressed` in on `quick` and fading on `content`; a target over 60% of the window wide keeps the tint and does not scale; a menu item (UIKit draws menus) takes the accent on its glyph while the menu is open | 1.04; 0.45 s rest first (`FixedChoices.helpPlaceSettle`) | Once, after the screen has settled; Reduce Motion: the tint alone (docs/decisions.md, "Plain Team's places") |
 | A moment the user earned: an account made, the Passport printed, the first friend | `Motion.celebrate` | spring 0.5 s, bounce 0.15 | The one bounce no flick drives; at most one per flow |
-| A change of mode: into Private and out (Night ⇄ paper) | `Motion.modeChange` (`modeChangeDuration`) | 0.35 s ease in and out, a crossfade | The whole screen at once: the page area from its picture, the chrome's material, the tab lists. A touch over Appearance's 0.3 s, since content changes too; the field opening with it rises inside it (2026-12-07) |
+| A change of mode: into Private and out (Pine ⇄ paper) | `Motion.modeChange` (`modeChangeDuration`) | 0.35 s ease in and out, a crossfade | The whole screen at once: the page area from its picture, the chrome's material, the tab lists. A touch over Appearance's 0.3 s, since content changes too; the field opening with it rises inside it (2026-12-07) |
 | Crossfading two contents in one place (a photo over an initial, a new text) | `Motion.crossfadeDuration` or `suggestionFade` | 0.2 s / 0.12 s linear | Opacities add to one; nothing dims to empty |
 | Reduce Motion, any move | `Motion.animate(_:crossfading:)`, SwiftUI `Motion.orCrossfade(_:)` | 0.2 s crossfade | One fallback everywhere |
 

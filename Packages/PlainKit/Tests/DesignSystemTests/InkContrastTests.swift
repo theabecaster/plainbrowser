@@ -68,7 +68,7 @@ final class InkContrastTests: XCTestCase {
     private func worstContrast(_ sheet: PaperTexture.Sheet, strength: Double) -> Double {
         let t = traits(sheet == .day ? .light : .dark)
         let ink = components(Palette.inkSecondary, t)
-        let glow = components(Palette.startGlow, t)
+        let glow = components(sheet == .pine ? Palette.privateGlow : Palette.startGlow, t)
         return boxMeans(sheet, strength: strength).map { paper in
             let ground = over(glow.rgb, alpha: glow.alpha, paper)
             return contrast(over(ink.rgb, alpha: ink.alpha, ground), ground)
@@ -107,16 +107,91 @@ final class InkContrastTests: XCTestCase {
         }
     }
 
-    /// The private start screen is drawn dark on its own paper, with the night's glow.
+    /// The private start screen is drawn dark on its own paper, with its own glow.
     func testSecondaryInkKeepsBodyContrastOnPrivatePaper() {
         let t = traits(.dark)
         let paper = components(Palette.privateBackground, t).rgb
-        let glow = components(Palette.startGlow, t)
+        let glow = components(Palette.privateGlow, t)
         let ink = components(Palette.inkSecondary, t)
         for ground in [paper, over(glow.rgb, alpha: glow.alpha, paper)] {
             let ratio = contrast(over(ink.rgb, alpha: ink.alpha, ground), ground)
             print("InkContrast private: \(String(format: "%.2f", ratio))")
             XCTAssertGreaterThanOrEqual(ratio, 4.5)
+        }
+    }
+
+    // MARK: Pine, the private look (docs/decisions.md, "Private in Pine, with its own mark")
+
+    /// The private chrome over a white and a black page, in the light and the dark app, with and
+    /// without Increase Contrast: words and live glyphs 10:1, the mark and "Private" 8:1, a glyph
+    /// that cannot act 4:1. The glass is modeled as its tint over the page.
+    func testPineKeepsItsContrastOverAnyPage() {
+        let pages: [RGB] = [(255, 255, 255), (0, 0, 0)]
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            for level in [UIAccessibilityContrast.normal, .high] {
+                let t = UITraitCollection { $0.userInterfaceStyle = style; $0.accessibilityContrast = level }
+                let floors = [10.0, 8.0, 7.0, 4.0]
+                for (surface, tint) in [
+                    ("glass", Palette.privateGlassTint), ("sheet", Palette.privateSheetTint), ("band", Palette.privateBandGlassTint),
+                ] {
+                    for page in pages {
+                        let ground = over(components(tint, t).rgb, alpha: components(tint, t).alpha, page)
+                        for ((name, color), least) in zip([
+                            ("glyph", Palette.privateGlyph), ("mark", Palette.privateAccent),
+                            ("inactive title", Palette.privateInactiveTitle), ("dimmed", Palette.privateGlyphDimmed),
+                        ], floors) {
+                            let ink = components(color, t)
+                            let ratio = contrast(over(ink.rgb, alpha: ink.alpha, ground), ground)
+                            print("InkContrast pine \(surface) \(style == .dark ? "dark" : "light") \(level == .high ? "high" : "normal") page \(Int(page.r)) \(name): \(String(format: "%.2f", ratio))")
+                            XCTAssertGreaterThanOrEqual(ratio, least, "\(name) on the \(surface), page \(page)")
+                        }
+                    }
+                }
+            }
+        }
+        let t = traits(.dark)
+        XCTAssertGreaterThanOrEqual(contrast(components(Palette.privateSelectionInk, t).rgb, components(Palette.privateSelection, t).rgb), 10)
+    }
+
+    /// Inside what is private the accent is Pine's ink, and nothing regular's blue comes along;
+    /// outside it stays Lagoon. Words on a filled button keep their contrast in both.
+    func testTheAccentFollowsThePrivateLook() {
+        let view = UIView(), child = UIView()
+        view.addSubview(child)
+        XCTAssertEqual(components(Palette.accent, view.traitCollection).rgb.b, 255, accuracy: 1)
+        view.setPrivateLook(true)
+        view.updateTraitsIfNeeded()
+        child.updateTraitsIfNeeded()
+        let t = child.traitCollection
+        XCTAssertEqual(t.userInterfaceStyle, .dark)
+        for color in [Palette.accent, Palette.accentOnGlass, Palette.accentOnPaper, Palette.pressed, Palette.surface, Palette.paperCard, Palette.onAccent] {
+            let c = components(color, t).rgb
+            XCTAssertTrue(c.g > c.r && c.g > c.b, "\(c)")
+        }
+        XCTAssertGreaterThanOrEqual(contrast(components(Palette.onAccent, t).rgb, components(Palette.accent, t).rgb), 10)
+        for ink in [Palette.accentOnPaper, Palette.ink, Palette.inkSecondary] {
+            let ground = components(Palette.paperCard, t).rgb, c = components(ink, t)
+            XCTAssertGreaterThanOrEqual(contrast(over(c.rgb, alpha: c.alpha, ground), ground), 4.5)
+        }
+        view.setPrivateLook(false)
+        view.updateTraitsIfNeeded()
+        XCTAssertFalse(view.traitCollection[PrivateLook.self])
+    }
+
+    /// Everything private is green: green leads red and blue in each color, so no brown, orange or
+    /// violet is left, and neither the focus rim nor the loading line ends in the regular one's blue. Live
+    /// glyphs and titles are white.
+    func testEverythingPrivateIsGreen() {
+        let colors = [
+            Palette.privateGlassTint, Palette.privateBandGlassTint, Palette.privateBarGround, Palette.privateBackground,
+            Palette.privateSheetTint, Palette.privateTabPlate, Palette.privateGlow, Palette.privateAccent,
+            Palette.privateSelection, Palette.privateSelectionInk, Palette.privatePullFill, Palette.privatePullRest,
+        ] + Palette.privateFocusRim + Palette.privateProgress.dropLast() + Palette.privatePullCycle + Palette.pineUnderside
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            for color in colors {
+                let c = components(color, traits(style)).rgb
+                XCTAssertTrue(c.g > c.r && c.g > c.b, "\(c)")
+            }
         }
     }
 }

@@ -67,7 +67,7 @@ final class PrivateLockUIState: Observable {
     }
 }
 
-/// Holds the shield; the status bar reads light on its Night.
+/// Holds the shield; the status bar reads light on its Pine.
 private final class PrivateShieldController: UIViewController {
     let shield: PrivateShield
     init(shield: PrivateShield) {
@@ -202,7 +202,7 @@ extension BrowserViewController {
         let tabCount = session.tabs.entries(private: true).count
         let change = { shield.set(look, biometry: self.privateLock.biometry, tabCount: tabCount) }
         if isNew, animated, look == .locked {
-            // Moving to private while locked: the Night is there at once (nothing private may
+            // Moving to private while locked: the Pine is there at once (nothing private may
             // show through), and the disc, the words and the buttons fade in on it. The cover is
             // never animated: it must be up before the snapshot.
             shield.alpha = 1

@@ -5,7 +5,7 @@ import UIKit
 #endif
 
 /// Plain's glyph set (docs/ui-motion.md, "Glyphs"): one symbol per meaning, every name a real
-/// SF Symbol, private browsing's hand never reused, and sizes that follow the text they sit in.
+/// symbol, private browsing's own mark never reused, and sizes that follow the text they sit in.
 final class GlyphTests: XCTestCase {
     /// Swift already refuses two cases with one raw value; this keeps the promise visible if the
     /// enum ever stops being `String`-backed.
@@ -14,10 +14,11 @@ final class GlyphTests: XCTestCase {
         XCTAssertEqual(Set(names).count, names.count)
     }
 
-    /// Private browsing owns the hand: Block and the content blocker never borrow it.
-    func testThePrivateHandMeansOnlyPrivate() {
-        let hands = Glyph.allCases.filter { $0.rawValue.hasPrefix("hand.raised") }
-        XCTAssertEqual(Set(hands), [.privateBrowsing, .privateMark, .leavePrivate])
+    /// Plain's own symbols mean private and nothing else, and the hand they replaced is gone.
+    func testPlainsOwnMarkMeansOnlyPrivate() {
+        let own = Glyph.allCases.filter { $0.rawValue.hasPrefix(Glyph.ownPrefix) }
+        XCTAssertEqual(Set(own), [.privateBrowsing, .privateMark, .leavePrivate])
+        XCTAssertFalse(Glyph.allCases.contains { $0.rawValue.hasPrefix("hand.raised") })
         XCTAssertEqual(Glyph.block.rawValue, "nosign")
     }
 
@@ -49,6 +50,27 @@ final class GlyphTests: XCTestCase {
         for glyph in Glyph.allCases {
             XCTAssertNotNil(UIImage(glyph: glyph), glyph.rawValue)
             XCTAssertNotNil(UIImage(glyph: glyph, size: .status), glyph.rawValue)
+        }
+    }
+
+    /// Plain's own symbols behave as the system's: symbol images that take a size, a weight and a
+    /// scale, and sit beside text at about the height of the hand they replaced.
+    @MainActor
+    func testPlainsOwnSymbolsScaleAsTheSystems() throws {
+        for glyph in [Glyph.privateBrowsing, .privateMark, .leavePrivate] {
+            for scale in [UIImage.SymbolScale.small, .medium, .large] {
+                for points: CGFloat in [11, 17, 28] {
+                    let configuration = UIImage.SymbolConfiguration(pointSize: points, weight: .regular, scale: scale)
+                    let own = try XCTUnwrap(UIImage(symbol: glyph.rawValue, withConfiguration: configuration))
+                    let system = try XCTUnwrap(UIImage(systemName: "hand.raised", withConfiguration: configuration))
+                    XCTAssertTrue(own.isSymbolImage)
+                    XCTAssertEqual(own.size.height, system.size.height, accuracy: system.size.height * 0.12, "\(glyph) \(points) \(scale.rawValue)")
+                    XCTAssertNotNil(own.baselineOffsetFromBottom)
+                }
+            }
+            let light = UIImage(symbol: glyph.rawValue, withConfiguration: UIImage.SymbolConfiguration(pointSize: 40, weight: .light))
+            let heavy = UIImage(symbol: glyph.rawValue, withConfiguration: UIImage.SymbolConfiguration(pointSize: 40, weight: .heavy))
+            XCTAssertNotEqual(light?.pngData(), heavy?.pngData(), "\(glyph): each weight is drawn")
         }
     }
 

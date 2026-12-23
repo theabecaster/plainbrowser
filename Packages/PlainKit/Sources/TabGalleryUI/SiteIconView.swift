@@ -155,8 +155,8 @@ final class SiteIconView: UIView {
             letter.text = nil
             // A New Tab (no address yet) is a search waiting to start: the magnifier, the start
             // screen's main action. A private tab keeps its mark.
-            let name = isPrivate ? "hand.raised" : isBlank ? "magnifyingglass" : "globe"
-            symbol.image = UIImage(systemName: name)
+            let name = isPrivate ? Glyph.privateBrowsing.rawValue : isBlank ? "magnifyingglass" : "globe"
+            symbol.image = UIImage(symbol: name)
         }
         letter.alpha = 1
         symbol.alpha = 1

@@ -15,7 +15,7 @@ import UIKit
 /// (docs/research/new-tab.md). Tap a tab to show it, long press for Open in Other Pane and Close
 /// Tab, drag to reorder. It shows one mode's tabs, the regular ones or the private ones, never
 /// both: the tab switcher's Private | Tabs moves between them (docs/research/private-mode-edges.md,
-/// revision 2: no switch on the row), and while private the band behind it is Night. It tucks
+/// revision 2: no switch on the row), and while private the band behind it is Pine. It tucks
 /// under the band with the bar; the host moves it.
 /// Two tabs side by side are one entry, as wide as two tabs (`SplitStripCell`,
 /// docs/research/split-tab-entry.md): it stays while another tab is on screen, a tap brings the
@@ -159,11 +159,11 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     private var closeMotion: CloseMotion?
     private var nextCloseMotionID: UInt64 = 0
 
-    /// The row's look follows the window's mode: the band behind it is Night while private
+    /// The row's look follows the window's mode: the band behind it is Pine while private
     /// (`TopBand.setPrivate`), and the tabs resolve their dark colors on it.
     public func setPrivate(_ isPrivate: Bool) {
         loadViewIfNeeded()
-        view.overrideUserInterfaceStyle = isPrivate ? .dark : .unspecified
+        view.setPrivateLook(isPrivate)
     }
 
     public init(dataSource: any SideTabsDataSource) {
@@ -1253,7 +1253,7 @@ enum StripLook {
     /// The lifted plate's fill: Paper's solid card (`FixedChoices.tabStripPlateSolid`), or the
     /// veil the sidebar's rows use.
     static func plateFill(private isPrivate: Bool) -> UIColor {
-        FixedChoices.tabStripPlateSolid ? Palette.surface : (isPrivate ? Palette.privateTabPlate : Palette.tabPlate)
+        FixedChoices.tabStripPlateSolid ? (isPrivate ? Palette.pineLifted : Palette.surface) : (isPrivate ? Palette.privateTabPlate : Palette.tabPlate)
     }
 
     /// A flat tab's title: one step over the secondary ink (`FixedChoices.tabStripFlatTitleInk`).
@@ -1378,7 +1378,7 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
         Pointer.highlight(self, .rounded(Radius.large))
         isAccessibilityElement = true
         accessibilityIdentifier = "stripTab"
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (cell: TabStripCell, _) in cell.resolveBorder() }
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, PrivateLook.self]) { (cell: TabStripCell, _) in cell.resolveBorder() }
     }
 
     @available(*, unavailable)
@@ -1429,7 +1429,7 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
         }
         isOnScreen = isFocused
         self.isInOtherPane = isInOtherPane
-        // On Night a tab not on screen is a step brighter than the secondary ink, so a crowded
+        // On Pine a tab not on screen is a step brighter than the secondary ink, so a crowded
         // private row still scans (design review, round 2).
         titleLabel.textColor = isFocused
             ? Palette.textPrimary : (item.isPrivate ? Palette.privateInactiveTitle : StripLook.flatTitle)

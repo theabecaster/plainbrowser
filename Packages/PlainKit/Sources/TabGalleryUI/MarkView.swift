@@ -8,10 +8,20 @@ import UIKit
 /// P hides in it, and the ring's top-right edge folded in, coral side up. Layers only, built once
 /// per size, so showing it costs nothing. With `isSpinnable`, a finger spins it around the ring and
 /// it keeps turning with the flick's momentum: the start screen answers a touch.
+/// Private (`isPrivate`), its window is Pine with a closed eye in place of the dawn.
 public final class MarkView: UIView {
     /// Whether a finger can spin it.
     public var isSpinnable = false {
         didSet { spinGesture.isEnabled = isSpinnable }
+    }
+
+    /// The private mark: the same paper and fold, with Pine and a closed eye in the window (Plain
+    /// isn't looking), as the private symbol has (Brand/tools/gen_private_symbol.swift).
+    public var isPrivate = false {
+        didSet {
+            guard isPrivate != oldValue else { return }
+            applyWindow()
+        }
     }
 
     private let spinner = UIView()
@@ -25,6 +35,9 @@ public final class MarkView: UIView {
     private let planet = CAGradientLayer()
     private let planetMask = CAShapeLayer()
     private let atmosphere = CAShapeLayer()
+    /// The private window: Pine, the closed lid and its lashes. Made the first time it is asked for.
+    private lazy var eye = PrivateWindow()
+    private var hasEye = false
     private let fold = CAGradientLayer()
     private let foldMask = CAShapeLayer()
     private let spinGesture = UIPanGestureRecognizer()
@@ -89,6 +102,19 @@ public final class MarkView: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         buildLayers(in: size)
+        CATransaction.commit()
+    }
+
+    private func applyWindow() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for layer in [sky, haze, sun, planet, atmosphere] { layer.isHidden = isPrivate }
+        if isPrivate, !hasEye {
+            hasEye = true
+            dawn.addSublayer(eye.layer)
+            eye.fit(dawn.bounds.width / 2)
+        }
+        if isPrivate || hasEye { eye.layer.isHidden = !isPrivate }
         CATransaction.commit()
     }
 
@@ -157,6 +183,7 @@ public final class MarkView: UIView {
         dawn.frame = disc
         let local = CGRect(origin: .zero, size: disc.size)
         dawnMask.path = UIBezierPath(ovalIn: local).cgPath
+        if isPrivate { eye.fit(inner) }
         sky.frame = local
         let horizon = inner * 1.3
         let sunRadius = inner * 0.28
@@ -237,6 +264,46 @@ public final class MarkView: UIView {
     override public func didMoveToWindow() {
         super.didMoveToWindow()
         if window == nil { stopSpinning() }
+    }
+}
+
+/// The private mark's window: Pine, lighter at the top, with the closed eye in Pine's ink.
+private final class PrivateWindow {
+    let layer = CALayer()
+    private let ground = CAGradientLayer()
+    private let lid = CAShapeLayer()
+    private let lashes = CAShapeLayer()
+
+    init() {
+        ground.colors = [Palette.pineUnderside[0].cgColor, Palette.pineDeep.cgColor]
+        layer.addSublayer(ground)
+        for stroke in [lid, lashes] {
+            stroke.fillColor = nil
+            stroke.strokeColor = Palette.pineInk.cgColor
+            stroke.lineCap = .round
+            layer.addSublayer(stroke)
+        }
+    }
+
+    /// Draws for a window of radius `r`, in the generator's proportions.
+    func fit(_ r: CGFloat) {
+        layer.frame = CGRect(x: 0, y: 0, width: 2 * r, height: 2 * r)
+        for part in [ground, lid, lashes] { part.frame = layer.bounds }
+        let line = r * 0.115, across = r * 0.64, sag = r * 0.22
+        let radius = (across * across + sag * sag) / (2 * sag)
+        let center = CGPoint(x: r, y: r * 1.06 - radius)
+        let spread = asin(across / radius)
+        lid.lineWidth = line
+        lid.path = UIBezierPath(arcCenter: center, radius: radius, startAngle: .pi / 2 + spread, endAngle: .pi / 2 - spread, clockwise: false).cgPath
+        let strokes = CGMutablePath()
+        for share: CGFloat in [-0.62, 0, 0.62] {
+            let at = spread * share, lean = at * 1.1, length = r * 0.17 + line / 2
+            let from = CGPoint(x: center.x + radius * sin(at), y: center.y + radius * cos(at))
+            strokes.move(to: from)
+            strokes.addLine(to: CGPoint(x: from.x + sin(lean) * length, y: from.y + cos(lean) * length))
+        }
+        lashes.lineWidth = line * 0.72
+        lashes.path = strokes
     }
 }
 #endif

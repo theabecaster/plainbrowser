@@ -101,9 +101,14 @@ final class PageSheetController: UIViewController {
     }
     private weak var copyButton: UIButton?
 
-    init(build: @escaping () -> PageSheetModel) {
+    /// Opened over a private page: the sheet is Pine, drawn dark, as the page's chrome is.
+    let isPrivate: Bool
+
+    init(isPrivate: Bool = false, build: @escaping () -> PageSheetModel) {
         self.build = build
+        self.isPrivate = isPrivate
         super.init(nibName: nil, bundle: nil)
+        if isPrivate { setPrivateLook(true) }
     }
 
     @available(*, unavailable)
@@ -279,7 +284,7 @@ final class PageSheetController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        Paper.apply(to: view)
+        Paper.apply(to: view, private: isPrivate)
         updateSurface()
         view.accessibilityIdentifier = "pageSheet"
         view.addInteraction(UILargeContentViewerInteraction())
@@ -312,7 +317,7 @@ final class PageSheetController: UIViewController {
     /// window that turned compact too, the content is the paper.
     private func updateSurface() {
         let popover = isPresentedAsPopover
-        view.backgroundColor = popover ? .clear : Paper.background
+        view.backgroundColor = popover ? .clear : isPrivate ? Paper.privateBackground : Paper.background
         view.layer.cornerRadius = popover ? PaperPopoverBackground.cornerRadius : 0
         view.clipsToBounds = popover
     }

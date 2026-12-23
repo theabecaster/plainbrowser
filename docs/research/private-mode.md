@@ -7,7 +7,8 @@ and premium, always keeping performance a priority."
 
 **Superseded in part (noted 2026-12-09):** the violet of implication 1 gave way to Night and
 Horizon (`docs/decisions.md`, "Private as a clear mode on wide screens, in Night and Horizon",
-2026-11-28; section below). Implication 6 ("Not now: a Face ID lock") was reversed: private tabs
+2026-11-28; section below), and that to Pine and Plain's own mark (`docs/decisions.md`, "Private
+in Pine, with its own mark", 2026-12-22). Implication 6 ("Not now: a Face ID lock") was reversed: private tabs
 lock when you leave (`docs/decisions.md`, "Private tabs lock when you leave", 2026-12-02, and
 "Private tabs come back, locked", 2026-12-03).
 

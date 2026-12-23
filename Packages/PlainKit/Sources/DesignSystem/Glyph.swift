@@ -5,8 +5,9 @@ import SwiftUI
 import UIKit
 #endif
 
-/// Plain's glyphs: one SF Symbol for each meaning, and one meaning for each symbol
-/// (docs/ui-motion.md, "Glyphs"). A case's raw value is its symbol's name, and Swift refuses two
+/// Plain's glyphs: one symbol for each meaning, and one meaning for each symbol
+/// (docs/ui-motion.md, "Glyphs"). A case's raw value is its symbol's name: an SF Symbol, or one of
+/// Plain's own when it starts with `plain.` (Symbols.xcassets). Swift refuses two
 /// cases with the same raw value, so a symbol can never quietly mean two things. The same action
 /// shows the same symbol in a menu, a swipe, a button and a row.
 ///
@@ -17,8 +18,9 @@ import UIKit
 public enum Glyph: String, CaseIterable, Sendable {
     // MARK: Plain's identity marks (the shell's; listed so nothing else takes them)
 
-    /// Private browsing, an action toward it. Taken: never Block, never a content blocker.
-    case privateBrowsing = "hand.raised"
+    /// Private browsing, an action toward it: Plain's P with its eye closed ("Plain isn't
+    /// looking"). Taken: never Block, never a content blocker, never Hide.
+    case privateBrowsing = "plain.private"
     /// The reader (Show Reader, the side pane's Reader, the pill's short Reader lead).
     case reader = "doc.plaintext"
     /// Post View, Plain's own view of a social post (the pill's short Post View lead).
@@ -28,9 +30,9 @@ public enum Glyph: String, CaseIterable, Sendable {
     /// Not secure: the connection (the pill's short Not Secure lead).
     case insecure = "exclamationmark.triangle"
     /// Private browsing as a state (the private glass, a private card).
-    case privateMark = "hand.raised.fill"
-    /// Leaving private browsing.
-    case leavePrivate = "hand.raised.slash"
+    case privateMark = "plain.private.fill"
+    /// Leaving private browsing: the eye opens again.
+    case leavePrivate = "plain.private.leave"
     /// Content blocking (the page menu's toggle, the privacy report).
     case contentBlocking = "shield.lefthalf.filled"
     /// Open Blocked Pages: a site whose blocked pages the user chose to open.
@@ -57,7 +59,7 @@ public enum Glyph: String, CaseIterable, Sendable {
     /// Try again, reload a part of a screen.
     case retry = "arrow.clockwise"
     case report = "flag"
-    /// Block a person. `nosign`, because `hand.raised` is private browsing.
+    /// Block a person. `nosign`, not `hand.raised`: that was private browsing until 2026-12-22.
     case block = "nosign"
     case unblock = "person.crop.circle.badge.checkmark"
     /// Turn a conversation's notifications off for a while (an action).
@@ -167,6 +169,9 @@ public enum Glyph: String, CaseIterable, Sendable {
     case notices = "envelope.open"
     /// A decision reversed: the comment or the account is back.
     case reversed = "checkmark.circle"
+
+    /// The names of Plain's own symbols start with this (Brand/tools/gen_private_symbol.swift).
+    nonisolated static let ownPrefix = "plain."
 }
 
 /// How big a glyph is drawn, by where it sits (docs/ui-motion.md, "Sizes and weights"). A glyph
@@ -240,7 +245,17 @@ extension GlyphSize {
 extension UIImage {
     /// The glyph's symbol, sized for its place.
     public convenience init?(glyph: Glyph, size: GlyphSize? = nil) {
-        self.init(systemName: glyph.rawValue, withConfiguration: size?.configuration)
+        self.init(symbol: glyph.rawValue, withConfiguration: size?.configuration)
+    }
+
+    /// A symbol by its name, for the places that keep names (a menu item, a row, a help place):
+    /// one of Plain's own (`plain.private`), else the system's.
+    public convenience init?(symbol name: String, withConfiguration configuration: UIImage.Configuration? = nil) {
+        if name.hasPrefix(Glyph.ownPrefix) {
+            self.init(named: name, in: .module, with: configuration)
+        } else {
+            self.init(systemName: name, withConfiguration: configuration)
+        }
     }
 }
 #endif
@@ -249,7 +264,16 @@ extension UIImage {
 extension Image {
     /// The glyph's symbol. Size it with the text it sits in (`.font`), as SwiftUI does.
     public init(glyph: Glyph) {
-        self.init(systemName: glyph.rawValue)
+        self.init(symbol: glyph.rawValue)
+    }
+
+    /// A symbol by its name, as `UIImage(symbol:)`.
+    public init(symbol name: String) {
+        if name.hasPrefix(Glyph.ownPrefix) {
+            self.init(name, bundle: .module)
+        } else {
+            self.init(systemName: name)
+        }
     }
 }
 

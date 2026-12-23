@@ -533,7 +533,7 @@ final class PrivateModeTests: XCTestCase {
 
     /// The switcher opened from the private start screen (no private pages, a regular one open)
     /// stays private: it opens on the private list, where the empty private tab is its card, on
-    /// Night (owner, 2026-11-29: "it should stay in private if I'm in private regardless of the
+    /// Pine (owner, 2026-11-29: "it should stay in private if I'm in private regardless of the
     /// amount of actual tabs open on private"; and an empty tab is a tab, the same day). Leaving it
     /// without a choice (the empty space, Escape, after a look at the Tabs side) comes back to the
     /// private start. A regular card leaves.
@@ -636,7 +636,7 @@ final class PrivateModeTests: XCTestCase {
 
     /// The switcher shows the empty private tab as a card of the private list: Private selected,
     /// one card ("New Tab, Private"), the one on screen, no empty state, the regular count on the
-    /// Tabs side, on Night.
+    /// Tabs side, on Pine.
     private func expectPrivateNewTabCard(
         _ app: XCUIApplication, _ gallery: XCUIElement, _ why: String, file: StaticString = #filePath, line: UInt = #line
     ) {
@@ -651,11 +651,10 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertFalse(app.buttons["emptyNewTab"].exists, "\(why): a card, not an empty list", file: file, line: line)
         XCTAssertEqual(app.buttons["galleryRegular"].value as? String, "1 tab", "\(why): the regular page waits",
                        file: file, line: line)
-        let brightness = topBrightness(app)
-        // Night under the private list reads about 0.09 (iPhone 17) and 0.03 (iPad Pro); the
-        // list's Night tint over a regular (paper) screen read 0.19, so 0.14 tells them apart.
-        XCTAssertLessThan(brightness, 0.14, "\(why): Night, not the regular look (brightness \(brightness))",
-                          file: file, line: line)
+        // Pine is dark and green alone; the regular list's ground is a grey blue, paper is bright.
+        let top = topColor(app)
+        XCTAssertTrue(top.g > top.r + 0.04 && top.g > top.b && top.g < 0.4, "\(why): Pine, not the regular look (\(top))",
+                      file: file, line: line)
     }
 
     /// Taps the switcher's empty space under its card, above its bar: leaving without a choice.
@@ -668,10 +667,10 @@ final class PrivateModeTests: XCTestCase {
             .withOffset(CGVector(dx: card.frame.midX, dy: (card.frame.maxY + barTop) / 2)).tap()
     }
 
-    /// Mean brightness (0 black, 1 white) of a patch near the window's top leading corner, under
-    /// the status bar: Night there is the private look, paper the regular one (light appearance).
-    private func topBrightness(_ app: XCUIApplication) -> Double {
-        guard let image = app.windows.firstMatch.screenshot().image.cgImage else { return 1 }
+    /// Mean color (0 to 1) of a patch near the window's top leading corner, under
+    /// the status bar: Pine there is the private look, paper the regular one (light appearance).
+    private func topColor(_ app: XCUIApplication) -> (r: Double, g: Double, b: Double) {
+        guard let image = app.windows.firstMatch.screenshot().image.cgImage else { return (1, 1, 1) }
         let patch = CGRect(x: image.width / 20, y: image.height * 9 / 100, width: image.width / 6, height: max(4, image.height / 40))
         guard let crop = image.cropping(to: patch),
               let context = CGContext(
@@ -679,11 +678,11 @@ final class PrivateModeTests: XCTestCase {
                   space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
               ),
               let data = context.data
-        else { return 1 }
+        else { return (1, 1, 1) }
         context.interpolationQuality = .medium
         context.draw(crop, in: CGRect(x: 0, y: 0, width: 1, height: 1))
         let pixel = data.assumingMemoryBound(to: UInt8.self)
-        return (0.299 * Double(pixel[0]) + 0.587 * Double(pixel[1]) + 0.114 * Double(pixel[2])) / 255
+        return (Double(pixel[0]) / 255, Double(pixel[1]) / 255, Double(pixel[2]) / 255)
     }
 
     // MARK: Captures

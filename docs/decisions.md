@@ -2403,7 +2403,7 @@ Research: docs/research/groups-profiles.md.
 - **Profiles only.** A profile is its own open tabs, archive, recently closed tabs, history,
   favorites, typed-input learning, and its own website data store (cookies, logins, caches, site
   storage). Settings, per-site choices (zoom, Desktop Site, blocking, permissions), downloads and
-  private tabs belong to the app. **No tab groups:** tabs archive themselves after a day by default (a week until 2026-12-09), so the
+  private tabs belong to the app. **No tab groups:** tabs archive themselves after a week by default (a day from 2026-12-09 to 2026-12-23), so the
   list stays short, and groups are where Safari's iPhone confusion and "lost tabs" come from. Two
   logins to one site is the need people state, and only a separate store meets it.
 - **Personal is the first profile and keeps everything Plain had** (`Profile.defaultID`, fixed):
@@ -2636,6 +2636,15 @@ The owner: "change the default clean up for tabs to one day, I like it better." 
 - **Everyone gets it (owner, 2026-12-09 night, asked whether testers with One Week saved should move too):** "everyone gets one day". A one-time change at the first launch of this build turns a saved One Week into One Day, and only that: any other saved value (12 hours, One Day, Never) can only be an explicit choice and stays. It runs once per install (`AppDatabase.applyArchiveDayOnce`, called when the shell attaches the database, off the main thread): the new value and a marker row (`archiveDayApplied`) are written in one transaction, so a kill leaves neither or both and the next launch tries again; the marker stays, so someone who picks One Week afterwards keeps it. Nothing is written for a person who never chose: the default (One Day) applies. Settings live in the device's own database and iCloud sync does not carry them (`SyncSchema` has no setting table), so two devices cannot flip the value back and forth; each runs its own change once.
 - **First pass after the update:** one pass at launch archives every tab not opened for a day, except pinned, private, empty, on-screen and media-playing tabs, and the switcher says "N tabs archived · Show" once (the existing notice counts every pass; a test pins it for a pass of 40). Tabs sit in Archived Tabs for 30 days and one tap brings one back.
 - **The 1,000-tab archive limit no longer drops tabs silently:** the archive keeps at most 1,000 tabs (`FixedChoices.archivedTabLimit`) and used to delete its oldest past that, so a big first pass could push out older archived tabs. A pass now moves only what fits (limit minus what the archive holds, counted after the 30-day prune), longest idle first, and leaves the rest open for a later pass. This holds for every pass, not only the first, so a full archive stops taking tabs until its oldest leave after 30 days.
+
+## Archive after a week, for everyone (2026-12-23)
+
+The owner: "Change it to 1 week by default for everyone on 1.1, even if they had changed the default; everyone on the next update gets reset to the default of 1 week; they can still change it in Settings." And: only at that one update; every later one leaves what the user chose, or the default. `FixedChoices.defaultArchiveAfter` is One Week; the choices and their order stay. Nothing in the app announces it (owner: "just silent change"); the release notes have one line.
+
+- **The reset is a migration, `v21.archiveOneWeek`.** It sets a saved choice, Never and 12 Hours too, to One Week. SQLite commits it with its record in `grdb_migrations`, so it runs once per database and a kill leaves neither. No code checks anything at each start; 1.0's one-time change to One Day (`applyArchiveDayOnce`) is gone. The step must never be copied, renamed or renumbered.
+- **Before the first archive pass.** The database is migrated as it opens, and the shell runs no pass until it has read the settings from it.
+- **It cannot run twice.** A backup made after the update carries the record: the choice stays. A backup from 1.0 has not had the step, so it runs once there. A reinstall or a lost database starts new: the default. TestFlight and the App Store version share one database when one replaces the other: the record stays. A 1.0 put back over 1.1 opens the database (it ignores migrations it does not know) and keeps the record; the step also writes 1.0's mark `archiveDayApplied`, so 1.0 does not turn One Week into One Day. On 1.0 with nothing saved its own default, One Day, applies, and saving any setting there saves that too; it then counts as a choice.
+- **Between devices.** Settings stay on the device: iCloud sync has no setting table (`SyncSchema`), so no device can bring an old value to another or undo its choice.
 
 ## UX audit leftovers: legibility, landscape, Back to the opener, errors (2026-11-27)
 

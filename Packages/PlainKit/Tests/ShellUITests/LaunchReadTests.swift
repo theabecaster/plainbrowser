@@ -153,6 +153,34 @@ import WebEngine
         #expect(data.archiveAfter == ArchiveAfter.never, "the saved setting applies after the retry")
     }
 
+    /// The first start after the update from 1.0: the shell has no archive interval, so runs no
+    /// pass, until it read the updated database, and that already says a week. A tab idle for
+    /// three days stays open; by 1.0's saved day it would have gone.
+    @Test func theFirstPassAfterTheUpdateGoesByTheWeek() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "plain-first-pass-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appending(path: "Plain.sqlite")
+        do {
+            let flags = SyncFlags()
+            let old = try DatabasePool(path: url.path, label: "1.0") { db in flags.register(in: db) }
+            try AppDatabase.migrator.migrate(old, upTo: "v19.downloadFileNumber")
+            try old.bootstrapWrite { db in
+                try db.execute(sql: "INSERT INTO setting (key, value) VALUES ('archiveAfter', 'oneDay'), ('archiveDayApplied', '1')")
+            }
+        }
+        let data = LiveAddressBarData()
+        var seen: [ArchiveAfter?] = []
+        data.observeSettings { seen.append(data.archiveAfter) }
+        #expect(data.archiveAfter == nil, "no pass before the settings are read")
+        await data.attach(try await AppDatabase.open(at: url))
+        #expect(seen == [.oneWeek], "the shell never sees the old day")
+        let setting = try #require(data.archiveAfter)
+        let now = Date()
+        #expect(!setting.isDue(lastActive: now.addingTimeInterval(-3 * 86_400), now: now))
+        #expect(setting.isDue(lastActive: now.addingTimeInterval(-8 * 86_400), now: now))
+    }
+
     /// The retry comes on its own after a rest, with no later load.
     @Test(.timeLimit(.minutes(1))) func aFailedReadGoesAgainOnItsOwn() async throws {
         let database = try AppDatabase.inMemory()

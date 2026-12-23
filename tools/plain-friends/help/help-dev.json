@@ -15771,15 +15771,22 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2612231730,
+   "order": 2612231730,
    "version": "1.1.0",
    "lines": [
     {
      "kind": "Fixed",
      "article": "chat-list",
      "text": "The number on an unread chat sits in the true middle of its badge, grows with the text size, and reads clearly in dark and private."
-    },
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
     {
      "kind": "Changed",
      "article": "address-suggestions",

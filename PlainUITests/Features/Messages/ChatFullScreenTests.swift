@@ -406,18 +406,11 @@ final class ChatFullScreenCaptureTests: XCTestCase, ChatFullScreenSteps {
         XCTAssertTrue(list.descendants(matching: .any)["messages.list"].firstMatch.waitFor(timeout: 15), "Messages' list")
         pause(1.5)
         shot(list, "rest-2-list")
-        let passport = list.buttons["messages.passport"].firstMatch
-        if passport.waitFor(timeout: 3) {
-            tap(list, passport)
-            pause(1.5)
-            shot(list, "sheet-passport")
-            list.buttons["Done"].firstMatch.tap()
-            pause(1)
-        }
         let back = list.buttons["bar.messages"].firstMatch
-        guard back.exists, back.isHittable else { return list.terminate() }
+        XCTAssertTrue(back.waitForHittable(3), "Messages, the way back")
         tap(list, back)
-        pause(1.5)
+        XCTAssertTrue(list.descendants(matching: .any)["messages.list"].firstMatch.waitForAbsence(timeout: 5), "back on the page")
+        pause(1)
         shot(list, "rest-5-page-again")
         for place in ["menu.settings", "menu.history", "menu.readingList", "menu.editFavorites"] {
             tap(list, list.buttons["more"].firstMatch)
@@ -430,6 +423,14 @@ final class ChatFullScreenCaptureTests: XCTestCase, ChatFullScreenSteps {
             pause(1)
         }
         list.terminate()
+
+        let account = XCUIApplication.introSeen()
+        account.launchArguments += ["-PlainPassport", "home", "-PlainNoLaunchSearch"]
+        account.launch()
+        XCTAssertTrue(account.descendants(matching: .any)["passport"].firstMatch.waitFor(timeout: 20), "the Passport")
+        pause(1.5)
+        shot(account, "sheet-passport")
+        account.terminate()
     }
 
     func testAudit01Rest() throws { try audit("rest") { _ in } }

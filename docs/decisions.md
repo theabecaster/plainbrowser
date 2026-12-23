@@ -392,6 +392,10 @@ Each entry: what was chosen, and why. Newest last.
   does not reload (it would send the form again): it waits for the user's reload, as a restored
   one does; its sessionStorage still comes back for that reload. So does a hidden one kept for a
   download.
+- **A process that dies before the tab's first page begins: the address is loaded, not reloaded**
+  (2026-12-23). WebKit's `reload()` does nothing with no page committed, though the web view can
+  still name the address as its process ends: the tab stayed empty until it was left and shown
+  again. A form on its way to a new tab is not sent again; it waits for the user.
 - **A tab with the user's commands waiting is never discarded** (behind a restore or a held form
   result's own load): the commands would be lost. Tier limits apply to it again at the next
   enforcement, not when its commands have run: enforcing right then could discard the tab whose

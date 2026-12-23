@@ -2360,7 +2360,17 @@ public final class WebViewPool {
     }
 
     private func reloadPage(of slot: Slot, tab: Tab) {
-        if slot.webView.url != nil {
+        if slot.webView.backForwardList.currentItem == nil, let url = tab.url, NavigationRules.schemeKind(of: url) == .web {
+            // The process died before the tab's first page began: the web view may still name its
+            // address, but its reload has no page to reload and does nothing. A form on its way is
+            // not sent again, and its address alone would replace it: it waits for the user (`attach`).
+            if slot.pendingNavigationIsFormSubmission {
+                slot.holdsForm = true
+                tab.set(\.isAwaitingResubmit, true)
+            } else {
+                slot.webView.load(URLRequest(url: url))
+            }
+        } else if slot.webView.url != nil {
             slot.webView.reload()
         } else if let url = tab.url {
             slot.webView.load(URLRequest(url: url))

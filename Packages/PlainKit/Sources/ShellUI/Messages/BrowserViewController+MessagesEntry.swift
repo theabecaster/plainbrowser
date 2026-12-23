@@ -62,7 +62,12 @@ enum MessagesUnreadWatch {
 extension BrowserViewController {
     /// Messages has its entry points in this window: the app offers it (before its service is
     /// made), or the service (or the fixtures) is here.
-    var offersMessages: Bool { MessagesEntry.isOffered || hasMessages }
+    var offersMessages: Bool {
+        #if DEBUG
+        if let offer = messagesUI.offerForTest { return offer }
+        #endif
+        return MessagesEntry.isOffered || hasMessages
+    }
 
     /// Messages is the side pane's section, on screen.
     var isMessagesInPane: Bool { isSidePaneShown && sidePaneUI.section == .messages }

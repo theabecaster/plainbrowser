@@ -638,3 +638,8 @@ Kept for the record, not to pick up: nothing here can be done with what the plat
   back gets "No messages to report." and Block, as a member whose only message is that far back
   already did (ugc-report-block). Fix: the engine finds the member's latest reportable item
   (message or group line, evidence kept) whatever the window, and the sheet lists it.
+
+- **A rotation or fold in the 0.3 s of the search sheet's opening** (field-focus-motion review,
+  2026-12-23, open; the same before that change): where the pill rests is measured once, as the
+  opening starts, so the rest of that one motion runs from the old screen's place. It ends right, and
+  the close measures again. Fix: `layOutSearchSheet` measures again while opening, as while closing.

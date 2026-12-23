@@ -361,6 +361,9 @@ Design so it passes:
    takes `Motion.even(<spring>)`: a plain `Animation.spring` moves in uneven steps on a 120 Hz
    phone, the same curve as an interpolating spring does not (iPhone 14 Pro, 2026-12-21;
    docs/perf-log.md, "Motion audit").
+   A move a finger may also hold (the search sheet) has both: `SpringDriver` keeps the clock and
+   `RenderedMotion` plays the same spring in the render server, which the keyboard's
+   start, several frames of held main thread, cannot stop.
 5. **The first frame is the tap's.** The work in the tap's turn fits one 120 Hz frame (8 ms);
    anything heavier starts after the first frame.
 6. **Loops only on screen.** A repeating effect stops when its view leaves the window or the

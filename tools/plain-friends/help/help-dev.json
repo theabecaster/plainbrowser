@@ -15578,6 +15578,11 @@
      "kind": "Changed",
      "article": "appearance",
      "text": "In Settings, a tap anywhere on a row with a menu opens it. Lists line up the same way across Plain."
+    },
+    {
+     "kind": "Fixed",
+     "article": "address-suggestions",
+     "text": "The address bar opens in one smooth movement when you tap it, without a stutter as the keyboard comes up."
     }
    ]
   }

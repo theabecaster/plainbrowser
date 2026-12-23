@@ -3340,10 +3340,9 @@ rows' content and the copied-link rules there stand.
   so it need not stay between them); the card grows down from it (a clip whose height follows the
   progress; its content is pinned to the top and never lays out). Before, the pill left the bar
   for the keyboard and came back, a jump across the screen.
-- **The motion shows all of itself.** `SpringDriver.animate(fromFirstFrame:)`: the spring's clock
-  starts at the first frame after the tap and a late frame moves it on by 1/30 s at most, so the
-  keyboard's start (a stall of several frames on the main thread) stretches the motion a little
-  instead of cutting to its end.
+- **The motion shows all of itself.** The render server plays it, so the keyboard's start (a stall
+  of several frames on the main thread) never touches it ("The address bar's stutter", 2026-12-22;
+  until then the frames were stepped on the main thread and a late one was capped at 1/30 s).
 - **Hardware keyboard.** Command-L opens the sheet; Escape or Command-period closes it.
 - **Field options.** Microphone (on-device dictation, `FieldDictation`; Speech and the microphone
   are asked for on the first tap; `NSSpeechRecognitionUsageDescription` added) and Browse for Me
@@ -20587,3 +20586,33 @@ States, causes and Safari: docs/research/tabs-private-flow.md.
 - **Tabs keeps its place in the wide top bar with nothing open** (the lead's call; it narrows the
   owner's rule of 2026-11-26, which stays for the phone and the Duo's outer screen). It opens the
   switcher on its empty list. A commit of its own, so it can be taken out alone.
+
+## The address bar's stutter (2026-12-22)
+
+Owner, on the Duo: "there's a weird stutter when I tap on the address bar, the animation that
+expands it and focuses on it", on both screens.
+
+- **Cause.** The sheet's spring was stepped frame by frame on the main thread, and the keyboard
+  starts there right after the first step. Measured on an unfolded Duo, the first tap: the picture
+  stood at 17% for 67 ms (eight frames at 120 Hz) and was at 50% two steps later. Before that, the
+  tap's own turn (80 ms, half of it the keyboard's) passed with nothing on screen.
+- **The render server plays it now.** `RenderedMotion` samples the same spring once, reads what each
+  sample sets on the moving layers, and hands Core Animation the keyframes, in the first frame after
+  the tap's own turn.
+- **`SpringDriver` is still the clock.** A finger or a turn back asks it where the sheet is now
+  (`catchUp`) and goes on from there with its speed. While the motion plays, the views stand at its
+  end, so the keyboard's layout passes change nothing; a new place (a fold, a rotation) makes the
+  rest of the motion again. Turned while closing, the resting place is measured again too: it was
+  measured once, as the close began, and the pill jumped to its real place at the end.
+- **A touch means what is drawn.** The rows stand at their final places from the first frame, so the
+  sheet asks where the card is on screen before it answers a touch (`SearchSheet.hitAsDrawn`), and the
+  bar's row the same for the pill and the buttons (`ChromeRowView.hitAsDrawn`).
+- **The field and the keyboard rise together.** Smooth from the tap on, the field was 64 to 74% of
+  its way up when the keyboard started (46 to 49% before, thanks to the standstill), and the keyboard
+  seemed to lag. A fixed wait of 40 ms cured that only while the main thread was free: held up after
+  the tap, the keyboard came 300 to 400 ms after an open field (3 of 24 openings on a loaded Duo
+  simulator; with the main thread held for 300 ms on purpose, 407 ms against dev's 60). The sheet now starts with the keyboard's own word (`keyboardWillShow`), or 12 ms after
+  the first frame that follows the tap's turn (`Motion.searchSheetLongestWait`), whichever is first.
+  The word alone would make every tap about 40 ms later than before.
+- **Not chosen.** Starting the keyboard after the motion: a longer wait to type. Starting the motion
+  after the keyboard: a longer wait to see anything.

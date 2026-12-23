@@ -64,14 +64,12 @@ final class PrivateLookCaptureTests: XCTestCase {
         app.terminate()
     }
 
-    /// The private start screen at large text, and start and page in the dark app: beside a row of
-    /// another size or appearance, in the same run.
-    func testCapturePrivateLargeAndDark() throws {
+    /// The private start screen at large text, beside a row of another size, and a toast on private
+    /// paper. The dark app has rows of its own (`17-dark`, `duo-outer-dark`, `duo-inner-dark`).
+    func testCapturePrivateLargeTextAndToast() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
         continueAfterFailure = true
         let server = try startTestServer()
-        let appearance = XCUIDevice.shared.appearance
-        defer { XCUIDevice.shared.appearance = appearance }
 
         let large = XCUIApplication.isolated()
         large.launchArguments += [
@@ -83,30 +81,19 @@ final class PrivateLookCaptureTests: XCTestCase {
         attachEveryScreen("pl-11-start-large-text")
         large.terminate()
 
-        XCUIDevice.shared.appearance = .dark
-        let dark = XCUIApplication.isolated()
-        dark.launchArguments += ["-PlainInMemoryStore", "-PlainOpen", "http://" + server.address("/a")]
-        dark.launch()
-        XCTAssertTrue(dark.webViews.staticTexts["Page A"].waitFor(timeout: 15))
-        pause(1)
-        attachEveryScreen("pl-12-dark-regular-page")
-        dark.pickInTabsMenu("menu.newPrivateTab")
-        XCTAssertTrue(dark.textFields["searchField"].waitFor(timeout: 5))
-        dark.closeSearchSheet()
-        pause(1.2)
-        attachEveryScreen("pl-13-dark-start")
-        dark.submit("http://" + server.address("/titled1"))
-        pause(1.5)
-        attachEveryScreen("pl-14-dark-page")
+        let app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainInMemoryStore", "-PlainPrivate"]
+        app.launch()
+        XCTAssertTrue(app.buttons["start.regularTab"].waitFor(timeout: 15))
         // A short notice, on private paper: a finished download brings one.
-        dark.submit("http://" + server.address("/downloads"))
-        let attachment = dark.webViews.links["Attachment"].firstMatch
+        app.submit("http://" + server.address("/downloads"))
+        let attachment = app.webViews.links["Attachment"].firstMatch
         XCTAssertTrue(attachment.waitFor(timeout: 10))
         attachment.tap()
-        XCTAssertTrue(dark.descendants(matching: .any).matching(identifier: "toast").firstMatch.waitFor(timeout: 15))
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "toast").firstMatch.waitFor(timeout: 15))
         pause(0.6)
-        attachEveryScreen("pl-15-toast")
-        dark.terminate()
+        attachEveryScreen("pl-12-toast")
+        app.terminate()
     }
 
     /// The sidebar in private, and a regular page beside it for comparison.

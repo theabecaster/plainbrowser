@@ -20514,6 +20514,11 @@ as a clear mode on wide screens, in Night and Horizon" (2026-11-28); that entry'
   going private changes neither light nor dark, and the ring round a new private tab stayed blue. What
   dims the page behind the search sheet and the drawer is Pine's shade too, not navy. A control moved into
   private is right without a line of its own. The system keyboard's blue key stays.
+- **The button capsule in the closed Duo's side bar stays the system's pale glass** with black glyphs, as
+  it was in the old private look. The system keeps that bar outside Plain's views; the dark style set on the
+  navigation toolbar that owns the buttons changed nothing (tried 2026-12-23, pictures). White glyphs
+  alone would be unreadable on it. The dark style on the whole window was not tried: pages and the app's
+  own sheets would turn dark with it.
 - **A toast in private is the lifted Pine of a card**, with a mint button: on Pine itself it would have only
   its edge to stand out on the start screen and in the switcher.
 - **The page sheet over a private page is Pine**, sheet and popover, so the dark app shows no navy there.

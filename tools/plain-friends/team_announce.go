@@ -44,6 +44,8 @@ const (
 	kindAnnounce = "announce"
 	// announceTimeout bounds the reads of every account from the server.
 	announceTimeout = 2 * time.Minute
+	// announceBlocked is said with the count: the bot is never told of a block.
+	announceBlocked = "people who blocked Plain Team are counted but get nothing"
 )
 
 // reAnnounceID is an announcement's id. No "_", "%" or capitals: it is part of a key.
@@ -132,8 +134,8 @@ func (t *Team) cmdAnnounce(o *cliOut, c cliArgs) error {
 		line += ", not yet in the replica: it goes once the replica has it; do not send it under another id"
 	}
 	o.emit(map[string]any{"ok": true, "id": id, "dry_run": dry, "recipients": len(to), "left_out": skips,
-		"queued": queued, "accepted": accepted, "delivery": delivery},
-		fmt.Sprintf("announce %s: %d recipients (%s)\nleft out: %d deleted, %d signed out, %d review, %d without a chat\ndelivery: %d pending, %d sent, %d skipped, %d failed\n",
+		"queued": queued, "accepted": accepted, "delivery": delivery, "note": announceBlocked},
+		fmt.Sprintf("announce %s: %d recipients (%s)\n"+announceBlocked+"\nleft out: %d deleted, %d signed out, %d review, %d without a chat\ndelivery: %d pending, %d sent, %d skipped, %d failed\n",
 			id, len(to), line, skips.Deleted, skips.SignedOut, skips.Review, skips.NoChat,
 			delivery["pending"], delivery["sent"], delivery["skipped"], delivery["failed"]))
 	return nil

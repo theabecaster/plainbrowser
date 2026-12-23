@@ -23,6 +23,7 @@ type announceOut struct {
 	DryRun     bool           `json:"dry_run"`
 	LeftOut    announceSkips  `json:"left_out"`
 	Delivery   map[string]int `json:"delivery"`
+	Note       string         `json:"note"`
 }
 
 // welcomed makes n people whose welcome was sent at the fixture's time.
@@ -159,7 +160,7 @@ func TestAnnounceAtTheSameTime(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, e, code := runChats(t, fx, map[string]string{"PLAIN_TEAM_SERVER": fx.fs.srv.URL}, args...); code != 0 {
+			if _, e, code := runChats(t, fx, map[string]string{"PLAIN_TEAM_SERVER": fx.fs.srv.URL}, slices.Clone(args)...); code != 0 {
 				t.Error(e)
 			}
 		}()
@@ -265,7 +266,7 @@ func TestAnnounceRefusals(t *testing.T) {
 		nothing(want)
 	}
 	a, e, code := announce(t, fx, announceArgs(fx, "a", announceWords, "--dry-run"))
-	if code != 0 || !a.DryRun || a.Recipients != 2 || a.Queued != 0 {
+	if code != 0 || !a.DryRun || a.Recipients != 2 || a.Queued != 0 || a.Note != announceBlocked {
 		t.Fatalf("dry run %d %+v %s", code, a, e)
 	}
 	nothing("a dry run")

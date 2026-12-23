@@ -21048,5 +21048,5 @@ and to decide on data. The lead chose B2 (docs/research/duo-bar-composition.md h
   put four buttons beside the clock and leave the pill 41 pt, so the pair stands on the pill's other side.
 - **What it costs.** About four letters upright; the phone's rules for a narrow pill now hold here
   (`AddressPill.fitsNarrowRow`): the name first, then the glyphs, then Reload.
-- **The toast** is no wider than the page there, not than the narrower pill.
+- **The toast** over the open search needs no shift now: the sheet's middle is the page's.
 - Tests: `TopBarPairsTests`, `DuoLayoutTests`.

@@ -20625,8 +20625,15 @@ that it's still sending".
   the 100 MB limit holds for what goes as it is; a video's source may be 4 GB. An animated GIF stays
   a file, because a sent photo is one still picture and Quick Look keeps it moving.
 - **A photo or video that came as a file** opens in the viewer. No change to the protocol.
-- **The second X** is the system player's own; it comes with its controls at any size near the
-  window's, and has no public switch. A row of Plain's own replaces those controls next.
+- **One X in every state.** The second was the system player's own: it comes with its controls at any
+  size near the window's, and has no public switch. The viewer now plays on a bare layer with one row
+  of Plain's own, so the picture still grows out of its bubble, pages and swipes away as it plays.
+  Showing the system's player full screen instead would have lost all three. Given up: its playback
+  speed and subtitles. A double tap on a side keeps the 10 s skip.
+  The row and the title are in the window's middle, as the picture is, not the safe area's (the Duo's
+  clock corner takes one side of it); the title stays between the buttons where it would touch them.
+  The title has the buttons' plate, and the top bar stops growing at one text size, with the large
+  content viewer past it.
 
 ## New Tab with no tabs, and a start screen that never loses its buttons (2026-12-22)
 
@@ -20810,3 +20817,33 @@ and More, until the bar was next filled.
 - **Not chosen:** a tint of Plain's own on the items. The system picks the ink that suits its glass
   (black on the pale capsule of a private tab too), and a fixed color would lose that.
 - Test: `SideCapsuleColorTests`.
+
+## A chat on screen is read every time it opens (2026-12-23, unread-stuck)
+
+A chat opened many times stayed unread until Plain was opened again (owner, 2026-12-23).
+
+- **Each opening reads.** Before, only the first screen on a chat did, by a count of screens. One screen
+  that never said it had left kept the count up, and no later opening read anything.
+- **Screens are kept by name, not by number,** and one that is let go takes its place with it.
+- **Whether a message is read as it lands is decided once it is stored,** by what shows then. Before, it
+  was decided while the message was made ready: a chat opened in between left it unread on screen, and
+  one closed in between was read with nobody there.
+- **On screen means in a window, and in front in its navigation.** UIKit's word alone is not enough: a
+  screen it never told that it left would read, and send receipts for, what nobody sees. A window in
+  the background shows nothing either. Taken out and put back in one pass, a screen says nothing.
+- **The engine knows every chat on screen,** and drops an older word on one that comes after a newer.
+- **A read the disk refused** is tried again while the chat shows, with the "visible" signal, and never
+  after it left.
+- Tests: `OnScreenReadTests`, `MessagesReadingTests`.
+
+## A tab opens with its card's own face (2026-12-23, switcher-card-face)
+
+A card with no picture shows the site's icon, title and host. Picked, it turned into an empty white
+sheet for the zoom.
+
+- **One face.** `SiteFaceView` draws it for the card and for the zoom, so the two cannot differ.
+- **The backdrop leaves late.** A tap set the backdrop's end value inside the zoom's spring, so the
+  page showed through as a gray second copy. It has its own token now
+  (`Motion.galleryBackdropLeave`).
+- Rejected: a snapshot of the card, which blurs when it grows to the page's size.
+- Open: a tab that was asleep still lands blank until its page draws (`docs/polish-backlog.md`).

@@ -157,7 +157,12 @@ import UniformTypeIdentifiers
         var now: URL?
         func viewerTile(for item: MediaViewerItem) -> ChatMediaTile? { nil }
         func viewerHide(_ item: MediaViewerItem?) {}
-        func viewerFile(for item: MediaViewerItem) -> URL? { now }
+        /// The pages that looked for their file.
+        var asked: Set<String> = []
+        func viewerFile(for item: MediaViewerItem) -> URL? {
+            asked.insert(item.media.id)
+            return now
+        }
         func viewerSetChrome(visible: Bool) {}
     }
 
@@ -226,6 +231,100 @@ import UniformTypeIdentifiers
         covered.closeNow()
         try await untilEachTurn("its opening ended") { !covered.isOpeningForTest }
         #expect(try page(covered).isPlaying == false)
+    }
+
+    /// The controls leave 3 s after the last touch while it plays, a tap brings them back, and at
+    /// a pause they stay.
+    @Test func theControlsLeaveWhileItPlaysAndStayWhenPaused() async throws {
+        let folder = try Folder()
+        let film = try folder.copy(await FixtureMedia.video(), as: "film.mp4")
+        let source = Source()
+        let (viewer, window) = viewer(film, source: source)
+        defer { window.isHidden = true }
+        try await wait("it plays", viewer) { (try? page(viewer).playedForTest) ?? 0 > 0.1 }
+        #expect(viewer.chromeShownForTest)
+        try await wait("they leave", viewer) { !viewer.chromeShownForTest }
+        viewer.tapForTest()
+        #expect(viewer.chromeShownForTest)
+        let playback = try #require(try page(viewer).playback)
+        playback.pause()
+        try await wait("nothing sends them away", viewer) { !viewer.chromeLeavesForTest }
+        #expect(viewer.chromeShownForTest, "paused: they stay")
+        let at = playback.time
+        playback.skip(-FixedChoices.messagesVideoSkip)
+        #expect(playback.time == 0 && at > 0, "back past the start stops there")
+        playback.skip(4)
+        playback.skip(4)
+        #expect(abs(playback.time - 8) < 0.01, "a run of skips adds up")
+        try await wait("the player got there", viewer) { abs(playback.player.currentTime().seconds - 8) < 0.2 }
+        playback.skip(FixedChoices.messagesVideoSkip)
+        #expect(playback.time < playback.duration && playback.time > 9)
+        try page(viewer).stop()
+        #expect(!viewer.chromeShownForTest && viewer.view.subviews.contains { $0 is VideoRow && $0.isHidden })
+    }
+
+    /// The Duo's clock corner takes from one side: the row keeps to the window's middle, and so does
+    /// the title where it is clear of the buttons there; else it stays between them.
+    @Test func theRowAndTheTitleAreInTheWindowsMiddle() async throws {
+        let folder = try Folder(), source = Source()
+        let film = try folder.copy(await FixtureMedia.video(), as: "film.mp4")
+        source.now = film
+        let (viewer, window) = viewer(film, source: source)
+        defer { window.isHidden = true }
+        try page(viewer).playForTest()
+        defer { try? page(viewer).stop() }
+        for (size, corner, titled) in [(CGSize(width: 951, height: 669), CGFloat(82), true), (CGSize(width: 466, height: 678), 82, false)] {
+            viewer.additionalSafeAreaInsets.right = corner
+            viewer.view.frame = CGRect(origin: .zero, size: size)
+            for _ in 0..<3 {
+                viewer.view.setNeedsLayout()
+                viewer.view.layoutIfNeeded()
+            }
+            let row = try #require(viewer.rowForTest), title = viewer.titleForTest
+            #expect(abs(row.midX - size.width / 2) < 1 && row.minX >= 12, "\(size): \(row)")
+            #expect((abs(title.midX - size.width / 2) < 1) == titled, "\(size): \(title)")
+            #expect(title.maxX <= viewer.saveForTest.minX - 8, "\(size): \(title)")
+        }
+        let safe = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 82)
+        #expect(MediaViewerController.titleShift(window: 466, safe: safe, title: 100, isRightToLeft: false) == 0)
+        #expect(MediaViewerController.titleShift(window: 951, safe: safe, title: 100, isRightToLeft: true) == 41)
+        #expect(MediaViewerController.titleShift(window: 402, safe: .zero, title: 100, isRightToLeft: false) == 0)
+    }
+
+    /// The last of several pages: a turn keeps its page, and the video in it goes on. No page from
+    /// further back is made on the way: it could take the playing one's cell, which UIKit does only
+    /// some of the time, so the pages asked for are what is checked.
+    @Test func aPlayingVideoGoesOnWhenTheScreenTurns() async throws {
+        let folder = try Folder()
+        let film = try folder.copy(await FixtureMedia.video(), as: "film.mp4"), source = Source()
+        source.now = film
+        let items = (0..<8).map { at in
+            MediaViewerItem(
+                media: ChatMedia(id: "v\(at)/0", index: 0, kind: .video, aspect: 16.0 / 9, file: film, durationSeconds: 2),
+                message: UUID(), sender: "Ana", date: Date()
+            )
+        }
+        let viewer = MediaViewerController(items: items, index: 7, source: source, pictures: ChatMediaPictures())
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = viewer
+        window.isHidden = false
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        let last = { viewer.pagesView.cellForItem(at: IndexPath(item: 7, section: 0)) as? MediaViewerPage }
+        viewer.pagesView.layoutIfNeeded()
+        let playing = try #require(last())
+        playing.playForTest()
+        #expect(playing.isPlaying)
+        for size in [CGSize(width: 844, height: 390), CGSize(width: 390, height: 844)] {
+            source.asked = []
+            viewer.view.frame = CGRect(origin: .zero, size: size)
+            viewer.view.setNeedsLayout()
+            viewer.view.layoutIfNeeded()
+            #expect(viewer.pagesView.bounds.height == size.height, "it turned")
+            #expect(playing.isPlaying && last() === playing, "at \(size)")
+            #expect(source.asked.isSubset(of: ["v6/0", "v7/0"]), "at \(size): \(source.asked.sorted())")
+        }
+        playing.stop()
     }
 
     @Test func aVideoThatCannotPlaySaysSo() async throws {

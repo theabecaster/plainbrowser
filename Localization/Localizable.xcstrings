@@ -10470,6 +10470,16 @@
         }
       }
     },
+    "Picture in Picture" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Imagen en imagen"
+          }
+        }
+      }
+    },
     "Pin" : {
       "localizations" : {
         "es" : {
@@ -16360,6 +16370,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Video"
+          }
+        }
+      }
+    },
+    "Video Position" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Posición del video"
           }
         }
       }

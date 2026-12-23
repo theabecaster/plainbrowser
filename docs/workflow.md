@@ -31,10 +31,10 @@ Run both from the feature's worktree, with output to files under `build/reviews/
 
 1. **Brief.** The lead writes acceptance criteria: what the user does, what they see, the motion spec rows involved, and the budgets that apply.
 2. **Implement.** The implementer builds the feature with tests and signposts. It runs `scripts/check.sh` (tier 1: only the package and UI tests its change touches, on a test Mac) every fix round and, for a UI change, `scripts/matrix.sh --quick` for the screens it touches (`--rows` and `-only-testing:` narrow it) before handing back, with the contact sheets' folder. Test rules: `docs/testing.md`.
-3. **Verify.** The lead runs `scripts/check.sh --merge` (tier 2) and captures screenshots and a short screen recording of each new interaction on a simulator (frames extracted with `ffmpeg`), kept in `build/<branch>-proof/`. When `check.sh --merge` says app sources changed, the lead starts the perf A/B, `scripts/perf-ab.sh perf-baseline`; it runs alongside and never holds the merge (see "Perf and devices"). The lead reads the matrix's contact sheets (`<out>/sheets/`): a screen that is wrong on any row is a failure. Any failure goes straight back to the implementer, without a review round.
+3. **Verify.** The lead reads the lane's targeted test results and captures screenshots and a short screen recording of each new interaction on a simulator (frames extracted with `ffmpeg`), kept in `build/<branch>-proof/`. The perf A/B waits for the end of the work (see "Perf and devices"). The lead reads the matrix's contact sheets (`<out>/sheets/`): a screen that is wrong on any row is a failure. Any failure goes straight back to the implementer, without a review round.
 4. **Review.** The two Codex reviews run in parallel. Each finding is tagged **blocking** (wrong behavior, a budget miss, a rule break, or something that visibly looks or feels off) or **polish**.
 5. **Iterate.** The implementer fixes all blocking findings, plus polish items that are cheap. Then go back to step 3. Fixes to blocking or security findings get another review round, of only what changed. After 3 rounds that do not converge, stop patching: simplify the design or split the change.
-6. **Land.** Merge into `dev` and push. CI runs tier 2 again on the push to `dev`. Before a TestFlight release, run `scripts/check.sh --all` (or read last night's CI run) and `scripts/matrix.sh --full` when the machine allows, and read its sheets. The perf scripts add their rows to `docs/perf-log.md` themselves. Ship to TestFlight with `scripts/testflight.sh` (one or two lines of notes on what changed) when the tests pass; the perf A/B never holds a release. Cookie banner rules get fixes almost daily: `scripts/testflight.sh` runs `tools/autoconsent/check.sh` first and warns when the bundled autoconsent is behind npm's; then bump the pin in `tools/autoconsent/package.json`, run `npm ci && npm run build` there, run CookieBannerTests, and land that before the release. Remove the worktree, the branch, and any simulators and captures the loop created.
+6. **Land.** Merge into `dev` and push. CI runs tier 2 again on the push to `dev`. `scripts/check.sh --all` and `scripts/matrix.sh --full` run once per release, on the release branch (`AGENTS.md`, "Git"); the lead reads the sheets. The perf scripts add their rows to `docs/perf-log.md` themselves. Ship to TestFlight with `scripts/testflight.sh` (one or two lines of notes on what changed) when the tests pass; the perf A/B never holds a release. Cookie banner rules get fixes almost daily: `scripts/testflight.sh` runs `tools/autoconsent/check.sh` first and warns when the bundled autoconsent is behind npm's; then bump the pin in `tools/autoconsent/package.json`, run `npm ci && npm run build` there, run CookieBannerTests, and land that before the release. Remove the worktree, the branch, and any simulators and captures the loop created.
 
 ## Perf and devices
 
@@ -60,25 +60,19 @@ TestFlight build from `dev`, quickly. It skips the queue of bigger work; the per
 
 ## Branches
 
-`dev` is where work happens, and every TestFlight build is cut from `dev`. `main` is always what is
-in production (owner, 2026-12-22).
+The release process is in `AGENTS.md`, "Git". Where things stand (owner, 2026-12-23):
 
-| Branch | Version | Holds |
-|---|---|---|
-| `main`, tag `v1.0` | 1.0 | What is in production: released 2026-12-22, build 2612220022 |
-| `release/1.0.0` | 1.0 | The same commit; closed |
-| `release/1.0.1` | 1.0.1 | The next App Store release: bug fixes only, cut from `main` |
-| `dev` | 1.1.0 | Everything else, and every fix too; TestFlight builds |
+| Branch | Holds |
+|---|---|
+| `main`, tag `v1.0` | What is in production: 1.0, released 2026-12-22, build 2612220022 |
+| `release/1.0.0` | The same commit; closed |
+| `dev` | The next release, `1.1.0`: features and bug fixes; TestFlight builds |
 
-The number says what changed: the last one goes up for bug fixes (1.0.1), the middle one for new
-features (1.1.0), the first for a new kind of Plain (2.0.0).
-
-A feature release gets its `release/<version>` branch from `dev` at its release candidate; a bug-fix
-release gets it from `main`. A rejection is fixed on that branch and built from it. When it ships:
-merge the release branch into `main`, tag it `v<version>`, and merge it into `dev`, so the next
-version has every fix. `dev` always carries a higher version than any release branch. TestFlight got
-builds called 1.0.1 from `dev` on 2026-12-22, before 1.0 was out; the App Store's 1.0.1 is the one
-from `release/1.0.1`.
+There is no 1.0.1: its fixes are in `dev` and ship with 1.1.0. `release/1.1.0` is cut from `dev` when the
+owner says it is ready. The number says what changed: the middle one goes up for a release with new
+features, the last one for bug fixes alone, the first for a new kind of Plain (2.0.0). After a release
+`dev` carries a higher version than any release branch. TestFlight also got builds called 1.0.1 on
+2026-12-22 and 2026-12-23; none went to the App Store.
 
 ## Keeping it lean
 

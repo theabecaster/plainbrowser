@@ -2,6 +2,5 @@
 version: 1.1.0
 ---
 
-- Fixed new-tab: On the folded iPhone Duo, opening a link in Plain no longer leaves the Tabs and + buttons blue.
-- Changed messages: The paper sticker for a new message sits a little lower, clear of the top edge.
-- Changed messages: A message sticker that leaves by itself now falls all the way off the bottom of the screen.
+- Fixed tab-switcher: A tab with no picture yet opens from its card's icon and title, not from a white page.
+- Fixed messages: A message sticker always shows the words of the message it is about; if they come late, they take the place of "New message".

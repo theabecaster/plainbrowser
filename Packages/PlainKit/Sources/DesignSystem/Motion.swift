@@ -117,6 +117,13 @@ public enum Motion {
     public static let galleryChromeArriveSpring = Spring(duration: 0.2, bounce: 0)
     public static let galleryChromeArriveDelay: TimeInterval = 0.12
     public static let galleryChromeArrive = Animation.spring(galleryChromeArriveSpring).delay(galleryChromeArriveDelay)
+    /// The switcher's blurred backdrop (and the even ground under it) as a tap zooms a card to its
+    /// page: whole until the card covers two thirds of the way (`galleryZoom` is there after
+    /// ~0.11 s), then gone as the page lands. The same rule a finger's own mapping follows
+    /// (`TabGalleryTransition.apply`: the last third).
+    public static let galleryBackdropLeaveSpring = Spring(duration: 0.15, bounce: 0)
+    public static let galleryBackdropLeaveDelay: TimeInterval = 0.11
+    public static let galleryBackdropLeave = Animation.spring(galleryBackdropLeaveSpring).delay(galleryBackdropLeaveDelay)
     /// A pick in a sheet over the switcher (Search Tabs): the sheet slides away at once and the
     /// card's zoom starts this long after the tap, when the sheet is mostly gone (~0.37 s to
     /// clear on an iPhone 17): the page's bar then arrives (`galleryChromeArrive`, +0.12 s) only

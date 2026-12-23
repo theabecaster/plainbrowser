@@ -208,7 +208,7 @@ Library › Archive search and row actions	Copy Link	copies an archived tab's ad
 Library › Tab search sheet		searches open and archived tabs by title or address	in the tab switcher's More when the list has 2 or more tabs, or there are archived tabs; archived ones never show in private	Tab gallery | More → Search Tabs#9c38a466
 Tabs › Tab switcher		shows your open tabs as cards to pick or close	from Tabs, a swipe up or All Tabs, whenever there is a tab to show, one tab too; not when nothing is open	Tab gallery | Cards#e320924c; Every bar control | Tabs slot#d51acd86
 Tabs › Private / Tabs sides		switches between private and regular tabs	always, in the tab switcher's bar at the bottom; each side shows its count, none at zero, and the counts drop when the bar is tight	Tab gallery | Private \#faa1427c
-Tabs › Done		closes the switcher and goes back to where you were: your tab, or a full-screen chat	when the tab you were on is in the list shown; tapping around the cards does the same	Tab gallery | Done#f09ca6e2
+Tabs › Done		closes the switcher and goes back to where you were: your tab, or a full-screen chat	when the tab you were on is in the list shown; tapping around the cards does the same, and with no tabs in the list it does nothing	Tab gallery | Done#6dd821ea
 Tabs › New Tab in the switcher		opens a new tab of the list shown	when the list shown has tabs; an empty list has its own New Tab button instead	Tab gallery | New Tab "+"#3d1ac990
 Tabs › Close a card	Close | ×	closes that tab; Reopen brings a regular tab back	on every card at least half uncovered; hidden on a card the next one mostly covers	Tab gallery | Close button on a card#069f1109
 Tabs › Close a card	(swipe the card up)	closes that tab; Reopen brings a regular tab back	on every card, always	Tab gallery | Swipe a card up#e59eacad
@@ -295,7 +295,7 @@ Messages › Sends when they accept		says your message goes once they accept you
 Messages › Not delivered › Review		takes you to the key change you need to accept	under your messages held for a friend whose key changed, until you tap Accept	Messages: the interface | "Not delivered to Leo · Review" line#7161c225
 Messages › Key change cell		Accept lets waiting messages through; Check Code scans their code in person	in the chat when a friend whose code you checked changes key; for others the change is a quiet line instead	
 Messages › Media viewer	Save | Share | Close	saves, shares or closes the photo or video open full screen	always on the viewer; a tap on the photo hides and shows them	Messages: the interface | Viewer: Close, title, Save, Share#04a11916
-Messages › Media viewer	Play Video	plays the video	on a video in the viewer	Messages: the interface | Viewer: Play#b39aa718
+Messages › Media viewer	Play Video	plays the video	on a video in the viewer	Messages: the interface | Viewer: Play#ea1c4e56
 Messages › Photo pile		spreads a pile of photos into a grid, and closes it again	on a message with 2 to 10 photos or videos	Messages: the interface | A stack of photos#e825ebca
 Messages › Big files	Tap to load	downloads a large video or a file so you can open it	on a video over 25 MB or a file that's still only on the server	Messages: the interface | "↓ Tap to load" on a photo or video, "↓" before a file's siz#1a617309
 Messages › Big files	No longer available	says the photo, video or file can't be fetched anymore	when the item expired on the server or failed for good	Messages: the interface | "No longer available"#81ef8511

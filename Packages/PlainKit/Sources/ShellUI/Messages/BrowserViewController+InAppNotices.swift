@@ -90,7 +90,7 @@ extension BrowserViewController {
         switch change {
         case .show: beginInAppNotice(notice)
         case .update: updateInAppNotice(notice)
-        case .wait: break
+        case .wait, .tooLate: break
         }
     }
 
@@ -231,7 +231,8 @@ extension BrowserViewController {
         }
         ui.left = Self.readingTime(notice)
         // Heard as the first one was; until that one is spoken, it is the newer words' turn.
-        if ui.hasSpoken { announceInAppNotice(card) }
+        // The words of the one just heard are not a second one.
+        if ui.hasSpoken, !notice.isLate { announceInAppNotice(card) }
         Signposts.signposter.emitEvent(Signposts.inAppNotice, "update")
     }
 

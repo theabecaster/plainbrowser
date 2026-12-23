@@ -1,5 +1,6 @@
 import Foundation
 @testable import Messages
+import MessagesCore
 import Testing
 
 /// What a push that arrives while Plain is in front shows in the app's card
@@ -9,9 +10,10 @@ import Testing
 
     private func push(
         id: String = "a", category: String = NotificationChoices.category, body: String = "See you at 7", conversation: String? = nil,
-        account: String? = nil, delivered: Date = Date(timeIntervalSince1970: 100)
+        account: String? = nil, seq: Int? = nil, delivered: Date = Date(timeIntervalSince1970: 100)
     ) -> InAppPush {
         var info: [AnyHashable: Any] = [:]
+        if let seq { info["p"] = ["k": "m", "r": "ref", "s": seq, "rs": 0, "n": 1, "w": 0, "f": 9] }
         info[NotificationChoices.conversationKey] = conversation
         info[NotificationChoices.originAccountKey] = account
         return InAppPush(
@@ -20,9 +22,9 @@ import Testing
         )
     }
 
-    private func known(_ muted: Bool = false, group: Bool = false, unread: Int = 1, preview: String? = "Stored line", hiding: NotificationRows.Hiding = .init(media: false, marks: []))
+    private func known(_ muted: Bool = false, group: Bool = false, unread: Int = 1, title: String = "Ana", blocked: Bool = false, hiding: NotificationRows.Hiding = .init(media: false, marks: []))
         -> InAppNoticeRules.Chat {
-        .init(title: "Ana", isGroup: group, isMuted: muted, unread: unread, preview: preview, hiding: hiding)
+        .init(title: title, isGroup: group, isMuted: muted, unread: unread, hiding: hiding, isBlocked: blocked)
     }
 
     @Test func aMessageShowsWithThePushsOwnWords() {
@@ -63,14 +65,85 @@ import Testing
         #expect(InAppNoticeRules.form(of: notice, on: screen) == .nothing)
     }
 
-    @Test func anUnopenedPushTakesTheAppsLineOrShowsNothing() {
-        let generic = push(body: NotificationChoices.genericBody)
-        #expect(generic.isUnopened)
-        #expect(InAppNoticeRules.notice(for: generic, app: .init(account: "me")) == nil)
-        #expect(InAppNoticeRules.notice(for: generic, app: .init(account: "me", conversation: chat, chat: known(unread: 0))) == nil)
-        #expect(InAppNoticeRules.notice(for: generic, app: .init(account: "me", conversation: chat, chat: known()))?.body == "Stored line")
-        let hidden = known(hiding: .init(media: true, marks: []))
-        #expect(InAppNoticeRules.notice(for: generic, app: .init(account: "me", conversation: chat, chat: hidden))?.body == NotificationChoices.genericBody)
+    // MARK: A push the extension could not open
+
+    private let itsID = ID16(uuidString: "00000000-0000-7000-8000-0000000000a1")!
+    private let otherID = ID16(uuidString: "00000000-0000-7000-8000-0000000000a2")!
+
+    private func unopened(_ message: PushedMessage, chat known: InAppNoticeRules.Chat?, title: String = "") -> InAppNotice? {
+        var push = push(body: NotificationChoices.genericBody, seq: 7)
+        push.title = title
+        #expect(push.isUnopened && push.seq == 7)
+        return InAppNoticeRules.notice(for: push, app: .init(account: "me", conversation: chat, chat: known, message: message))
+    }
+
+    /// Its own message's words. Not there yet, or not one with words: the chat's name and "New
+    /// message", whatever else is unread in the chat.
+    @Test func anUnopenedPushShowsItsOwnMessageOrTheChatsName() throws {
+        let its = try #require(unopened(.message(itsID, line: "Its line", carriesMedia: false), chat: known(unread: 3)))
+        #expect(its.title == "Ana" && its.body == "Its line" && !its.awaitsWords)
+        for unread in [0, 3] {
+            for message in [PushedMessage.missing, .unnamed] {
+                let notice = try #require(unopened(message, chat: known(unread: unread)))
+                #expect(notice.title == "Ana" && notice.body == NotificationChoices.genericBody && notice.awaitsWords)
+            }
+        }
+        for line in [nil, ""] as [String?] {
+            #expect(unopened(.message(itsID, line: line, carriesMedia: false), chat: known())?.body == NotificationChoices.genericBody)
+        }
+    }
+
+    @Test func anUnopenedPushShowsNothingForWhatIsReadOrBlockedOrUnknown() {
+        #expect(unopened(.over, chat: known()) == nil)
+        #expect(unopened(.missing, chat: known(blocked: true)) == nil)
+        #expect(unopened(.missing, chat: nil) == nil)
+        // It names no message: only while something is unread.
+        let unnamed = push(body: NotificationChoices.genericBody)
+        #expect(InAppNoticeRules.notice(for: unnamed, app: .init(account: "me", conversation: chat, chat: known(unread: 0))) == nil)
+        #expect(InAppNoticeRules.notice(for: unnamed, app: .init(account: "me", conversation: chat, chat: known()))?.body == NotificationChoices.genericBody)
+    }
+
+    /// A hidden message or Hide Media holds back only the message it is about, and never lets go
+    /// of that one.
+    @Test func aHideHoldsBackOnlyItsOwnMessage() {
+        let text = PushedMessage.message(itsID, line: "Its line", carriesMedia: false), photo = PushedMessage.message(itsID, line: "Photo", carriesMedia: true)
+        let generic = NotificationChoices.genericBody
+        #expect(unopened(text, chat: known(hiding: .init(media: true, marks: [])))?.body == "Its line")
+        #expect(unopened(text, chat: known(hiding: .init(media: false, marks: [otherID])))?.body == "Its line")
+        #expect(unopened(text, chat: known(hiding: .init(media: false, marks: [itsID])))?.body == generic)
+        #expect(unopened(photo, chat: known(hiding: .init(media: true, marks: [])))?.body == generic)
+        #expect(unopened(photo, chat: known(hiding: .init(media: false, marks: [otherID])))?.body == "Photo")
+        // An opened push that does not say which message it is: any hide at all holds it back.
+        let opened = InAppNoticeRules.notice(for: push(conversation: chat), app: .init(account: "me", conversation: chat, chat: known(hiding: .init(media: false, marks: [otherID]))))
+        #expect(opened?.body == generic)
+    }
+
+    /// A chat with no name here keeps the push's own title.
+    @Test func aChatWithoutANameTakesThePushsTitle() {
+        #expect(unopened(.missing, chat: known(title: ""), title: "Ana")?.title == "Ana")
+        #expect(InAppNoticeRules.notice(for: push(conversation: chat), app: .init(account: "me", conversation: chat, chat: known(title: "")))?.title == "Ana")
+    }
+
+    /// Words that come late take their own notice's place, shown or waiting, and never bring back
+    /// one that left or push aside a newer one.
+    @Test func lateWordsOnlyTakeTheirOwnPlace() throws {
+        func notice(_ id: String, _ chat: String, late: Bool = false) throws -> InAppNotice {
+            var n = try #require(InAppNoticeRules.notice(for: push(id: id, body: late ? "Its line" : "New message", conversation: chat), app: .init(account: "me", conversation: chat)))
+            n.isLate = late
+            return n
+        }
+        var queue = InAppNoticeQueue(limit: 2)
+        #expect(try queue.add(notice("a", "one", late: true)) == .tooLate)
+        #expect(queue.shown == nil)
+        _ = try queue.add(notice("a", "one"))
+        _ = try queue.add(notice("b", "two"))
+        #expect(try queue.add(notice("b", "two", late: true)) == .wait)
+        #expect(queue.waiting.map(\.body) == ["Its line"])
+        #expect(try queue.add(notice("a", "one", late: true)) == .update)
+        #expect(queue.shown?.body == "Its line")
+        _ = try queue.add(notice("c", "one"))
+        #expect(try queue.add(notice("a", "one", late: true)) == .tooLate)
+        #expect(queue.shown?.push.identifier == "c")
     }
 
     @Test func theScreenDecidesTheForm() throws {
@@ -127,7 +200,10 @@ import Testing
         var mention = notice
         mention.push.kind = .mention
         #expect(InAppNoticeRules.standing(of: mention, account: "me", chat: known(true, group: true)) == .unread)
-        let unopened = try #require(InAppNoticeRules.notice(for: push(), app: .init(account: "me", conversation: chat, chat: known())))
-        #expect(InAppNoticeRules.standing(of: unopened, account: "me", chat: known(hiding: .init(media: true, marks: []))) == .gone)
+        // Hidden since: its own message's hide takes it away, another's does not.
+        let photo = try #require(unopened(.message(itsID, line: "Photo", carriesMedia: true), chat: known()))
+        #expect(InAppNoticeRules.standing(of: photo, account: "me", chat: known(hiding: .init(media: true, marks: []))) == .gone)
+        #expect(InAppNoticeRules.standing(of: photo, account: "me", chat: known(hiding: .init(media: false, marks: [itsID]))) == .gone)
+        #expect(InAppNoticeRules.standing(of: photo, account: "me", chat: known(hiding: .init(media: false, marks: [otherID]))) == .unread)
     }
 }

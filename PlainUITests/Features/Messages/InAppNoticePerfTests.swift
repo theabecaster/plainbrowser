@@ -61,7 +61,7 @@ final class InAppNoticePerfTests: XCTestCase {
     }
 
     /// The app's log has the same clock.
-    private static var now: String { String(format: "%.2f", ProcessInfo.processInfo.systemUptime) }
+    private static var now: String { String(format: "%.2f", Date().timeIntervalSince1970) }
 
     nonisolated private static func post(_ n: Int) {
         CFNotificationCenterPostNotification(

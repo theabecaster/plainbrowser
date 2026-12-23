@@ -73,6 +73,10 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     private var wasSignedInForCountdowns = false
     private var lastCountdownAccountTag: String?
     private var timeObserver: (any NSObjectProtocol)?
+    /// The message at a place in a chat, for a push the extension could not open. A fake in the tests.
+    lazy var pushedMessage: @MainActor (_ conversation: String, _ seq: UInt64) async -> PushedMessage = { [service] in
+        await service.pushedMessage(conversationID: $0, seq: $1)
+    }
     /// Shows a push that came while Plain is in front in the app's own card
     /// (docs/research/in-app-notices.md); set by the app once a window can.
     public var showInApp: (@MainActor (InAppNotice) -> Void)?
@@ -86,6 +90,10 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     /// for its message never takes the place of a newer one.
     private var inAppPushes = 0
     private var inAppShown: [String: Int] = [:]
+    /// By chat, the push whose message was read or unsent while its notice waited or showed.
+    private var inAppOver: [String: InAppPush] = [:]
+    /// The notice last asked about: one that shows is asked about four times a second.
+    private var inAppAsked: (push: InAppPush, at: ContinuousClock.Instant)?
     /// When Plain last came to the front: a push from before it is the unread mark's.
     private var activeSince = Date.distantPast
 
@@ -625,27 +633,61 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         let number = inAppPushes
         Task {
             let (alertsOff, previewsOff) = await alertSettings()
-            var conversation = push.conversation
+            var conversation = push.conversation, message = PushedMessage.missing
             if push.isUnopened {
                 conversation = await resolveThread(push.thread)
                 // The push can come before the message itself.
                 let deadline = ContinuousClock.now + .seconds(FixedChoices.inAppNoticeMessageWait)
-                while let id = conversation, (inAppChat(id)?.unread ?? 0) == 0, ContinuousClock.now < deadline {
-                    try? await Task.sleep(for: .milliseconds(100))
+                if let id = conversation, let seq = push.seq {
+                    message = await pushedMessage(id, seq)
+                    while message == .missing, ContinuousClock.now < deadline {
+                        try? await Task.sleep(for: .milliseconds(100))
+                        message = await pushedMessage(id, seq)
+                    }
                 }
             }
             // Read last, after every wait: a sign-out, a mute or a hide meanwhile counts.
-            let app = InAppNoticeRules.App(
-                account: inAppAccount,
-                alertsOff: alertsOff, previewsOff: previewsOff, activeSince: activeSince, conversation: conversation,
-                chat: conversation.flatMap(inAppChat),
-                isOnScreen: conversation.map(service.isVisible) ?? false
-            )
-            guard let notice = InAppNoticeRules.notice(for: push, app: app), number > inAppShown[notice.key] ?? 0 else {
+            let chatID = conversation
+            @MainActor func judged(_ message: PushedMessage) -> (InAppNoticeRules.App, InAppNotice?) {
+                let app = InAppNoticeRules.App(
+                    account: inAppAccount,
+                    alertsOff: alertsOff, previewsOff: previewsOff, activeSince: activeSince, conversation: chatID,
+                    chat: chatID.flatMap { inAppChat($0) }, message: message,
+                    isOnScreen: chatID.map { service.isVisible($0) } ?? false
+                )
+                return (app, InAppNoticeRules.notice(for: push, app: app))
+            }
+            let (app, made) = judged(message)
+            guard let notice = made, number > inAppShown[notice.key] ?? 0 else {
                 return InAppNoticeLog.say("push \(push.logName): DROPPED by the rules or a newer one: \(push.kind), alerts off \(alertsOff), chat \(app.chat != nil), unread \(app.chat?.unread ?? 0), on screen \(app.isOnScreen), account \(app.account != nil), before this return \(push.deliveredAt < app.activeSince)")
             }
             inAppShown[notice.key] = number
             showInApp(notice)
+            if push.isUnopened, let id = conversation, let seq = push.seq { await followInApp(notice, in: id, seq: seq, number: number, judged: { judged($0).1 }) }
+        }
+    }
+
+    /// While a notice whose push could not be opened waits or shows: "New message" gives way to
+    /// its message's words once they are here, and it goes once that message is read or unsent.
+    private func followInApp(_ notice: InAppNotice, in chat: String, seq: UInt64, number: Int, judged: @MainActor (PushedMessage) -> InAppNotice?) async {
+        var awaitsWords = notice.awaitsWords
+        let deadline = ContinuousClock.now + .seconds(FixedChoices.inAppNoticeFollowed)
+        while ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(250))
+            // A newer one of its chat took its place, or it has left the screen.
+            guard inAppShown[notice.key] == number else { return }
+            if let inAppAsked, inAppAsked.push.isSame(as: notice.push), ContinuousClock.now - inAppAsked.at > .seconds(1) { return }
+            let message = await pushedMessage(chat, seq)
+            guard inAppShown[notice.key] == number else { return }
+            if message == .over {
+                inAppOver[notice.key] = notice.push
+                return
+            }
+            guard awaitsWords, case .message = message else { continue }
+            awaitsWords = false
+            guard var late = judged(message), late.body != notice.body else { continue }
+            late.isLate = true
+            showInApp?(late)
         }
     }
 
@@ -654,7 +696,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         let hiding = ID16(uuidString: id.lowercased()).flatMap { hidingNow().ahead[$0] } ?? .init(media: c.hidesMedia, marks: [])
         return .init(
             title: c.title, isGroup: c.kind == .group, isMuted: (c.mutedUntil ?? .distantPast) > Date(), unread: c.unreadCount,
-            preview: c.previewIsOwn ? nil : c.preview, hiding: hiding
+            hiding: hiding, isBlocked: c.kind == .dm && c.peer?.isBlocked == true
         )
     }
 
@@ -664,7 +706,10 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
 
     /// For a card that waits or shows: whether it still may, and still has something to say.
     public func inAppStanding(_ notice: InAppNotice) -> InAppNoticeRules.Standing {
-        InAppNoticeRules.standing(of: notice, account: inAppAccount, chat: notice.conversation.flatMap(inAppChat))
+        inAppAsked = (notice.push, .now)
+        let standing = InAppNoticeRules.standing(of: notice, account: inAppAccount, chat: notice.conversation.flatMap(inAppChat))
+        if standing != .gone, let over = inAppOver[notice.key], over.isSame(as: notice.push) { return .over }
+        return standing
     }
 
     /// A tap on the card: exactly what a tap on its notification does.

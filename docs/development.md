@@ -528,9 +528,9 @@ runs only: no drag lift under the menu).
 
 ## TestFlight
 
-Every TestFlight build keeps the version in `project.yml` (`MARKETING_VERSION`) with a new build number: a new version puts its first build through a full Beta App Review, while later builds of a known version pass at once (owner, 2026-12-07). `dev` carries a higher version than any release branch, because TestFlight hides a lower version behind a live higher one: `1.1.0` since 1.0 was released (2026-12-22). `release/1.0.1` holds the bug-fix release. Three builds were uploaded as 1.0 on 2026-12-09 and expired the same day; internal testers get every upload at once, external testers (Public Beta) only after beta review, which a known version passes immediately. App Store Connect takes no more builds of an approved version or a lower one.
+Every TestFlight build keeps the version in `project.yml` (`MARKETING_VERSION`) with a new build number: a new version puts its first build through a full Beta App Review, while later builds of a known version pass at once (owner, 2026-12-07). `dev` carries a higher version than any release branch, because TestFlight hides a lower version behind a live higher one: `1.1.0` since 1.0 was released (2026-12-22). Three builds were uploaded as 1.0 on 2026-12-09 and expired the same day; internal testers get every upload at once, external testers (Public Beta) only after beta review, which a known version passes immediately. App Store Connect takes no more builds of an approved version or a lower one.
 
-Ship when the tests pass: the perf A/B runs alongside and never holds a build. A bug testers hit gets a small hotfix lane: the fix, `dev`, and a TestFlight build from `dev`, quickly. TestFlight builds are cut from `dev`; fixes to a submitted or released version are built from its `release/<version>` branch (`docs/workflow.md`, "Branches").
+Ship when the tests pass: the perf A/B runs alongside and never holds a build. A bug testers hit gets a small hotfix lane: the fix, `dev`, and a TestFlight build from `dev`, quickly. TestFlight builds are cut from `dev`; once a release is frozen, its fixes are built from its `release/<version>` branch (`AGENTS.md`, "Git").
 
 `scripts/testflight.sh <notes-file> [--build N] [--skip-upload] [--cloud | --auto] [--app-store] [--dry-run]` ships the current checkout:
 

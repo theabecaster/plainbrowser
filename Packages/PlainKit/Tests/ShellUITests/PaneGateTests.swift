@@ -2702,7 +2702,7 @@ import WebEngine
         var capabilities: ChatCapabilities { base.capabilities }
         var failure: ChatFailure? { base.failure }
         func clearFailure() { base.clearFailure() }
-        func setVisible(_ visible: Bool, conversation: UUID) { base.setVisible(visible, conversation: conversation) }
+        func setVisible(_ visible: Bool, conversation: UUID, screen: UUID) { base.setVisible(visible, conversation: conversation, screen: screen) }
         func hasEarlier(in conversation: UUID) -> Bool { base.hasEarlier(in: conversation) }
         func loadEarlier(in conversation: UUID) async { await base.loadEarlier(in: conversation) }
         func dropEarlier(in conversation: UUID, screen: UUID) { base.dropEarlier(in: conversation, screen: screen) }

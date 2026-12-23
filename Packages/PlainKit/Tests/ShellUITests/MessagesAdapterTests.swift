@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import BrowserCore
+import DesignSystem
 @testable import FeatureUI
 import Foundation
 @testable import Messages
@@ -117,12 +118,13 @@ struct MessagesAdapterTests {
         await service.debugPreviewRefuseAccept(true)
         let screen = MessagesViewController(model: model, style: .fullScreen)
         screen.loadViewIfNeeded()
+        // The sentence the toast was given (`ToastView.fill`). Its label keeps it once the toast has
+        // gone, so a wait that comes back late on a loaded Mac still reads it.
         func said() -> String? {
-            func find(_ view: UIView) -> UILabel? {
-                if view.accessibilityIdentifier == "messages.notice" { return view as? UILabel }
-                return view.subviews.lazy.compactMap(find).first
+            func first<V: UIView>(_: V.Type, in view: UIView) -> V? {
+                (view as? V) ?? view.subviews.lazy.compactMap { first(V.self, in: $0) }.first
             }
-            return find(screen.view)?.text
+            return first(ToastView.self, in: screen.view).flatMap { first(UILabel.self, in: $0) }?.accessibilityLabel
         }
         model.acceptKeyChange(of: person.id, change: change, in: chat)
         await until { said() != nil }
@@ -216,12 +218,13 @@ struct MessagesAdapterTests {
         let model = MessagesServiceModel(service: .preview(), defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
         await until { !model.conversations.isEmpty }
         let chat = try #require(model.conversations.first?.id)
-        model.setVisible(true, conversation: chat)
-        model.setVisible(true, conversation: chat)
-        #expect(model.screensShowing[chat] == 2)
-        model.setVisible(false, conversation: chat)
-        #expect(model.screensShowing[chat] == 1, "one window leaving counted both gone")
-        model.setVisible(false, conversation: chat)
+        let first = UUID(), second = UUID()
+        model.setVisible(true, conversation: chat, screen: first)
+        model.setVisible(true, conversation: chat, screen: second)
+        #expect(model.screensShowing[chat]?.count == 2)
+        model.setVisible(false, conversation: chat, screen: first)
+        #expect(model.screensShowing[chat]?.count == 1, "one window leaving counted both gone")
+        model.setVisible(false, conversation: chat, screen: second)
         #expect(model.screensShowing[chat] == nil)
     }
 
@@ -244,25 +247,26 @@ struct MessagesAdapterTests {
             }
         }
 
-        model.setVisible(true, conversation: chat)
-        model.setVisible(true, conversation: chat)
+        let first = UUID(), second = UUID()
+        model.setVisible(true, conversation: chat, screen: first)
+        model.setVisible(true, conversation: chat, screen: second)
         model.setTyping(true, in: chat)
         await drainBackend()
-        #expect(model.screensShowing[chat] == 2)
+        #expect(model.screensShowing[chat]?.count == 2)
         let shownCalls = await backend.visibilityCallsForTests.filter { $0.conversationID == chatID }
         #expect(shownCalls.contains { $0.visible }, "opening the chat did not tell the backend it is visible")
 
         // Close one of the two screens: one still shows the chat, so the backend must stay visible.
-        model.setVisible(false, conversation: chat)
+        model.setVisible(false, conversation: chat, screen: first)
         await drainBackend()
-        #expect(model.screensShowing[chat] == 1)
+        #expect(model.screensShowing[chat]?.count == 1)
         let afterOneClose = await backend.visibilityCallsForTests.filter { $0.conversationID == chatID }
         #expect(!afterOneClose.contains { !$0.visible }, "closing one of two screens told the backend the chat is invisible")
         let typingAfterOneClose = await backend.typingCallsForTests.filter { $0.conversationID == chatID }
         #expect(!typingAfterOneClose.contains { !$0.typing }, "closing one of two screens cleared typing while the other screen still shows the chat")
 
         // Close the second (last) screen: now the backend is told the chat left.
-        model.setVisible(false, conversation: chat)
+        model.setVisible(false, conversation: chat, screen: second)
         await drainBackend()
         #expect(model.screensShowing[chat] == nil)
         let afterBothClosed = await backend.visibilityCallsForTests.filter { $0.conversationID == chatID }

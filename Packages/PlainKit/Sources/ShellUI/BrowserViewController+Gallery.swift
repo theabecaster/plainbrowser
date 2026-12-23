@@ -595,10 +595,10 @@ extension BrowserViewController: GalleryHost {
         }
         view.clipsToBounds = true
         let thumbnail = session.tabs.isEmpty(id) ? startPicture(for: id) : session.pool.thumbnails.cachedThumbnail(for: id)
-        if let image = thumbnail ?? tabsUI.previews[id], image.size.width > 0 {
+        if let image = thumbnail ?? tabsUI.previews[id] ?? tabsUI.gallery?.shownPicture(for: id), image.size.width > 0 {
             let imageView = UIImageView(image: image)
             // A neighbour's full-screen picture includes the strip; a thumbnail does not.
-            let y = thumbnail != nil ? top : 0
+            let y = thumbnail == nil && tabsUI.previews[id] != nil ? 0 : top
             imageView.frame = CGRect(x: 0, y: y, width: size.width, height: size.width * image.size.height / image.size.width)
             view.addSubview(imageView)
             // The strip the thumbnail leaves out (under the status bar or a floating bar) takes the
@@ -610,6 +610,10 @@ extension BrowserViewController: GalleryHost {
                 strip.frame = CGRect(x: 0, y: 0, width: size.width, height: y)
                 view.addSubview(strip)
             }
+        } else if let face = tabsUI.gallery?.siteFace(for: id, size: size, top: top) {
+            // No picture yet: the card shows its site on paper, and the page leaves it with the
+            // same face, never as an empty sheet.
+            view.addSubview(face)
         }
         return view
     }
@@ -777,8 +781,8 @@ extension BrowserViewController: GalleryHost {
         sheets.isReady && session.tabs.hasArchivedTabs(in: profile)
     }
 
-    /// The empty space was tapped with no card of the tab on screen in the list (the other list,
-    /// or no tab on screen): back to where the user was, as it is.
+    /// Done in a list with no tabs, or the empty space of another profile's list: back to where the
+    /// user was, as it is.
     func galleryReturnToPage() {
         leaveGalleryWithoutChoice()
     }

@@ -868,6 +868,8 @@ actor PreviewBackend: MessagesBackend {
 
     func conversationID(forPushThread thread: String) -> String? { nil }
 
+    func pushedMessage(conversationID: String, seq: UInt64) -> PushedMessage { .missing }
+
     func keepNotificationReply(_ text: String, conversationID: String?, pushThread: String) -> Bool { false }
 
     func replyFromNotification(
@@ -998,7 +1000,7 @@ actor PreviewBackend: MessagesBackend {
         publishLists()
     }
 
-    func setVisible(_ visible: Bool, conversationID: String) {
+    func setVisible(_ visible: Bool, conversationID: String, order: Int?) {
         #if DEBUG
         visibilityCallsForTests.append((visible, conversationID))
         #endif

@@ -12792,7 +12792,7 @@
    "name": "Done",
    "where": "Tab switcher, Done",
    "does": "closes the switcher and goes back to where you were: your tab, or a full-screen chat",
-   "shows": "when the tab you were on is in the list shown; tapping around the cards does the same",
+   "shows": "when the tab you were on is in the list shown; tapping around the cards does the same, and with no tabs in the list it does nothing",
    "article": ""
   },
   {
@@ -15616,8 +15616,8 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2612231001,
+   "order": 2612231001,
    "version": "1.1.0",
    "lines": [
     {
@@ -15629,11 +15629,64 @@
      "kind": "Changed",
      "article": "messages",
      "text": "The paper sticker for a new message sits a little lower, clear of the top edge."
-    },
+    }
+   ]
+  },
+  {
+   "build": 2612231037,
+   "order": 2612231037,
+   "version": "1.1.0",
+   "lines": [
     {
      "kind": "Changed",
      "article": "messages",
      "text": "A message sticker that leaves by itself now falls all the way off the bottom of the screen."
+    },
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "A playing video has one close button and one row of controls; double-tap a side to go 10 seconds back or on."
+    }
+   ]
+  },
+  {
+   "build": 2612231108,
+   "order": 2612231108,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "private-tabs",
+     "text": "In Private with no tabs, tapping the empty space no longer takes you back to your regular tabs."
+    }
+   ]
+  },
+  {
+   "build": 2612231128,
+   "order": 2612231128,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "chat-list",
+     "text": "A chat you open is always marked read, so its blue dot and the red dot on Messages go away."
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "tab-switcher",
+     "text": "A tab with no picture yet opens from its card's icon and title, not from a white page."
+    },
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "A message sticker always shows the words of the message it is about; if they come late, they take the place of \"New message\"."
     }
    ]
   }

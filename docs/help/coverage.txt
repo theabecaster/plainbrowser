@@ -161,6 +161,7 @@ control Tab gallery | More → Reopen Closed Tab = reopen-tab
 control Tab gallery | More → Search Tabs = tab-switcher
 control Tab gallery | More → Archived Tabs = archived-tabs
 control Tab gallery | More → Close All Tabs = close-tabs
+control Tab gallery | The empty space around the cards = tab-switcher
 control Tab gallery | Empty private list = tab-switcher
 control Tab gallery | Empty regular list = tab-switcher
 control Tab gallery | Card menu = tab-switcher

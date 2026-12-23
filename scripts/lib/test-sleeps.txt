@@ -111,6 +111,7 @@
 7 Packages/PlainKit/Tests/ShellUITests/PrivateShieldListTests.swift
 1 Packages/PlainKit/Tests/ShellUITests/SidebarShadowTests.swift
 1 Packages/PlainKit/Tests/ShellUITests/StaleLayoutTests.swift
+1 Packages/PlainKit/Tests/ShellUITests/SwitcherEmptySpaceTests.swift
 3 Packages/PlainKit/Tests/SoundtrackTests/HapticCompanionTests.swift
 2 Packages/PlainKit/Tests/SoundtrackTests/SoundtrackPlayerTests.swift
 1 Packages/PlainKit/Tests/StorageTests/HistoryTests.swift

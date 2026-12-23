@@ -155,7 +155,7 @@ struct PrivateFlowWalkTests {
         #expect(browser.buttonBar.button(.tabs).alpha == 1 && browser.buttonBar.button(.tabs).isEnabled)
     }
 
-    private static func find(_ identifier: String, in view: UIView) -> UIView? {
+    static func find(_ identifier: String, in view: UIView) -> UIView? {
         if view.accessibilityIdentifier == identifier { return view }
         return view.subviews.lazy.compactMap { find(identifier, in: $0) }.first
     }
@@ -246,7 +246,7 @@ struct PrivateFlowWalkTests {
     }
 
     /// The field closed, the chrome still, and every reload asked for done.
-    private static func rest(_ browser: BrowserViewController) async {
+    static func rest(_ browser: BrowserViewController) async {
         browser.dismissSearchSheet(.escape)
         _ = await chromeAtRest(browser)
         await settle(browser)

@@ -89,7 +89,6 @@ import Testing
         await pair.stop()
     }
 
-    // NEW-API
     /// Each word comes on a task of its own: an older one that comes late changes nothing.
     @Test func anOlderWordComesTooLate() async throws {
         let pair = try await Pair.make(), ben = pair.ben.engine, chat = pair.conversation
@@ -105,7 +104,6 @@ import Testing
         #expect(await unread(pair.ben, chat) == 1)
         await pair.stop()
     }
-    // END-NEW-API
 
     private actor Turned {
         private(set) var done = false

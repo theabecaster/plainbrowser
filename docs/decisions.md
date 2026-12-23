@@ -20828,7 +20828,7 @@ A chat opened many times stayed unread until Plain was opened again (owner, 2026
   one closed in between was read with nobody there.
 - **On screen means in a window, and in front in its navigation.** UIKit's word alone is not enough: a
   screen it never told that it left would read, and send receipts for, what nobody sees. A window in
-  the background shows nothing either.
+  the background shows nothing either. Taken out and put back in one pass, a screen says nothing.
 - **The engine knows every chat on screen,** and drops an older word on one that comes after a newer.
 - **A read the disk refused** is tried again while the chat shows, with the "visible" signal, and never
   after it left.

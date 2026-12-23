@@ -95,14 +95,6 @@ extension PaneGateTests {
             return held
         }
 
-        func sheet() async {
-            let sheet = UIViewController()
-            sheet.modalPresentationStyle = .pageSheet
-            browser.present(sheet, animated: false)
-            await MessagesReadingTests.until("the sheet") { sheet.view.window != nil && !sheet.isBeingPresented }
-            await settle(0.1)
-        }
-
         func leave() { _ = browser.setMessagesOpen(false, motion: .animated, cause: .user) }
 
         func end() {
@@ -247,9 +239,10 @@ extension PaneGateTests {
         #expect(s.showing(chat) == 0)
     }
 
+    /// Not here: over a sheet (UIKit puts none up in this test's window).
     enum Way: String, CaseIterable {
-        case tap, tapTwice, tapOverSheet, tapHiddenSame, tapHiddenOther, tapWhileOtherPushes, tapWhileBack, tapWhileLeaving
-        case holdClose, holdOpen, holdOpenHiddenSame, holdCloseOverSheet, holdOpenOverSheet, holdCloseAtOnce, holdOpenAtOnce
+        case tap, tapTwice, tapHiddenSame, tapHiddenOther, tapWhileOtherPushes, tapWhileBack, tapWhileLeaving
+        case holdClose, holdOpen, holdOpenHiddenSame, holdCloseAtOnce, holdOpenAtOnce
         case leaveWhileBack, listAndBack, foldOpen, unfoldOpen, switcher
         var isWide: Bool { self == .foldOpen }
         /// A tap on the sticker or on the system's notification: one way in.
@@ -269,7 +262,6 @@ extension PaneGateTests {
         switch way {
         case .tap: s.tap(a)
         case .tapTwice: s.tap(a); s.tap(a)
-        case .tapOverSheet: await s.sheet(); s.tap(a)
         case .tapHiddenSame: s.tap(a); await s.settle(); s.leave(); await s.settle(); note("hidden"); s.tap(a)
         case .tapHiddenOther: s.tap(b); await s.settle(); s.leave(); await s.settle(); note("hidden"); s.tap(a)
         case .tapWhileOtherPushes:
@@ -286,8 +278,6 @@ extension PaneGateTests {
         case .holdOpenHiddenSame:
             s.tap(a); await s.settle(); s.leave(); await s.settle()
             let held = try s.hold(a); await s.settle(); note("held"); held.close { s.tap(a) }
-        case .holdCloseOverSheet: await s.sheet(); let held = try s.hold(a); await s.settle(); note("held"); held.close()
-        case .holdOpenOverSheet: await s.sheet(); let held = try s.hold(a); await s.settle(); note("held"); held.close { s.tap(a) }
         case .leaveWhileBack: s.tap(a); await s.settle(); try surface().showList(animated: true); s.leave()
         case .listAndBack:
             s.tap(a); await s.settle(); try surface().showList(animated: true); await s.settle(); note("list")
@@ -298,7 +288,7 @@ extension PaneGateTests {
         }
         await s.settle(1.2)
         note("after")
-        if ![.holdClose, .holdCloseAtOnce, .holdCloseOverSheet, .leaveWhileBack, .switcher].contains(way) {
+        if ![.holdClose, .holdCloseAtOnce, .leaveWhileBack, .switcher].contains(way) {
             await Self.until("\(way): the chat on screen") { s.showing(a) == 1 }
             await s.settle(0.3)
             #expect(s.showing(a) == 1, "\(way): the chat on screen")

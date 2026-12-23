@@ -463,7 +463,7 @@ extension AnyTransition {
 /// second line (phase 1b folds this into `SheetHeader` as an optional subtitle). The claim screen
 /// wears it with its own title, and the leading side holds the thread's menu or Back.
 struct SiteCommentsHeader<Leading: View>: View {
-    var title = SiteCommentsWording.title
+    var title = SiteCommentsWording.sheetTitle
     /// Nil: the title names the site itself ("Hidden by nytimes.com").
     let host: String?
     /// Nil: a pushed screen, with no Done.

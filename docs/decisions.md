@@ -20500,6 +20500,26 @@ hidden, its constraints still on.
   label takes those margins in: before, the button was the words' own strip (330 x 21 pt of a
   370 x 52 pt row, measured with a hit test) while VoiceOver was told the whole row.
 
+## Second layout pass: one text size per sheet, and bars that fit (2026-12-22, tidy-layouts-2)
+
+- **The page sheet has one text size.** Its full-width rows (Listen to Page, Site Settings) keep to
+  the tiles' limit (`PageSheet.gridLimit`) and show large on a long press, as the tiles do; growing
+  alone they took three lines beside small tiles. The site's host is in the header only.
+- **The header's host shrinks to 80% before its front is cut** (`FixedChoices.pageSheetHostScale`):
+  the popover's header cut "en.wikipedia.org" by a few points.
+- **The switcher's bar gives way in a fixed order** when it is wider than its room
+  (`GalleryBottomBar.Squeeze`): the counts go, Done becomes a check mark (still "Done" to VoiceOver
+  and on a long press), the glyphs close up, then the switch's words take a smaller size, and the
+  smallest on a phone zoomed to 320 pt.
+- **A short name's 44 pt target in Site Comments takes no room**, so the gap to the age is the same
+  after every name. The room above each comment stays: it is the name's touch target.
+- **Reading List keeps the eyeglasses**, as Read Later does: it is Safari's symbol for the list, and
+  no other system symbol says it as plainly.
+- **Shorter words** (approved by the owner, 2026-12-22): the Site Comments note is "Public comments
+  by Plain users, not nytimes.com."; its sheet's title in Spanish is "Comentarios" (the sheet only:
+  `siteComments.sheetTitle`); History's field says "Search"; the Clear History and Data and Delete
+  Profile questions name the same things in fewer words, so they show whole at large text.
+
 ## Dictate asks again after a no (2026-12-22)
 
 - **The fault:** Plain asked iOS once per launch, after the first frame, whether speech can be

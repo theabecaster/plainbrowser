@@ -112,12 +112,14 @@ struct AutoFillRow: View {
     let glyph: Glyph
     let title: String
     let detail: String
+    /// Settings' symbol column (`GlyphRow`); it grows with the text.
+    @ScaledMetric(relativeTo: .body) private var glyphColumn: CGFloat = 28
 
     var body: some View {
         HStack(spacing: Spacing.m) {
             Image(systemName: glyph.rawValue)
                 .foregroundStyle(Style.accent)
-                .frame(width: 28)
+                .frame(width: glyphColumn)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: Spacing.xxs) {
                 Text(title).foregroundStyle(.primary)

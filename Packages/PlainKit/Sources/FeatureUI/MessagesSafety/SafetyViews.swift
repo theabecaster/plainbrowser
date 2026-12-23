@@ -326,8 +326,7 @@ public struct BannedNoticeView: View {
                         .frame(maxWidth: 320)
                     }
                         .font(.headline)
-                        .buttonStyle(.bordered)
-                        .tint(Style.ink)
+                        .passportSecondButton()
                         .accessibilityIdentifier("banned.signOut")
                         .disabled(leaving != nil)
                         .accessibleQuestion(questions?.signOut ?? "", isPresented: asks(.signOut), asAlert: $signOutAsAlert) {

@@ -364,15 +364,26 @@ struct SiteCommentRow: View {
 
 /// The username's button: the words as they are, at the foot of a target 44 pt tall and at
 /// least 44 wide that takes the row's top margin above them (a tap there was nobody's), so the
-/// text keeps its place right under the username. Dimmed while pressed, as the row's other
+/// text keeps its place right under the username. A short name's target reaches past it, over the
+/// age, and takes no room of its own: the gap to the age is the same after every name. Dimmed while pressed, as the row's other
 /// controls are.
 struct SiteCommentAuthorStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .frame(minWidth: Metrics.tapTarget, minHeight: Metrics.tapTarget, alignment: .bottomLeading)
-            .contentShape(Rectangle())
+            .frame(minHeight: Metrics.tapTarget, alignment: .bottomLeading)
+            .contentShape(TapWidth(minimum: Metrics.tapTarget))
             .opacity(configuration.isPressed ? 0.35 : 1)
             .animation(Motion.quick, value: configuration.isPressed)
+    }
+}
+
+/// A view's own frame, at least `minimum` wide from its leading edge (a shape is mirrored with the
+/// layout right to left). Not on the main actor, as `Shape` asks.
+private nonisolated struct TapWidth: Shape {
+    let minimum: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        Path(CGRect(x: rect.minX, y: rect.minY, width: max(rect.width, minimum), height: rect.height))
     }
 }
 

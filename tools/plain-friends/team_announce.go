@@ -209,9 +209,6 @@ func announceWelcomed(q rowQuerier, before time.Time) ([]string, error) {
 // does not answer for stops the command: it is never guessed.
 func (t *Team) announceRecipients(welcomed []string) ([]string, announceSkips, error) {
 	var skips announceSkips
-	if t.cfg.Server == "" {
-		return nil, skips, errors.New("announce needs PLAIN_TEAM_SERVER (the service's own variable)")
-	}
 	st, err := loadStateDB(t.db, teamName)
 	if err != nil {
 		return nil, skips, err

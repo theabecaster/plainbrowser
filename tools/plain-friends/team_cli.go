@@ -132,7 +132,7 @@ func teamMain(args []string, stdout, stderr io.Writer, getenv func(string) strin
 	}
 	defer db.Close()
 	gate := aiGate(getenv)
-	t := newTeam(TeamConfig{DBPath: path, Server: strings.TrimRight(getenv("PLAIN_TEAM_SERVER"), "/"), AIOff: gate.gated(),
+	t := newTeam(TeamConfig{DBPath: path, Server: teamServer(getenv), AIOff: gate.gated(),
 		ReplicaMetrics: replicaMetrics(getenv), HelpDir: getenv("PLAIN_TEAM_HELP_DIR"),
 		Mail: MailConfig{Daily: atoiOr(getenv("PLAIN_TEAM_MAIL_DAILY"), 2)}}, db, nil, nil, nil)
 	out := &cliOut{w: stdout, json: c.flags["json"] == "1"}
@@ -610,13 +610,19 @@ var chatReadPolicy = "2026-12-22"
 // wording changes, change the marker with chatReadPolicy.
 const chatReadMarker = "kept 30 days for him"
 
+// teamServer is the server the bot and its commands talk to. The variable is
+// left unset in production (docs/messages-prod-deploy.md, "Plain Team").
+func teamServer(getenv func(string) string) string {
+	if s := strings.TrimRight(getenv("PLAIN_TEAM_SERVER"), "/"); s != "" {
+		return s
+	}
+	return "https://api.plainbrowser.com"
+}
+
 // teamConfigFromEnv reads the host variables (docs/messages-prod-deploy.md,
 // "Plain Team"). Values are never printed.
 func teamConfigFromEnv(path string, getenv func(string) string) (TeamConfig, error) {
-	cfg := TeamConfig{DBPath: path, Server: strings.TrimRight(getenv("PLAIN_TEAM_SERVER"), "/")}
-	if cfg.Server == "" {
-		cfg.Server = "https://api.plainbrowser.com"
-	}
+	cfg := TeamConfig{DBPath: path, Server: teamServer(getenv)}
 	var missing []string
 	need := func(k string) string {
 		v := strings.TrimSpace(getenv(k))

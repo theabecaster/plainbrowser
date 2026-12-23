@@ -9,7 +9,9 @@ import XCTest
 final class GestureTests: XCTestCase {
     private var server: TestServer!
 
-    private func launch(_ arguments: [String] = []) throws -> XCUIApplication {
+    /// - Parameter width: the test needs a window at least this wide, else it is skipped. Asked
+    ///   before the first screen is waited for: a launch into Messages covers it on a phone.
+    private func launch(_ arguments: [String] = [], atLeast width: CGFloat = 0) throws -> XCUIApplication {
         continueAfterFailure = false
         if server == nil {
             server = try startTestServer()
@@ -17,6 +19,11 @@ final class GestureTests: XCTestCase {
         let app = XCUIApplication.isolated()
         app.launchArguments += arguments
         app.launch()
+        if width > 0 {
+            let window = app.windows.firstMatch
+            XCTAssertTrue(window.waitFor(timeout: 5))
+            guard window.frame.width >= width else { throw XCTSkip("needs a window at least \(Int(width)) pt wide") }
+        }
         XCTAssertTrue(app.waitForFirstScreen())
         return app
     }
@@ -572,9 +579,8 @@ final class GestureTests: XCTestCase {
     func testADividerDragThatLostItsEndFreezesNothingAfterAReturn() throws {
         let app = try launch([
             "-PlainTestLoseSwipeEnd", "-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list",
-        ])
+        ], atLeast: 900)
         let window = app.windows.firstMatch
-        guard window.frame.width >= 900 else { throw XCTSkip("the side pane needs a wide screen") }
         app.go(to: server.address("/long"), heading: "Long Read")
         // A chat of 1,000 messages in which nothing new comes in.
         let row = app.descendants(matching: .any).matching(identifier: "messages.row")

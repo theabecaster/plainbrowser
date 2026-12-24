@@ -336,6 +336,14 @@ struct ChromeCollapse: Equatable {
         resetTracking()
     }
 
+    /// A release at the page's top keeps the bar out, unless the flick carries the page on from there:
+    /// a quick flick on a busy main thread comes in one go, its release before the page has moved a
+    /// point (logged on the Duo: began and ended 5 ms apart at the top, then coasted 630 pt under a
+    /// bar that stayed). A page pulled past its top bounces back first, and the bar stays for that.
+    static func staysAtTop(offset: CGFloat, top: CGFloat, coastEnd: CGFloat) -> Bool {
+        offset < top - 0.5 || (offset <= top && coastEnd <= top)
+    }
+
     /// Where the bar should settle when the finger lifts.
     ///
     /// - Parameters:

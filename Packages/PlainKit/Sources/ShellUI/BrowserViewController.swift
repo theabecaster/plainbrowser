@@ -2355,10 +2355,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         let offset = scrollView.contentOffset.y
         let collapsible = bottom - top > collapse.distance * 2
         let rest: ChromeRest
-        if !collapsible || offset <= top || expandOnRelease {
+        let coastEnd = targetContentOffset.pointee.y
+        if !collapsible || expandOnRelease || ChromeCollapse.staysAtTop(offset: offset, top: top, coastEnd: coastEnd) {
             rest = .expanded
         } else {
-            let coastEnd = targetContentOffset.pointee.y
             let nearEnd = pageEnd(scrollView) - collapse.distance
             rest = collapse.settleTarget(
                 velocity: velocity.y, coast: coastEnd - offset,

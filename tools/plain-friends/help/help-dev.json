@@ -15951,6 +15951,11 @@
      "kind": "Changed",
      "article": "private-tabs",
      "text": "On the closed iPhone Duo, the buttons beside a private page are light on dark, like the address bar."
+    },
+    {
+     "kind": "Changed",
+     "article": "tab-switcher",
+     "text": "In the tab switcher, Private and Tabs stay in place when the buttons beside them come or go, and Done is a check mark."
     }
    ]
   }

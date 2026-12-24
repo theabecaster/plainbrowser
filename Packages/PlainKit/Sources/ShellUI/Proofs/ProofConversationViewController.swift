@@ -339,6 +339,9 @@ extension ProofConversationViewController: CardZoomSource {
     func endTransitionShadowFade(for id: UUID) {}
     func stopTransitionFades() {}
 
+    /// Its header and composer are on screen already, or cost nothing to draw.
+    func setControlsHeld(_ held: Bool) {}
+
     /// Cards never overlap here.
     var transitionStacksCards: Bool { false }
     var transitionHost: UIView { collectionView }

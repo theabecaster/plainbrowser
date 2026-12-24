@@ -2602,7 +2602,7 @@ bar above every page. Research: docs/research/inset-fill.md.
 ## Tab switcher UX audit fixes (2026-11-27)
 
 From docs/research/ux-audit.md, items 6, 10, 11, 12 (gallery part) and 25.
-- **The gallery bar re-centres** when More, Done or "+" leaves (one card; the regular list while
+- (Replaced 2026-12-23, "The switcher's bar stands still".) **The gallery bar re-centres** when More, Done or "+" leaves (one card; the regular list while
   a private tab shows). Lead's call over hide-in-place: the empty slot read as a misaligned bar.
   The change waits for a bar at rest (no scroll, lift or reorder under a finger): the leaving
   control fades (`Motion.quick`), then the rest glide to the centred row (`Motion.barGlide`,
@@ -20591,9 +20591,8 @@ hidden, its constraints still on.
 - **The header's host shrinks to 80% before its front is cut** (`FixedChoices.pageSheetHostScale`):
   the popover's header cut "en.wikipedia.org" by a few points.
 - **The switcher's bar gives way in a fixed order** when it is wider than its room
-  (`GalleryBottomBar.Squeeze`): the counts go, Done becomes a check mark (still "Done" to VoiceOver
-  and on a long press), the glyphs close up, then the switch's words take a smaller size, and the
-  smallest on a phone zoomed to 320 pt.
+  (`GalleryBottomBar.Form`; changed 2026-12-23, "The switcher's bar stands still"): the counts go,
+  then the switch's words take a smaller size.
 - **A short name's 44 pt target in Site Comments takes no room**, so the gap to the age is the same
   after every name. The room above each comment stays: it is the name's touch target.
 - **Reading List keeps the eyeglasses**, as Read Later does: it is Safari's symbol for the list, and
@@ -21037,6 +21036,31 @@ Horizon's sideways turn for profiles.
   (`HapticCue`) stays with the splash and the intro: Apple documents no effect of that switch on it.
   Turned back, dropped or covered, the taps still ahead are cancelled; one the main thread is too late
   for is dropped.
+
+## The switcher's bar stands still (2026-12-23, switcher-bar-still)
+
+Private | Tabs moved sideways whenever More, "+" or Done came or went, because the row was centered
+again each time. Chosen by the lead from drawings of three layouts.
+
+- **Three pieces of glass, today's order:** More at the leading end, Private | Tabs on the bar's
+  middle, "+" and Done at the trailing end. Every control has one place in every state. One that is
+  left out goes with its glass, so no piece has a hole; "+" keeps its own place when Done is gone.
+- **Done is a check mark,** the system's symbol for it. As a word it left no room for the switch on
+  the middle of an iPhone 17. VoiceOver and a long press still say "Done".
+- **"+" stays on the right.** Beside More it would have left Done its word, and moved the most used
+  button of the bar away from the thumb.
+- **A count moves nothing.** Each side of the switch has room for two digits, whatever it shows. From
+  100 tabs a side is one digit wider.
+- **Less room:** the counts go first, then the words are smaller. Where the switch has no room on the
+  middle even so (Spanish on the narrowest phones, a phone zoomed to 320 pt), it stands beside the
+  middle, at one place in every state.
+- **The same on every screen.** The open Duo's and the iPad's switcher had the same moving row.
+- The three pieces are one glass container, drawn as one surface.
+- **The page moves first.** Three pieces of glass cost more to bring on screen than one: the opening
+  ended a frame later. The bar is clear as the zoom starts, so it is drawn from the page's first moved
+  frame on (`setControlsHeld`).
+- **8 pt between two pieces, at least,** and glyphs no larger than the page's bar draws them (21 pt).
+- Tests: `GalleryBarTextFitTests`; pictures of every state: `SwitcherBarCaptureTests`.
 
 ## The search field's border comes in from the finger (owner, 2026-12-22; field-focus-motion)
 

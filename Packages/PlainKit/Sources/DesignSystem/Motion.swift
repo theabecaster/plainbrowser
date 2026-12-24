@@ -146,8 +146,8 @@ public enum Motion {
     /// points: past its own top edge it resists like a scroll view's rubber band, so the page's
     /// heading never slides under the clock and the island.
     public static let galleryHeldTopOvershoot: CGFloat = 12
-    /// The gallery bar's controls gliding to a re-centred row after one leaves or arrives (UX
-    /// audit, 2026-11-27): short, no bounce, after the leaving control has faded.
+    /// The gallery bar's trailing glass taking the width of what it holds after a control leaves or
+    /// arrives: short, no bounce, after the leaving control has faded.
     public static let barGlide = Animation.spring(duration: 0.3, bounce: 0)
     /// Cards reflowing after a close (M2).
     public static let reflow = Animation.snappy(duration: 0.3)

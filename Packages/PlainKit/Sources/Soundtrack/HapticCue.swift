@@ -39,10 +39,9 @@ public struct HapticCue: Sendable, Equatable {
         self.whole = whole
     }
 
-    /// What is still played when the engine is `late` seconds past the cue's start. Nothing once the
-    /// owner has stopped.
-    func left(late: Double, stopped: Bool = false) -> HapticPattern {
-        if stopped || (whole && late > 0) { return HapticPattern(touches: []) }
+    /// What is still played when the engine is `late` seconds past the cue's start.
+    func left(late: Double) -> HapticPattern {
+        if whole && late > 0 { return HapticPattern(touches: []) }
         return pattern.dropping(before: late)
     }
 
@@ -111,6 +110,8 @@ public final class HapticCuePlayer: @unchecked Sendable {
     /// The owner has sent its last cue: the engine goes once that has played.
     private var finished = false
     private var restarts = 0
+    /// A cue, or what was left of it, has gone to an engine.
+    private var played = false
 
     /// Why cues may not play, from what the main actor knows; nil: they may. The device's own answer
     /// (a Taptic Engine) is asked off the main thread when the engine starts.
@@ -193,6 +194,7 @@ public final class HapticCuePlayer: @unchecked Sendable {
 
     private func releaseWhenDone() {
         queue.asyncAfter(deadline: .now() + max(lastTap + Self.releaseAfter - Self.now, 0)) { [self] in
+            if !played { giveUp("the engine came too late for every tap") }
             stopped = true
             release()
         }
@@ -212,7 +214,8 @@ public final class HapticCuePlayer: @unchecked Sendable {
     }
 
     private func startEngine() {
-        guard !stopped, !cancelled.load(ordering: .acquiring) else { return }
+        // Started again after the last tap: nothing to start for (`releaseWhenDone` ends it).
+        guard !stopped, !cancelled.load(ordering: .acquiring), tapsLeft else { return }
         // Asked here, not on the main thread: a call into the system.
         guard CHHapticEngine.capabilitiesForHardware().supportsHaptics else { return giveUp("no Taptic Engine") }
         do {
@@ -233,7 +236,9 @@ public final class HapticCuePlayer: @unchecked Sendable {
                     engineLost("the haptic server reset")
                 }
             }
+            guard !cancelled.load(ordering: .acquiring) else { return }
             try engine.start()
+            // Stopped meanwhile: `stop`'s own turn on this queue is next and releases it.
             self.engine = engine
         } catch {
             return engineLost("the engine did not start, \(Self.short(error))")
@@ -247,7 +252,9 @@ public final class HapticCuePlayer: @unchecked Sendable {
         guard !stopped else { return }
         release()
         switch Self.recovery(restarts: restarts, suspended: suspended, left: tapsLeft) {
-        case .nothingLeft: stopped = true
+        case .nothingLeft:
+            if !played { giveUp(why) }
+            stopped = true
         case .giveUp: giveUp(why)
         case .restart:
             restarts += 1
@@ -272,21 +279,26 @@ public final class HapticCuePlayer: @unchecked Sendable {
             samples.append((before, time, HostClock.seconds(forTicks: HostClock.now)))
         }
         let start = host + (HapticClock.offset(samples) ?? 0)
-        let late = engine.currentTime + FixedChoices.introHapticsLead - start
-        let pattern = cue.left(late: late, stopped: cancelled.load(ordering: .acquiring))
-        let begin = start + max(late, 0)
-        let ahead = Int(((begin - engine.currentTime) * 1000).rounded())
-        Signposts.signposter.emitEvent(Signposts.hapticCue, "\(cue.name, privacy: .public) \(pattern.touches.count) \(ahead)")
-        guard !pattern.touches.isEmpty else {
-            if !cancelled.load(ordering: .acquiring) {
-                Self.log.notice("\(cue.name, privacy: .public) not played: \(Int((late * 1000).rounded())) ms late")
-            }
-            return
-        }
         do {
-            let made = try engine.makePlayer(with: pattern.coreHapticsPattern())
-            try made.start(atTime: begin)
-            players.append(made)
+            // Making the player takes time. Past its start by then, Core Haptics would play it at once
+            // and every tap late: made again from what is left now.
+            while !cancelled.load(ordering: .acquiring) {
+                let late = engine.currentTime + FixedChoices.introHapticsLead - start
+                let pattern = cue.left(late: late), begin = start + max(late, 0)
+                let made = pattern.touches.isEmpty ? nil : try engine.makePlayer(with: pattern.coreHapticsPattern())
+                let ahead = begin - engine.currentTime
+                if made != nil, ahead <= 0 { continue }
+                guard !cancelled.load(ordering: .acquiring) else { return }
+                Signposts.signposter.emitEvent(Signposts.hapticCue, "\(cue.name, privacy: .public) \(pattern.touches.count) \(Int((ahead * 1000).rounded()))")
+                guard let made else {
+                    Self.log.notice("\(cue.name, privacy: .public) not played: \(Int((late * 1000).rounded())) ms late")
+                    return
+                }
+                try made.start(atTime: begin)
+                players.append(made)
+                played = true
+                return
+            }
         } catch {
             engineLost("\(cue.name) was refused, \(Self.short(error))")
         }

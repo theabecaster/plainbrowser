@@ -31,13 +31,12 @@ import Testing
         #expect(apart.pattern.touches.allSatisfy { $0.duration == 0 })
     }
 
-    /// An engine that is late, or an owner that has stopped (the splash was tapped away).
+    /// An engine that is late.
     @Test func aWholeFigureIsNeverCutShort() {
         let taps: [HapticCue.Tap] = [.init(time: 0, intensity: 0.3, sharpness: 1), .init(time: 0.02, intensity: 0.4, sharpness: 1)]
         let whole = HapticCue("crackle", taps: taps, whole: true), loose = HapticCue("taps", taps: taps)
         #expect(whole.left(late: -0.1).touches.count == 2 && whole.left(late: 0.01).touches.isEmpty)
         #expect(loose.left(late: 0.01).touches.count == 1)
-        #expect(whole.left(late: -0.1, stopped: true).touches.isEmpty && loose.left(late: -0.1, stopped: true).touches.isEmpty)
     }
 
     /// A tap with a body is a struck touch: the tap, and a tail that dies within its own length.

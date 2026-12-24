@@ -323,7 +323,7 @@ import UniformTypeIdentifiers
     /// The crackle, silence, the burst, the settle; then today's taps, in today's order and gaps.
     @Test func theCrackleThenTheBurstThenTodays() throws {
         let press = SplashHaptics.press().taps, burst = SplashHaptics.burst().taps
-        #expect(burst.count == 2)
+        #expect(burst.count == 2 && SplashHaptics.press().whole)
         #expect((0.04 ... 0.06).contains(burst[0].time - press.last!.time), "the hand hears the crackle stop")
         #expect(burst[0].time == SplashRise.burst && burst[1].time == SplashRise.duration, "on the picture's own times")
         // Strong enough for a hand that holds a phone, in the grains' own order, and under the burst,

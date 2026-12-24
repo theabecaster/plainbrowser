@@ -137,6 +137,7 @@ import simd
         #expect(cue.taps.count == 1)
         #expect(cue.taps.first?.time == SplashFold.landTime)
         #expect((cue.taps.first?.sharpness ?? 0) >= 0.6)
+        #expect((cue.taps.first?.intensity ?? 0) >= 0.9 && cue.taps.first?.body == 0)
         // Slow motion slows the feel with the sight.
         #expect(SplashHaptics.fold(slow: 6).taps.first?.time == SplashFold.landTime * 6)
     }

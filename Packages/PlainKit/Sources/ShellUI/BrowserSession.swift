@@ -83,6 +83,7 @@ public final class BrowserSession {
             // Each profile's icons in its own database (Personal's is the main one).
             iconDatabases: { [profileData = stores.profileData] profile in await profileData.database(for: profile) }
         )
+        pool.privateTabsAreLocked = { [privateLock = stores.privateLock] in privateLock.isLocked }
         summaries = SummaryService(pool: pool)
         shortTitles = ShortTitles(writer: Self.shortTitleWriter())
         tabs = EngineTabs(

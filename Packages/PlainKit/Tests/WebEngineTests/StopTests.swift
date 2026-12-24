@@ -217,6 +217,59 @@ struct StopTests {
         #expect(try await harness.evaluate("window.marker", in: tab) as? Int == 1)
     }
 
+    /// What the way out costs and leaves: one GET of the page on screen, and the history as it was,
+    /// both ways.
+    @Test func theHistoryIsAsItWas() async throws {
+        let harness = try await Self.harness()
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        for path in ["/a", "/field", "/b"] { try await harness.load(path, in: tab) }
+        tab.goBack()
+        try await harness.waitForLoad(of: harness.server.url("/field"), in: tab)
+        let list = try #require(harness.pool.existingWebView(for: tab)).backForwardList
+        func history() -> [String] {
+            list.backList.map { "back " + $0.url.path() } + ["at " + (list.currentItem?.url.path() ?? "none")]
+                + list.forwardList.map { "forward " + $0.url.path() }
+        }
+        let before = history()
+        #expect(before == ["back /a", "at /field", "forward /b"])
+        let webView = try await Self.hang(harness, tab)
+        let asked = harness.server.requests.count
+        tab.stopLoading()
+        try await waitUntil("WebKit let go") { !webView.isLoading }
+        #expect(history() == before)
+        #expect(tab.canGoBack && tab.canGoForward)
+        let extra = harness.server.requests.dropFirst(asked).filter { $0.path != "/favicon.ico" }.map { "\($0.method) \($0.path)" }
+        #expect(extra == ["GET /field"] || extra.isEmpty)
+        tab.goForward()
+        try await harness.waitForLoad(of: harness.server.url("/b"), in: tab)
+        tab.goBack()
+        try await harness.waitForLoad(of: harness.server.url("/field"), in: tab)
+        tab.goBack()
+        try await harness.waitForLoad(of: harness.server.url("/a"), in: tab)
+        #expect(!tab.canGoBack)
+    }
+
+    /// The private tabs locked right after Stop: nothing is asked for behind the lock.
+    @Test func aLockedPrivateTabAsksForNothing() async throws {
+        let harness = try await Self.harness()
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab(isPrivate: true)
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/field", in: tab)
+        _ = try await Self.hang(harness, tab)
+        let asked = harness.server.requests.count
+        tab.stopLoading()
+        harness.pool.privateTabsAreLocked = { true }
+        let end = ContinuousClock.now + EngineChoices.stopSettle * 2
+        try await waitUntil("some time later") { ContinuousClock.now > end }
+        #expect(harness.server.requests.count == asked)
+        #expect(!tab.isLoading && tab.url == harness.server.url("/field"))
+        harness.pool.privateTabsAreLocked = { false }
+        try await harness.load("/b", in: tab)
+    }
+
     /// A command that starts nothing (a history entry that is gone) while Plain's own load ends
     /// the stopped one: that load is still stopped, never shown.
     @Test func aCommandThatStartsNothingKeepsThePage() async throws {
@@ -248,8 +301,9 @@ struct StopTests {
     }
 
     /// A form's result is not asked for again, by any method; the tab still says it stopped, and
-    /// works.
-    @Test func aStopOverAFormsResultAsksForNothing() async throws {
+    /// works. `returned`: the person went on from the result and came Back to it.
+    @Test(arguments: [false, true])
+    func aStopOverAFormsResultAsksForNothing(returned: Bool) async throws {
         let harness = try await Self.harness()
         defer { harness.cleanUp() }
         let tab = harness.pool.makeTab()
@@ -257,6 +311,11 @@ struct StopTests {
         try await harness.load("/form", in: tab)
         _ = try await harness.evaluate("document.getElementById('f').submit(); 0", in: tab)
         try await waitUntil("the result") { tab.title == "Result" && !tab.isLoading && tab.isFormResult }
+        if returned {
+            try await harness.load("/b", in: tab)
+            tab.goBack()
+            try await waitUntil("the result again") { tab.url == harness.server.url("/result") && !tab.isLoading && tab.title == "Result" }
+        }
         _ = try await Self.hang(harness, tab)
         let asked = harness.server.requests.count
         tab.stopLoading()

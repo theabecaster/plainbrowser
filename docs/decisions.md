@@ -21162,7 +21162,8 @@ item was read, and a video over about eight minutes was prepared for minutes and
   (`EngineChoices.stopSettle`). Measured ways out: a reload and a jump to the same history entry both
   work and both lose typed text. A load of the shown address that is stopped as it starts works and keeps the
   text, the scripts' state and the scroll place, so that is the one. It costs one request that is cut off.
-- **A form's result gets no such load**, not even a cut-off one. The tab shows the load as ended, and the
+- **A form's result gets no such load**, not even a cut-off one, and neither does a private tab while the
+  private tabs are locked. The tab shows the load as ended, and the
   next load, link or Back gets WebKit out by itself.
 - **No guess about slow sites.** Nothing happens without a Stop, and a Stop that WebKit can do asks for
   nothing. No private process id is read; the tests read one to end the right process.

@@ -88,9 +88,10 @@ extension WebViewPool {
         // The rules and the scheme were set for the page that never came.
         reapplyContentRules(for: tab, mainFrameURL: page)
         applyInterfaceStyle(to: slot.webView, site: NavigationRules.siteKey(for: page), isPrivate: tab.isPrivate)
-        // A form's result is never asked for again, not even for a moment. The tab works without
-        // it: whatever the person loads next ends the stopped load.
-        guard !tab.isFormResult, !tab.isAwaitingResubmit, !slot.holdsForm, NavigationRules.schemeKind(of: page) == .web,
+        // A form's result is never asked for again, not even for a moment, and nothing is asked for
+        // behind the private lock. The tab works without it: whatever the person loads next ends
+        // the stopped load.
+        guard !(tab.isPrivate && privateTabsAreLocked()), !tab.isFormResult, !tab.isAwaitingResubmit, !slot.holdsForm, NavigationRules.schemeKind(of: page) == .web,
               var address = URLComponents(url: page, resolvingAgainstBaseURL: true) else { return }
         // With its fragment it would be a jump within the page, which ends nothing.
         address.fragment = nil

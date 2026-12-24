@@ -26,6 +26,9 @@ import WebKit
 public final class WebViewPool {
     /// The shell. Without one, popups are refused, dialogs dismissed and permissions denied.
     public weak var host: (any EngineHost)?
+    /// Whether the private tabs are locked: nothing Plain starts by itself asks a site for one then
+    /// (`WebViewPool+Stop`). The app's lock answers.
+    public var privateTabsAreLocked: () -> Bool = { false }
     /// The child tab being handed to the host, when a link the person tapped opened it.
     private var childByLinkTap: UUID?
 

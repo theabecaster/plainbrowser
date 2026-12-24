@@ -18,14 +18,22 @@ import UIKit
         )
     }
 
-    /// The chat on a phone, `height` of it left over the keyboard.
-    private func chat(height: CGFloat = 844) async throws -> (ConversationViewController, UIWindow) {
+    /// The chat on a phone, tall, or with `room` points from its header to the composer's foot
+    /// (measured: what the header and the edges take differs between the phones).
+    private func chat(room: CGFloat? = nil) async throws -> (ConversationViewController, UIWindow) {
         let model = MessagesFixtureModel(.standard, sendDelay: .seconds(600))
         let controller = ConversationViewController(conversation: conversation, model: model, host: TrayHost())
-        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: height))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.rootViewController = controller
         window.makeKeyAndVisible()
         controller.view.layoutIfNeeded()
+        if let room {
+            for _ in 0..<2 {
+                window.frame.size.height += room - (controller.composer.frame.maxY - controller.header.frame.maxY)
+                window.layoutIfNeeded()
+            }
+            try #require(abs(controller.composer.frame.maxY - controller.header.frame.maxY - room) < 1)
+        }
         return (controller, window)
     }
 
@@ -56,7 +64,7 @@ import UIKit
 
     /// Lines added to the draft take room from the chat, never from the tile.
     @Test func aLongerDraftLeavesTheTileAlone() async throws {
-        let (controller, window) = try await chat(height: 360)
+        let (controller, window) = try await chat(room: 240)
         defer { window.isHidden = true }
         let item = draft(.video)
         controller.composer.addAttachments([item])
@@ -71,19 +79,19 @@ import UIKit
     /// The × keeps its 44 pt, some of it past the corner, and never takes a tap on the play sign's
     /// middle, on any tile.
     @Test func theCrossStaysOffTheMiddle() async throws {
-        for height in [844, 350, 280] as [CGFloat] {
+        for room in [500, 240, 150] as [CGFloat] {
             for aspect in [0.3, 0.5625, 1, 1.78, 4] {
-                let (controller, window) = try await chat(height: height)
+                let (controller, window) = try await chat(room: room)
                 defer { window.isHidden = true }
                 let composer = controller.composer, item = draft(.video, aspect: aspect)
                 composer.addAttachments([item])
                 controller.view.layoutIfNeeded()
                 controller.view.layoutIfNeeded()
                 let tile = try #require(composer.trayTile(of: item.id)), cross = try #require(all(composer, "chat.composer.tray.remove").first)
-                #expect(height == 844 ? tile.bounds.height == 112 : height == 280 ? tile.bounds.height == 72 : (73..<112).contains(tile.bounds.height), "\(height), \(aspect): \(tile.bounds)")
+                #expect(room == 500 ? tile.bounds.height == 112 : room == 150 ? tile.bounds.height == 72 : (73..<112).contains(tile.bounds.height), "\(room), \(aspect): \(tile.bounds)")
                 #expect(cross.bounds.size == CGSize(width: 44, height: 44))
                 let frame = composer.convert(cross.bounds, from: cross), middle = composer.convert(CGPoint(x: tile.bounds.midX, y: tile.bounds.midY), from: tile)
-                #expect(!frame.contains(middle), "\(height), \(aspect): \(frame), \(middle)")
+                #expect(!frame.contains(middle), "\(room), \(aspect): \(frame), \(middle)")
                 #expect(composer.hitTest(middle, with: nil) === tile)
                 // Just past the tile's corner it is still the ×.
                 let corner = composer.convert(CGPoint(x: tile.bounds.maxX + 4, y: tile.bounds.minY + 10), from: tile)
@@ -98,14 +106,14 @@ import UIKit
             let dark = view.backgroundColor == UIColor.black.withAlphaComponent(FixedChoices.messagesSendingCancelShade)
             return (dark ? [view.bounds.width] : []) + view.subviews.flatMap(discs)
         }
-        for height in [844, 280] as [CGFloat] {
-            let (controller, window) = try await chat(height: height)
+        for room in [500, 150] as [CGFloat] {
+            let (controller, window) = try await chat(room: room)
             defer { window.isHidden = true }
             let item = draft(.video)
             controller.composer.addAttachments([item])
             controller.view.layoutIfNeeded()
             controller.view.layoutIfNeeded()
-            #expect(discs(try #require(controller.composer.trayTile(of: item.id)?.superview)).sorted() == [24, 34], "\(height)")
+            #expect(discs(try #require(controller.composer.trayTile(of: item.id)?.superview)).sorted() == [24, 34], "\(room)")
         }
     }
 

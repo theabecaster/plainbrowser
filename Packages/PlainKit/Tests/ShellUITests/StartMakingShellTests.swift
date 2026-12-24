@@ -52,9 +52,12 @@ import UIKit
     @Test func theBackgroundKeepsThePicturesAndAWarningLetsThemGo() async throws {
         let (browser, window) = try await Self.host(private: false)
         defer { Walk.tearDown(browser, in: window) }
-        let relief = browser.tabsUI.start.reliefForTests, keys = browser.tabsUI.imprintKeys
+        let start = browser.tabsUI.start, relief = start.reliefForTests, keys = browser.tabsUI.imprintKeys
+        // Under an open sheet the start screen is in the paper: away from the screen it comes out of it.
+        browser.openNewTab(private: false)
+        try #require(start.isImprinted)
         NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
-        #expect(relief.isMade(private: false) && relief.isMade(private: true))
+        #expect(relief.isMade(private: false) && relief.isMade(private: true) && !start.isImprinted)
         browser.prepareImprints()
         #expect(browser.tabsUI.imprintKeys == keys && relief.isOnDisk, "nothing is made anew")
         NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)

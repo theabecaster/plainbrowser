@@ -674,8 +674,16 @@ extension EmptyTabView {
         }
     }
 
-    /// The background: the pictures stay where they take none of Plain's memory.
-    public var imprintsStay: Bool { !isRestingCopy && relief.isOnDisk }
+    /// The background: the start screen is out of the paper, and its pictures stay where they take none
+    /// of Plain's memory. False when they went (`dropImprints`) and have to be made again.
+    public func restImprints() -> Bool {
+        guard !isRestingCopy, relief.isOnDisk else {
+            dropImprints()
+            return false
+        }
+        loseImprint()
+        return true
+    }
 
     /// Lets the pictures go (a memory warning, the background).
     public func dropImprints() {

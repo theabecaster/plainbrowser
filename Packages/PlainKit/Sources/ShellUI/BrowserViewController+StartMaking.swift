@@ -113,8 +113,8 @@ extension BrowserViewController {
         }
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, !self.tabsUI.start.imprintsStay else { return }
-                self.dropImprints()
+                guard let self, !self.tabsUI.start.restImprints() else { return }
+                self.tabsUI.imprintKeys = [:]
             }
         }
         center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in

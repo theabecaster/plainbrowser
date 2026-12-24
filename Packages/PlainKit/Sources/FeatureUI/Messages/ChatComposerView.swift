@@ -781,8 +781,10 @@ final class ChatComposerView: UIView, UITextViewDelegate {
     func fillAttachment(_ draft: ChatAttachmentDraft, picture: UIImage?) {
         guard let index = attachments.firstIndex(where: { $0.id == draft.id }) else { return }
         attachments[index] = draft
-        tray.fill(draft, picture: picture)
-        guard sendsWhenRead, !attachments.contains(where: \.isReading) else { return }
+        let goes = sendsWhenRead && !attachments.contains(where: \.isReading)
+        // A message that goes now takes the tray with it: its last tile does not start to grow.
+        tray.fill(draft, picture: picture, grows: !goes)
+        guard goes else { return }
         sendsWhenRead = false
         send()
     }
@@ -1105,17 +1107,18 @@ extension ComposerAttachmentTray {
     func picture(of draft: UUID) -> UIImage? { items.first { $0.draft.id == draft }?.picture }
 
     /// An item that was read takes its place's place, and grows into its picture's shape.
-    func fill(_ draft: ChatAttachmentDraft, picture: UIImage?) {
+    func fill(_ draft: ChatAttachmentDraft, picture: UIImage?, grows: Bool = true) {
         guard let index = items.firstIndex(where: { $0.draft.id == draft.id }) else { return }
         let old = items[index], new = item(draft, picture: picture)
         let atEnd = scroll.contentOffset.x >= scroll.contentSize.width - scroll.bounds.width - 1
         old.removeFromSuperview()
         row.insertArrangedSubview(new, at: index)
         fitHeight()
+        guard grows else { return }
         new.appear()
         guard window != nil, new.begin(width: old.bounds.width) else { return }
         layoutIfNeeded()
-        Motion.animate(Motion.reveal, crossfading: self) {
+        Motion.animate(spring: Motion.revealSpring, crossfading: self) {
             new.fitSize()
             self.layoutIfNeeded()
             if atEnd { self.scrollToEnd(animated: false) }

@@ -3593,8 +3593,9 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         startStillWatch()
         #endif
         stopScrollAnimation()
-        freezeRowPlaces()
         freezeRowMotion()
+        // After it: it reads what is drawn, which a place stopped here is not yet part of.
+        freezeRowPlaces()
         if let glide {
             self.glide = nil
             if case .message = glide { place = isNearEnd ? .newest(shown: nil) : .reading }
@@ -3778,9 +3779,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             // (its line comes in below) goes on.
             let shift = seen.frame.minY - (cell.center.y - cell.bounds.height / 2)
             guard abs(shift - seen.affineTransform().ty) > 0.01 else { continue }
-            for key in places + Self.animations(of: cell.layer, on: "bounds.size") + Self.animations(of: cell.layer, on: "transform") {
-                cell.layer.removeAnimation(forKey: key)
-            }
+            for key in places + Self.animations(of: cell.layer, on: "bounds.size") { cell.layer.removeAnimation(forKey: key) }
             UIView.performWithoutAnimation { cell.transform = CGAffineTransform(translationX: 0, y: shift) }
             frozenRows[rows[index].id] = cell.transform
             if index == last { frozenTail = (rows[index].id.message, cell.transform) }

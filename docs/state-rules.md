@@ -1204,7 +1204,9 @@ apply only to what it leaves open.
    **Stop** ends a load without an error page. Stopped before the new page committed: the tab
    stays on the page it was showing, with that page's address and controls; a tab that had no
    page goes back to Start. Stopped after commit: the partly loaded page counts as loaded, with
-   its own address.
+   its own address. The bar and the address follow the tap at once, whatever WebKit does.
+   The page on screen keeps typed text and its place, also when WebKit can't end the load itself
+   (`WebViewPool+Stop.swift`).
 8. **A fold, an unfold, a split or the side pane** changes a pane's size: each page on screen
    then follows its pane (desktop when its shorter side is at least 600 pt, else mobile; on an
    iPhone, the Duo's two screens included, always mobile, as Safari, so a fold changes nothing

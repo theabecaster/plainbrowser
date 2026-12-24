@@ -131,6 +131,8 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
 
     /// Its place changed size around it (a turn, a fold, a pane): drawn again for where it is.
     public func moved() {
+        guard !isGone else { return }
+        freshen()
         drawnSize = .zero
         setNeedsLayout()
     }
@@ -156,6 +158,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         glyph.image = UIImage(systemName: new.symbol)
         if let chat = new.chat { avatar.show(chat) }
         accessibilityLabel = [new.title, new.body].filter { !$0.isEmpty }.joined(separator: ", ")
+        if old != nil, sticker != nil { freshen() }
         // Drawn once it has its new size (`layoutSubviews`).
         if old != nil { drawnSize = .zero }
         setNeedsLayout()
@@ -192,14 +195,14 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     }
 
     /// Draws its picture out of sight. The notice waits for it: nobody is waiting for the notice.
-    public func prepareToArrive() async {
+    public func prepareToArrive(within limit: TimeInterval = FixedChoices.inAppNoticePictureWait) async {
         guard sticker != nil else { return }
         layoutIfNeeded()
         await withCheckedContinuation { waiting in
             let once = Once(waiting)
             whenReady = once
             drawSticker()
-            DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.inAppNoticePictureWait) { once.resume() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + limit) { once.resume() }
         }
         if sticker?.isReady != true { sticker = nil }
     }
@@ -263,11 +266,37 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
         isPressedOn ? super.hitTest(point, with: event) : nil
     }
 
-    /// `stays`: how long it will be there if nobody touches it.
-    public func arrive(stays: TimeInterval = FixedChoices.inAppNoticeDuration) {
+    /// The last part of its stay, in which a sticker dries before its glue fails.
+    public static let dries: TimeInterval = NoticeStickerPaper.dries
+    public var isAging: Bool { sticker?.isLeaving == true }
+    /// Main thread: it has aged, and goes now (`leave(.time)`).
+    public var onAged: (() -> Void)?
+    /// It has begun to leave, and its last corner is still on the page (or was, a moment ago).
+    public private(set) var holdsOn = false
+
+    /// Begins to age. False: it does not, and goes when its time is over (Reduce Motion, no Metal).
+    public func age() -> Bool {
+        guard !isGone, isPressedOn, !Motion.prefersCrossfade, let sticker else { return false }
+        guard sticker.age(in: self, scale: max(traitCollection.displayScale, 1)) else { return false }
+        ageing = CACurrentMediaTime()
+        return true
+    }
+
+    private var ageing = 0.0
+    /// It should have said so long ago (its frames stopped): whoever waits for it stops waiting.
+    public var isAgingTooLong: Bool { isAging && CACurrentMediaTime() - ageing > Self.dries + 4 }
+
+    /// Fresh again: something is still wanted of it.
+    public func freshen() { sticker?.smooth() }
+
+    public func arrive() {
         layoutIfNeeded()
         isPressedOn = true
         let scale = max(traitCollection.displayScale, 1)
+        sticker?.onDry = { [weak self] in
+            guard let self, self.isAging, !self.isGone else { return }
+            self.onAged?()
+        }
         guard let sticker, !Motion.prefersCrossfade else {
             // Reduce Motion: the same sticker, there and gone in a fade, and it never ages.
             if let sticker { sticker.lay(on: self, scale: scale) } else { plate.isHidden = false }
@@ -277,7 +306,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
             UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0, options: .allowUserInteraction) { self.alpha = 1 }
             return
         }
-        sticker.press(on: self, scale: scale, stays: stays) { [weak self] figure, began in
+        sticker.press(on: self, scale: scale) { [weak self] figure, began in
             guard let self, !self.isGone else { return }
             self.stillAt = began + NoticeStickerMotion.stuck * NoticeStickerMotion.slower
             self.onArrive?(figure, began)
@@ -299,20 +328,21 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
             isHidden = true
             return done()
         }
+        // Told when it is off the screen; the clock is for a sticker whose frames stopped.
+        let ages = if case .time = how { isAging } else { false }
+        let done = Motion.ensured(within: ages ? 4 : 0.6, done)
         if let sticker, isPressedOn, !Motion.prefersCrossfade {
-            // Told when it is off the screen; the clock is for a sticker whose frames stopped.
-            var most = 0.6
-            if case .time = how { most = sticker.makeRoomToFall(from: self, scale: max(traitCollection.displayScale, 1)) }
-            let done = Motion.ensured(within: most, done)
             switch how {
-            case .time: return sticker.fall(done: done)
-            // Something else needs its place: up and away, as thrown.
-            case .hurried: return sticker.throwAway(SIMD2(0, -1), speed: 0, done: done)
+            case .time where ages:
+                holdsOn = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + min(sticker.holdsFor, FixedChoices.inAppNoticeNextWait)) { [weak self] in self?.holdsOn = false }
+                return sticker.fall(done: done)
+            // Something else needs its place, or it could not age: up and away, as thrown.
+            case .time, .hurried: return sticker.throwAway(SIMD2(0, -1), speed: 0, done: done)
             case .thrown(let velocity): return sticker.throwAway(peeling ?? SIMD2(0, -1), speed: abs(velocity), done: done)
             case .opened, .atOnce: break
             }
         }
-        let done = Motion.ensured(within: 0.6, done)
         UIView.animate(
             withDuration: Motion.prefersCrossfade ? Motion.crossfadeDuration : 0.12, delay: 0, options: .beginFromCurrentState,
             animations: { self.alpha = 0 }, completion: { _ in done() }
@@ -330,6 +360,7 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     /// The sticker gives under the finger.
     private func give(at point: CGPoint?) {
         guard !isGone else { return }
+        if point != nil { sticker?.smooth() }
         sticker?.touch(point, in: self)
     }
 

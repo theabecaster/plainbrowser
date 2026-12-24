@@ -268,9 +268,10 @@ at the smallest), always 4 pt or more inside the field's edge, and the glyphs ar
 
 **Opening the field, what takes another's place comes once it is gone** (`SearchSheetGeometry`): the
 site's name fades out and then the address fades in, and under a top bar the bar's buttons fade out
-and then Cancel fades in. Its border grows from the finger with the sheet's progress (`FocusRim`).
-Closing runs the border, the bar and Cancel
-backwards; the site's name is back at once.
+and then Cancel fades in. Its border runs from the finger to both ends in 0.58 s, its own time
+(`FocusRim`, `Motion.fieldBorder`). Closing runs the bar and Cancel backwards, the border fades and is
+gone after about 130 ms, and the site's name is back at once. The glass is never scaled: its ends are round at
+every step.
 
 ### 4.3 Interruptions
 
@@ -325,6 +326,7 @@ The rules are `docs/ui-reference.md`, "Haptics". For motion, in short:
 | A held item dragged among others (tab gallery cards, pinned chats) | the system's lift; `selection` per new place; `drop` on landing in a new place, none back home |
 | A celebration | the outcome's haptic (`success`; a stamp pressed in is a `tap`), once, on the frame it lands |
 | The notice's sticker put on | its own two taps, as its first edge touches and as its last corner sticks (`NoticeStickerHaptics`) |
+| The notice's sticker ages, comes off and falls | nothing: nobody did it |
 | A round button turned on or off by a tap (`OnCircle`) | `tap` on, `selection` off, as the circle's edge passes the glyph's (`Motion.optionTurnFelt`, 0.09 s) |
 | System controls (menus, swipe actions, pickers, toggles) | theirs; never a second |
 | Private's fold, in | a soft low tap as the sheet starts to turn, a crisp one as the crease lands (`PaperHaptics`) |

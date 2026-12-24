@@ -189,6 +189,9 @@ nonisolated public enum EngineChoices {
     /// shell's "page crashed" state instead of looping.
     public static let crashReloadLimit = 2
     public static let crashWindow: Duration = .seconds(30)
+    /// WebKit ends a stopped load well inside this. Still loading after it, the load has no process
+    /// left to end it, and Plain ends it another way (`WebViewPool.stopAsked`).
+    static let stopSettle: Duration = .seconds(1)
 
     // MARK: Identity
 

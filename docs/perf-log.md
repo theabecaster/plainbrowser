@@ -767,6 +767,44 @@ openings. Not measured yet: the test iPhone, 20 openings per version. A late key
 Main thread held for 300 ms after the tap (iPhone 17 simulator, 6 openings each): the keyboard is
 announced 60 ms after the field starts on dev (46 to 75), 65 ms with the change (46 to 82).
 
+## The sticker ages and falls (2026-12-23, lane `notice-leaving`)
+
+Test iPhone (14 Pro, 120 Hz, optimized build), three stickers with fixed seeds. GPU per frame, ms.
+"Falls" is counted from its glue failing until it is off the screen.
+
+| | Middle | 95th | Worst |
+|---|---|---|---|
+| Pressed on (as on dev) | 1.6 to 1.8 | 1.9 to 2.0 | 2.5 to 3.4 |
+| Ages | 1.0 | 1.0 | 1.0 |
+| Falls, full scale, one sample a pixel | 3.6 | 3.7 to 3.8 | 3.8 |
+| Falls, full scale, four samples (chosen, full height all the way) | 4.3 | 4.4 to 4.5 | 4.5 to 4.6 |
+| Falls, two pixels a point from just before the last corner lets go | 1.0 | 1.9 to 2.0 | 3.1 to 3.6 |
+
+- Chosen by the lead: full scale throughout. With fewer pixels a point the words went soft in one
+  frame, seen in enlarged frames. The target was 1.8 ms; 3.6 ms fits a frame of 8.3 ms and is needed
+  for about 0.6 s.
+- Four samples in the fall, as in the film the owner approved: with one, the line where the sheet
+  folds over itself had steps. It ages at one. The frame that changes from one to four came 8.3 ms
+  after the last in all three.
+- 0 hitches (XCTest's metric) in 5 scrolls while it leaves, and in 5 each with and without a
+  sticker. That metric does not see the late frames below.
+- CPU per frame 0.1 to 0.2 ms. Its whole leaving is solved once, off the main thread, in 70 ms.
+- The cost follows the pixels of the drawn area, not the sheet's: about 1 ms for each million.
+
+**Open for the final speed pass: late frames as the drawn area grows to full height.** Dev has them too.
+
+| | Growth in the fall | Growth 0.2 s before the glue fails (chosen) |
+|---|---|---|
+| The sticker's frames, the app's own timing (`presentedTime`) | one hold of 33 ms, then 12.5 and 16.7 ms | the same kind, 25 to 33 ms, while the sheet hardly moves; none late in the fall, 3 of 3 |
+| The last 0.2 s of drying, GPU per frame, the app's own timing | 1.0 ms | about 3.6 ms |
+| The whole screen, with a dot that moves every frame, Instruments | dev: 3 of 4 growths, 3 or 4 frames of 12.5 to 16.7 ms, 50 to 90 ms after | the same, in the one growth it kept |
+
+- Full height from the start (Instruments): no growth, but the same late frames at 2 of 3 starts of
+  drying and 1 of 2 arrivals. At rest it holds 39 MB of Metal memory, against 23 MB (the app's own
+  count). What a large resting layer costs over a page that scrolls is not measured.
+- Not known: the cause. A jump in the GPU's work from about 1 to 4 ms a frame would fit.
+- Metal memory a second after it left: 1.8 MB, its renderer freed.
+
 ## The sticker falls off the bottom (2026-12-23, lane `notice-fall`)
 
 GPU time of one frame of the fall, drawn by the app's shader on test Mac 1 (M6), two rounds, middle

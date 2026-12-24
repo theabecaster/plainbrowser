@@ -148,7 +148,10 @@ import UniformTypeIdentifiers
             #expect(SplashRise.pose(at: t - 1.0 / 60).relief - SplashRise.pose(at: t).relief < 0.34)
         }
         #expect(StartReliefMotion.through(SplashRise.pose(at: SplashRise.crest).cover, rank: SplashRise.ring) > 0.3)
-        for rank in [SplashRise.corner, SplashRise.ring, SplashRise.dawn] {
+        // The dawn, which goes on under the ring, starts once the ring all but covers it.
+        let first = stride(from: 0, through: 1, by: 0.001).first { StartReliefMotion.through($0, rank: SplashRise.dawn) > 0.02 } ?? 1
+        #expect(StartReliefMotion.through(first, rank: SplashRise.ring) > 0.9)
+        for rank in [SplashRise.ring, SplashRise.dawn] {
             #expect(StartReliefMotion.through(0, rank: rank) == 0 && StartReliefMotion.through(1, rank: rank) == 1)
         }
     }
@@ -268,7 +271,7 @@ import UniformTypeIdentifiers
         let from = layout.markRect.origin
         lay(art.view.image, layout.viewRect, through(SplashRise.dawn))
         lay(fold.base.image, layout.tileRect, through(SplashRise.ring))
-        lay(fold.front.image, SplashFoldArt.capFrame(scale: k).offsetBy(dx: from.x, dy: from.y), through(SplashRise.corner))
+        lay(fold.front.image, SplashFoldArt.capFrame(scale: k).offsetBy(dx: from.x, dy: from.y), through(SplashRise.ring))
         let frame = imprint.pictures.frame.offsetBy(dx: from.x, dy: from.y)
         lay(imprint.pictures.shade, frame, pose.relief)
         lay(imprint.pictures.sheen, frame, pose.relief * (1 - SplashImprintArt.sheenLeaves(theme) * pose.cover))

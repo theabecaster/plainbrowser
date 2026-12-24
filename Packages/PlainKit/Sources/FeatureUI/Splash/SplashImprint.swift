@@ -343,8 +343,7 @@ nonisolated enum SplashRise {
         StartReliefMotion.pose((StartReliefMotion.breaks + min(max(t, 0), duration)) / StartReliefMotion.rests)
     }
 
-    /// The turn of each of the mark's pictures, as on the start screen: high places first. The corner is
-    /// a picture of its own, for the fold, and goes with the ring: half through, one ahead of the other
-    /// showed the fold's cut before its time.
-    static let ring = 0.85, corner = ring, dawn = 0.65
+    /// The turn of each of the mark's pictures, as on the start screen: high places first. The dawn
+    /// goes on under the ring, so it waits until the ring covers it.
+    static let ring = 0.85, dawn = 0.5
 }

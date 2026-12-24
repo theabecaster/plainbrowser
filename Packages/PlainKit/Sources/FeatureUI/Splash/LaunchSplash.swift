@@ -256,6 +256,7 @@ public final class LaunchSplash {
     /// Between scheduling the dive and choosing who draws it.
     private var choosing = false
     private var firstFrameDone = false
+    private var clock: [String] = []
     private var sceneActive = false
     private var ended = false
     private var typing: NSObjectProtocol?
@@ -417,6 +418,7 @@ public final class LaunchSplash {
         // few milliseconds; the browser's build since then takes many times that). The first
         // frame never waits for them: a launch that outran them goes on with no splash.
         self.content = content
+        note("shown")
         // The first-run launch: the intro under it is up in a moment, often before the pictures
         // are drawn (owner's Duo, 2026-12-05: no fold and no haptics on a fresh install). That
         // launch only, the first frame waits a little for them, behind the system's launch screen.
@@ -477,6 +479,7 @@ public final class LaunchSplash {
         firstFrame = FirstFrame { [weak self] in
             self?.firstFrame = nil
             self?.firstFrameDone = true
+            self?.note("first frame")
             self?.scheduleIfReady()
         }
     }
@@ -506,8 +509,15 @@ public final class LaunchSplash {
         }
     }
 
+    /// When the splash's steps came, in ms since the process started: read by isolated test runs.
+    private func note(_ step: String) {
+        guard TestIsolation.isActive, let uptime = Self.processUptime() else { return }
+        clock.append(String(format: "%@ %.0f", step, uptime * 1000))
+    }
+
     /// The scene is on screen and active (the app delegate's scene callback).
     public func sceneDidBecomeActive() {
+        if !sceneActive { note("active") }
         sceneActive = true
         scheduleIfReady()
     }
@@ -523,6 +533,7 @@ public final class LaunchSplash {
         let elapsed = Self.processUptime() ?? 0
         let rises = view.hasImprint
         var delay = SplashPlan.stillHold(elapsed: elapsed, folds: view.hasFold, rises: rises) + debug.hold
+        note(String(format: "starts in %.0f from", delay * 1000))
         // The taps' engine starts now, off the main thread, well before the first tap. The fold's
         // pictures missed: the dive is still felt.
         if plan.haptics {
@@ -864,7 +875,7 @@ public final class LaunchSplash {
         marker.isAccessibilityElement = true
         marker.accessibilityIdentifier = Self.reportIdentifier
         marker.accessibilityLabel = "Launch splash"
-        marker.accessibilityValue = [ending.rawValue, riseNote, foldNote, mainNote, frames].compactMap(\.self).joined(separator: "; ")
+        marker.accessibilityValue = [ending.rawValue, riseNote, foldNote, "clock " + clock.joined(separator: ", "), mainNote, frames].compactMap(\.self).joined(separator: "; ")
         host.addSubview(marker)
     }
 

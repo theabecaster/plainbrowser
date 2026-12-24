@@ -133,6 +133,8 @@ final class LaunchSplashView: UIView {
     /// they go together the moment `mark` takes their place.
     private final class FoldLayers {
         let group = CALayer()
+        /// All of them again: what comes up in the rise. `group` is the fold's to hide.
+        let whole = CALayer()
         let base = CALayer()
         let shadow = CALayer()
         let flap = CATransformLayer()
@@ -154,12 +156,14 @@ final class LaunchSplashView: UIView {
             front.zPosition = 0.01
             flap.addSublayer(back)
             flap.addSublayer(front)
-            for layer in [base, shadow, flap] as [CALayer] { group.addSublayer(layer) }
+            for layer in [base, shadow, flap] as [CALayer] { whole.addSublayer(layer) }
+            group.addSublayer(whole)
         }
 
         func layout(_ layout: SplashLayout, scale: CGFloat) {
             let tile = layout.tileRect, cap = SplashFoldArt.capFrame(scale: scale)
             group.frame = CGRect(origin: .zero, size: layout.size)
+            whole.frame = group.frame
             base.frame = tile
             shadow.frame = tile
             // The flap turns about the crease: its anchor is on the crease, its layers where the
@@ -269,8 +273,9 @@ final class LaunchSplashView: UIView {
         return [
             (imprint.shade, { SplashRise.pose(at: $0).relief }),
             (imprint.sheen, { let pose = SplashRise.pose(at: $0); return pose.relief * (1 - leaves * pose.cover) }),
-            (fold.front, color(SplashRise.corner)),
-            (fold.base, color(SplashRise.ring)),
+            // The ring and its flat corner as one picture: faded each by itself, their shared edge
+            // showed as a line where the fold will be.
+            (fold.whole, color(SplashRise.ring)),
             (dawn, color(SplashRise.dawn)),
             // Under the corner's paper side, and coral: not there until that covers it.
             (fold.back, { $0 >= SplashRise.duration ? 1 : 0 }),

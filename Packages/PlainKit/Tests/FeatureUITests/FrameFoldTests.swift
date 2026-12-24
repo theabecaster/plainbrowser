@@ -12,11 +12,9 @@ import Testing
     }
 
     @Test func nothingShowsAtEitherEnd() {
-        #expect(FrameFold.opacity(at: 0) == 0)
-        #expect(FrameFold.opacity(at: 1) == 1)
         for side in FrameFold.Side.allCases {
             let flat = FrameFold.pose(side, at: 0), gone = FrameFold.pose(side, at: 1)
-            #expect(flat == .init(open: 0, angle: 0, curl: 0, bow: 0))
+            #expect(flat == .init(arrived: 0, open: 0, angle: 0, curl: 0, bow: 0))
             // Past edge-on for an eye 1.5 long sides away: off the screen.
             #expect(gone.open == 1 && gone.angle > .pi / 2)
             #expect(abs(gone.curl) < 1e-9 && abs(gone.bow) < 1e-9)
@@ -40,13 +38,35 @@ import Testing
     @Test func aProgressPastItsEndsDrawsTheEnds() {
         #expect(FrameFold.pose(.top, at: -0.1) == FrameFold.pose(.top, at: 0))
         #expect(FrameFold.pose(.bottom, at: 1.1) == FrameFold.pose(.bottom, at: 1))
-        #expect(FrameFold.opacity(at: -0.1) == 0 && FrameFold.opacity(at: 1.1) == 1)
+    }
+
+    @Test func theFrameComesAndGoesByMovingAtBothEnds() {
+        // At 60 Hz, a tap too fast for the press to help, and the way back: no frame moves a side by
+        // more than half its width while it slides.
+        for way in [move(to: 1), move(from: 1, to: 0)] {
+            let places = (0...60).map { FrameFold.arrived(at: way.value(at: way.start + Double($0) / 60)) }
+            #expect(zip(places, places.dropFirst()).allSatisfy { abs($1 - $0) <= 0.5 })
+            #expect(places.filter { $0 > 0 && $0 < 1 }.count >= 2)
+        }
+        // The first side turns before it has come all the way in: one movement, no stop between.
+        #expect(FrameFold.pose(.top, at: FixedChoices.framelessFoldArrives.upperBound).open > 0)
+        // Off the page within 0.3 s of the tap back.
+        #expect((move(from: 1, to: 0).time(passing: FixedChoices.framelessFoldArrives.lowerBound) ?? 9) < 0.33)
+    }
+
+    @Test func aPressIsCarriedIntoTheWay() {
+        let lead = FixedChoices.framelessFoldPressed
+        #expect(FrameFold.ahead(lead, of: 0) == lead && FrameFold.ahead(lead, of: 1) == 1)
+        #expect(abs(FrameFold.lead(of: FrameFold.ahead(lead, of: 0.4), over: 0.4) - lead) < 1e-9)
+        #expect(FrameFold.lead(of: 1, over: 1) == 0)
+        // The first tap is still felt, at once.
+        #expect(FrameFold.figure(for: move(from: lead, to: 1))?.taps.map(\.time).first == 0)
     }
 
     @Test func theSidesLetGoOneAfterAnother() {
         let way = move(to: 1)
         let starts = FrameFold.Side.allCases.map { side in
-            way.time(passing: FixedChoices.framelessFoldStagger * Double(side.rawValue) + 0.001) ?? 0
+            way.time(passing: FixedChoices.framelessFoldLifts + FixedChoices.framelessFoldStagger * Double(side.rawValue) + 0.001) ?? 0
         }
         for (first, next) in zip(starts, starts.dropFirst()) { #expect(next - first > 0.005 && next - first < 0.05) }
     }
@@ -65,6 +85,8 @@ import Testing
                       CGSize(width: 956, height: 440), CGSize(width: 951, height: 669), CGSize(width: 1376, height: 1032)].map(FrameFold.width)
         #expect(widths.allSatisfy { FixedChoices.framelessFoldWidths.contains($0) })
         #expect(widths[2] == widths[3])
+        // Inside a phone page's usual margin.
+        #expect(widths.prefix(4).allSatisfy { $0 <= 12.5 })
     }
 
     // MARK: Felt
@@ -82,12 +104,12 @@ import Testing
     @Test func theTapsAreTheMotionsOwnMoments() throws {
         let frame = 1.0 / 120
         let into = move(to: 1), taps = try #require(FrameFold.figure(for: into)).taps
-        for (tap, at) in zip(taps, [FixedChoices.framelessFoldAppears, FixedChoices.framelessFoldClears]) {
+        for (tap, at) in zip(taps, [FixedChoices.framelessFoldLifts, FixedChoices.framelessFoldClears]) {
             #expect(into.value(at: into.start + tap.time) >= at && into.value(at: into.start + tap.time - frame) < at)
         }
         let back = move(from: 1, to: 0), landing = try #require(FrameFold.figure(for: back)?.taps.first)
-        #expect(back.value(at: back.start + landing.time) <= FixedChoices.framelessFoldLands)
-        #expect(back.value(at: back.start + landing.time - frame) > FixedChoices.framelessFoldLands)
+        #expect(back.value(at: back.start + landing.time) <= FixedChoices.framelessFoldLifts)
+        #expect(back.value(at: back.start + landing.time - frame) > FixedChoices.framelessFoldLifts)
     }
 
     @Test func turnedBackMidwayOnlyWhatIsAheadIsFelt() throws {

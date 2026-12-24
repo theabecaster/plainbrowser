@@ -13,7 +13,9 @@ nonisolated enum FrameFold {
 
     /// One side at one moment.
     struct Pose: Equatable, Sendable {
-        /// How far this side is on its own way, 0 to 1.
+        /// How far it has come in from the window's edge, 0 to 1.
+        var arrived: Double
+        /// How far this side is on its own turn, 0 to 1.
         var open: Double
         /// The side's mean angle off the page, in radians.
         var angle: Double
@@ -30,17 +32,25 @@ nonisolated enum FrameFold {
     static let mostBow = 11 * Double.pi / 180
 
     static func pose(_ side: Side, at progress: Double) -> Pose {
-        let stagger = FixedChoices.framelessFoldStagger, last = stagger * Double(Side.allCases.count - 1)
-        let open = min(max((progress - stagger * Double(side.rawValue)) / (1 - last), 0), 1)
+        let stagger = FixedChoices.framelessFoldStagger, lifts = FixedChoices.framelessFoldLifts
+        let turn = 1 - lifts - stagger * Double(Side.allCases.count - 1)
+        let open = min(max((progress - lifts - stagger * Double(side.rawValue)) / turn, 0), 1)
         let angle = open * fullAngle, give = sin(.pi * open)
         // Never more than the side has turned: the hinge stays down while the inner edge lets go.
-        return Pose(open: open, angle: angle, curl: min(mostCurl * give, 1.9 * angle), bow: min(mostBow * give, 0.6 * angle))
+        return Pose(arrived: arrived(at: progress), open: open, angle: angle, curl: min(mostCurl * give, 1.9 * angle), bow: min(mostBow * give, 0.6 * angle))
     }
 
-    /// How much of the paper shows: none at both ends of the way, so nothing pops in or out.
-    static func opacity(at progress: Double) -> Double {
-        let t = min(max(progress / FixedChoices.framelessFoldAppears, 0), 1)
-        return t * t * (3 - 2 * t)
+    /// All four sides come in together: 0 is past the window's edge, where nothing shows.
+    static func arrived(at progress: Double) -> Double {
+        let way = FixedChoices.framelessFoldArrives
+        return min(max((progress - way.lowerBound) / (way.upperBound - way.lowerBound), 0), 1)
+    }
+
+    /// The paper's place when it is `lead` of the way in with the bars still at 0: both reach 1 together.
+    static func ahead(_ lead: Double, of progress: Double) -> Double { lead + (1 - lead) * progress }
+
+    static func lead(of paper: Double, over progress: Double) -> Double {
+        progress < 1 ? min(max((paper - progress) / (1 - progress), 0), 1) : 0
     }
 
     static func width(in size: CGSize) -> Double {
@@ -67,6 +77,11 @@ nonisolated enum FrameFold {
             return from + spring.value(target: to - from, initialVelocity: velocity, time: t)
         }
 
+        func speed(at time: Double) -> Double {
+            let t = max(0, time - start) * pace
+            return spring.velocity(target: to - from, initialVelocity: velocity, time: t)
+        }
+
         /// Seconds from the start to `progress`; nil when it is not on the way.
         func time(passing progress: Double) -> TimeInterval? {
             guard to > from ? from < progress : from > progress else { return nil }
@@ -76,6 +91,8 @@ nonisolated enum FrameFold {
             }
         }
     }
+
+    static let press = Spring(duration: FixedChoices.framelessFoldPress, bounce: 0)
 
     static func spring(to end: Double) -> Spring {
         Spring(duration: end > 0.5 ? FixedChoices.framelessFoldIn : FixedChoices.framelessFoldBack, bounce: 0)
@@ -88,11 +105,13 @@ nonisolated enum FrameFold {
     @MainActor static func figure(for move: Move) -> HapticFigure? {
         guard abs(move.to - move.from) > FixedChoices.paperHapticsMinimumWay else { return nil }
         let moments: [(Double, HapticFigure.Style, Double)] = move.to > move.from
-            ? [(FixedChoices.framelessFoldAppears, .soft, FixedChoices.framelessHapticLift),
+            ? [(FixedChoices.framelessFoldLifts, .soft, FixedChoices.framelessHapticLift),
                (FixedChoices.framelessFoldClears, .rigid, FixedChoices.framelessHapticClear)]
-            : [(FixedChoices.framelessFoldLands, .soft, FixedChoices.framelessHapticLand)]
+            : [(FixedChoices.framelessFoldLifts, .soft, FixedChoices.framelessHapticLand)]
         return HapticFigure(move.to > move.from ? "framelessIn" : "framelessBack", taps: moments.compactMap { at, style, intensity in
-            move.time(passing: at).map { HapticFigure.Tap(time: $0, style: style, intensity: intensity) }
+            // A press has brought the paper to its lift already: the tap that lets it go is that moment.
+            let isPressed = move.to > move.from && at <= move.from && move.from <= FixedChoices.framelessFoldPressed
+            return (isPressed ? 0 : move.time(passing: at)).map { HapticFigure.Tap(time: $0, style: style, intensity: intensity) }
         })
     }
 

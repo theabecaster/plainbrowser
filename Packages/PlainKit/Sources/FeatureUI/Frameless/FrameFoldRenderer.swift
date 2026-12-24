@@ -19,8 +19,8 @@ nonisolated struct FrameFoldLook: Hashable, Sendable {
     var colors: (ground: UInt32, under: UInt32, edge: UInt32) {
         switch sheet {
         case .day: (0xFFF6E6, 0xF0E2C8, 0xE2D1B0)
-        case .night: (0x0A2133, 0x17364C, 0x4A6B82)
-        case .pine: (0x17362E, 0x1D4237, 0x4F8574)
+        case .night: (0x0A2133, 0x10293C, 0x7D8A90)
+        case .pine: (0x17362E, 0x1D4237, 0x829389)
         }
     }
 
@@ -209,7 +209,9 @@ nonisolated final class FrameFoldRenderer: NSObject, CAMetalDisplayLinkDelegate,
         layer.colorspace = SplashColor.space
         layer.isOpaque = false
         layer.framebufferOnly = true
-        layer.maximumDrawableCount = 2
+        // Three: with two, the way back missed two single frames on the test iPhone (120 Hz), always the
+        // ones where the paper first shows.
+        layer.maximumDrawableCount = 3
         layer.contentsScale = scale
     }
 
@@ -313,11 +315,13 @@ nonisolated final class FrameFoldRenderer: NSObject, CAMetalDisplayLinkDelegate,
             // The eye stands as far back as over the cards' turn, so a tall window's ends do not fly at it.
             view: SIMD4(Float(size.width), Float(size.height), Float(max(size.width, size.height)) * 1.5, Float(scale)),
             // A stiff card, 1.4 pt thick: under a point it is a hairline once turned.
-            paper: SIMD4(Float(width), Float(width) * 0.55, 1.4, Float(FrameFold.opacity(at: progress))),
+            paper: SIMD4(Float(width), Float(width) * 0.55, 1.4, Float(progress < 1 ? FrameFold.arrived(at: progress) : 0)),
             ground: SIMD4(FrameFoldLook.rgb(colors.ground), 0.6),
-            under: SIMD4(FrameFoldLook.rgb(colors.under), look.isFlat ? 0 : 2.5),
-            edge: SIMD4(FrameFoldLook.rgb(colors.edge), isDay ? 0.5 : 0.16),
+            under: SIMD4(FrameFoldLook.rgb(colors.under), look.isFlat ? 0 : isDay ? 2.5 : 1.5),
+            edge: SIMD4(FrameFoldLook.rgb(colors.edge), isDay ? 0.5 : 0.1),
             shade: SIMD4(isDay ? 0.34 : 0.4, isDay ? 0.22 : 0.26, 1.5, 0.45),
+            // Night's and Pine's grain is a level or two of 255: under a moving light it takes more to be seen.
+            tone: SIMD4(isDay ? 1 : 3, isDay ? 0 : 1, 0, 0),
             sides: (side(.top), side(.left), side(.right), side(.bottom))
         )
     }

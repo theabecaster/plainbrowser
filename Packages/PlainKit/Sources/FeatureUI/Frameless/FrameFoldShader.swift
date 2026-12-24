@@ -4,7 +4,7 @@ import simd
 nonisolated struct FrameFoldUniforms {
     /// The window's size (points), the eye's distance, the display scale.
     var view: SIMD4<Float>
-    /// The paper's width, the opening's corner radius, the sheet's thickness (points), its opacity.
+    /// The paper's width, the opening's corner radius, the sheet's thickness (points), how far in it has come.
     var paper: SIMD4<Float>
     /// The app's flat paper, the share of the light's swing the paper takes.
     var ground: SIMD4<Float>
@@ -14,6 +14,9 @@ nonisolated struct FrameFoldUniforms {
     var edge: SIMD4<Float>
     /// The shadow: its strength at the start and once lifted, its softness in points and per point of height.
     var shade: SIMD4<Float>
+    /// How strongly the grain shows, how far light keeps the paper's own hue (dark paper) instead of
+    /// going to white.
+    var tone: SIMD4<Float>
     /// Per side (`FrameFold.Side`): mean angle, curl, bow, how far open.
     var sides: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>)
 }
@@ -47,6 +50,7 @@ struct Uniforms {
     float4 under;
     float4 edge;
     float4 shade;
+    float4 tone;
     float4 sides[4];
 };
 
@@ -124,7 +128,9 @@ vertex PaperOut paper_vertex(uint vid [[vertex_id]], uint instance [[instance_id
     float slope = -across * cos(middle) * pose.z * 4.0 * k / f.length;
 
     float3 n = float3(-f.in * sin(tip), cos(tip)) - float3(f.along * slope, 0.0);
-    float3 p = float3(f.origin + f.along * along + f.in * in, up);
+    // Not all the way in yet: the whole side stands that much past the window's edge.
+    float past = u.paper.x * (1.0 - u.paper.w);
+    float3 p = float3(f.origin + f.along * along + f.in * (in - past), up);
     if (isEdge) {
         p -= normalize(n) * u.paper.z * v;
         n = float3(f.in * cos(tip), sin(tip));
@@ -135,9 +141,12 @@ vertex PaperOut paper_vertex(uint vid [[vertex_id]], uint instance [[instance_id
 }
 
 // Darker toward black, lighter toward white, never another hue (as the Passport card is lit).
-static float3 lighted(float3 c, float lit, float share) {
+// Dark paper keeps its own hue as it brightens: going to white is what made it look like plastic.
+static float3 brighter(float3 c, float by, float own) { return c + mix(1.0 - c, c * 5.0, own) * by; }
+
+static float3 lighted(float3 c, float lit, float share, float own) {
     lit = min(1.0 - share * (1.0 - lit), 1.08);
-    return lit <= 1.0 ? c * lit : c + (1.0 - c) * (lit - 1.0);
+    return lit <= 1.0 ? c * lit : brighter(c, lit - 1.0, own);
 }
 
 fragment float4 paper_fragment(PaperOut in [[stage_in]], texture2d<float> grain [[texture(0)]],
@@ -152,17 +161,17 @@ fragment float4 paper_fragment(PaperOut in [[stage_in]], texture2d<float> grain 
     float3 tooth = grain.sample(tiled, in.flat * u.view.w / float(grain.get_width()), level(0.0)).rgb - u.ground.rgb;
     // Light that rakes over paper brings its grain out; flat, it is the app's own tile.
     float raking = 1.0 - n.z;
-    float3 c = base + tooth * (1.0 + u.under.w * raking);
-    c = lighted(c, lit, u.ground.w);
+    float3 c = base + tooth * u.tone.x * (1.0 + u.under.w * raking);
+    c = lighted(c, lit, u.ground.w, u.tone.y);
     if (in.isEdge < 0.5) {
         // The crease: darker the further the side has opened.
         c *= 1.0 - 0.38 * sin(min(open * 1.3, 1.0) * M_PI_2_F) * (1.0 - smoothstep(0.0, 0.5 * u.paper.x, in.across));
         // One soft sheen, passing along the side as it turns; stronger where it faces the light.
         float d = (in.along - mix(-0.15, 1.15, open)) / 0.2;
         float faces = smoothstep(0.75, 1.05, lit);
-        c += (1.0 - c) * exp(-d * d) * turn * u.edge.w * mix(0.35, 1.0, faces);
+        c = brighter(c, exp(-d * d) * turn * u.edge.w * mix(0.35, 1.0, faces), u.tone.y);
     }
-    return float4(saturate(c), 1.0) * u.paper.w;
+    return float4(saturate(c), 1.0);
 }
 
 struct ShadeOut {
@@ -184,11 +193,11 @@ vertex ShadeOut shade_vertex(uint vid [[vertex_id]], uint side [[instance_id]], 
     float w = u.paper.x;
     float up = w * sin(pose.x), in = w * cos(pose.x);
     // The inner edge's height, thrown away from the light.
-    float reach = in - dot(f.in, L.xy) / L.z * up;
+    float reach = in - w * (1.0 - u.paper.w) - dot(f.in, L.xy) / L.z * up;
     float soft = u.shade.z + u.shade.w * up;
     float open = pose.w;
-    // None under a flat side: it would show through as the frame comes and goes.
-    float strength = mix(u.shade.x, u.shade.y, smoothstep(0.0, 0.45, open)) * smoothstep(0.0, 0.06, open)
+    // It comes in with the paper: a side past the window's edge throws none.
+    float strength = mix(u.shade.x, u.shade.y, smoothstep(0.0, 0.45, open)) * u.paper.w
         * (1.0 - smoothstep(0.5, 0.95, open)) * lit;
     float across = (vid >> 1) == 0 ? 0.0 : max(reach + soft, 0.0);
     float along = (vid & 1) == 0 ? 0.0 : f.length;
@@ -201,6 +210,6 @@ fragment float4 shade_fragment(ShadeOut in [[stage_in]], constant Uniforms &u [[
     // Toward the corners it thins out, as the paper there is cut at 45 degrees.
     float end = min(in.along, 1.0 - in.along);
     a *= mix(0.35, 1.0, smoothstep(0.0, 1.5 * in.ends, end));
-    return float4(0.0, 0.0, 0.0, a * u.paper.w);
+    return float4(0.0, 0.0, 0.0, a);
 }
 """

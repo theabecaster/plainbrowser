@@ -24,6 +24,8 @@ public final class FrameFoldView: UIView, PaperFigure {
     public var isMoving: Bool { driver.isRunning }
 
     private let driver = SpringDriver(spring: FrameFold.spring(to: 1), restDistance: 0.001)
+    /// The sides coming in under a finger, before the way itself starts.
+    private let press = SpringDriver(spring: FrameFold.press, restDistance: 0.002)
     private let haptics = HapticFigurePlayer()
     private var kit: FrameFoldKit?
     private var look: FrameFoldLook?
@@ -66,17 +68,51 @@ public final class FrameFoldView: UIView, PaperFigure {
         }
     }
 
-    /// A finger is down on the icon, or on the way back: the renderer and the haptics' engine wake, so
-    /// the motion's first frame is the one after the tap. Nothing shows. Ends with `move`, or
-    /// `pressCancelled` if it was no tap.
+    /// A finger is down on the icon, or on the way back: the renderer and the haptics' engine wake, and
+    /// on the way in the sides slide in from the window's edges, so the tap finds the frame there. Ends
+    /// with `move` or `hold`, or `pressCancelled` if it was no tap: the sides slide out again.
     public func pressBegan() {
         guard Motion.playsPaper, window != nil, !isMoving else { return }
         haptics.prepare([.soft, .rigid], in: self)
-        _ = draw(.held(Double(progress)))
+        currentMove = nil
+        guard progress == 0 else {
+            _ = draw(.held(Double(progress)))
+            return
+        }
+        slide(to: FixedChoices.framelessFoldPressed)
     }
 
     public func pressCancelled() {
-        if !isMoving { endPaper() }
+        guard !isMoving else { return }
+        guard progress == 0, renderer != nil else { return endPaper() }
+        slide(to: 0) { [weak self] in self?.rest() }
+    }
+
+    private func slide(to end: Double, completion: (() -> Void)? = nil) {
+        let begun = CACurrentMediaTime(), from = paper(at: begun)
+        let speed = currentMove?.speed(at: begun) ?? 0
+        press.jump(to: CGFloat(from))
+        press.animate(to: CGFloat(end), velocity: CGFloat(speed), in: self, onFrame: { [weak self] _ in self?.nudge() }, completion: completion)
+        guard press.isRunning else { return }
+        let move = paced(FrameFold.Move(from: from, to: end, velocity: speed, spring: FrameFold.press, start: press.startsAt))
+        currentMove = move
+        _ = draw(.move(move))
+    }
+
+    /// Where the paper is: ahead of the bars by what a press brought in, until both are at an end.
+    private func paper(at time: Double) -> Double {
+        currentMove?.value(at: time) ?? FrameFold.ahead(lead, of: Double(driver.value))
+    }
+
+    /// The paper's start over the bars' under a finger.
+    private var lead = 0.0
+
+    private func paced(_ move: FrameFold.Move) -> FrameFold.Move {
+        var move = move
+        #if DEBUG
+        move.pace = SpringDriver.debugTimeScale
+        #endif
+        return move
     }
 
     /// The icon went without a tap, or the way back is over: what `prepare` made goes (256 KB; the
@@ -116,14 +152,18 @@ public final class FrameFoldView: UIView, PaperFigure {
             driver.jump(to: end)
             rest()
             if felt { haptics.play(FrameFold.crossfadeFigure(in: entering), in: self, from: begun) }
-            Motion.crossfade(host, changes: { alongside(end) }, completion: { [weak self] in
+            // At once: what a transition's changes move would slide under the fade.
+            Motion.crossfade(host, changes: { UIView.performWithoutAnimation { alongside(end) } }, completion: { [weak self] in
                 if self?.generation == own { completion() }
             })
             return
         }
-        // Where it is now, not at the last frame.
-        let from = isMoving ? currentMove?.value(at: begun) ?? Double(driver.value) : Double(driver.value)
+        // Where they are now, not at the last frame.
+        let from = isMoving ? barsMove?.value(at: begun) ?? Double(driver.value) : Double(driver.value)
         let speed = velocity.map(Double.init) ?? (isMoving ? Double(driver.velocity) : 0)
+        let paperFrom = paper(at: begun), paperSpeed = velocity.map(Double.init) ?? currentMove?.speed(at: begun) ?? 0
+        press.stop()
+        lead = 0
         if isMoving { driver.shift(to: CGFloat(from)) }
         let spring = FrameFold.spring(to: Double(end))
         driver.animate(to: end, velocity: CGFloat(speed), spring: spring, in: self, onFrame: { [weak self] value in
@@ -134,10 +174,8 @@ public final class FrameFoldView: UIView, PaperFigure {
             completion()
         })
         guard isMoving else { return }
-        var move = FrameFold.Move(from: from, to: Double(end), velocity: speed, spring: spring, start: driver.startsAt)
-        #if DEBUG
-        move.pace = SpringDriver.debugTimeScale
-        #endif
+        barsMove = paced(FrameFold.Move(from: from, to: Double(end), velocity: speed, spring: spring, start: driver.startsAt))
+        let move = paced(FrameFold.Move(from: paperFrom, to: Double(end), velocity: paperSpeed, spring: spring, start: driver.startsAt))
         currentMove = move
         movedAt = begun
         let folds = draw(.move(move))
@@ -148,17 +186,25 @@ public final class FrameFoldView: UIView, PaperFigure {
         FrameFoldKit.logger.debug("fold start: \(entering ? "in" : "back", privacy: .public) paper \(folds, privacy: .public) main \((CACurrentMediaTime() - begun) * 1000, format: .fixed(precision: 2), privacy: .public) ms")
     }
 
+    /// The paper's move, and the bars': the same spring, the paper from where a press brought it.
     private var currentMove: FrameFold.Move?
+    private var barsMove: FrameFold.Move?
 
     /// Under a finger: stays at `progress` until the next call. The caller places its bars itself.
     public func hold(at progress: CGFloat) {
         generation += 1
         haptics.cancel()
-        currentMove = nil
         let progress = min(max(progress, 0), 1)
+        if currentMove != nil {
+            // Taken over by the finger: the paper stays where it is and goes on from there.
+            lead = FrameFold.lead(of: paper(at: CACurrentMediaTime()), over: Double(progress))
+            currentMove = nil
+            barsMove = nil
+            press.stop()
+        }
         driver.jump(to: progress)
         guard Motion.playsPaper, window != nil else { return }
-        _ = draw(.held(Double(progress)))
+        _ = draw(.held(FrameFold.ahead(lead, of: Double(progress))))
     }
 
     /// At an end at once: no motion, nothing felt, no callback.
@@ -225,6 +271,9 @@ public final class FrameFoldView: UIView, PaperFigure {
 
     private func rest() {
         currentMove = nil
+        barsMove = nil
+        lead = 0
+        press.stop()
         endPaper()
         guard let interval else { return }
         self.interval = nil
@@ -252,7 +301,7 @@ public final class FrameFoldView: UIView, PaperFigure {
     @objc private func leavesForeground() {
         haptics.cancel()
         driver.complete()
-        endPaper()
+        if press.isRunning || renderer != nil { rest() }
     }
 }
 #endif

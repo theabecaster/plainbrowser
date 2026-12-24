@@ -15,6 +15,15 @@
 	<array/>
 	<key>NSPrivacyAccessedAPITypes</key>
 	<array>
+		<!-- E174.1: Messages, which this extension links, checks whether the phone has room before large videos load by themselves. Never sent off the device. -->
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryDiskSpace</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>E174.1</string>
+			</array>
+		</dict>
 		<!-- CA92.1: the app's own defaults only (no App Group suite). -->
 		<dict>
 			<key>NSPrivacyAccessedAPIType</key>

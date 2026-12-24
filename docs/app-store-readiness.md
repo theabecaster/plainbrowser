@@ -177,8 +177,8 @@ review new reasons by hand against Apple's list.
 | Target | Required-reason APIs and reasons |
 |---|---|
 | Plain | UserDefaults `CA92.1`; File timestamp `C617.1` (own and App Group files), `3B52.1` (a file picked for import); System boot time `35F9.1` (the intro music's clock, Nearby's timers); Active keyboards `54BD.1` (the reaction field opens the emoji keyboard, 2026-12-19); Disk space `E174.1` (room for an open chat's large videos before they load by themselves, 2026-12-24) |
-| PlainNotifications | UserDefaults `CA92.1`; File timestamp `C617.1` |
-| PlainShare | UserDefaults `CA92.1`; File timestamp `C617.1` |
+| PlainNotifications | UserDefaults `CA92.1`; File timestamp `C617.1`; Disk space `E174.1` (through Messages) |
+| PlainShare | UserDefaults `CA92.1`; File timestamp `C617.1`; Disk space `E174.1` (through Messages) |
 | PlainWidgets | UserDefaults `CA92.1` |
 
 None uses disk space; only the app uses active keyboards. Tracking: no; tracking domains: none.

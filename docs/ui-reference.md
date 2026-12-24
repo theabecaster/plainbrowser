@@ -391,6 +391,16 @@ Every text field's Return says what it does and does it, as iOS users expect:
   New Tab hides on the start screen, which is already a new tab. A New Tab whose field the user
   closes untouched goes back to the page it came from (docs/research/new-tab.md).
 
+### Hide Controls (frameless, 2026-12-24)
+
+- The icon is a round glass button of the bar's size (48 pt), at the page's bottom trailing corner,
+  above the strip that brings the bars back. When it shows: docs/state-rules.md, "Frameless".
+- Frameless leaves only the page: no bar, sidebar, status items or home indicator. A load on the same site
+  shows a thin line at the top edge.
+- A tap on the bottom 44 pt brings everything back; Escape does the same on a keyboard.
+- The words: "Hide Controls" (the icon, for VoiceOver's rotor and the large content viewer) and "Tap the
+  bottom edge to show controls" (the hint, Plain's one toast with an ×, until the edge was used once).
+
 ### The toast (2026-12-22, one-toast)
 
 One look for every short message: `ToastView` in DesignSystem, for the page, the switcher, the Passport,

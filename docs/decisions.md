@@ -21354,6 +21354,24 @@ item was read, and a video over about eight minutes was prepared for minutes and
   nothing. No private process id is read; the tests read one to end the right process.
 - Tests: `StopTests`.
 
+## Frameless: only the page (2026-12-24, frameless)
+
+- **The order.** Owner, 2026-12-23: a floating icon "at the appropriate time"; pressed, "ALL UI that isn't
+  the website goes away". No setting and no off switch. The rules are in docs/state-rules.md ("Frameless"),
+  the plan and what was built otherwise in docs/research/frameless-plan.md.
+- **The icon comes with the bar's going,** for 4 s, not after a pause: a prototype that waited for one
+  was never found.
+- **One way back by touch:** a tap on the bottom 44 pt, read on the browser's root view, so no page can hold
+  it back. No pull from the top: that edge is the system's.
+- **It ends by itself** before another site shows and as soon as a field has the keys, so no page can draw
+  an address bar of its own over typing. A closed shadow root says nothing of what is in it: a focused
+  element that may hold one counts as a field, unless it is a plain control. Ending too often is the safe side.
+- **No picture of a page outlives its tab.** The motion's pictures go before another tab or mode shows, and
+  none is made under the private shield.
+- **Update intro and Help.** The owner ordered the intro (2026-12-23) and approved every word
+  (2026-12-24): `frameless-2026-12`, sequence 4, one slide with the icon itself. It waits while VoiceOver or
+  Switch Control runs, where the icon never comes up.
+
 ## Frameless: the frame opens (2026-12-24, frameless-motion)
 
 - **The idea.** The page is a picture in a paper frame. Going frameless, the frame's four sides fold
@@ -21370,7 +21388,8 @@ item was read, and a video over about eight minutes was prepared for minutes and
 - **Its own thread.** The renderer and the main thread's `SpringDriver` each work out the same spring,
   so a busy main thread delays the bars, not the paper.
 - **Nothing at rest.** The view is hidden and empty: no layer, thread or display link. The paper is made
-  off the main thread when the icon shows (`prepare`) and given back when it leaves (`discard`).
+  off the main thread when the icon shows (`prepare`) and given back when it leaves (`discard`). Ending it
+  waits for nobody: the render thread cleans up after itself.
 - **Not ready is no wait.** A tap before the paper is made, or while another paper figure is on screen
   (`PaperStage`: one at a time; the launch splash and the start screen's moving paper count too),
   moves the bars alone, with one tap felt.
@@ -21390,8 +21409,8 @@ item was read, and a video over about eight minutes was prepared for minutes and
 - **The closed Duo's column slides in a picture.** The system only switches its vertical bar on or off, and
   the page takes its new width in one step. So a picture of the column moves on the frame's progress, and
   the page as it was lies over the page until its lines are at their place in the new width, 0.4 s at
-  most, then crossfades (`FramelessCovers`). A touch, a fold, leaving the app or the private shield takes
-  the pictures away at once.
+  most, then crossfades (`FramelessCovers`). A touch, a fold, leaving the app, another tab or mode, or the
+  private shield takes the pictures away at once.
 - **The underside is barely seen.** A side hinged at the window's edge is edge-on, off the screen, before
   its back faces the eye.
 - **Not proven:** how the taps feel, and the Duo's own screen at 120 Hz.

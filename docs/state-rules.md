@@ -423,7 +423,7 @@ touches; Escape on a keyboard does the same. A scroll, a swipe or a long press t
 page's top and end, a load on the same site, and turning the phone keep it frameless.
 
 **The bars come back by themselves** for another site (before its first frame), a failed or crashed
-page, a field of the page, any of Plain's sheets, menus and alerts, another tab, a split or side
+page, a field of the page (or a focused element that may hide one), any of Plain's sheets, menus and alerts, another tab, a split or side
 pane, VoiceOver or Switch Control, and a fold or resize that changes the kind of bar.
 
 ## 4. The page sheet (More, and a long press on the pill)

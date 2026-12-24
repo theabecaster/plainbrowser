@@ -5,6 +5,22 @@ website goes away"; "some sort of gesture from the border of the screen, perhaps
 brings it back; a dismissable hint at first use; the 1.1 update intro shows it; every iPhone and
 iPad. Research: `frameless.md`. No setting, no off switch.
 
+## 0. Built differently (2026-12-24)
+
+Where the sections below disagree, this, docs/state-rules.md ("Frameless") and docs/decisions.md win.
+
+- **Motion:** no brackets fly. A paper frame folds open around the page and closes on the way back
+  (`FrameFoldView`), 0.45 s in and 0.35 s back, with the bars on the same progress. Haptics are the
+  paper's own (docs/ui-motion.md).
+- **The way back:** a tap on the bottom edge, or Escape. The pull from the top was not built.
+- **The strip** is a tap recognizer on the browser's root view, not a view above the web view.
+- **The Duo's outer screen:** a picture of the system's column slides with the paper, and the page's new
+  lines crossfade in, 0.4 s at most (`FramelessCovers`).
+- **The icon again** after Plain ended frameless itself: once, above the bars.
+- **The hint** does not come back for someone who looks lost.
+- **Right to left on the Duo's outer screen** the icon and the address pill stand off by the column's width: the
+  shared lane's fault, open.
+
 ## 1. What the person sees
 
 1. **The icon.** Reading down, the bar goes away as today. As it goes, a 48 pt round glass button

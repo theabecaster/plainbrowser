@@ -20900,6 +20900,9 @@ A chat opened many times stayed unread until Plain was opened again (owner, 2026
   ("New message", a reaction, a row rebuilt after an unsend, a row from an earlier build): it stays unread
   until the chat is opened. A chat read this way in the background keeps its other rows until Plain has
   caught up: one may be of a newer message this phone has not read from the server.
+  Two limits are accepted. The server's own word on what is read is trusted, in a push as in the
+  event stream. And a row left from a chat deleted since names its message by id alone: if that id is
+  used again, a reply to the old row reads up to the new message.
 - **A window's return counts by its scene,** also while a fold has the chat in no window.
 - Tests: `OnScreenReadTests`, `MessagesReadingTests`, `ChatOnScreenTests` (the real app, folded).
 

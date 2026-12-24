@@ -79,6 +79,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     lazy var pushedMessage: @MainActor (_ conversation: String, _ seq: UInt64) async -> PushedMessage = { [service] in
         await service.pushedMessage(conversationID: $0, seq: $1)
     }
+    /// Removes these chats' delivered rows. A value for the tests, as `pushedMessage`.
+    lazy var clearRows: @MainActor ([String]) -> Void = { [weak self] in self?.clear(conversations: $0) }
     /// Shows a push that came while Plain is in front in the app's own card
     /// (docs/research/in-app-notices.md); set by the app once a window can.
     public var showInApp: (@MainActor (InAppNotice) -> Void)?
@@ -305,11 +307,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     func apply() {
         let account = service.account.account
         let ready: Bool = if case .ready = service.account { true } else { false }
-        // Read here: a conversation whose unread count this process saw go to zero. A count that
-        // was never above zero says nothing (the app may not have fetched yet what a push showed).
-        let counts = Dictionary(service.conversations.map { ($0.id, $0.unreadCount) }, uniquingKeysWith: { a, _ in a })
-        let read = counts.filter { $0.value == 0 && (lastUnread[$0.key] ?? 0) > 0 }.map(\.key)
-        lastUnread = counts
+        followReads(clears: ready && account != nil)
 
         if ready, let account {
             // Once per readiness: the token, if notifications are already allowed.
@@ -319,9 +317,6 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             }
             sendToken(for: account.id)
             importHandoff()
-            clear(conversations: NotificationRows.cleared(
-                read: read, owed: &readOwed, unread: counts, connected: service.connection == .connected, isVisible: service.isVisible
-            ))
             followHiding()
             reconcileRequests()
             if !wasSignedInForCountdowns {
@@ -518,6 +513,19 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             if !gone.isEmpty { center.removeDeliveredNotifications(withIdentifiers: gone) }
             await self.swept()
         }
+    }
+
+    /// Read here: a conversation whose unread count this process saw go to zero. A count that
+    /// was never above zero says nothing (the app may not have fetched yet what a push showed).
+    /// Internal for the tests, whose process has no notification center for all of `apply`.
+    func followReads(clears: Bool) {
+        let counts = Dictionary(service.conversations.map { ($0.id, $0.unreadCount) }, uniquingKeysWith: { a, _ in a })
+        let read = counts.filter { $0.value == 0 && (lastUnread[$0.key] ?? 0) > 0 }.map(\.key)
+        lastUnread = counts
+        guard clears else { return }
+        clearRows(NotificationRows.cleared(
+            read: read, owed: &readOwed, unread: counts, connected: service.connection == .connected, isVisible: service.isVisible
+        ))
     }
 
     private func swept() {

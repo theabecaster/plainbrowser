@@ -198,12 +198,50 @@ import Testing
         await pair.stop()
     }
 
+    /// A newer message has its notification while this phone does not have it yet: a reply to the
+    /// one before, in the background, takes no row of the chat away, then or once Plain is back.
+    @MainActor @Test func aReplyLeavesANewerMessagesNotification() async throws {
+        let pair = try await Pair.make(), ben = pair.ben.engine, chat = pair.conversation
+        let row = try await NoticeRow(pair), service = row.service
+        var cleared: [String] = []
+        row.delegate.clearRows = { cleared += $0 }
+        func shown() -> Int? { service.conversations.first { $0.id == chat }?.unreadCount }
+        /// As the app does on every change of what it follows.
+        func follow(_ what: String, _ done: @escaping @MainActor () -> Bool) async throws {
+            try await eventually(what) {
+                await MainActor.run {
+                    row.delegate.followReads(clears: true)
+                    return done()
+                }
+            }
+        }
+        let one = await pair.ana.send("one", in: chat)
+        try await follow("one is unread") { service.connection == .connected && shown() == 1 }
+        await ben.setActive(false)
+        try await follow("away") { service.connection != .connected }
+        _ = await pair.ana.send("two", in: chat)
+        try await eventually("two waits") { await pair.server.queuedEnvelopes("ben") >= 1 }
+        await row.reply("yes", to: one)
+        try await follow("one is read") { shown() == 0 }
+        #expect(await pair.ben.texts(in: chat).contains("two") == false, "it is here: this proves nothing")
+        #expect(cleared.isEmpty, "the newer message's notification went")
+        await ben.setActive(true)
+        try await follow("two is unread") { service.connection == .connected && shown() == 1 }
+        #expect(cleared.isEmpty, "it went as Plain came back")
+        // Read now, all of it goes.
+        await ben.markRead(conversationID: chat)
+        try await follow("read") { shown() == 0 }
+        #expect(cleared == [chat])
+        await pair.stop()
+    }
+
     /// Ben's notification rows of the pair's chat, answered as the system hands them over.
     @MainActor private struct NoticeRow {
         let pair: Pair
         let store: SessionStore
         let anaID: String
         let benID: String
+        let service: MessagesService
         let delegate: MessagesNotifications
 
         init(_ pair: Pair) async throws {
@@ -211,8 +249,9 @@ import Testing
             store = try #require(await pair.ben.engine.store)
             anaID = await pair.ana.accountID
             benID = await pair.ben.accountID
+            service = MessagesService(backend: pair.ben.engine)
             delegate = MessagesNotifications(
-                service: MessagesService(backend: pair.ben.engine), secrets: nil, environment: nil, outbox: nil, registerForRemote: {},
+                service: service, secrets: nil, environment: nil, outbox: nil, registerForRemote: {},
                 keepAlive: { {} }, open: { _ in }
             )
         }

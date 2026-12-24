@@ -21060,7 +21060,7 @@ in `FeatureUI/Splash`; the relief is the start screen's (`StartReliefArt`, `Star
   (`SplashDiskCache`) for the icon and the screen, and made anew when the icon is changed
   (`LaunchSplash.prepare`), so a start only reads them. The splash's own pictures never wait for either:
   the grain once sat on their way, and in a debug build a normal start then had no splash at all.
-- **The dive comes 0.17 s later**, not 0.2: the rise starts 0.17 s after the first frame
+- **The dive comes 0.1 s later**, not 0.2: the rise starts 0.1 s after the first frame's callback
   (`splashRiseHandoff`), its first frames being the imprint that iOS's fade shows. The keyboard of a
   search-first start is seen that much later, on a start nobody touches. The field has focus, and takes
   typing, when it did before, and a touch or a key ends the opening at once, in the rise too.

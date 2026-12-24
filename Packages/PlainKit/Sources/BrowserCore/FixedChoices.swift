@@ -197,10 +197,11 @@ public enum FixedChoices {
     /// the launch goes on without them, as before.
     public static let splashFirstRunWait: Double = 0.35
     /// A splash opens with the mark pressed into the icon's paper, and the mark bursts up out of it
-    /// (owner, 2026-12-23) this long after the first frame: as iOS's fade to that frame ends, so the
-    /// imprint is seen and nothing waits. The rise adds its own 0.2 s (`SplashRise`), less what this
-    /// is under `splashFoldHandoff`, to the dive's start.
-    public static let splashRiseHandoff: TimeInterval = 0.17
+    /// (owner, 2026-12-23) this long after the first frame's callback. iOS's fade takes 0.3 s and is
+    /// 0.25 s along by then (Release, iPhone 17 simulator), and the first color shows 0.06 s into the
+    /// rise: the imprint is seen for about 0.3 s, most of it under the fade, and nothing waits. The rise
+    /// adds its own 0.2 s (`SplashRise`), less what this is under `splashFoldHandoff`, to the dive's start.
+    public static let splashRiseHandoff: TimeInterval = 0.1
     /// The new tab's two taps (`imprintHapticSoft`, `imprintHapticLight`) as Core Haptics plays them
     /// with the splash's others: the soft generator is dull, the light one a little clearer.
     public static let splashRiseHapticSharpness: (soft: Double, light: Double) = (0.2, 0.45)

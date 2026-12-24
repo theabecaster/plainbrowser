@@ -187,6 +187,7 @@ extension BrowserViewController {
         }
         ui.crossfades += 1
         takeOverSheetMotion()
+        if target == 1 { pill.borderComes() } else { pill.borderLeaves(from: ui.driver.value) }
         let finish = { [weak self] in
             guard let self else { return }
             // Its own, not the one above: the driver keeps this closure, and that would keep both.
@@ -229,7 +230,7 @@ extension BrowserViewController {
             if self.sheetUI.driver.isHeld { return self.startHeldSheet(after: Motion.searchSheetLongestWait) }
             // The render server draws the frames; the last one hands the views back.
             guard !self.sheetUI.driver.isRunning else { return }
-            self.sheetUI.rendered.end()
+            self.endSheetMotion()
             self.applyFocusProgress(progress)
         }, completion: finish)
         guard !held else { return }
@@ -259,22 +260,54 @@ extension BrowserViewController {
         ui.playedPlace = sheetPlace
         let play = {
             ui.rendered.play(
-                layers, along: ui.driver.curve(from: start), from: start,
-                place: { self.placeSheet($0, moving: true) }, settle: { self.placeSheet(target, moving: true) }
+                layers, sized: self.pill.borderLayers, along: ui.driver.curve(from: start), from: start,
+                place: { self.placeSheet($0, moving: true, sizes: false) }, size: { self.placeSheet($0, moving: true) },
+                settle: { self.placeSheet(target, moving: true) }
             )
         }
         // Inside someone else's animation (the keyboard's) the places read here are not to animate.
         if UIView.inheritedAnimationDuration > 0 { UIView.performWithoutAnimation(play) } else { play() }
+        // The glass's inside is UIKit's: its animator plays the same spring from the same moment.
+        if let motion = ui.driver.timing(from: start) {
+            let rest = ui.rest ?? ui.open
+            func share(_ value: CGFloat) -> CGSize {
+                SearchSheetGeometry.scale(open: ui.open, rest: rest, progress: value)
+            }
+            let wait = max(0, start - CACurrentMediaTime())
+            pill.playMorph(
+                from: share(motion.value), to: share(target), restWidth: rest.width, spring: motion.spring,
+                after: wait
+            )
+            // With a wait UIKit's start is not a time until it is committed. Only a frame's own turn
+            // starts one that waits (`startHeldSheet`), so nothing half done goes with it: the border
+            // runs already, or this commit would show it whole for a frame.
+            if wait > 0 {
+                if target == 1 { pill.growBorder(at: start, withGlass: false) }
+                CATransaction.flush()
+            }
+            // UIKit starts it some milliseconds late: at full speed the border stood 5 pt off its end.
+            if let (motion, layer) = pill.glassMotion {
+                ui.rendered.start(with: motion, of: layer)
+                ui.driver.follow(from: start) { [weak pill] in pill?.glassStart }
+            }
+        }
+        if target == 1 { pill.growBorder(at: start) }
     }
 
     /// Gives the sheet back to the main thread where it is on screen now: a finger, or a motion
     /// the other way, goes on from there.
     private func takeOverSheetMotion() {
         let ui = sheetUI
-        guard ui.isPlaying else { return ui.rendered.end() }
+        guard ui.isPlaying else { return endSheetMotion() }
         ui.driver.catchUp()
-        ui.rendered.end()
+        endSheetMotion()
         placeSheet(ui.driver.value, moving: ui.driver.isRunning)
+    }
+
+    /// Takes the motion off the render server: the views show what they are placed at.
+    private func endSheetMotion() {
+        sheetUI.rendered.end()
+        pill.endMorph()
     }
 
     /// Everything a sheet motion is computed from.
@@ -300,7 +333,7 @@ extension BrowserViewController {
     private func finishClosingSearchSheet() {
         let ui = sheetUI
         guard ui.isLaidOutOpen else { return }
-        ui.rendered.end()
+        endSheetMotion()
         ui.isLaidOutOpen = false
         ui.driver.jump(to: 0)
         sheet.setProgress(0)
@@ -435,8 +468,9 @@ extension BrowserViewController {
     }
 
     /// Transform and alpha only. `moving`: the pill keeps its look of the morph at either end too,
-    /// while a motion's ends are read or it stands there for the render server.
-    private func placeSheet(_ progress: CGFloat, moving: Bool = false) {
+    /// while a motion's ends are read or it stands there for the render server. `sizes` false: the
+    /// pill's glass is left as it is (`RenderedMotion` draws it between the two ends).
+    private func placeSheet(_ progress: CGFloat, moving: Bool = false, sizes: Bool = true) {
         #if DEBUG
         defer { noteChromeSet() }
         #endif
@@ -450,6 +484,13 @@ extension BrowserViewController {
         #endif
         sheet.setProgress(p)
         launchUI.frost.alpha = p
+        // The size first: the border is drawn on it.
+        pill.transform = SearchSheetGeometry.transform(open: ui.open, rest: ui.rest ?? ui.open, progress: p)
+        if sizes {
+            applyPillMorphScale(p, moving: moving)
+        } else {
+            pill.setMorphGround(SearchSheetGeometry.scale(open: ui.open, rest: ui.rest ?? ui.open, progress: p))
+        }
         pill.setFocusProgress(p, moving: moving)
         pill.alpha = 1
         pill.isCompact = false
@@ -457,14 +498,10 @@ extension BrowserViewController {
         switch ui.style {
         case .dropdown:
             // The field widens in its row, from the pill between the bar's buttons.
-            pill.transform = SearchSheetGeometry.transform(open: ui.open, rest: ui.rest ?? ui.open, progress: p)
-            applyPillMorphScale(p, moving: moving)
             if buttonBar.superview != nil { buttonBar.alpha = barAlpha }
             // The pill's grabber goes with the capsules: the field it becomes has none.
             pill.grabber.setFade(barAlpha)
         case .sheet:
-            pill.transform = SearchSheetGeometry.transform(open: ui.open, rest: ui.rest ?? ui.open, progress: p)
-            applyPillMorphScale(p, moving: moving)
             guard buttonBar.superview != nil else { return }
             // The bar's buttons ride up with the sheet and fade (Arc Search).
             buttonBar.transform = CGAffineTransform(translationX: 0, y: -ui.travel * p)
@@ -473,7 +510,7 @@ extension BrowserViewController {
         }
     }
 
-    /// The pill's text and glyphs at their own size inside its scaled glass (`setMorphScale`).
+    /// The pill's glass at its size for `progress`, its text and glyphs in place (`setMorphScale`).
     private func applyPillMorphScale(_ progress: CGFloat, moving: Bool) {
         let ui = sheetUI
         let rest = ui.rest ?? ui.open
@@ -608,6 +645,7 @@ extension BrowserViewController {
                 ui.morphInterval = nil
             }
             measureRestingPill()
+            pill.borderLeaves(from: ui.driver.value, held: true)
             ui.dragStart = ui.driver.value
             ui.dragInterval = signposter.beginInterval(Signposts.searchSheetDrag, id: signposter.makeSignpostID())
         case .changed:

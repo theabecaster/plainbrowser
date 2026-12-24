@@ -77,18 +77,16 @@ enum SearchSheetGeometry {
         return progress < collapseProgress
     }
 
-    /// The transform that shows a view laid out at `open` as if it were at `rest` when `progress`
-    /// is 0, and leaves it alone at 1: a move of its center and a scale about it.
+    /// The move that brings the corner of a view laid out at `open` to `rest`'s when `progress` is 0,
+    /// and leaves it alone at 1. Never a scale: the pill draws its glass at the size `scale` gives,
+    /// so its ends stay round (`AddressPill.setMorphScale`).
     static func transform(open: CGRect, rest: CGRect, progress: CGFloat) -> CGAffineTransform {
         guard open.width > 0, open.height > 0 else { return .identity }
         let closed = 1 - min(max(progress, 0), 1)
-        let scale = scale(open: open, rest: rest, progress: progress)
-        return CGAffineTransform(translationX: (rest.midX - open.midX) * closed, y: (rest.midY - open.midY) * closed)
-            .scaledBy(x: scale.width, y: scale.height)
+        return CGAffineTransform(translationX: (rest.minX - open.minX) * closed, y: (rest.minY - open.minY) * closed)
     }
 
-    /// The pill's scale in `transform`: the pill draws its text and glyphs back at their own size
-    /// by its inverse (`AddressPill.setMorphScale`).
+    /// How large the pill's glass is drawn at `progress`, as a share of the open field.
     static func scale(open: CGRect, rest: CGRect, progress: CGFloat) -> CGSize {
         guard open.width > 0, open.height > 0 else { return CGSize(width: 1, height: 1) }
         let closed = 1 - min(max(progress, 0), 1)

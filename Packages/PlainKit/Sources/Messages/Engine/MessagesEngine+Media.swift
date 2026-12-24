@@ -1,0 +1,1574 @@
+import BrowserCore
+import Foundation
+import ImageIO
+import MessagesCore
+import PlainSQLite
+import UniformTypeIdentifiers
+
+// Photos, videos and files (protocol §9 `media` and `file`, wire §9, storage §12; owner
+// 2026-12-07). A send stores the message, its attachment rows and its outbox item at once
+// (S6.13): the bubble shows the picked items while each is prepared, encrypted to a file and
+// uploaded, one after another; once every one is finalized the body is written and the outbox
+// item becomes ready. Received ones are rows first and bytes after the batch: photos and small
+// videos load by themselves, larger videos and files on a tap (S12.3). Nothing here runs on the
+// main thread; preparing, sealing and opening run off the engine's actor too.
+extension MessagesEngine {
+    /// `Attachments/`: stored files (decrypted, S12.2), and `Outgoing/` under it for files on
+    /// their way up.
+    func attachmentsFolder() -> URL? {
+        guard let store else { return nil }
+        let directory = (store.directory ?? scratchFolder).appending(path: "Attachments")
+        try? FileManager.default.createDirectory(at: directory.appending(path: "Outgoing"), withIntermediateDirectories: true)
+        return directory
+    }
+
+    /// Per-session staging folder (`scratch/staging-<generation>`), created lazily on first media
+    /// operation and removed when the session retires.
+    func ensureStagingFolder(for session: AccountSession, base: URL) -> URL {
+        if let existing = session.stagingFolder {
+            try? FileManager.default.createDirectory(at: existing, withIntermediateDirectories: true)
+            return existing
+        }
+        let folder = base.appending(path: "scratch/staging-\(session.key.generation)")
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        session.stagingFolder = folder
+        return folder
+    }
+
+    /// Sealed objects while they go up or come down; emptied of anything an hour old at launch.
+    func transfersFolder() -> URL {
+        let directory = (store?.directory ?? scratchFolder).appending(path: "Transfers")
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }
+
+    nonisolated static let editableKinds: Set<Int64> = [StoredMessageKind.text.rawValue, StoredMessageKind.media.rawValue, StoredMessageKind.file.rawValue]
+
+    /// "Photo", "Video", "3 Photos", "2 Photos, 1 Video": a photo message's line in the list.
+    nonisolated static func mediaTitle(_ items: [AttachmentRef]) -> String {
+        mediaTitle(videos: items.filter { $0.type == .mp4 }.count, total: items.count)
+    }
+
+    nonisolated static func mediaTitle(videos: Int, total: Int) -> String {
+        let photos = total - videos
+        switch (photos, videos) {
+        case (0, 1): return String(localized: "Video")
+        case (1, 0): return String(localized: "Photo")
+        case (0, _): return String(localized: "\(videos) Videos")
+        case (_, 0): return String(localized: "\(photos) Photos")
+        default: return String(localized: "\(photos) Photos, \(videos) Videos")
+        }
+    }
+
+    // MARK: Sending
+
+    /// Stores a message with photos and videos (one `media` message) or one file. `.stored` once the
+    /// message, its rows and its outbox item are durable, or when this device already holds a
+    /// message with that id; `.cancelled` when Undo Send or Delete cancelled the send during staging
+    /// or admission; `.failed` when nothing was stored.
+    /// - Parameter ranges: the caption's mentions (design §4.2), counted in `text`.
+    func storeMedia(
+        _ message: OutgoingMessage, client: ID16, conversation: ID16, conversationID: String? = nil,
+        text: String, ranges: [MentionRange] = [],
+        admission: PendingAdmissions.Handle? = nil
+    ) async -> SendStoreOutcome {
+        guard let s = scope, let startStore = s.store, let own = s.own, let folder = attachmentsFolder(), let senderTs = Identifiers.clientIDTimestamp(client) else { return .failed }
+        let conversationID = conversationID ?? conversation.uuidString
+        // Only genuinely new optimistic sends (`sendOutcome`) supply an admission handle (C3/A2).
+        if admission?.isCancelled == true {
+            admission?.unregister()
+            emit(.messagesChanged(conversationID: conversationID))
+            return .cancelled
+        }
+        let attachments = message.attachments
+        let isFile = attachments.first?.kind == .file
+        // One file a message, or 1 to 10 photos and videos (protocol §9).
+        guard isFile ? attachments.count == 1 : (1...FixedChoices.messagesMaxMediaItems).contains(attachments.count),
+              isFile || attachments.allSatisfy({ $0.kind != .file })
+        else { return .failed }
+        // Picked files are copied into this session's staging folder off the actor BEFORE any
+        // database row exists, then moved into `Attachments/Outgoing/` inside one lease-checked
+        // store write together with the message, attachment and outbox rows (design §13 [r29],
+        // §14 [r37]). Undo Send and Delete cancel via `pendingAdmissions` before commit is claimed.
+        let outgoing = folder.appending(path: "Outgoing")
+        let copies: [(name: String, size: Int)] = attachments.map { a in
+            let ext = a.file.pathExtension.isEmpty ? "bin" : a.file.pathExtension.lowercased()
+            return (MediaPreparer.name(ext), MediaPreparer.size(of: a.file))
+        }
+        // A file or video over the server's size never starts (a photo is made small enough).
+        let limit = FixedChoices.messagesVideoMaxBytes
+        if zip(attachments, copies).contains(where: { a, c in a.kind != .photo && a.isPrepared || a.kind == .file ? AttachmentCipher.sealedLength(plaintextLength: c.size) > limit : false }) {
+            return .failed
+        }
+        // Read the draft's save time at send start so a draft typed while the copy runs is kept.
+        if let hook = sendReadHookForTest { await hook(.draft) }
+        guard s.live, startStore.sameLease(s.store) else { return .failed }
+        if admission?.isCancelled == true {
+            admission?.unregister()
+            emit(.messagesChanged(conversationID: conversationID))
+            return .cancelled
+        }
+        // No retry stores the caption after this read of the draft: it would outlive the send.
+        holdDraftRetry(conversationID, by: 1)
+        defer { holdDraftRetry(conversationID, by: -1) }
+        let draftsBefore = s.draftWrites
+        let draftRevision: Int64?
+        do {
+            draftRevision = try await startStore.read { db in
+                try db.int(
+                    "SELECT d.updated_at FROM draft d JOIN conversation c ON c.id = d.conversation_id WHERE c.server_id = ?",
+                    [conversation.uuidString]
+                )
+            }
+        } catch {
+            return .failed
+        }
+        guard s.live, startStore.sameLease(s.store) else { return .failed }
+        if admission?.isCancelled == true {
+            admission?.unregister()
+            emit(.messagesChanged(conversationID: conversationID))
+            return .cancelled
+        }
+        let staging = ensureStagingFolder(for: s, base: startStore.directory ?? scratchFolder)
+        let sources = attachments.map(\.file)
+        let hook = stagingHook
+        let copied = await Task.detached(priority: .userInitiated) { () -> Bool in
+            for (source, copy) in zip(sources, copies) {
+                do {
+                    try FileManager.default.copyItem(at: source, to: staging.appending(path: copy.name))
+                } catch {
+                    for c in copies { try? FileManager.default.removeItem(at: staging.appending(path: c.name)) }
+                    return false
+                }
+            }
+            if let hook { await hook() }
+            return true
+        }.value
+        func removeStaged() {
+            for c in copies { try? FileManager.default.removeItem(at: staging.appending(path: c.name)) }
+        }
+        guard copied else {
+            removeStaged()
+            return .failed
+        }
+        guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else {
+            removeStaged()
+            return .failed
+        }
+        if admission?.isCancelled == true {
+            admission?.unregister()
+            removeStaged()
+            emit(.messagesChanged(conversationID: conversationID))
+            return .cancelled
+        }
+        let now = nowMs
+        let title = isFile ? MediaPreparer.fileName(attachments[0].name ?? attachments[0].file.lastPathComponent)
+            : Self.mediaTitle(videos: attachments.filter { $0.kind == .video }.count, total: attachments.count)
+        let expectedDraft = draftRevision
+        let beforeClaim = admissionWriteBeforeClaimForTest
+        let afterClaim = admissionWriteAfterClaimForTest
+        let plainTeam = config.plainTeam
+        enum Stored: Sendable { case unknownConversation, declined, exists, cancelled, new(Int64) }
+        // Not stored: `.failed`, and the composer keeps the picks.
+        admissionWriteSubmittedForTest?()
+        let stored: Stored
+        do {
+            stored = try await writeStore.write { db -> Stored in
+                if admission?.isCancelled == true { return .cancelled }
+                guard let conversationRow = try db.conversationRowID(conversation) else { return .unknownConversation }
+                // Plain Team takes no photos, videos or files, in the transaction that would store
+                // them (Codex r36, as the text path's r33/r34 guard): a share import or a chat the
+                // stream made Plain Team's meanwhile is refused here too.
+                if try Self.isTeamChat(conversationRow, team: plainTeam, in: db) { return .declined }
+                let me = try db.contactID(own.account, nowMs: now)
+                if try db.int("SELECT 1 FROM message WHERE conversation_id = ? AND author_id = ? AND client_id = ?", [conversationRow, me, client.bytes]) != nil
+                    || db.int("SELECT 1 FROM replay WHERE sender_account = ? AND client_id = ?", [own.account.uuidString, client.bytes]) != nil
+                    || Self.isDeletedForMe(conversation, own.account, client, in: db)
+                { return .exists }
+                var reply: (client: ID16, author: ID16, row: Int64, authorContact: Int64)?
+                if let target = message.replyTo, let ref = try Self.replyRef(target, conversationRow: conversationRow, in: db) { reply = ref }
+                // Atomic commit boundary inside the transaction: check cancellation as the last
+                // step before mutating, moving files, or inserting rows, rolling back if cancel won
+                // (C1/A1). Once `claimCommit()` succeeds, Undo/Delete must take the durable path.
+                beforeClaim?()
+                if let admission {
+                    guard admission.claimCommit() else { throw AdmissionCancelled() }
+                }
+                afterClaim?()
+                try Self.replyAccepts(conversationRow: conversationRow, in: db)
+                var moved: [URL] = []
+                do {
+                    try FileManager.default.createDirectory(at: outgoing, withIntermediateDirectories: true)
+                    for copy in copies {
+                        let src = staging.appending(path: copy.name)
+                        let dst = outgoing.appending(path: copy.name)
+                        try FileManager.default.moveItem(at: src, to: dst)
+                        moved.append(dst)
+                    }
+                    try db.execute(
+                        sql: """
+                            INSERT INTO message (conversation_id, author_id, client_id, sort_key, membership_version, sent_at, kind, state, body,
+                              card_title, reply_to_id, reply_to_author_id, reply_to_client_id, author_device, mentions)
+                            VALUES (?, ?, ?, 0, 0, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                        arguments: [
+                            conversationRow, me, client.bytes, Int64(senderTs), (isFile ? StoredMessageKind.file : .media).rawValue,
+                            text.isEmpty ? nil : text, title, reply?.row, reply?.authorContact, reply?.client.bytes, own.device.uuidString,
+                            StoredMentions.bind(ranges, to: text.isEmpty ? nil : text),
+                        ]
+                    )
+                    let messageID = db.lastInsertedRowID
+                    try db.execute(sql: "UPDATE message SET sort_key = ? WHERE id = ?", arguments: [(Int64(1) << 62) + messageID, messageID])
+                    try db.execute(sql: "UPDATE conversation SET last_activity_at = max(last_activity_at, ?) WHERE id = ?", arguments: [Int64(now), conversationRow])
+                    if let expectedDraft {
+                        try db.execute(
+                            sql: "DELETE FROM draft WHERE conversation_id = ? AND updated_at = ?",
+                            arguments: [conversationRow, expectedDraft]
+                        )
+                    }
+                    for (position, (a, copy)) in zip(attachments, copies).enumerated() {
+                        let kind: StoredAttachmentKind = a.kind == .photo ? .photo : a.kind == .video ? .video : .file
+                        let mime = a.kind == .file ? MediaPreparer.mimeType(forName: title, given: a.mimeType) : a.mimeType
+                        try db.execute(
+                            sql: """
+                                INSERT INTO attachment (message_id, position, kind, direction, byte_size, mime, width, height, duration_ms, state, file_name,
+                                  title, thumb, prepared, updated_at)
+                                VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, 10, ?, ?, ?, ?, ?)
+                                """,
+                            arguments: [
+                                messageID, position, kind.rawValue, copy.size, mime, a.width, a.height, a.durationMs.map(Int64.init), "Outgoing/" + copy.name,
+                                a.kind == .file ? title : nil, a.thumb, a.kind == .file || a.isPrepared, Int64(now),
+                            ]
+                        )
+                    }
+                    // The body is written once every item is up; until then the item is `uploading` (6).
+                    let content = OutboxContent(
+                        body: BodyEncoder.text(text.isEmpty ? title : text), envelopeClass: EnvelopeClass.message.rawValue, audience: .everyone,
+                        replyClientID: reply?.client.uuidString, replyAuthor: reply?.author.uuidString,
+                        pingAccounts: BodyEncoder.ids(ranges).map(\.uuidString)
+                    )
+                    try Self.enqueue(content, kind: .message, clientID: client, conversationRow: conversationRow, messageID: messageID, nowMs: now, in: db)
+                    try db.execute(sql: "UPDATE outbox SET state = 6 WHERE client_id = ?", arguments: [client.bytes])
+                    return .new(messageID)
+                } catch {
+                    for dst in moved { try? FileManager.default.removeItem(at: dst) }
+                    throw error
+                }
+            }
+        } catch is AdmissionCancelled {
+            stored = .cancelled
+        } catch {
+            if !(error is StoreRetired) { Self.logFailure("messages.storeMedia", error) }
+            removeStaged()
+            return .failed
+        }
+        switch stored {
+        case .unknownConversation, .declined:
+            removeStaged()
+            return .failed
+        case .exists:
+            admission?.unregister()
+            removeStaged()
+            return .stored
+        case .cancelled:
+            admission?.unregister()
+            removeStaged()
+            guard s.live else { return .failed }
+            emit(.messagesChanged(conversationID: conversationID))
+            return .cancelled
+        case .new:
+            // Its caption was the draft: one the disk refused goes with it too.
+            dropUnsavedDraft(conversationID: conversationID, through: draftsBefore)
+            // Leave pending admission atomically right after commit, before any post-commit
+            // suspension, so later Undo Send / Delete take the normal committed-message path.
+            // Never return `.cancelled` once a row was committed (C1/A1).
+            let cancelRequested = admission?.finishCommit() ?? false
+            admission?.unregister()
+            if cancelRequested {
+                // Undo Send / Delete arrived after `claimCommit()` and queued its durable DB write
+                // behind this commit; let it complete before publishing or starting transfers.
+                await writeStore.barrier()
+            }
+            guard s.live else { return .failed }
+            if !cancelRequested {
+                emitTransfer(conversation: conversationID, message: client.uuidString, 0)
+            }
+            await publishAll()
+            guard s.live else { return .failed }
+            emit(.messagesChanged(conversationID: conversationID))
+            if !cancelRequested {
+                await sendProfileIfNeeded(conversation, withMessage: true)
+            }
+            await publishUnsent()
+            kickTransfers()
+            return .stored
+        }
+    }
+
+    private nonisolated static func replyRef(
+        _ messageID: String, conversationRow: Int64, in db: Database
+    ) throws -> (client: ID16, author: ID16, row: Int64, authorContact: Int64)? {
+        guard let client = ID16(uuidString: messageID),
+              let r = try Row.fetchOne(
+                  db, sql: "SELECT m.id, m.author_id, c.account_id FROM message m JOIN contact c ON c.id = m.author_id WHERE m.conversation_id = ? AND m.client_id = ? ORDER BY m.id LIMIT 1",
+                  arguments: [conversationRow, client.bytes]
+              ), let author = ID16(uuidString: r["account_id"] as String)
+        else { return nil }
+        return (client, author, r["id"], r["author_id"])
+    }
+
+    // MARK: The transfer loop
+
+    /// Starts the uploads and downloads that are due, and sets a wake for the next retry.
+    func kickTransfers() {
+        guard let s = scope, s.store != nil, s.token != nil, s.stored?.enrolled == true else { return }
+        let key = s.key
+        _ = Self.$bound.withValue(key) {
+            Task { await self.startDueTransfers() }
+        }
+    }
+
+    nonisolated static func sweepTransfersFolder(
+        _ folder: URL,
+        now: Date = Date(),
+        modificationDate: (URL) -> Date? = {
+            try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date
+        }
+    ) {
+        let fm = FileManager.default
+        for name in (try? fm.contentsOfDirectory(atPath: folder.path)) ?? [] {
+            let url = folder.appending(path: name)
+            guard let date = modificationDate(url) else { continue }
+            if now.timeIntervalSince(date) > 3600 { try? fm.removeItem(at: url) }
+        }
+    }
+
+    private func startDueTransfers() async {
+        guard let s = scope, let startStore = s.store, s.token != nil else { return }
+        if !s.transfersRecovered {
+            // A previous run that died mid-transfer: its rows try again, and what it left goes.
+            // Set first: a kick meanwhile never runs it twice. Not stored: tried again at the next
+            // kick, and nothing starts before it (a row left loading would never load).
+            s.transfersRecovered = true
+            guard await startStore.attempt("messages.recoverTransfers", { db -> Void in
+                try db.execute(sql: "UPDATE attachment SET state = 0 WHERE state = 1")
+                try db.execute(sql: "UPDATE attachment SET state = 10 WHERE state = 11")
+            }) != nil else {
+                s.transfersRecovered = false
+                return
+            }
+            await sweepAttachmentFiles()
+            await resumeCardImages()
+        }
+        guard s.live else { return }
+        if s.uploadTasks.isEmpty, s.loadTasks.isEmpty {
+            // A sealed object a crash left behind (S13.1's rule for `.tmp` files).
+            let folder = transfersFolder()
+            Task.detached(priority: .background) {
+                Self.sweepTransfersFolder(folder)
+            }
+        }
+        // Past the cut-over no photo or file goes up in a DM without proof, however its item
+        // came to be let go (a bare accept taken before the date, a retry that crossed it): it
+        // is held here, before any is picked, and goes at the proof (`applyAccept`).
+        if acceptNeedsProof() {
+            guard s.live, let holdStore = s.store, startStore.sameLease(holdStore) else { return }
+            // Not stored: no upload starts now (one could go up in a DM that still waits for its
+            // proof); the transfers look again after a rest.
+            guard let held = await holdStore.attempt("messages.holdUnprovenUploads", { db -> Int in
+                try db.execute(
+                    sql: """
+                        UPDATE outbox SET last_error = ? WHERE kind = 0 AND state = 6 AND last_error IS NOT ?
+                          AND conversation_id IN (SELECT c.id FROM conversation c WHERE \(Self.unprovenSQL))
+                        """,
+                    arguments: [Self.uploadHeld, Self.uploadHeld]
+                )
+                return db.changesCount
+            }) else {
+                wakeTransfers(at: nowMs + UInt64(FixedChoices.messagesWriteRetryDelay * 1000))
+                return
+            }
+            if held > 0 { await publishAll() }
+        }
+        guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return }
+        let now = Int64(nowMs)
+        let due = try? await readStore.read { db -> (uploads: [Int64], loads: [Int64], next: Int64?) in
+            // Messages with an item due, and ones whose every item is up but whose body was never
+            // written (a crash between the last finalize and that write).
+            let uploads = try Int64.fetchAll(
+                db,
+                sql: """
+                    SELECT o.message_id FROM outbox o WHERE o.kind = 0 AND o.state = 6 AND o.message_id IS NOT NULL
+                      AND o.last_error IS NOT '\(Self.uploadHeld)' AND (
+                      EXISTS (SELECT 1 FROM attachment a WHERE a.message_id = o.message_id AND a.direction = 1 AND a.state IN (10, 11) AND a.next_attempt_at <= ?)
+                      OR NOT EXISTS (SELECT 1 FROM attachment a WHERE a.message_id = o.message_id AND a.direction = 1 AND a.state IN (10, 11))
+                        AND EXISTS (SELECT 1 FROM attachment a WHERE a.message_id = o.message_id AND a.direction = 1)
+                    ) ORDER BY o.message_id
+                    """,
+                arguments: [now]
+            )
+            let loads = try Int64.fetchAll(
+                db,
+                sql: "SELECT id FROM attachment WHERE auto = 1 AND state = 0 AND kind IN (0, 1, 4) AND next_attempt_at <= ? ORDER BY id",
+                arguments: [now]
+            )
+            let next = try db.int(
+                """
+                SELECT min(next_attempt_at) FROM attachment WHERE next_attempt_at > ? AND
+                  ((direction = 1 AND state IN (10, 11)) OR (auto = 1 AND state = 0 AND kind IN (0, 1, 4)))
+                """,
+                [now]
+            )
+            return (uploads, loads, next)
+        }
+        guard s.live, let due else { return }
+        let key = s.key
+        for message in due.uploads where s.uploadTasks[message] == nil {
+            s.uploadTasks[message] = Self.$bound.withValue(key) { Task { await self.upload(message: message) } }
+        }
+        for row in due.loads where s.loadTasks[row] == nil && !s.loadQueue.contains(row) { s.loadQueue.append(row) }
+        startQueuedLoads()
+        if let next = due.next { wakeTransfers(at: UInt64(next)) }
+    }
+
+    private func wakeTransfers(at time: UInt64) {
+        guard let s = scope, time < s.transferWakeAt else { return }
+        let key = Self.bound ?? current.key
+        s.transferWake?.cancel()
+        s.transferWakeAt = time
+        let wait = Double(time - min(time, nowMs)) / 1000
+        s.transferWake = Task { [weak self, sleep = config.sleep] in
+            await sleep(wait)
+            guard !Task.isCancelled, let self else { return }
+            await self.inSession(key) { await self.transferWoke() }
+        }
+    }
+
+    private func transferWoke() {
+        transferWake = nil
+        transferWakeAt = .max
+        kickTransfers()
+    }
+
+    func stopTransfers() {
+        for task in uploadTasks.values { task.cancel() }
+        for entry in loadTasks.values { entry.task.cancel() }
+        uploadTasks = [:]
+        loadTasks = [:]
+        loadQueue = []
+        transferWake?.cancel()
+        transferWake = nil
+        transferWakeAt = .max
+    }
+
+    /// Messages unsent, discarded or deleted: their uploads stop now (a download finds its row
+    /// gone and keeps nothing).
+    func cancelOrphanedUploads() async {
+        guard let store, !uploadTasks.isEmpty else { return }
+        let running = Array(uploadTasks.keys)
+        let live = (try? await store.read { db in
+            try Set(Int64.fetchAll(
+                db, sql: "SELECT id FROM message WHERE state = 0 AND id IN (\(running.map { _ in "?" }.joined(separator: ",")))",
+                arguments: StatementArguments(running)
+            ))
+        }) ?? Set(running)
+        for message in running where !live.contains(message) { uploadTasks.removeValue(forKey: message)?.cancel() }
+    }
+
+    func emitTransfer(conversation: String, message: String, _ fraction: Double?) {
+        guard let s = scope else { return }
+        // Only forward: ticks can arrive out of order, and a try after a dropped connection starts
+        // its bytes again. What ends a transfer (nil) lets the next one start from the beginning.
+        if let fraction, let shown = s.transferShown[message], fraction <= shown || (fraction < 1 && fraction - shown < 0.02) { return }
+        if fraction == nil, s.transferShown[message] == nil { return }
+        s.transferShown[message] = fraction
+        emit(.transfer(conversationID: conversation, messageID: message, fraction: fraction))
+    }
+
+    /// An upload's tick, unless its task has ended: a late one must not start the bar again.
+    private func uploadMoved(_ message: Int64, conversation: String, messageID: String, _ fraction: Double) {
+        guard let s = scope, s.uploadTasks[message] != nil else { return }
+        emitTransfer(conversation: conversation, message: messageID, fraction)
+    }
+
+    // MARK: Uploads
+
+    private struct UploadItem: Sendable {
+        let id: Int64
+        let position: Int64
+        let kind: StoredAttachmentKind
+        let state: StoredAttachmentState
+        let fileName: String
+        let mime: String?
+        let width: Int64?
+        let height: Int64?
+        let durationMs: Int64?
+        let title: String?
+        let thumb: Data?
+        let prepared: Bool
+        let attempts: Int64
+        let serverID: String?
+        let key: Data?
+        let sha256: Data?
+        let size: Int64
+        let expiresAt: Int64?
+        var nextAttemptAt: Int64 = 0
+    }
+
+    private enum UploadError: Error {
+        /// The network or the server for now: tried again on the ladder.
+        case transient
+        /// It can never go (too large, refused): the message fails with "Not Delivered".
+        case final(String)
+        /// The other side has not accepted the request (api §9 `request_pending`): the message
+        /// waits, whole, for the accept. Never "Not Delivered". `accepts`: the conversation's
+        /// `acceptCounts` from before the reserve asked.
+        case held(accepts: Int)
+        /// The originating session ended, was banned, or requires an update: stop this transfer
+        /// without marking the message failed or scheduling a retry (C3/A3).
+        case stopped
+    }
+
+    /// Uploads a message's items in order, then writes its body and lets the outbox send it.
+    private func upload(message: Int64) async {
+        guard let s = scope else { return }
+        defer { s.uploadTasks[message] = nil }
+        guard let startStore = s.store, let folder = attachmentsFolder() else { return }
+        let sessionKey = Self.bound ?? current.key
+        let read = try? await startStore.read { db -> (items: [UploadItem], client: Data, conversation: String, outboxID: Int64)? in
+            guard let m = try Row.fetchOne(
+                db,
+                sql: "SELECT m.client_id, c.server_id, o.id AS outbox_id FROM message m JOIN conversation c ON c.id = m.conversation_id JOIN outbox o ON o.message_id = m.id AND o.kind = 0 WHERE m.id = ? AND o.state = 6 AND o.last_error IS NOT '\(Self.uploadHeld)'",
+                arguments: [message]
+            ) else { return nil }
+            let items = try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT id, position, kind, state, file_name, mime, width, height, duration_ms, title, thumb, prepared, attempts, server_id, key, sha256,
+                      byte_size, expires_at, next_attempt_at FROM attachment WHERE message_id = ? AND direction = 1 ORDER BY position
+                    """,
+                arguments: [message]
+            ).compactMap { r -> UploadItem? in
+                guard let kind = StoredAttachmentKind(rawValue: r["kind"]), let state = StoredAttachmentState(rawValue: r["state"]),
+                      let name: String = r["file_name"] else { return nil }
+                return UploadItem(
+                    id: r["id"], position: r["position"], kind: kind, state: state, fileName: name, mime: r["mime"], width: r["width"], height: r["height"],
+                    durationMs: r["duration_ms"], title: r["title"], thumb: r["thumb"], prepared: (r["prepared"] as Int64) == 1,
+                    attempts: r["attempts"], serverID: r["server_id"], key: r["key"], sha256: r["sha256"], size: r["byte_size"], expiresAt: r["expires_at"],
+                    nextAttemptAt: r["next_attempt_at"]
+                )
+            }
+            return (items, m["client_id"], m["server_id"], m["outbox_id"])
+        }
+        guard s.live, let read, let client = ID16(blob: read.client), let conversation = ID16(uuidString: read.conversation) else { return }
+        let messageID = client.uuidString
+        // Cancelled (unsent, its chat deleted): `uploadTasks` no longer has it, so no late tick
+        // starts its bar again after this.
+        defer { if Task.isCancelled, s.live { emitTransfer(conversation: conversation.uuidString, message: messageID, nil) } }
+        // An item waiting out its retry holds the message: none of them tries before it is due.
+        if let wait = read.items.filter({ $0.state != .finalized }).map(\.nextAttemptAt).max(), wait > Int64(nowMs) {
+            wakeTransfers(at: UInt64(wait))
+            return
+        }
+        let way = UploadProgress(sizes: read.items.map(\.size))
+        var refs: [UploadItem] = []
+        for (index, item) in read.items.enumerated() {
+            if Task.isCancelled || !s.live { return }
+            if item.state == .finalized {
+                refs.append(item)
+                continue
+            }
+            let kind = item.kind
+            do {
+                let done = try await upload(item, message: message, folder: folder, conversation: conversation) { [weak self] step in
+                    Task {
+                        guard let self else { return }
+                        await self.inSession(sessionKey) {
+                            await self.uploadMoved(
+                                message, conversation: conversation.uuidString, messageID: messageID, way.fraction(item: index, kind: kind, step)
+                            )
+                        }
+                        if let hook = await self.uploadProgressHandledForTest {
+                            await hook(UploadProgress.within(kind, step))
+                        }
+                    }
+                }
+                refs.append(done)
+            } catch UploadError.transient {
+                if Task.isCancelled || !s.live { return }
+                await retryLater(item, message: message, messageID: messageID, conversation: conversation)
+                return
+            } catch UploadError.final(let reason) {
+                if Task.isCancelled || !s.live { return }
+                await failUpload(message: message, outbox: read.outboxID, client: client, conversation: conversation, reason: reason)
+                return
+            } catch UploadError.held(let accepts) {
+                if Task.isCancelled || !s.live { return }
+                await holdUpload(message: message, outbox: read.outboxID, client: client, conversation: conversation, accepts: accepts)
+                return
+            } catch UploadError.stopped {
+                if s.live { emitTransfer(conversation: conversation.uuidString, message: messageID, nil) }
+                return
+            } catch {
+                if Task.isCancelled || !s.live { return }
+                await retryLater(item, message: message, messageID: messageID, conversation: conversation)
+                return
+            }
+        }
+        guard !Task.isCancelled, s.live, let readStore = s.store, startStore.sameLease(readStore) else { return }
+        // Every item is up: the body, and the outbox item becomes ready.
+        let body: Data
+        let caption = try? await readStore.read { db -> (body: String?, mentions: String?)? in
+            try Row.fetchOne(db, sql: "SELECT body, mentions FROM message WHERE id = ?", arguments: [message]).map { ($0["body"], $0["mentions"]) }
+        }
+        guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
+        let text: String? = caption?.body
+        // The caption's mentions, still bound to the caption (an edit meanwhile replaced both).
+        let ranges = StoredMentions.ranges(caption?.mentions, for: text)
+        let fitted: (body: Data, ranges: [MentionRange])
+        if refs.first?.kind == .file, let f = refs.first {
+            fitted = BodyEncoder.fitting(ranges, text: text ?? "") { BodyEncoder.file(Self.refMembers(f, includePicture: false), text: text, ranges: $0) }
+        } else {
+            fitted = BodyEncoder.fitting(ranges, text: text ?? "") { BodyEncoder.media(refs.map { Self.refMembers($0, includePicture: true) }, text: text, ranges: $0) }
+        }
+        body = fitted.body
+        // The ranges that fit with the items' refs: who gets `ping`, and what the sender's own
+        // bubble shows, follow them in the same write (design §4.2, "Byte budget"); a caption
+        // edited while the items went up has its own ranges, and its own people to ping.
+        let kept = fitted.ranges
+        let now = nowMs
+        // Not stored: every item is up, so the transfers write the body on their next look
+        // (`startDueTransfers` finds a message whose items are all finalized).
+        // False: the caption changed (or could not be read) since the body was made: the next
+        // look makes it again from the message as it is now.
+        let written = await writeStore.attempt("messages.mediaBody", { db -> Bool in
+            guard let row = try Row.fetchOne(db, sql: "SELECT content FROM outbox WHERE id = ? AND client_id = ? AND state = 6", arguments: [read.outboxID, client.bytes]),
+                  var content = try? JSONDecoder().decode(OutboxContent.self, from: row["content"] as Data)
+            else { return true }
+            guard caption != nil, try db.int("SELECT 1 FROM message WHERE id = ? AND body IS ? AND mentions IS ?", [message, text, caption?.mentions]) != nil
+            else { return false }
+            content.body = body
+            content.pingAccounts = BodyEncoder.ids(kept).map(\.uuidString)
+            // The ranges keep the version they were checked at (a caption edited meanwhile was
+            // checked at its edit's), as an acknowledged edit's do.
+            let checkedAt = StoredMentions.version(caption?.mentions)
+            try db.execute(
+                sql: "UPDATE message SET mentions = ? WHERE id = ?",
+                arguments: [StoredMentions.bind(kept.map { StoredMention(range: $0, named: true) }, to: text, version: checkedAt), message]
+            )
+            try db.execute(
+                sql: "UPDATE outbox SET content = ?, state = 1, next_attempt_at = ? WHERE id = ? AND client_id = ?",
+                arguments: [try JSONEncoder().encode(content), Int64(now), read.outboxID, client.bytes]
+            )
+            return true
+        })
+        guard s.live else { return }
+        guard written == true else {
+            wakeTransfers(at: nowMs + UInt64(FixedChoices.messagesWriteRetryDelay * 1000))
+            return
+        }
+        // The bar stands here until the server has the message: the row stops sending then, and
+        // fills it, and the outbox ends the transfer (nil) with the message's answer.
+        emitTransfer(conversation: conversation.uuidString, message: messageID, FixedChoices.messagesUploadedShare)
+        emit(.messagesChanged(conversationID: conversation.uuidString))
+        wakeOutbox()
+    }
+
+    /// One item: prepared (a photo or video still as picked), sealed to a file, reserved,
+    /// uploaded and finalized. Returns the row as finalized.
+    private func upload(
+        _ item: UploadItem, message: Int64, folder: URL, conversation: ID16, progress: @escaping @Sendable (UploadProgress.Step) -> Void
+    ) async throws -> UploadItem {
+        guard let s = scope, let startStore = s.store, let token = s.token else { throw UploadError.transient }
+        let sessionKey = s.key
+        var item = item
+        let rowID = item.id
+        let now = nowMs
+        let original = item.fileName
+        let staging = ensureStagingFolder(for: s, base: startStore.directory ?? scratchFolder)
+        let afterPrepareFinish = prepareAfterFinishForTest // test seam
+        var prepareStarted = false // test seam
+        defer { if prepareStarted { afterPrepareFinish?() } } // test seam
+        if !item.prepared {
+            let source = folder.appending(path: item.fileName)
+            let outgoing = folder.appending(path: "Outgoing")
+            let kind = item.kind
+            let beforePrepare = prepareBeforeCreateHook // test seam
+            let afterPrepare = prepareAfterCreateHook // test seam
+            let videoForTest = prepareVideoForTest // test seam
+            prepareStarted = true // test seam
+            let prepared: MediaPreparer.Prepared
+            do {
+                // Detached preparation writes only into this session's staging folder (design §5, C5/A6).
+                let preparing = Task.detached(priority: .utility) {
+                    if kind == .video, let videoForTest { return try await videoForTest(source, staging) } // test seam
+                    return kind == .video
+                        ? try await MediaPreparer.prepareVideo(source, into: staging) { progress(.preparing($0)) }
+                        : try MediaPreparer.preparePhoto(
+                            source, into: staging,
+                            beforeCreateDestination: beforePrepare, afterCreateDestination: afterPrepare
+                        ) // test seam
+                }
+                // An unsent video stops being made smaller at once: it is minutes of work for nothing.
+                prepared = try await withTaskCancellationHandler { try await preparing.value } onCancel: { preparing.cancel() }
+            } catch MediaPreparer.Failure.tooLarge {
+                throw UploadError.final("too_large")
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                guard s.live else { throw CancellationError() }
+                // Tried again by itself, then "Not Delivered" with Retry.
+                if MediaPreparer.isInterruption(error) { throw UploadError.transient }
+                throw UploadError.final("unreadable")
+            }
+            let stagedFile = prepared.file
+            guard !Task.isCancelled, s.live, let writeStore = s.store, startStore.sameLease(writeStore) else {
+                try? FileManager.default.removeItem(at: stagedFile)
+                throw CancellationError()
+            }
+            let fileName = stagedFile.lastPathComponent
+            let name = "Outgoing/" + fileName
+            // Move into `Attachments/Outgoing` and update the row inside one lease-checked write;
+            // retired work never touches `Attachments` and cleans up only its own staging file.
+            let written = await writeStore.attempt("messages.preparedMedia") { db -> Bool in
+                // By its file name too: a row number can be taken again after a delete.
+                guard try db.int("SELECT 1 FROM attachment WHERE id = ? AND file_name = ? AND state IN (10, 11)", [rowID, original]) != nil else { return false }
+                try FileManager.default.createDirectory(at: outgoing, withIntermediateDirectories: true)
+                let destination = outgoing.appending(path: fileName)
+                try FileManager.default.moveItem(at: stagedFile, to: destination)
+                do {
+                    try db.execute(
+                        sql: """
+                            UPDATE attachment SET prepared = 1, file_name = ?, mime = ?, width = ?, height = ?, duration_ms = ?, thumb = coalesce(?, thumb),
+                              byte_size = ?, updated_at = ? WHERE id = ?
+                            """,
+                        arguments: [
+                            name, prepared.mimeType, prepared.width, prepared.height, prepared.durationMs.map(Int64.init), prepared.thumb, prepared.byteSize,
+                            Int64(now), rowID,
+                        ]
+                    )
+                } catch {
+                    try? FileManager.default.removeItem(at: destination)
+                    throw error
+                }
+                return true
+            }
+            guard written == true else {
+                try? FileManager.default.removeItem(at: stagedFile)
+                throw CancellationError()
+            }
+            if s.live, startStore.sameLease(s.store) {
+                try? FileManager.default.removeItem(at: source)
+            }
+            item = UploadItem(
+                id: item.id, position: item.position, kind: item.kind, state: item.state, fileName: name, mime: prepared.mimeType,
+                width: Int64(prepared.width), height: Int64(prepared.height), durationMs: prepared.durationMs.map(Int64.init), title: item.title,
+                thumb: prepared.thumb ?? item.thumb, prepared: true, attempts: item.attempts, serverID: nil, key: nil, sha256: nil,
+                size: Int64(prepared.byteSize), expiresAt: nil
+            )
+            emit(.messagesChanged(conversationID: conversation.uuidString))
+        }
+        progress(.sealing)
+        // Sealed under a fresh key each try: a key is never reused (protocol §9).
+        let key = Crypto.random32()
+        let plain = folder.appending(path: item.fileName)
+        let sealedFile = staging.appending(path: MediaPreparer.name("sealed"))
+        defer { try? FileManager.default.removeItem(at: sealedFile) }
+        let sealed: (size: Int, sha256: Bytes32)
+        do {
+            sealed = try await Task.detached(priority: .utility) { try AttachmentCipher.sealFile(from: plain, to: sealedFile, key: key) }.value
+        } catch {
+            guard s.live else { throw CancellationError() }
+            throw UploadError.final("unreadable")
+        }
+        guard s.live, let markStore = s.store, startStore.sameLease(markStore) else { throw CancellationError() }
+        let limit = item.kind == .photo ? FixedChoices.messagesPhotoMaxBytes : FixedChoices.messagesVideoMaxBytes
+        guard sealed.size <= limit else { throw UploadError.final("too_large") }
+        let current = item.fileName
+        // A hint (uploading now); a run that dies puts 11 back to 10 anyway.
+        await markStore.attempt("messages.uploadingMark") { db -> Void in
+            try db.execute(sql: "UPDATE attachment SET state = 11 WHERE id = ? AND file_name = ? AND state = 10", arguments: [rowID, current])
+        }
+        guard s.live else { throw CancellationError() }
+        progress(.uploading(0))
+        let accepts = s.acceptCounts[conversation] ?? 0
+        do {
+            try Task.checkCancellation()
+            // Files go in the 100 MiB size class: the server never learns an object is a file.
+            let reserved = try await reserveAttachment(
+                Wire.AttachmentReserveRequest(
+                    conversationID: conversation, size: UInt64(sealed.size), sha256: sealed.sha256, kind: item.kind == .photo ? .image : .video
+                ),
+                token: token, replying: true
+            )
+            guard s.live else { throw CancellationError() }
+            guard let url = URL(string: reserved.upload.url), url.scheme == "https" else { throw UploadError.transient }
+            var put = URLRequest(url: url)
+            put.httpMethod = reserved.upload.method
+            for (name, value) in reserved.upload.headers { put.setValue(value, forHTTPHeaderField: name) }
+            let response = try await config.transport.upload(put, fromFile: sealedFile) { fraction in progress(.uploading(fraction)) }
+            // Cancelled while it went up (Undo Send, a delete): it is never finalized.
+            try Task.checkCancellation()
+            guard s.live else { throw CancellationError() }
+            guard (200..<300).contains(response.statusCode) else {
+                throw (500..<600).contains(response.statusCode) || response.statusCode == 403 ? UploadError.transient : UploadError.final("refused")
+            }
+            let final: Wire.AttachmentFinalizeResponse = try await api.call(
+                "POST", "/v1/attachments/\(reserved.attachmentID.uuidString)/finalize", token: token
+            )
+            guard s.live, let finalStore = s.store, startStore.sameLease(finalStore) else { throw CancellationError() }
+            let stamp = nowMs
+            // Not stored: the item tries again on its ladder (a new reserve; the server lets the
+            // unused object expire).
+            let finalized = await finalStore.attempt("messages.finalizedMedia") { db -> Bool in
+                guard try db.int("SELECT 1 FROM attachment WHERE id = ? AND file_name = ? AND state IN (10, 11)", [rowID, current]) != nil else { return false }
+                try db.execute(
+                    sql: "UPDATE attachment SET state = 12, server_id = ?, key = ?, sha256 = ?, byte_size = ?, expires_at = ?, updated_at = ? WHERE id = ?",
+                    arguments: [
+                        reserved.attachmentID.uuidString, key, sealed.sha256.raw, sealed.size, Int64(final.expiresAt), Int64(stamp), rowID,
+                    ]
+                )
+                return true
+            }
+            guard finalized == true else { throw CancellationError() }
+            progress(.done)
+            return UploadItem(
+                id: item.id, position: item.position, kind: item.kind, state: .finalized, fileName: item.fileName, mime: item.mime, width: item.width,
+                height: item.height, durationMs: item.durationMs, title: item.title, thumb: item.thumb, prepared: true, attempts: item.attempts,
+                serverID: reserved.attachmentID.uuidString, key: key, sha256: sealed.sha256.raw, size: Int64(sealed.size), expiresAt: Int64(final.expiresAt)
+            )
+        } catch let error as APIError {
+            // Route authenticated Messages API refusals (`reserveAttachment`, `finalize`) through
+            // the originating session's handler BEFORE mapping to transfer outcomes (C3/A3, hole 1).
+            // Signed bucket PUT responses above throw `UploadError` directly and never land here.
+            let sessionHandled = handleBestEffortSessionError(error, session: sessionKey, token: token)
+            let localRefusal: Bool
+            if case .noLocalToken = error { localRefusal = true } else { localRefusal = false }
+            if sessionHandled || localRefusal || !s.live {
+                if s.live, let releaseStore = s.store, startStore.sameLease(releaseStore) {
+                    await releaseStore.attempt("messages.stopUpload") { db -> Void in
+                        try db.execute(
+                            sql: "UPDATE attachment SET state = 10 WHERE id = ? AND file_name = ? AND state = 11",
+                            arguments: [rowID, current]
+                        )
+                    }
+                }
+                throw UploadError.stopped
+            }
+            if error.isUnknownOutcome { throw UploadError.transient }
+            if case .http(let status, let code, _, _) = error {
+                // Over the day's quota or the service's budget: later. A refusal of the object: never.
+                if status == 429 || status >= 500 || code == "not_uploaded" || code == "idempotency_in_progress" { throw UploadError.transient }
+                // A request not accepted yet takes no photos or files: the message waits for
+                // the accept (`holdUpload`).
+                if code == "request_pending" { throw UploadError.held(accepts: accepts) }
+                throw UploadError.final(code)
+            }
+            throw UploadError.transient
+        } catch let error as UploadError {
+            throw error
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw UploadError.transient
+        }
+    }
+
+    /// The JSON members of an attachment ref (protocol §9), or a file ref's.
+    private nonisolated static func refMembers(_ item: UploadItem, includePicture: Bool) -> [String: Any] {
+        var ref: [String: Any] = [
+            "id": item.serverID ?? "", "key": Base64URL.encode(item.key ?? Data()), "sha256": Base64URL.encode(item.sha256 ?? Data()),
+            "size": NSNumber(value: item.size), "type": item.mime ?? "application/octet-stream", "expires_at": NSNumber(value: item.expiresAt ?? 0),
+        ]
+        if includePicture {
+            ref["w"] = NSNumber(value: max(1, item.width ?? 1))
+            ref["h"] = NSNumber(value: max(1, item.height ?? 1))
+            if item.kind == .video { ref["duration_ms"] = NSNumber(value: max(0, item.durationMs ?? 0)) }
+            if let thumb = item.thumb, thumb.count <= 2048 { ref["thumb"] = thumb.base64EncodedString() }
+        } else {
+            ref["name"] = item.title ?? "File"
+        }
+        return ref
+    }
+
+    /// A transient failure: the item tries again on the ladder, and the message fails past it.
+    private func retryLater(_ item: UploadItem, message: Int64, messageID: String, conversation: ID16) async {
+        guard let store else { return }
+        let ladder = FixedChoices.messagesTransferRetries
+        let attempts = Int(item.attempts) + 1
+        if attempts > ladder.count {
+            let outbox = try? await store.read { db in try db.int("SELECT id FROM outbox WHERE message_id = ? AND kind = 0 AND state = 6", [message]) }
+            if let outbox = outbox ?? nil, let client = ID16(uuidString: messageID) {
+                await failUpload(message: message, outbox: outbox, client: client, conversation: conversation, reason: "upload_no_answer")
+            }
+            return
+        }
+        let next = nowMs + UInt64(ladder[attempts - 1] * 1000)
+        let clientBytes = ID16(uuidString: messageID)?.bytes ?? Data()
+        // Lost, the wake below still comes; the ladder's step is counted again next time.
+        await store.attempt("messages.uploadRetry") { db -> Void in
+            // The message itself, by its client id: a row number can be taken again after a delete.
+            guard try db.int("SELECT 1 FROM message WHERE id = ? AND client_id = ?", [message, clientBytes]) != nil else { return }
+            try db.execute(
+                sql: "UPDATE attachment SET attempts = ?, next_attempt_at = ?, state = CASE WHEN state = 11 THEN 10 ELSE state END WHERE message_id = ? AND direction = 1 AND state IN (10, 11)",
+                arguments: [attempts, Int64(next), message]
+            )
+        }
+        // The bar waits where it stood: the next try goes on from there (`emitTransfer`).
+        wakeTransfers(at: next)
+    }
+
+    /// The mark (`outbox.last_error`) of a message whose photos or file wait for the other side
+    /// to accept the request. Its item stays `uploading` (6), so the conversation's later
+    /// messages wait behind it, and no upload starts until `releaseHeldUploads`.
+    nonisolated static let uploadHeld = "upload_request_pending"
+
+    /// The other side has not accepted the request: the message waits ("Sends when Ana
+    /// accepts"), with its files, and goes up at the accept or at the next connect that finds
+    /// the request accepted. Never failed: nothing is wrong, and nothing is for the person to do.
+    ///
+    /// The accept came while the reserve was on its way (`acceptCounts` moved since `accepts`):
+    /// the refusal is older than it, so the item asks again at once instead of waiting for an
+    /// accept that already came. The count is read just before this write is queued, and the
+    /// accept's row raises it before its own write: either this sees the count moved, or the
+    /// accept's release runs after the mark is set and finds it.
+    private func holdUpload(message: Int64, outbox: Int64, client: ID16, conversation: ID16, accepts: Int) async {
+        guard let s = scope, let store = s.store else { return }
+        let accepted = (s.acceptCounts[conversation] ?? 0) != accepts
+        guard await store.attempt("messages.holdUpload", { db -> Void in
+            guard try db.int("SELECT 1 FROM message WHERE id = ? AND client_id = ?", [message, client.bytes]) != nil else { return }
+            try db.execute(sql: "UPDATE attachment SET state = 10, attempts = 0, next_attempt_at = 0 WHERE message_id = ? AND direction = 1 AND state IN (10, 11)", arguments: [message])
+            if accepted { return }
+            try db.execute(sql: "UPDATE outbox SET last_error = ? WHERE id = ? AND client_id = ? AND state = 6", arguments: [Self.uploadHeld, outbox, client.bytes])
+            try db.execute(sql: "UPDATE conversation SET outgoing_request = 1 WHERE server_id = ?", arguments: [conversation.uuidString])
+        }) != nil else {
+            // Not stored: the upload asks again after a rest, never at once (it would be refused
+            // `request_pending` again and again).
+            wakeTransfers(at: nowMs + UInt64(FixedChoices.messagesWriteRetryDelay * 1000))
+            return
+        }
+        guard s.live else { return }
+        let key = s.key
+        // One more look once this upload's task has ended (`uploadTasks`): the accept may have
+        // come, or a release may run while the lists below are published, and a look that finds
+        // this task still listed skips the message. A held message is not due, so the look is free.
+        defer { _ = Self.$bound.withValue(key) { Task { await self.kickTransfers() } } }
+        if accepted { return }
+        await publishAll()
+        // Last, with nothing awaited after it: a late tick must not start the bar again.
+        emitTransfer(conversation: conversation.uuidString, message: client.uuidString, nil)
+        emit(.messagesChanged(conversationID: conversation.uuidString))
+    }
+
+    /// Lets the held photos and files of `conversationRow` (nil: of every conversation) ask the
+    /// server again, in the caller's transaction. Each carries the mark of a send that was held
+    /// (`request_pending`), so its send ends the conversation's wait (`settle`). The caller
+    /// then calls `kickTransfers`.
+    nonisolated static func releaseHeldUploads(conversationRow: Int64? = nil, in db: Database) throws {
+        var arguments: [(any DatabaseValueConvertible)?] = [Self.uploadHeld]
+        if let conversationRow { arguments.append(conversationRow) }
+        try db.execute(
+            sql: "UPDATE outbox SET last_error = 'request_pending' WHERE state = 6 AND last_error = ?" + (conversationRow == nil ? "" : " AND conversation_id = ?"),
+            arguments: StatementArguments(arguments)
+        )
+    }
+
+    /// At each connect: the server's word on the requests this device still waits on, so an
+    /// accept it did not hear of is not waited for. Held photos and files go once the other side
+    /// is no longer a request (asked first, so a video is not sealed again at every connect only
+    /// to be refused). A DM that still says "waiting for accept" ends the wait when the other
+    /// member's state is `accepted`: its `request_accepted` row was lost, and a send the server
+    /// took after the accept carried no refusal whose send could end it (`settle`).
+    ///
+    /// One small GET per conversation (api §5), off the connect's path, one pass at a time, never
+    /// in a loop: a window of `messagesRequestRecheckLimit` DMs still waiting, newest first, which
+    /// moves on at each connect so an old request is reached in turn, and those holding uploads.
+    /// The server learns no content: it holds each member's state and device list already. It
+    /// does see which conversations this device still treats as waiting, and when it asks. Only
+    /// `accepted` ends a wait: a request still pending, deleted or under a block reads here as it
+    /// did, so the person learns nothing new.
+    ///
+    /// The answer carries the accepting device's statement when the server holds one, and the
+    /// wait ends on that proof (protocol §10A). A bare `accepted` is the server's word, as a bare
+    /// `request_accepted` row is: it counts only before the cut-over (`acceptNeedsProof`). Past
+    /// it, every DM without proof waits (`waitsSQL`), so each is asked for its statement here.
+    func recheckRequests() async {
+        guard let s = scope else { return }
+        // A connect while a pass runs asks for one more after it, never a second at once: the
+        // running pass may have read the server before what this connect would see.
+        guard !s.requestRecheckRunning else { s.requestRecheckAgain = true; return }
+        s.requestRecheckRunning = true
+        repeat {
+            s.requestRecheckAgain = false
+            await recheckRequestsOnce()
+        } while s.live && s.requestRecheckAgain
+        s.requestRecheckRunning = false
+    }
+
+    private func recheckRequestsOnce() async {
+        guard let s = scope, let startStore = s.store, let own = s.own else { return }
+        let limit = FixedChoices.messagesRequestRecheckLimit, offset = s.requestRecheckOffset
+        let waits = waitsSQL()
+        typealias Asked = (row: Int64, id: String, dm: Bool, waiting: Bool, uploads: Bool)
+        let (rows, waitingCount) = (try? await startStore.read { db -> ([Asked], Int) in
+            let waitingCount = Int(try db.int("SELECT count(*) FROM conversation c WHERE c.kind = 0 AND \(waits)") ?? 0)
+            return (try Row.fetchAll(
+                db,
+                sql: """
+                    SELECT c.server_id, c.id, c.kind = 0 AS dm, c.kind = 0 AND \(waits) AS waiting,
+                      EXISTS (SELECT 1 FROM outbox o WHERE o.conversation_id = c.id AND o.state = 6 AND o.last_error = ?) AS uploads
+                    FROM conversation c
+                    WHERE c.id IN (
+                        SELECT c.id FROM conversation c WHERE c.kind = 0 AND \(waits) ORDER BY c.last_activity_at DESC, c.id LIMIT ? OFFSET ?
+                      )
+                       OR c.id IN (SELECT conversation_id FROM outbox WHERE state = 6 AND last_error = ?)
+                    """,
+                arguments: [Self.uploadHeld, limit, offset, Self.uploadHeld]
+            ).map { (row: $0["id"] as Int64, id: $0["server_id"] as String, dm: ($0["dm"] as Int64) == 1, waiting: ($0["waiting"] as Int64) == 1, uploads: ($0["uploads"] as Int64) == 1) }, waitingCount)
+        }) ?? ([], 0)
+        guard s.live else { return }
+        // The next connect looks at the next window; past the last, it starts again from the newest.
+        s.requestRecheckOffset = offset + limit < waitingCount ? offset + limit : 0
+        var released = false
+        for c in rows {
+            guard s.live else { return }
+            let info: Wire.ConversationResponse? = try? await authed { token throws(APIError) in
+                try await self.api.call("GET", "/v1/conversations/\(c.id)", token: token)
+            }
+            guard s.live, let info else { continue }
+            let others = info.members.filter { $0.accountID != own.account }
+            if c.dm {
+                // The answer must be about this DM: its id, and the one other member whose DM it
+                // is (a DM's id is its two members', protocol §4). Any other answer does nothing.
+                guard info.kind == .dm, others.count == 1, let conversation = ID16(uuidString: c.id), info.id == conversation,
+                      Identifiers.dmConversationID(own.account, others[0].accountID) == conversation
+                else { continue }
+                let verdict = await judgeAccept(others[0].proof, conversation: conversation, peer: others[0].accountID)
+                guard s.live else { return }
+                if verdict == .refused {
+                    // A statement that does not hold: no accept and no release, at any date.
+                    Self.log.error("a conversation's accept statement does not hold; ignored")
+                    continue
+                }
+                if c.waiting {
+                    if verdict == .proven {
+                        await healAccept(conversation, by: others[0].accountID, proven: true)
+                    } else if await acceptProved(conversation) {
+                        // Proved already by what this device holds (a message of theirs).
+                        await healAccept(conversation, by: others[0].accountID, proven: true)
+                    } else if others[0].state == .accepted, !acceptNeedsProof() {
+                        // The server's word while that still counts.
+                        await healAccept(conversation, by: others[0].accountID, proven: false)
+                    }
+                }
+            }
+            // Held photos and files ask again once nobody there is a request. In a DM that still
+            // waits for a proved accept past the cut-over, "nobody is a request" is the server's
+            // word, and they stay held: read in the transaction that would release them.
+            if c.uploads, !others.contains(where: { $0.state == .request }) {
+                guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
+                let unproven = acceptNeedsProof() ? Self.unprovenSQL : "0"
+                let row = c.row
+                // Lost, the next connect's recheck releases them.
+                let letGo = (await writeStore.attempt("messages.releaseUploads") { db -> Bool in
+                    guard try db.int("SELECT 1 FROM conversation c WHERE c.id = ? AND NOT \(unproven)", [row]) != nil else { return false }
+                    try Self.releaseHeldUploads(conversationRow: row, in: db)
+                    return true
+                }) ?? false
+                if letGo { released = true }
+            }
+        }
+        if released, s.live { kickTransfers() }
+    }
+
+    /// The server says the other member accepted a request this device still waits on: what the
+    /// lost `request_accepted` row would have done. Nothing when the row came meanwhile.
+    ///
+    /// `accepted` is taken as an accept only where it can mean one. The request must have begun:
+    /// a message of this account the server took (its `seq`; from either of its phones), since a
+    /// server from before requests at creation lists the other side as accepted until the first
+    /// message (api §8), and an accept read there would send this account's name to someone who
+    /// never accepted. And the other account must not be deleted: the server lists a deleted
+    /// account's memberships as accepted.
+    ///
+    /// `proven`: the other member's device signed the accept (protocol §10A), so neither doubt
+    /// applies to what the server said; a deleted account still accepts nothing.
+    @discardableResult
+    private func healAccept(_ conversation: ID16, by account: ID16, proven: Bool) async -> Bool {
+        guard let s = scope, let startStore = s.store, let own = s.own else { return false }
+        if proven {
+            noteAccept(conversation)
+            let now = nowMs, waits = waitsSQL()
+            // Lost, the next connect's recheck takes the proof again.
+            let ended = (await startStore.attempt("messages.healProvenAccept") { db -> Bool in
+                guard let id = try db.conversationRowID(conversation) else { return false }
+                return try Self.noteProvenAccept(conversationRow: id, waits: waits, nowMs: now, in: db)
+            }) ?? false
+            guard s.live, ended else { return false }
+            didAccept(conversation, by: account)
+            await publishAll()
+            emit(.messagesChanged(conversationID: conversation.uuidString))
+            wakeOutbox()
+            kickTransfers()
+            return true
+        }
+        let begun = (try? await startStore.read { db in
+            try db.int(
+                """
+                SELECT 1 FROM conversation c
+                WHERE c.server_id = ? AND c.outgoing_request = 1
+                  AND NOT EXISTS (SELECT 1 FROM contact WHERE account_id = ? AND state = 3)
+                  AND EXISTS (SELECT 1 FROM message m JOIN contact k ON k.id = m.author_id
+                              WHERE m.conversation_id = c.id AND k.account_id = ? AND m.seq IS NOT NULL)
+                """,
+                [conversation.uuidString, account.uuidString, own.account.uuidString]
+            ) != nil
+        }) ?? false
+        // The date may have come while the devices were read: the server's word counts no more.
+        guard s.live, begun, let answer = try? await refreshDevices(account), !answer.deleted, !acceptNeedsProof() else { return false }
+        guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return false }
+        noteAccept(conversation)
+        let now = nowMs
+        let healed = (await writeStore.attempt("messages.healAccept") { db -> Bool in
+            guard try db.int(
+                "SELECT 1 FROM conversation WHERE server_id = ? AND outgoing_request = 1 AND NOT EXISTS (SELECT 1 FROM contact WHERE account_id = ? AND state = 3)",
+                [conversation.uuidString, account.uuidString]
+            ) != nil else { return false }
+            try Self.applyAccept(conversation: conversation, by: account, nowMs: now, in: db)
+            return true
+        }) ?? false
+        guard s.live, healed else { return false }
+        didAccept(conversation, by: account)
+        await publishAll()
+        emit(.messagesChanged(conversationID: conversation.uuidString))
+        wakeOutbox()
+        kickTransfers()
+        return true
+    }
+
+    /// "Not Delivered", with Retry: the message and its outbox item fail; the files stay for Retry.
+    private func failUpload(message: Int64, outbox: Int64, client: ID16, conversation: ID16, reason: String) async {
+        guard let store else { return }
+        guard await store.attempt("messages.failUpload", { db -> Void in
+            guard try db.int("SELECT 1 FROM message WHERE id = ? AND client_id = ?", [message, client.bytes]) != nil else { return }
+            try db.execute(sql: "UPDATE message SET state = 2 WHERE id = ? AND state = 0", arguments: [message])
+            try db.execute(sql: "UPDATE outbox SET state = 3, last_error = ? WHERE id = ? AND client_id = ? AND state = 6", arguments: [reason, outbox, client.bytes])
+            try db.execute(sql: "UPDATE attachment SET state = 10 WHERE message_id = ? AND state = 11", arguments: [message])
+        }) != nil else {
+            // Not stored: it still shows as sending, and the transfers try again after a rest.
+            wakeTransfers(at: nowMs + UInt64(FixedChoices.messagesWriteRetryDelay * 1000))
+            return
+        }
+        await publishAll()
+        // Last, with nothing awaited after it: a late tick must not start the bar again.
+        emitTransfer(conversation: conversation.uuidString, message: client.uuidString, nil)
+        emit(.messagesChanged(conversationID: conversation.uuidString))
+    }
+
+    /// Retry on a message whose items did not all go up: they try again from where they stopped.
+    nonisolated static func requeueUploads(message: Int64, nowMs: UInt64, in db: Database) throws -> Bool {
+        guard try db.int("SELECT 1 FROM attachment WHERE message_id = ? AND direction = 1 AND state IN (10, 11)", [message]) != nil else { return false }
+        try db.execute(sql: "UPDATE attachment SET attempts = 0, next_attempt_at = 0, state = 10 WHERE message_id = ? AND state IN (10, 11)", arguments: [message])
+        try db.execute(
+            sql: "UPDATE outbox SET state = 6, attempts = 0, last_error = NULL, next_attempt_at = ?, created_at = ? WHERE message_id = ? AND kind = 0 AND state = 3",
+            arguments: [Int64(nowMs), Int64(nowMs), message]
+        )
+        return true
+    }
+
+    /// Accepted (the server's answer or the self copy): what was uploaded is what is kept (S12.4).
+    nonisolated static func keepSentAttachments(message: Int64, in db: Database) throws {
+        try db.execute(sql: "UPDATE attachment SET state = 2 WHERE message_id = ? AND direction = 1 AND state = 12", arguments: [message])
+    }
+
+    // MARK: Receiving
+
+    /// The attachment rows of a received `media` or `file` body, in its transaction. Returns the
+    /// rows that load by themselves.
+    nonisolated static func insertIncoming(_ body: Body, messageID: Int64, nowMs: UInt64, in db: Database) throws -> [Int64] {
+        guard try db.int("SELECT 1 FROM attachment WHERE message_id = ? AND kind IN (0, 1, 4)", [messageID]) == nil else { return [] }
+        var auto: [Int64] = []
+        switch body {
+        case .media(let items, _):
+            for (position, ref) in items.enumerated() {
+                let video = ref.type == .mp4
+                let loads = !video || AttachmentCipher.plaintextLength(objectLength: Int(ref.size)).map { $0 <= FixedChoices.messagesAutoLoadVideoBytes } == true
+                try db.execute(
+                    sql: """
+                        INSERT INTO attachment (message_id, server_id, position, kind, direction, byte_size, sha256, key, mime, width, height, duration_ms,
+                          state, expires_at, thumb, auto, updated_at)
+                        VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
+                        """,
+                    arguments: [
+                        messageID, ref.id.uuidString, position, (video ? StoredAttachmentKind.video : .photo).rawValue, Int64(clamping: ref.size),
+                        ref.sha256.raw, ref.key, ref.type.rawValue, Int64(clamping: ref.w), Int64(clamping: ref.h), ref.durationMs.map { Int64(clamping: $0) },
+                        Int64(clamping: ref.expiresAt), ref.thumb, loads, Int64(nowMs),
+                    ]
+                )
+                if loads { auto.append(db.lastInsertedRowID) }
+            }
+        case .file(let ref, _):
+            try db.execute(
+                sql: """
+                    INSERT INTO attachment (message_id, server_id, position, kind, direction, byte_size, sha256, key, mime, state, expires_at, title,
+                      auto, updated_at)
+                    VALUES (?, ?, 0, 4, 0, ?, ?, ?, ?, 0, ?, ?, 0, ?)
+                    """,
+                arguments: [
+                    messageID, ref.id.uuidString, Int64(clamping: ref.size), ref.sha256.raw, ref.key, ref.type, Int64(clamping: ref.expiresAt), ref.name,
+                    Int64(nowMs),
+                ]
+            )
+        default:
+            break
+        }
+        return auto
+    }
+
+    /// Rows committed by a batch: their downloads queue up.
+    func startLoads(_ rows: [Int64], conversation: ID16) {
+        guard let s = scope else { return }
+        for row in rows where s.loadTasks[row] == nil && !s.loadQueue.contains(row) { s.loadQueue.append(row) }
+        startQueuedLoads()
+    }
+
+    func loadAttachment(messageID: String, index: Int, conversationID: String) async {
+        await withSession(orElse: ()) {
+            guard let store, let conversation = ID16(uuidString: conversationID), let client = ID16(uuidString: messageID) else { return }
+            // Lost, the tap did nothing and the item still shows "Tap to load".
+            let row = await store.attempt("messages.loadAttachment") { db -> Int64? in
+                guard let conversationRow = try db.conversationRowID(conversation),
+                      let id = try db.int(
+                          """
+                          SELECT a.id FROM attachment a JOIN message m ON m.id = a.message_id
+                          WHERE m.conversation_id = ? AND m.client_id = ? AND m.state != 4 AND a.position = ? AND a.kind IN (0, 1, 4) AND a.state IN (0, 3)
+                            AND a.key IS NOT NULL
+                          ORDER BY m.id LIMIT 1
+                          """,
+                          [conversationRow, client.bytes, index]
+                      )
+                else { return nil }
+                // A tap asks again: what failed for the network, or never loaded.
+                try db.execute(sql: "UPDATE attachment SET state = 0, attempts = 0, next_attempt_at = 0, auto = 1 WHERE id = ?", arguments: [id])
+                return id
+            }
+            guard let row = row ?? nil else { return }
+            startLoads([row], conversation: conversation)
+        }
+    }
+
+    private func startQueuedLoads() {
+        guard let s = scope else { return }
+        let key = s.key
+        while s.loadTasks.count < FixedChoices.messagesMaxDownloads, !s.loadQueue.isEmpty {
+            let row = s.loadQueue.removeFirst()
+            guard s.loadTasks[row] == nil else { continue }
+            let id = UUID()
+            let task = Self.$bound.withValue(key) {
+                Task { await self.download(row, id: id) }
+            }
+            s.loadTasks[row] = (id: id, task: task)
+        }
+    }
+
+    private func download(_ row: Int64, id: UUID) async {
+        guard let s = scope else { return }
+        defer {
+            if s.loadTasks[row]?.id == id {
+                s.loadTasks[row] = nil
+                if !Task.isCancelled, s.live {
+                    startQueuedLoads()
+                }
+            }
+        }
+        guard let startStore = s.store, let token = s.token, let folder = attachmentsFolder() else { return }
+        let sessionKey = Self.bound ?? current.key
+        let now = nowMs
+        struct Load: Sendable {
+            let serverID: String, key: Data, sha256: Data, size: Int64, mime: String, kind: Int64, expiresAt: Int64, attempts: Int64
+            let client: Data, conversation: String, auto: Bool
+        }
+        let load = await startStore.attempt("messages.claimLoad") { db -> Load? in
+            guard let r = try Row.fetchOne(
+                db,
+                sql: """
+                    SELECT a.server_id, a.key, a.sha256, a.byte_size, a.mime, a.kind, a.expires_at, a.attempts, a.auto, m.client_id, c.server_id AS conversation
+                    FROM attachment a JOIN message m ON m.id = a.message_id JOIN conversation c ON c.id = m.conversation_id
+                    WHERE a.id = ? AND a.state = 0 AND m.state != 4
+                    """,
+                arguments: [row]
+            ), let serverID: String = r["server_id"], let key: Data = r["key"], let sha: Data = r["sha256"] else { return nil }
+            try db.execute(sql: "UPDATE attachment SET state = 1 WHERE id = ?", arguments: [row])
+            return Load(
+                serverID: serverID, key: key, sha256: sha, size: r["byte_size"], mime: r["mime"] ?? "", kind: r["kind"], expiresAt: r["expires_at"] ?? 0,
+                attempts: r["attempts"], client: r["client_id"], conversation: r["conversation"], auto: (r["auto"] as Int64) == 1
+            )
+        }
+        guard s.live, let load = load ?? nil, let client = ID16(blob: load.client), let sha256 = Bytes32(load.sha256) else { return }
+        let messageID = client.uuidString
+        let conversation = load.conversation
+        let staging = ensureStagingFolder(for: s, base: startStore.directory ?? scratchFolder)
+        emit(.messagesChanged(conversationID: conversation))
+        func finish(state: StoredAttachmentState, stagedFile: URL? = nil, file: String? = nil, retryAt: UInt64? = nil) async {
+            func removeStaged() {
+                if let stagedFile { try? FileManager.default.removeItem(at: stagedFile) }
+            }
+            guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else {
+                removeStaged()
+                return
+            }
+            let stamp = nowMs
+            // Not stored: tried again after a rest, with the staged file kept; still not stored,
+            // the claim goes back so a later pass loads it again (or, failing that too, the next
+            // launch does, `recoverTransfers`), and the staged file goes.
+            var installed: Bool?
+            for attempt in 1 ... 3 {
+                guard s.live, let attemptStore = s.store, startStore.sameLease(attemptStore) else {
+                    removeStaged()
+                    return
+                }
+                installed = await attemptStore.attempt("messages.installLoad") { db -> Bool in
+                    guard try db.int("SELECT 1 FROM attachment WHERE id = ? AND state = 1 AND server_id = ?", [row, load.serverID]) != nil else { return false }
+                    var movedDestination: URL?
+                    if let stagedFile, let file {
+                        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                        let destination = folder.appending(path: file)
+                        try FileManager.default.moveItem(at: stagedFile, to: destination)
+                        movedDestination = destination
+                    }
+                    do {
+                        try db.execute(
+                            sql: """
+                                UPDATE attachment SET state = ?, file_name = ?, attempts = attempts + ?, next_attempt_at = ?, updated_at = ?,
+                                  key = CASE WHEN ? = 4 THEN NULL ELSE key END WHERE id = ?
+                                """,
+                            arguments: [state.rawValue, file, retryAt == nil ? 0 : 1, Int64(retryAt ?? 0), Int64(stamp), state.rawValue, row]
+                        )
+                    } catch {
+                        if let destination = movedDestination, let stagedFile {
+                            if (try? FileManager.default.moveItem(at: destination, to: stagedFile)) == nil {
+                                try? FileManager.default.removeItem(at: destination)
+                            }
+                        }
+                        throw error
+                    }
+                    return true
+                }
+                if installed != nil || attempt == 3 { break }
+                await config.sleep(FixedChoices.messagesWriteRetryDelay)
+            }
+            if installed == nil, s.live, let releaseStore = s.store, startStore.sameLease(releaseStore) {
+                let released = await releaseStore.attempt("messages.releaseLoad") { db -> Void in
+                    try db.execute(sql: "UPDATE attachment SET state = 0 WHERE id = ? AND state = 1 AND server_id = ?", arguments: [row, load.serverID])
+                }
+                if released != nil { wakeTransfers(at: nowMs + UInt64(FixedChoices.messagesWriteRetryDelay * 1000)) }
+            }
+            // Unsent or deleted while it came, or failed to install: clean up only the staging file.
+            if installed != true { removeStaged() }
+            guard s.live else { return }
+            emitTransfer(conversation: conversation, message: messageID, nil)
+            emit(.messagesChanged(conversationID: conversation))
+            if let retryAt { wakeTransfers(at: retryAt) }
+        }
+        // Gone on the server (S12.1, its hour of margin): "No longer available".
+        guard UInt64(max(0, load.expiresAt)) > now + 3_600_000 || load.expiresAt == 0 else { return await finish(state: .expired) }
+        let limit = load.kind == StoredAttachmentKind.photo.rawValue ? FixedChoices.messagesPhotoMaxBytes : FixedChoices.messagesVideoMaxBytes
+        guard load.size > 0, load.size <= Int64(limit) else { return await finish(state: .failed) }
+        let sealedFile = staging.appending(path: MediaPreparer.name("sealed"))
+        defer { try? FileManager.default.removeItem(at: sealedFile) }
+        let afterDecrypt = decryptAfterFinishForTest
+        var decryptStarted = false
+        defer { if decryptStarted { afterDecrypt?() } }
+        // Signed object-storage URL responses stay distinct from authenticated Messages API errors:
+        // a bucket 401/403 is never a Messages session refusal (C3/A3).
+        enum BucketError: Error {
+            case transient
+            case expired
+            case failed
+        }
+        func releaseClaim() async {
+            guard s.live, let releaseStore = s.store, startStore.sameLease(releaseStore) else { return }
+            await releaseStore.attempt("messages.cancelLoad") { db -> Void in
+                try db.execute(sql: "UPDATE attachment SET state = 0 WHERE id = ? AND state = 1 AND server_id = ?", arguments: [row, load.serverID])
+            }
+            if s.live {
+                emitTransfer(conversation: conversation, message: messageID, nil)
+                emit(.messagesChanged(conversationID: conversation))
+            }
+        }
+        do {
+            let answer: Wire.AttachmentDownloadResponse
+            do {
+                answer = try await api.call("GET", "/v1/attachments/\(load.serverID)", token: token)
+            } catch let error as APIError {
+                // Route authenticated download-API refusals through the originating session's
+                // handler BEFORE mapping to transfer outcomes (C3/A3, hole 1).
+                let sessionHandled = handleBestEffortSessionError(error, session: sessionKey, token: token)
+                let localRefusal: Bool
+                if case .noLocalToken = error { localRefusal = true } else { localRefusal = false }
+                if sessionHandled || localRefusal || !s.live {
+                    await releaseClaim()
+                    return
+                }
+                throw error
+            }
+            guard s.live else { return }
+            guard let url = URL(string: answer.url), url.scheme == "https" else { throw BucketError.transient }
+            emitTransfer(conversation: conversation, message: messageID, 0)
+            let response = try await config.transport.download(URLRequest(url: url), limit: Int(load.size), to: sealedFile) { [weak self] fraction in
+                Task {
+                    guard let self else { return }
+                    await self.inSession(sessionKey) {
+                        await self.emitTransfer(conversation: conversation, message: messageID, fraction * 0.95)
+                    }
+                }
+            }
+            guard s.live else { return }
+            guard response.statusCode == 200 else {
+                if response.statusCode >= 500 || response.statusCode == 429 { throw BucketError.transient }
+                if response.statusCode == 410 { throw BucketError.expired }
+                throw BucketError.failed
+            }
+            let ext = Self.fileExtension(mime: load.mime, kind: load.kind)
+            let name = MediaPreparer.name(ext)
+            // Detached decryption writes only into this session's staging folder (design §5, C5/A6).
+            let staged = staging.appending(path: name)
+            let key = load.key, size = Int(load.size), kind = load.kind
+            let beforeCreate = decryptBeforeCreateHook
+            decryptStarted = true
+            try await Task.detached(priority: .utility) {
+                try AttachmentCipher.openFile(
+                    from: sealedFile, to: staged, key: key, expectedSize: size, expectedSHA256: sha256,
+                    beforeCreateDestination: beforeCreate
+                )
+                // Never trusted as a picture until ImageIO reads its size.
+                if kind == StoredAttachmentKind.photo.rawValue, !Self.isImage(staged) {
+                    try? FileManager.default.removeItem(at: staged)
+                    throw AttachmentError.badChunk
+                }
+            }.value
+            guard !Task.isCancelled, s.live else {
+                try? FileManager.default.removeItem(at: staged)
+                if Task.isCancelled { throw CancellationError() }
+                return
+            }
+            await finish(state: .stored, stagedFile: staged, file: name)
+        } catch BucketError.transient {
+            await failLoad(row, load.attempts, auto: load.auto, finish: finish)
+        } catch BucketError.expired {
+            await finish(state: .expired)
+        } catch BucketError.failed {
+            await finish(state: .failed)
+        } catch let error as APIError where error.isUnknownOutcome || {
+            if case .http(let status, _, _, _) = error { return status >= 500 || status == 429 }
+            return false
+        }() {
+            await failLoad(row, load.attempts, auto: load.auto, finish: finish)
+        } catch let error as APIError {
+            if case .http(410, _, _, _) = error { return await finish(state: .expired) }
+            await finish(state: .failed)
+        } catch is AttachmentError {
+            // A wrong length, hash or chunk: refused whole, and never asked for again.
+            await finish(state: .failed)
+        } catch {
+            if Task.isCancelled {
+                if s.live, let cancelStore = s.store, startStore.sameLease(cancelStore) {
+                    await cancelStore.attempt("messages.cancelLoad") { db -> Void in try db.execute(sql: "UPDATE attachment SET state = 0 WHERE id = ? AND state = 1", arguments: [row]) }
+                }
+                return
+            }
+            guard s.live else { return }
+            await failLoad(row, load.attempts, auto: load.auto, finish: finish)
+        }
+    }
+
+    /// The network: the row goes back to `remote` and, if it loads by itself, tries again on the
+    /// ladder; a tap asks again at any time.
+    private func failLoad(
+        _ row: Int64, _ attempts: Int64, auto: Bool, finish: (StoredAttachmentState, URL?, String?, UInt64?) async -> Void
+    ) async {
+        let ladder = FixedChoices.messagesTransferRetries
+        let next = auto && Int(attempts) < ladder.count ? nowMs + UInt64(ladder[Int(attempts)] * 1000) : nil
+        await finish(.remote, nil, nil, next)
+        // Past its ladder it waits for a tap ("Tap to load"), never retrying by itself again.
+        if next == nil, auto {
+            await store?.attempt("messages.loadGiveUp") { db -> Void in try db.execute(sql: "UPDATE attachment SET auto = 0 WHERE id = ? AND state = 0", arguments: [row]) }
+        }
+    }
+
+    private nonisolated static func isImage(_ url: URL) -> Bool {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let p = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        else { return false }
+        return ((p[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0) > 0
+    }
+
+    /// The stored file's extension: what Quick Look and AVFoundation go by. A file's comes from
+    /// its MIME type only (never from the sender's name), so a name can't make a file open as
+    /// something else.
+    nonisolated static func fileExtension(mime: String, kind: Int64) -> String {
+        switch mime {
+        case "image/jpeg": return "jpg"
+        case "image/png": return "png"
+        case "image/heic": return "heic"
+        case "video/mp4": return "mp4"
+        default:
+            return kind == StoredAttachmentKind.file.rawValue ? (MediaFiles.extensionFor(mime: mime) ?? "bin") : "bin"
+        }
+    }
+
+    // MARK: Reading
+
+    /// The attachments of a page of messages, by message row, in order.
+    nonisolated static func attachments(of ids: [Int64], directory: URL?, in db: Database) throws -> [Int64: [MessageAttachment]] {
+        guard !ids.isEmpty else { return [:] }
+        var out: [Int64: [MessageAttachment]] = [:]
+        for r in try Row.fetchAll(
+            db,
+            sql: """
+                SELECT message_id, position, kind, direction, state, file_name, width, height, duration_ms, thumb, title, mime, byte_size
+                FROM attachment WHERE kind IN (0, 1, 4) AND message_id IN (\(ids.map { _ in "?" }.joined(separator: ","))) ORDER BY message_id, position
+                """,
+            arguments: StatementArguments(ids)
+        ) {
+            guard let kind = MessageAttachment.Kind(rawValue: Int(r["kind"] as Int64)),
+                  let stored = StoredAttachmentState(rawValue: r["state"]) else { continue }
+            let file = (r["file_name"] as String?).flatMap { directory?.appending(path: $0) }
+            let state: MessageAttachment.State = switch stored {
+            case .stored, .finalized: file == nil ? .unavailable : .ready
+            case .remote: .remote
+            case .downloading: .loading
+            case .local, .uploading: .uploading
+            case .failed, .expired, .deleted, .cancelled: .unavailable
+            }
+            let encrypted = Int(r["byte_size"] as Int64)
+            // Outgoing files not sealed yet hold their own size; every other row the object's.
+            let plain = stored == .local || stored == .uploading ? encrypted : AttachmentCipher.plaintextLength(objectLength: encrypted) ?? encrypted
+            out[r["message_id"], default: []].append(MessageAttachment(
+                index: Int(r["position"] as Int64), kind: kind, width: Int(r["width"] as Int64? ?? 0), height: Int(r["height"] as Int64? ?? 0),
+                durationMs: (r["duration_ms"] as Int64?).map { UInt64(max(0, $0)) }, thumb: r["thumb"],
+                file: state == .ready || state == .uploading ? file : nil, state: state, name: r["title"],
+                mimeType: r["mime"] ?? "application/octet-stream", byteSize: Int64(plain)
+            ))
+        }
+        return out
+    }
+}
+
+/// MIME types to the extension a stored file is saved under.
+enum MediaFiles {
+    static func extensionFor(mime: String) -> String? {
+        let known: [String: String] = [
+            "application/pdf": "pdf", "text/plain": "txt", "application/zip": "zip", "text/csv": "csv", "application/json": "json",
+            "application/msword": "doc", "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+            "application/vnd.ms-excel": "xls", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+            "application/vnd.ms-powerpoint": "ppt", "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+            "application/vnd.apple.pages": "pages", "application/vnd.apple.numbers": "numbers", "application/vnd.apple.keynote": "key",
+            "audio/mpeg": "mp3", "audio/mp4": "m4a", "video/quicktime": "mov", "image/gif": "gif", "image/webp": "webp", "text/html": "txt", "image/svg+xml": "txt", "application/xhtml+xml": "txt", "text/xml": "txt", "application/xml": "txt",
+            "text/markdown": "md", "application/rtf": "rtf",
+        ]
+        if let ext = known[mime] { return ext }
+        // Anything a viewer would run as a page (scripts, markup) opens as plain text.
+        if mime.contains("html") || mime.contains("xml") || mime.contains("javascript") { return "txt" }
+        return UTType(mimeType: mime)?.preferredFilenameExtension.flatMap { $0.allSatisfy { $0.isLetter || $0.isNumber } ? $0 : nil }
+    }
+}

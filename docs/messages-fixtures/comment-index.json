@@ -1,0 +1,47 @@
+{
+  "_note": "tag = first 4 bytes of SHA-256(\"plain-comment-author-v1\" || host UTF-8 || the account id's 16 bytes). index = base64url without padding of 20-byte records (tag || comment id), newest first.",
+  "host": "nytimes.com",
+  "account_id": "0193a1b2-0000-4000-8000-0000000000a1",
+  "tag_hex": "aa2a8458",
+  "tags": [
+    {
+      "host": "nytimes.com",
+      "account_id": "0193a1b2-0000-4000-8000-0000000000a1",
+      "tag_hex": "aa2a8458"
+    },
+    {
+      "host": "nytimes.com",
+      "account_id": "0193a1b2-0000-4000-8000-0000000000b2",
+      "tag_hex": "105fbe15"
+    },
+    {
+      "host": "cooking.nytimes.com",
+      "account_id": "0193a1b2-0000-4000-8000-0000000000a1",
+      "tag_hex": "2038e80a"
+    },
+    {
+      "host": "xn--bcher-kva.de",
+      "account_id": "0193a1b2-0000-4000-8000-0000000000c3",
+      "tag_hex": "599b9ab7"
+    }
+  ],
+  "index": "qiqEWAGTsAAAAHAAgAAAAAAAAAkQX74VAZOwAAAAcACAAAAAAAAACKoqhFgBk7AAAABwAIAAAAAAAAAH-lCjqAGTsAAAAHAAgAAAAAAAAAY",
+  "records": [
+    {
+      "tag_hex": "aa2a8458",
+      "id": "0193b000-0000-7000-8000-000000000009"
+    },
+    {
+      "tag_hex": "105fbe15",
+      "id": "0193b000-0000-7000-8000-000000000008"
+    },
+    {
+      "tag_hex": "aa2a8458",
+      "id": "0193b000-0000-7000-8000-000000000007"
+    },
+    {
+      "tag_hex": "fa50a3a8",
+      "id": "0193b000-0000-7000-8000-000000000006"
+    }
+  ]
+}

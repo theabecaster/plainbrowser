@@ -1,0 +1,47 @@
+{
+  "expired_through": 0,
+  "head": 20,
+  "retired_prekeys": [
+    {
+      "prekey_id": "50J5CHcUHL9BatQAsI-WUA",
+      "watermark": 17
+    }
+  ],
+  "rows": [
+    {
+      "at": 1796342405210,
+      "class": "message",
+      "client_id": "01a23e59-d788-77ed-85e7-19a7d552df44",
+      "conversation_id": "06dfb466-6e95-8bc3-a0ab-bee80129ff95",
+      "ct": "SzmDR4Ca-Z9VBCCicXabmGg6MCqjMXlaUO39wFgk4rhpIAQHOCdUt0--GYuEYnsrfCwwz9EP9UH3ZzJ0tZ4UOwbLR1RCti296BVKnrEuhlcXwZsxAF39Pw4E6cTezIaMCsQL1HsGNYh5SRqEIlbUxVOFzzF2-i1z9yBqdIlk1ZX6M2aiIm02dEmzYJDzRnc-Zrx5_RlGBG3qCsIVa2tOXnwTEg1FT5wmVqr3tdTD5th43lhOQ6bYdRNpphwfWYfWdYDIh2QhfN1BQqMsXVF54c941L0k1aeliwP3Y3OvAi3hh_-1qWJFYlZr_07ShkU1Jc2A1giyNZ_Q3sA3Tol5fzBQUk1xESZMl2w5rfyOixq-oH8Fjv2miyUl5Ux9jU9SQYKHjo4_f4AwLn1wokGyDxr5D8a-98-S7Xu16CTQ44rbtVzDs49IVIWRYR0ZzD-3JyYFrVXFWnm_4vLwT7NccW0wBIBVicw3LRWQgoS4HFxlMHn3pW9Qcsshy6r18aJEM1RwJWyC6SKmBSMkytLAi9oKIuhhP1lTIvdAVbR1IckT_Fx2LNwFAo1boRZLcbmlvEcN8lFrzNW9fOwj7740Z3o84nB8qSiLpIS9ZTBm0Zt2Q3U_raTdFpsnd7OuXqLWtrcdgKxYet_8lmNKb_t04Qj2_BbEZGZPsRHJeTFlTg4nhuOPzM7d7XD5l2JNB9MH",
+      "enc": "Eb_YINy55I7vywS9rkg1d2z8QwHVGWUqG_P-k09WIyU",
+      "kind": "envelope",
+      "notify": "normal",
+      "prekey_id": "IEV9Sx9HQ37PteT63RXL6g",
+      "q": 18,
+      "retract_seq": null,
+      "sender_account": "c0edda83-59a2-e5cc-79f8-0cc9f6f286da",
+      "sender_device": "34c96a56-20cf-8612-e4dd-661d2617696a",
+      "seq": 42
+    },
+    {
+      "at": 1796342406000,
+      "commit": "D3BsYWluLmNvbW1pdC52MclIdNpy2U4vvXPh1aA_i8UCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAcDt2oNZouXMefgMyfbyhto0yWpWIM-GEuTdZh0mF2lqAAABoj5ZxAAAA3xEjBQOiqYV6gVY0ubcRREBhnYe6kJ0IWkjN-hAJl7ZgwHA7dqDWaLlzHn4DMn28obaAg",
+      "conversation_id": "c94874da-72d9-4e2f-bd73-e1d5a03f8bc5",
+      "kind": "commit",
+      "q": 19,
+      "seq": 1,
+      "sig": "ABBZSo9aDJfJOHdZSZdAFk3Yjtb9JUl80THKctKg7JkF2bG_z7egFbA2gqtvLR3HEshrNHxra0lQ9biajgfcCA"
+    },
+    {
+      "account_id": "c0edda83-59a2-e5cc-79f8-0cc9f6f286da",
+      "at": 1796342407000,
+      "kind": "device_list",
+      "list": {
+        "dl": "E3BsYWluLmRldmljZWxpc3QudjHA7dqDWaLlzHn4DMn28obag8TFdKJdZ_RqoSQY-nbYTD6E3pw2lm1qCAWLSrdLyoIAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABoj5ZxAABNMlqViDPhhLk3WYdJhdpasVd7IxNRBXTfOo7zUoyFEjOEE2d9WrXfcV3ex8Xvpu0AAAAAAAAAAE",
+        "sig": "A5bc3Gufo_aZuX0syHGwDJd5tkxleiAPJxlHpnLE5GAWUO2S7U7-dHaqrGRSlmQe72I0iFsbFIDd97oi4slHDg"
+      },
+      "q": 20
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+<!doctype html><meta charset=utf-8><title>Paiement</title>
+<form action="/commande/paiement" method="post">
+  <label for="c1">Titulaire de la carte</label><input id="c1" type="text" name="holder" data-expect="cardName">
+  <label for="c2">Numéro de carte</label><input id="c2" type="text" name="pan" inputmode="numeric" data-expect="cardNumber">
+  <label for="c3">Date d'expiration</label><input id="c3" type="text" name="dateexp" placeholder="MM/AA" maxlength="5" data-expect="cardExpiry">
+  <label for="c4">Cryptogramme visuel</label><input id="c4" type="text" name="crypto" maxlength="3" data-expect="cardCode">
+  <button>Payer 42,00 €</button>
+</form>

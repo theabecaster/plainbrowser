@@ -1,0 +1,45 @@
+# AI providers and their products (owner, 2026-12-10: "dont mention anythgin about or llm
+# provider in the UI as that cold change int he future"). No name below may appear in what the app
+# shows or ships, in its help, or in Plain Team's answers. Only the privacy policy names the
+# provider (docs/privacy.md, filled on the server).
+#
+# Read by scripts/provider-name-lint.py (check.sh --lint) and by Plain Team's answer check
+# (assist/check.go, embedded). One list, one file.
+#
+# [names]: one pattern per line, matched case-insensitively as a whole word (RE2 and Python
+# syntax). A comment after the pattern says what it is.
+# [words]: words that point at an outside AI without naming it (owner, 2026-12-10: "don't mention
+# an AI provider, it's just our own internal AI agent"). The app calls it Plain's AI. Same matching
+# as [names]; never allowed anywhere the lint scans, and never in an answer. The help's `keys:` and
+# `asks:` (what a person may type, never shown) are not scanned for these.
+# [allow]: lint exceptions only, never the answer check (which allows a name only when the
+# articles it answers from hold it). `<path> <Name>[,<Name>] | <reason>`, path from the repo root.
+
+[names]
+openai                        # OpenAI ("open AI Answers" is not it)
+chat ?gpt                     # ChatGPT
+gpt-[\w.]*                    # GPT followed by a dash (GPT-4o, GPT-)
+gpt ?\d[\w.]*                 # GPT followed by a digit (GPT4, GPT 5)
+anthropic                     # Anthropic
+claude                        # Claude
+gemini                        # Gemini
+mistral                       # Mistral
+llama[- ]?\d[\w.]*            # Llama with its version (Llama 3)
+meta llama                    # Meta Llama
+(?-i:LLaMA)                   # LLaMA. Plain "llama" is everyday Spanish ("se llama", "llama ahora").
+grok                          # Grok
+x\.?ai                        # xAI
+deep ?seek                    # DeepSeek
+cohere                        # Cohere
+perplexity                    # Perplexity
+
+[words]
+(?:ai|a\.i\.|llm|model) providers?   # "AI provider", "LLM provider", "model provider"
+proveedor(?:es)? de (?:ia|ai|llm|modelos?)   # the same in Spanish
+
+[allow]
+Packages/PlainKit/Sources/BrowserCore/SearchEngine.swift ChatGPT,Perplexity | search engines the person picks in Settings › Search Engine, not Plain Team's AI
+docs/help/search-engine.md ChatGPT,Perplexity | the search engine list, as Settings › Search Engine shows it
+docs/help/system-strings.txt ChatGPT | the search engine list's names, for the help lint's rule 3
+Packages/PlainKit/Sources/FeatureUI/Resources/help.json ChatGPT,Perplexity | compiled from docs/help/search-engine.md
+tools/plain-friends/help/help-dev.json ChatGPT,Perplexity | compiled from docs/help/search-engine.md

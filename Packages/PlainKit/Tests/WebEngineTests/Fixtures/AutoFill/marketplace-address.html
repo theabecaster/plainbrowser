@@ -1,0 +1,20 @@
+<!doctype html><meta charset=utf-8><title>Add a new address</title>
+<form method="post" action="/a/addresses/add">
+  <span><label for="address-ui-widgets-countryCode-dropdown">Country/Region</label>
+  <select name="address-ui-widgets-countryCode" id="address-ui-widgets-countryCode-dropdown" data-expect="country"><option value="US">United States</option><option value="CA">Canada</option><option value="MX">Mexico</option></select></span>
+  <label for="address-ui-widgets-enterAddressFullName">Full name (First and Last name)</label>
+  <input type="text" id="address-ui-widgets-enterAddressFullName" name="address-ui-widgets-enterAddressFullName" maxlength="50" data-expect="name">
+  <label for="address-ui-widgets-enterAddressPhoneNumber">Phone number</label>
+  <input type="text" id="address-ui-widgets-enterAddressPhoneNumber" name="address-ui-widgets-enterAddressPhoneNumber" maxlength="20" data-expect="phone">
+  <label for="address-ui-widgets-enterAddressLine1">Address</label>
+  <input type="text" id="address-ui-widgets-enterAddressLine1" name="address-ui-widgets-enterAddressLine1" placeholder="Street address or P.O. Box" maxlength="60" data-expect="line1">
+  <input type="text" id="address-ui-widgets-enterAddressLine2" name="address-ui-widgets-enterAddressLine2" placeholder="Apt, suite, unit, building, floor, etc." maxlength="60" data-expect="line2">
+  <label for="address-ui-widgets-enterAddressCity">City</label>
+  <input type="text" id="address-ui-widgets-enterAddressCity" name="address-ui-widgets-enterAddressCity" maxlength="50" data-expect="city">
+  <label for="address-ui-widgets-enterAddressStateOrRegion-dropdown">State</label>
+  <select name="address-ui-widgets-enterAddressStateOrRegion" id="address-ui-widgets-enterAddressStateOrRegion-dropdown" data-expect="state"><option value="">Select</option><option value="AL">Alabama</option><option value="CA">California</option></select>
+  <label for="address-ui-widgets-enterAddressPostalCode">ZIP Code</label>
+  <input type="text" id="address-ui-widgets-enterAddressPostalCode" name="address-ui-widgets-enterAddressPostalCode" maxlength="20" data-expect="postalCode">
+  <input type="checkbox" name="address-ui-widgets-use-as-my-default" data-expect="-">
+  <input type="submit" value="Add address">
+</form>

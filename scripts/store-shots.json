@@ -1,0 +1,14 @@
+{
+  "_": "App Store screenshot copy, one headline per shot, in the order App Store Connect shows them; *word* gets the coral underline. scripts/store-shots.sh frames the captures of PlainUITests/StoreShotsTests with these. Short, plain, true for the app as it is (docs/app-store-submission.md).",
+  "shots": [
+    { "id": "store-1-browse",    "headline": "The web, *plainly*." },
+    { "id": "store-2-blocking",  "headline": "Blocks ads\nand *trackers*." },
+    { "id": "store-4-chat",      "headline": "Chat with *friends*,\nend-to-end encrypted." },
+    { "id": "store-3-reader",    "headline": "The *article*,\nnot the clutter." },
+    { "id": "store-5-messages",  "headline": "*Messages*,\nright in your browser." },
+    { "id": "store-9-friends",   "headline": "Add friends by username\nor *nearby*." },
+    { "id": "store-7-private",   "headline": "Private tabs,\nkept out of *history*." },
+    { "id": "store-8-split",     "headline": "Two pages,\nside by *side*." },
+    { "id": "store-6-tabs",      "headline": "Every tab,\none *tap* away." }
+  ]
+}

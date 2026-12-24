@@ -32,6 +32,8 @@ nonisolated struct SplashUniforms {
     var back3: SIMD4<Float>
     /// The rim's shadow color on the sheet.
     var shadeColor: SIMD4<Float>
+    /// The paper's grain: where its tile starts, tiles per point, and its strength.
+    var grain: SIMD4<Float>
 }
 
 /// The dive's choreography, in seconds after it starts. Pure math: no Metal, no views.
@@ -72,6 +74,8 @@ nonisolated struct SplashTimeline: Sendable {
 
     let layout: SplashLayout
     let theme: SplashTheme
+    /// The field has the paper's grain.
+    var textured = false
 
     /// The zoom at `t`. Zooming reads as constant speed when the scale moves evenly in log space,
     /// so the exponent eases (smoothstep): the opening grows gently, rushes through the screen's
@@ -143,7 +147,11 @@ nonisolated struct SplashTimeline: Sendable {
             depth: SIMD4(Self.depthOffset.x, Self.depthOffset.y, Self.depthBlur, opening),
             lip: SIMD4(outer, Self.lipShadow * amount, max(rolled, 0.001), 0),
             back0: color(theme.curl[0]), back1: color(theme.curl[1]), back2: color(theme.curl[2]), back3: color(theme.curl[3]),
-            shadeColor: color(theme.flapShade)
+            shadeColor: color(theme.flapShade),
+            // Fixed to the sheet. As the camera goes in a grain grows from a fibre to a stain, so it
+            // clears before it is a few pixels wide.
+            grain: SIMD4(Float(layout.markRect.minX), Float(layout.markRect.minY), Float(layout.scale) / Float(SplashGrain.side),
+                         textured ? 1 - Float(Self.smooth((Double(zoom) - 1.2) / 2.3)) : 0)
         )
     }
 }
@@ -281,9 +289,83 @@ nonisolated enum SplashFold {
     }
 }
 
+/// The mark straining up under its paper before it breaks through (owner: "it should make it feel like
+/// crumbling paper and then the burst"). One table for the hand and the eye: every grain is a dry crackle
+/// and one uneven step up, a stronger grain a higher one, so the two cannot drift apart. Set by hand and
+/// the same at every launch. Seconds from the press's start.
+nonisolated enum SplashPress {
+    typealias Grain = (time: Double, intensity: Double, sharpness: Double)
+
+    // To tune the crackle, change these. Gaps of 12 to 45 ms, closer and stronger toward the end.
+    static let grains: [Grain] = [
+        (0.000, 0.17, 0.95),
+        (0.043, 0.22, 0.70),
+        (0.071, 0.15, 1.00),
+        (0.112, 0.27, 0.80),
+        (0.137, 0.20, 0.65),
+        (0.168, 0.31, 0.92),
+        (0.186, 0.24, 0.75),
+        (0.214, 0.35, 1.00),
+        (0.231, 0.28, 0.72),
+        (0.255, 0.39, 0.88),
+        (0.268, 0.33, 0.62),
+        (0.288, 0.42, 0.97),
+        (0.300, 0.45, 0.80),
+    ]
+    /// Silence before the mark breaks free, so the hand hears the crackle stop, then the hit.
+    static let gap = 0.05
+    /// Breaking free: the strongest so far, fuller and duller than the grains. Then lying down.
+    static let burst = (intensity: 0.9, sharpness: 0.45)
+    static let settle = (intensity: 0.4, sharpness: 0.25)
+
+    /// From the first grain to the burst.
+    static let length = grains[grains.count - 1].time + gap
+
+    /// A step is taken in one frame at 120 Hz, then the paper gives back this much of it.
+    private static let snap = 1.0 / 120, slips = 0.35, slipTime = 0.03
+
+    /// How far the paper has given, 0 to about 1: up with every grain, a little back after it.
+    static func strain(at t: Double) -> Double {
+        guard t > 0 else { return 0 }
+        let whole = grains.reduce(0) { $0 + $1.intensity }
+        var level = 0.0, reached = 0.0
+        for (i, grain) in grains.enumerated() where t > grain.time {
+            let until = i + 1 < grains.count ? min(t, grains[i + 1].time) : t
+            let step = grain.intensity / whole, passed = until - grain.time
+            reached += step
+            level += (reached - level) * min(passed / snap, 1)
+            level -= slips * step * min(max((passed - snap) / slipTime, 0), 1)
+        }
+        return level
+    }
+
+    /// How sharply the paper moves now, 0 to 1: there with a grain, as strong as it, and gone in 35 ms.
+    static func flinch(at t: Double) -> Double {
+        grains.reduce(0) { most, grain in
+            guard t > grain.time else { return most }
+            return max(most, grain.intensity / 0.45 * min((t - grain.time) / snap, 1) * (1 - min(max((t - grain.time - snap) / 0.035, 0), 1)))
+        }
+    }
+}
+
 /// What is felt with the fold and the dive (docs/decisions.md, "Launch splash: the fold first").
 /// Times are from each animation's own start, on its own clock, so feel and sight match.
 nonisolated enum SplashHaptics {
+    /// The paper crackling as the mark strains under it (`SplashPress`). Whole or not at all: an engine
+    /// that is late starts with the burst, not with the end of a crackle.
+    static func press(slow k: Double = 1) -> HapticCue {
+        HapticCue("splashPress", taps: SplashPress.grains.map { .init(time: $0.time * k, intensity: $0.intensity, sharpness: $0.sharpness) }, whole: true)
+    }
+
+    /// The mark breaking free, and lying down. From the press's start, as `press`.
+    static func burst(slow k: Double = 1) -> HapticCue {
+        let burst = SplashPress.burst, settle = SplashPress.settle
+        return HapticCue("splashBurst", taps: [
+            .init(time: SplashPress.length * k, intensity: burst.intensity, sharpness: burst.sharpness),
+            .init(time: SplashRise.duration * k, intensity: settle.intensity, sharpness: settle.sharpness),
+        ])
+    }
+
     /// One crisp tap as the corner lands.
     static func fold(slow k: Double = 1) -> HapticCue {
         let tap = FixedChoices.splashFoldHaptic

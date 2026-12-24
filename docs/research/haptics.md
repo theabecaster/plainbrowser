@@ -810,3 +810,28 @@ merged. Where the code had moved on:
 | Back over the point | `.selection` | the crossing back | tick | same | in-app-notices |
 | Let go, updated in place, leaves by itself | none | | | | in-app-notices |
 | Flicked off before the point | `.close` | the release, as it peels off | soft | `InAppNoticeCard` `peeled` | in-app-notices |
+
+### The start screen and the paper (2026-12-23, start-relief)
+
+| Interaction | Haptic | Moment | Feel | Reduce Motion | Lane |
+|---|---|---|---|---|---|
+| Search opens over the start screen | `HapticFigure` "startIn", one tap | 0.058 s in, as the shortcuts' color is half gone | soft 0.45 | none: it goes with the motion | start-relief |
+| Search closes | `HapticFigure` "startOut", one tap | 0.290 s in, as the shortcuts' color breaks through | light 0.50 | none | start-relief |
+| A new tab's start screen is made | `HapticFigure` "startMade", two taps | 0.256 s, the mark; 0.464 s, the shortcuts | soft 0.45; light 0.50 | none | start-relief |
+
+The same in private. A motion turned back cancels what it had not played. The times are computed from
+the motion's own constants (`StartReliefMotion.felt`).
+
+### The opening's imprint (2026-12-23, launch-relief)
+
+| Interaction | Haptic | Moment | Feel | Reduce Motion | Lane |
+|---|---|---|---|---|---|
+| The mark strains at the icon's paper | `SplashHaptics.press`, 13 grains (`SplashPress.grains`), Core Haptics like the fold and dive after it | each on one small step the paper gives, over 0.300 s, 12 to 45 ms apart | 0.15 to 0.45, sharp (0.62 to 1.0), denser and stronger to the end | none: no rise | launch-relief |
+| It breaks free and lies down | `SplashHaptics.burst`, two taps | 0.050 s after the last grain; 0.250 s later | 0.90 (sharpness 0.45); 0.40 (0.25) | none: no rise | launch-relief |
+
+**Exception:** the crackle breaks the limits of three taps and 60 ms between taps. It is a texture, not a
+row of signals, it plays once per cold launch on Core Haptics (`HapticCuePlayer`) and not on the system's
+generators, and the owner asked for the feel of crumpling paper (2026-12-23). Nothing else may.
+
+The fold's tap and the dive's build-up are untouched and follow on their own motions' clocks, so all of
+them come later together, by the rise's length. A touch stops what has not played.

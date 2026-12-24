@@ -489,7 +489,7 @@ Site Comments and Messages. Never a second one.
   | `nothingThere` | soft impact, 0.5, at most once a second | instant refusal, nothing to do | Return in an empty field, a swipe with nowhere to go, Find with no matches |
 
   Rules:
-  1. A haptic marks a moment, not a tap. A button whose result is on screen (Back, Tabs, Reload, Share, Done, a sheet opening) plays nothing. The exception is Plain's signature motions, felt as well as seen (owner, 2026-12-22): a round button turning on or off (`OnCircle`: `tap`, then `selection`), private's fold in and out, and the profiles' turn. One tap uses `Haptic`; two or three are a `HapticFigure` on the motion's own moments: the system's generators, so System Haptics rules them, and the gates of every other kind; at most three taps, never two figures at once.
+  1. A haptic marks a moment, not a tap. A button whose result is on screen (Back, Tabs, Reload, Share, Done, a sheet opening) plays nothing. The exception is Plain's signature motions, felt as well as seen (owner, 2026-12-22): a round button turning on or off (`OnCircle`: `tap`, then `selection`), private's fold in and out, and the profiles' turn. One tap uses `Haptic`; two or three are a `HapticFigure` on the motion's own moments: the system's generators, so System Haptics rules them, and the gates of every other kind; at most three taps, never two figures at once. The launch splash is outside this: it plays on Core Haptics (`HapticCuePlayer`), and its paper crackle (`SplashPress`, 13 grains in 0.3 s) is a texture, the one exception to the three taps and to rule 10's 60 ms (owner, 2026-12-23).
   2. Outcomes after a wait, or invisible ones, get `success` or `failed`. Instant visible outcomes get nothing.
   3. One haptic per gesture outcome. A threshold announced while the finger was down makes the release silent; a flick that commits without arming plays once, as the spring starts.
   4. Thresholds play both ways: `threshold` crossing in, `selection` crossing back, with 10 pt of hysteresis (`ThresholdLatch`, `FixedChoices.hapticThresholdHysteresis`).
@@ -502,6 +502,7 @@ Site Comments and Messages. Never a second one.
   11. iOS mutes haptics while the microphone or camera records, and Plain keeps it that way. One exception: Dictate's nudge, let through for that one tap (`FixedChoices.dictationHapticWindow`).
   12. A new haptic adds a row to the inventory in docs/research/haptics.md, and its check to docs/research/haptics-checklist.md (the lead's reference for the final device pass, not a list for the owner).
   13. The intro's haptic music (docs/research/intro-haptics.md) is not a UI haptic and never stands in for one: it is the soundtrack felt, always softer than the lightest UI haptic, quiet for 180 ms after any of them (`Haptic.observe`), and the one place with a control of Plain's: the music glyph (`MusicToggle`: `speaker.wave.2` or `speaker.slash`, VoiceOver "Music", On or Off) turns the music and the haptic music off and on together. It sits immediately before Skip on the intro and the update intros and in Passport's header. On at every launch, never saved, hidden where it cannot change what is heard or felt.
+  14. The start screen's taps (in, back, a new tab made) are part of its paper motion: they play only where it plays, and never beside another figure (docs/research/haptics.md).
 
 ## Wording
 

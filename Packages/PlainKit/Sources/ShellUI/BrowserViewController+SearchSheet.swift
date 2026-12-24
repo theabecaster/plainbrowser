@@ -53,6 +53,11 @@ final class SearchSheetUIState: NSObject, UIGestureRecognizerDelegate {
     var morphInterval: OSSignpostIntervalState?
     /// A release's velocity (progress per second) for the close it started.
     var releaseVelocity: CGFloat?
+    /// A new tab's start screen waits to be made with the first frame that shows it; the sheet comes
+    /// `FixedChoices.newTabSheetDelay` after that (`+StartMaking`).
+    var waitsForMaking = false
+    /// The sheet starts no sooner than this (media time), unless it is asked for (`bringSheetNow`).
+    var notBefore: TimeInterval?
     /// Counts Reduce Motion crossfades, so only the newest one finishes a close.
     var crossfades = 0
     /// A touch began on an editable text input in the visible side pane while the search sheet was
@@ -153,6 +158,9 @@ extension BrowserViewController {
     /// Shrinks the sheet back into the pill, then gives the pill back to the resting layout.
     func closeSearchSheet(animated: Bool) {
         let ui = sheetUI
+        // Closed before the first frame: a new tab's start screen is made without its sheet.
+        makeStartScreenNow()
+        ui.notBefore = nil
         sheet.isUserInteractionEnabled = false
         // A finger still on the sheet no longer moves it: the close owns the motion now.
         if let interval = ui.dragInterval {
@@ -203,6 +211,7 @@ extension BrowserViewController {
         guard animated, view.window != nil else {
             ui.driver.jump(to: target)
             applyFocusProgress(target)
+            if target == 1 { tabsUI.start.sinkAtOnce() }
             finish()
             return
         }
@@ -224,10 +233,13 @@ extension BrowserViewController {
         }
         // From rest it starts with the keyboard (`startHeldSheet`); turned around, or with a keyboard
         // up, it goes at once.
-        let held = target == 1 && ui.driver.value == 0 && !sheet.keyboardIsUp
+        let held = target == 1 && ui.driver.value == 0 && (!sheet.keyboardIsUp || ui.waitsForMaking)
         ui.driver.animate(to: target, velocity: velocity, held: held, in: view, onFrame: { [weak self] progress in
             guard let self else { return }
-            if self.sheetUI.driver.isHeld { return self.startHeldSheet(after: Motion.searchSheetLongestWait) }
+            if self.sheetUI.driver.isHeld {
+                self.makeStartScreenNow()
+                return self.startHeldSheet(after: Motion.searchSheetLongestWait)
+            }
             // The render server draws the frames; the last one hands the views back.
             guard !self.sheetUI.driver.isRunning else { return }
             self.endSheetMotion()
@@ -244,9 +256,10 @@ extension BrowserViewController {
     /// first frame after the tap. The render server gets it with its start time, so nothing the
     /// main thread does next can put it off.
     func startHeldSheet(after delay: TimeInterval = 0) {
-        let driver = sheetUI.driver
-        guard driver.isRunning, driver.isHeld || driver.startsAt > CACurrentMediaTime() else { return }
-        driver.release(after: delay)
+        let driver = sheetUI.driver, now = CACurrentMediaTime()
+        // A new tab's start screen is made first, and its first frame says when.
+        guard !sheetUI.waitsForMaking, driver.isRunning, driver.isHeld || driver.startsAt > now else { return }
+        driver.release(after: max(delay, (sheetUI.notBefore ?? now) - now))
         playSheetMotion()
     }
 
@@ -267,6 +280,8 @@ extension BrowserViewController {
         }
         // Inside someone else's animation (the keyboard's) the places read here are not to animate.
         if UIView.inheritedAnimationDuration > 0 { UIView.performWithoutAnimation(play) } else { play() }
+        // The start screen goes into the paper with the sheet's own start.
+        if target == 1 { tabsUI.start.sink(at: start) }
         // The glass's inside is UIKit's: its animator plays the same spring from the same moment.
         if let motion = ui.driver.timing(from: start) {
             let rest = ui.rest ?? ui.open
@@ -612,6 +627,8 @@ extension BrowserViewController {
     /// The sheet was asked to close without going anywhere.
     func dismissSearchSheet(_ how: SearchSheet.Dismissal) {
         guard isEditingAddress else { return }
+        // A tap on a new tab whose sheet is still to come asks for the sheet.
+        if how == .outside, bringSheetNow() { return }
         // Any explicit dismissal consumes a pending pane touch so its lift cannot emit a second
         // signpost for the same close.
         clearPendingPaneTouch()
@@ -655,6 +672,7 @@ extension BrowserViewController {
             )
             ui.driver.jump(to: progress)
             applyFocusProgress(progress)
+            tabsUI.start.uncover(1 - min(max(progress, 0), 1))
         case .ended, .cancelled, .failed:
             guard let interval = ui.dragInterval, isEditingAddress else { return }
             ui.dragInterval = nil
@@ -710,6 +728,7 @@ extension BrowserViewController {
         let dictation = focusUI.dictation
         dictation.onChange = { [weak self] in
             guard let self else { return }
+            if focusUI.dictation.isListening { bringSheetNow() }
             updateFieldAccessory()
             // The field is in use: the default-browser ask gives way, as to typing.
             if focusUI.dictation.isListening { dropDefaultAskRow() }

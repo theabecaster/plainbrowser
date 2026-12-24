@@ -16067,6 +16067,18 @@
      "text": "A split opened from its card shows its pictures while its pages load, not blank halves."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "first-launch-intro",
+     "text": "The opening animation's vibrations are stronger, and you feel them while music or a podcast plays."
+    }
+   ]
   }
  ]
 }

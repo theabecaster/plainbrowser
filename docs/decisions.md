@@ -21419,6 +21419,18 @@ The owner: "that whole UX needs to be reviewed", receiving included.
   9. The export can't go on in the background at all: iOS takes the encoder.
   10. Worth it only for long uploads on slow networks. First step if wanted: 4 and 6, on the server.
 
+## The joins around the viewer and the keyboard (2026-12-24, viewer-joins)
+
+- **The viewer is presented by a transition when the keyboard is up.** UIKit takes the keyboard away in
+  one frame with a presentation that is not animated, whatever the chat asked of it first. Seven ways were filmed; only an
+  animated presentation lets it slide. The transition itself does nothing but say its length: the zoom stays the
+  viewer's own, so it starts as early as before.
+  On a phone on its side and on an open Duo UIKit still cuts it (docs/polish-backlog.md).
+- **The surface that played flies back, never a copy.** A copy of the frame would be a decode as the
+  viewer closes. A video in picture in picture, or on a TV, has no frame here: its still flies, as before.
+- **On its side with a tray and the keyboard, the history still has no room.** The rows go under the
+  header with the keyboard's rise, as a picture: the list itself has no height to draw them in.
+
 ## Return, and the start screen's card: what the main thread does (2026-12-24, lane `perf-submit`)
 
 Measured on the test iPhone (docs/perf-log.md, same title). Nothing a person sees was changed.
@@ -21440,3 +21452,4 @@ Measured on the test iPhone (docs/perf-log.md, same title). Nothing a person see
 - **Not taken:** drawing the card at a smaller size (the zoom lands on this picture at full size), and
   leaving out the second layout of `measureRestingPill` (the sheet's close is played from the open layout).
 - **What is left of Return's turn** is mostly the system's: about 20 ms of the keyboard letting go.
+||||||| fb5826666

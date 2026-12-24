@@ -702,8 +702,8 @@ Kept for the record, not to pick up: nothing here can be done with what the plat
   system's text size as the image is made, not from the button. Fix: a point size from the capped traits,
   as `SidePanePicker` does, set again when the text size changes. Proof:
   build/duo-centering-proof/b2/review-side-pane-split.png, the middle row.
-- **A photo or a video opened with the keyboard up: the keyboard is gone in one frame** (media-send-feel film,
-  2026-12-23, open; a sent picture and a pick in the tray alike): the picture flies from where it stood, but the
-  keyboard under it does not slide. Look at how the viewer's presentation takes the first responder away.
-- **A playing video that closes goes back to its first picture in one frame** (the same film, open; sent and in the
-  tray alike): the zoom back uses the still, not the frame that was playing.
+- **A photo or a video opened with the keyboard up, on a phone on its side or an open Duo: the keyboard still goes in
+  one frame** (viewer-joins films, 2026-12-24, open; upright it slides since that lane): the chat and the field do slide.
+  Tried without effect on the Duo: the transition ending late (0.3 and 0.6 s), no `endEditing` of our own. On its side
+  only: the viewer's preferred and supported orientations, and a picture of the whole screen slid under the viewer
+  in the keyboard's place (it showed no keyboard). On the Duo the picture is not proven either way.

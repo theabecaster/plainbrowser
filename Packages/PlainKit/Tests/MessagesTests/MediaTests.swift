@@ -279,7 +279,7 @@ import UniformTypeIdentifiers
 
     /// Plain leaves the screen and iOS takes the encoder, more often than the ladder has steps: the
     /// video waits, is made again each time Plain is back, and is never "Not Delivered" for it.
-    @Test func anExportCutShortByLeavingWaitsForTheReturn() async throws {
+    @Test(.timeLimit(.minutes(2))) func anExportCutShortByLeavingWaitsForTheReturn() async throws {
         let pair = try await Pair.make()
         let picks = Picks()
         try await introduce(pair)
@@ -333,7 +333,7 @@ import UniformTypeIdentifiers
 
     /// Videos over the size that loads anywhere: by themselves only while their chat is open on a
     /// network that costs nothing, the newest few, and no longer than the chat is open.
-    @Test func anOpenChatLoadsItsNewestLargeVideos() async throws {
+    @Test(.timeLimit(.minutes(4))) func anOpenChatLoadsItsNewestLargeVideos() async throws {
         let pair = try await Pair.make()
         let picks = Picks()
         try await introduce(pair)

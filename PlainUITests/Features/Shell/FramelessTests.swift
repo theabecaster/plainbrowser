@@ -100,7 +100,7 @@ final class FramelessTests: XCTestCase {
     /// Only a clean tap on the bottom edge is the way back: a scroll that begins there, a long press
     /// and a swipe along it leave Plain frameless, and one tap after them brings the bar back.
     func testOnlyATapOnTheEdgeComesBack() throws {
-        let app = try launch("/long", heading: "Long Read", ["-PlainTestHardwareKeyboard"])
+        let app = try launch()
         enter(app)
         pause(1.5)
         let window = app.windows.firstMatch
@@ -124,6 +124,11 @@ final class FramelessTests: XCTestCase {
         pause(0.5)
         edge(0.4).tap()
         XCTAssertTrue(waitUntil(timeout: 2) { self.barShows(app) }, "the first tap brings the bar back")
+    }
+
+    /// Its own test: a simulator that delivers no keys skips it, and not the edge's checks above.
+    func testEscapeAndANewTabEndIt() throws {
+        let app = try launch("/long", heading: "Long Read", ["-PlainTestHardwareKeyboard"])
         enter(app)
         try app.typeKeyReachingPlain(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
         XCTAssertTrue(app.waitForNote("framelessEnded.escape", after: 0, timeout: 2), "and so does Escape")

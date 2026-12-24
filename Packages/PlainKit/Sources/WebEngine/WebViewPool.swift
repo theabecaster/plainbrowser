@@ -1354,7 +1354,6 @@ public final class WebViewPool {
         slot.userLoadsWaiting += 1
         slot.whenRestored { [weak slot, weak tab] webView in
             slot?.userLoadsWaiting -= 1
-            slot?.stop.newLoadAsked()
             // The user's own load in a tab whose saved file could not be read (D7).
             if slot?.savedStateUnreadable == true { slot?.savedStateUserLoad = true }
             let held = slot?.holdsForm == true
@@ -1362,6 +1361,11 @@ public final class WebViewPool {
             let granted = held && slot?.settlesHeldPage != true
             if granted { slot?.userFormLoads += 1 }
             if work(webView) {
+                // Only now: a command that starts nothing leaves a Stop to finish its own way.
+                if let slot, slot.stop.isShown {
+                    slot.stop.newLoadAsked()
+                    if let url = webView.url { tab?.set(\.url, url) }
+                }
                 if !held || granted { tab?.set(\.isAwaitingResubmit, false) }
             } else if granted, let slot, slot.userFormLoads > 0 {
                 // Nothing started (a history pick whose entry is gone): its OK is taken back.
@@ -1621,6 +1625,7 @@ public final class WebViewPool {
     private func keepCommittedState(of slot: Slot, interactionState: Data? = nil) {
         // No address: no page (a fresh tab, or its process died). The web view's state stands.
         if interactionState == nil { keptStateReads += 1 }
+        slot.shownURL = slot.webView.url
         slot.committed = slot.webView.url.map { ($0, interactionState ?? slot.webView.interactionState as? Data) }
         slot.committedIsSaved = false
     }
@@ -1631,12 +1636,14 @@ public final class WebViewPool {
     /// whole back-forward list on the main thread). Until then the kept page, address and
     /// history together, is the one before the moves.
     func pageMovedWithinDocument(_ slot: Slot) {
+        slot.shownURL = slot.webView.url
         scheduleSave(slot)
     }
 
     func navigationBecameProvisional(_ slot: Slot, _ navigation: WKNavigation?) {
         slot.isNavigationProvisional = true
         slot.provisionalNavigation = navigation
+        slot.startedNavigationCount = slot.tab?.navigationCount ?? 0
         // The tab's record keeps the page until the commit (`Tab.savedURL`). A tab with no page
         // yet has nothing to keep.
         if let committed = slot.committed, let tab = slot.tab, !tab.showsPostFrame {
@@ -2555,6 +2562,16 @@ extension WebViewPool {
         /// is saved in place of the web view's state while a navigation is provisional
         /// (`currentState`). Nil until the tab has a page.
         var committed: (url: URL, interactionState: Data?)?
+        /// The address of the page on screen, its own moves (`pushState`) counted at once: what Stop
+        /// goes back to. `committed` keeps address and history together, so it follows later.
+        var shownURL: URL?
+        /// `Tab.navigationCount` when the last navigation started.
+        var startedNavigationCount = 0
+        /// Whether another main-frame navigation was decided or started after `navigation`.
+        func hasNewerNavigation(than navigation: WKNavigation?) -> Bool {
+            if let navigation, let current = provisionalNavigation, current !== navigation { return true }
+            return tab.map { $0.navigationCount != startedNavigationCount } ?? false
+        }
         /// The tab's file holds `committed`.
         var committedIsSaved = false
         /// `isLoading` too, so a navigation WebKit never reported the end of (a WebContent
@@ -2931,6 +2948,9 @@ extension WebViewPool {
                         self?.tab?.set(\.isLoading, webView.isLoading)
                         if !webView.isLoading {
                             if self?.stop.wayOutURL == nil { self?.stop.ended() }
+                            // The page may have moved while it loaded.
+                            if let self, !self.isNavigationProvisional, self.warmUpNavigation == nil, self.tab != nil,
+                               webView.url == webView.backForwardList.currentItem?.url { self.shownURL = webView.url }
                             self?.reportVisit()
                             self?.loadDidEnd()
                         }

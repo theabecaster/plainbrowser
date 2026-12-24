@@ -85,7 +85,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             decisionHandler(.allow, preferences)
             return
         }
-        pool.slot(for: tab)?.stop.newLoadAsked()
+        pool.slot(for: tab)?.stop.loadDecided(url)
         // A form's result waiting for the user (a restore answered Don't Send, a page whose process
         // ended) never sends a form on its own: WebKit loads the history item when the page's
         // process comes up (measured 2026-12-10: after a Don't Send, 40 times in 40). Only a load
@@ -316,8 +316,9 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         restorePageStyle(webView)
         let error = error as NSError
         if let tab, let pool, let slot = pool.slot(for: tab) {
-            // A form sent that never committed (failed, or a download) marks no later document.
-            slot.pendingNavigationIsFormSubmission = false
+            // A form sent that never committed (failed, or a download) marks no later document. The
+            // late end of the load before it says nothing about the form.
+            if !slot.hasNewerNavigation(than: navigation) { slot.pendingNavigationIsFormSubmission = false }
             pool.navigationLeftProvisional(slot, navigation)
             pool.appLinkNavigationEnded(navigation, in: slot, committed: false)
             pool.contentModeDidFail(slot, navigation: navigation)

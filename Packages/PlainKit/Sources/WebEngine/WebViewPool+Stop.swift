@@ -11,10 +11,16 @@ import WebKit
     private(set) var wayOutURL: URL?
     var wayOut: WKNavigation?
     private var check: Task<Void, Never>?
+    /// The stopped load's address, when its start was still to come.
+    private var unstartedURL: URL?
+    /// Another load was asked for since: the next start is that one's, not the stopped load's own.
+    private(set) var isSuperseded = false
 
-    mutating func asked(check: Task<Void, Never>?) {
+    mutating func asked(unstartedURL: URL?, check: Task<Void, Never>) {
         self.check?.cancel()
         self.check = check
+        self.unstartedURL = unstartedURL
+        isSuperseded = false
         isShown = true
     }
 
@@ -25,6 +31,13 @@ import WebKit
         check = nil
         wayOut = nil
         wayOutURL = nil
+        unstartedURL = nil
+        isSuperseded = true
+    }
+
+    /// A main-frame load is being decided: a new one, unless it is the stopped load's own, decided late.
+    mutating func loadDecided(_ url: URL) {
+        if unstartedURL == nil || unstartedURL != url { newLoadAsked() }
     }
 
     mutating func ended() {
@@ -50,22 +63,24 @@ extension WebViewPool {
     /// Stop was tapped, and the web view told. What the tab shows ends here, whatever WebKit does.
     func stopAsked(in tab: Tab) {
         guard let slot = slot(for: tab), !tab.showsPostFrame, slot.webView.isLoading else { return }
+        slot.stop.asked(
+            unstartedURL: slot.isNavigationProvisional ? nil : slot.webView.url,
+            check: Task { [weak self, weak slot] in
+                try? await Task.sleep(for: EngineChoices.stopSettle)
+                guard !Task.isCancelled, let self, let slot else { return }
+                self.stopDidNotEnd(slot)
+            }
+        )
         // The page on its way has not begun: the tab is back on the one still on screen.
-        let page = slot.committed?.url
-        slot.stop.asked(check: !slot.isNavigationProvisional ? nil : Task { [weak self, weak slot] in
-            try? await Task.sleep(for: EngineChoices.stopSettle)
-            guard !Task.isCancelled, let self, let slot else { return }
-            self.stopDidNotEnd(slot, page: page)
-        })
-        if slot.isNavigationProvisional, let page { tab.set(\.url, page) }
+        if slot.hasPageOnItsWay, let page = slot.shownURL { tab.set(\.url, page) }
         tab.set(\.isLoading, false)
     }
 
     /// WebKit still says it is loading: its process for the page on its way is gone.
-    private func stopDidNotEnd(_ slot: Slot, page: URL?) {
+    private func stopDidNotEnd(_ slot: Slot) {
         guard let tab = slot.tab, slots[tab.id] === slot, !slot.isDiscarding, !tab.showsPostFrame,
-              slot.stop.isShown, slot.isNavigationProvisional, slot.webView.isLoading else { return }
-        guard let page else {
+              slot.stop.isShown, slot.hasPageOnItsWay, slot.webView.isLoading else { return }
+        guard let page = slot.shownURL else {
             // Never had a page: back to Start. A restored tab keeps its address, for Reload.
             if slot.webView.backForwardList.currentItem == nil { tab.set(\.url, nil) }
             return
@@ -90,6 +105,11 @@ extension WebViewPool {
     func loadStarted(_ slot: Slot, _ navigation: WKNavigation?) {
         if let wayOut = slot.stop.wayOut, wayOut === navigation { return slot.webView.stopLoading() }
         guard slot.stop.isShown, let tab = slot.tab else { return }
+        // Stop came before the load's own start: that start changes nothing the person sees.
+        if !slot.stop.isSuperseded {
+            slot.webView.stopLoading()
+            return stopAsked(in: tab)
+        }
         slot.stop.ended()
         guard !tab.showsPostFrame else { return }
         if let url = slot.webView.url { tab.set(\.url, url) }
@@ -104,6 +124,13 @@ extension WebViewPool {
         slot.stop.ended()
         guard let tab = slot.tab, !tab.showsPostFrame, let url = slot.webView.url else { return }
         tab.set(\.url, url)
+    }
+}
+
+extension WebViewPool.Slot {
+    /// A page has been asked for and has not begun, its start told or not.
+    var hasPageOnItsWay: Bool {
+        isNavigationProvisional || (webView.url != shownURL && webView.url != webView.backForwardList.currentItem?.url)
     }
 }
 #endif

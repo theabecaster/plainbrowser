@@ -161,6 +161,77 @@ struct StopTests {
         if next != .close { #expect(!tab.isLoading) }
     }
 
+    /// Stop in the same turn as the load, before WebKit has said that it started.
+    @Test func aStopBeforeTheStartStands() async throws {
+        let harness = try await Self.harness()
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/field", in: tab)
+        _ = try await harness.evaluate("document.getElementById('t').value = 'typed'; 0", in: tab)
+        let webView = try #require(harness.pool.existingWebView(for: tab))
+        tab.load(Self.slowElsewhere(harness))
+        tab.stopLoading()
+        var loading = tab.isLoading
+        let end = ContinuousClock.now + EngineChoices.stopSettle * 2
+        try await waitUntil("WebKit is done") {
+            loading = loading || tab.isLoading
+            return ContinuousClock.now > end && !webView.isLoading
+        }
+        #expect(!loading)
+        #expect(tab.url == harness.server.url("/field"))
+        #expect(try await harness.evaluate("document.getElementById('t').value", in: tab) as? String == "typed")
+        try await harness.load("/b", in: tab)
+    }
+
+    /// The page moved within itself just before: Stop goes back to where it was, not to before.
+    @Test func aStopGoesBackToThePagesOwnMove() async throws {
+        let harness = try await Self.harness()
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/field", in: tab)
+        let moved = harness.server.url("/moved")
+        _ = try await harness.evaluate("window.marker = 1; history.pushState(null, '', '/moved'); 0", in: tab)
+        try await waitUntil("moved") { tab.url == moved }
+        let webView = try await Self.hang(harness, tab)
+        tab.stopLoading()
+        #expect(tab.url == moved)
+        try await waitUntil("WebKit let go") { !webView.isLoading }
+        #expect(tab.url == moved)
+        #expect(try await harness.evaluate("window.marker", in: tab) as? Int == 1)
+    }
+
+    /// A command that starts nothing (a history entry that is gone) while Plain's own load ends
+    /// the stopped one: that load is still stopped, never shown.
+    @Test func aCommandThatStartsNothingKeepsThePage() async throws {
+        let harness = try await Self.harness()
+        defer { harness.cleanUp() }
+        let (tab, webView) = try await Self.hung(harness)
+        tab.stopLoading()
+        try await waitUntil("on its way out") { harness.pool.slot(for: tab)?.stop.wayOutURL != nil }
+        harness.pool.performUserLoad(in: tab) { _ in false }
+        try await waitUntil("WebKit let go") { !webView.isLoading }
+        #expect(tab.url == harness.server.url("/field") && !tab.isLoading)
+        #expect(try await harness.evaluate("window.marker", in: tab) as? Int == 1)
+    }
+
+    /// The load a form replaces ends after the form was sent: the result is still a form's.
+    @Test func aFormSentOverALoadIsStillAForm() async throws {
+        let harness = try await Self.harness()
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/form", in: tab)
+        tab.load(Self.slowElsewhere(harness))
+        try await waitUntil("on its way") {
+            Self.count("/slow", harness) == 1 && harness.pool.slot(for: tab)?.isNavigationProvisional == true
+        }
+        _ = try await harness.evaluate("document.getElementById('f').submit(); 0", in: tab)
+        try await waitUntil("the result") { tab.title == "Result" && !tab.isLoading }
+        #expect(tab.isFormResult)
+    }
+
     /// A form's result is not asked for again, by any method; the tab still says it stopped, and
     /// works.
     @Test func aStopOverAFormsResultAsksForNothing() async throws {

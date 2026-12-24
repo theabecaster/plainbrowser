@@ -157,6 +157,29 @@ import UIKit
         #expect(browser.sheetUI.driver.value == 1 && browser.isEditingAddress)
     }
 
+    /// A new tab while the last search's sheet still shrinks: it turns around at once, and the first tap
+    /// after it is not taken for one that asks for a waiting sheet.
+    @Test func aNewTabOverAClosingSheetWaitsForNothing() async throws {
+        let (browser, window) = try await Self.host(private: false)
+        defer { Walk.tearDown(browser, in: window) }
+        browser.openNewTab(private: false)
+        browser.sheetUI.driver.complete()
+        browser.dismissSearchSheet(.escape)
+        browser.sheetUI.driver.stepForTesting(by: 0.05)
+        let share = browser.sheetUI.driver.value
+        try #require(browser.closingSearchSheet && share > 0 && share < 1)
+        browser.tabsUI.lastStartMaking = nil
+        browser.openNewTab(private: false)
+        #expect(browser.isEditingAddress && !browser.sheetUI.driver.isHeld && !browser.sheetIsStillToCome)
+        browser.sheetUI.driver.complete()
+        #expect(browser.sheetUI.driver.value == 1)
+        browser.dismissSearchSheet(.escape)
+        browser.sheetUI.driver.complete()
+        let start = browser.tabsUI.start
+        try await Self.until("whole") { !start.reliefForTests.isPlaying && !start.reliefForTests.isUnder }
+        #expect(start.showsButtons)
+    }
+
     enum Asks: CaseIterable { case key, tap }
 
     @Test(arguments: Asks.allCases, [false, true])

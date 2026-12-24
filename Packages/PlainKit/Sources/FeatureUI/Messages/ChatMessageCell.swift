@@ -580,6 +580,7 @@ final class ChatMessageCell: UICollectionViewCell {
     /// row says "Sent" or "Delivered" the bar fills and gives way to the word, in the same place.
     private var sendingBar: ProgressBar?
     private var sendingBarMessage: UUID?
+    static let wordComes = "footerWordComes"
     #if DEBUG
     var sendingBarForTest: ProgressBar? { sendingBar }
     #endif
@@ -638,6 +639,9 @@ final class ChatMessageCell: UICollectionViewCell {
 
     func configure(_ layout: ChatRowLayout, fonts: ChatFonts, pictures: ChatPictures, media: ChatMediaContext = .empty) {
         // The same message, no longer held for an accept: its footer changes in a crossfade.
+        if self.layout?.id != layout.id {
+            for layer in [footerLabel.layer, footerGlyph.layer] { layer.removeAnimation(forKey: Self.wordComes) }
+        }
         let leftWaiting = self.layout?.footerWaits == true && !layout.footerWaits && self.layout?.id == layout.id && window != nil
         self.layout = layout
         let width = bounds.width
@@ -889,7 +893,17 @@ final class ChatMessageCell: UICollectionViewCell {
             footerGlyph.isHidden = true
         }
         let barGaveWay = showSendingBar(message.isCovered || coverPending ? nil : layout.footerBar.map(placed), message: message, transfer: media.transfer(message.id))
-        if leftWaiting || barGaveWay {
+        if barGaveWay {
+            // The word stands in the bar's own row: it waits until the bar is full and half gone, or
+            // the bar would run through it like a line through a struck word.
+            let come = CABasicAnimation(keyPath: "opacity")
+            come.fromValue = 0
+            come.toValue = 1
+            come.duration = Motion.crossfadeDuration
+            come.beginTime = footerLabel.layer.convertTime(CACurrentMediaTime(), from: nil) + Motion.quickSpring.settlingDuration + Motion.crossfadeDuration / 2
+            come.fillMode = .backwards
+            for layer in [footerLabel.layer, footerGlyph.layer] { layer.add(come, forKey: Self.wordComes) }
+        } else if leftWaiting {
             // A new status line in the same place (ui-motion §4.2): a crossfade, nothing moves.
             for layer in [footerLabel.layer, footerGlyph.layer] {
                 let fade = CATransition()

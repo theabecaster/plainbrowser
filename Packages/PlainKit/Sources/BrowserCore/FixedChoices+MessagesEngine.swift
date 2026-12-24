@@ -281,6 +281,15 @@ extension FixedChoices {
     /// Videos up to this size load by themselves on arrival; larger ones on a tap, with their
     /// size shown (plan §8, storage S12.3). Photos always load by themselves.
     public static let messagesAutoLoadVideoBytes = 25 << 20
+    /// How often the app looks whether what was being sent when it left the screen has gone, to
+    /// give iOS its background time back: the look is one small read, and half a second of
+    /// background time is nothing against the 30 s iOS gives.
+    public static let messagesSendsEndLook: Duration = .milliseconds(500)
+    /// The larger videos that load by themselves while their chat is open on a free network (no
+    /// cellular, no hotspot, no Low Data Mode): the newest ones only. They are what someone opening
+    /// a chat came to see, and at most 100 MB each; a chat with years of videos must not fill the
+    /// phone because it was opened once. Older ones load on a tap.
+    public static let messagesOpenChatVideos = 3
     /// Downloads at once (storage S12.3).
     public static let messagesMaxDownloads = 3
     /// An upload or download that fails for the network tries again on this ladder (seconds)

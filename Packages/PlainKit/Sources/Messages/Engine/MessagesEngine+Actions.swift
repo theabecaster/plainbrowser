@@ -1609,12 +1609,14 @@ extension MessagesEngine {
                 // In the background nobody reads it: the return reads what shows then (`setActive`).
                 if active { await markRead(conversationID: conversationID) }
                 startVisibleSignal()
+                await syncOpenChatLoads()
             } else if wasVisible {
                 s.readOwed.remove(conversation)
                 // Left the conversation: no bubble of this account stays behind.
                 await setTyping(false, conversationID: conversationID)
                 // For what still shows; ends with nothing on screen.
                 startVisibleSignal()
+                await syncOpenChatLoads()
             }
         }
     }

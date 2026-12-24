@@ -1287,15 +1287,16 @@ final class ChatMediaView: UIView {
 
     // MARK: Transfers
 
-    /// A download shows the ring with its fraction (nil hides it). The user's own message on its way
-    /// shows only the × that cancels it: how far it is stands in the bar under it
+    /// A file, or the user's own photo loading again on this phone, shows the ring with its
+    /// fraction (nil hides it). What moves under a bar has none: the user's own message on its way,
+    /// which shows the × that cancels it, and someone's photos and videos
     /// (`ChatMessageCell.showSendingBar`).
     func setTransfer(_ fraction: Double?) {
         guard let message, let layout else { return }
         let uploading = message.isOwn && message.delivery == .sending
         let loading = message.media.contains { $0.state == .loading } || message.file?.state == .loading
-        let shows = loading && !uploading && fraction != nil
         let isFile = layout.style == .file
+        let shows = loading && !uploading && fraction != nil && (isFile || message.isOwn)
         showCancel(uploading ? isFile ? .null : cancelPlace : nil, file: isFile)
         ring.isHidden = isFile || !shows
         fileRing.isHidden = !isFile || !shows

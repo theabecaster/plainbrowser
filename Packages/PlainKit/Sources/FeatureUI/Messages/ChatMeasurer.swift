@@ -1168,7 +1168,7 @@ nonisolated enum ChatMeasurer {
         case .keptRow where !footerParts.isEmpty:
             // "Edited" stands in it.
             break
-        case .uploading, .keptRow:
+        case .uploading, .keptRow, .receiving:
             let uploads = bubble.status == .uploading
             if uploads { layout.footerSpoken = (footerParts + [MessagesWording.sending]).joined(separator: " · ") }
             // The row "Delivered" takes over, as tall: nothing moves when it does. An edited
@@ -1181,7 +1181,7 @@ nonisolated enum ChatMeasurer {
             let height = CGFloat(FixedChoices.messagesSendingBarHeight)
             let frame = place(CGSize(width: wide, height: row), at: y + 3)
             layout.footer = frame
-            if uploads { layout.footerBar = CGRect(x: frame.minX, y: frame.minY + ((row - height) / 2).rounded(), width: wide, height: height) }
+            if uploads || bubble.status == .receiving(loads: true) { layout.footerBar = CGRect(x: frame.minX, y: frame.minY + ((row - height) / 2).rounded(), width: wide, height: height) }
             y = frame.maxY
         case nil:
             break

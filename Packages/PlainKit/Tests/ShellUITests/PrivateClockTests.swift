@@ -62,9 +62,9 @@ struct PrivateClockTests {
         for _ in 1...2 {
             #expect(browser.setMessagesOpen(true, motion: .animated, cause: .user))
             if !reduceMotion { #expect(browser.preferredStatusBarStyle == .lightContent, "not before it is there") }
-            while browser.preferredStatusBarStyle != .default { try await Task.sleep(for: .milliseconds(10)) }
+            while browser.preferredStatusBarStyle != .default { await Task.yield() }
             #expect(browser.setMessagesOpen(false, motion: .animated, cause: .user))
-            while browser.preferredStatusBarStyle != .lightContent { try await Task.sleep(for: .milliseconds(10)) }
+            while browser.preferredStatusBarStyle != .lightContent { await Task.yield() }
         }
         // At once, without a motion.
         browser.setMessagesOpen(true, motion: .instant, cause: .user)

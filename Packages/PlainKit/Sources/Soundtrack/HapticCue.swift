@@ -25,10 +25,20 @@ public struct HapticCue: Sendable, Equatable {
     /// A name for the signpost and the log.
     public var name: String
     public var taps: [Tap]
+    /// Played from its first tap or not at all: a figure that means nothing cut short.
+    public var whole: Bool
 
-    public init(_ name: String, taps: [Tap]) {
+    public init(_ name: String, taps: [Tap], whole: Bool = false) {
         self.name = name
         self.taps = taps
+        self.whole = whole
+    }
+
+    /// What is still played when the engine is `late` seconds past the cue's start. Nothing once the
+    /// owner has stopped.
+    func left(late: Double, stopped: Bool = false) -> HapticPattern {
+        if stopped || (whole && late > 0) { return HapticPattern(touches: []) }
+        return pattern.dropping(before: late)
     }
 
     /// Whether the cue keeps the haptic music's limits: taps at least `introHapticsMinimumGap`
@@ -164,7 +174,7 @@ public final class HapticCuePlayer: @unchecked Sendable {
         }
         let start = host + (HapticClock.offset(samples) ?? 0)
         let late = engine.currentTime + FixedChoices.introHapticsLead - start
-        let pattern = cue.pattern.dropping(before: late)
+        let pattern = cue.left(late: late, stopped: stopped)
         let begin = start + max(late, 0)
         let ahead = Int(((begin - engine.currentTime) * 1000).rounded())
         Signposts.signposter.emitEvent(Signposts.hapticCue, "\(cue.name, privacy: .public) \(pattern.touches.count) \(ahead)")

@@ -826,7 +826,12 @@ the motion's own constants (`StartReliefMotion.felt`).
 
 | Interaction | Haptic | Moment | Feel | Reduce Motion | Lane |
 |---|---|---|---|---|---|
-| The mark comes up out of the icon's paper | `SplashHaptics.rise`, two taps, Core Haptics like the fold and dive after it | as the rise starts and the mark comes free; 0.200 s later, as it settles | soft 0.45; light 0.50 | none: no rise | launch-relief |
+| The mark strains at the icon's paper | `SplashHaptics.press`, 13 grains (`SplashPress.grains`), Core Haptics like the fold and dive after it | each on one small step the paper gives, over 0.300 s, 12 to 45 ms apart | 0.15 to 0.45, sharp (0.62 to 1.0), denser and stronger to the end | none: no rise | launch-relief |
+| It breaks free and lies down | `SplashHaptics.burst`, two taps | 0.050 s after the last grain; 0.250 s later | 0.90 (sharpness 0.45); 0.40 (0.25) | none: no rise | launch-relief |
+
+**Exception:** the crackle breaks the limits of three taps and 60 ms between taps. It is a texture, not a
+row of signals, it plays once per cold launch on Core Haptics (`HapticCuePlayer`) and not on the system's
+generators, and the owner asked for the feel of crumpling paper (2026-12-23). Nothing else may.
 
 The fold's tap and the dive's build-up are untouched and follow on their own motions' clocks, so all of
-them come later together, by `SplashRise.fold` and the imprint's stand. A touch stops what has not played.
+them come later together, by the rise's length. A touch stops what has not played.

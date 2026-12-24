@@ -46,6 +46,8 @@ Each entry: what was chosen, and why. Newest last.
 - **Still so with the launch splash** (2026-11-27, "Launch splash: through the P"): the launch
   screen cannot follow the chosen icon, so it stays this plain color and iOS's own crossfade
   brings the icon's world in.
+- **With the mark pressed into it** (2026-12-23, "Launch splash: out of the paper"): the color is
+  the same, and the splash's own imprint lies on it.
 
 ## Signpost names in their own module (2026-11-26)
 
@@ -21031,12 +21033,22 @@ background is now that paper texture the whole time. It just never changes." Cod
 in `FeatureUI/Splash`; the relief is the start screen's (`StartReliefArt`, `StartReliefMotion`, now in
 `DesignSystem`).
 
+- **The launch screen has the imprint too** (owner: "it should load in from the splash screen, I don't
+  want a white screen before"). iOS's launch screen is plain paper, and what its fade led to had become
+  a faint relief, so the paper read as an empty screen. Now the same mark is pressed into it, as large
+  and in the same place (`SplashLaunchImage`, `LaunchMark`; day and dark), and the fade only brings the
+  icon's color in under it. It is one picture for every screen: the mark is 152 pt wide everywhere and
+  both are centered; where a screen's pixels are odd they are half a pixel apart at most (a test holds
+  every screen we have to that). A start by a link or a widget has no splash, and by its URL scheme gets
+  the launch screen without the mark (`UILaunchScreens`). iOS offers no such choice for a Home Screen
+  quick action, a notification or Handoff: there the pressed mark shows until the page does.
 - **What is new is one piece in front of today's splash.** The first frame is the icon's own field with
-  paper grain and the mark pressed up from under it: light only, no color, no line. The mark bursts up
-  off the paper (`SplashRise`, 0.2 s: 7% nearer at its highest, over a wider and softer shadow, then
-  down, once), its colors coming with the first part of the way up, and lies where the splash's first
-  frame had it. As a fade in place, which it was first, it did not read as an object (design review). The fold and the dive are the same code and the same times. iOS's launch screen and its
-  fade are as before.
+  paper grain and the mark pressed up from under it: light only, no color, no line. The mark strains at the paper,
+  then bursts up off it (`SplashPress`, `SplashRise`: the paper gives in 13 small uneven steps over 0.3 s,
+  holds for 0.05 s, and in the last 0.25 s the mark stands 8% nearer at its highest, over a wider and softer
+  shadow, then lies down, once), its colors coming with the first part of the way up, and it ends where the
+  splash's first frame had it. As a fade in place, which it was first, it did not read as an object (design
+  review). The fold and the dive are the same code and the same times.
 - **The field never changes.** Its grain stays through the fold and is carried by the dive, tied to the
   mark's corner, so it neither jumps nor swims; it thins out as the camera comes close (1.2 to 3.5
   times), where a grain that big would be a pattern. Only the mark moves.
@@ -21059,19 +21071,28 @@ in `FeatureUI/Splash`; the relief is the start screen's (`StartReliefArt`, `Star
   GPU and one iOS version.
 - **Kept between starts.** The colored relief and the grain are kept beside the splash's other pictures
   (`SplashDiskCache`) for the icon and the screen, and made anew when the icon is changed
-  (`LaunchSplash.prepare`), so a start only reads them. The splash's own pictures never wait for either:
+  (`LaunchSplash.prepare`), or when the app leaves the screen with a window of another size than its
+  splash had: folded, turned, resized (`prepareNextStart`). So a start only reads them. The splash's own pictures never wait for either:
   the grain once sat on their way, and in a debug build a normal start then had no splash at all.
-- **The dive comes 0.1 s later**, not 0.4: iOS's fade already shows the imprint, which stands whole for
-  0.15 s after it (`splashRiseHandoff`, 0.2 s after the first frame's callback), and the corner starts
-  to turn while the mark settles (`SplashRise.fold`): that turn's first 0.1 s only curls its tip. The keyboard of a
+- **The dive comes 0.8 s later** (owner: "the added wait is fine, as long as it's at its most
+  performant"): 0.6 s of press and burst, and then the still mark rests for 0.2 s, as it always has, before
+  its corner turns. From the moment the mark lies flat every time is what it was (owner: "make sure that
+  the rest of the sequence stays how the old one was"); `SplashPlan.starts` is that rule and a test holds
+  it. iOS's launch screen and its fade already show the imprint, which stands whole for 0.15 s after them
+  (`splashRiseHandoff`). The keyboard of a
   search-first start is seen that much later, on a start nobody touches. The field has focus, and takes
   typing, when it did before, and a touch or a key ends the opening at once, in the rise too.
 - **Nothing waits for it.** Not drawn by the first frame: the splash opens as it did before, to the
   millisecond (`SplashPlan.stillHold(rises: false)`). Low Power Mode and a hot phone get no imprint;
   Reduce Motion keeps its still splash and crossfade; Increase Contrast and Reduce Transparency get no
   grain. When a splash shows is unchanged (`SplashGate`).
-- **Felt:** a new tab's two taps, as the mark comes free and as it settles (`SplashHaptics.rise`), then
-  today's fold tap and build-up in their old order and gaps.
+- **Felt: paper crumpling, then the burst, then today's** (owner, 2026-12-23: "the haptics should make it
+  feel like crumbling paper and then the burst and then the old haptics"). `SplashPress.grains` is one
+  table for hand and eye: each grain is a short sharp tap, uneven in gap, strength and sharpness, and one
+  step the paper gives, a stronger grain a higher one. Set by hand and the same every time, because a
+  random one can come out badly. The burst is fuller and duller than the grains and twice their strength;
+  the settle is soft. The crackle plays whole or not at all (`HapticCue.whole`): a late engine starts with
+  the burst. No rumble under it: it blurs the grains.
 - **Core Animation plays the rise.** It is opacity, size and a shadow on pictures that are already there, so it
   needs no renderer; the GPU renderer takes over at the landing or before the fold, as it did.
 - **Not done:** the field opening out of cream paper (the lead's first plan; the owner: nothing fills

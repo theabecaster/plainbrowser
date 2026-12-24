@@ -3,6 +3,7 @@ import CoreGraphics
 import CryptoKit
 import DesignSystem
 import Foundation
+import Synchronization
 
 /// A picture drawn once with Core Graphics: premultiplied BGRA in sRGB, top row first. The same
 /// pixels go to a layer (`image`) and to a GPU texture (`bytes`), which is what makes the swap
@@ -121,8 +122,10 @@ nonisolated struct SplashArt: Sendable {
             )
             return dir.appending(path: key + ".bin")
         }
+        let began = DispatchTime.now()
         if readCache, let cacheURL, let data = try? Data(contentsOf: cacheURL, options: .mappedIfSafe),
            let bitmaps = SplashDiskCache.decodeBitmaps(data, expectedSizes: expected) {
+            SplashDiskCache.took("art", read: true, since: began)
             return SplashArt(theme: theme, scale: s, field: bitmaps[0], mark: bitmaps[1], view: bitmaps[2])
         }
         let k = s * SplashLayout.unit
@@ -146,6 +149,7 @@ nonisolated struct SplashArt: Sendable {
                   drawView(ctx, theme: theme)
               }) else { return nil }
         let art = SplashArt(theme: theme, scale: s, field: field, mark: mark, view: view)
+        SplashDiskCache.took("art", read: false, since: began)
         if let cacheURL {
             SplashDiskCache.saveBitmaps(
                 [field, mark, view], to: cacheURL, prefix: "art", recipeVersion: cacheRecipeVersion, synchronously: writeSynchronously
@@ -485,8 +489,10 @@ nonisolated struct SplashFoldArt: Sendable {
             )
             return dir.appending(path: key + ".bin")
         }
+        let began = DispatchTime.now()
         if readCache, let cacheURL, let data = try? Data(contentsOf: cacheURL, options: .mappedIfSafe),
            let bitmaps = SplashDiskCache.decodeBitmaps(data, expectedSizes: expected) {
+            SplashDiskCache.took("fold", read: true, since: began)
             return SplashFoldArt(base: bitmaps[0], shadow: bitmaps[1], front: bitmaps[2], back: bitmaps[3])
         }
         let k = s * SplashLayout.unit
@@ -521,6 +527,7 @@ nonisolated struct SplashFoldArt: Sendable {
                                    to: CGPoint(x: g.creasePoint.x + g.normal.x * reach, y: g.creasePoint.y + g.normal.y * reach))
               }) else { return nil }
         let foldArt = SplashFoldArt(base: base, shadow: shadow, front: front, back: back)
+        SplashDiskCache.took("fold", read: false, since: began)
         if let cacheURL {
             SplashDiskCache.saveBitmaps(
                 [base, shadow, front, back], to: cacheURL, prefix: "fold", recipeVersion: cacheRecipeVersion,
@@ -546,6 +553,20 @@ nonisolated enum SplashDiskCache {
     /// race async test-store deletion and cold-launch perf runs stay deterministic.
     static func isEnabled(arguments: [String]) -> Bool {
         !arguments.contains(TestIsolation.resetArgument)
+    }
+
+    private static let times = Mutex<[String]>([])
+
+    /// Whether a part was read back or made, and how long that took: for an isolated run's report.
+    static func took(_ part: String, read: Bool, since: DispatchTime) {
+        guard TestIsolation.isActive else { return }
+        let ms = Double(DispatchTime.now().uptimeNanoseconds - since.uptimeNanoseconds) / 1_000_000
+        times.withLock { $0.append(part + (read ? " read " : " made ") + String(format: "%.1f", ms)) }
+    }
+
+    static var taken: String? {
+        let all = times.withLock { $0.sorted() }
+        return all.isEmpty ? nil : "pictures " + all.joined(separator: ", ")
     }
 
     static func directory() -> URL? {
@@ -642,10 +663,13 @@ nonisolated enum SplashDiskCache {
         let url = directory?.appending(path: artKey(
             prefix: prefix, theme: theme, scale: layout.scale, recipeVersion: recipeVersion, metrics: [layout.size.width, layout.size.height, CGFloat(FixedChoices.splashMarkWidth)]
         ) + ".bin")
+        let began = DispatchTime.now()
         if reads, let url, let data = try? Data(contentsOf: url, options: .mappedIfSafe), let kept = decodeBitmaps(data, expectedSizes: sizes) {
+            took(prefix, read: true, since: began)
             return kept
         }
         guard let made = make() else { return nil }
+        took(prefix, read: false, since: began)
         if let url { saveBitmaps(made, to: url, prefix: prefix, recipeVersion: recipeVersion, synchronously: writeSynchronously, maxEntries: 4) }
         return made
     }

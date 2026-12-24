@@ -56,15 +56,30 @@ nonisolated struct SplashPlan: Sendable, Equatable {
     /// small motion, starts once the fade is over (`splashFoldHandoff`): the dive comes about
     /// 0.3 s later than without the fold, not 0.46 s (design review, 2026-12-07).
     ///
-    /// `rises`: the imprint stands first (`splashRiseHandoff`), then the mark comes up out of it, and
-    /// the corner starts to turn as it settles (`SplashRise.fold`).
+    /// `rises`: the imprint stands first (`splashRiseHandoff`), then the mark comes up out of it
+    /// (`SplashRise`).
     static func stillHold(elapsed: Double, folds: Bool, rises: Bool = false) -> Double {
-        if rises {
-            return max(FixedChoices.splashMinimumTime - SplashFold.added - SplashRise.fold - elapsed, FixedChoices.splashRiseHandoff)
-        }
+        if rises { return FixedChoices.splashRiseHandoff }
         return folds
             ? max(FixedChoices.splashMinimumTime - SplashFold.added - elapsed, FixedChoices.splashFoldHandoff)
             : max(FixedChoices.splashMinimumTime - elapsed, FixedChoices.splashHandoff)
+    }
+
+    /// When each piece starts, in seconds from the first frame's callback. The rise is a piece in front:
+    /// from the moment the mark lies flat everything is as it is without it, the still mark first
+    /// (`splashFoldHandoff`), then the fold, the beat and the dive.
+    static func starts(elapsed: Double, folds: Bool, rises: Bool, slow k: Double = 1) -> (rise: Double?, fold: Double?, dive: Double) {
+        var at = stillHold(elapsed: elapsed, folds: folds, rises: rises)
+        var rise: Double?, fold: Double?
+        if rises {
+            rise = at
+            at += SplashRise.duration * k + FixedChoices.splashFoldHandoff
+        }
+        if folds {
+            fold = at
+            at += SplashFold.added * k
+        }
+        return (rise, fold, at)
     }
 }
 
@@ -332,6 +347,7 @@ public final class LaunchSplash {
         // and their cache is cold anyway: skip disk reads so no filesystem latency enters the
         // first-frame critical path, while still persisting in the background for warm launches.
         let readBitmapCache = cacheEnabled && !firstRun
+        if cacheEnabled { Self.keptFor = (debug.icon ?? AppIcons.current, layout) }
         DispatchQueue.global(qos: .userInitiated).async {
             let dir = cacheEnabled ? SplashDiskCache.directory() : nil
             art.fulfill(SplashArt.draw(theme: theme, scale: scale, cacheDirectory: dir, readCache: readBitmapCache))
@@ -397,6 +413,7 @@ public final class LaunchSplash {
     /// next start only reads them.
     static func prepare(for icon: AppIconChoice, layout: SplashLayout?) {
         guard let layout, SplashDiskCache.isEnabled(arguments: ProcessInfo.processInfo.arguments) else { return }
+        keptFor = (icon, layout)
         let theme = SplashTheme.theme(for: icon)
         DispatchQueue.global(qos: .utility).async {
             guard let dir = SplashDiskCache.directory() else { return }
@@ -405,6 +422,17 @@ public final class LaunchSplash {
             _ = SplashGrain.tile(theme: theme, layout: layout, in: dir)
             _ = SplashImprintArt.draw(theme: theme, layout: layout, in: dir)
         }
+    }
+
+    /// What the kept pictures were last made or read for: the icon and the window's size.
+    private static var keptFor: (icon: AppIconChoice, layout: SplashLayout)?
+
+    /// The app leaves the screen. If its window has another size than the splash was drawn for (folded,
+    /// turned, resized), or there was no splash, the next start's pictures are made now, not then.
+    public static func prepareNextStart(in scene: UIWindowScene) {
+        let layout = SplashLayout(size: scene.effectiveGeometry.coordinateSpace.bounds.size, scale: scene.traitCollection.displayScale)
+        guard layout.size.width > 0, layout.size.height > 0, keptFor?.icon != AppIcons.current || keptFor?.layout != layout else { return }
+        prepare(for: AppIcons.current, layout: layout)
     }
 
     // MARK: First frame
@@ -548,8 +576,8 @@ public final class LaunchSplash {
         guard let layout = view.layout else { return finish(.missed) }
         let elapsed = Self.processUptime() ?? 0
         let rises = view.hasImprint
-        var delay = SplashPlan.stillHold(elapsed: elapsed, folds: view.hasFold, rises: rises) + debug.hold
-        note(String(format: "starts in %.0f from", delay * 1000))
+        let starts = SplashPlan.starts(elapsed: elapsed, folds: view.hasFold, rises: rises, slow: debug.slow)
+        note(String(format: "starts in %.0f, dive in %.0f from", ((starts.rise ?? starts.fold ?? starts.dive) + debug.hold) * 1000, (starts.dive + debug.hold) * 1000))
         // The taps' engine starts now, off the main thread, well before the first tap. The fold's
         // pictures missed: the dive is still felt.
         if plan.haptics {
@@ -560,33 +588,32 @@ public final class LaunchSplash {
             mainCost.append(("haptics", CACurrentMediaTime() - began))
             signposter.endInterval(Signposts.launchSplashBuild, made)
         }
-        // The mark comes up out of the paper first, and everything after it is that much later
-        // (`SplashRise.fold`): each starts, and is felt, on its own start below.
-        if rises {
-            let begin = CACurrentMediaTime() + delay
-            view.playRise(at: begin, slow: debug.slow)
-            delay += SplashRise.fold * debug.slow
-            haptics?.play(SplashHaptics.rise(slow: debug.slow), atHost: begin, last: false)
+        let now = CACurrentMediaTime() + debug.hold
+        // The mark strains at the paper and bursts through it first; each piece is felt on its own clock.
+        if let rise = starts.rise {
+            let began = CACurrentMediaTime()
+            view.playRise(at: now + rise, slow: debug.slow)
+            mainCost.append(("rise", CACurrentMediaTime() - began))
+            haptics?.play(SplashHaptics.press(slow: debug.slow), atHost: now + rise, last: false)
+            haptics?.play(SplashHaptics.burst(slow: debug.slow), atHost: now + rise, last: false)
             riseNote = "imprint"
         }
         // The corner folds first, once the system's fade is over, and the dive starts once it
         // has landed and settled. Whoever draws the dive draws the fold, so the choice is made
         // before the fold starts.
         let folds = view.hasFold
-        if folds {
-            let begin = CACurrentMediaTime() + delay
-            foldStart = begin
-            delay += SplashFold.added * debug.slow
+        if let fold = starts.fold {
+            foldStart = now + fold
             // Felt on the fold's own clock, whoever draws it.
-            haptics?.play(SplashHaptics.fold(slow: debug.slow), atHost: begin, last: false)
+            haptics?.play(SplashHaptics.fold(slow: debug.slow), atHost: now + fold, last: false)
         }
-        let start = CACurrentMediaTime() + delay
+        let start = now + starts.dive
         t0 = start
 
         if Motion.prefersCrossfade {
             view.crossfade(t0: start, duration: Motion.crossfadeDuration) { [weak self] in self?.finish(.crossfade) }
             // The status bar fades to the app's with the picture, not after it (Codex review).
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(start - CACurrentMediaTime(), 0)) { [weak self] in
                 self?.opening()
                 self?.handStatusBar(duration: Motion.crossfadeDuration)
             }
@@ -897,7 +924,7 @@ public final class LaunchSplash {
         marker.isAccessibilityElement = true
         marker.accessibilityIdentifier = Self.reportIdentifier
         marker.accessibilityLabel = "Launch splash"
-        marker.accessibilityValue = [ending.rawValue, riseNote, foldNote, "clock " + clock.joined(separator: ", "), mainNote, frames].compactMap(\.self).joined(separator: "; ")
+        marker.accessibilityValue = [ending.rawValue, riseNote, foldNote, "clock " + clock.joined(separator: ", "), mainNote, SplashDiskCache.taken, frames].compactMap(\.self).joined(separator: "; ")
         host.addSubview(marker)
     }
 

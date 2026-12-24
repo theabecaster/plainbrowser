@@ -1178,10 +1178,10 @@ extension BrowserViewController {
     /// strip above it (docs/decisions.md, "The status area over a page darkened in place"). In the
     /// focused pane's container, over the page, so it goes wherever the page goes (the switcher's
     /// zoom, a crossfade), and under the reader, which opens over the page with its own top. The
-    /// top bar has its own band.
+    /// top bar has its own band, and frameless has no clock to keep a ground for.
     func updateStatusGround() {
         let cover = engineUI.statusGround
-        let color = chromeOnTop ? nil : currentTab?.statusGround
+        let color = chromeOnTop || framelessUI.isOn ? nil : currentTab?.statusGround
         let height = pageStatusInset
         guard let color, height > 0 else {
             if !cover.isHidden { cover.isHidden = true }

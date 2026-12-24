@@ -228,7 +228,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// Where a running Reduce Motion crossfade takes the bar.
     private var crossfadeTarget: CGFloat?
     /// The bar is on its way to a rest (a snap, or its Reduce Motion crossfade).
-    var isChromeSnapping: Bool { snap.isRunning || crossfadeTarget != nil }
+    var isChromeSnapping: Bool { barHeading != nil || crossfadeTarget != nil }
+    /// Where the bar is springing to, on its own spring or along with frameless's paper.
+    private var barHeading: CGFloat? { framelessUI.barTarget ?? (snap.isRunning ? snap.target : nil) }
     private var pullTracker = PullToRefreshTracker()
     /// The pull's haptics are readied for this pull (once, past half the threshold).
     private var pullHapticPrepared = false
@@ -1214,7 +1216,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         settleModeChrome()
         // A collapsed bar first comes back, as Safari's does; the next tap edits. A bar already
         // springing back out takes the tap as an edit.
-        let restingProgress = snap.isRunning ? snap.target : collapse.progress
+        let restingProgress = barHeading ?? collapse.progress
         if restingProgress > 0 {
             expandChrome(animated: true)
             return
@@ -1612,7 +1614,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // window gives way to it first (Codex round 41: this key went round it).
         guard canOpenLocation, allowsShortcut(.openLocation) else { return }
         // A collapsed bar comes back at once: the key asked for the field, not for the bar.
-        if collapse.progress > 0 || snap.isRunning { settleCollapse(at: 0, animated: false) }
+        if collapse.progress > 0 || barHeading != nil { settleCollapse(at: 0, animated: false) }
         perform(.openLocation)
     }
 
@@ -1671,7 +1673,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// The bar is collapsed, or on its way there.
     var isChromeCollapsed: Bool {
-        (snap.isRunning ? snap.target : collapse.progress) > 0
+        (barHeading ?? collapse.progress) > 0
     }
 
     /// Moves between the resting pill and the open search sheet: the mode changes at once (the
@@ -1956,7 +1958,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Under a question of the page's, the bar is whole before the question shows.
         if framelessUI.isOn { return endFrameless(FramelessEnd(reason), animated: reason != .alert) }
         if reason == .alert { completeFramelessReturn() }
-        let resting = snap.isRunning ? snap.target : crossfadeTarget ?? collapse.progress
+        let resting = barHeading ?? crossfadeTarget ?? collapse.progress
         guard resting > 0 else { return }
         Signposts.signposter.emitEvent(Signposts.toolbarReveal, "\(reason.rawValue, privacy: .public)")
         expandChrome(animated: true)
@@ -1964,7 +1966,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// Lets the pill sink away while the user reads.
     private func hideChrome(_ reason: String) {
-        let resting = snap.isRunning ? snap.target : crossfadeTarget ?? collapse.progress
+        let resting = barHeading ?? crossfadeTarget ?? collapse.progress
         guard resting < ChromeRest.hidden.progress else { return }
         Signposts.signposter.emitEvent(Signposts.toolbarHide, "\(reason, privacy: .public)")
         settleCollapse(at: ChromeRest.hidden.progress, animated: true)
@@ -2023,7 +2025,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// A hidden bar the top bar now holds (a fold to the inner screen while reading) rests at the
     /// slim band instead: under a top bar nothing hides.
     func settleHiddenChromeForTopBar() {
-        guard chromeOnTop, collapse.rest == .hidden || (snap.isRunning && snap.target > ChromeRest.pill.progress) else { return }
+        guard chromeOnTop, collapse.rest == .hidden || (barHeading ?? 0) > ChromeRest.pill.progress else { return }
         settleCollapse(at: ChromeRest.pill.progress, animated: false)
     }
 
@@ -2052,7 +2054,9 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     private func settleCollapse(at target: CGFloat, animated: Bool, velocity: CGFloat? = nil) {
         // A crossfade already on its way there finishes on its own.
         if let crossfadeTarget, crossfadeTarget == target, animated { return }
-        guard snap.isRunning || crossfadeTarget != nil || collapse.progress != target else {
+        // So does the way there with frameless's paper; any other move takes the bar from it.
+        if let framelessTarget = framelessUI.barTarget, framelessTarget == target, animated { return }
+        guard barHeading != nil || crossfadeTarget != nil || collapse.progress != target else {
             // Already there (the finger left the bar at an end): it rests now.
             snapEnded(at: target)
             // Under Reduce Motion the top band's strip follows the bar's rest, which just changed
@@ -2060,6 +2064,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             if chromeOnTop, Motion.prefersCrossfade { applyCollapse(collapse.progress) }
             return
         }
+        framelessUI.letBarGo()
         headBar(to: target)
         if animated, Motion.prefersCrossfade {
             // Reduce Motion: the bar crossfades to its place instead of sliding.
@@ -2179,7 +2184,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // A drag during a snap between expanded and the pill takes the bar from where it is on
         // screen, with no jump. Hiding and coming back are not the finger's: they finish, and the
         // drag can still turn them around (`ChromeCollapse.scrolled`).
-        let runningTarget = snap.isRunning ? snap.target : crossfadeTarget
+        let runningTarget = barHeading ?? crossfadeTarget
         if !framelessUI.ownsChrome, let runningTarget, runningTarget <= 1, collapse.progress <= 1 {
             cancelCrossfade()
             // A reveal's inset still waiting for a bounce is the finger's call now.
@@ -2281,7 +2286,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         let velocity = tracking && isHidden ? -scrollView.panGestureRecognizer.velocity(in: scrollView).y / 1000 : 0
         let change = collapse.scrolled(
             to: offset, top: top, bottom: bottom, pageEnd: pageEnd(scrollView),
-            tracking: tracking, snapping: snap.isRunning || crossfadeTarget != nil, velocity: velocity,
+            tracking: tracking, snapping: isChromeSnapping, velocity: velocity,
             canHide: !isHidden && mayHide
         )
         // Under a top bar a move up mid-page brings the tabs back with the address: the strip's
@@ -2400,7 +2405,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // The snap starts as the finger lifts, toward the release velocity when it is clear, and
         // runs alongside the page's deceleration instead of waiting for it to end.
         // A reveal under way (a move up brought the bar back mid-drag) finishes as it is.
-        let runningTarget = snap.isRunning ? snap.target : crossfadeTarget
+        let runningTarget = barHeading ?? crossfadeTarget
         if runningTarget == 0, collapse.rest == .expanded { return }
         let (top, bottom) = scrollRange(scrollView)
         let offset = scrollView.contentOffset.y

@@ -77,6 +77,10 @@ final class FramelessUIState {
 
     /// Some of the way in or back is on screen: paper, or a picture.
     var showsMotion: Bool { isMoving || !fold.isHidden || covers?.isShowing == true }
+    /// Where the bar goes along with the paper; nil while it moves by itself, or rests.
+    var barTarget: CGFloat? { bar?.target }
+    /// Something else moves the bar from here on.
+    func letBarGo() { bar = nil }
     /// Frameless, or on its way there.
     var isOn: Bool { phase == .entering || phase == .on }
     /// Nothing but frameless moves the chrome.
@@ -647,6 +651,7 @@ extension BrowserViewController {
         navigationController?.setNeedsUpdateOfHomeIndicatorAutoHidden()
         // The blur that keeps the clock readable goes with the clock.
         if let tab = currentTab { session.pool.scrollView(for: tab)?.showStatusEdgeEffect(showsStatusEdgeEffect) }
+        updateStatusGround()
     }
 
     /// The system's blur under the status items shows: there are status items, over the page.

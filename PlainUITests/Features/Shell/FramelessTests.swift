@@ -237,7 +237,10 @@ final class FramelessTests: XCTestCase {
             pause(1.5)
             XCUIDevice.shared.orientation = .portrait
             pause(1.5)
-        case "away": leaveAppAndReturn(app)
+        case "away":
+            leaveAppAndReturn(app)
+            // The system still slides the app in, and keeps a tap for itself until it is there.
+            pause(1.5)
         default: break
         }
         if cut != "tap" { XCTAssertTrue(waitUntil(timeout: 5) { self.motionIsGone(app) }, "\(what): nothing is left of the way in") }

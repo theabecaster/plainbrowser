@@ -1,0 +1,90 @@
+# One job of the queue's `actions` host on a GitHub-hosted Mac (docs/testing.md, "CI").
+#
+# scripts/ci.sh, run by the job queue once it holds a slot, pushes the lane's committed state to
+# ci/queue/<lane> and starts this workflow on that branch with the lane's command. GitHub starts a
+# workflow by hand only when the default branch (main) has a file of this name with
+# `workflow_dispatch`, and then runs the file of the branch it is given: main never has to change
+# for a change made here. Nothing else starts it: no push, no schedule, no pull request.
+#
+# Free: the repository is public and xcode-27 is a standard runner (3-core M1, 7 GB). Never use a
+# larger label (`-large`, `-xlarge`): those are billed.
+# The run, its log and its artifact are public. No secrets here: nothing signs or uploads a build.
+name: CI
+run-name: ${{ github.ref_name }}
+on:
+  workflow_dispatch:
+    inputs:
+      command:
+        description: The command to run in the checkout
+        required: true
+        type: string
+permissions:
+  contents: read
+env:
+  PLAIN_TEST_ALLOWANCE: 300  # 3 cores: a UI test takes about twice a test Mac's time
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+  XCODEGEN_URL: https://github.com/yonaskolb/XcodeGen/releases/download/2.46.0/xcodegen.zip
+  XCODEGEN_SHA256: 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
+
+jobs:
+  job:
+    if: startsWith(github.ref, 'refs/heads/ci/queue/')
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # The lane's last build there (GitHub gives a cache back to the same branch name only). The
+      # compiler goes by a file's time, and a checkout is always new: each file's time comes from
+      # its content, so what did not change is not compiled again.
+      - name: File times
+        run: |
+          git ls-files -s | perl -ne '/^\d+ (\w{7})\w+ \d+\t(.*)$/ or next;
+            my $t = 1500000000 + hex($1) % 200000000; utime($t, $t, $2)'
+      - uses: actions/cache/restore@v6
+        with:
+          path: &builds |
+            Packages/PlainKit/.build
+            build/pkg
+            build/sim
+          key: ${{ github.ref_name }}-${{ github.run_id }}
+          restore-keys: ${{ github.ref_name }}-
+      - name: Set up
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/xcodegen.zip" "$XCODEGEN_URL"
+          echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate --quiet
+      - name: Go and Postgres
+        if: contains(inputs.command, 'server')
+        run: brew install --quiet go postgresql@17
+      # scripts/ci.sh reads this step by its name, and the two files it writes.
+      - name: Command
+        shell: zsh {0}
+        env:
+          COMMAND: ${{ inputs.command }}
+        run: |
+          mkdir -p build
+          zsh -lc "$COMMAND" </dev/null 2>&1 | tee build/output.log
+          rc=$pipestatus[1]
+          print $rc >build/exit
+          exit $rc
+      - name: Results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: results
+          path: |
+            build/output.log
+            build/exit
+            build/*.log
+            build/test
+            build/check
+          retention-days: 2
+      - uses: actions/cache/save@v6
+        if: ${{ !cancelled() }}
+        with:
+          path: *builds
+          key: ${{ github.ref_name }}-${{ github.run_id }}

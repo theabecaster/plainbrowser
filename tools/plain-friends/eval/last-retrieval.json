@@ -1,0 +1,25 @@
+{
+  "modes": {
+    "bm25": {
+      "rate": 0.9812992125984252,
+      "hit": 997,
+      "rows": 1016,
+      "by_lang": {
+        "en": {
+          "hit": 648,
+          "rows": 660
+        },
+        "es": {
+          "hit": 349,
+          "rows": 356
+        }
+      },
+      "k": 3,
+      "help_hash": "8da4210a41cb13690075ca0e27fa947d30f8a1b94df26e2e8e4c17a24f3b43fc",
+      "answer_hash": "0e957ba39205af554387e150639419ea15b371edfa2854667e2227ad40d90768",
+      "bot_hash": "fa8ba67c542d74f37d39f603c22cb8d0eb063aa60984a1bdde35a4d7b2b501cd",
+      "run": "retrieval-20261222-070241",
+      "date": "2026-12-22"
+    }
+  }
+}

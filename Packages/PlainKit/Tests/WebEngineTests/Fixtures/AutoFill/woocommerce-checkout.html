@@ -1,0 +1,22 @@
+<!doctype html><meta charset=utf-8><title>Checkout</title>
+<form name="checkout" method="post" class="checkout woocommerce-checkout" action="/checkout/">
+  <p><label for="billing_first_name">First name <abbr>*</abbr></label><input type="text" name="billing_first_name" id="billing_first_name" data-expect="givenName"></p>
+  <p><label for="billing_last_name">Last name <abbr>*</abbr></label><input type="text" name="billing_last_name" id="billing_last_name" data-expect="familyName"></p>
+  <p><label for="billing_company">Company name (optional)</label><input type="text" name="billing_company" id="billing_company" data-expect="organization"></p>
+  <p><label for="billing_country">Country / Region <abbr>*</abbr></label><select name="billing_country" id="billing_country" data-expect="country"><option value="">Select a country / region…</option><option value="US">United States (US)</option><option value="GB">United Kingdom (UK)</option></select></p>
+  <p><label for="billing_address_1">Street address <abbr>*</abbr></label><input type="text" name="billing_address_1" id="billing_address_1" placeholder="House number and street name" data-expect="line1"></p>
+  <p><label for="billing_address_2" class="screen-reader-text">Apartment, suite, unit, etc. (optional)</label><input type="text" name="billing_address_2" id="billing_address_2" placeholder="Apartment, suite, unit, etc. (optional)" data-expect="line2"></p>
+  <p><label for="billing_city">Town / City <abbr>*</abbr></label><input type="text" name="billing_city" id="billing_city" data-expect="city"></p>
+  <p><label for="billing_state">State <abbr>*</abbr></label><select name="billing_state" id="billing_state" data-expect="state"><option value="">Select an option…</option><option value="CA">California</option><option value="NY">New York</option></select></p>
+  <p><label for="billing_postcode">ZIP Code <abbr>*</abbr></label><input type="text" name="billing_postcode" id="billing_postcode" data-expect="postalCode"></p>
+  <p><label for="billing_phone">Phone <abbr>*</abbr></label><input type="tel" name="billing_phone" id="billing_phone" data-expect="phone"></p>
+  <p><label for="billing_email">Email address <abbr>*</abbr></label><input type="email" name="billing_email" id="billing_email" data-expect="email"></p>
+  <p><label for="order_comments">Order notes (optional)</label><textarea name="order_comments" id="order_comments" placeholder="Notes about your order, e.g. special notes for delivery." data-expect="-"></textarea></p>
+  <fieldset id="wc-simplify-cc-form">
+    <p><label for="simplify-card-number">Card number <span>*</span></label><input id="simplify-card-number" class="input-text wc-credit-card-form-card-number" inputmode="numeric" type="tel" placeholder="•••• •••• •••• ••••" name="simplify-card-number" data-expect="cardNumber"></p>
+    <p><label for="simplify-card-expiry">Expiry (MM/YY) <span>*</span></label><input id="simplify-card-expiry" class="input-text wc-credit-card-form-card-expiry" inputmode="numeric" type="tel" placeholder="MM / YY" name="simplify-card-expiry" data-expect="cardExpiry"></p>
+    <p><label for="simplify-card-cvc">Card code <span>*</span></label><input id="simplify-card-cvc" class="input-text wc-credit-card-form-card-cvc" inputmode="numeric" type="tel" maxlength="4" placeholder="CVC" name="simplify-card-cvc" data-expect="cardCode"></p>
+  </fieldset>
+  <input type="checkbox" name="terms" id="terms" data-expect="-">
+  <button type="submit" name="woocommerce_checkout_place_order" id="place_order">Place order</button>
+</form>

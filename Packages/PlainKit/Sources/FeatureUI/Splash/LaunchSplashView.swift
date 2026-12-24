@@ -1,0 +1,343 @@
+#if canImport(UIKit)
+import BrowserCore
+import UIKit
+
+/// The launch splash's window: above the browser's and the intro's. The first touch ends the
+/// splash and does nothing else: the app underneath is built and interactive, but a tap on
+/// something that cannot be seen must not act on it (a tap on the search sheet's empty space
+/// would close the search). Touches after that one go straight through while the splash fades.
+final class SplashWindow: UIWindow {
+    var onTouch: (() -> Void)?
+    /// The event time of the touch that ended the splash; UIKit may hit-test one touch twice.
+    private var ending: TimeInterval?
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard let ending else {
+            ending = event?.timestamp ?? 0
+            onTouch?()
+            return rootViewController?.view
+        }
+        return event?.timestamp == ending ? rootViewController?.view : nil
+    }
+}
+
+/// Holds the splash and gives the status bar the right text color for the icon's field while
+/// the splash is up.
+final class SplashViewController: UIViewController {
+    let splash: LaunchSplashView
+    private var lightStatusBar: Bool
+
+    init(art: SplashArt, fold: SplashFoldArt?) {
+        splash = LaunchSplashView(art: art, fold: fold)
+        lightStatusBar = art.theme.statusBarIsLight
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func loadView() { view = splash }
+    override var preferredStatusBarStyle: UIStatusBarStyle { lightStatusBar ? .lightContent : .darkContent }
+    override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
+
+    /// The status bar takes the app's text color while the opening clears the top of the screen,
+    /// so it is already right when the splash's window goes. Left to the window's removal, iOS
+    /// kept the icon field's dark text over a dark app for ~0.3 s (design review, 2026-12-07).
+    func handStatusBar(light: Bool, duration: TimeInterval) {
+        guard light != lightStatusBar else { return }
+        lightStatusBar = light
+        UIView.animate(withDuration: duration) { self.setNeedsStatusBarAppearanceUpdate() }
+    }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .all }
+}
+
+/// The splash: the chosen icon's world, three pictures drawn once (`SplashArt`) in three layers.
+/// Core Animation shows it from the first frame; for the dive the GPU renderer's layer takes its
+/// place (`show(_:)`), its first frame the same pixels. When the renderer isn't ready in time,
+/// Core Animation plays the plain iris instead (`playIris`).
+///
+/// Layers (bottom to top), all in `cover`, which is what the iris scales:
+/// - `field`: the icon's background, stretched over the screen;
+/// - `dawn`: the dawn in the window;
+/// - `depth`: the opening's shadow and lit rim (the iris only; `SplashIrisArt`);
+/// - `mark`: the ring, the stem and the fold, on the pixel grid.
+///
+/// When the splash folds, the fold's layers (`FoldLayers`) lie under `mark`, which waits hidden:
+/// the corner flat, then turning over (`playFold`), then `mark` in their place.
+final class LaunchSplashView: UIView {
+    let art: SplashArt
+    private(set) var layout: SplashLayout?
+    /// The window changed size (a rotation, a fold) after the splash was laid out.
+    var onResize: (() -> Void)?
+
+    private let cover = CALayer()
+    private let field = CALayer()
+    private let dawn = CALayer()
+    private let depth = CALayer()
+    private let mark = CALayer()
+    /// The fold before the dive (nil when its pictures missed the first frame, or Reduce Motion).
+    private let fold: FoldLayers?
+
+    /// The fold's layers: the mark without its fold, the fold's contact shadow, and the corner
+    /// turning about the crease, paper in front and coral behind (`SplashFoldArt`). In `group`, so
+    /// they go together the moment `mark` takes their place.
+    private final class FoldLayers {
+        let group = CALayer()
+        let base = CALayer()
+        let shadow = CALayer()
+        let flap = CATransformLayer()
+        let front = CALayer()
+        let back = CALayer()
+
+        init(_ art: SplashFoldArt) {
+            base.contents = art.base.image
+            shadow.contents = art.shadow.image
+            front.contents = art.front.image
+            back.contents = art.back.image
+            shadow.opacity = 0
+            for layer in [base, shadow, front, back] { layer.contentsGravity = .resize }
+            // The back shows through when the corner has turned past a quarter: double-sided, so
+            // its far side, mirrored over the crease, is the fold. The front is one-sided, just
+            // above it.
+            back.isDoubleSided = true
+            front.isDoubleSided = false
+            front.zPosition = 0.01
+            flap.addSublayer(back)
+            flap.addSublayer(front)
+            for layer in [base, shadow, flap] as [CALayer] { group.addSublayer(layer) }
+        }
+
+        func layout(_ layout: SplashLayout, scale: CGFloat) {
+            let tile = layout.tileRect, cap = SplashFoldArt.capFrame(scale: scale)
+            group.frame = CGRect(origin: .zero, size: layout.size)
+            base.frame = tile
+            shadow.frame = tile
+            // The flap turns about the crease: its anchor is on the crease, its layers where the
+            // corner lies flat.
+            let crease = SplashLayout.point(StemGeometry().creasePoint, from: layout.markRect.origin)
+            let corner = cap.offsetBy(dx: layout.markRect.minX, dy: layout.markRect.minY)
+            flap.bounds = CGRect(origin: .zero, size: layout.size)
+            flap.anchorPoint = CGPoint(x: crease.x / layout.size.width, y: crease.y / layout.size.height)
+            flap.position = crease
+            front.frame = corner
+            back.frame = corner
+        }
+
+        /// The flap turned `angle` about the crease, seen in perspective.
+        static func turn(_ angle: Double) -> CATransform3D {
+            let axis = StemGeometry().axis
+            var perspective = CATransform3DIdentity
+            perspective.m34 = -1 / CGFloat(SplashFold.eye)
+            return CATransform3DConcat(CATransform3DMakeRotation(CGFloat(angle), axis.x, axis.y, 0), perspective)
+        }
+    }
+
+    init(art: SplashArt, fold: SplashFoldArt?) {
+        self.art = art
+        self.fold = fold.map(FoldLayers.init)
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        accessibilityElementsHidden = true
+        backgroundColor = .clear
+        field.contents = art.field.image
+        dawn.contents = art.view.image
+        mark.contents = art.mark.image
+        depth.opacity = 0
+        for layer in [field, dawn, depth] {
+            layer.contentsGravity = .resize
+            cover.addSublayer(layer)
+        }
+        if let fold = self.fold {
+            cover.addSublayer(fold.group)
+            // Hidden until the corner has landed.
+            mark.opacity = 0
+        }
+        mark.contentsGravity = .resize
+        cover.addSublayer(mark)
+        layer.addSublayer(cover)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let next = SplashLayout(size: bounds.size, scale: art.scale)
+        if let layout {
+            if layout != next { onResize?() }
+            return
+        }
+        layout = next
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        // bounds + position, not frame: the iris scales the cover about the opening's pivot.
+        cover.bounds = bounds
+        cover.anchorPoint = CGPoint(x: next.pivot.x / bounds.width, y: next.pivot.y / bounds.height)
+        cover.position = next.pivot
+        field.frame = bounds
+        dawn.frame = next.viewRect
+        mark.frame = next.tileRect
+        fold?.layout(next, scale: art.scale)
+        CATransaction.commit()
+    }
+
+    var hasFold: Bool { fold != nil }
+
+    /// The fold, scheduled whole on the render server: the corner turns over from `start` on the
+    /// intro mark's curve, its contact shadow comes in as it nears the ring, and at the turn's end
+    /// `mark` (the same pixels, and the picture the renderer's first frame is) takes the fold's
+    /// place in one frame. `completion` runs on the main thread when it has landed.
+    func playFold(at start: CFTimeInterval, slow k: Double, completion: @escaping () -> Void) {
+        guard let fold, layout != nil else { return completion() }
+        let length = SplashFold.duration * k
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        CATransaction.setCompletionBlock(completion)
+
+        let turn = CAKeyframeAnimation(keyPath: "transform")
+        turn.values = SplashFold.angles.map { NSValue(caTransform3D: FoldLayers.turn($0)) }
+        let c = SplashFold.curve
+        turn.timingFunction = CAMediaTimingFunction(controlPoints: Float(c.x1), Float(c.y1), Float(c.x2), Float(c.y2))
+        turn.beginTime = start
+        turn.duration = length
+        turn.fillMode = .backwards
+        turn.preferredFrameRateRange = Self.frameRate
+        fold.flap.add(turn, forKey: "fold")
+        fold.flap.transform = FoldLayers.turn(.pi)
+
+        let shadow = CAKeyframeAnimation(keyPath: "opacity")
+        shadow.values = [0, 0, 1, 1]
+        shadow.keyTimes = [0, NSNumber(value: SplashFold.shadowFrom), NSNumber(value: SplashFold.landTime / SplashFold.duration), 1]
+        shadow.timingFunctions = [CAMediaTimingFunction(name: .linear), CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(name: .linear)]
+        shadow.beginTime = start
+        shadow.duration = length
+        shadow.fillMode = .backwards
+        shadow.preferredFrameRateRange = Self.frameRate
+        fold.shadow.add(shadow, forKey: "fold")
+        fold.shadow.opacity = 1
+
+        // The swap: the fold's layers hold until the turn's end, the mark stays hidden until
+        // then. Both end at the same media time, so one frame has the one and the next the other.
+        let now = CACurrentMediaTime()
+        fold.group.add(hold("opacity", 1, from: now, until: start + length), forKey: "fold")
+        fold.group.opacity = 0
+        mark.add(hold("opacity", 0, from: now, until: start + length), forKey: "fold")
+        mark.opacity = 1
+        CATransaction.commit()
+    }
+
+    /// A value held from `from` until `until`, then the model value.
+    private func hold(_ key: String, _ value: CGFloat, from: CFTimeInterval, until: CFTimeInterval) -> CABasicAnimation {
+        let a = CABasicAnimation(keyPath: key)
+        a.fromValue = value
+        a.toValue = value
+        a.beginTime = from
+        a.duration = max(until - from, 0.001)
+        a.fillMode = .backwards
+        return a
+    }
+
+    /// The iris's own pictures, once drawn: the field with its hole (hidden under the ring, so
+    /// the change can't be seen) and the opening's depth.
+    func setIrisArt(_ iris: SplashIrisArt) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        field.contents = iris.field.image
+        depth.contents = iris.depth.image
+        depth.frame = iris.depthRect
+        CATransaction.commit()
+    }
+
+    var hasIrisArt: Bool { depth.contents != nil }
+
+    /// Swaps the Core Animation splash for the renderer's identical first frame, in one transaction.
+    func show(_ renderer: SplashRenderer) {
+        let begin = CACurrentMediaTime()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.addSublayer(renderer.layer)
+        renderer.presentFirstFrame()
+        cover.isHidden = true
+        CATransaction.commit()
+        renderer.noteSwap(CACurrentMediaTime() - begin)
+    }
+
+    /// The Core Animation iris, scheduled whole on the render server: the dawn clears, the cover
+    /// (field, mark and the opening's depth) scales about the pivot until the opening has cleared
+    /// the screen. `k` is the debug slow-motion factor.
+    func playIris(t0: CFTimeInterval, slow k: Double, completion: @escaping () -> Void) {
+        guard let layout else { return completion() }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        CATransaction.setCompletionBlock(completion)
+
+        let start = SplashTimeline.diveStart * k, length = (SplashTimeline.duration - SplashTimeline.diveStart) * k
+        let iris = CAKeyframeAnimation(keyPath: "transform.scale")
+        iris.values = SplashTimeline.zoomKeyframes(end: Double(layout.zoomEnd))
+        iris.calculationMode = .linear
+        iris.beginTime = t0 + start
+        iris.duration = length
+        iris.fillMode = .backwards
+        iris.preferredFrameRateRange = Self.frameRate
+        cover.add(iris, forKey: "iris")
+        cover.transform = CATransform3DMakeScale(layout.zoomEnd, layout.zoomEnd, 1)
+        // The pictures soften at large scale; by then the edge is leaving the screen, so the last
+        // bit fades.
+        cover.add(basic("opacity", from: 1, to: 0, at: t0 + start + length * 0.85, duration: length * 0.15, .linear), forKey: "fade")
+        cover.opacity = 0
+
+        dawn.add(basic("opacity", from: 1, to: 0, at: t0, duration: SplashTimeline.dawnClear * k, .easeInEaseOut), forKey: "clear")
+        dawn.opacity = 0
+
+        // The depth: in as the dawn clears, there while the opening is small, lifting as it opens.
+        let end = SplashTimeline.depthOut * k
+        let shade = CAKeyframeAnimation(keyPath: "opacity")
+        shade.values = [0, 1, 1, 0]
+        shade.keyTimes = [0, NSNumber(value: SplashTimeline.depthIn * k / end), NSNumber(value: start / end), 1]
+        shade.timingFunctions = [CAMediaTimingFunction(name: .easeInEaseOut), CAMediaTimingFunction(name: .linear),
+                                 CAMediaTimingFunction(name: .easeIn)]
+        shade.beginTime = t0
+        shade.duration = end
+        shade.fillMode = .backwards
+        depth.add(shade, forKey: "depth")
+        CATransaction.commit()
+    }
+
+    /// Reduce Motion: the splash fades off the app.
+    func crossfade(t0: CFTimeInterval, duration: CFTimeInterval, completion: @escaping () -> Void) {
+        CATransaction.begin()
+        CATransaction.setCompletionBlock(completion)
+        layer.add(basic("opacity", from: 1, to: 0, at: t0, duration: duration, .easeInEaseOut), forKey: "fade")
+        layer.opacity = 0
+        CATransaction.commit()
+    }
+
+    /// Ends whatever is playing with a short fade from what is on screen now.
+    func fadeOut(duration: CFTimeInterval, completion: @escaping () -> Void) {
+        let now = layer.presentation()?.opacity ?? layer.opacity
+        CATransaction.begin()
+        CATransaction.setCompletionBlock(completion)
+        layer.removeAnimation(forKey: "fade")
+        layer.add(basic("opacity", from: CGFloat(now), to: 0, at: 0, duration: duration, .easeOut), forKey: "skip")
+        layer.opacity = 0
+        CATransaction.commit()
+    }
+
+    static let frameRate = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+
+    private func basic(_ key: String, from: CGFloat, to: CGFloat, at start: CFTimeInterval, duration: CFTimeInterval,
+                       _ timing: CAMediaTimingFunctionName) -> CABasicAnimation {
+        let a = CABasicAnimation(keyPath: key)
+        a.fromValue = from
+        a.toValue = to
+        a.beginTime = start
+        a.duration = duration
+        a.timingFunction = CAMediaTimingFunction(name: timing)
+        a.fillMode = .backwards
+        a.preferredFrameRateRange = Self.frameRate
+        return a
+    }
+}
+#endif

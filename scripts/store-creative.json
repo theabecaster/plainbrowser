@@ -1,0 +1,9 @@
+{
+  "_": "Copy for the App Store creative assets (scripts/store-creative.swift): one short headline each, *word* gets the coral underline. en-US only; localize it with every locale the listing adds. No prices, URLs, awards or other platforms (Apple, asset best practices).",
+  "header": { "headline": "The web, *plainly*." },
+  "search": {
+    "headline": "Browse without the *clutter*.",
+    "_captureTop": "Rows cut from the top of the search capture, in its pixels: the Duo's toolbar row (the field shows the site's host, which reads as a website URL, and the inner screen's status time and Wi-Fi ring sit in it). 150 is for the 2037x1431 capture of 2026-12-07; set it again for a new capture (the line under the field, above the tab strip).",
+    "captureTop": 150
+  }
+}

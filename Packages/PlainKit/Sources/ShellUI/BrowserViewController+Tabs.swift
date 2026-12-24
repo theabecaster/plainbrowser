@@ -120,6 +120,7 @@ extension BrowserViewController {
     private func tabsMenuElements(recordingOpen: Bool = true) -> [UIMenuElement] {
         if recordingOpen { TabsMenuTip.menuOpened() }
         let rules = currentRules()
+        if recordingOpen, rules.menuNewPrivateTab || showsPrivateMode { modeFoldUI.haptics.prepare(in: view) }
         var opening: [UIMenuElement] = []
         if rules.menuNewTab {
             let newTab = UIAction(title: String(localized: "New Tab"), image: UIImage(systemName: "plus")) { [weak self] _ in
@@ -129,7 +130,7 @@ extension BrowserViewController {
             opening.append(newTab)
         }
         if rules.menuNewPrivateTab {
-            let newPrivate = UIAction(title: String(localized: "New Private Tab"), image: UIImage(systemName: "hand.raised")) { [weak self] _ in
+            let newPrivate = UIAction(title: String(localized: "New Private Tab"), image: UIImage(glyph: .privateBrowsing)) { [weak self] _ in
                 self?.openNewTab(private: true)
             }
             newPrivate.accessibilityIdentifier = "menu.newPrivateTab"
@@ -197,7 +198,9 @@ extension BrowserViewController {
     /// Tab, Reopen Closed Tab and Archived Tabs live with the tabs they act on: the switcher, the
     /// tabs menu and the start screen (docs/decisions.md, "The page sheet, simplified").
     func leavePrivateAction() -> UIAction {
-        let action = UIAction(title: String(localized: "Leave Private"), image: UIImage(systemName: "hand.raised.slash")) { [weak self] _ in
+        // The sheet with it opens now.
+        modeFoldUI.haptics.prepare(in: view)
+        let action = UIAction(title: String(localized: "Leave Private"), image: UIImage(glyph: .leavePrivate)) { [weak self] _ in
             self?.leavePrivate()
         }
         action.accessibilityIdentifier = "more.leavePrivate"
@@ -276,8 +279,9 @@ extension BrowserViewController {
             guard let fallback else { return }
             // Opening a new tab directly takes over from any running slide and its queued presses.
             if !keepingSwipeQueue { tabsUI.swipe.cancel() }
-            session.tabs.store.endFallback(fallback.id)
-            updateButtons()
+            session.tabs.takeFallback(fallback.id)
+            // The tab and its row come in with the field, in one movement.
+            tabsDidChange()
             givePageItsRoom(for: .requestedTab, cause: cause)
             beginAddressEditing()
         case .addTab(let dropsFallback):
@@ -286,7 +290,7 @@ extension BrowserViewController {
             // fallback, off screen, gets that one as the new tab, so no empty tab is left beside it.
             let tab: Tab
             if let lone = offscreenLoneFallback(private: isPrivate, profile: nil) {
-                session.tabs.store.endFallback(lone.id)
+                session.tabs.takeFallback(lone.id)
                 tab = lone
             } else {
                 tab = session.tabs.newTab(isPrivate: isPrivate)
@@ -330,8 +334,9 @@ extension BrowserViewController {
         UIMenu(children: [
             UIDeferredMenuElement.uncached { [weak self] completion in
                 let isPrivate = self?.showsPrivateMode ?? false
+                self?.modeFoldUI.haptics.prepare(in: self?.view)
                 let other = UIAction(
-                    title: isPrivate ? String(localized: "New Tab") : String(localized: "New Private Tab"), image: UIImage(systemName: isPrivate ? "plus" : "hand.raised")
+                    title: isPrivate ? String(localized: "New Tab") : String(localized: "New Private Tab"), image: UIImage(symbol: isPrivate ? "plus" : Glyph.privateBrowsing.rawValue)
                 ) { [weak self] _ in
                     Signposts.signposter.emitEvent(Signposts.barNewTab, "menu")
                     self?.openNewTab(private: !isPrivate)
@@ -377,12 +382,14 @@ extension BrowserViewController {
 
     /// A picture of a tab without a web view: the 2x snapshot or thumbnail kept for neighbours,
     /// pinned to the top; the paper where there is none. An empty tab shows its start screen (its
-    /// own picture, else its mode's), on Night when private: a bar swipe onto it lands on what
+    /// own picture, else its mode's), on Pine when private: a bar swipe onto it lands on what
     /// moved in.
     func tabPicture(for id: TabID, size: CGSize) -> UIView {
         let view = UIView(frame: CGRect(origin: .zero, size: size))
         let isPrivate = session.tabs.entry(id)?.isPrivate ?? false
-        if isPrivate { view.backgroundColor = Palette.privateBackground } else { Paper.apply(to: view) }
+        // Private is drawn dark in a light app too, as its start screen is.
+        if isPrivate { view.setPrivateLook(true) }
+        Paper.apply(to: view, private: isPrivate)
         let empty = session.tabs.isEmpty(id)
         let picture = empty ? tabsUI.previews[id] ?? startPicture(for: id)
             : tabsUI.previews[id] ?? session.pool.thumbnails.cachedThumbnail(for: id)

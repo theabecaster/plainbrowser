@@ -912,6 +912,7 @@ extension MessagesEngine {
             db,
             sql: """
                 SELECT k.id, k.sort_key, k.at, k.devices, k.quiet, k.accepted_at, c.account_id, c.handle, c.display_name, c.key_state,
+                  CASE WHEN k.accepted_at IS NULL AND c.key_state = 2 THEN coalesce(c.candidate_list, c.device_list) END AS change,
                   (SELECT max(n.id) FROM key_notice n WHERE n.conversation_id = k.conversation_id AND n.contact_id = k.contact_id) AS newest
                 FROM key_notice k JOIN contact c ON c.id = k.contact_id
                 WHERE k.conversation_id = ? AND k.sort_key >= ? ORDER BY k.sort_key, k.id
@@ -925,11 +926,17 @@ extension MessagesEngine {
                 id: keyNoticeID(id), conversationID: conversationID,
                 sender: .init(accountID: r["account_id"], handle: r["handle"], name: r["display_name"], isMe: false),
                 sentAt: date(r["at"]), content: .notice(.keyChanged(.init(
-                    isPending: pending, isDevicesOnly: (r["devices"] as Int64) == 1, isQuiet: !pending && (r["quiet"] as Int64) == 1
+                    isPending: pending, isDevicesOnly: (r["devices"] as Int64) == 1, isQuiet: !pending && (r["quiet"] as Int64) == 1,
+                    changeID: pending ? changeID(r["change"]) : nil
                 )))
             )
             return (r["sort_key"], item)
         }
+    }
+
+    /// The hash of a waiting change's newest list, as the row carries it to Accept.
+    nonisolated static func changeID(_ list: Data?) -> String? {
+        list.flatMap(SignedBlob.decode).map { Base64URL.encode(Crypto.sha256($0.0 + $0.1).raw) }
     }
 
     /// A key change row's id: stable, and never a client id (those carry their time in the first
@@ -1016,6 +1023,52 @@ extension MessagesEngine {
         }
     }
 
+    /// The message at `seq` of a chat, for a push that could not be opened: that one or none.
+    /// Hidden here, by its own mark or by its chat's Hide Media, it is named without its line.
+    func pushedMessage(conversationID: String, seq: UInt64) async -> PushedMessage {
+        await withSession(orElse: .missing) {
+            guard let store, let seq = Int64(exactly: seq) else { return .missing }
+            return (try? await store.read { db -> PushedMessage in
+                guard let c = try Row.fetchOne(
+                    db, sql: "SELECT id, state, read_seq, hides_media, max(ingest_seq, last_seq) AS seen FROM conversation WHERE server_id = ?",
+                    arguments: [conversationID]
+                ) else { return .missing }
+                if seq <= (c["read_seq"] as Int64) { return .over }
+                guard let m = try Row.fetchOne(
+                    db,
+                    sql: """
+                        SELECT m.id, m.kind, m.state, m.body, m.client_id, m.card_title, m.card_caption, m.card_url,
+                          (SELECT CASE WHEN d.void = 0 THEN coalesce(d.line, 0) END FROM countdown d WHERE d.message_id = m.id) AS countdown_line,
+                          EXISTS (SELECT 1 FROM block b WHERE b.account_id = a.account_id) AS blocked,
+                          EXISTS (SELECT 1 FROM attachment t WHERE t.message_id = m.id) AS attached
+                        FROM message m JOIN contact a ON a.id = m.author_id WHERE m.conversation_id = ? AND m.seq = ?
+                        """,
+                    arguments: [c["id"] as Int64, seq]
+                ) else { return (c["seen"] as Int64) >= seq ? .unnamed : .missing }
+                guard (m["blocked"] as Int64) == 0, (m["state"] as Int64) == StoredMessageState.received.rawValue else { return .over }
+                let kind: Int64 = m["kind"]
+                guard (c["state"] as Int64) == StoredConversationState.active.rawValue, let id = ID16(blob: m["client_id"] as Data?) else { return .unnamed }
+                switch StoredMessageKind(rawValue: kind) {
+                case .text, .media, .card, .file: break
+                default: return .unnamed
+                }
+                let carriesMedia = Self.mediaKind(kind) || (m["attached"] as Int64) == 1
+                let marked = try db.int(
+                    "SELECT 1 FROM hidden_mark WHERE lower(conversation) = lower(?) AND lower(message) = lower(?)", [conversationID, id.uuidString]
+                ) != nil
+                if marked || (carriesMedia && (c["hides_media"] as Int64) == 1) { return .message(id, line: nil, carriesMedia: carriesMedia) }
+                let body = (m["body"] as String?).map { body in
+                    (m["countdown_line"] as Int64?).map { CountdownBody.display(body, line: $0 == 0 ? nil : Int($0)) } ?? body
+                }
+                let line = Self.previewText(
+                    kind: kind, state: m["state"], body: body, cardTitle: m["card_title"], cardCaption: m["card_caption"], cardURL: m["card_url"],
+                    mediaKinds: try Self.mediaKinds(kind: kind, body: body, message: m["id"], in: db)
+                )
+                return .message(id, line: line, carriesMedia: carriesMedia)
+            }) ?? .missing
+        }
+    }
+
     /// A notification reply waiting for its conversation (kept in the store, like everything
     /// this device holds, and erased with it).
     struct WaitingReply: Codable, Sendable {
@@ -1066,7 +1119,8 @@ extension MessagesEngine {
     /// one live session from start to finish. A notification carrying no origin account, or made
     /// for another account, returns `.stale` at once without sending or keeping a draft.
     func replyFromNotification(
-        _ text: String, conversationID direct: String?, pushThread: String, originAccount: String?, within seconds: TimeInterval
+        _ text: String, conversationID direct: String?, pushThread: String, originAccount: String?, answering: NotificationRows.Made? = nil,
+        within seconds: TimeInterval
     ) async -> NotificationReplyOutcome {
         await boot()
         return await withSession(orElse: .stale) {
@@ -1088,7 +1142,27 @@ extension MessagesEngine {
                 let id = Identifiers.makeClientID(nowMs: UInt64(max(0, now.timeIntervalSince1970 * 1000))).uuidString
                 if await send(OutgoingMessage(text: text), id: id, sentAt: now, conversationID: found) {
                     guard s.live else { return .stale }
-                    return await sendDueNow(within: seconds) ? .sent : .queued
+                    // The reply is stored, whether it leaves now or later: what it answers is read,
+                    // and what came after that is not.
+                    let hasRead = if let id = answering?.messageID, let sender = answering?.sender {
+                        await markRead(conversationID: found, through: id, from: sender)
+                    } else {
+                        false
+                    }
+                    guard s.live else { return .stale }
+                    let deadline = ContinuousClock.now + .seconds(seconds)
+                    guard await sendDueNow(within: seconds) else { return .queued }
+                    if hasRead, s.live, ContinuousClock.now < deadline, let conversation = ID16(uuidString: found) {
+                        // In the time the reply left over; not told, the next connect says it.
+                        let told = Task { await sendReadPosition(conversation) }
+                        let limit = Task {
+                            try? await Task.sleep(until: deadline, clock: .continuous)
+                            told.cancel()
+                        }
+                        await told.value
+                        limit.cancel()
+                    }
+                    return .sent
                 }
             }
             guard s.live else { return .stale }

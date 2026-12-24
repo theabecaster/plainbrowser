@@ -94,7 +94,7 @@ struct ProfileEditView: View {
             .paperRows()
         }
         .tint(Style.ink)
-        .paperSheet()
+        .paperList()
         .sheetTitle(Self.title) {
             Button { dismiss() } label: { Label("Back", systemImage: "chevron.backward").labelStyle(.iconOnly) }
                 .buttonStyle(SheetHeaderButtonStyle(font: .body.weight(.semibold), alignment: .leading))
@@ -181,8 +181,8 @@ struct ProfileEditView: View {
     private func takePhoto() {
         switch PassportCamera.access {
         case .allowed, .notDetermined: takesPhoto = true
-        case .restricted: coordinator.show(PassportToast(message: String(localized: "Camera is restricted")))
-        case .denied, .servicesOff: coordinator.show(PassportToast(message: String(localized: "Camera is off for Plain"), opensSettings: true))
+        case .restricted: coordinator.toast = Toast(String(localized: "Camera is restricted"))
+        case .denied, .servicesOff: coordinator.showCameraOff()
         }
     }
 
@@ -211,7 +211,7 @@ struct ProfileEditView: View {
             }
             guard !Task.isCancelled else { return }
             guard let image else {
-                coordinator.show(PassportToast(message: String(localized: "Can't open this photo")))
+                coordinator.toast = Toast(String(localized: "Can't open this photo"))
                 return
             }
             try? await Task.sleep(until: settled)

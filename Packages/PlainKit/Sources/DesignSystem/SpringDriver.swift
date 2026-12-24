@@ -35,6 +35,8 @@ public final class SpringDriver {
     /// The spring's clock starts at the first frame the link delivers, not at the call
     /// (`animate(fromFirstFrame:)`).
     private var awaitsFirstFrame = false
+    /// The motion stands at its start until `release(after:)`.
+    public private(set) var isHeld = false
     /// The running motion shows every part of itself: a frame that comes late moves the spring on
     /// by `longestStep` at most (`animate(fromFirstFrame:)`).
     private var showsWholeMotion = false
@@ -42,6 +44,8 @@ public final class SpringDriver {
     /// thread (the keyboard arriving or leaving) then stretches the motion a little instead of
     /// cutting to its end.
     private static let longestStep: TimeInterval = 1 / 30
+    /// When the render server began what it draws of this motion (`follow`), until that is known.
+    private var drawnStart: (() -> TimeInterval?)?
     #if DEBUG
     /// A single display tick of a running spring. Frame strips and tests read each tick to prove a
     /// late frame moves the spring by `longestStep` at most.
@@ -80,8 +84,8 @@ public final class SpringDriver {
 
     /// The current velocity, in value units per second.
     public var velocity: CGFloat {
-        guard isRunning else { return 0 }
-        return spring.velocity(target: target - origin, initialVelocity: initialVelocity, time: lastTime - startTime)
+        guard isRunning, !isHeld else { return 0 }
+        return spring.velocity(target: target - origin, initialVelocity: initialVelocity, time: springTime(at: lastTime))
     }
 
     /// Springs from the on-screen value to `target`. Called while running, it retargets from where
@@ -95,6 +99,7 @@ public final class SpringDriver {
     ///     done in the same turn (a layout, the keyboard starting) never eats the start of the
     ///     motion, and a frame that comes late later on moves it on by two frames' time at most:
     ///     the whole motion is shown, never cut to its end.
+    ///   - held: the value stands, with `onFrame` called for each frame, until `release(after:)`.
     ///   - view: the view whose display paces the frames.
     ///   - onFrame: applies a value; runs once per frame, and once with `target` at the end.
     ///   - completion: runs when the spring settles (or comes to rest, with `restDistance`), not
@@ -104,7 +109,7 @@ public final class SpringDriver {
     /// Motion the caller wraps the call in `Motion.crossfade`.
     public func animate(
         to target: CGFloat, velocity: CGFloat? = nil, spring: Spring? = nil, fromFirstFrame: Bool = false,
-        in view: UIView,
+        held: Bool = false, in view: UIView,
         onFrame: @escaping (CGFloat) -> Void, completion: (() -> Void)? = nil
     ) {
         let now = CACurrentMediaTime()
@@ -122,7 +127,9 @@ public final class SpringDriver {
         self.target = target
         initialVelocity = startVelocity
         startTime = now
-        lastTime = now
+        isHeld = held
+        drawnStart = nil
+        lastTime = startTime
         #if DEBUG
         lastElapsed = 0
         #endif
@@ -164,6 +171,87 @@ public final class SpringDriver {
         target = value
     }
 
+    /// Brings `value` up to this moment, not the last frame's: for whoever takes over a motion the
+    /// render server plays (`RenderedMotion`) while the main thread was held up. A spring that is
+    /// over by now ends as it would on its next frame.
+    public func catchUp() {
+        guard isRunning, !awaitsFirstFrame, !isHeld else { return }
+        step(to: max(CACurrentMediaTime(), lastTime))
+    }
+
+    /// When the running spring starts, or started, to move (media time).
+    public var startsAt: TimeInterval { startTime }
+
+    /// Lets a held motion go, `delay` from now. Called again before it moves, it sets a new start.
+    public func release(after delay: TimeInterval = 0) {
+        let now = CACurrentMediaTime()
+        guard isRunning, isHeld || startTime > now else { return }
+        isHeld = false
+        drawnStart = nil
+        startTime = now + delay
+        lastTime = startTime
+    }
+
+    /// The render server draws this motion from `start` on, but begins it when it gets it: on a busy
+    /// main thread that is some frames later. The spring's clock follows what is drawn, so a finger
+    /// takes over what it sees and the end is not cut short. `drawn` says when it began: 0 while it
+    /// has not, nil if nothing draws it.
+    public func follow(from start: TimeInterval, drawn: @escaping () -> TimeInterval?) {
+        let ahead = max(0, start - startTime)
+        drawnStart = { drawn().map { $0 == 0 ? 0 : $0 - ahead } }
+    }
+
+    private func followWhatIsDrawn(at time: TimeInterval) {
+        guard let drawnStart else { return }
+        let begin = drawnStart()
+        if begin == 0 {
+            startTime = max(startTime, time)
+        } else {
+            self.drawnStart = nil
+            if let begin { startTime = begin }
+        }
+    }
+
+    /// The rest of the running spring from `start` (media time) for a UIKit animator, for a view whose
+    /// inside only UIKit can animate (a glass): the same spring, from the value and speed it has then.
+    /// Nil when nothing is left to move.
+    public func timing(from start: TimeInterval) -> (value: CGFloat, spring: UISpringTimingParameters)? {
+        guard isRunning else { return nil }
+        let time = springTime(at: start)
+        let value = origin + spring.value(target: target - origin, initialVelocity: initialVelocity, time: time)
+        let left = target - value
+        guard abs(left) > 0.001 else { return nil }
+        let speed = spring.velocity(target: target - origin, initialVelocity: initialVelocity, time: time) / left
+        return (value, UISpringTimingParameters(
+            duration: spring.duration, bounce: spring.bounce, initialVelocity: CGVector(dx: speed, dy: speed)
+        ))
+    }
+
+    /// One point of the running spring: seconds from the time asked about, and the value then.
+    public struct CurvePoint: Sendable {
+        public let time: TimeInterval
+        public let value: CGFloat
+    }
+
+    /// The rest of the running spring from `start` (media time) to its target, for
+    /// `RenderedMotion`: every 120 Hz frame while it gathers speed, where the curve bends most,
+    /// fewer after, straight lines between. Empty at rest.
+    public func curve(from start: TimeInterval) -> [CurvePoint] {
+        guard isRunning else { return [] }
+        let begin = springTime(at: start)
+        guard begin < duration else { return [CurvePoint(time: 0, value: value), CurvePoint(time: Self.shortestFrame, value: target)] }
+        var points: [CurvePoint] = []
+        var time: TimeInterval = 0
+        while begin + time < duration {
+            let value = origin + spring.value(target: target - origin, initialVelocity: initialVelocity, time: begin + time)
+            if let restDistance, time > 0.1, abs(target - value) <= restDistance { break }
+            points.append(CurvePoint(time: time, value: value))
+            time += Self.shortestFrame * (time < 0.04 ? 1 : time < 0.2 ? 2 : 4)
+        }
+        points.append(CurvePoint(time: time, value: target))
+        return points
+    }
+
     /// Moves the value to `value` when the frame it is measured from moved: what is drawn stays
     /// where it is, and a running motion goes on at the same speed and clock.
     public func shift(to value: CGFloat) {
@@ -186,11 +274,24 @@ public final class SpringDriver {
     }
 
     private func velocity(at time: TimeInterval) -> CGFloat {
-        guard isRunning else { return 0 }
-        return spring.velocity(target: target - origin, initialVelocity: initialVelocity, time: time - startTime)
+        guard isRunning, !isHeld else { return 0 }
+        return spring.velocity(target: target - origin, initialVelocity: initialVelocity, time: springTime(at: time))
+    }
+
+    /// The spring's own time at `time`: slowed with the window in frame strips.
+    private func springTime(at time: TimeInterval) -> TimeInterval {
+        #if DEBUG
+        max(0, time - startTime) * Self.debugTimeScale
+        #else
+        max(0, time - startTime)
+        #endif
     }
 
     private func step(to time: TimeInterval) {
+        if isHeld {
+            onFrame?(value)
+            return
+        }
         if awaitsFirstFrame {
             // The motion begins now: this frame shows its start.
             awaitsFirstFrame = false
@@ -217,6 +318,7 @@ public final class SpringDriver {
             #endif
             return
         }
+        followWhatIsDrawn(at: time)
         let previousTime = lastTime
         #if DEBUG
         let previousValue = value
@@ -333,6 +435,8 @@ public final class SpringDriver {
     }
 
     private func endLink() {
+        isHeld = false
+        drawnStart = nil
         awaitsFirstFrame = false
         link?.isEnabled = false
         link = nil

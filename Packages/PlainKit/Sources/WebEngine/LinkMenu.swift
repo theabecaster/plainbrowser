@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import BrowserCore
+import DesignSystem
 import Foundation
 import OSLog
 import Photos
@@ -23,7 +24,7 @@ struct LinkMenu {
     func menu(suggested: [UIMenuElement] = [], perform: @escaping (LinkMenuItem) -> Void) -> UIMenu {
         var children: [UIMenuElement] = sections.map { section in
             UIMenu(options: .displayInline, children: section.map { item in
-                let action = UIAction(title: item.title, image: UIImage(systemName: item.symbolName)) { _ in
+                let action = UIAction(title: item.title, image: UIImage(symbol: item.symbolName)) { _ in
                     perform(item)
                 }
                 action.accessibilityIdentifier = "linkMenu.\(item.rawValue)"

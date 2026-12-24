@@ -650,12 +650,12 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "That's Settings › Archive Tabs. Tabs you haven't opened for a while move to the archive: After 12 Hours, After 1 Day (the default), After 1 Week, or Never.",
-    "es": "Es Settings › Archive Tabs. Las pestañas que no abres desde hace un tiempo pasan al archivo: After 12 Hours, After 1 Day (por defecto), After 1 Week o Never."
+    "en": "That's Settings › Archive Tabs. Tabs you haven't opened for a while move to the archive: After 12 Hours, After 1 Day, After 1 Week (the default), or Never.",
+    "es": "Es Settings › Archive Tabs. Las pestañas que no abres desde hace un tiempo pasan al archivo: After 12 Hours, After 1 Day, After 1 Week (por defecto) o Never."
    },
    "body": {
-    "en": "That's Settings › Archive Tabs. Tabs you haven't opened for a while move to the archive: After 12 Hours, After 1 Day (the default), After 1 Week, or Never.\n\nArchived tabs are deleted after 30 days. To find one, touch and hold More (Tabs on iPad and the unfolded Duo), then Archived Tabs.",
-    "es": "Es Settings › Archive Tabs. Las pestañas que no abres desde hace un tiempo pasan al archivo: After 12 Hours, After 1 Day (por defecto), After 1 Week o Never.\n\nLas pestañas archivadas se borran a los 30 días. Para encontrar una, mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Archived Tabs."
+    "en": "That's Settings › Archive Tabs. Tabs you haven't opened for a while move to the archive: After 12 Hours, After 1 Day, After 1 Week (the default), or Never.\n\nArchived tabs are deleted after 30 days. To find one, touch and hold More (Tabs on iPad and the unfolded Duo), then Archived Tabs.",
+    "es": "Es Settings › Archive Tabs. Las pestañas que no abres desde hace un tiempo pasan al archivo: After 12 Hours, After 1 Day, After 1 Week (por defecto) o Never.\n\nLas pestañas archivadas se borran a los 30 días. Para encontrar una, mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Archived Tabs."
    },
    "changed": []
   },
@@ -727,12 +727,12 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "Tabs you haven't opened in a day move to the archive (you can pick a longer time). Touch and hold More (Tabs on iPad and the unfolded Duo), then Archived Tabs, and tap one to open it again.",
-    "es": "Las pestañas que no abres en un día pasan al archivo. Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Archived Tabs para recuperarlas. En la pantalla de inicio toca Archive. En el archivo, escribe en Search Archive para buscar; mantén pulsada una fila para Open, Copy Link o Delete."
+    "en": "Tabs you haven't opened in a week move to the archive (you can change that). Touch and hold More (Tabs on iPad and the unfolded Duo), then Archived Tabs, and tap one to open it again.",
+    "es": "Las pestañas que no abres en una semana pasan al archivo. Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Archived Tabs para recuperarlas. En la pantalla de inicio toca Archive. En el archivo, escribe en Search Archive para buscar; mantén pulsada una fila para Open, Copy Link o Delete."
    },
    "body": {
-    "en": "Tabs you haven't opened in a day move to the archive (you can pick a longer time). Touch and hold More (Tabs on iPad and the unfolded Duo), then Archived Tabs, and tap one to open it again.\n\nThey're also in the tab switcher's More. Archived tabs are deleted after 30 days. To change when tabs move, or turn it off: Settings › Archive Tabs.\n\nOn a new tab's start screen, tap Archive. After tabs move, the tab switcher says how many, like 3 tabs archived, with Show. In the archive, type in Search Archive; touch and hold a row for Open, Copy Link or Delete, or swipe it left to Delete.",
-    "es": "Las pestañas que no abres en un día pasan al archivo. Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Archived Tabs para recuperarlas. En la pantalla de inicio toca Archive. En el archivo, escribe en Search Archive para buscar; mantén pulsada una fila para Open, Copy Link o Delete.\n\nTambién están en el More del selector de pestañas. Las pestañas archivadas se borran a los 30 días. Para cambiar cuándo se archivan, o apagarlo: Settings › Archive Tabs.\n\nEn la pantalla de inicio de una pestaña nueva, toca Archive. Cuando pasan pestañas, el selector dice cuántas, como 3 tabs archived, con Show. En el archivo, escribe en Search Archive; mantén pulsada una fila para Open, Copy Link o Delete, o deslízala a la izquierda para Delete."
+    "en": "Tabs you haven't opened in a week move to the archive (you can change that). Touch and hold More (Tabs on iPad and the unfolded Duo), then Archived Tabs, and tap one to open it again.\n\nThey're also in the tab switcher's More. Archived tabs are deleted after 30 days. To change when tabs move, or turn it off: Settings › Archive Tabs.\n\nOn a new tab's start screen, tap Archive. After tabs move, the tab switcher says how many, like 3 tabs archived, with Show. In the archive, type in Search Archive; touch and hold a row for Open, Copy Link or Delete, or swipe it left to Delete.",
+    "es": "Las pestañas que no abres en una semana pasan al archivo. Mantén pulsado More (Tabs en iPad y en el Duo abierto) y toca Archived Tabs para recuperarlas. En la pantalla de inicio toca Archive. En el archivo, escribe en Search Archive para buscar; mantén pulsada una fila para Open, Copy Link o Delete.\n\nTambién están en el More del selector de pestañas. Las pestañas archivadas se borran a los 30 días. Para cambiar cuándo se archivan, o apagarlo: Settings › Archive Tabs.\n\nEn la pantalla de inicio de una pestaña nueva, toca Archive. Cuando pasan pestañas, el selector dice cuántas, como 3 tabs archived, con Show. En el archivo, escribe en Search Archive; mantén pulsada una fila para Open, Copy Link o Delete, o deslízala a la izquierda para Delete."
    },
    "changed": []
   },
@@ -3517,12 +3517,12 @@
    "kind": "howto",
    "since": 2612091530,
    "answer": {
-    "en": "Open More and tap History. Type in Search History at the top. Swipe a row to Delete it, or touch and hold it for Open, Copy Link or Delete.",
-    "es": "Abre More y toca History. Busca en Search History y desliza una fila para Delete."
+    "en": "Open More and tap History. Type in Search at the top. Swipe a row to Delete it, or touch and hold it for Open, Copy Link or Delete.",
+    "es": "Abre More y toca History. Busca en Search y desliza una fila para Delete."
    },
    "body": {
-    "en": "Open More and tap History. Type in Search History at the top. Swipe a row to Delete it, or touch and hold it for Open, Copy Link or Delete.\n\nClear… removes the Last Hour, Today or All History.",
-    "es": "Abre More y toca History. Busca en Search History y desliza una fila para Delete.\n\nToca Clear… y elige Last Hour, Today o All History."
+    "en": "Open More and tap History. Type in Search at the top. Swipe a row to Delete it, or touch and hold it for Open, Copy Link or Delete.\n\nClear… removes the Last Hour, Today or All History.",
+    "es": "Abre More y toca History. Busca en Search y desliza una fila para Delete.\n\nToca Clear… y elige Last Hour, Today o All History."
    },
    "changed": []
   },
@@ -6283,8 +6283,8 @@
     "es": "En un chat, toca + para Photos, Camera o Files. Hasta 10 fotos y videos por mensaje. Toca una foto para abrirla: ahí están Save, Share y Close. También puedes mantenerla pulsada y tocar Save."
    },
    "body": {
-    "en": "In a chat, tap + for Photos, Camera or Files. Up to 10 photos and videos go in one message, and files up to 100 MB. You can paste a photo too.\n\nA large video or a file shows Tap to load until you open it. Something left too long on the way shows No longer available.\n\nTap a photo or video to open it. Save, Share and Close are on the viewer; Play Video starts a video. You can also touch and hold one photo and tap Save: it goes to your photos.\n\nIn the viewer, swipe sideways for the chat's other photos and videos, pinch or double-tap to zoom, and swipe down to close. Before you send, the × on a picked item takes it out; on one still sending, the × stops it.",
-    "es": "En un chat, toca + para Photos, Camera o Files. Hasta 10 fotos y videos por mensaje. Toca una foto para abrirla: ahí están Save, Share y Close. También puedes mantenerla pulsada y tocar Save.\n\nLos archivos pueden ser de hasta 100 MB, y también puedes pegar una foto. Un video grande o un archivo muestra Tap to load hasta que lo abres. Algo que tardó demasiado en llegar muestra No longer available. Play Video reproduce un video, y Save en una foto la guarda en tus fotos.\n\nEn el visor, desliza a los lados para ver otras fotos y videos del chat, pellizca o toca dos veces para hacer zoom, y desliza hacia abajo para cerrar. Antes de enviar, la × de algo que elegiste lo quita; en algo que se está enviando, la × lo detiene."
+    "en": "In a chat, tap + for Photos, Camera or Files. Up to 10 photos and videos go in one message, and files up to 100 MB. You can paste a photo too.\n\nA large video or a file shows Tap to load until you open it. On Wi-Fi, the newest large videos load by themselves while their chat is open. Something left too long on the way shows No longer available.\n\nTap a photo or video to open it. Save, Share and Close are on the viewer; Play Video starts a video. You can also touch and hold one photo and tap Save: it goes to your photos.\n\nIn the viewer, swipe sideways for the chat's other photos and videos, pinch or double-tap to zoom, and swipe down to close. Before you send, tap a picked photo or video to open it, and the × on it takes it out; on one still sending, the × stops it.",
+    "es": "En un chat, toca + para Photos, Camera o Files. Hasta 10 fotos y videos por mensaje. Toca una foto para abrirla: ahí están Save, Share y Close. También puedes mantenerla pulsada y tocar Save.\n\nLos archivos pueden ser de hasta 100 MB, y también puedes pegar una foto. Un video grande o un archivo muestra Tap to load hasta que lo abres. Con wifi, los videos grandes más recientes se cargan solos mientras su chat está abierto. Algo que tardó demasiado en llegar muestra No longer available. Play Video reproduce un video, y Save en una foto la guarda en tus fotos.\n\nEn el visor, desliza a los lados para ver otras fotos y videos del chat, pellizca o toca dos veces para hacer zoom, y desliza hacia abajo para cerrar. Antes de enviar, toca una foto o un video que elegiste para abrirlo, y su × lo quita; en algo que se está enviando, la × lo detiene."
    },
    "changed": []
   },
@@ -8378,8 +8378,8 @@
     "es": "El panel lateral pone Reader, Find, History y Messages junto a tu página. Toca More › Side Pane para abrirlo; vuelve a tocarlo, o toca la × del panel, para cerrarlo. Para cambiar el ancho, mantén pulsado el divisor: Narrow, Half, Two Thirds o Full Width. Solo en pantallas anchas."
    },
    "body": {
-    "en": "The side pane puts Reader, Find, History and Messages next to your page. Tap More › Side Pane to open it; tap it again, or the × on the pane, to close it. It shows on a wide screen, like an iPad or the iPhone Duo unfolded.\n\nPick the section at the top. Messages is there only if you use Messages.\n\nTo change the width, drag the divider (double-tap it for the first width), or touch and hold it for Narrow, Half, Two Thirds, Full Width or Hide Side Pane. On a narrow screen the first choice is Beside the Page. Show Page brings the page back.\n\nOn a keyboard, Control-Command-S opens and closes it, and Control-Command-] and Control-Command-[ make it wider or narrower.\n\nA swipe in from the pane's side of the screen opens it, and swiping the pane away closes it.",
-    "es": "El panel lateral pone Reader, Find, History y Messages junto a tu página. Toca More › Side Pane para abrirlo; vuelve a tocarlo, o toca la × del panel, para cerrarlo. Para cambiar el ancho, mantén pulsado el divisor: Narrow, Half, Two Thirds o Full Width. Solo en pantallas anchas.\n\nArrastra el divisor para cambiar el ancho; tócalo dos veces para volver al ancho inicial. Hide Side Pane, en su menú, cierra el panel. Sale en una pantalla ancha, como un iPad o el iPhone Duo abierto.\n\nElige la sección arriba. Messages solo está si usas Messages. En una pantalla estrecha la primera opción es Beside the Page, y Show Page te devuelve la página.\n\nCon un teclado, Control-Command-S lo abre y lo cierra, y Control-Command-] y Control-Command-[ lo ensanchan o lo estrechan.\n\nDeslizar desde el lado del panel en la pantalla lo abre, y deslizar el panel hacia fuera lo cierra."
+    "en": "The side pane puts Reader, Find, History and Messages next to your page. Tap More › Side Pane to open it; tap it again, or the × on the pane, to close it. It shows on a wide screen, like an iPad or the iPhone Duo unfolded.\n\nPick the section at the top. Messages is there only if you use Messages.\n\nTo change the width, drag the divider (double-tap it for the first width), or touch and hold it for Narrow, Half, Two Thirds, Full Width or Hide Side Pane. On a narrow screen the first choice is Beside the Page. Show Page brings the page back.\n\nOn a keyboard, Control-Command-S opens and closes it, and Control-Command-] and Control-Command-[ make it wider or narrower.\n\nA swipe in from the pane's side of the screen opens it, and swiping the pane away closes it.\n\nThe pane steps aside while the tab switcher is open, and comes back as it was.",
+    "es": "El panel lateral pone Reader, Find, History y Messages junto a tu página. Toca More › Side Pane para abrirlo; vuelve a tocarlo, o toca la × del panel, para cerrarlo. Para cambiar el ancho, mantén pulsado el divisor: Narrow, Half, Two Thirds o Full Width. Solo en pantallas anchas.\n\nArrastra el divisor para cambiar el ancho; tócalo dos veces para volver al ancho inicial. Hide Side Pane, en su menú, cierra el panel. Sale en una pantalla ancha, como un iPad o el iPhone Duo abierto.\n\nElige la sección arriba. Messages solo está si usas Messages. En una pantalla estrecha la primera opción es Beside the Page, y Show Page te devuelve la página.\n\nCon un teclado, Control-Command-S lo abre y lo cierra, y Control-Command-] y Control-Command-[ lo ensanchan o lo estrechan.\n\nDeslizar desde el lado del panel en la pantalla lo abre, y deslizar el panel hacia fuera lo cierra.\n\nEl panel se aparta mientras el selector de pestañas está abierto, y vuelve como estaba."
    },
    "changed": []
   },
@@ -11224,7 +11224,7 @@
    "name": "New Tab",
    "where": "Bar, + (iPad, Duo unfolded)",
    "does": "opens a new empty tab; touch and hold it for a tab of the other kind",
-   "shows": "on iPad and the Duo, on every page and new tab; not on other iPhones (by design: New Tab is in More); not with the sidebar layout (it's in the sidebar)",
+   "shows": "on iPad and the Duo, on every page and new tab, with no tabs too; not on other iPhones (by design: New Tab is in More); not with the sidebar layout (it's in the sidebar)",
    "article": "new-tab"
   },
   {
@@ -11240,7 +11240,7 @@
    "name": "Messages",
    "where": "Bar, Messages",
    "does": "opens Messages; tap again to go back to the page; a link from another app closes it",
-   "shows": "in every bar wherever Messages is offered, on pages and new tabs, private too; steps away only with the bar (typing over a page, Find on Page); beside the field when typing on a new tab",
+   "shows": "in every bar wherever Messages is offered, on pages and new tabs, private too; steps away only with the bar (typing an address, Find on Page)",
    "article": "messages"
   },
   {
@@ -11736,7 +11736,7 @@
    "name": "New Tab",
    "where": "More, New Tab (iPhone bar only)",
    "does": "opens a new tab",
-   "shows": "on iPhone, where the bar has no +; not on the Duo or iPad, whose bar has + (by design); not when no tab is open at all",
+   "shows": "on iPhone, where the bar has no +; not on the Duo or iPad, whose bar has + (by design)",
    "article": "new-tab"
   },
   {
@@ -11941,7 +11941,7 @@
   },
   {
    "row": "Page features › Reader saved copy offline",
-   "name": "Showing your saved copy.",
+   "name": "Showing your saved copy",
    "where": "Open a Reading List page offline",
    "does": "opens your saved copy of a Reading List page when the site can't load",
    "shows": "when a saved page with a copy fails for want of internet or the site not answering; not on a certificate warning (by design); Try Again asks the site again",
@@ -12634,7 +12634,7 @@
   },
   {
    "row": "Library › History search",
-   "name": "Search History",
+   "name": "Search",
    "where": "More, History, search field",
    "does": "finds pages in your history",
    "shows": "at the top of History once there is any history",
@@ -12792,7 +12792,7 @@
    "name": "Done",
    "where": "Tab switcher, Done",
    "does": "closes the switcher and goes back to where you were: your tab, or a full-screen chat",
-   "shows": "when the tab you were on is in the list shown; tapping around the cards does the same",
+   "shows": "when the tab you were on is in the list shown; tapping around the cards does the same, and with no tabs in the list it does nothing",
    "article": ""
   },
   {
@@ -15421,6 +15421,587 @@
      "kind": "Fixed",
      "article": "fix-page-wont-load",
      "text": "A swipe that gets stuck no longer keeps pages from scrolling or taking taps once you leave Plain and come back."
+    }
+   ]
+  },
+  {
+   "build": 2612221338,
+   "order": 2612221338,
+   "version": "1.0.1",
+   "lines": [
+    {
+     "kind": "New",
+     "article": "about-plain",
+     "text": "Plain now speaks Spanish. It follows your iPhone's language."
+    }
+   ]
+  },
+  {
+   "build": 2612221428,
+   "order": 2612221428,
+   "version": "1.0.1",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "side-pane",
+     "text": "The last tab is no longer cut off while the side pane opens."
+    }
+   ]
+  },
+  {
+   "build": 2612221448,
+   "order": 2612221448,
+   "version": "1.0.1",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "address-suggestions",
+     "text": "The Messages button no longer sits beside the search field while you type."
+    }
+   ]
+  },
+  {
+   "build": 2612221630,
+   "order": 2612221630,
+   "version": "1.0.1",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "passport",
+     "text": "The rows in your Passport line up, with one arrow at the edge."
+    }
+   ]
+  },
+  {
+   "build": 2612221651,
+   "order": 2612221651,
+   "version": "1.0.1",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "page-appearance",
+     "text": "On iPad and the unfolded iPhone Duo, the address bar keeps its width after the Page Appearance card has shown."
+    }
+   ]
+  },
+  {
+   "build": 2612221910,
+   "order": 2612221910,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "dictate",
+     "text": "The microphone in the search field comes back without restarting Plain."
+    }
+   ]
+  },
+  {
+   "build": 2612222038,
+   "order": 2612222038,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "windows",
+     "text": "The window list names a private window \"Private Tab\"."
+    }
+   ]
+  },
+  {
+   "build": 2612222139,
+   "order": 2612222139,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "dictate",
+     "text": "Dictation and Browse for Me stay side by side while you speak, and each fills in a larger circle from where you tap."
+    }
+   ]
+  },
+  {
+   "build": 2612222257,
+   "order": 2612222257,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "reopen-tab",
+     "text": "Short notices such as Tab closed share one paper look and stand in the middle, above the bar. Swipe one down to put it away."
+    }
+   ]
+  },
+  {
+   "build": 2612230033,
+   "order": 2612230033,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "side-pane",
+     "text": "The side pane steps aside while the tab switcher is open, and comes back as it was."
+    }
+   ]
+  },
+  {
+   "build": 2612230113,
+   "order": 2612230113,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "A video you send plays right away, also while it is still sending, and videos picked in Files go as videos."
+    },
+    {
+     "kind": "Fixed",
+     "article": "new-tab",
+     "text": "With no tabs open you can now add tabs, regular or private: + on iPad and iPhone Duo, More then New Tab on iPhone."
+    },
+    {
+     "kind": "Fixed",
+     "article": "private-tabs",
+     "text": "The start screen's buttons no longer go missing, in private or regular tabs."
+    },
+    {
+     "kind": "Fixed",
+     "article": "new-tab",
+     "text": "On iPad and the unfolded iPhone Duo, the empty band under the address bar is gone when no tabs are open."
+    },
+    {
+     "kind": "Fixed",
+     "article": "about-plain",
+     "text": "Plain no longer closes by itself as its opening animation starts."
+    },
+    {
+     "kind": "Changed",
+     "article": "appearance",
+     "text": "In Settings, a tap anywhere on a row with a menu opens it. Lists line up the same way across Plain."
+    }
+   ]
+  },
+  {
+   "build": 2612230133,
+   "order": 2612230133,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "address-suggestions",
+     "text": "The address bar opens in one smooth movement when you tap it, without a stutter as the keyboard comes up."
+    }
+   ]
+  },
+  {
+   "build": 2612230623,
+   "order": 2612230623,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "On the closed iPhone Duo, the page's side buttons rest while Messages is open. Tap Messages to go back to your page."
+    },
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "A message that comes in while Plain is open shows as a paper sticker. Tap it to open the chat, hold it to answer, or peel it off."
+    },
+    {
+     "kind": "Changed",
+     "article": "private-tabs",
+     "text": "Private is now deep green, with its own mark: Plain's P with its eye closed. It was dark grey and orange, with a hand."
+    }
+   ]
+  },
+  {
+   "build": 2612231001,
+   "order": 2612231001,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "new-tab",
+     "text": "On the folded iPhone Duo, opening a link in Plain no longer leaves the Tabs and + buttons blue."
+    },
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "The paper sticker for a new message sits a little lower, clear of the top edge."
+    }
+   ]
+  },
+  {
+   "build": 2612231037,
+   "order": 2612231037,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "A message sticker that leaves by itself now falls all the way off the bottom of the screen."
+    },
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "A playing video has one close button and one row of controls; double-tap a side to go 10 seconds back or on."
+    }
+   ]
+  },
+  {
+   "build": 2612231108,
+   "order": 2612231108,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "private-tabs",
+     "text": "In Private with no tabs, tapping the empty space no longer takes you back to your regular tabs."
+    }
+   ]
+  },
+  {
+   "build": 2612231128,
+   "order": 2612231128,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "chat-list",
+     "text": "A chat you open is always marked read, so its blue dot and the red dot on Messages go away."
+    }
+   ]
+  },
+  {
+   "build": 2612231330,
+   "order": 2612231330,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "tab-switcher",
+     "text": "A tab with no picture yet opens from its card's icon and title, not from a white page."
+    },
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "A message sticker always shows the words of the message it is about; if they come late, they take the place of \"New message\"."
+    }
+   ]
+  },
+  {
+   "build": 2612231521,
+   "order": 2612231521,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "The Messages button fills in the same larger circle as Dictate and Browse for Me, and each gives a light tap as it turns on."
+    }
+   ]
+  },
+  {
+   "build": 2612231611,
+   "order": 2612231611,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "A chat open beside a page stays read after the side pane is closed and opened again, or the iPhone is folded, with no notice for it."
+    },
+    {
+     "kind": "Fixed",
+     "article": "fix-page-wont-load",
+     "text": "A page that iOS stops before it starts to show loads again by itself, not left empty."
+    }
+   ]
+  },
+  {
+   "build": 2612231636,
+   "order": 2612231636,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "private-tabs",
+     "text": "Going into private folds the page away like a sheet of paper, and leaving private folds it back."
+    },
+    {
+     "kind": "Changed",
+     "article": "profiles",
+     "text": "Changing profiles in the tab switcher turns the cards sideways, the way the menu lists them."
+    }
+   ]
+  },
+  {
+   "build": 2612231649,
+   "order": 2612231649,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "private-tabs",
+     "text": "Going into private folds the page away like a sheet of paper, and leaving private folds it back."
+    },
+    {
+     "kind": "Changed",
+     "article": "profiles",
+     "text": "Changing profiles in the tab switcher turns the cards sideways, the way the menu lists them."
+    },
+    {
+     "kind": "Fixed",
+     "article": "page-appearance-all",
+     "text": "The question about page appearance is readable beside the side pane, and a message notice never covers it."
+    }
+   ]
+  },
+  {
+   "build": 2612231709,
+   "order": 2612231710,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "archive-tabs",
+     "text": "Tabs move to the archive after 1 week now, for everyone. You can change it in Settings › Archive Tabs."
+    }
+   ]
+  },
+  {
+   "build": 2612231730,
+   "order": 2612231730,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "chat-list",
+     "text": "The number on an unread chat sits in the true middle of its badge, grows with the text size, and reads clearly in dark and private."
+    }
+   ]
+  },
+  {
+   "build": 2612231749,
+   "order": 2612231749,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "address-suggestions",
+     "text": "The address bar's colored border now grows from where you tap, and the address and Cancel fade in cleanly."
+    },
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "A photo, video or file you send shows one progress bar under it, and a message behind it says that it waits."
+    }
+   ]
+  },
+  {
+   "build": 2612231846,
+   "order": 2612231846,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "What arrives in a chat while a post opened from it fills the screen stays unread and gives its notice, until you are back in the chat."
+    }
+   ]
+  },
+  {
+   "build": 2612231902,
+   "order": 2612231902,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "What arrives in a chat while a post opened from it fills the screen stays unread and gives its notice, until you are back in the chat."
+    },
+    {
+     "kind": "Fixed",
+     "article": "fix-slow-or-crashed",
+     "text": "If a scroll, swipe or pinch gets stuck, the next touch frees it in most cases."
+    }
+   ]
+  },
+  {
+   "build": 2612231935,
+   "order": 2612231935,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "address-suggestions",
+     "text": "On iPad and the unfolded iPhone Duo, search opens in the middle of the screen."
+    }
+   ]
+  },
+  {
+   "build": 2612231954,
+   "order": 2612231954,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "address-suggestions",
+     "text": "On iPad and the unfolded iPhone Duo, search opens in the middle of the screen."
+    },
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "A message notification tapped just as the iPhone unfolds opens its own chat, never the one that was open before."
+    }
+   ]
+  },
+  {
+   "build": 2612232029,
+   "order": 2612232029,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "private-tabs",
+     "text": "The clock, Wi-Fi and battery stay easy to read on a page after unlocking private tabs."
+    }
+   ]
+  },
+  {
+   "build": 2612232138,
+   "order": 2612232138,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "tab-switcher",
+     "text": "A tab that was asleep shows its card's icon and title until its page appears, not a white page."
+    }
+   ]
+  },
+  {
+   "build": 2612232207,
+   "order": 2612232208,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "What you pick shows above the field at once, and Send works while it still loads."
+    },
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "A long video is made to fit, and one that can't fit says so when you pick it."
+    },
+    {
+     "kind": "Fixed",
+     "article": "notification-reply",
+     "text": "Replying from a notification marks that message as read, and the ones before it. Newer ones stay unread."
+    },
+    {
+     "kind": "Fixed",
+     "article": "side-pane",
+     "text": "After an unfold, Reader and Find in the side pane show the page that is open now, not an empty pane or an older page."
+    }
+   ]
+  },
+  {
+   "build": 2612232224,
+   "order": 2612232224,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "A message sticker that leaves by itself dries first: its corners curl, its glue gives up, and it falls off the screen."
+    },
+    {
+     "kind": "Fixed",
+     "article": "address-suggestions",
+     "text": "On iPad and the unfolded iPhone Duo, the address bar keeps its round ends all the way as search opens and closes."
+    },
+    {
+     "kind": "Changed",
+     "article": "address-suggestions",
+     "text": "The colored border runs out from your finger as search opens, slow enough to see."
+    }
+   ]
+  },
+  {
+   "build": 2612232249,
+   "order": 2612232249,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "fix-page-wont-load",
+     "text": "Stop always ends a load, also when the page on its way has crashed. What you typed on the page you were on stays."
+    }
+   ]
+  },
+  {
+   "build": 2612240040,
+   "order": 2612240040,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "private-tabs",
+     "text": "On the closed iPhone Duo, the buttons beside a private page are light on dark, like the address bar."
+    }
+   ]
+  },
+  {
+   "build": 2612240051,
+   "order": 2612240052,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "tab-switcher",
+     "text": "In the tab switcher, Private and Tabs stay in place when the buttons beside them come or go, and Done is a check mark."
+    }
+   ]
+  },
+  {
+   "build": 2612240213,
+   "order": 2612240213,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "New",
+     "article": "messages",
+     "text": "Tap a photo or video above the field to see or play it before you send it."
+    }
+   ]
+  },
+  {
+   "build": 2612240229,
+   "order": 2612240229,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "A photo or video someone sends you shows how far it has loaded in a thin bar under it."
+    },
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "On Wi-Fi, large videos load by themselves while their chat is open."
+    },
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "A video still being made ready when you leave Plain goes on when you are back."
+    },
+    {
+     "kind": "Fixed",
+     "article": "messages",
+     "text": "A photo picked and left unsent for a day still sends."
     }
    ]
   }

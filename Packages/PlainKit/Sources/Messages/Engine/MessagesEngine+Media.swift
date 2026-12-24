@@ -343,7 +343,7 @@ extension MessagesEngine {
         }
     }
 
-    private func startDueTransfers() async {
+    func startDueTransfers() async {
         guard let s = scope, let startStore = s.store, s.token != nil else { return }
         if !s.transfersRecovered {
             // A previous run that died mid-transfer: its rows try again, and what it left goes.
@@ -423,7 +423,9 @@ extension MessagesEngine {
         }
         guard s.live, let due else { return }
         let key = s.key
-        for message in due.uploads where s.uploadTasks[message] == nil {
+        // What iOS cut short waits for the return, whatever else asks for transfers meanwhile.
+        if active { s.cutUploads = [] }
+        for message in due.uploads where s.uploadTasks[message] == nil && !s.cutUploads.contains(message) {
             s.uploadTasks[message] = Self.$bound.withValue(key) { Task { await self.upload(message: message) } }
         }
         for row in due.loads where s.loadTasks[row] == nil && !s.loadQueue.contains(row) { s.loadQueue.append(row) }
@@ -444,10 +446,11 @@ extension MessagesEngine {
         }
     }
 
-    private func transferWoke() {
+    private func transferWoke() async {
         transferWake = nil
         transferWakeAt = .max
         kickTransfers()
+        await syncOpenChatLoads()
     }
 
     func stopTransfers() {
@@ -456,6 +459,9 @@ extension MessagesEngine {
         uploadTasks = [:]
         loadTasks = [:]
         loadQueue = []
+        scope?.openChatLoads = [:]
+        scope?.stoppingLoads = []
+        scope?.askedLoads = []
         transferWake?.cancel()
         transferWake = nil
         transferWakeAt = .max
@@ -477,10 +483,18 @@ extension MessagesEngine {
 
     func emitTransfer(conversation: String, message: String, _ fraction: Double?) {
         guard let s = scope else { return }
-        if let fraction, let shown = s.transferShown[message], fraction < 1, abs(fraction - shown) < 0.02 { return }
+        // Only forward: ticks can arrive out of order, and a try after a dropped connection starts
+        // its bytes again. What ends a transfer (nil) lets the next one start from the beginning.
+        if let fraction, let shown = s.transferShown[message], fraction <= shown || (fraction < 1 && fraction - shown < 0.02) { return }
         if fraction == nil, s.transferShown[message] == nil { return }
         s.transferShown[message] = fraction
         emit(.transfer(conversationID: conversation, messageID: message, fraction: fraction))
+    }
+
+    /// An upload's tick, unless its task has ended: a late one must not start the bar again.
+    private func uploadMoved(_ message: Int64, conversation: String, messageID: String, _ fraction: Double) {
+        guard let s = scope, s.uploadTasks[message] != nil else { return }
+        emitTransfer(conversation: conversation, message: messageID, fraction)
     }
 
     // MARK: Uploads
@@ -527,6 +541,7 @@ extension MessagesEngine {
         defer { s.uploadTasks[message] = nil }
         guard let startStore = s.store, let folder = attachmentsFolder() else { return }
         let sessionKey = Self.bound ?? current.key
+        let left = timesLeft
         let read = try? await startStore.read { db -> (items: [UploadItem], client: Data, conversation: String, outboxID: Int64)? in
             guard let m = try Row.fetchOne(
                 db,
@@ -554,12 +569,15 @@ extension MessagesEngine {
         }
         guard s.live, let read, let client = ID16(blob: read.client), let conversation = ID16(uuidString: read.conversation) else { return }
         let messageID = client.uuidString
+        // Cancelled (unsent, its chat deleted): `uploadTasks` no longer has it, so no late tick
+        // starts its bar again after this.
+        defer { if Task.isCancelled, s.live { emitTransfer(conversation: conversation.uuidString, message: messageID, nil) } }
         // An item waiting out its retry holds the message: none of them tries before it is due.
         if let wait = read.items.filter({ $0.state != .finalized }).map(\.nextAttemptAt).max(), wait > Int64(nowMs) {
             wakeTransfers(at: UInt64(wait))
             return
         }
-        let count = Double(max(1, read.items.count))
+        let way = UploadProgress(sizes: read.items.map(\.size))
         var refs: [UploadItem] = []
         for (index, item) in read.items.enumerated() {
             if Task.isCancelled || !s.live { return }
@@ -567,23 +585,25 @@ extension MessagesEngine {
                 refs.append(item)
                 continue
             }
-            let base = Double(index) / count
+            let kind = item.kind
             do {
-                let done = try await upload(item, message: message, folder: folder, conversation: conversation) { [weak self] fraction in
+                let done = try await upload(item, message: message, folder: folder, conversation: conversation, left: left) { [weak self] step in
                     Task {
                         guard let self else { return }
                         await self.inSession(sessionKey) {
-                            await self.emitTransfer(conversation: conversation.uuidString, message: messageID, base + fraction / count)
+                            await self.uploadMoved(
+                                message, conversation: conversation.uuidString, messageID: messageID, way.fraction(item: index, kind: kind, step)
+                            )
                         }
                         if let hook = await self.uploadProgressHandledForTest {
-                            await hook(fraction)
+                            await hook(UploadProgress.within(kind, step))
                         }
                     }
                 }
                 refs.append(done)
             } catch UploadError.transient {
                 if Task.isCancelled || !s.live { return }
-                await retryLater(item, message: message, messageID: messageID, conversation: conversation)
+                await retryLater(item, message: message, messageID: messageID, conversation: conversation, left: left)
                 return
             } catch UploadError.final(let reason) {
                 if Task.isCancelled || !s.live { return }
@@ -598,7 +618,7 @@ extension MessagesEngine {
                 return
             } catch {
                 if Task.isCancelled || !s.live { return }
-                await retryLater(item, message: message, messageID: messageID, conversation: conversation)
+                await retryLater(item, message: message, messageID: messageID, conversation: conversation, left: left)
                 return
             }
         }
@@ -654,7 +674,9 @@ extension MessagesEngine {
             wakeTransfers(at: nowMs + UInt64(FixedChoices.messagesWriteRetryDelay * 1000))
             return
         }
-        emitTransfer(conversation: conversation.uuidString, message: messageID, nil)
+        // The bar stands here until the server has the message: the row stops sending then, and
+        // fills it, and the outbox ends the transfer (nil) with the message's answer.
+        emitTransfer(conversation: conversation.uuidString, message: messageID, FixedChoices.messagesUploadedShare)
         emit(.messagesChanged(conversationID: conversation.uuidString))
         wakeOutbox()
     }
@@ -662,7 +684,7 @@ extension MessagesEngine {
     /// One item: prepared (a photo or video still as picked), sealed to a file, reserved,
     /// uploaded and finalized. Returns the row as finalized.
     private func upload(
-        _ item: UploadItem, message: Int64, folder: URL, conversation: ID16, progress: @escaping @Sendable (Double) -> Void
+        _ item: UploadItem, message: Int64, folder: URL, conversation: ID16, left: Int, progress: @escaping @Sendable (UploadProgress.Step) -> Void
     ) async throws -> UploadItem {
         guard let s = scope, let startStore = s.store, let token = s.token else { throw UploadError.transient }
         let sessionKey = s.key
@@ -680,24 +702,31 @@ extension MessagesEngine {
             let kind = item.kind
             let beforePrepare = prepareBeforeCreateHook // test seam
             let afterPrepare = prepareAfterCreateHook // test seam
+            let videoForTest = prepareVideoForTest // test seam
             prepareStarted = true // test seam
             let prepared: MediaPreparer.Prepared
             do {
                 // Detached preparation writes only into this session's staging folder (design §5, C5/A6).
-                prepared = try await Task.detached(priority: .utility) {
-                    kind == .video
-                        ? try await MediaPreparer.prepareVideo(source, into: staging)
+                let preparing = Task.detached(priority: .utility) {
+                    if kind == .video, let videoForTest { return try await videoForTest(source, staging) } // test seam
+                    return kind == .video
+                        ? try await MediaPreparer.prepareVideo(source, into: staging) { progress(.preparing($0)) }
                         : try MediaPreparer.preparePhoto(
                             source, into: staging,
                             beforeCreateDestination: beforePrepare, afterCreateDestination: afterPrepare
                         ) // test seam
-                }.value
+                }
+                // An unsent video stops being made smaller at once: it is minutes of work for nothing.
+                prepared = try await withTaskCancellationHandler { try await preparing.value } onCancel: { preparing.cancel() }
             } catch MediaPreparer.Failure.tooLarge {
                 throw UploadError.final("too_large")
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
                 guard s.live else { throw CancellationError() }
+                // Tried again by itself, then "Not Delivered" with Retry. Across a leaving it is
+                // iOS that took the encoder, whatever name it gave the error.
+                if MediaPreparer.isInterruption(error) || (kind == .video && wasCutShort(since: left)) { throw UploadError.transient }
                 throw UploadError.final("unreadable")
             }
             let stagedFile = prepared.file
@@ -747,7 +776,7 @@ extension MessagesEngine {
             )
             emit(.messagesChanged(conversationID: conversation.uuidString))
         }
-        progress(0.05)
+        progress(.sealing)
         // Sealed under a fresh key each try: a key is never reused (protocol §9).
         let key = Crypto.random32()
         let plain = folder.appending(path: item.fileName)
@@ -769,7 +798,7 @@ extension MessagesEngine {
             try db.execute(sql: "UPDATE attachment SET state = 11 WHERE id = ? AND file_name = ? AND state = 10", arguments: [rowID, current])
         }
         guard s.live else { throw CancellationError() }
-        progress(0.1)
+        progress(.uploading(0))
         let accepts = s.acceptCounts[conversation] ?? 0
         do {
             try Task.checkCancellation()
@@ -785,7 +814,7 @@ extension MessagesEngine {
             var put = URLRequest(url: url)
             put.httpMethod = reserved.upload.method
             for (name, value) in reserved.upload.headers { put.setValue(value, forHTTPHeaderField: name) }
-            let response = try await config.transport.upload(put, fromFile: sealedFile) { fraction in progress(0.1 + 0.9 * fraction) }
+            let response = try await config.transport.upload(put, fromFile: sealedFile) { fraction in progress(.uploading(fraction)) }
             // Cancelled while it went up (Undo Send, a delete): it is never finalized.
             try Task.checkCancellation()
             guard s.live else { throw CancellationError() }
@@ -810,7 +839,7 @@ extension MessagesEngine {
                 return true
             }
             guard finalized == true else { throw CancellationError() }
-            progress(1)
+            progress(.done)
             return UploadItem(
                 id: item.id, position: item.position, kind: item.kind, state: .finalized, fileName: item.fileName, mime: item.mime, width: item.width,
                 height: item.height, durationMs: item.durationMs, title: item.title, thumb: item.thumb, prepared: true, attempts: item.attempts,
@@ -871,8 +900,27 @@ extension MessagesEngine {
     }
 
     /// A transient failure: the item tries again on the ladder, and the message fails past it.
-    private func retryLater(_ item: UploadItem, message: Int64, messageID: String, conversation: ID16) async {
+    ///
+    /// Plain left the screen since this try began (`left`), or is away: iOS cut it short, so it is
+    /// no step of the ladder. It starts again when Plain is back, and is never marked failed for it.
+    private func retryLater(_ item: UploadItem, message: Int64, messageID: String, conversation: ID16, left: Int) async {
         guard let store else { return }
+        if wasCutShort(since: left) {
+            let clientBytes = ID16(uuidString: messageID)?.bytes ?? Data()
+            if !active { scope?.cutUploads.insert(message) }
+            // Lost, a row still marked as uploading starts again all the same (`startDueTransfers`
+            // looks for both states).
+            await store.attempt("messages.uploadCut") { db -> Void in
+                guard try db.int("SELECT 1 FROM message WHERE id = ? AND client_id = ?", [message, clientBytes]) != nil else { return }
+                try db.execute(
+                    sql: "UPDATE attachment SET next_attempt_at = 0, state = CASE WHEN state = 11 THEN 10 ELSE state END WHERE message_id = ? AND direction = 1 AND state IN (10, 11)",
+                    arguments: [message]
+                )
+            }
+            // Away still: `setActive` starts it.
+            if active { wakeTransfers(at: nowMs) }
+            return
+        }
         let ladder = FixedChoices.messagesTransferRetries
         let attempts = Int(item.attempts) + 1
         if attempts > ladder.count {
@@ -893,8 +941,27 @@ extension MessagesEngine {
                 arguments: [attempts, Int64(next), message]
             )
         }
-        emitTransfer(conversation: conversation.uuidString, message: messageID, nil)
+        // The bar waits where it stood: the next try goes on from there (`emitTransfer`).
         wakeTransfers(at: next)
+    }
+
+    private func wasCutShort(since left: Int) -> Bool { !active || timesLeft != left }
+
+    /// Returns when nothing of the person's is on its way up any more, sent or stopped: what the
+    /// app holds iOS's short background time for.
+    func mediaSendsEnd() async {
+        while !Task.isCancelled {
+            let busy = await withSession(orElse: false) { () -> Bool in
+                guard let s = scope, let store = s.store else { return false }
+                if !s.uploadTasks.isEmpty { return true }
+                // Up, and the message itself not accepted yet.
+                return ((try? await store.read { db in
+                    try db.int("SELECT 1 FROM attachment a JOIN message m ON m.id = a.message_id WHERE a.direction = 1 AND a.state = 12 AND m.state = 0 LIMIT 1", [])
+                }) ?? nil) != nil
+            }
+            guard busy else { return }
+            try? await Task.sleep(for: FixedChoices.messagesSendsEndLook)
+        }
     }
 
     /// The mark (`outbox.last_error`) of a message whose photos or file wait for the other side
@@ -933,8 +1000,9 @@ extension MessagesEngine {
         // this task still listed skips the message. A held message is not due, so the look is free.
         defer { _ = Self.$bound.withValue(key) { Task { await self.kickTransfers() } } }
         if accepted { return }
-        emitTransfer(conversation: conversation.uuidString, message: client.uuidString, nil)
         await publishAll()
+        // Last, with nothing awaited after it: a late tick must not start the bar again.
+        emitTransfer(conversation: conversation.uuidString, message: client.uuidString, nil)
         emit(.messagesChanged(conversationID: conversation.uuidString))
     }
 
@@ -1137,8 +1205,9 @@ extension MessagesEngine {
             wakeTransfers(at: nowMs + UInt64(FixedChoices.messagesWriteRetryDelay * 1000))
             return
         }
-        emitTransfer(conversation: conversation.uuidString, message: client.uuidString, nil)
         await publishAll()
+        // Last, with nothing awaited after it: a late tick must not start the bar again.
+        emitTransfer(conversation: conversation.uuidString, message: client.uuidString, nil)
         emit(.messagesChanged(conversationID: conversation.uuidString))
     }
 
@@ -1209,27 +1278,114 @@ extension MessagesEngine {
         startQueuedLoads()
     }
 
+    /// The app's network changed (`NetworkPath.isFree`).
+    func setNetworkIsFree(_ free: Bool) async {
+        guard networkIsFree != free else { return }
+        networkIsFree = free
+        await withSession(orElse: ()) { await syncOpenChatLoads() }
+    }
+
+    /// The newest large videos of the chats on screen load by themselves while the network costs
+    /// nothing and Plain is in front (owner, 2026-12-22); when any of that ends, they stop. A tap
+    /// makes one the person's own: it goes on wherever they go. One that failed tries again on the
+    /// ladder, and past it waits for a tap.
+    func syncOpenChatLoads() async {
+        guard let s = scope else { return }
+        let open = networkIsFree && active ? s.visibleConversations : []
+        for (row, conversation) in s.openChatLoads where !open.contains(conversation) { stopOpenChatLoad(row, in: s) }
+        guard !open.isEmpty, let store = s.store else { return }
+        let now = nowMs
+        let found = try? await store.read { db -> [(row: Int64, conversation: ID16, size: Int64, next: Int64)] in
+            try open.flatMap { conversation -> [(row: Int64, conversation: ID16, size: Int64, next: Int64)] in
+                guard let conversationRow = try db.conversationRowID(conversation) else { return [] }
+                // The newest few are chosen first and what is missing of them loads: one that is
+                // here now never brings an older one in its place.
+                return try Row.fetchAll(
+                    db,
+                    sql: """
+                        SELECT id, byte_size, next_attempt_at FROM (
+                          SELECT a.id, a.byte_size, a.state, a.key, a.expires_at, a.attempts, a.next_attempt_at FROM attachment a JOIN message m ON m.id = a.message_id
+                          WHERE m.conversation_id = ? AND m.state != 4 AND a.kind = 1 AND a.byte_size > ? AND a.state IN (0, 1, 2)
+                          ORDER BY m.sort_key DESC, a.position LIMIT ?
+                        ) WHERE state = 0 AND key IS NOT NULL AND attempts < ? AND (expires_at = 0 OR expires_at > ?)
+                        """,
+                    arguments: [
+                        conversationRow, Int64(FixedChoices.messagesAutoLoadVideoBytes), FixedChoices.messagesOpenChatVideos,
+                        FixedChoices.messagesTransferRetries.count, Int64(now) + 3_600_000,
+                    ]
+                ).map { (row: $0["id"], conversation: conversation, size: $0["byte_size"] ?? 0, next: $0["next_attempt_at"] ?? 0) }
+            }
+        }
+        // Left, or on cellular, while the store was read.
+        guard s.live, networkIsFree, active, let found, !found.isEmpty else { return }
+        var room = roomForOpenChatLoads(in: store)
+        for video in found where s.visibleConversations.contains(video.conversation) {
+            guard s.loadTasks[video.row] == nil, !s.loadQueue.contains(video.row), video.size <= room else { continue }
+            guard video.next <= Int64(now) else {
+                wakeTransfers(at: UInt64(video.next))
+                continue
+            }
+            room -= video.size
+            s.openChatLoads[video.row] = video.conversation
+            s.loadQueue.append(video.row)
+        }
+        startQueuedLoads()
+    }
+
+    /// What iOS lets go to things nobody asked for: on a full phone, nothing loads by itself.
+    private func roomForOpenChatLoads(in store: SessionStore) -> Int64 {
+        guard let folder = store.directory else { return .max }
+        // A simulator's disk is the Mac's, which has no such figure.
+        #if os(iOS) && !targetEnvironment(simulator)
+        let values = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForOpportunisticUsageKey])
+        return values?.volumeAvailableCapacityForOpportunisticUsage ?? 0
+        #else
+        _ = folder
+        return .max
+        #endif
+    }
+
+    private func stopOpenChatLoad(_ row: Int64, in s: AccountSession) {
+        s.openChatLoads[row] = nil
+        s.loadQueue.removeAll { $0 == row }
+        guard let running = s.loadTasks[row] else { return }
+        s.stoppingLoads.insert(row)
+        running.task.cancel()
+    }
+
     func loadAttachment(messageID: String, index: Int, conversationID: String) async {
         await withSession(orElse: ()) {
-            guard let store, let conversation = ID16(uuidString: conversationID), let client = ID16(uuidString: messageID) else { return }
+            guard let s = scope, let store = s.store, let conversation = ID16(uuidString: conversationID), let client = ID16(uuidString: messageID) else { return }
+            let running = Set(s.loadTasks.keys)
             // Lost, the tap did nothing and the item still shows "Tap to load".
             let row = await store.attempt("messages.loadAttachment") { db -> Int64? in
                 guard let conversationRow = try db.conversationRowID(conversation),
-                      let id = try db.int(
-                          """
-                          SELECT a.id FROM attachment a JOIN message m ON m.id = a.message_id
-                          WHERE m.conversation_id = ? AND m.client_id = ? AND m.state != 4 AND a.position = ? AND a.kind IN (0, 1, 4) AND a.state IN (0, 3)
+                      let item = try Row.fetchOne(
+                          db,
+                          sql: """
+                          SELECT a.id, a.state FROM attachment a JOIN message m ON m.id = a.message_id
+                          WHERE m.conversation_id = ? AND m.client_id = ? AND m.state != 4 AND a.position = ? AND a.kind IN (0, 1, 4) AND a.state IN (0, 1, 3)
                             AND a.key IS NOT NULL
                           ORDER BY m.id LIMIT 1
                           """,
-                          [conversationRow, client.bytes, index]
+                          arguments: [conversationRow, client.bytes, index]
                       )
                 else { return nil }
+                let id: Int64 = item["id"]
+                // On its way by itself: it goes on, now as the person's own.
+                if (item["state"] as Int64) == 1, running.contains(id) {
+                    try db.execute(sql: "UPDATE attachment SET auto = 1 WHERE id = ?", arguments: [id])
+                    return id
+                }
                 // A tap asks again: what failed for the network, or never loaded.
                 try db.execute(sql: "UPDATE attachment SET state = 0, attempts = 0, next_attempt_at = 0, auto = 1 WHERE id = ?", arguments: [id])
                 return id
             }
             guard let row = row ?? nil else { return }
+            // Asked for: leaving the chat no longer stops it.
+            s.openChatLoads[row] = nil
+            // Told to stop a moment ago: it starts again as soon as that has ended.
+            if s.stoppingLoads.contains(row) { s.askedLoads.insert(row) }
             startLoads([row], conversation: conversation)
         }
     }
@@ -1253,14 +1409,25 @@ extension MessagesEngine {
         defer {
             if s.loadTasks[row]?.id == id {
                 s.loadTasks[row] = nil
-                if !Task.isCancelled, s.live {
+                let isOpenChats = s.openChatLoads.removeValue(forKey: row) != nil
+                if s.askedLoads.remove(row) != nil, s.live { s.loadQueue.append(row) }
+                if s.stoppingLoads.remove(row) != nil, s.live {
+                    // Its slot is free, and the chat may be open again by now.
                     startQueuedLoads()
+                    _ = Self.$bound.withValue(s.key) { Task { await self.syncOpenChatLoads() } }
+                } else if !Task.isCancelled, s.live {
+                    startQueuedLoads()
+                    // One that failed gets its next try's wake here: a wake that came before this
+                    // task ended passed it over.
+                    if isOpenChats { _ = Self.$bound.withValue(s.key) { Task { await self.syncOpenChatLoads() } } }
                 }
             }
         }
         guard let startStore = s.store, let token = s.token, let folder = attachmentsFolder() else { return }
         let sessionKey = Self.bound ?? current.key
         let now = nowMs
+        // Nobody asked for it: it loads only because its chat is open (`syncOpenChatLoads`).
+        let byItself = s.openChatLoads[row] != nil
         struct Load: Sendable {
             let serverID: String, key: Data, sha256: Data, size: Int64, mime: String, kind: Int64, expiresAt: Int64, attempts: Int64
             let client: Data, conversation: String, auto: Bool
@@ -1286,6 +1453,21 @@ extension MessagesEngine {
         let conversation = load.conversation
         let staging = ensureStagingFolder(for: s, base: startStore.directory ?? scratchFolder)
         emit(.messagesChanged(conversationID: conversation))
+        /// The claim goes back, so the item can load again: true once it is written.
+        func giveBack() async -> Bool {
+            // A task of its own: the store refuses the writes of a cancelled one, and the item would
+            // stand as loading. A write the disk refused is tried again after a rest.
+            await Task {
+                for attempt in 1 ... 3 {
+                    guard s.live, let store = s.store, startStore.sameLease(store) else { return false }
+                    if await store.attempt("messages.releaseLoad", { db -> Void in
+                        try db.execute(sql: "UPDATE attachment SET state = 0 WHERE id = ? AND state = 1 AND server_id = ?", arguments: [row, load.serverID])
+                    }) != nil { return true }
+                    if attempt < 3 { await config.sleep(FixedChoices.messagesWriteRetryDelay) }
+                }
+                return false
+            }.value
+        }
         func finish(state: StoredAttachmentState, stagedFile: URL? = nil, file: String? = nil, retryAt: UInt64? = nil) async {
             func removeStaged() {
                 if let stagedFile { try? FileManager.default.removeItem(at: stagedFile) }
@@ -1334,12 +1516,7 @@ extension MessagesEngine {
                 if installed != nil || attempt == 3 { break }
                 await config.sleep(FixedChoices.messagesWriteRetryDelay)
             }
-            if installed == nil, s.live, let releaseStore = s.store, startStore.sameLease(releaseStore) {
-                let released = await releaseStore.attempt("messages.releaseLoad") { db -> Void in
-                    try db.execute(sql: "UPDATE attachment SET state = 0 WHERE id = ? AND state = 1 AND server_id = ?", arguments: [row, load.serverID])
-                }
-                if released != nil { wakeTransfers(at: nowMs + UInt64(FixedChoices.messagesWriteRetryDelay * 1000)) }
-            }
+            if installed == nil, await giveBack() { wakeTransfers(at: nowMs + UInt64(FixedChoices.messagesWriteRetryDelay * 1000)) }
             // Unsent or deleted while it came, or failed to install: clean up only the staging file.
             if installed != true { removeStaged() }
             guard s.live else { return }
@@ -1364,10 +1541,7 @@ extension MessagesEngine {
             case failed
         }
         func releaseClaim() async {
-            guard s.live, let releaseStore = s.store, startStore.sameLease(releaseStore) else { return }
-            await releaseStore.attempt("messages.cancelLoad") { db -> Void in
-                try db.execute(sql: "UPDATE attachment SET state = 0 WHERE id = ? AND state = 1 AND server_id = ?", arguments: [row, load.serverID])
-            }
+            _ = await giveBack()
             if s.live {
                 emitTransfer(conversation: conversation, message: messageID, nil)
                 emit(.messagesChanged(conversationID: conversation))
@@ -1392,7 +1566,14 @@ extension MessagesEngine {
             guard s.live else { return }
             guard let url = URL(string: answer.url), url.scheme == "https" else { throw BucketError.transient }
             emitTransfer(conversation: conversation, message: messageID, 0)
-            let response = try await config.transport.download(URLRequest(url: url), limit: Int(load.size), to: sealedFile) { [weak self] fraction in
+            var request = URLRequest(url: url)
+            if byItself {
+                // Wi-Fi can go before Plain hears of it: iOS itself keeps this off anything that costs.
+                request.allowsCellularAccess = false
+                request.allowsExpensiveNetworkAccess = false
+                request.allowsConstrainedNetworkAccess = false
+            }
+            let response = try await config.transport.download(request, limit: Int(load.size), to: sealedFile) { [weak self] fraction in
                 Task {
                     guard let self else { return }
                     await self.inSession(sessionKey) {
@@ -1430,8 +1611,11 @@ extension MessagesEngine {
                 return
             }
             await finish(state: .stored, stagedFile: staged, file: name)
+        } catch _ where Task.isCancelled {
+            // Stopped (its chat was left): whatever error that came as, it says nothing of the item.
+            await releaseClaim()
         } catch BucketError.transient {
-            await failLoad(row, load.attempts, auto: load.auto, finish: finish)
+            await failLoad(row, load.attempts, auto: load.auto, byItself: byItself, finish: finish)
         } catch BucketError.expired {
             await finish(state: .expired)
         } catch BucketError.failed {
@@ -1440,7 +1624,7 @@ extension MessagesEngine {
             if case .http(let status, _, _, _) = error { return status >= 500 || status == 429 }
             return false
         }() {
-            await failLoad(row, load.attempts, auto: load.auto, finish: finish)
+            await failLoad(row, load.attempts, auto: load.auto, byItself: byItself, finish: finish)
         } catch let error as APIError {
             if case .http(410, _, _, _) = error { return await finish(state: .expired) }
             await finish(state: .failed)
@@ -1448,24 +1632,20 @@ extension MessagesEngine {
             // A wrong length, hash or chunk: refused whole, and never asked for again.
             await finish(state: .failed)
         } catch {
-            if Task.isCancelled {
-                if s.live, let cancelStore = s.store, startStore.sameLease(cancelStore) {
-                    await cancelStore.attempt("messages.cancelLoad") { db -> Void in try db.execute(sql: "UPDATE attachment SET state = 0 WHERE id = ? AND state = 1", arguments: [row]) }
-                }
-                return
-            }
             guard s.live else { return }
-            await failLoad(row, load.attempts, auto: load.auto, finish: finish)
+            await failLoad(row, load.attempts, auto: load.auto, byItself: byItself, finish: finish)
         }
     }
 
     /// The network: the row goes back to `remote` and, if it loads by itself, tries again on the
     /// ladder; a tap asks again at any time.
     private func failLoad(
-        _ row: Int64, _ attempts: Int64, auto: Bool, finish: (StoredAttachmentState, URL?, String?, UInt64?) async -> Void
+        _ row: Int64, _ attempts: Int64, auto: Bool, byItself: Bool, finish: (StoredAttachmentState, URL?, String?, UInt64?) async -> Void
     ) async {
         let ladder = FixedChoices.messagesTransferRetries
-        let next = auto && Int(attempts) < ladder.count ? nowMs + UInt64(ladder[Int(attempts)] * 1000) : nil
+        // Tapped while it loaded by itself: the person's own by now.
+        let auto = auto || byItself && scope?.openChatLoads[row] == nil
+        let next = (auto || byItself) && Int(attempts) < ladder.count ? nowMs + UInt64(ladder[Int(attempts)] * 1000) : nil
         await finish(.remote, nil, nil, next)
         // Past its ladder it waits for a tap ("Tap to load"), never retrying by itself again.
         if next == nil, auto {
@@ -1502,7 +1682,8 @@ extension MessagesEngine {
         for r in try Row.fetchAll(
             db,
             sql: """
-                SELECT message_id, position, kind, direction, state, file_name, width, height, duration_ms, thumb, title, mime, byte_size
+                SELECT message_id, position, kind, direction, state, file_name, width, height, duration_ms, thumb, title, mime, byte_size,
+                  auto = 1 AND attempts = 0 AND next_attempt_at = 0 AS starts
                 FROM attachment WHERE kind IN (0, 1, 4) AND message_id IN (\(ids.map { _ in "?" }.joined(separator: ","))) ORDER BY message_id, position
                 """,
             arguments: StatementArguments(ids)
@@ -1512,7 +1693,9 @@ extension MessagesEngine {
             let file = (r["file_name"] as String?).flatMap { directory?.appending(path: $0) }
             let state: MessageAttachment.State = switch stored {
             case .stored, .finalized: file == nil ? .unavailable : .ready
-            case .remote: .remote
+            // One that loads by itself and has not been tried yet is on its way from its first
+            // frame: it never says "Tap to load" for a moment.
+            case .remote: (r["starts"] as Int64) == 1 ? .loading : .remote
             case .downloading: .loading
             case .local, .uploading: .uploading
             case .failed, .expired, .deleted, .cancelled: .unavailable

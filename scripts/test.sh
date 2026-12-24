@@ -33,14 +33,15 @@
 set -euo pipefail
 source "${0:A:h}/lib/common.zsh"
 source "${0:A:h}/lib/sim.zsh"
+source "${0:A:h}/lib/system-stall.zsh"
 
-swift=all pkg_ios=none plan=Smoke ui=1 retry=1 slow=0
+swift=all pkg_ios=none plan=Smoke ui=1 retry=1 slow=0 planned=0
 only=() skip=() devices=(duo 17)
 while (( $# )); do
   case $1 in
     --swift) swift=$2; shift ;;
     --package-ios) pkg_ios=$2; shift ;;
-    --plan) plan=$2; shift ;;
+    --plan) plan=$2 planned=1; shift ;;
     --only) only+=("-only-testing:$2"); shift ;;
     --skip) skip+=("-skip-testing:$2"); shift ;;
     --devices) devices=(${(s:,:)2}); shift ;;
@@ -52,6 +53,12 @@ while (( $# )); do
   esac
   shift
 done
+# Chosen package tests with nothing said of the UI meant the whole Smoke plan too: twice it held a
+# test Mac for an hour before anyone saw it (2026-12-23).
+if (( ui && ! planned && ! ${#only} )) && [[ $pkg_ios != (none|all) ]]; then
+  print -u2 "test.sh: --package-ios $pkg_ios would also run the whole Smoke plan. Add --no-ui, or name the UI tests (--only, --plan)."
+  exit 2
+fi
 [[ -f PlainUITests/$plan.xctestplan ]] || { print -u2 "test.sh: no plan PlainUITests/$plan.xctestplan"; exit 2; }
 (( slow )) && export PLAIN_SLOW_TESTS=1 TEST_RUNNER_PLAIN_SLOW_TESTS=1
 # Swift Testing starts every test of a target at once by default (no width limit). On the
@@ -299,7 +306,15 @@ run_tests() {
   local label=$1 bundle=$2 log=$3; shift 3
   local rc=0 counts fails again out= crashed=0 began=$(date +%s)
   rm -rf $bundle ${bundle:r}-rerun.xcresult
+  # First run only: a test that waits on SpringBoard every time still gets its whole second try.
+  local watcher= watching=$log.watching
+  rm -f "$log"
+  if [[ $label == "UI "* ]]; then
+    : >"$watching"
+    system_stall_watch "$udid" "$log" "$label" "$watching" & watcher=$!
+  fi
   xcb_idle_guard "$xcb_idle" "$log" "$@" -resultBundlePath "$bundle" || rc=$?
+  [[ -z $watcher ]] || { rm -f "$watching"; wait $watcher || note "$label: the watch for a stuck SpringBoard failed"; }
   # A package test process that died is a CRASH, never a FLAKY test: xcodebuild restarts it and
   # the tests it took read as failures that may pass alone (2026-12-16: ShellUITests' death hid
   # behind eight test names). Named with its report's signature; the .ips is kept in build/test;
@@ -434,6 +449,9 @@ run_tests() {
   local rerun_began=$(date +%s)
   xcb_idle_guard "$xcb_idle" "${log:r}-rerun.log" \
     "${args[@]}" ${^asked/#/-only-testing:} -resultBundlePath "${bundle:r}-rerun.xcresult" || rerun_rc=$?
+  local stalls stalled
+  read -r stalls stalled <<<"$(system_stalls "${log:r}-rerun.log")"
+  (( ! stalls )) || note "SPRINGBOARD STUCK $label (second try): $stalls waits of 60 s on the simulator's SpringBoard, not on Plain, the last in $stalled"
   # A death on the second try is a CRASH too: never FLAKY.
   crash_check "$label (second try)" $rerun_began ${log:r}-rerun.log
   if (( rerun_rc == 124 )); then
@@ -494,7 +512,8 @@ run_tests() {
   fi
 }
 
-timeouts=(-test-timeouts-enabled YES -default-test-execution-time-allowance 120 -maximum-test-execution-time-allowance 300)
+# PLAIN_TEST_ALLOWANCE: seconds a test may take, for a slower Mac (GitHub's, .github/workflows/ci.yml).
+timeouts=(-test-timeouts-enabled YES -default-test-execution-time-allowance ${PLAIN_TEST_ALLOWANCE:-120} -maximum-test-execution-time-allowance 300)
 # Idle guard for xcodebuild: must stay above the 300 s maximum test allowance.
 xcb_idle=${PLAIN_XCODEBUILD_IDLE:-600}
 if [[ ! $xcb_idle =~ '^[1-9][0-9]*$' ]] || (( xcb_idle <= 300 )); then

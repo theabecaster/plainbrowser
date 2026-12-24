@@ -355,7 +355,14 @@ final class AccountSession {
     var sharedGeneration: UInt64?
 
     // Protocol state, cached from the store.
-    var trust: [ID16: ContactTrust] = [:]
+    /// The pins. Read anywhere; only `MessagesEngine+TrustDecide.swift` changes one.
+    var trust = TrustCache()
+    /// A decision about pins is under way, and the ones waiting for their turn.
+    var isDecidingTrust = false
+    var trustTurns: [CheckedContinuation<Void, Never>] = []
+    /// The newest settings record from the server, until the store has it.
+    let seenBox = SeenSettingsBox()
+    var seenSettings: SeenSettings? { get { seenBox.value } set { seenBox.value = newValue } }
     var chains: [ID16: MembershipChain] = [:]
 
     // Writes the disk refused, tried again later (`MessagesEngine+OwedWrites`).
@@ -394,7 +401,13 @@ final class AccountSession {
     /// Reports being posted now, by id: the sheet's send and a flush never post the same one.
     var reportsInFlight: Set<ID16> = []
     var visibleTask: Task<Void, Never>?
-    var visibleConversation: ID16?
+    /// The conversations on screen (two windows, a pane and a held notice), the last shown last.
+    var visibleConversations: [ID16] = []
+    /// The newest word on each conversation's place on screen (`setVisible`): an older one that
+    /// comes after it changes nothing.
+    var visibleOrder: [ID16: Int] = [:]
+    /// Conversations whose read the disk refused: marked again while they show.
+    var readOwed: Set<ID16> = []
     /// What the last snapshot written for the extensions was made from (its trust generation,
     /// the conversations' order, the blocks); nil writes the next one whatever it holds.
     var snapshotInputs: SnapshotInputs?
@@ -441,6 +454,15 @@ final class AccountSession {
     var cardImageConnectTryAt: UInt64 = 0
     /// Attachment rows waiting for a download slot, in order (S12.3: at most 3 at once).
     var loadQueue: [Int64] = []
+    /// Large videos that load only because their chat is open, by attachment row, with that chat:
+    /// they stop when it is left (`syncOpenChatLoads`).
+    var openChatLoads: [Int64: ID16] = [:]
+    /// Of those, the ones told to stop whose task has not ended yet: none starts again before.
+    var stoppingLoads: Set<Int64> = []
+    /// Of those, the ones tapped meanwhile: they start again once their task has ended.
+    var askedLoads: Set<Int64> = []
+    /// Messages whose upload iOS cut short: they wait for Plain's return (`retryLater`).
+    var cutUploads: Set<Int64> = []
     /// The next retry's wake, when one is set.
     var transferWake: Task<Void, Never>?
     var transferWakeAt: UInt64 = .max
@@ -518,9 +540,6 @@ final class AccountSession {
     var quickReactionsRevision: UInt64 = 0
     /// The newest gallery pin time this session gave (`MessagesEngine.nextGalleryPinMs`).
     var lastGalleryPinMs: UInt64 = 0
-    /// Settings trust entries already compared with this device's pin (`reconcileTrust`), by
-    /// account, key and pinned key.
-    var trustReconciled: Set<String> = []
     var settingsSyncing = false
     var settingsAgain = false
     /// Settings passes started, and the calls waiting for a pass that began after them
@@ -588,6 +607,8 @@ final class AccountSession {
     var prekeyUpkeep = false
     /// The last share-profile check, held until its `add` (share-profile §3 "Staging").
     var staged: [String: MessagesEngine.StagedCheck] = [:]
+    /// The checks an Add is acting on: a second tap does not act twice.
+    var addsUnderWay: Set<String> = []
     /// Conversations whose `request_accepted` row landed while `createDM` asked the server about
     /// them: the accept wins over the "Requested" mark that the answer would set.
     var acceptsWhileCreating: Set<ID16> = []
@@ -678,6 +699,8 @@ final class AccountSession {
         newestDraftWrite = old.newestDraftWrite
         pendingDelivered = old.pendingDelivered
         pendingRead = old.pendingRead
+        trust = old.trust.owed()
+        seenSettings = old.seenSettings
     }
 
     /// Throws `.notSignedIn` when this session has been retired.
@@ -726,6 +749,10 @@ final class AccountSession {
         uploadTasks = [:]
         for entry in loadTasks.values { entry.task.cancel() }
         loadTasks = [:]
+        openChatLoads = [:]
+        stoppingLoads = []
+        askedLoads = []
+        cutUploads = []
         for entry in cardImageRetries.values { entry.task?.cancel() }
         cardImageRetries = [:]
         pendingAdmissions.retireAll()

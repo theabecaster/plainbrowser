@@ -8,11 +8,11 @@ import XCTest
 /// drops the texture.
 @MainActor
 final class PaperTests: XCTestCase {
-    private func waitForTile(_ traits: UITraitCollection) async throws {
+    private func waitForTile(_ traits: UITraitCollection, private isPrivate: Bool = false) async throws {
         // Under Reduce Transparency Paper stays flat, so no tile ever shows.
         try XCTSkipIf(UIAccessibility.isReduceTransparencyEnabled, "Reduce Transparency keeps Paper flat")
         let deadline = ContinuousClock.now + .seconds(5)
-        while Paper.resolved(for: traits).cgColor.pattern == nil {
+        while Paper.resolved(for: traits, private: isPrivate).cgColor.pattern == nil {
             guard ContinuousClock.now < deadline else { return XCTFail("the tile never arrived") }
             try await Task.sleep(for: .milliseconds(10))
         }
@@ -42,8 +42,9 @@ final class PaperTests: XCTestCase {
         for style in [UIUserInterfaceStyle.light, .dark] {
             try await waitForTile(UITraitCollection { $0.userInterfaceStyle = style; $0.displayScale = 3 })
         }
+        try await waitForTile(UITraitCollection { $0.userInterfaceStyle = .dark; $0.displayScale = 3 }, private: true)
         XCTAssertLessThan(Paper.tileBytes, 1_000_000)
-        XCTAssertEqual(Paper.tileBytes, 2 * PaperTexture.side * PaperTexture.side * 4)
+        XCTAssertEqual(Paper.tileBytes, 3 * PaperTexture.side * PaperTexture.side * 4)
     }
 
     func testIncreaseContrastIsFlatPaper() {
@@ -51,6 +52,24 @@ final class PaperTests: XCTestCase {
         let color = Paper.resolved(for: traits)
         XCTAssertNil(color.cgColor.pattern)
         XCTAssertEqual(color, Palette.background.resolvedColor(with: traits))
+    }
+
+    /// Private's ground: Pine's tile where it is drawn dark, flat in the light step and under
+    /// Increase Contrast, and always the palette's own colors.
+    func testPrivatePaperIsPine() async throws {
+        let dark = UITraitCollection { $0.userInterfaceStyle = .dark; $0.displayScale = 3 }
+        try await waitForTile(dark, private: true)
+        let light = UITraitCollection { $0.userInterfaceStyle = .light; $0.displayScale = 3 }
+        let high = UITraitCollection { $0.userInterfaceStyle = .dark; $0.accessibilityContrast = .high }
+        for traits in [light, high] {
+            let color = Paper.resolved(for: traits, private: true)
+            XCTAssertNil(color.cgColor.pattern)
+            XCTAssertEqual(color, Palette.privateBackground.resolvedColor(with: traits))
+        }
+        let view = UIView()
+        Paper.apply(to: view, private: true)
+        Surfaces.shared.refresh()
+        XCTAssertTrue(view.backgroundColor === Paper.privateBackground, "a refresh keeps a private view private")
     }
 
     /// A refresh (a tile arriving, Reduce Transparency changing) gives Paper views the new color

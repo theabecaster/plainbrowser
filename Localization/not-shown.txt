@@ -82,6 +82,8 @@ Packages/PlainKit/Sources/FeatureUI/Messages/ChatMeasurer.swift	X\nX	sample lett
 Packages/PlainKit/Sources/FeatureUI/Messages/ConversationViewController+Reactions.swift	reactions read named nobody: counts only (\(…) emoji)	log text, never shown
 Packages/PlainKit/Sources/FeatureUI/Messages/ConversationViewController+Reactions.swift	reactions read: \(…) emoji, \(…) people	log text, never shown
 Packages/PlainKit/Sources/FeatureUI/Messages/ConversationViewController+Reactions.swift	reactions tap: \(…) emoji, \(…) in all	log text, never shown
+Packages/PlainKit/Sources/FeatureUI/Messages/InApp/NoticeSticker.swift	no Metal device	renderer errors for logs, never shown
+Packages/PlainKit/Sources/FeatureUI/Messages/InApp/NoticeSticker.swift	no index buffer	renderer errors for logs, never shown
 Packages/PlainKit/Sources/FeatureUI/Messages/MessagesFixtures+Gallery.swift	*	made-up Messages world, only under the fixtures launch arguments, never for a person
 Packages/PlainKit/Sources/FeatureUI/Messages/MessagesFixtures.swift	*	made-up Messages world: only under the -PlainMessagesFixtures/-PlainMessagesDesign launch arguments (captures, UI tests, App Store shots), never for a person
 Packages/PlainKit/Sources/FeatureUI/Messages/Team/FixtureTeamTransport.swift	*	made-up help answers, only under the fixtures launch arguments, never for a person
@@ -236,6 +238,7 @@ Packages/PlainKit/Sources/Reader/ReaderSchemeHandler.swift	text/css; charset=utf
 Packages/PlainKit/Sources/Reader/ReaderSchemeHandler.swift	text/html; charset=utf-8	HTML attributes and MIME types, never shown
 Packages/PlainKit/Sources/ShellUI/BarLog.swift	Bar log	test-only accessibility marker read by UI tests (isolated runs), never shown
 Packages/PlainKit/Sources/ShellUI/BrowserViewController+AutoFill.swift	address gone	signpost reason, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+Gestures.swift	pinch to summarize	name of a gesture in the system log, never shown
 Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	arriveInGallery #1	diagnostic detail for logs and tests, never shown
 Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	arriveInGallery #2	diagnostic detail for logs and tests, never shown
 Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	arriveInGallery #3	diagnostic detail for logs and tests, never shown
@@ -266,12 +269,22 @@ Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	withPag
 Packages/PlainKit/Sources/ShellUI/BrowserViewController+HelpPlaces.swift	withPageSheet #3	diagnostic detail for logs and tests, never shown
 Packages/PlainKit/Sources/ShellUI/BrowserViewController+Panes.swift	safe area	signpost and log text, never shown
 Packages/PlainKit/Sources/ShellUI/BrowserViewController+Panes.swift	viewWillTransition to \(…)x\(…) from \(…)x\(…)	signpost and log text, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+SidePane.swift	side pane edge	name of a gesture in the system log, never shown
+Packages/PlainKit/Sources/ShellUI/BrowserViewController+SidePaneDivider.swift	side pane divider	name of a gesture in the system log, never shown
 Packages/PlainKit/Sources/ShellUI/HapticSetup.swift	Haptic log	test-only accessibility marker read by UI tests (isolated runs), never shown
+Packages/PlainKit/Sources/ShellUI/OpenerEdgeSwipe.swift	Reader back	name of a gesture in the system log, never shown
+Packages/PlainKit/Sources/ShellUI/OpenerEdgeSwipe.swift	opener back	name of a gesture in the system log, never shown
 Packages/PlainKit/Sources/ShellUI/PrivateLock.swift	after media	lock reason for signposts and logs, never shown
 Packages/PlainKit/Sources/ShellUI/PrivateLock.swift	left app	lock reason for signposts and logs, never shown
 Packages/PlainKit/Sources/ShellUI/PrivateLock.swift	left private	lock reason for signposts and logs, never shown
 Packages/PlainKit/Sources/ShellUI/SearchSheet.swift	Example	off-screen warm-up row sample, never on screen
 Packages/PlainKit/Sources/ShellUI/SearchSheet.swift	default done	view id, never shown
+Packages/PlainKit/Sources/ShellUI/SidebarEdgeSwipe.swift	sidebar edge	name of a gesture in the system log, never shown
+Packages/PlainKit/Sources/ShellUI/StaleTouches.swift	\(…)\(…) on \(…), state \(…), touches \(…)	log text, never shown
+Packages/PlainKit/Sources/ShellUI/StaleTouches.swift	an older finger silent for over \(…) s	log text, never shown
+Packages/PlainKit/Sources/ShellUI/StaleTouches.swift	no gesture held	log text, never shown
+Packages/PlainKit/Sources/ShellUI/StaleTouches.swift	touch down over a held touch: \(…); 	log text, never shown
+Packages/PlainKit/Sources/ShellUI/TabSwipe.swift	bar swipe	name of a gesture in the system log, never shown
 Packages/PlainKit/Sources/ShellUI/TabSwipe.swift	no switcher	log reason, never shown
 Packages/PlainKit/Sources/ShellUI/TabsMenuTip.swift	Tips	test isolation folder name, never shown
 Packages/PlainKit/Sources/Soundtrack/HapticCompanionPlayer.swift	*	trace log lines, never shown

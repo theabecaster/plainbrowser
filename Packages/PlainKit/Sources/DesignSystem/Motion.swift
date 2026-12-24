@@ -17,8 +17,29 @@ public enum Motion {
     /// can take the sheet mid-flight. Arc Search's move, measured: no overshoot, 90% of the way
     /// in about 170 ms, at rest by 300 ms (docs/research/arc-address-expand.md).
     public static let searchSheet = Spring(duration: 0.28, bounce: 0)
+    /// The opening sheet starts when the system says the keyboard is coming (`keyboardWillShow`), or
+    /// this long after the first frame that follows the tap's own turn, whichever is first. Counted
+    /// from that frame and not from the tap: while the main thread is held up no keyboard starts, and
+    /// the sheet then waits with it. Short, because the word alone comes too late to answer a tap: 95
+    /// to 126 ms after it on an iPhone 14 Pro, where the sheet's first step used to show after 57 to
+    /// 85 ms.
+    public static let searchSheetLongestWait: TimeInterval = 0.012
+    /// The search field's border running from the finger to both ends (`FocusRim`). Its own time: the
+    /// field is most of the way in 100 ms, too soon to see where the border comes from. About 0.36 s of
+    /// it are seen: it starts and ends very softly.
+    public static let fieldBorder: TimeInterval = 0.58
+    /// `fieldBorder`'s curve: it gathers for its first tenth of a second, while the glass
+    /// still springs back from the finger and stands a little outside it, and slows as it arrives.
+    public static let fieldBorderCurve: (CGFloat, CGFloat, CGFloat, CGFloat) = (0.4, 0.1, 0.6, 0.95)
     /// Small state changes: a row highlight, an armed indicator.
     public static let quick = Animation.snappy(duration: 0.15)
+    /// An option of the search field turning on or off (`FieldOptions`): its circle growing out of
+    /// the glyph under the finger, and back. Long enough to be seen as one thing that grows, most
+    /// of it done in 0.15 s; no bounce, so the circle never passes the field's edge.
+    public static let optionTurn = Spring(duration: 0.35, bounce: 0)
+    /// When the circle's edge passes the glyph's, half way out or back (0.09 s): the haptic plays
+    /// then. At full size, 0.26 s in, it would feel late, not like an answer (0.12 s is the most).
+    public static let optionTurnFelt = time(of: optionTurn, toReach: 0.5)
     /// `quick`'s curve as a Core Animation spring (`animate(spring:)`, drawn by the render server):
     /// SwiftUI's `snappy` is a spring with a bounce of 0.15. For a move that a later one may cut
     /// (the load bar).
@@ -106,6 +127,13 @@ public enum Motion {
     public static let galleryChromeArriveSpring = Spring(duration: 0.2, bounce: 0)
     public static let galleryChromeArriveDelay: TimeInterval = 0.12
     public static let galleryChromeArrive = Animation.spring(galleryChromeArriveSpring).delay(galleryChromeArriveDelay)
+    /// The switcher's blurred backdrop (and the even ground under it) as a tap zooms a card to its
+    /// page: whole until the card covers two thirds of the way (`galleryZoom` is there after
+    /// ~0.11 s), then gone as the page lands. The same rule a finger's own mapping follows
+    /// (`TabGalleryTransition.apply`: the last third).
+    public static let galleryBackdropLeaveSpring = Spring(duration: 0.15, bounce: 0)
+    public static let galleryBackdropLeaveDelay: TimeInterval = 0.11
+    public static let galleryBackdropLeave = Animation.spring(galleryBackdropLeaveSpring).delay(galleryBackdropLeaveDelay)
     /// A pick in a sheet over the switcher (Search Tabs): the sheet slides away at once and the
     /// card's zoom starts this long after the tap, when the sheet is mostly gone (~0.37 s to
     /// clear on an iPhone 17): the page's bar then arrives (`galleryChromeArrive`, +0.12 s) only
@@ -118,8 +146,8 @@ public enum Motion {
     /// points: past its own top edge it resists like a scroll view's rubber band, so the page's
     /// heading never slides under the clock and the island.
     public static let galleryHeldTopOvershoot: CGFloat = 12
-    /// The gallery bar's controls gliding to a re-centred row after one leaves or arrives (UX
-    /// audit, 2026-11-27): short, no bounce, after the leaving control has faded.
+    /// The gallery bar's trailing glass taking the width of what it holds after a control leaves or
+    /// arrives: short, no bounce, after the leaving control has faded.
     public static let barGlide = Animation.spring(duration: 0.3, bounce: 0)
     /// Cards reflowing after a close (M2).
     public static let reflow = Animation.snappy(duration: 0.3)
@@ -130,6 +158,9 @@ public enum Motion {
     /// opens and the part fades in, no bounce, quick enough that the field and the keyboard
     /// arrive together (docs/research/messages-signin-flow.md, "One page that reveals itself").
     public static let reveal = Animation.spring(duration: 0.36, bounce: 0)
+    /// `reveal`'s curve as a Core Animation spring (`animate(spring:)`), for a part that opens
+    /// while the keyboard comes up: the two moves add up on the render server.
+    public static let revealSpring = Spring(duration: 0.36, bounce: 0)
     /// The start screen stepping back for typed suggestions (`EmptyTabView.setReceded`, with
     /// `reflow`): the mark, sentence and shortcuts fade, shrink to this share of their size and
     /// drift up this far, in points. Enough to read as making room under the rows, not a zoom.
@@ -218,7 +249,8 @@ public enum Motion {
 
     #if DEBUG
     /// UI tests: `-PlainReduceMotion` stands in for the system setting, which a test can't turn on.
-    private static let debugReducesMotion = ProcessInfo.processInfo.arguments.contains("-PlainReduceMotion")
+    /// Package tests set it for one test.
+    static var debugReducesMotion = ProcessInfo.processInfo.arguments.contains("-PlainReduceMotion")
     #else
     private static let debugReducesMotion = false
     #endif
@@ -282,6 +314,39 @@ public enum Motion {
         }
     }
 
+    /// Makes `changes` at once and draws them on `layers` as layer animations of their own, on
+    /// `spring` from what is on screen: their fill, outline and opacity, where those changed. For
+    /// a cell a collection view reconfigures, inside the update's own animation: a UIKit spring
+    /// started there takes on the update's slower one, and a SwiftUI `Animation` can stay open in
+    /// UIKit's animation state for good (docs/decisions.md, "UI test idle stalls"). Not `animated`,
+    /// or under Reduce Motion, the change shows at once and ends a fade still running.
+    public static func fade(_ layers: [CALayer], on spring: Spring, animated: Bool = true, changes: () -> Void) {
+        let before = layers.map { layer in
+            fadedKeys.map { key in (layer.presentation() ?? layer).value(forKey: key) as AnyObject? }
+        }
+        UIView.performWithoutAnimation(changes)
+        for (layer, old) in zip(layers, before) {
+            for (key, from) in zip(fadedKeys, old) {
+                let to = layer.value(forKey: key) as AnyObject?
+                guard animated, !prefersCrossfade, let from, let to, !from.isEqual(to) else {
+                    layer.removeAnimation(forKey: fadeKey(key))
+                    continue
+                }
+                let animation = CASpringAnimation(perceptualDuration: spring.duration, bounce: spring.bounce)
+                animation.keyPath = key
+                animation.fromValue = from
+                animation.toValue = to
+                animation.duration = animation.settlingDuration
+                layer.add(animation, forKey: fadeKey(key))
+            }
+        }
+    }
+
+    private static let fadedKeys = ["backgroundColor", "borderColor", "borderWidth", "opacity"]
+
+    /// The name of `fade`'s animation of `key` on a layer.
+    static func fadeKey(_ key: String) -> String { "plain.fade.\(key)" }
+
     /// `spring` for `animate(_:)`, in even steps, leaving at a finger's pace. UIKit steps a plain
     /// `Animation.spring` unevenly on a 120 Hz phone, long and short frames in turn; an
     /// interpolating spring of the same curve is even there (iPhone 14 Pro: docs/perf-log.md,
@@ -317,7 +382,7 @@ public enum Motion {
         return high
     }
 
-    /// A change of mode (into private or out of it): the whole screen turns Night to paper or
+    /// A change of mode (into private or out of it): the whole screen turns Pine to paper or
     /// back in one crossfade, nothing moving: the page area crossfades from its picture, the
     /// chrome's material and the root's ground ease with it (`modeChange`), and a tab list swaps
     /// its rows in it (docs/decisions.md, "Private mode you can't miss"; owner, 2026-12-07: "the
@@ -331,8 +396,21 @@ public enum Motion {
     /// `modeChangeDuration` as an ease in and out, for the chrome's material and the ground.
     public static let modeChange = Animation.easeInOut(duration: modeChangeDuration)
 
+    /// How long the private shield's leaving counts from its start: its fade, and the latest its
+    /// window can go after it (`ensured(within:)`).
+    public static let privateShieldLeaving: TimeInterval = privateUncoverDuration + ensuredMargin
+
+    /// Crossfades change their contents at once while it is on: as the private shield leaves
+    /// (`BrowserViewController.isUnderPrivateShield`), in every window.
+    private static let crossfadeHold = MomentHold()
+    public static var crossfadesAtOnce: Bool { crossfadeHold.isOn }
+    public static func holdCrossfades(for duration: TimeInterval) { crossfadeHold.start(for: duration) }
+
     /// Swaps `view`'s contents for another mode's in one `modeChangeDuration` crossfade.
     public static func crossfadeMode(_ view: UIView, changes: @escaping () -> Void) {
+        // `UIView.transition` fades even inside `performWithoutAnimation`: beside a folding page the
+        // two modes' tab titles lay over each other.
+        guard !crossfadesAtOnce, UIView.areAnimationsEnabled else { return changes() }
         UIView.transition(
             with: view, duration: modeChangeDuration,
             options: [.transitionCrossDissolve, .allowUserInteraction, .beginFromCurrentState],
@@ -343,6 +421,11 @@ public enum Motion {
     /// Applies `changes` at once inside a 0.2 s crossfade of `view`: the Reduce Motion form of a
     /// move, for motion that is not a `UIView` animation (a `SpringDriver`).
     public static func crossfade(_ view: UIView, changes: @escaping () -> Void, completion: (() -> Void)? = nil) {
+        guard !crossfadesAtOnce else {
+            changes()
+            completion?()
+            return
+        }
         UIView.transition(
             with: view, duration: crossfadeDuration,
             options: [.transitionCrossDissolve, .allowUserInteraction, .beginFromCurrentState],
@@ -372,6 +455,27 @@ public enum Motion {
         }
         #endif
         action()
+    }
+}
+
+/// On from `start`, through the work of the turn that started it however long that takes, and for
+/// a time after the main thread is free again. A time, not a flag, so it always ends: no animation,
+/// view or window has to report anything.
+@MainActor public final class MomentHold {
+    private var until: CFTimeInterval = 0
+    private var turns = 0
+
+    public init() {}
+
+    public var isOn: Bool { turns > 0 || CACurrentMediaTime() < until }
+
+    public func start(for duration: TimeInterval) {
+        turns += 1
+        // Held by the block itself, which the main queue always runs.
+        DispatchQueue.main.async {
+            self.turns -= 1
+            self.until = max(self.until, CACurrentMediaTime() + duration)
+        }
     }
 }
 #endif

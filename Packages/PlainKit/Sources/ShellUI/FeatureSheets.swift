@@ -359,8 +359,8 @@ public final class FeatureSheets {
             onOpen: onOpen, onRestore: onRestore
         )
         let controller = Self.sheet(TabSearchView(model: model, onDone: onDone), identifier: "tabSearchSheet")
-        // Private: drawn dark (Night ground, light ink, a dark keyboard), as the private search sheet.
-        if isPrivate { controller.overrideUserInterfaceStyle = .dark }
+        // Private: drawn dark (Pine ground, light ink, a dark keyboard), as the private search sheet.
+        if isPrivate { controller.setPrivateLook(true) }
         return (controller, model)
     }
 

@@ -9,7 +9,9 @@ import XCTest
 final class GestureTests: XCTestCase {
     private var server: TestServer!
 
-    private func launch(_ arguments: [String] = []) throws -> XCUIApplication {
+    /// - Parameter width: the test needs a window at least this wide, else it is skipped. Asked
+    ///   before the first screen is waited for: a launch into Messages covers it on a phone.
+    private func launch(_ arguments: [String] = [], atLeast width: CGFloat = 0) throws -> XCUIApplication {
         continueAfterFailure = false
         if server == nil {
             server = try startTestServer()
@@ -17,6 +19,11 @@ final class GestureTests: XCTestCase {
         let app = XCUIApplication.isolated()
         app.launchArguments += arguments
         app.launch()
+        if width > 0 {
+            let window = app.windows.firstMatch
+            XCTAssertTrue(window.waitFor(timeout: 5))
+            guard window.frame.width >= width else { throw XCTSkip("needs a window at least \(Int(width)) pt wide") }
+        }
         XCTAssertTrue(app.waitForFirstScreen())
         return app
     }
@@ -39,8 +46,10 @@ final class GestureTests: XCTestCase {
     /// A hardware key typed right after a bar swipe lands on the page now on screen, never on the
     /// page that left (perf pass 2026-12-18; docs/decisions.md, "Safari's gestures and keys"), as
     /// the app sees the key's holder when UIKit dispatches it (`ev:keyToPageOnScreen`).
+    /// The keyboard is a stand-in (`-PlainTestHardwareKeyboard`), here and in the next test: they
+    /// prove where the keys go with a keyboard attached, not that the app sees a real one in time.
     func testAKeyRightAfterABarSwipeReachesThePageOnScreen() throws {
-        let app = try launch()
+        let app = try launch(["-PlainTestHardwareKeyboard"])
         try keyRightAfterABarSwipe(app)
     }
 
@@ -48,13 +57,25 @@ final class GestureTests: XCTestCase {
     /// `-PlainTestSlowKeyHandoff`): the key itself runs the hand-off before UIKit dispatches it
     /// (`ev:keyHandoffBeforeKey`), so it goes to the page on screen, not the one that left.
     func testAKeyWhileTheKeyHandOffWaitsReachesThePageOnScreen() throws {
-        let app = try launch(["-PlainTestSlowKeyHandoff"])
+        let app = try launch(["-PlainTestHardwareKeyboard", "-PlainTestSlowKeyHandoff"])
         try keyRightAfterABarSwipe(app, handOffWaits: true)
     }
 
-    private func keyRightAfterABarSwipe(_ app: XCUIApplication, handOffWaits: Bool = false) throws {
+    /// The keyboard connects only after the swipe: the browser held the keys through it, for want of
+    /// one, and the page now on screen takes them as it connects.
+    func testAKeyboardConnectedAfterABarSwipeGivesThePageOnScreenTheKeys() throws {
+        let app = try launch(["-PlainTestKeyboardConnects"])
+        try keyRightAfterABarSwipe(app, connectsAfter: true)
+    }
+
+    /// The keyboard is connected before the swipe, or with `connectsAfter` between it and the key.
+    private func keyRightAfterABarSwipe(_ app: XCUIApplication, handOffWaits: Bool = false, connectsAfter: Bool = false) throws {
         // Not a path /key-count starts: the field would complete that address to the one visited.
         app.go(to: server.address("/tally"), heading: "Key Count Two")
+        // Without one the browser keeps the keys, by design, and the rest would say nothing.
+        if !connectsAfter {
+            XCTAssertTrue(app.waitForNote("hardwareKeyboard", after: 0, timeout: 5), "no hardware keyboard stands in: the test's setup, not the hand-off")
+        }
         app.openTabsMenu()
         let newTab = app.buttons["menu.newTab"]
         XCTAssertTrue(newTab.waitFor(timeout: 3))
@@ -62,23 +83,79 @@ final class GestureTests: XCTestCase {
         // The page that will leave: it holds the keys, as the claim gives a page them with a
         // hardware keyboard.
         app.go(to: server.address("/key-count"), heading: "Key Count")
+        // The search sheet may still be on its way down: a swipe on a moving pill can miss it.
         let pill = app.buttons["addressPill"].firstMatch
+        pill.waitForStableFrame()
         pill.swipeRight(velocity: .fast)
         XCTAssertTrue(app.webViews.staticTexts["Key Count Two"].firstMatch.waitFor(timeout: 3),
                       "the swipe did not bring the first page back")
+        if connectsAfter {
+            XCTAssertEqual(app.noted("keysClaimedByPage"), 0, "no keyboard yet: the browser holds the keys")
+            connectKeyboard(app)
+            XCTAssertEqual(app.noted("keysClaimedByPage"), 1, "the page on screen did not take the keys")
+        }
         let settledBefore = app.noted("keyHandoffBeforeKey") ?? 0
         let onScreenBefore = app.noted("keyToPageOnScreen") ?? 0
-        // At once: no tap on the page first, nothing that would hand it the keys itself.
+        // No tap on the page first, nothing that would hand it the keys itself.
         try app.typeKeyReachingPlain("x", modifierFlags: [])
         if handOffWaits {
             XCTAssertTrue(app.waitForNote("keyHandoffBeforeKey", after: settledBefore, timeout: 3),
                           "the key did not run the waiting hand-off itself")
         }
-        // Where UIKit sent the key, as the app saw its holder at dispatch (the simulator gives a
-        // page's scripts no typed key, so the pages' own counts can't say).
+        // Where UIKit sent the key, as the app saw its holder at dispatch. That the page's own script
+        // then receives it is not proven here: the simulator does not always give it a typed key.
         XCTAssertTrue(app.waitForNote("keyToPageOnScreen", after: onScreenBefore, timeout: 3),
                       "the key did not go to the page on screen")
         XCTAssertEqual(app.noted("keyToPageLeft") ?? 0, 0, "a key went to the page that left")
+    }
+
+    /// A hardware keyboard connected with a page already open: the page takes the keys at once, so
+    /// Space and the arrows scroll it without a tab switch first. The keyboard is a stand-in the
+    /// test connects (`-PlainTestKeyboardConnects`), not a real one.
+    func testAKeyboardConnectedOnAnOpenPageGivesThePageTheKeys() throws {
+        let app = try launch(["-PlainTestKeyboardConnects"])
+        app.go(to: server.address("/tally"), heading: "Key Count Two")
+        XCTAssertEqual(app.noted("keysClaimedByPage"), 0, "no keyboard yet: the browser holds the keys")
+        connectKeyboard(app)
+        XCTAssertEqual(app.noted("keysClaimedByPage"), 1, "the page did not take the keys")
+    }
+
+    /// The same keyboard while an address is typed: the field keeps the keys and what was typed.
+    func testAKeyboardConnectedWhileTypingLeavesTheFieldTheKeys() throws {
+        let app = try launch(["-PlainTestKeyboardConnects"])
+        app.go(to: server.address("/tally"), heading: "Key Count Two")
+        app.buttons["addressPill"].firstMatch.tap()
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitFor(timeout: 3))
+        field.typeText("pla")
+        connectKeyboard(app)
+        XCTAssertEqual(app.noted("keysClaimedByPage"), 0, "the page took the keys from the field")
+        field.typeText("in")
+        XCTAssertTrue((field.value as? String)?.hasPrefix("plain") == true, "the typing went on: \(String(describing: field.value))")
+    }
+
+    /// The same keyboard with something in front of the page: no key may act on a page out of sight.
+    func testAKeyboardConnectedOverMessagesOrASheetLeavesThePageWithout() throws {
+        for sheet in [false, true] {
+            let app = try launch(["-PlainTestKeyboardConnects", "-PlainMessagesDesign", "standard"])
+            app.go(to: server.address("/tally"), heading: "Key Count Two")
+            app.buttons[sheet ? "more" : "bar.messages"].firstMatch.tap()
+            let front = sheet ? app.buttons["pageSheet.address"].firstMatch
+                : app.descendants(matching: .any)["messages.list"].firstMatch
+            XCTAssertTrue(front.waitFor(timeout: 5))
+            connectKeyboard(app)
+            XCTAssertEqual(app.noted("keysClaimedByPage"), 0, "the page took the keys under \(sheet ? "a sheet" : "Messages")")
+            app.terminate()
+        }
+    }
+
+    /// Connects the stand-in and waits until the app has made its claim for it.
+    private func connectKeyboard(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        CFNotificationCenterPostNotification(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName("com.theabecaster.plain.test.keyboardConnects" as CFString), nil, nil, true
+        )
+        XCTAssertTrue(app.waitForNote("keyboardConnected", after: 0, timeout: 5), "the stand-in did not connect", file: file, line: line)
     }
 
     func testKeyboardShortcutsMoveThroughHistoryAndTabs() throws {
@@ -469,44 +546,177 @@ final class GestureTests: XCTestCase {
         XCTAssertEqual(fastWait(for: [one], timeout: 4), .completed, "the link's tab closed")
     }
 
-    /// An edge swipe whose end the system never delivers holds back every scroll and tap in every
-    /// tab, while the Duo's bar buttons work; leaving Plain and returning frees them (owner,
-    /// 2026-12-22, iPhone Duo: every page frozen after a fold and a lock, until a restart).
+    /// An edge swipe whose end the system never delivers holds the page, its scrolls and taps and
+    /// Plain's own bar. Leaving Plain and returning ends it, before any touch (`StaleTouches`).
     func testASwipeThatLostItsEndFreezesNothingAfterAReturn() throws {
+        try checkALostSwipeBackToTheOpener(leaving: true)
+    }
+
+    /// The same with Plain left open: the next touch it holds ends it. That is one on the bar where the
+    /// swipe holds the bar too (iPhone 17), and one on the page where the bar is beside the page and
+    /// still works (the closed Duo).
+    func testASwipeThatLostItsEndIsEndedByTheNextTouch() throws {
+        try checkALostSwipeBackToTheOpener(leaving: false)
+    }
+
+    private func checkALostSwipeBackToTheOpener(leaving: Bool) throws {
         let app = try launch(["-PlainTestLoseSwipeEnd"])
         app.go(to: server.address("/opener-long"), heading: "Long Opener")
         app.webViews.links["Open the long page"].tap()
         app.waitForPage("Long Read")
         let heading = app.webViews.staticTexts["Long Read"].firstMatch
         let window = app.windows.firstMatch
+        // The web view's own frame: the heading's comes from the web process and can still say "at
+        // rest" while the page is held off its place (seen on the Duo).
+        let page = app.webViews.containing(.staticText, identifier: "Long Read").firstMatch
+        let rest = page.frame.minX
         let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 1, dy: 0))
         edge.press(
+            forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)),
+            withVelocity: .slow, thenHoldForDuration: 0.4
+        )
+        XCTAssertTrue(app.waitForNote("swipeEndLost", after: 0, timeout: 5), "the swipe's end reached the app")
+        // Still held: the page is off its place. No touch before this, and none before the page's
+        // place is checked after a return: the next touch ends the swipe too.
+        XCTAssertGreaterThan(page.frame.minX, rest + 10, "the swipe still holds the page")
+        if leaving {
+            leaveAndSettle(app)
+            XCTAssertEqual(page.frame.minX, rest, accuracy: 2, "the page is back in its place after the return")
+        }
+        // The bar first: a scroll tucks it away, and a tap then only brings it back.
+        checkBarWorks(app, "the bar")
+        // The page's own gestures had the lost touch too, and UIKit keeps it for them until the next
+        // touch on the page ends: that one can do nothing. Without the reset none does.
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).tap()
+        wait({ abs(page.frame.minX - rest) < 2 }, "the page is back in its place")
+        checkScroll(of: heading, at: CGVector(dx: 0.4, dy: 0.65), in: window, "the page")
+        // The top bar's strip, where the screen has one: the opener's tab comes at a tap.
+        let strip = app.otherElements["tabStrip"].descendants(matching: .any).matching(identifier: "stripTab")
+        if strip.count > 1 {
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.4)).press(
+                forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.8))
+            )
+            let tab = strip.element(boundBy: 0)
+            tab.waitForStableFrame()
+            tab.tap()
+            app.waitForPage("Long Opener")
+        }
+    }
+
+    /// The side pane's divider is a pan on the browser's view: a drag of it that loses its end holds
+    /// the page and Messages' lists, not Plain's bar. The next touch ends it.
+    func testADividerDragThatLostItsEndIsEndedByTheNextTouch() throws {
+        let app = try launch([
+            "-PlainTestLoseSwipeEnd", "-PlainMessagesDesign", "standard", "-PlainMessagesOpen", "list",
+        ], atLeast: 900)
+        let window = app.windows.firstMatch
+        app.go(to: server.address("/long"), heading: "Long Read")
+        // A chat of 1,000 messages in which nothing new comes in.
+        let row = app.descendants(matching: .any).matching(identifier: "messages.row")
+            .matching(NSPredicate(format: "label BEGINSWITH 'Sam Okafor'")).firstMatch
+        XCTAssertTrue(row.waitFor(timeout: 10), "the long chat is in the list beside the page")
+        row.tap()
+        let chat = app.descendants(matching: .any)["chat.conversation"].firstMatch
+        XCTAssertTrue(chat.waitFor(timeout: 10), "the chat is beside the page")
+        let divider = app.descendants(matching: .any)["sidePane.divider"].firstMatch
+        XCTAssertTrue(divider.waitFor(timeout: 5), "the divider's handle shows")
+        divider.waitForStableFrame()
+        let start = divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: -60, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0.4)
+        XCTAssertTrue(app.waitForNote("swipeEndLost", after: 0, timeout: 5), "the drag's end reached the app")
+        let page = app.webViews.staticTexts["Long Read"].firstMatch
+        checkBarWorks(app, "the bar")
+        checkScroll(of: page, at: CGVector(dx: 0.25, dy: 0.65), in: window, "the page")
+        checkChatScroll(chat, "Messages")
+    }
+
+    /// Reader's edge swipe is the other such pan: it takes only touches from the edge's zone.
+    func testAReaderSwipeThatLostItsEndFreezesNothingAfterAReturn() throws {
+        try checkALostReaderSwipe(leaving: true)
+    }
+
+    /// The same with Plain left open: the next touch ends it, here one on Reader.
+    func testAReaderSwipeThatLostItsEndIsEndedByTheNextTouch() throws {
+        try checkALostReaderSwipe(leaving: false)
+    }
+
+    private func checkALostReaderSwipe(leaving: Bool) throws {
+        let app = try launch(["-PlainTestLoseSwipeEnd"])
+        app.go(to: server.address("/pinch-article"), heading: "Pinch Article")
+        // Show Reader waits for Reader's check of the page.
+        pause(1.5)
+        app.buttons["more"].firstMatch.tap()
+        let showReader = app.buttons["menu.reader"]
+        XCTAssertTrue(showReader.waitFor(timeout: 3), "Show Reader is in the page menu")
+        showReader.tap()
+        let reader = app.webViews["readerView"]
+        XCTAssertTrue(reader.waitFor(timeout: 10), "the reader opened")
+        let line = reader.staticTexts.firstMatch
+        XCTAssertTrue(line.waitFor(timeout: 5))
+        line.waitForStableFrame()
+        let rest = reader.frame.minX
+        let window = app.windows.firstMatch
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 1, dy: 0)).press(
             forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.5)),
             withVelocity: .slow, thenHoldForDuration: 0.4
         )
         XCTAssertTrue(app.waitForNote("swipeEndLost", after: 0, timeout: 5), "the swipe's end reached the app")
-        let scrollUp = {
-            window.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.65)).press(
-                forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.35))
-            )
+        XCTAssertGreaterThan(reader.frame.minX, rest + 10, "the swipe still holds Reader")
+        if leaving {
+            leaveAndSettle(app)
+            // Before any touch: the next one ends the swipe too.
+            XCTAssertEqual(reader.frame.minX, rest, accuracy: 2, "Reader is back in its place after the return")
+            // UIKit keeps the lost touch for Reader's own gestures until the next touch there ends:
+            // that one can do nothing, as in the opener's case above.
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)).tap()
+        } else {
+            let lines = app.noted("heldTouch") ?? 0
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)).tap()
+            XCTAssertTrue(app.waitForNote("heldTouch", after: lines, timeout: 3), "a touch over the held one writes the log line")
+            wait({ abs(reader.frame.minX - rest) < 2 }, "Reader is back in its place")
         }
-        // The freeze itself: the page takes no scroll.
-        let stuck = heading.frame.minY
-        scrollUp()
-        // Proves the page stays: nothing to wait for.
-        pause(0.8)
-        XCTAssertEqual(heading.frame.minY, stuck, accuracy: 2, "the lost end holds the page's scroll back")
-        // The Duo's system bar is outside the browser's view, so its buttons still work, as the
-        // owner saw. The phone bar is inside it, and as stuck as the page.
-        if !app.hasPhoneBar() {
-            app.buttons["more"].firstMatch.tap()
-            XCTAssertTrue(app.buttons["pageSheet.address"].firstMatch.waitFor(timeout: 3), "the bar's buttons work")
-            app.tapOutsideOverlay()
+        checkScroll(of: line, at: CGVector(dx: 0.6, dy: 0.65), in: window, "Reader")
+    }
+
+    /// Drags up from `from` and checks whether `element` went with it.
+    private func checkScroll(of element: XCUIElement, at from: CGVector, in window: XCUIElement, _ what: String,
+                             file: StaticString = #filePath, line: UInt = #line) {
+        let top = element.frame.minY
+        window.coordinate(withNormalizedOffset: from).press(
+            forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: from.dx, dy: from.dy - 0.3))
+        )
+        wait({ element.frame.minY < top - 50 }, "\(what): it scrolls", file: file, line: line)
+    }
+
+    /// The chat opens at its end: drags down in it and checks whether a message in its middle moved.
+    private func checkChatScroll(_ chat: XCUIElement, _ what: String,
+                                 file: StaticString = #filePath, line: UInt = #line) {
+        let middle = chat.frame.insetBy(dx: 0, dy: chat.frame.height * 0.25)
+        guard let text = chat.staticTexts.allElementsBoundByIndex.first(where: { middle.contains($0.frame) && !$0.label.isEmpty }) else {
+            return XCTFail("\(what): no message in the middle of the chat", file: file, line: line)
         }
+        let message = chat.staticTexts[text.label].firstMatch
+        let top = message.frame.minY
+        chat.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)).press(
+            forDuration: 0.05, thenDragTo: chat.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
+        )
+        wait({ !message.exists || abs(message.frame.minY - top) > 50 }, "\(what): it scrolls", file: file, line: line)
+    }
+
+    /// Leaves Plain and returns. A tap while the app still grows back into place is lost.
+    private func leaveAndSettle(_ app: XCUIApplication) {
         leaveAppAndReturn(app)
-        let top = heading.frame.minY
-        scrollUp()
-        wait({ heading.frame.minY < top - 50 }, "a page scrolls after the return")
+        pause(1.5)
+    }
+
+    /// More opens the page's sheet, which goes again.
+    private func checkBarWorks(_ app: XCUIApplication, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
+        let sheet = app.buttons["pageSheet.address"].firstMatch
+        app.buttons["more"].firstMatch.tap()
+        XCTAssertTrue(sheet.waitFor(timeout: 3), "\(what): More opens", file: file, line: line)
+        sheet.waitForStableFrame()
+        app.tapOutsideOverlay()
+        XCTAssertTrue(sheet.waitForNonExistence(timeout: 3), "\(what): the sheet closes", file: file, line: line)
     }
 
     /// In a right-to-left layout the edges mirror with the reading direction: the swipe back to

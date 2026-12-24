@@ -235,6 +235,7 @@ public final class MessagesService {
                     plainTeamTrustKept = plainTeamTrustTickets
                     // Another account's emoji are not this one's: the defaults until its own come.
                     if quickReactions != .defaults { quickReactions = .defaults }
+                    if !transfers.isEmpty { transfers = [:] }
                 }
                 account = state
                 if case .signedOut = state { galleryRemovals.removeAll() }
@@ -391,6 +392,14 @@ public final class MessagesService {
     public func setActive(_ active: Bool) {
         Task { await backend.setActive(active) }
     }
+
+    /// Whether the network costs nothing (`NetworkPath.isFree`): the open chat's large videos load.
+    public func setNetworkIsFree(_ free: Bool) {
+        Task { await (backend as? MessagesEngine)?.setNetworkIsFree(free) }
+    }
+
+    /// Returns when no photo, video or file is on its way up any more.
+    public func mediaSendsEnd() async { await (backend as? MessagesEngine)?.mediaSendsEnd() }
 
     /// The APNs device token, from `application(_:didRegisterForRemoteNotificationsWithDeviceToken:)`.
     public func registerPushToken(_ token: Data, sandbox: Bool) {
@@ -596,6 +605,11 @@ public final class MessagesService {
         await backend.conversationID(forPushThread: thread)
     }
 
+    /// The message a push names by its chat and its place there.
+    func pushedMessage(conversationID: String, seq: UInt64) async -> PushedMessage {
+        await backend.pushedMessage(conversationID: conversationID, seq: seq)
+    }
+
     /// What became of an inline reply typed on a notification.
     public enum NotificationReply: Equatable, Sendable {
         /// It left the device.
@@ -617,13 +631,15 @@ public final class MessagesService {
     /// message is stored, then the outbox runs until it has left or `seconds` pass. A reply that
     /// cannot be stored is kept as a draft, so nothing typed is lost without notice. A reply
     /// whose notification came from another account (or carries no origin) returns `.stale`.
+    /// `answering`: what the notification was made with. The chat is read up to its message.
     public func replyFromNotification(
-        _ text: String, conversationID direct: String?, pushThread: String, originAccount: String?, within seconds: TimeInterval
+        _ text: String, conversationID direct: String?, pushThread: String, originAccount: String?, answering: NotificationRows.Made? = nil,
+        within seconds: TimeInterval
     ) async -> NotificationReply {
         // The store's own change reloads an open thread: no optimistic bubble that could be
         // left on "Sending" with nothing behind it.
         switch await backend.replyFromNotification(
-            text, conversationID: direct, pushThread: pushThread, originAccount: originAccount, within: seconds
+            text, conversationID: direct, pushThread: pushThread, originAccount: originAccount, answering: answering, within: seconds
         ) {
         case .sent: .sent
         case .queued: .queued
@@ -933,9 +949,9 @@ public final class MessagesService {
     /// Accept on a key change row ("Ana's identity changed."): her new key is trusted, what
     /// she sent meanwhile shows, and what waited for her goes. Every device of the account
     /// follows.
-    /// `devicesOnly`: what the row showed ("Ana's devices changed.").
-    public func acceptKeyChange(of accountID: String, devicesOnly: Bool) {
-        Task { await backend.acceptKeyChange(accountID: accountID, devicesOnly: devicesOnly) }
+    /// `changeID`: the change the row showed. Throws when it did not go through; the row still asks.
+    public func acceptKeyChange(of accountID: String, changeID: String) async throws {
+        try await backend.acceptKeyChange(accountID: accountID, changeID: changeID)
     }
 
     // MARK: Conversation state
@@ -947,19 +963,25 @@ public final class MessagesService {
         Task { await backend.setDraft(text, mentions: mentions, conversationID: conversationID) }
     }
 
-    /// Call when a conversation comes on screen and when it leaves. While visible, what arrives
-    /// is read at once and the server holds its pushes.
+    /// Call each time a conversation comes on screen and when it leaves. Coming, it is read; while
+    /// visible, what arrives is read at once and the server holds its pushes.
     public func setVisible(_ visible: Bool, conversationID: String) {
-        if visible { visibleConversationID = conversationID } else if visibleConversationID == conversationID { visibleConversationID = nil }
-        Task { await backend.setVisible(visible, conversationID: conversationID) }
+        if visible { visibleConversations.insert(conversationID.lowercased()) } else { visibleConversations.remove(conversationID.lowercased()) }
+        if visible { visibleConversationID = conversationID } else if visibleConversationID == conversationID { visibleConversationID = visibleConversations.first }
+        visibleOrder += 1
+        Task { [visibleOrder] in await backend.setVisible(visible, conversationID: conversationID, order: visibleOrder) }
     }
 
     /// Moves with every change of messages: the countdowns' reminder pass observes it.
     public private(set) var countdownRevision = 0
 
-    /// The conversation on screen now, if any: a countdown's reminder is not shown over its own chat
-    /// (chat-timer-plan §5.2), where the bubble's "Now" says it.
+    /// The conversation shown last of those on screen, if any: the app gives it to the countdowns'
+    /// effects (`Plain/AppMessages.swift`). Whether one chat is on screen: `isVisible`.
     @ObservationIgnored public private(set) var visibleConversationID: String?
+    @ObservationIgnored private var visibleOrder = 0
+    /// Every conversation on screen, one a window.
+    @ObservationIgnored private var visibleConversations: Set<String> = []
+    public func isVisible(_ conversationID: String) -> Bool { visibleConversations.contains(conversationID.lowercased()) }
 
     /// The composer's text changed and is not empty (true, on every change), or the field was
     /// cleared (false). Sending a message and leaving the conversation end it by themselves.

@@ -645,13 +645,7 @@ actor MessagesEngine: MessagesBackend {
     }
 
     // Protocol state, cached from the store.
-    var trust: [ID16: ContactTrust] {
-        get { scope?.trust ?? [:] }
-        set { scope?.trust = newValue }
-        _modify {
-            if let s = scope { yield &s.trust } else { var scratch: [ID16: ContactTrust] = [:]; yield &scratch }
-        }
-    }
+    var trust: TrustCache { scope?.trust ?? TrustCache() }
     var chains: [ID16: MembershipChain] {
         get { scope?.chains ?? [:] }
         set { scope?.chains = newValue }
@@ -673,6 +667,11 @@ actor MessagesEngine: MessagesBackend {
     private var bootCompleted = false
     private var bootTask: Task<Void, Never>?
     var active = false
+    /// The network costs nothing (`NetworkPath.isFree`): an open chat's large videos may load.
+    var networkIsFree = false
+    /// Goes up each time Plain leaves the screen: work that failed across a leaving was cut short
+    /// by iOS, not refused (`retryLater`).
+    var timesLeft = 0
     /// The gallery's background link finder is running (one pass per activation).
     var galleryLinksRunning = false
     /// The package mention finder's pass is under way (`findPackageMentionsInBackground`).
@@ -752,13 +751,9 @@ actor MessagesEngine: MessagesBackend {
             if let s = scope { yield &s.visibleTask } else { var scratch: Task<Void, Never>? = nil; yield &scratch }
         }
     }
-    var visibleConversation: ID16? {
-        get { scope?.visibleConversation }
-        set { scope?.visibleConversation = newValue }
-        _modify {
-            if let s = scope { yield &s.visibleConversation } else { var scratch: ID16? = nil; yield &scratch }
-        }
-    }
+    /// The conversations on screen now; the last shown is the one the countdowns ask for.
+    var visibleConversations: [ID16] { scope?.visibleConversations ?? [] }
+    var visibleConversation: ID16? { visibleConversations.last }
     var connection: MessagesConnection = .offline
     var pushToken: (token: Data, sandbox: Bool)?
     /// The Live Activities push-to-start token as the app last read it (countdowns tier B): nil
@@ -913,6 +908,7 @@ actor MessagesEngine: MessagesBackend {
             if let s = scope { yield &s.uploadTasks } else { var scratch: [Int64: Task<Void, Never>] = [:]; yield &scratch }
         }
     }
+    var openChatLoads: [Int64: ID16] { scope?.openChatLoads ?? [:] }
     var loadTasks: [Int64: (id: UUID, task: Task<Void, Never>)] {
         get { scope?.loadTasks ?? [:] }
         set { scope?.loadTasks = newValue }
@@ -1201,6 +1197,9 @@ actor MessagesEngine: MessagesBackend {
     /// Tests only: called when a download that reached decryption finishes (after post-decryption handling).
     var decryptAfterFinishForTest: (@Sendable () -> Void)?
     func setDecryptAfterFinishForTest(_ hook: (@Sendable () -> Void)?) { decryptAfterFinishForTest = hook }
+    /// Tests only: stands in for `MediaPreparer.prepareVideo` (source, staging folder).
+    var prepareVideoForTest: (@Sendable (URL, URL) async throws -> MediaPreparer.Prepared)? // test seam
+    func setPrepareVideoForTest(_ work: (@Sendable (URL, URL) async throws -> MediaPreparer.Prepared)?) { prepareVideoForTest = work } // test seam
     /// Tests only: called inside `MediaPreparer.preparePhoto` after decoding pixels and before creating its destination.
     var prepareBeforeCreateHook: (@Sendable () -> Void)? // test seam
     func setPrepareBeforeCreateHook(_ hook: (@Sendable () -> Void)?) { prepareBeforeCreateHook = hook } // test seam
@@ -1287,13 +1286,6 @@ actor MessagesEngine: MessagesBackend {
     var galleryPinBeforeClockForTest: (@Sendable () async -> Void)? // test seam
     func setGalleryPinBeforeClockForTest(_ work: (@Sendable () async -> Void)?) { galleryPinBeforeClockForTest = work } // test seam
     #endif
-    var trustReconciled: Set<String> {
-        get { scope?.trustReconciled ?? [] }
-        set { scope?.trustReconciled = newValue }
-        _modify {
-            if let s = scope { yield &s.trustReconciled } else { var scratch: Set<String> = []; yield &scratch }
-        }
-    }
     var settingsSyncing: Bool {
         get { scope?.settingsSyncing ?? false }
         set { scope?.settingsSyncing = newValue }
@@ -3120,13 +3112,19 @@ actor MessagesEngine: MessagesBackend {
                 await resume()
                 // Back from the background with a conversation still on screen: what came meanwhile
                 // is read, and its signal runs again.
-                if let visible = visibleConversation {
+                // One may leave, or Plain go again, while another is read.
+                for visible in visibleConversations where active && visibleConversations.contains(visible) {
                     await markRead(conversationID: visible.uuidString)
-                    startVisibleSignal()
                 }
+                startVisibleSignal()
+                // What iOS cut short while Plain was away goes on now, not at the ladder's next step.
+                kickTransfers()
+                await syncOpenChatLoads()
             }
         } else {
+            timesLeft += 1
             await withSession(orElse: ()) {
+                await syncOpenChatLoads()
                 // Before the stream goes: "stopped" to whoever sees this account typing.
                 await stopAllTyping()
                 streamTask?.cancel()

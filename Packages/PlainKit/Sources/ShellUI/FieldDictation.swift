@@ -17,11 +17,18 @@ import WebEngine
 /// (`onNotice`), except right after a Don't Allow in the system's own question.
 @MainActor
 final class FieldDictation {
-    /// The phone can recognise speech on the device. Checked once, off the main thread.
+    /// The phone can recognise speech on the device. Asked off the main thread, and again while the
+    /// answer is no (`askAgain`): a cold start or a language still downloading says no at first.
     private(set) var isAvailable = false
     private(set) var isListening = false
-    /// `isAvailable` or `isListening` changed.
+    /// `isListening` changed.
     var onChange: () -> Void = {}
+    /// `isAvailable` turned true. It never turns back.
+    var onAvailable: () -> Void = {}
+    /// Whether the phone can recognise speech on the device. Never called on the main thread.
+    var isSupported: @Sendable () -> Bool = { SFSpeechRecognizer()?.supportsOnDeviceRecognition == true }
+    private(set) var isAskingSupport = false
+    private var saidNo = false
     /// Nothing heard for `FixedChoices.dictationNudge`: the microphone says once that it listens.
     /// Haptics are let through the open microphone while this runs.
     var onNudge: () -> Void = {}
@@ -56,6 +63,8 @@ final class FieldDictation {
     /// The clocks, shorter in tests.
     var nudgeAfter = FixedChoices.dictationNudge
     var quietEnd = FixedChoices.dictationQuietEnd
+    /// A recogniser that lasted less than this was a short one (longer in tests).
+    var shortRun = FixedChoices.dictationShortRun
     nonisolated private static let logger = Logger(subsystem: Signposts.subsystem, category: "dictation")
 
     #if DEBUG
@@ -78,15 +87,21 @@ final class FieldDictation {
         var keepsListening = false
         /// How long the recogniser takes to let go once stopped (nil: it never says so).
         var release: Duration? = .zero
+        /// iOS says no at launch and as the field closes, and yes in the middle of the next opening
+        /// (`answerInMotion`).
+        var comesLate = false
+        fileprivate var noes = 0
 
         init(failureCode: Int? = nil) { self.failureCode = failureCode }
 
         /// `-PlainTestDictation`, and with it `-PlainTestDictationFails <code>`,
-        /// `-PlainTestDictationKeepsListening` or `-PlainTestDictationSilent` (it hears nothing).
+        /// `-PlainTestDictationKeepsListening`, `-PlainTestDictationSilent` (it hears nothing) or
+        /// `-PlainTestDictationLate` (`comesLate`).
         init?(_ arguments: [String]) {
             guard arguments.contains("-PlainTestDictation") else { return nil }
             let isSilent = arguments.contains("-PlainTestDictationSilent")
             if isSilent { steps = [] }
+            comesLate = arguments.contains("-PlainTestDictationLate")
             keepsListening = isSilent || arguments.contains("-PlainTestDictationKeepsListening")
             if let index = arguments.firstIndex(of: "-PlainTestDictationFails"), arguments.indices.contains(index + 1) {
                 failureCode = Int(arguments[index + 1])
@@ -97,22 +112,49 @@ final class FieldDictation {
     #endif
 
     /// Finds out whether dictation can run here, away from the main thread and from any tap.
-    func prepare() {
+    @discardableResult
+    func prepare() -> Task<Void, Never>? {
         #if DEBUG
-        if script != nil {
-            isAvailable = true
-            return
+        if let script {
+            if script.comesLate, !isAvailable {
+                self.script?.noes += 1
+                answer(false)
+            } else {
+                isAvailable = true
+            }
+            return nil
         }
         #endif
-        Task.detached(priority: .utility) { [weak self] in
-            let supported = SFSpeechRecognizer()?.supportsOnDeviceRecognition == true
-            await MainActor.run {
-                guard let self, supported != self.isAvailable else { return }
-                self.isAvailable = supported
-                self.onChange()
-            }
+        guard !isAvailable, !isAskingSupport else { return nil }
+        isAskingSupport = true
+        return Task.detached(priority: .utility) { [weak self, isSupported] in
+            let supported = isSupported()
+            await self?.answer(supported)
         }
     }
+
+    /// Asks again where the last answer was no, so a yes is there before the field opens next.
+    @discardableResult
+    func askAgain() -> Task<Void, Never>? {
+        saidNo ? prepare() : nil
+    }
+
+    func answer(_ supported: Bool) {
+        isAskingSupport = false
+        saidNo = !supported
+        guard supported, !isAvailable else { return }
+        isAvailable = true
+        onAvailable()
+    }
+
+    #if DEBUG
+    /// The late yes, given while the field moves; true when this call gave it.
+    func answerInMotion() -> Bool {
+        guard let script, script.comesLate, script.noes >= 2, !isAvailable else { return false }
+        answer(true)
+        return true
+    }
+    #endif
 
     func toggle() {
         isListening ? stop() : start()
@@ -222,7 +264,7 @@ final class FieldDictation {
         else { Self.logger.notice("dictation: recogniser \(self.part) ended with a final result") }
         transcript.recogniserEnded()
         let failure = error.flatMap { DictationFailure(domain: $0.domain, code: $0.code) }
-        shortParts = ContinuousClock.now - partStart < FixedChoices.dictationShortRun ? shortParts + 1 : 0
+        shortParts = ContinuousClock.now - partStart < shortRun ? shortParts + 1 : 0
         guard failure != .dictationOff, shortParts < 2 else {
             guard !hasHeard, let failure else { return finish(run, byItself: true) }
             return fail(run, failure)

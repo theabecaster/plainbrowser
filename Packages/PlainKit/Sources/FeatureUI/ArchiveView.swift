@@ -50,7 +50,7 @@ public struct ArchiveView: View {
                     .paperRows()
                 }
             }
-            .paperSheet()
+            .paperList()
             .overlay {
                 if model.loadFailed {
                     ReadFailedView(message: Wording.archiveReadFailed, systemImage: "archivebox") { await model.load() }

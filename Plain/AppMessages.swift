@@ -6,6 +6,7 @@ import Observation
 import PlainShared
 import ShellUI
 import UIKit
+import WebEngine
 
 // Messages in the app (docs/architecture.md, "Messages engine"): the one `MessagesService`, and
 // everything that hangs off it: the page sheet's chip and the side pane's section
@@ -116,6 +117,8 @@ extension AppServices {
                 guard let notices = self?.notices else { return }
                 Task { await notices.refresh(force: true) }
             },
+            openSite: { [weak self] host in self?.openSiteFromNotification(host, service: service) },
+            siteUpdated: { Task { await SiteClaims.shared(for: service).refresh() } },
             prepareOpen: { [weak self] in
                 // Register the pending notification target synchronously at receipt (before any
                 // async push-thread resolution or cold-launch window creation; F1, B2).
@@ -135,6 +138,15 @@ extension AppServices {
             effectsRunner: effectsRunner,
             activityKit: activityKit
         )
+        // A push while Plain is in front: the app's own card, in the window in front
+        // (docs/research/in-app-notices.md). A tap goes the way its notification's does.
+        MessagesNotifications.current?.showInApp = { [weak self] notice in
+            self?.frontBrowser?.showInAppNotice(notice, hooks: InAppNoticeHooks(
+                open: { MessagesNotifications.current?.open($0, sceneID: $1) },
+                standing: { MessagesNotifications.current?.inAppStanding($0) ?? .gone },
+                isOnScreen: { service.isVisible($0) }
+            ))
+        }
         // Moderation notices (docs/research/mod-notices-design.md §4): read when Plain becomes
         // active with a session, never at launch; the Passport shows them.
         let notices = NoticesCenter.live(messages: service)
@@ -201,10 +213,21 @@ extension AppServices {
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
                 service.setActive(false)
+                // What is being sent goes on for the short time iOS gives, and no longer than it
+                // needs. The rest starts again when Plain is back.
+                let sends = Task { await service.mediaSendsEnd() }
+                let time = BackgroundWork.begin("Plain.sendMedia", onExpire: Self.expiration(cancelling: sends))
+                Task {
+                    await sends.value
+                    time?.end()
+                }
                 // A signed-in phone asks iOS for a wake-up now and then (prekeys, a pending
                 // sign-out); a signed-out one has nothing to keep fresh.
                 if service.account.account != nil { MessagesBackgroundRefresh.schedule() }
             }
+        }
+        Task {
+            for await free in Observations({ NetworkPath.shared.isFree }) { service.setNetworkIsFree(free) }
         }
         for browser in browsers.allObjects { connectMessages(to: browser) }
         if UIApplication.shared.applicationState != .background {
@@ -555,6 +578,26 @@ extension AppServices {
             case .notices: PassportHost.shared.present(route: .notices)
             case .passport: PassportHost.shared.present()
             }
+        }
+    }
+
+    /// A site claim's tap: the site's comments, once the window and the account are ready, with
+    /// the claim as the server has it now.
+    private func openSiteFromNotification(_ host: String, service: MessagesService) {
+        notificationOpen?.cancel()
+        commentMentionRoute?.cancel()
+        notificationOpen = Task { @MainActor [weak self] in
+            let deadline = ContinuousClock.now + .seconds(NotificationChoices.openWait)
+            @MainActor func waiting() -> Bool {
+                guard let browser = self?.frontBrowser, browser.canOpenMessages, browser.siteCommentsHooks.messages != nil else { return true }
+                return service.account == .loading
+            }
+            while waiting(), ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(100))
+                if Task.isCancelled { return }
+            }
+            Task { await SiteClaims.shared(for: service).refresh() }
+            self?.frontBrowser?.openSiteComments(host: host, comment: nil)
         }
     }
 

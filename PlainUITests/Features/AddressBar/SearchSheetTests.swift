@@ -41,6 +41,86 @@ final class SearchSheetTests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["Page A"].exists, "the page is still there", file: file, line: line)
     }
 
+    /// While the address field is open the bar's Messages button is one more bar button (owner,
+    /// 2026-12-22): on every screen it is there, tappable and enabled exactly when its neighbour
+    /// is, and nothing else offers Messages. From the launch's own field and over a page, typed,
+    /// closed, closed half way, and in a private tab.
+    func testMessagesActsAsItsNeighboursWhileTheFieldIsOpen() throws {
+        server = try startTestServer()
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainInMemoryStore", "-PlainMessagesDesign"]
+        app.launch()
+        let field = app.textFields["searchField"]
+        XCTAssertTrue(field.waitFor(timeout: 20))
+        field.waitForStableFrame()
+
+        func compare(_ state: String) {
+            let messages = app.buttons["bar.messages"].firstMatch
+            // The vertical bar sends More to its overflow first; Tabs shares Messages' priority.
+            let tabs = app.buttons["tabs"].firstMatch
+            let neighbour = tabs.exists ? tabs : app.buttons["more"].firstMatch
+            func face(_ element: XCUIElement) -> String {
+                element.exists ? "exists hittable=\(element.isHittable) enabled=\(element.isEnabled)" : "gone"
+            }
+            let shown = app.buttons.matching(NSPredicate(format: "label == 'Messages'"))
+                .allElementsBoundByIndex.filter { $0.identifier != "bar.messages" && $0.isHittable }
+            let same = face(messages) == face(neighbour) && shown.isEmpty
+            print("SAMEBAR \(state) same=\(same) messages[\(face(messages))] neighbour[\(face(neighbour))] "
+                + "others=\(shown.map(\.identifier))")
+            XCTAssertTrue(same, "\(state): Messages is not as its neighbour")
+            attachEveryScreen("messages-\(state)")
+        }
+        func open() {
+            app.buttons["addressPill"].tap()
+            XCTAssertTrue(field.waitFor(timeout: 5))
+            field.waitForStableFrame()
+        }
+        func close() {
+            app.closeSearchSheet()
+            XCTAssertTrue(app.buttons["addressPill"].waitFor(timeout: 5))
+            app.buttons["addressPill"].waitForStableFrame()
+        }
+
+        compare("empty-open")
+        field.typeText("abc")
+        compare("empty-typed")
+        close()
+        compare("empty-closed")
+        open()
+        let opened = field.value as? String ?? ""
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: opened.count + 1))
+        field.typeText(server.address("/a") + "\n")
+        XCTAssertTrue(app.webViews.staticTexts["Page A"].waitFor(timeout: 15))
+        compare("page-rest")
+        open()
+        compare("page-open")
+        field.typeText("pag")
+        compare("page-typed")
+        close()
+        compare("page-closed")
+        // Cancelled half way: closed at once, and a short drag that springs back.
+        app.buttons["addressPill"].tap()
+        close()
+        compare("page-cancelled-at-once")
+        open()
+        if app.buttons["search.close"].exists {
+            let start = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 1.6))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 40)),
+                        withVelocity: 120, thenHoldForDuration: 0.3)
+            field.waitForStableFrame()
+            compare("page-half-drag")
+        }
+        close()
+
+        app.openTabsMenu()
+        let newPrivate = app.buttons["New Private Tab"].firstMatch
+        XCTAssertTrue(newPrivate.waitFor(timeout: 3))
+        newPrivate.tap()
+        XCTAssertTrue(field.waitFor(timeout: 5), "the private tab opens with its field")
+        field.waitForStableFrame()
+        compare("private-empty-open")
+    }
+
     /// A tap on the pill: the field sits at the sheet's top, in the upper part of the screen, and
     /// the rows start right under it, top down.
     func testTapPutsTheFieldAtTheTopWithRowsUnderIt() throws {
@@ -201,6 +281,31 @@ final class SearchSheetTests: XCTestCase {
         XCTAssertTrue(field.hasKeyboardFocus)
     }
 
+    /// iOS says no to on-device speech at launch and as the field closes, and yes in the middle of
+    /// the next opening: the microphone shows once the field is at rest, without closing it. (The
+    /// app itself stops if it shows while the field moves.) Here and not in a package test, whose
+    /// window gets no frames, so a motion never ends by itself there.
+    func testAYesDuringTheOpeningShowsTheMicrophone() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainInMemoryStore", "-PlainTestDictation", "-PlainTestDictationLate"]
+        app.launch()
+        let field = app.textFields["searchField"], mic = app.buttons["field.mic"]
+        XCTAssertTrue(field.waitFor(timeout: 20))
+        field.waitForStableFrame()
+        XCTAssertFalse(mic.exists, "iOS said no")
+        app.closeSearchSheet()
+        let pill = app.buttons["addressPill"]
+        XCTAssertTrue(pill.waitFor(timeout: 5))
+        pill.waitForStableFrame()
+        pill.tap()
+        XCTAssertTrue(field.waitFor(timeout: 5))
+        XCTAssertTrue(mic.waitFor(timeout: 10), "the microphone shows in the field that was opening")
+        XCTAssertTrue(mic.isHittable)
+        XCTAssertTrue(field.hasKeyboardFocus, "the field never closed")
+        attachEveryScreen("late-yes")
+    }
+
     /// Browse for Me while the microphone still listens, from the row and from the armed binoculars
     /// with Return: dictation ends, the words heard are the question, and the summary is written.
     func testBrowseForMeWhileDictating() throws {
@@ -212,12 +317,15 @@ final class SearchSheetTests: XCTestCase {
             field.typeText(XCUIKeyboardKey.delete.rawValue)
             let mic = app.buttons["field.mic"]
             XCTAssertTrue(mic.waitFor(timeout: 2))
-            if armed { app.buttons["field.browse"].tap() }
+            let browse = app.buttons["field.browse"]
+            let places = [mic.frame, browse.frame]
+            if armed { browse.tap() }
             mic.tap()
             let row = app.buttons["browseForMe"]
             XCTAssertTrue(row.waitFor(timeout: 3), name)
             XCTAssertEqual(row.value as? String, "plain browser", name)
             XCTAssertEqual(mic.label, "Stop Dictation", "\(name): still listening")
+            XCTAssertEqual([mic.frame, browse.frame], places, "\(name): both options keep their places while it listens")
             // The row, with a run that is 20 s old: a pause after words ends nothing.
             if !armed {
                 let ended = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in mic.label != "Stop Dictation" }, object: nil)
@@ -277,14 +385,19 @@ final class SearchSheetTests: XCTestCase {
             ("speech-off", ["-PlainSystemAccess", "speech=denied"], "Speech recognition is off for Plain", true),
             ("both-off", ["-PlainSystemAccess", "microphone=denied,speech=denied"], "Mic and speech recognition are off for Plain", true),
             ("dictation-off", ["-PlainTestDictationFails", "201"], "Dictation is off. Tap the mic on the keyboard to turn it on.", false),
-            ("unavailable", ["-PlainTestDictationFails", "300"], "Dictation isn't available right now.", false),
+            ("unavailable", ["-PlainTestDictationFails", "300"], "Dictation isn't available right now", false),
         ]
         for (name, arguments, line, button) in cases {
             let app = try launch(["-PlainTestDictation"] + arguments)
             let field = focus(app)
-            field.typeText(XCUIKeyboardKey.delete.rawValue)
+            // The keyboard's own key: on some Macs the simulator puts its keyboard away after a typed
+            // one, and brings it back at the next tap.
+            app.keyboards.keys["delete"].firstMatch.tap()
             let mic = app.buttons["field.mic"]
             XCTAssertTrue(mic.waitFor(timeout: 2))
+            // One line points at the keyboard's microphone; without a keyboard it is another one
+            // (`FieldDictationTests`).
+            XCTAssertTrue(app.keyboards.firstMatch.exists, "\(name): the keyboard is up")
             mic.tap()
             let toast = app.staticTexts[line]
             XCTAssertTrue(toast.waitFor(timeout: 3), "\(name): nothing said why")

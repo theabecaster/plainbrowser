@@ -99,6 +99,7 @@ control 5. The tabs menu | Close N Other Tabs / Close N Other Private Tabs = clo
 control 5. The tabs menu | Close All N Private Tabs = close-tabs
 control 5. The tabs menu | Close All N Tabs = close-tabs
 control Side pane | The pane - wide-screen layout detail (iPad); the articles name the controls a person uses
+control Side pane | The pane while the tab switcher shows = side-pane
 control Side pane | Reader / Find / History / Messages picker = history
 control Side pane | The header's place - wide-screen layout detail (iPad); the articles name the controls a person uses
 control Side pane | The status items over the pane - wide-screen layout detail (iPad); the articles name the controls a person uses
@@ -138,6 +139,7 @@ control Search field | Remote suggestions = search-engine
 control Search field | Browse for Me = browse-for-me
 control Search field | The handle, a tap on the dimmed page, or a swipe down on the - the address bar works as in any browser; no question of its own
 control Search field | Fresh search over a page - the address bar works as in any browser; no question of its own
+control Tab gallery | What stands beside it = side-pane
 control Tab gallery | List shown first = tab-switcher
 control Tab gallery | Profile switcher = profiles
 control Tab gallery | Switcher menu = tab-switcher
@@ -159,13 +161,13 @@ control Tab gallery | More → Reopen Closed Tab = reopen-tab
 control Tab gallery | More → Search Tabs = tab-switcher
 control Tab gallery | More → Archived Tabs = archived-tabs
 control Tab gallery | More → Close All Tabs = close-tabs
+control Tab gallery | The empty space around the cards = tab-switcher
 control Tab gallery | Empty private list = tab-switcher
 control Tab gallery | Empty regular list = tab-switcher
 control Tab gallery | Card menu = tab-switcher
 control Tab gallery | A split's card - wide-screen layout detail (iPad); the articles name the controls a person uses
 control Links that belong to an app | "Open this link in another app?" = post-view
-control Links that belong to an app | Toast "Couldn't open this link." = post-view
-control Links that belong to an app | Toast "No app opened this link." = post-view
+control Links that belong to an app | Toast "Couldn't open this link" = post-view
 control Links that belong to an app | A new tab for a link from another app = post-view
 control Links that belong to an app | A tab Plain made for an outside link closes by itself = post-view
 control Messages: typing | Typing bubble - a passing state the screen explains in place
@@ -276,11 +278,16 @@ control Messages: the interface | Send - a chat works as in any messaging app; n
 control Messages: the interface | + = photos-files
 control Messages: the interface | Paste and a drop = photos-files
 control Messages: the interface | Tray = photos-files
-control Messages: the interface | Upload ring on a photo, video or file = photos-files
+control Messages: the interface | Sending bar under a photo, video or file = photos-files
+control Messages: the interface | Bar under someone's photo or video = photos-files
+control Messages: the interface | "Waiting to send" = photos-files
+control Messages: the interface | The row of an upload that ended above a newer message = photos-files
+control Messages: the interface | × on a photo, video or file on its way = photos-files
 control Messages: the interface | "↓ Tap to load" on a photo or video, "↓" before a file's siz = photos-files
 control Messages: the interface | "No longer available" = photos-files
 control Messages: the interface | A stack of photos = photos-files
 control Messages: the interface | Viewer: Close, title, Save, Share = photos-files
+control Messages: the interface | Viewer of a pick: Close, Play and the video's row = photos-files
 control Messages: the interface | Viewer: Play = photos-files
 control Messages: the interface | Viewer: swipe down = photos-files
 control Messages: the interface | Quick Look = photos-files
@@ -352,7 +359,6 @@ control Messages: Plain Team's chat | Info: Hide Media - never in this chat
 control Messages: Plain Team's chat | Info: the gallery - the gallery every chat has, one kind with its heading or nothing; nothing to explain
 control Messages: Plain Team's chat | A failed message - Delete alone; nothing to explain
 control Messages: Plain Team's chat | Send in Plain, the share sheet - Plain Team is never listed there; nothing to do
-control Search field | Messages beside the field = messages
 control Messages: the interface | The history follows the newest message - the history scrolls as in any messenger; no question of its own
 control Notices | The list is read = notices
 control Notices | Passport's Notices row = notices

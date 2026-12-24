@@ -294,6 +294,18 @@ extension Schema {
         migrator.registerMigration("v20.requeuePackages") { db in
             try SyncSchema.requeuePackages(in: db)
         }
+
+        // RUNS ONCE, by the owner's order (2026-12-23), and never again: never copy, rename or
+        // renumber this step. Doing so would throw away what people chose since.
+        // Every saved Archive Tabs choice becomes One Week, 12 Hours, 1 Day and Never too; whatever
+        // is chosen afterwards stays for good (docs/decisions.md, "Archive after a week, for
+        // everyone"). Both rows are written even where nothing was saved, for a 1.0 put back on
+        // this database: it reads One Week, not its own default of a day, and `archiveDayApplied`,
+        // the mark of its one-time change from One Week to One Day, keeps it from making that.
+        migrator.registerMigration("v21.archiveOneWeek") { db in
+            try db.execute(sql: "INSERT OR REPLACE INTO \(setting) (key, value) VALUES ('archiveAfter', 'oneWeek')")
+            try db.execute(sql: "INSERT OR IGNORE INTO \(setting) (key, value) VALUES ('archiveDayApplied', '1')")
+        }
     }
 
     /// An external-content FTS5 table over `content`, kept in step by triggers, then filled from

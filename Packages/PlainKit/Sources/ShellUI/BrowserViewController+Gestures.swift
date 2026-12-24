@@ -16,6 +16,7 @@ extension BrowserViewController {
     func installGestures() {
         let delegate = PinchToSummarize(browser: self)
         let pinch = UIPinchGestureRecognizer(target: delegate, action: #selector(PinchToSummarize.pinched(_:)))
+        pinch.name = "pinch to summarize"
         pinch.delegate = delegate
         // It only watches: WebKit's own pinch zoom gets every touch, as before.
         pinch.cancelsTouchesInView = false
@@ -113,7 +114,7 @@ extension BrowserViewController {
         let count = rules.state.closableInList
         let action = UIAction(
             title: CloseAllWording.title(count: count, isPrivate: isPrivate),
-            image: UIImage(systemName: isPrivate ? "hand.raised.slash" : "xmark.square"), attributes: .destructive
+            image: UIImage(symbol: isPrivate ? Glyph.leavePrivate.rawValue : "xmark.square"), attributes: .destructive
         ) { [weak self] _ in
             self?.confirmCloseAllTabs(count: count)
         }
@@ -181,7 +182,7 @@ extension BrowserViewController {
             offerReopen(batch, message: String(localized: "Tabs closed"))
         } else {
             // An earlier offer must not read as this close's undo.
-            tabsUI.toast.hide(animated: true)
+            tabsUI.toast.hideOffer()
         }
         updateButtons()
     }

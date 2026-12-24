@@ -21,6 +21,12 @@ struct DefaultBrowserStep: View {
                 // At the accessibility sizes the words need the room.
                 if !typeSize.isAccessibilitySize { page(example: true) }
                 page(example: false)
+                // Where the line under the headline would be cut through by the buttons, it takes
+                // the largest size that shows it whole; the headline keeps its own.
+                if typeSize.isAccessibilitySize {
+                    page(example: false, lineLimit: .accessibility1)
+                    page(example: false, lineLimit: .xxxLarge)
+                }
                 ScrollView {
                     words(example: false)
                         .frame(maxWidth: .infinity)
@@ -32,16 +38,16 @@ struct DefaultBrowserStep: View {
         }
     }
 
-    private func page(example: Bool) -> some View {
+    private func page(example: Bool, lineLimit: DynamicTypeSize = .accessibility5) -> some View {
         VStack(spacing: 0) {
             Spacer(minLength: 12)
-            words(example: example)
+            words(example: example, lineLimit: lineLimit)
             Spacer(minLength: 8)
             Spacer(minLength: 0)
         }
     }
 
-    private func words(example: Bool) -> some View {
+    private func words(example: Bool, lineLimit: DynamicTypeSize = .accessibility5) -> some View {
         VStack(spacing: 0) {
             DefaultBrowserHeadline(model: model, focused: $headingFocused)
                 .entrance(2)
@@ -52,6 +58,7 @@ struct DefaultBrowserStep: View {
                     .entrance(3)
             }
             DefaultBrowserLine()
+                .dynamicTypeSize(...lineLimit)
         }
     }
 }

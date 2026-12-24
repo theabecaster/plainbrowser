@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 import MessagesCore
 
@@ -59,6 +60,11 @@ public enum NotificationChoices {
               let aps = userInfo["aps"] as? [AnyHashable: Any], let alert = aps["alert"] as? [AnyHashable: Any]
         else { return false }
         return alert["loc-key"] as? String == accountUpdateKey
+    }
+    /// The site a claim's push names: a push with no category and a `site` that is a thread's key.
+    static func site(category: String, userInfo: [AnyHashable: Any]) -> String? {
+        guard category.isEmpty, let site = userInfo["site"] as? String, CommentHost.isKey(site) else { return nil }
+        return site
     }
     /// `userInfo` member the extension adds to a request row (local only): the asker's account id,
     /// so the app removes the row once that request is answered.
@@ -177,6 +183,10 @@ public struct NotificationPlan: Equatable, Sendable {
     /// before its Hide never shows after (`NotificationProcessor.stillShows`).
     public var messageID: ID16?
     public var madeHidden = false
+    /// The row shows a message of its own, not a reaction or a countdown's change: only then does a
+    /// reply to it read up to it (`NotificationRows.Made.sender`). An effect's id names no message,
+    /// and its sender could give a later one the same id.
+    public var isMessage = false
     /// A countdown on this message, or a change to one (docs/research/chat-timer-plan.md §5.2).
     public var countdown: CountdownPush?
     /// A countdown's own words, as the card shows them (no sender prefix); nil for a hidden
@@ -288,6 +298,10 @@ public enum NotificationComposer {
         plan.madeHidingMedia = conversation.hidesMedia || marked
         plan.messageID = opened.header.clientID
         plan.madeHidden = marked
+        plan.isMessage = switch opened.body {
+        case .text, .card, .media, .file: change == nil
+        default: false
+        }
         // Countdowns only in an accepted chat (a request's is text, §14 P15).
         if conversation.state == .accepted {
             if let c = countdownMember {

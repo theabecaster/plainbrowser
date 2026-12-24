@@ -48,6 +48,7 @@ extension MessagesSafety {
                 }
             ),
             names,
+            sitesEntry(claims: SiteClaims.shared(for: messages)),
             MessagesSafetyEntry(
                 id: "messages.readReceipts", title: String(localized: "Read Receipts"), systemImage: "checkmark.message",
                 value: { model.readReceiptsLoaded ? (model.readReceipts ? PassportRowWords.on : PassportRowWords.off) : nil },
@@ -86,6 +87,20 @@ extension MessagesSafety {
             value: { names.value }, isShown: { names.isAvailable },
             makeViewController: {
                 sheet { dismiss in CommentNamesView(model: names, onDone: dismiss) }
+            }
+        )
+    }
+
+    /// Sites (docs/research/site-claim-design.md §4.4): the sites this account claims, by name
+    /// while there is one, else how many. Not there without one.
+    public static func sitesEntry(claims: SiteClaims) -> MessagesSafetyEntry {
+        Task { await claims.refresh() }
+        return MessagesSafetyEntry(
+            id: PassportEntry.sitesID, title: SiteClaimWording.sites, systemImage: "globe",
+            value: { claims.list.count == 1 ? claims.list[0].host : claims.list.count.formatted() },
+            isShown: { !claims.list.isEmpty },
+            makeViewController: {
+                sheet { dismiss in SitesView(claims: claims, onDone: dismiss) }
             }
         )
     }
@@ -132,7 +147,7 @@ private struct ReadReceiptsView: View {
             }
             .paperRows()
         }
-        .paperSheet()
+        .paperList()
         .sheetTitle(String(localized: "Read Receipts"), onDone: onDone)
         .task { if !model.readReceiptsLoaded { await model.load() } }
     }
@@ -166,7 +181,7 @@ private struct NotificationsView: View {
             }
             .paperRows()
         }
-        .paperSheet()
+        .paperList()
         .sheetTitle(String(localized: "Notifications"), onDone: onDone)
         .task { await model.refreshNotifications() }
         .onChange(of: scenePhase) { _, phase in

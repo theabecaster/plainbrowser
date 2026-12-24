@@ -746,3 +746,94 @@ starts a frame or two sooner, but in 2 of 3 Release runs XCUITest then waited 60
 idle at every later step, and the plain and even ones never did.
 | 2026-12-22 00:52 | ba3dfd42 | sim-ab | 653.8 | 355.1 | n/a | 299.7 | 297.5 | — | 468 | — | — | — | — | — | 486.8 | 53.3 | n/a | n/a | n/a | n/a | n/a | n/a | iOS 27.2 (24B91016s) | A/B base for ca1909e8 (scripts/perf-ab.sh, 8 rounds on one test Mac, load 3.05-7.25) |
 | 2026-12-22 00:52 | ca1909e8 | sim-ab | 643.5 | 362 | n/a | 299.6 | 295.4 | — | 484.5 | — | — | — | — | — | 506.2 | 56.8 | n/a | n/a | n/a | n/a | n/a | n/a | iOS 27.2 (24B91016s) | FAIL (A/B against the row above, 8 rounds on one test Mac, load 3.05-7.25; worse: newTabMs, memoryMB; inconclusive: launchMs, searchFieldMs) |
+
+## The address bar's opening: standstill, jumps and the keyboard (2026-12-23, lane `field-focus-motion`)
+
+Read from screen recordings on the open iPhone Duo simulator, one test Mac, in the order new, dev, dev,
+new: 24 openings per version and screen (upright dev 23, one could not be read). Median (worst):
+
+| | Flat, dev | Flat, new | Upright, dev | Upright, new |
+|---|---|---|---|---|
+| Longest standstill during the rise, ms | 68 (117) | 0 (17) | 62 (192) | 0 (10) |
+| Biggest jump in one frame, % of the way | 33 (52) | 17 (45) | 35 (53) | 18 (26) |
+| Keyboard first seen after the field starts, ms* | 110 (163) | 95 (217) | 100 (248) | 47 (68) |
+
+*Openings paired by the Mac's idle CPU, within 15 points: 22 pairs flat, 19 upright.
+
+The rule set beforehand, per screen, was a worst keyboard at most 34 ms above dev's worst. One flat
+opening misses it (217 against 163 ms; the keyboard slides in, it does not pop). The lead accepted it
+on these numbers: dev's own worst over both screens is 248 ms, and the 34 ms was set on too few
+openings. Not measured yet: the test iPhone, 20 openings per version. A late keyboard there is a hotfix.
+Main thread held for 300 ms after the tap (iPhone 17 simulator, 6 openings each): the keyboard is
+announced 60 ms after the field starts on dev (46 to 75), 65 ms with the change (46 to 82).
+
+## The sticker ages and falls (2026-12-23, lane `notice-leaving`)
+
+Test iPhone (14 Pro, 120 Hz, optimized build), three stickers with fixed seeds. GPU per frame, ms.
+"Falls" is counted from its glue failing until it is off the screen.
+
+| | Middle | 95th | Worst |
+|---|---|---|---|
+| Pressed on (as on dev) | 1.6 to 1.8 | 1.9 to 2.0 | 2.5 to 3.4 |
+| Ages | 1.0 | 1.0 | 1.0 |
+| Falls, full scale, one sample a pixel | 3.6 | 3.7 to 3.8 | 3.8 |
+| Falls, full scale, four samples (chosen, full height all the way) | 4.3 | 4.4 to 4.5 | 4.5 to 4.6 |
+| Falls, two pixels a point from just before the last corner lets go | 1.0 | 1.9 to 2.0 | 3.1 to 3.6 |
+
+- Chosen by the lead: full scale throughout. With fewer pixels a point the words went soft in one
+  frame, seen in enlarged frames. The target was 1.8 ms; 3.6 ms fits a frame of 8.3 ms and is needed
+  for about 0.6 s.
+- Four samples in the fall, as in the film the owner approved: with one, the line where the sheet
+  folds over itself had steps. It ages at one. The frame that changes from one to four came 8.3 ms
+  after the last in all three.
+- 0 hitches (XCTest's metric) in 5 scrolls while it leaves, and in 5 each with and without a
+  sticker. That metric does not see the late frames below.
+- CPU per frame 0.1 to 0.2 ms. Its whole leaving is solved once, off the main thread, in 70 ms.
+- The cost follows the pixels of the drawn area, not the sheet's: about 1 ms for each million.
+
+**Open for the final speed pass: late frames as the drawn area grows to full height.** Dev has them too.
+
+| | Growth in the fall | Growth 0.2 s before the glue fails (chosen) |
+|---|---|---|
+| The sticker's frames, the app's own timing (`presentedTime`) | one hold of 33 ms, then 12.5 and 16.7 ms | the same kind, 25 to 33 ms, while the sheet hardly moves; none late in the fall, 3 of 3 |
+| The last 0.2 s of drying, GPU per frame, the app's own timing | 1.0 ms | about 3.6 ms |
+| The whole screen, with a dot that moves every frame, Instruments | dev: 3 of 4 growths, 3 or 4 frames of 12.5 to 16.7 ms, 50 to 90 ms after | the same, in the one growth it kept |
+
+- Full height from the start (Instruments): no growth, but the same late frames at 2 of 3 starts of
+  drying and 1 of 2 arrivals. At rest it holds 39 MB of Metal memory, against 23 MB (the app's own
+  count). What a large resting layer costs over a page that scrolls is not measured.
+- Not known: the cause. A jump in the GPU's work from about 1 to 4 ms a frame would fit.
+- Metal memory a second after it left: 1.8 MB, its renderer freed.
+
+## The sticker falls off the bottom (2026-12-23, lane `notice-fall`)
+
+GPU time of one frame of the fall, drawn by the app's shader on test Mac 1 (M6), two rounds, middle
+of five passes. The drawn area now reaches the window's bottom edge; before, it ended 190 pt under
+the sticker.
+
+| Screen | Before: middle / worst | Now: middle / worst |
+|---|---|---|
+| iPhone 17 (402 × 874 at 3×) | 0.24 / 0.60 ms | 0.51 / 0.78 ms |
+| Open Duo (600 × 669 at 3×) | 0.28 / 0.59 ms | 0.54 / 0.85 ms |
+| iPad (600 × 1376 at 2×) | 0.14 / 0.35 ms | 0.45 / 0.76 ms |
+
+About twice the time, on a Mac's GPU. A frame at 120 a second has 8.3 ms. Not measured on a phone yet.
+
+## Private folds, profiles turn (2026-12-23, lane `mode-motion`)
+
+From the tap to the end of its first commit, in ms on the main thread, fold or turn against the
+crossfade it replaces, taken in turn in one run. Middle / worst of 10 each, simulators.
+
+| | iPhone 17 light | iPhone 17 dark | Open Duo |
+|---|---|---|---|
+| Into private: fold | 19.6 / 37.1 | 13.3 / 21.0 | 28.5 / 48.3 |
+| Into private: crossfade | 37.1 / 58.2 | 27.0 / 38.8 | 41.9 / 49.7 |
+| Out: fold | 19.4 / 27.4 | 13.0 / 27.0 | 32.7 / 41.0 |
+| Out: crossfade | 36.9 / 48.1 | 27.2 / 40.2 | 43.2 / 53.0 |
+| Another profile: turn | 6.7 / 16.2 | 18.1 / 33.8 | 14.5 / 17.2 |
+| Another profile: crossfade | 11.4 / 18.4 | 16.6 / 19.1 | 14.4 / 31.0 |
+
+- The 33.8 is the first tap of its series, and 27 of it is the new list being laid out, which both
+  motions do. The turn's own part (its picture and its layers) was 1.4 at most.
+- One tap into private after 12 s of rest took 53.0 on the dark run, 24 of it the page's picture. The
+  crossfade's slowest on that run was 494.7, and a change between two regular tabs took up to 910.

@@ -1,4 +1,5 @@
 #if canImport(UIKit)
+import DesignSystem
 import Foundation
 @testable import ShellUI
 import Testing
@@ -15,7 +16,8 @@ import UIKit
 @Suite(.serialized) struct ProgressBarIdleTests {
     private func bar() -> (ProgressBar, UIWindow) {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 100))
-        let bar = ProgressBar(frame: CGRect(x: 0, y: 40, width: 390, height: 3))
+        let bar = ProgressBar.pageLoad()
+        bar.frame = CGRect(x: 0, y: 40, width: 390, height: 3)
         window.addSubview(bar)
         window.isHidden = false
         bar.layoutIfNeeded()
@@ -25,6 +27,22 @@ import UIKit
     /// The fill: the bar's one subview.
     private func fill(_ bar: ProgressBar) throws -> CALayer {
         try #require(bar.subviews.first?.layer)
+    }
+
+    /// No blue inside private: the bar takes Pine's colors with the private look, and leaves them with it.
+    @Test func thePrivateLookTurnsTheBarGreen() throws {
+        let (bar, window) = bar()
+        defer { withExtendedLifetime(window) {} }
+        let gradient = try #require(try fill(bar) as? CAGradientLayer)
+        func shown() -> [CGColor]? {
+            bar.updateTraitsIfNeeded()
+            return gradient.colors as? [CGColor]
+        }
+        #expect(shown() == Palette.progress.map { $0.resolvedColor(with: bar.traitCollection).cgColor })
+        bar.setPrivateLook(true)
+        #expect(shown() == Palette.privateProgress.map(\.cgColor))
+        bar.setPrivateLook(false)
+        #expect(shown() == Palette.progress.map { $0.resolvedColor(with: bar.traitCollection).cgColor })
     }
 
     @Test func aMoveIsACoreAnimationOnTheFill() throws {

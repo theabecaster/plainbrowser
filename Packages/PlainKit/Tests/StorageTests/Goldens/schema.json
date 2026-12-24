@@ -29,7 +29,8 @@
     "v17.packagesSync",
     "v18.syncExcludedRelease",
     "v19.downloadFileNumber",
-    "v20.requeuePackages"
+    "v20.requeuePackages",
+    "v21.archiveOneWeek"
   ],
   "objects" : [
     [

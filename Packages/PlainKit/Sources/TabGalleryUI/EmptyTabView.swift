@@ -55,7 +55,7 @@ public final class EmptyTabView: UIView {
         if animated, isOnScreen { Motion.crossfade(self, changes: changes) } else { changes() }
     }
 
-    /// An empty private tab: the screen is drawn dark on Night, and "Private" with the
+    /// An empty private tab: the screen is drawn dark on Pine, and "Private" with the
     /// private mark heads the sentence (docs/decisions.md, "Private mode you can't miss"). One
     /// background and one label's visibility change; nothing is laid out anew besides the title.
     public private(set) var isPrivate = false
@@ -63,18 +63,15 @@ public final class EmptyTabView: UIView {
     public func setPrivate(_ isPrivate: Bool) {
         guard isPrivate != self.isPrivate else { return }
         self.isPrivate = isPrivate
-        overrideUserInterfaceStyle = isPrivate ? .dark : .unspecified
-        if isPrivate {
-            backgroundColor = Palette.privateBackground
-        } else {
-            Paper.apply(to: self)
-        }
+        setPrivateLook(isPrivate)
+        Paper.apply(to: self, private: isPrivate)
         privateTitle.isHidden = !isPrivate
+        mark.isPrivate = isPrivate
         applyGlow()
     }
 
     /// The screen's flat ground for what continues beside it (the Duo outer screen's system
-    /// column, `VerticalBarGround`): the private Night, drawn dark. Nil on Paper, whose texture
+    /// column, `VerticalBarGround`): the private Pine, drawn dark. Nil on Paper, whose texture
     /// the column's own veil already is.
     public var groundColor: UIColor? {
         isPrivate ? Palette.privateBackground.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark)) : nil
@@ -87,6 +84,8 @@ public final class EmptyTabView: UIView {
 
     /// The main button was tapped.
     public var onAction: (() -> Void)?
+    /// A finger came down on a shortcut.
+    public var onPressShortcut: ((_ id: String) -> Void)?
 
     /// The search field is open (Editing mode): the main button and the shortcuts step aside, as
     /// they do for the keyboard, even when a hardware keyboard keeps the software one down.
@@ -159,7 +158,7 @@ public final class EmptyTabView: UIView {
     }
 
     public let mark = MarkView()
-    /// "Private" with the private mark, over the sentence of an empty private tab.
+    /// "Private", under the private mark and over the sentence of an empty private tab.
     private let privateTitle = UILabel()
     private let label = UILabel()
     private let button = UIButton(type: .system)
@@ -175,7 +174,11 @@ public final class EmptyTabView: UIView {
     private var chromeBottom: NSLayoutConstraint!
     /// A resting copy's region edges: top, leading, trailing (`restingInsets`).
     private var restingEdges: [NSLayoutConstraint] = []
-    private var keyboardUp = false
+    /// The keyboard covers the screen's foot, read from where it is on each layout. Never kept from
+    /// `keyboardWillShow` and `keyboardWillHide`: on iPhone Duo a show can come with no hide after
+    /// it, which left the private start screen without its buttons until the app came back
+    /// (owner, 2026-12-22; docs/research/tabs-private-flow.md).
+    private var keyboardCovers = false
     private let glow = CAGradientLayer()
 
     /// The mark's width: large, the one thing on the screen (Arc's start screen shows its logo the
@@ -235,6 +238,7 @@ public final class EmptyTabView: UIView {
 
         var configuration = UIButton.Configuration.filled()
         configuration.baseBackgroundColor = Palette.accent
+        configuration.baseForegroundColor = Palette.onAccent
         configuration.cornerStyle = .capsule
         configuration.contentInsets = .init(top: Spacing.m, leading: Spacing.xl, bottom: Spacing.m, trailing: Spacing.xl)
         button.configuration = configuration
@@ -263,19 +267,9 @@ public final class EmptyTabView: UIView {
         shortcutRow.distribution = .fillEqually
         shortcutRow.spacing = Spacing.s
         shortcutRow.accessibilityIdentifier = "startShortcuts"
-        let title = NSMutableAttributedString()
-        let headline = UIFont.preferredFont(forTextStyle: .title3).withWeight(.semibold)
-        if let symbol = UIImage(systemName: "hand.raised.fill", withConfiguration: UIImage.SymbolConfiguration(font: headline, scale: .medium))?
-            .withTintColor(Palette.privateAccent, renderingMode: .alwaysOriginal) {
-            let attachment = NSTextAttachment(image: symbol)
-            attachment.bounds = CGRect(
-                x: 0, y: ((headline.capHeight - symbol.size.height) / 2).rounded(), width: symbol.size.width, height: symbol.size.height
-            )
-            title.append(NSAttributedString(attachment: attachment))
-            title.append(NSAttributedString(string: " "))
-        }
-        title.append(NSAttributedString(string: String(localized: "Private"), attributes: [.font: headline, .foregroundColor: Palette.textPrimary]))
-        privateTitle.attributedText = title
+        privateTitle.text = String(localized: "Private")
+        privateTitle.font = UIFont.preferredFont(forTextStyle: .title3).withWeight(.semibold)
+        privateTitle.textColor = Palette.textPrimary
         privateTitle.textAlignment = .center
         privateTitle.accessibilityLabel = String(localized: "Private")
         privateTitle.accessibilityTraits = .header
@@ -344,12 +338,6 @@ public final class EmptyTabView: UIView {
             closeCenter,
         ])
         applyChrome()
-        // The button only while the keyboard is down: with it up, the field is the action. A
-        // resting copy always shows it.
-        if !resting {
-            NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillShow), name: UIResponder.keyboardWillShowNotification, object: nil)
-            NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillHide), name: UIResponder.keyboardWillHideNotification, object: nil)
-        }
         applyButton()
     }
 
@@ -363,7 +351,7 @@ public final class EmptyTabView: UIView {
         shortcutRow.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for shortcut in shortcuts {
             var configuration = UIButton.Configuration.plain()
-            configuration.image = UIImage(systemName: shortcut.symbol)
+            configuration.image = UIImage(symbol: shortcut.symbol)
             configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .body)
             configuration.imagePlacement = .top
             configuration.imagePadding = Spacing.xs
@@ -383,6 +371,10 @@ public final class EmptyTabView: UIView {
                     forTextStyle: .footnote,
                     compatibleWith: UITraitCollection(preferredContentSizeCategory: category > limit ? limit : category)
                 )
+                // A caption on two lines (large text) stays under its symbol.
+                let centered = NSMutableParagraphStyle()
+                centered.alignment = .center
+                attributes.paragraphStyle = centered
                 return attributes
             }
             let item = ShortcutButton(configuration: configuration)
@@ -392,8 +384,10 @@ public final class EmptyTabView: UIView {
             item.setBadge(shortcut.badge, spoken: shortcut.accessibilityValue)
             item.titleLabel?.numberOfLines = 2
             item.addAction(UIAction { _ in shortcut.action() }, for: .primaryActionTriggered)
+            item.addAction(UIAction { [weak self] _ in self?.onPressShortcut?(shortcut.id) }, for: .touchDown)
             item.widthAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget).isActive = true
-            item.widthAnchor.constraint(lessThanOrEqualToConstant: 108).isActive = true
+            // Columns side by side stay narrow; one alone has the row, so its caption keeps one line.
+            if shortcuts.count > 1 { item.widthAnchor.constraint(lessThanOrEqualToConstant: 108).isActive = true }
             item.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget).isActive = true
             shortcutRow.addArrangedSubview(item)
         }
@@ -433,8 +427,17 @@ public final class EmptyTabView: UIView {
     /// The mark and its company stepped back for typed suggestions.
     public private(set) var isReceded = false
 
+    /// The main button and the shortcuts are on screen (not stepped aside for the field or the keyboard).
+    var showsButtons: Bool {
+        !stack.isHidden && stack.alpha == 1 && [button, shortcutRow].allSatisfy { $0.alpha == 1 && !$0.isHidden && $0.window != nil }
+    }
+    var takesTouches: Bool { button.isUserInteractionEnabled && shortcutRow.isUserInteractionEnabled }
+    /// The shortcuts in the row, by identifier.
+    var shortcutIDs: [String] { shortcutRow.arrangedSubviews.compactMap(\.accessibilityIdentifier) }
+
     override public func layoutSubviews() {
         super.layoutSubviews()
+        followKeyboard()
         if glow.frame != bounds {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
@@ -461,21 +464,11 @@ public final class EmptyTabView: UIView {
     /// the glow color at the bottom edge. The shell carries it under the system's vertical bar.
     public static let glowLocations: [NSNumber] = [0.35, 1]
 
-    /// The wash's colors. Private: the screen is drawn dark on Night, and the glow is a low
-    /// Horizon, the dawn before it breaks.
+    /// The wash's colors. Private: the screen is drawn dark on Pine, and the glow is Pine's
+    /// ink, low at the bottom.
     public static func glowColors(private isPrivate: Bool, traits: UITraitCollection) -> [CGColor] {
         let color = isPrivate ? Palette.privateGlow : Palette.startGlow.resolvedColor(with: traits)
         return [UIColor.clear.cgColor, color.cgColor]
-    }
-
-    @objc private func keyboardWillShow() {
-        keyboardUp = true
-        applyButton()
-    }
-
-    @objc private func keyboardWillHide() {
-        keyboardUp = false
-        applyButton()
     }
 
     private func applyOffer() {
@@ -490,9 +483,21 @@ public final class EmptyTabView: UIView {
         applyButton()
     }
 
+    /// The buttons only while the keyboard is down: with it up, the field is the action. A resting
+    /// copy always shows them. The guide moves the column, so its every move lays this out. A
+    /// hardware keyboard's shortcuts bar is far lower than a keyboard and covers nothing.
+    private func followKeyboard() {
+        guard !isRestingCopy else { return }
+        // Out of a window the guide says nothing.
+        let covers = window != nil && bounds.maxY - safeAreaInsets.bottom - keyboardLayoutGuide.layoutFrame.minY > Metrics.tapTarget * 3
+        guard covers != keyboardCovers else { return }
+        keyboardCovers = covers
+        applyButton()
+    }
+
     private func applyButton() {
         button.configuration?.title = offer?.buttonTitle ?? buttonTitle
-        let aside = keyboardUp || isSearchFieldActive
+        let aside = keyboardCovers || isSearchFieldActive
         let hidden = (offer?.buttonTitle ?? buttonTitle) == nil || aside
         // The shortcuts follow the field too: while it is open, the search sheet takes the touches.
         shortcutRow.isUserInteractionEnabled = !aside

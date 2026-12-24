@@ -33,7 +33,7 @@ enum SheetItem: Hashable {
     /// A recently closed batch: its first tab's title and address, and how many tabs it holds.
     case closed(batch: UUID, url: URL?, title: String?, count: Int)
     /// One sentence when there is nothing else to show (first run).
-    case hint(String)
+    case hint(String, isPrivate: Bool = false)
     /// An open tab that matches what is typed: "Switch to Tab" (docs/state-rules.md, "Search
     /// field"). `isInOtherWindow`: the tab is in another window, which a pick brings forward.
     case openTab(id: UUID, url: URL, title: String?, isInOtherWindow: Bool)
@@ -82,9 +82,6 @@ struct SheetPlacement: Equatable {
     var closedHeight: CGFloat
     /// `.dropdown`: Cancel beside the field, inside the card.
     var showsCancel: Bool
-    /// Empty tab while focused: Messages beside the field, inside the card (between the field
-    /// and Cancel in `.dropdown`).
-    var showsMessages: Bool = false
 }
 
 /// The search sheet the URL pill grows into: a paper card over the dimmed page, the field at its
@@ -124,8 +121,6 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
     var onCloseDefaultBrowser: () -> Void = {}
     /// A scroll of the rows came to rest.
     var onRowsRested: () -> Void = {}
-    /// Messages beside the field on an empty tab (owner, 2026-12-13).
-    var onMessages: () -> Void = {}
     /// A point (in the sheet's own coordinates) the sheet lets through to what is under it: the
     /// side pane beside the card on a wide screen.
     var passesTouch: (CGPoint) -> Bool = { _ in false }
@@ -150,7 +145,6 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
     /// The sheet's handle: it says "pull me down", and a tap on it closes too.
     private let grabber = UIButton(type: .custom)
     private let grabberBar = UIView()
-    let messagesButton = BarButton.makeMessagesButton(identifier: "search.messages")
     private let cancelButton = UIButton(type: .system)
     let pan: UIPanGestureRecognizer
     /// Follows the keyboard's top, so the sheet lays out again when the keyboard moves.
@@ -205,10 +199,6 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
     static let sheetRadius: CGFloat = 32
     /// The card's margin around a top bar's field.
     static let dropdownMargin: CGFloat = Spacing.s
-    /// Between the open field and the Messages button beside it: the same gap Cancel uses.
-    static let messagesGap: CGFloat = Spacing.s
-    /// The width the open field gives up when Messages sits beside it: the gap and its 44 pt tap target.
-    static let messagesRoom: CGFloat = Metrics.tapTarget + messagesGap
     /// The field's distance under the sheet's top edge (Arc Search: 16 pt); the grabber sits in it.
     static let fieldInset: CGFloat = Spacing.l
     /// Between the field and the first row.
@@ -219,7 +209,7 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
     /// Over and under a row's text.
     static let rowTextInset: CGFloat = 5
 
-    /// The card's look: Paper over the blur, or Night drawn dark while private, as the field on
+    /// The card's look: Paper over the blur, or Pine drawn dark while private, as the field on
     /// it and the keyboard under it, so typing in a private tab looks private from edge to edge
     /// (docs/decisions.md, "Private as a clear mode on wide screens"). Set inside the chrome's
     /// mode change.
@@ -228,16 +218,8 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
     func setPrivate(_ isPrivate: Bool) {
         guard isPrivate != self.isPrivate else { return }
         self.isPrivate = isPrivate
-        overrideUserInterfaceStyle = isPrivate ? .dark : .unspecified
+        setPrivateLook(isPrivate)
         tint.backgroundColor = isPrivate ? Palette.privateSheetTint : Palette.sheetTint
-        messagesButton.isPrivate = isPrivate
-        messagesButton.setNeedsUpdateConfiguration()
-        messagesButton.applyConfigurationHandler()
-    }
-
-    /// Draws the Messages button's selected face, unread dot and VoiceOver value from state (`applyMessagesEntry`).
-    func setMessages(selected: Bool, unread: MessagesUnread) {
-        messagesButton.applyMessagesFace(selected: selected, unread: unread)
     }
 
     override convenience init(frame: CGRect) {
@@ -270,24 +252,6 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         grabber.accessibilityHint = String(localized: "Swipe down on the sheet, or tap the page above it")
         grabber.addAction(UIAction { [weak self] _ in self?.onDismiss(.grabber) }, for: .touchUpInside)
         card.addSubview(grabber)
-
-        messagesButton.configurationUpdateHandler = { button in
-            guard var configuration = button.configuration else { return }
-            let barButton = button as? BarButton
-            let isPrivate = barButton?.isPrivate == true
-            if barButton?.isActive == true {
-                configuration.baseForegroundColor = isPrivate ? Palette.privateAccent : Palette.accentOnPaper
-            } else {
-                configuration.baseForegroundColor = isPrivate ? Palette.privateGlyph : Palette.ink
-            }
-            configuration.imageColorTransformer = nil
-            button.configuration = configuration
-        }
-        messagesButton.applyConfigurationHandler()
-        messagesButton.addAction(UIAction { [weak self] _ in self?.onMessages() }, for: .primaryActionTriggered)
-        messagesButton.isHidden = true
-        messagesButton.alpha = 0
-        card.addSubview(messagesButton)
 
         var cancel = UIButton.Configuration.plain()
         cancel.title = String(localized: "Cancel")
@@ -397,6 +361,11 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         setNeedsLayout()
     }
 
+    /// What `setProgress` moves and fades, for the render server (`RenderedMotion`).
+    var movingLayers: [CALayer] { [card, content, grabber, cancelButton].map(\.layer) }
+    /// The open card, as placed.
+    var placedCard: CGRect { placement?.card ?? .zero }
+
     /// How open the sheet is: 0 closed (nothing of it shows), 1 open. Transform and alpha only,
     /// plus the card's own height for a dropdown, whose content is pinned to its top and does not
     /// lay out with it.
@@ -408,9 +377,8 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         card.alpha = min(1, p / 0.15)
         let inner = min(1, max(0, (p - 0.05) / 0.3))
         content.alpha = inner
-        grabber.alpha = inner
-        messagesButton.alpha = inner
-        cancelButton.alpha = inner
+        grabber.alpha = SearchSheetGeometry.handles(progress: p).sheet
+        cancelButton.alpha = placement.style == .dropdown ? SearchSheetGeometry.cancelAlpha(progress: p) : inner
         switch placement.style {
         case .sheet:
             card.transform = CGAffineTransform(translationX: 0, y: placement.travel * (1 - p))
@@ -462,21 +430,13 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
         )
         let field = placement.field.offsetBy(dx: -frame.minX, dy: -frame.minY)
         let isRTL = effectiveUserInterfaceLayoutDirection == .rightToLeft
-        messagesButton.isHidden = !placement.showsMessages
-        if placement.showsMessages {
-            let side = Metrics.tapTarget
-            let x = isRTL ? field.minX - Self.messagesGap - side : field.maxX + Self.messagesGap
-            let target = CGRect(x: x, y: field.midY - side / 2, width: side, height: side)
-            if messagesButton.frame != target { messagesButton.frame = target }
-        }
         cancelButton.isHidden = !placement.showsCancel
         if placement.showsCancel {
             let target: CGRect
             if isRTL {
-                let right = placement.showsMessages ? messagesButton.frame.minX : field.minX
-                target = CGRect(x: 0, y: field.minY, width: max(0, right), height: field.height)
+                target = CGRect(x: 0, y: field.minY, width: max(0, field.minX), height: field.height)
             } else {
-                let left = placement.showsMessages ? messagesButton.frame.maxX : field.maxX
+                let left = field.maxX
                 target = CGRect(x: left, y: field.minY, width: max(0, frame.width - left), height: field.height)
             }
             if cancelButton.frame != target { cancelButton.frame = target }
@@ -671,9 +631,21 @@ final class SearchSheet: UIView, UIGestureRecognizerDelegate, UIScrollViewDelega
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        let hit = super.hitTest(point, with: event)
+        let hit = hitAsDrawn(point, with: event)
         if hit === self, passesTouch(point) { return nil }
         return hit
+    }
+
+    /// While the card is on its way (`RenderedMotion`) it already stands at the end: a touch
+    /// takes what is drawn under it, and the page around the card is still the page.
+    private func hitAsDrawn(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard let drawn = RenderedMotion.drawnFrame(of: card.layer) else { return super.hitTest(point, with: event) }
+        if drawn.contains(point) {
+            let end = card.frame
+            return super.hitTest(CGPoint(x: point.x + end.minX - drawn.minX, y: point.y + end.minY - drawn.minY), with: event)
+        }
+        guard card.frame.contains(point) else { return super.hitTest(point, with: event) }
+        return isUserInteractionEnabled && !isHidden && alpha > 0.01 ? self : nil
     }
 
     @objc private func backgroundTapped() {
@@ -1374,9 +1346,9 @@ final class SuggestionRow: UIControl {
             accessibilityIdentifier = "suggestion.tab.\(index)"
             accessibilityHint = isInOtherWindow
                 ? String(localized: "Shows this tab in its window") : String(localized: "Shows this open tab")
-        case .hint(let sentence):
+        case .hint(let sentence, let isPrivate):
             setLines(sentence, nil)
-            setSymbol("binoculars")
+            setSymbol(isPrivate ? Glyph.privateBrowsing.rawValue : "binoculars")
             pick = nil
             isEnabled = false
             accessibilityIdentifier = "focus.hint"
@@ -1489,7 +1461,7 @@ final class SuggestionRow: UIControl {
             let configuration = UIPasteControl.Configuration()
             configuration.displayMode = .labelOnly
             configuration.cornerStyle = .capsule
-            configuration.baseForegroundColor = .white
+            configuration.baseForegroundColor = Palette.onAccent
             configuration.baseBackgroundColor = Palette.accent
             let control = UIPasteControl(configuration: configuration)
             control.target = self
@@ -1580,7 +1552,7 @@ final class SuggestionRow: UIControl {
     private func setSymbol(_ name: String) {
         guard name != symbol else { return }
         symbol = name
-        icon.image = UIImage(systemName: name)
+        icon.image = UIImage(symbol: name)
     }
 
     /// An address as people read it: host without `www.`, then the path, no scheme.

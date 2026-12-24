@@ -225,6 +225,40 @@ nonisolated struct SplashStats: Sendable {
     }
 }
 
+/// The renderer's layer: made, set up and let go on the main thread, whoever holds it.
+///
+/// Off the main thread, setting a layer's own properties (`frame`, `contentsScale`,
+/// `presentsWithTransaction`) opens a Core Animation transaction, and freeing a layer may; reading a
+/// property opens none. When the transaction commits, by hand or as the thread ends, it can lay out
+/// the app's windows on that thread, which is the main thread's work alone. What the renderer does
+/// with `metal` off the main thread opens none: `device`, `nextDrawable()`, a display link.
+nonisolated final class SplashLayer: @unchecked Sendable {
+    /// Unmanaged, so that the last reference is let go on the main thread (`deinit`).
+    private nonisolated(unsafe) let held: Unmanaged<CAMetalLayer>
+    var metal: CAMetalLayer { held.takeUnretainedValue() }
+
+    /// All but its `device`, which the renderer's builder has (`SplashRenderer.make`).
+    @MainActor init(layout: SplashLayout) {
+        let layer = CAMetalLayer()
+        layer.pixelFormat = .bgra8Unorm          // blend in gamma space, as Core Animation does
+        layer.colorspace = SplashColor.space
+        layer.isOpaque = false
+        layer.framebufferOnly = true
+        layer.contentsScale = layout.scale
+        layer.frame = CGRect(origin: .zero, size: layout.size)
+        layer.drawableSize = CGSize(width: (layout.size.width * layout.scale).rounded(), height: (layout.size.height * layout.scale).rounded())
+        layer.maximumDrawableCount = 3
+        // The first frame shows with the main thread's transaction (`presentFirstFrame`).
+        layer.presentsWithTransaction = true
+        held = .passRetained(layer)
+    }
+
+    deinit {
+        nonisolated(unsafe) let held = held
+        DispatchQueue.main.async { held.release() }
+    }
+}
+
 /// Draws the dive into a `CAMetalLayer` from its own thread, clocked by a `CAMetalDisplayLink`,
 /// so main-thread work while the app starts underneath can't stall it. `make` draws the still
 /// first frame off the main thread; the main thread presents it in the transaction that hides
@@ -233,9 +267,11 @@ nonisolated struct SplashStats: Sendable {
 ///
 /// `@unchecked Sendable`: one thread at a time owns the Metal state: the builder in `make`, the
 /// main thread until `start()`, the render thread after it. `cancelled` is atomic and `stats`
-/// sits behind a mutex.
+/// sits behind a mutex. Nothing here may open a Core Animation transaction off the main thread
+/// (`SplashLayer`).
 nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
-    let layer = CAMetalLayer()
+    private let surface: SplashLayer
+    var layer: CAMetalLayer { surface.metal }
     private var kit: SplashKit?
     private let timeline: SplashTimeline
     private let mesh: MTLBuffer
@@ -268,8 +304,9 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
     private let stats = Mutex(SplashStats())
     private let onFinish: @Sendable (SplashStats) -> Void
 
-    private init(kit: SplashKit, timeline: SplashTimeline, mesh: MTLBuffer, t0: CFTimeInterval, slow: Double,
+    private init(surface: SplashLayer, kit: SplashKit, timeline: SplashTimeline, mesh: MTLBuffer, t0: CFTimeInterval, slow: Double,
                  fold: SplashFoldKit?, onLanded: (@Sendable () -> Void)?, onFinish: @escaping @Sendable (SplashStats) -> Void) {
+        self.surface = surface
         self.kit = kit
         self.fold = fold
         self.onLanded = onLanded
@@ -279,16 +316,7 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
         self.slow = slow
         self.onFinish = onFinish
         super.init()
-        let layout = timeline.layout
         layer.device = kit.device
-        layer.pixelFormat = .bgra8Unorm          // blend in gamma space, as Core Animation does
-        layer.colorspace = SplashColor.space
-        layer.isOpaque = false
-        layer.framebufferOnly = true
-        layer.contentsScale = layout.scale
-        layer.frame = CGRect(origin: .zero, size: layout.size)
-        layer.drawableSize = CGSize(width: (layout.size.width * layout.scale).rounded(), height: (layout.size.height * layout.scale).rounded())
-        layer.maximumDrawableCount = 3
         encodeTimes.reserveCapacity(160)
         targets.reserveCapacity(160)
         leads.reserveCapacity(160)
@@ -297,12 +325,13 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
     /// Builds a renderer whose still first frame is drawn and scheduled, ready to swap in. Off
     /// the main thread: the first GPU submission waits several milliseconds.
     ///
+    /// `surface` is made on the main thread, for this renderer alone.
     /// `wanted` says whether the splash still wants a renderer (it has not ended, and has not
     /// chosen Core Animation): it is read before anything is made, and the frame goes to the GPU
     /// under it, so nothing is drawn for a splash that is gone or an app in the background.
     /// `folds`: a renderer whose first frame is the corner lying flat and which draws
     /// the fold before the dive (`onLanded` once it has landed, from the render thread).
-    static func make(kit: SplashKit, layout: SplashLayout, t0: CFTimeInterval, slow: Double, wanted: SplashFlag,
+    static func make(surface: SplashLayer, kit: SplashKit, layout: SplashLayout, t0: CFTimeInterval, slow: Double, wanted: SplashFlag,
                      folds: Bool = false, onLanded: (@Sendable () -> Void)? = nil,
                      onFinish: @escaping @Sendable (SplashStats) -> Void) throws -> SplashRenderer {
         guard wanted.isSet else { throw SplashError(description: "not wanted any more") }
@@ -314,13 +343,8 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
                                                options: .storageModeShared) else {
             throw SplashError(description: "no mesh")
         }
-        // A thread without a run loop never commits an implicit transaction: commit the layer's setup.
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        let r = SplashRenderer(kit: kit, timeline: SplashTimeline(layout: layout, theme: kit.art.theme), mesh: mesh, t0: t0,
+        let r = SplashRenderer(surface: surface, kit: kit, timeline: SplashTimeline(layout: layout, theme: kit.art.theme), mesh: mesh, t0: t0,
                                slow: slow, fold: folds ? kit.fold : nil, onLanded: onLanded, onFinish: onFinish)
-        r.layer.presentsWithTransaction = true
-        CATransaction.commit()
         let begin = CACurrentMediaTime()
         guard let drawable = r.layer.nextDrawable(), let cb = r.encode(t: -1, into: drawable.texture) else {
             throw SplashError(description: "no first frame")
@@ -335,6 +359,7 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
     }
 
     /// Shows the first frame with the caller's `CATransaction`. Main thread, before `start()`.
+    @MainActor
     func presentFirstFrame() {
         firstDrawable?.present()
         firstDrawable = nil
@@ -347,6 +372,7 @@ nonisolated final class SplashRenderer: NSObject, CAMetalDisplayLinkDelegate, @u
 
     /// Hands the renderer to its own thread, which draws every later frame and then frees everything.
     /// Call after committing the transaction that presented the first frame.
+    @MainActor
     func start() {
         layer.presentsWithTransaction = false
         let thread = Thread { [self] in self.renderLoop() }

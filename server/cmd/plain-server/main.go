@@ -17,11 +17,13 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"plainbrowser.com/server/internal/app"
 	"plainbrowser.com/server/internal/auth"
 	"plainbrowser.com/server/internal/bucket"
+	"plainbrowser.com/server/internal/claims"
 	"plainbrowser.com/server/internal/clock"
 	"plainbrowser.com/server/internal/comments"
 	"plainbrowser.com/server/internal/config"
@@ -212,14 +214,22 @@ func command(args []string, getenv func(string) string, stdout, stderr io.Writer
 	}
 	c := clock.System{}
 	log := slog.New(slog.NewJSONHandler(stderr, nil))
-	env := &ops.Env{Pool: pool, Bucket: store, Clock: c, Out: stdout, ReadOnly: readOnly, AlertEmailSet: cfg.ReportAlertEmail != "",
+	// Site claims: the commands, and a ban ends the account's claims.
+	sc := &claims.Service{Pool: pool, Clock: c, Log: log, Checker: claims.NewChecker(c.Now), ValidKey: comments.ValidKey,
+		NewValue: claims.NewValue, Jitter: claims.Jitter}
+	env := &ops.Env{Claims: sc, Pool: pool, Bucket: store, Clock: c, Out: stdout, ReadOnly: readOnly, AlertEmailSet: cfg.ReportAlertEmail != "",
 		Operator: strings.TrimSpace(getenv("PLAIN_OPERATOR")), ServerEnv: cfg.Env, Version: version(),
 		NoBucket: cfg.Bucket.Endpoint == "",
 		// A ban also deletes the account's Site Comments likes, and its
 		// replies stop counting until an unban.
 		Auth: &auth.Service{Pool: pool, Clock: c, Log: log, Bucket: store, Cfg: auth.Config{Env: cfg.Env, TombstoneKey: cfg.TombstoneKey, Review: reviewSignIns(cfg),
 			TeamAccount: cfg.Team.Account, TeamProvider: cfg.Team.Provider, TeamProcessors: cfg.Team.Processors},
-			BanStep: comments.BanTx, UnbanStep: comments.UnbanTx},
+			BanStep: func(ctx context.Context, tx pgx.Tx, account ids.ID, already bool) error {
+				if err := comments.BanTx(ctx, tx, account, already); err != nil {
+					return err
+				}
+				return sc.BanTx(ctx, tx, account)
+			}, UnbanStep: comments.UnbanTx},
 		Ready: func(ctx context.Context) ([]string, error) {
 			addr := cfg.Addr
 			if cfg.HealthAddr != "" {

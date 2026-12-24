@@ -13,10 +13,11 @@ public enum FixedChoices {
     /// It hides with the bar while reading. Left and Right show a rail of site icons instead, in
     /// both orientations (`sidebarRailMinimumPageWidth`).
     public static let defaultTabLayout = TabLayout.above
-    /// A day keeps the list to what you are using today; the rest waits in the Archive for 30
-    /// days and comes back with one tap (owner's choice, 2026-12-09, after a week in 2026-11-27).
-    /// Someone who picked a value in Settings keeps it.
-    public static let defaultArchiveAfter = ArchiveAfter.oneDay
+    /// A week keeps the tabs people still mean to come back to; the rest waits in the Archive for
+    /// 30 days and comes back with one tap (owner's choice, 2026-12-23, after a day since
+    /// 2026-12-09). Every install made before 1.1 is set to it once, whatever it had chosen
+    /// (the migration `v21.archiveOneWeek`); a choice made after that stays.
+    public static let defaultArchiveAfter = ArchiveAfter.oneWeek
     /// Follow iOS: people set light or dark once for every app, often on a schedule, and Safari,
     /// Chrome and Firefox all start there. Light and Dark are for someone who wants the browser
     /// different from the rest of the phone.
@@ -94,6 +95,11 @@ public enum FixedChoices {
     /// the bar shows the load. Until 2026-12-16 the picture simply went at this point, often to a
     /// white page (fix-relaunch-white).
     public static let launchPictureMaxHold: Duration = .seconds(3)
+    /// The longest a picked card's face stays over its page while the page has drawn nothing (a
+    /// tab that was asleep). The launch picture waits on, eased back; a pick is a page the person
+    /// asked for a moment ago, so past the first moments its own state is the answer, blank or
+    /// not. 3 s, as `launchPictureMaxHold`: the same moment a held picture stops passing for the page.
+    public static let cardFaceMaxHold: Duration = .seconds(3)
     /// Content-rule compiles after the priority list (a first install, a format change) wait
     /// until no touch came for this long (`MainThreadQuiet`): WebKit parses each list on the main
     /// thread for 6 to 40 ms (simulator), two to five frames at 120 Hz. One second covers a tap,
@@ -145,6 +151,17 @@ public enum FixedChoices {
     /// The app starts this much larger under the hole and settles to its size as the hole opens,
     /// so the page comes up toward the viewer instead of sitting flat behind a growing circle.
     public static let splashContentZoom: Double = 1.08
+
+    // MARK: Private's fold, felt (docs/ui-reference.md, "Haptics", signature motions)
+
+    /// The sheet starts to turn (in) or lies flat again (out): the soft generator, low, like paper
+    /// lifted. The same both ways, so the two differ by order and not by strength.
+    public static let paperHapticSoft = 0.35
+    /// The crease lands (in) or opens (out): the rigid generator, the figure's one clear moment, as
+    /// strong as a card dropped in its place and no stronger, since it is felt many times a day.
+    public static let paperHapticCrisp = 0.6
+    /// Turned back within this share of the way, nothing is felt: nothing was seen to turn.
+    public static let paperHapticsMinimumWay = 0.1
 
     // MARK: Launch splash: the fold first (docs/decisions.md, "Launch splash: the fold first")
 
@@ -868,9 +885,6 @@ public enum FixedChoices {
     public static let dictationShortRun = Duration.seconds(1)
     /// How long haptics are let through the open microphone for the nudge's one.
     public static let dictationHapticWindow = Duration.milliseconds(400)
-    /// "Dictation is off. Tap the mic on the keyboard to turn it on." stays this long: two lines to
-    /// read and a key to find.
-    public static let dictationOffToastDuration = Duration.seconds(8)
     /// Dictation that was stopped says when its recogniser and microphone are free; a summary loads
     /// its model then. Without word from the system Plain goes on after this long: the pages are
     /// still being read, so nobody waits for it.
@@ -1206,7 +1220,7 @@ public enum FixedChoices {
     public static let tabStripPlateSolid = true
     /// A flat tab's title in the strip (not on screen, a regular tab): the label's ink at this
     /// opacity, light and dark. One step over the system's secondary ink (0.6), which read faint
-    /// on the band, most in dark on its grey (design review, 2026-11-30). Dark matches Night's
+    /// on the band, most in dark on its grey (design review, 2026-11-30). Dark matches Pine's
     /// inactive title (`Palette.privateInactiveTitle`, 0.78), so the two modes scan alike.
     public static let tabStripFlatTitleInk: (light: CGFloat, dark: CGFloat) = (0.62, 0.78)
     /// The hairlines that tell flat tabs apart in the strip and the sidebar: between two flat
@@ -1246,15 +1260,17 @@ public enum FixedChoices {
     /// the bar's background "more translucent in the color it currently shows in each respective
     /// theme", "a better feel than the solid color". High enough that the column keeps the
     /// theme's hue and the system's status items their contrast over any page (a black page
-    /// under Paper, a white one under Deep Lagoon or Night); low enough that a white page
-    /// lightens the paper and a dark one deepens it.
-    public static let verticalBarVeil: (light: Double, dark: Double, night: Double) = (0.86, 0.86, 0.9)
+    /// under Paper, a white one under Deep Lagoon or Pine); low enough that a white page
+    /// lightens the paper and a dark one deepens it. Pine's is the densest: at 0.9 a white page
+    /// washed the column to a grey green beside the private capsule (measured (46,74,67) for
+    /// Pine's (23,54,46)), and private has to read as green paper at arm's length.
+    public static let verticalBarVeil: (light: Double, dark: Double, pine: Double) = (0.86, 0.86, 0.96)
     /// Beside the page the ground lets this much more of the page's color through, fading out
     /// over this width, so the page meets a short ramp rather than a hard step. Kept faint and
     /// narrow: at 28 pt and 30% it read as a shadow along the bar, a bevel (design review).
     public static let verticalBarSeam: (width: Double, bleed: Double) = (16, 0.12)
-    /// Beside the private start screen the same ramp starts at the start screen's own Night (all
-    /// of it) and eases into the column's lifted Night over the seam's width: a flat ground with
+    /// Beside the private start screen the same ramp starts at the start screen's own Pine (all
+    /// of it) and eases into the column's lifted Pine over the seam's width: a flat ground with
     /// nothing on it reads as one surface turning into the column, not as a shadow, where the
     /// page's faint bleed left a hard vertical line (start lane design review, 2026-11-30).
     public static let verticalBarStartSeamBleed: Double = 1
@@ -1277,6 +1293,10 @@ public enum FixedChoices {
     /// was cut at the window's edge and the card scrolled. Closer rows keep every item in view at
     /// once (a menu that scrolls hides what it holds); 4 pt still parts the cards.
     public static let pageSheetTightSpacing: (top: Double, bottom: Double, minimumRows: Double) = (16, 12, 4)
+    /// How far the page sheet's host shrinks before its front is cut: "en.wikipedia.org" is a few
+    /// points wider than its room between the header's buttons on a wide screen's popover. Under
+    /// 0.8 it would be smaller than the "Not Secure" line under it reads beside it.
+    public static let pageSheetHostScale: Double = 0.8
     /// The most a content-sized sheet takes of its room on a phone on its side (compact height),
     /// as a share of the most UIKit allows there: the page stays visible above the sheet, so it
     /// reads as a sheet over the page, not a screen of its own, and a tap there closes it (lead,
@@ -1301,6 +1321,26 @@ public enum FixedChoices {
     /// The top bar's address pill at its widest: about Safari's address field there. Wider, an
     /// address reads as a sentence across the screen and the buttons drift from it.
     public static let topBarPillMaxWidth: Double = 560
+    /// Beside a status corner (the Duo's inner screen) the address keeps at least this much before the
+    /// row's air goes. Narrower, a name of ten letters loses Reload. Upright and alone it is 217 pt;
+    /// upright beside the side pane the buttons leave it 119.
+    public static let topBarPillCenteredMinWidth: Double = 200
+    /// Between Forward and Messages, and between Messages and Tabs by the pill, in points. With them the
+    /// pill between its neighbours stands in the middle of the Duo's screen. All 32 before Messages looked
+    /// like a missing button (52 pt between the glyphs, against 35 between Back's and Forward's); 20 and
+    /// 12 make 40 and 28 pt between the glyphs. They stay beside a side pane, so no button there moves.
+    public static let topBarPairLead: Double = 20
+    public static let topBarPairGap: Double = 12
+    /// How small the resting placeholder may draw in that pill before it is cut. Upright, "Search or
+    /// enter address" after the private mark draws at about 0.91. Never under 0.9: smaller, the private
+    /// bar would look like another bar (design lead, 2026-12-23).
+    public static let topBarPlaceholderMinScale: Double = 0.9
+    /// `topBarPillCenteredMinWidth` for the open field: at least this wide before the sheet around
+    /// it and Cancel leaves the middle. Only the narrow page feels it (the Duo upright, where the
+    /// centered sheet is 405 pt, a phone's width, and the field 320); on its side the field has its
+    /// full 560. At 440 the upright field alone goes back to growing off the middle. At the
+    /// accessibility text sizes the field's full width comes first instead (`arrangeTopBar`).
+    public static let topBarFieldCenteredMinWidth: Double = 280
     /// The top bar's address while reading, relative to its resting size: the pill's text
     /// (Body, 17 pt by default) shrinks into the collapsed band's host (13 pt, Footnote's size),
     /// about Safari's host on the Duo's inner screen (12 to 13 pt in the owner's recording). The
@@ -1391,6 +1431,10 @@ public enum FixedChoices {
     /// (669 pt) 30% would be 200 pt, so it takes 250 and leaves the page 419, wider than the outer
     /// screen's 382.
     public static let sidePaneMinimumWidth: Double = 250
+    /// A list narrower than this puts a row's time after its address instead of beside its title.
+    /// Under the narrowest phone's 320 pt, so only a side pane does: there the time left the title
+    /// about 12 letters ("Web brows…" in the iPad mini's pane).
+    public static let timedRowOneLineWidth: Double = 320
     /// Find in the side pane lists at most this many matches (the count says how many there are):
     /// past a few hundred a list stops helping, and each match keeps a DOM range in the page.
     public static let findResultLimit = 300
@@ -1479,11 +1523,18 @@ public enum FixedChoices {
     /// read a few words and reach the button, gone before it is in the way. The gallery's Reopen
     /// toast uses it too.
     public static let toastDuration = Duration.seconds(4)
-    /// The switcher's "3 tabs archived · Show" after an archive pass (D5 of
-    /// docs/research/tab-model-2026-11-30.md) stays this long, twice a toast's: it reports
-    /// something that happened while the user was away, shows only once per pass, and is read
-    /// while the eye is still finding its tabs. A scroll keeps it; any other action ends it.
-    public static let archiveNoticeDuration = Duration.seconds(8)
+    /// A toast that says what to do ("Tap the mic on the keyboard to turn it on.") stays twice as
+    /// long: two lines to read and a thing to find. A question has its own time
+    /// (`autoFillSaveOfferDuration`).
+    public static let toastInstructionDuration = Duration.seconds(8)
+    /// "3 tabs archived" stays twice a toast's time too: Plain did it unasked and it took things out
+    /// of view, and this is the only word of it, once per pass. The same for anything like it.
+    public static let toastUnaskedDuration = Duration.seconds(8)
+    /// The widest toast: a line longer than this is slower to read than two shorter ones.
+    public static let toastWidth: Double = 420
+    /// Good news that waited behind a sheet or the switcher longer than this is not said any more:
+    /// what it tells is over, and its place (Downloads, the page) shows it. A failure always is.
+    public static let toastStaleAfter = Duration.seconds(120)
     /// A bar gesture with nothing to do (a sideways swipe with one tab, a swipe up with nothing to
     /// switch to) moves the page at most this far, rubber-banded, then springs back with the
     /// "nothing there" haptic: enough to read as an answer to the finger, never as a page moving.
@@ -1621,7 +1672,7 @@ public enum FixedChoices {
     public static let tabsTipOpens = 2
     /// A private page in the phone bar's narrow pill keeps the word Private only while at least
     /// this many characters of the host fit beside it; with fewer the site would be unreadable
-    /// ("Private …com"), so the word gives its room to the host. The mark and the Night glass
+    /// ("Private …com"), so the word gives its room to the host. The mark and the Pine glass
     /// still say private (docs/research/phone-bar.md, design review round 3). The same floor holds
     /// the Page Appearance glyph in the narrow pill: the host is cut at its head first, and the
     /// glyph yields only when fewer characters than this would be left (2026-11-29: it came and
@@ -1895,7 +1946,7 @@ public enum FixedChoices {
     /// upper middle where the eye lands, leaving the lower part to the buttons in thumb reach.
     public static let privateLockMarkHeight: CGFloat = 0.36
     /// While the app is not active (the app switcher, Control Center, a call), a window showing
-    /// private tabs is covered with the private Night and the mark: the system's snapshot of the
+    /// private tabs is covered with the private Pine and the mark: the system's snapshot of the
     /// app shows nothing of them, locked or not.
     public static let privateCoverInSwitcher = true
     /// Search from Shortcuts, Siri and the widget uses the engine chosen in Settings, with no

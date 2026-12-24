@@ -36,6 +36,9 @@ public struct PassportEntry: Identifiable {
 }
 
 extension PassportEntry {
+    /// The account's sites: the Passport shows this row in Add Friends' card.
+    static let sitesID = "messages.sites"
+
     /// The row's place id (team-friend-design §6.2): Read Receipts and Notifications are places a
     /// card may open; Blocked keeps its own id, which no card names. The row's identity in the
     /// Passport's list too.
@@ -46,13 +49,6 @@ extension PassportEntry {
         default: id
         }
     }
-}
-
-/// A short line over the Passport with at most one button: the camera is off, or restricted.
-struct PassportToast: Equatable, Identifiable {
-    var message: String
-    var opensSettings = false
-    var id: String { message }
 }
 
 /// What iOS lets the scanner do (docs/research/messages-share-profile.md §7.1).
@@ -215,7 +211,7 @@ public final class PassportCoordinator {
     /// Scan Again was tapped: the scanner opens once the question's sheet has gone.
     @ObservationIgnored private var scansAfterJoinAllow = false
     var entry: PassportEntry?
-    var toast: PassportToast?
+    var toast: Toast?
     var notifications = PassportNotifications.State.on
     /// People Nearby's drop-down on the home (docs/research/nearby.md); nil where the host has no
     /// radio for it.
@@ -272,7 +268,6 @@ public final class PassportCoordinator {
     @ObservationIgnored private var pendingAdd: PassportCode?
     /// A route asked for while signed out: shown once the sign-in finishes.
     @ObservationIgnored private var pendingRoute: PassportRoute?
-    @ObservationIgnored private var toastTask: Task<Void, Never>?
 
     public init(
         service: any PassportService, authorizer: any PassportAuthorizing, environment: PassportEnvironment = .current(),
@@ -476,25 +471,19 @@ public final class PassportCoordinator {
         case .allowed, .notDetermined:
             showsScanner = true
         case .restricted:
-            show(PassportToast(message: String(localized: "Camera is restricted")))
+            toast = Toast(String(localized: "Camera is restricted"))
         case .denied, .servicesOff:
-            show(PassportToast(message: String(localized: "Camera is off for Plain"), opensSettings: true))
+            showCameraOff()
         }
     }
 
-    func show(_ toast: PassportToast) {
-        self.toast = toast
-        UIAccessibility.post(notification: .announcement, argument: toast.message)
-        toastTask?.cancel()
-        toastTask = Task { [weak self] in
-            try? await Task.sleep(for: FixedChoices.toastDuration)
-            guard !Task.isCancelled else { return }
-            self?.toast = nil
+    func showCameraOff() {
+        toast = Toast(String(localized: "Camera is off for Plain"), button: Toast.Button(FixedChoices.switchedOffToastButton)) { [weak self] in
+            self?.openSettings()
         }
     }
 
     func openSettings() {
-        toast = nil
         guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
         UIApplication.shared.open(url)
     }
@@ -580,6 +569,12 @@ final class PassportShareAnchor {
 
     /// Shows the share sheet for one link. `completion` gets whether something was chosen.
     func share(_ url: URL, title: String, kind: String, completion: (@MainActor (Bool) -> Void)? = nil) {
+        guard present([PassportLinkItem(url: url, title: title)], completion: completion) else { return }
+        Signposts.signposter.emitEvent(Signposts.passportShare, "\(kind, privacy: .public)")
+    }
+
+    /// The share sheet for `items`, from the row the anchor sits behind. False: it did not open.
+    @discardableResult func present(_ items: [Any], completion: (@MainActor (Bool) -> Void)? = nil) -> Bool {
         // Only from the row that asked, while it is on screen in an active scene: a mint that
         // answers after the sheet closed or the app left the foreground opens nothing (the code
         // is kept, and the next tap shares it).
@@ -587,17 +582,17 @@ final class PassportShareAnchor {
               var presenter = window.rootViewController
         else {
             completion?(false)
-            return
+            return false
         }
         while let presented = presenter.presentedViewController, !presented.isBeingDismissed { presenter = presented }
-        Signposts.signposter.emitEvent(Signposts.passportShare, "\(kind, privacy: .public)")
-        let sheet = UIActivityViewController(activityItems: [PassportLinkItem(url: url, title: title)], applicationActivities: nil)
+        let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
         sheet.completionWithItemsHandler = { _, completed, _, _ in
             Task { @MainActor in completion?(completed) }
         }
         sheet.popoverPresentationController?.sourceView = view
         sheet.popoverPresentationController?.sourceRect = view.bounds
         presenter.present(sheet, animated: true)
+        return true
     }
 }
 
@@ -629,9 +624,7 @@ public struct SharePlainRow: View {
         Button {
             anchor.share(environment.sharePlainURL, title: "Plain", kind: "plain")
         } label: {
-            LabeledContent("Share Plain") {
-                Image(systemName: "square.and.arrow.up").foregroundStyle(.secondary)
-            }
+            EdgeSymbolLabel(title: Text("Share Plain"), symbol: "square.and.arrow.up")
         }
         .tint(.primary)
         .background { PassportShareAnchorView(anchor: anchor) }

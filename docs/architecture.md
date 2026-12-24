@@ -185,7 +185,8 @@ and compile to nothing on macOS.
   2026-11-29): it stays when left, New Tab always adds one, and the gallery lists it as a card. A
   list's last close leaves its fallback tab, which counts as no tab (`TabStore.loneFallback`;
   "No tabs in either list", 2026-12-07).
-- **Toast.** `ShellToast` floats above the pill for a few seconds: Reopen after Close Tab, a
+- **Toast.** `ToastView` (DesignSystem; the page's, the switcher's, the Passport's, Site Comments' and
+  Messages' are the same view) floats above the pill for a few seconds: Reopen after Close Tab, a
   finished or failed download (Show opens Downloads), a link opened in the background (Show).
 
 ### Sheets and settings
@@ -268,6 +269,7 @@ exactly what the app emits.
 |---|---|---|
 | `launch` | interval | `main` → first screen ready: search field first responder, or the last tab's picture and resting bar (message: opening screen) |
 | `launch.pictureDecode` / `launch.pictureWait` | interval | the last tab's picture decoding off main from scene connect / the first frame waiting for it (only when not ready) |
+| `gallery.faceHold` | interval | a picked sleeping tab's card face resting over its page → the page takes over ("painted", "failed", "loaded", "touched", "tooLong", "dropped") |
 | `launch.pictureHandoff` | interval | restored page attached under the picture → picture faded ("loaded", "timedOut", "failed", "dropped") |
 | `launch.pictureSave` | interval | the picture encoded and written off main when the app resigns active |
 | `launch.freshSearch` | event | a fresh search opened over the last tab ("launch" or "return") |

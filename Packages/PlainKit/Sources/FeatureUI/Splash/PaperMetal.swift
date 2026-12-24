@@ -27,16 +27,19 @@ nonisolated extension PaperMetal {
     /// A render pipeline as the splash makes them: 4x MSAA, depth, premultiplied blending into
     /// `bgra8Unorm` (gamma space, as Core Animation composes), from the archive when it has it.
     static func pipeline(
-        device: MTLDevice, library: MTLLibrary, vertex: String, fragment: String, archive: (any MTLBinaryArchive)?
+        device: MTLDevice, library: MTLLibrary, vertex: String, fragment: String, archive: (any MTLBinaryArchive)?,
+        blend: MTLBlendOperation = .add, samples: Int = SplashKit.sampleCount
     ) throws -> (MTLRenderPipelineState, MTLRenderPipelineDescriptor, Bool) {
         let d = MTLRenderPipelineDescriptor()
         d.vertexFunction = library.makeFunction(name: vertex)
         d.fragmentFunction = library.makeFunction(name: fragment)
-        d.rasterSampleCount = SplashKit.sampleCount
+        d.rasterSampleCount = samples
         d.depthAttachmentPixelFormat = .depth32Float
         let c = d.colorAttachments[0]!
         c.pixelFormat = .bgra8Unorm
         c.isBlendingEnabled = true
+        c.rgbBlendOperation = blend
+        c.alphaBlendOperation = blend
         c.sourceRGBBlendFactor = .one
         c.sourceAlphaBlendFactor = .one
         c.destinationRGBBlendFactor = .oneMinusSourceAlpha
@@ -86,10 +89,12 @@ nonisolated extension PaperMetal {
     }
 
     /// Multisampled color or depth the size of `like`, never stored: tile memory only on Apple GPUs.
-    static func multisampleTarget(device: MTLDevice, _ format: MTLPixelFormat, like: MTLTexture) -> MTLTexture? {
+    static func multisampleTarget(device: MTLDevice, _ format: MTLPixelFormat, like: MTLTexture, samples: Int = SplashKit.sampleCount) -> MTLTexture? {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: like.width, height: like.height, mipmapped: false)
-        d.textureType = .type2DMultisample
-        d.sampleCount = SplashKit.sampleCount
+        if samples > 1 {
+            d.textureType = .type2DMultisample
+            d.sampleCount = samples
+        }
         d.usage = .renderTarget
         #if targetEnvironment(simulator)
         d.storageMode = .private

@@ -67,7 +67,7 @@ source. What there is points away from groups on a phone:
 - Arc Search won reviewers over without them, and Firefox, Brave and Orion ship without them.
 - The complaints about groups on the iPhone are about confusion and tabs that seem lost, not
   about missing features.
-- Plain's tabs archive themselves after a day by default, so the list stays short: there is
+- Plain's tabs archive themselves after a week by default, so the list stays short: there is
   little left to sort.
 
 What people do ask for is the thing groups can't give: two logins to the same site (work and

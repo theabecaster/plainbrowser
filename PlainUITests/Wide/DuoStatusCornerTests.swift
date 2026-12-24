@@ -2,7 +2,7 @@ import XCTest
 
 /// Top-bar controls on the iPhone Duo's inner screen stay clear of a status region the system
 /// widens for an incoming call or a Live Activity (owner report, TestFlight, Duo inner portrait:
-/// Messages beside the open search field sat under the clock when the quarter-width rule dropped
+/// a button beside the open search field sat under the clock when the quarter-width rule dropped
 /// the widened region).
 ///
 /// Runs on the Duo inner screen class (`scripts/matrix.sh` rows `duo-inner` and
@@ -45,12 +45,8 @@ final class DuoStatusCornerTests: XCTestCase {
 
         let field = app.textFields["searchField"].firstMatch
         XCTAssertTrue(field.waitFor(timeout: 8), "the empty start tab opens with the search field focused")
-        let messages = app.buttons["search.messages"].firstMatch
-        XCTAssertTrue(messages.waitFor(timeout: 5), "Messages appears beside the open search field")
         XCTAssertTrue(field.waitForStableFrame(), "the search field settled")
-        XCTAssertTrue(messages.waitForStableFrame(), "Messages settled")
-        XCTAssertGreaterThan(messages.frame.width, 0, "Messages has a frame: \(messages.frame)")
-        print("DUOCORNER field \(field.frame) messages \(messages.frame) itemsEdge \(itemsEdge) window \(width)")
+        print("DUOCORNER field \(field.frame) itemsEdge \(itemsEdge) window \(width)")
 
         // The search field keeps the top bar's 44 pt row height (`FixedChoices.topBarHeight`).
         XCTAssertEqual(
@@ -59,11 +55,10 @@ final class DuoStatusCornerTests: XCTestCase {
             accuracy: 0.5,
             "the search field height matches FixedChoices.topBarHeight (44): \(field.frame)"
         )
-        XCTAssertTrue(app.showsInWindow(messages), "Messages beside the open search field is inside the window: \(messages.frame)")
         XCTAssertLessThanOrEqual(
-            messages.frame.maxX,
+            field.frame.maxX,
             itemsEdge,
-            "search.messages (\(messages.frame)) must stay clear of the widened status items (edge \(itemsEdge))"
+            "the open field (\(field.frame)) must stay clear of the widened status items (edge \(itemsEdge))"
         )
 
         let cancel = app.buttons["search.cancel"].firstMatch

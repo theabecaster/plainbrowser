@@ -35,6 +35,8 @@ final class AddressFocusState {
     var browseArmed = false
     /// The field's microphone: speech to text on the phone only.
     let dictation = FieldDictation()
+    /// Dictation became available while the field moved: its microphone shows once it is at rest.
+    var microphoneWaits = false
     /// Bumped by every visit noted in memory, so a read that started before it never replaces it.
     var visitGeneration = 0
     /// The open tabs' folded words for "Switch to Tab" rows (`OpenTabSearch.Index`): a tab is
@@ -80,7 +82,7 @@ extension BrowserViewController {
         }
         guard !isPrivate else {
             if items.isEmpty, focusUI.content.favorites.isEmpty {
-                items.append(.hint(String(localized: "Private tab: Plain keeps no history of the pages you visit here.")))
+                items.append(.hint(String(localized: "Private tab: Plain keeps no history of the pages you visit here."), isPrivate: true))
             }
             return items
         }
@@ -254,6 +256,7 @@ extension BrowserViewController {
     /// is typed edits this page (same tab); Copy sits inside the field while it is untouched.
     func beginEditingPageAddress() {
         guard let url = pageAddress, !isEditingAddress else { return }
+        settleModeChrome()
         bringPageForwardForItsBar()
         Signposts.signposter.emitEvent(Signposts.editAddress)
         focusUI.intent = .pageAddress

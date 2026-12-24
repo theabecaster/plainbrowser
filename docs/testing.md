@@ -12,16 +12,16 @@ slots, one of which may run a simulator (`PLAIN_SIM_SLOTS` `local=1`); nothing r
 queue.
 
 Plain uses a merge train. A lane runs tier 1 (the suites its change touches) and is READY on those.
-The lead merges READY lanes into `dev` and cuts a TestFlight build from it at once; one full test set
-(`scripts/check.sh --merge` on that `dev`) runs in parallel, and what it finds is fixed in a hotfix build
-(owner, 2026-12-14: keep releasing, fix in follow-up builds). A lane
+The lead merges READY lanes into `dev` and cuts a TestFlight build from it at once. The full regression
+set (tier 3) runs once, on the release branch after the freeze, and what it finds is fixed there
+(owner, 2026-12-23; `AGENTS.md`, "Git"). A lane
 whose files do not overlap `dev`'s new commits merges without a retest.
 
 | Tier | Command | When | What runs |
 |---|---|---|---|
 | 1 | `scripts/check.sh` | every fix round (lane READY) | the package test targets the change touches (macOS, and on an iPhone 17 simulator for those with iOS-only tests), and the UI tests of the features it touches on the iPhone 17 |
-| 2 | `scripts/check.sh --merge` | once per merged batch on `dev`, before TestFlight | all package tests (macOS and an iPhone 17 simulator), the Check plan on the iPhone 17 and the iPhone Duo, the Wide tests the change touches on an iPad |
-| 3 | `scripts/check.sh --all` | nightly | everything: slow tests too, the full UI suite (Smoke plan) on the iPhone 17 and iPhone Duo, the whole Wide plan on an iPad |
+| 2 | `scripts/check.sh --merge` | when a merge is risky enough for more than its own tests | all package tests (macOS and an iPhone 17 simulator), the Check plan on the iPhone 17 and the iPhone Duo, the Wide tests the change touches on an iPad |
+| 3 | `scripts/check.sh --all` | once per release, on the release branch | everything: slow tests too, the full UI suite (Smoke plan) on the iPhone 17 and iPhone Duo, the whole Wide plan on an iPad |
 
 - `--dry-run` prints what would run and why, and runs nothing.
 - `--wide` adds the touched Wide tests to tier 1.
@@ -57,7 +57,8 @@ From `git diff dev...HEAD` plus uncommitted and untracked files:
 - **Nothing.** Docs, scripts, tools and CI files select nothing (Plain Team's retrieval gate is the
   one exception: a change in `tools/plain-friends/` or `docs/help/` runs it, "Plain Team's eval"). A change to the job queue
   (`scripts/lib/plain-remote.zsh`) runs its own tests with `scripts/check.sh --lint`
-  (`scripts/lib/plain-remote-test.zsh`: fake hosts in a temp folder, no test Mac, no real slot).
+  (`scripts/lib/plain-remote-test.zsh`: fake hosts in a temp folder, no test Mac, no real slot; its
+  tests run 12 at a time, about 40 s on a quiet Mac).
 
 ## Waiting in the queue
 
@@ -66,7 +67,8 @@ one ends lines up behind the jobs already waiting. Priority jobs (the lead's, `P
 go first; a both-slot job at the front of a host keeps later one-slot jobs off it until it starts.
 Each test Mac has two slots, and this Mac has two slots (`PLAIN_LOCAL_SLOTS=2`, `local`,
 `auto:<test Mac>`), one of which may run a simulator (`PLAIN_SIM_SLOTS` `local=1`). Nothing runs on
-this Mac outside the queue.
+this Mac outside the queue. When the line is long, a job may ask for one of GitHub's Macs by name
+(`actions`; "CI", below, says for what): 4 slots, one job per lane. `auto:` never picks them.
 
 A job says what it needs. By default it is a simulator job: it may boot a simulator, so it takes
 one of the host's simulator slots. A job that runs no simulator (a build, macOS package tests,
@@ -100,7 +102,7 @@ Macs".
 
 | Plan | What | Runs in |
 |---|---|---|
-| `Check` | 29 end-to-end flows on phone-size screens, no real network, plus `PlainTests` (App Intents in the app) | tier 2, CI on every push to `dev` |
+| `Check` | 29 end-to-end flows on phone-size screens, no real network, plus `PlainTests` (App Intents in the app) | tier 2 |
 | `Wide` | the tests that need a window at least 600 pt wide: split view, sidebar, strip, side pane, top bar, the Duo's inner screen, iPad splits | tier 2 (touched ones), tier 3 |
 | `Smoke` | every UI test except `PerfTests`: the full UI suite | tier 3 |
 | `Perf` | `PerfTests` | `perf-ab.sh`, `perf-gate.sh` |
@@ -140,6 +142,18 @@ with a note, so the steps before it still count. They count on this Mac and on a
 They also launch with `-PlainNoLaunchSearch` (isolated Debug runs only), with no launch search and
 no fallback search, so nothing of Plain's raises a keyboard before the press.
 
+## A stuck SpringBoard
+
+XCUITest waits for the simulator's SpringBoard to idle before each tap, as it does for Plain.
+SpringBoard can lose the end of one of its own animations and then never idles again: on 2026-12-23
+an iPad turned back upright at the end of a split test, and every later test waited 60 s a step
+(49 waits, all on SpringBoard; Plain answered each time). `scripts/test.sh` reads the run's log
+(`scripts/lib/system-stall.zsh`): at a 60 s wait on SpringBoard it restarts SpringBoard, writes
+`SPRINGBOARD STUCK` with the test's name in the summary, and the run goes on. The test in progress
+ends there and gets the second try. A 60 s wait on Plain is never touched: it is Plain's until proved
+otherwise (`-PlainIdleProbe`, docs/development.md). The line above the "App animations complete
+notification not received" in the log names the app that was waited for.
+
 ## The feature map
 
 `PlainUITests/features.json`: `feature: {about, paths, classes}`. Paths are globs (`*` inside a
@@ -148,7 +162,7 @@ folder, `**` across folders). A class entry is `Class` (all of it), `Class/test`
 
 Keep it true. When you add a source file, a feature or a UI test class, add it to the map. When you
 rename or delete a test, fix the map and the plans in the same commit. `scripts/check.sh --lint`
-(also run by every `check.sh` and by CI) fails when a path matches no file or a class or test
+(also run by every `check.sh`) fails when a path matches no file or a class or test
 does not exist.
 
 ## The phone check
@@ -168,10 +182,16 @@ proves the hardware answered, from Debug's `-PlainHardwareProbe` counts:
 A crash or a failed check stops the upload, with the reason; the phone's crash reports, the
 evidence and the result bundle stay in `build/testflight-phone`. The phone away, locked or not
 paired, or no verdict in 10 minutes: the log says so loudly and the cut goes on, so a cut never hangs
-on the cable. On Xcode Cloud, which uploads by itself, the check is waited for before the cloud
-build starts. Each cut has a token, so a late run never answers another cut. A normal Plain Dev
-goes back on the phone after, read back by its build number; its account is never touched. The
-gate's self-test (`scripts/lib/phone-gate-test.zsh`) runs in `check.sh --lint`.
+on the cable. A phone with under 1 GB free is not run either: the log says how much is free.
+No build writes coverage files (every test plan has `codeCoverage` off): each launch left 5 MB in
+Plain Dev on the phone, 2.9 GB when it was full (2026-12-23). On Xcode Cloud, which uploads by
+itself, the check is waited for before the cloud build starts. Each cut has a token, so a late run
+never answers another cut. A normal Plain Dev goes back on the phone after, read back by its build
+number; its account is never touched. The gate's self-test (`scripts/lib/phone-gate-test.zsh`)
+runs in `check.sh --lint`.
+
+Never record the test iPhone with Instruments (`xctrace`): 60 s filled it, 3 GB (2026-12-23). Use the
+app's own frame timing instead.
 
 ## Flaky tests
 
@@ -210,15 +230,25 @@ gate's self-test (`scripts/lib/phone-gate-test.zsh`) runs in `check.sh --lint`.
   and the lane that fixes it. Tiers 1 and 2 skip it; tier 3 still runs it. Package tests have no
   quarantine: `scripts/test.sh` retries a failed one alone and reports it FLAKY. A package test that
   flakes twice in a week gets a fix lane from the lead at once.
+- Flaked once, not studied yet (a second time within a week needs its fix lane):
+  `MessagesTests/MessagesEngineTests/unsendCommittedRecordsGalleryRemovalBeforeMessagesChanged()`
+  (macOS run, 2026-12-22, lane files-video).
 - A test that fails twice is a failure.
+
+Seen flaking, once each so far (a second time within a week sends a UI test to the quarantine):
+
+- `PlainUITests/SiteClaimTests/testHidingAndUnhiding`, iPhone 17, 2026-12-22, `SiteClaimTests.swift`
+  line 94: Hide did not show within 5 s of the tap on a comment's More; it passed alone. Cause not
+  found (lane switcher-no-pane, which does not touch that screen).
 
 An idle guard (`xcb_idle_guard` in `scripts/lib/sim.zsh`) watches each simulator `xcodebuild` run
 and stops it (`TERM`, then `KILL` after 30 s) if it writes nothing to its log for too long,
 covering stalls before XCTest's execution time allowance starts. The default limit is 600 s in
 `scripts/test.sh` and 900 s in `scripts/matrix.sh`; set `PLAIN_XCODEBUILD_IDLE` (greater than each
-runner's maximum test allowance: 300 s for `test.sh`, 600 s for `matrix.sh`) to change it. A run
-stopped by the idle guard is a FAIL and is never retried. The retry run in `scripts/test.sh` is
-guarded too, a stopped warm-up in `scripts/matrix.sh` fails its row, and `scripts/check.sh`
+runner's maximum test allowance: 300 s for `test.sh`, 600 s for `matrix.sh`) to change it. GitHub's
+Macs have 1800 s (`.github/workflows/ci.yml`): compiling MessagesTests there is silent for 10
+minutes. A run stopped by the idle guard is a FAIL and is never retried. The retry run in
+`scripts/test.sh` is guarded too, a stopped warm-up in `scripts/matrix.sh` fails its row, and `scripts/check.sh`
 forwards `PLAIN_XCODEBUILD_IDLE`.
 
 ## The switcher and the tabs menu in UI tests
@@ -446,18 +476,41 @@ a build that does not touch Messages, and it does not replace the tiers.
 
 ## CI
 
-No test runs on GitHub Actions. The owner stopped all Actions use for tests on 2026-12-11: every
-build, test and matrix job runs on the test Macs through the job queue ("Waiting in the queue").
+GitHub's hosted Macs are one more test machine, for when the test Macs have a long line (owner,
+2026-12-23). They are free because the repository is public. Use them only through the queue:
 
-- `.github/workflows/ci.yml` starts by hand only (`workflow_dispatch`). Do not start it. Nothing
-  starts on a push to `dev`, on a schedule, or on a `ci/**` branch.
-- `scripts/ci.sh` pushed a `ci/**` branch to start a hosted run. That push starts nothing now: do
-  not use it.
-- The record for a commit is a passing `check.sh --merge` or `--all` of the same tree
-  ("Where results go"). The server (Go, `server/`) is tested the same way, on a test Mac:
-  `go vet ./...`, then `server/scripts/test.sh -race ./...`.
-- `.github/workflows/uptime.yml` is not a test: it asks the production addresses every 10 minutes
-  from `main` (`docs/messages-prod-deploy.md`, section 1).
+```sh
+git commit ...    # the job runs the commit it was queued with, never uncommitted changes
+~/.claude/scripts/plain-remote.zsh actions <lane> 'scripts/test.sh --swift StorageTests --no-ui'
+```
+
+The job waits here for one of 4 slots, runs the command on a fresh Mac, prints its output and ends
+with its exit status. `build/test`, `build/check` and `build/*.log` come back to
+`build/actions/<lane>/`.
+
+A lane's first job there builds everything (10 to 20 minutes), the next ones only what changed. Put a
+round's tests in one job, and send it when the line at the test Macs is longer than that.
+
+**A simulator job is slow there; send one only when the line at the test Macs is longer than half an
+hour.** A `--package-ios` job takes about 30 minutes for a lane's first one (6 to 9 to prepare the
+simulator, about 20 to compile every test target, whichever suite was asked for) and about 15 for the
+next ones, plus the wait for a Mac. Prefer `--swift` for every suite that runs on macOS.
+
+- **Good for:** package tests (`--swift`, `--package-ios`), builds, lint, the server's Go tests, and
+  small UI runs on the iPhone 17 (`--only PlainUITests/<Class> --devices 17 --swift none`).
+- **Not for:** speed measurements, films and frame strips, Device Hub folds, signing, TestFlight, the
+  phone, anything with a secret.
+- **A pass is a pass.** Check a failure once on a test Mac before it blocks a lane or is called a bug,
+  unless it is a compile error: the hosted Macs are slow (3 cores, 1 to 2.5 minutes a UI test).
+- **Exit 75: nothing ran** (no Mac within 15 minutes, or few API calls left). Queue it on a test Mac.
+- **Everything there is public:** the commit's files, the command, the log and the results. The queue
+  refuses the lanes named in `PLAIN_ACTIONS_DENY` and any with "private" in its name.
+- A passed run is deleted; a failed one stays 2 days, and its address is printed.
+- Nothing starts a run but the queue: no push, no schedule, no pull request.
+
+`.github/workflows/uptime.yml` is not a test: it asks the production addresses every 10 minutes
+from `main` (`docs/messages-prod-deploy.md`, section 1). How the host works: `docs/development.md`,
+"GitHub Actions".
 
 ## Where results go
 
@@ -503,11 +556,11 @@ Apple ID, key, certificate or `scripts/local.env`, and listens on 127.0.0.1 only
   split over the box's 6 phones (iPhone 17, iOS 27.2).
 - A job builds in the first build slot that frees, this Mac's included (the box compiles nothing),
   copies the products and the lane's tracked sources there (tests read fixtures by `#filePath`),
-  runs what `scripts/linux-sim/tests.txt` allows, and runs on a Mac, in the same job, everything
-  that list keeps on the Macs (at the same time as the box) and then every red result and every
-  test the box did not reach. **A red on the box counts only after the Mac
-  rerun.** `build/test/summary.txt` has test.sh's lines, plus `LINUX-ONLY` for a test red on the
-  box and green on the Mac (listed, not a failure).
+  runs what `scripts/linux-sim/tests.txt` allows, and ends, so the next lane has the box at once. When
+  a Mac must still run something (what that list keeps on the Macs, a red, a test the box did not
+  reach), the job exits 1 and `build/test/summary.txt` says `NEEDS-MAC`, with the ids and the exact
+  command. Queue that command as a job of its own: **its result is the one that counts, for a red on
+  the box too.** Until then none of them passed.
 - A class runs on the box only after 3 runs there gave the Mac's result for every test
   (`scripts/linux-sim/compare.py`), and leaves at the first wrong green. Speed, cost and perf
   tests never run there: the box is slower (UI tests about 1.6 times a Mac's time per test) and its

@@ -32,8 +32,9 @@ Checked in App Store Connect on 2026-12-08: items 3 (App Privacy, published with
    (NOTIFICATIONS, below). What App Review
    sees with and without it: `docs/app-review-guide.md`, "Notifications".
 1. **Marketing version: set on the release candidate, not on `dev`** (owner, 2026-12-09).
-   **Done: 1.0 was submitted on 2026-12-22 with build 2612220022. It lives on `release/1.0.0`, and
-   `dev` is `1.0.1`** (`docs/workflow.md`, "Branches"). Before that:
+   **Done: 1.0 was submitted on 2026-12-22 with build 2612220022. It was
+   approved and released the same day (tag `v1.0`). Next: `1.1.0`, from `dev`**
+   (`docs/workflow.md`, "Branches"). Before that:
    `dev` builds stayed `0.1.0`; when the owner names a release candidate, set
    `MARKETING_VERSION: "1.0"` in `project.yml` on the commit merged into `main`, the ASC
    version's string; the app and its three extensions read it. Every build before this is
@@ -182,7 +183,7 @@ READER
 The article, without the clutter, on a clean page.
 
 TABS
-Tabs as cards, or as a strip or sidebar on wide screens. Swipe the address bar to move between them. Tabs you leave for a day move to a searchable archive.
+Tabs as cards, or as a strip or sidebar on wide screens. Swipe the address bar to move between them. Tabs you leave for a week move to a searchable archive.
 
 PRIVATE TABS
 Private visits stay out of your history, and their site data is cleared when you close your last private tab. On a device with a passcode, private tabs lock when you leave Plain (unless one is playing sound or video), and Face ID, Touch ID or your passcode opens them again.
@@ -204,8 +205,7 @@ No analytics, no ads, no tracking. Browsing needs no account and doesn't use a s
 ```
 
 Where each claim comes from: blocking, per-site switch and memory (`docs/ui-reference.md`, Site
-Settings); Reader (decisions, "Reader"); tabs, archive after a day (decisions, "Archive after a day by default, again"; "Archive after a
-week by default"); private tabs and the lock (`docs/state-rules.md`, "Private lock"; privacy policy);
+Settings); Reader (decisions, "Reader"); tabs, archive after a week (decisions, "Archive after a week, for everyone"); private tabs and the lock (`docs/state-rules.md`, "Private lock"; privacy policy);
 Messages' encryption scope, People Nearby, the code scanner, Site Comments never learning pages
 (`docs/privacy.md`); Duo and iPad (decisions, "M3 Duo layouts", "iPad: the Duo's inner screen",
 the side pane); the rest (README, privacy policy: sync is the last month of history); Listen to Page
@@ -505,7 +505,7 @@ one Codex design round:
    - **If it stops after the upload:** `scripts/testflight.sh <notes-file> --app-store
      --skip-upload --build N` attaches build N again (harmless when it is already there).
    - **After 1.0 is approved,** App Store Connect takes no more builds of 1.0 or lower: set
-     `MARKETING_VERSION` to the next version (`1.0.1` for a hotfix, `1.1`) before the next
+     `MARKETING_VERSION` to the next version (`docs/workflow.md`, "Branches") before the next
      TestFlight build (`docs/development.md`, TestFlight).
 2. Export compliance: no question appears (`ITSAppUsesNonExemptEncryption = NO`). If it does
    appear: "Uses encryption: Yes, only encryption within Apple's operating system; exempt", no documents.

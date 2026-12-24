@@ -14,8 +14,8 @@ import Testing
     private func settle(_ milliseconds: Int = 600) async throws { try await Task.sleep(for: .milliseconds(milliseconds)) }
 
     /// A pair whose first retry of refused writes waits until the gate opens.
-    private func heldPair() async throws -> (pair: Pair, gate: RetryGate) {
-        let gate = RetryGate(), held = FixedChoices.messagesOwedWriteBackoff[0]
+    private func heldPair() async throws -> (pair: Pair, gate: WriteRetryGate) {
+        let gate = WriteRetryGate(), held = FixedChoices.messagesOwedWriteBackoff[0]
         return (try await Pair.friends(beforeSleep: { if $0 == held { await gate.wait() } }), gate)
     }
 
@@ -350,7 +350,7 @@ extension MessagesEngine {
 }
 
 /// Holds the waits that reach it until it opens.
-private actor RetryGate {
+actor WriteRetryGate {
     private var isOpen = true
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
@@ -415,6 +415,16 @@ extension TestDevice {
     func healReads(of table: String) async throws {
         let store = try #require(await engine.store)
         try await store.write { db in try db.execute(sql: "DROP VIEW temp.\(table)") }
+    }
+
+    /// The key state stored for `account` (0 tofu, 1 verified, 2 changed).
+    func storedKeyState(of account: ID16) async -> Int64? {
+        await stored { db in try db.int("SELECT key_state FROM contact WHERE account_id = ?", [account.uuidString]) }
+    }
+
+    /// Key change rows still waiting for an Accept.
+    func waitingKeyRows() async -> Int64? {
+        await stored { db in try db.int("SELECT count(*) FROM key_notice WHERE accepted_at IS NULL") }
     }
 
     /// The name this phone keeps for `account`.

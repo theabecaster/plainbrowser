@@ -188,6 +188,8 @@ public final class BrowserWindow: UIWindow {
     /// A finger is on this window now, at any time (`isTouching` is the launch's own, kept only
     /// while `watchesLaunchInput`).
     public private(set) var fingersDown = false
+    /// The touches on this window now, by kind (`StaleTouches`).
+    private var knownTouches = WindowTouches()
     private var fingerLiftWaiters: [() -> Void] = []
 
     /// An update intro tried again on a return to Plain watches from now: what came before (the
@@ -219,7 +221,7 @@ public final class BrowserWindow: UIWindow {
         // Background work that holds the main thread waits for touches to stop (`MainThreadQuiet`).
         if event.type == .touches {
             MainThreadQuiet.lastTouch = CACurrentMediaTime()
-            noteFingers(event)
+            noteTouches(event)
             if watchesLaunchInput { noteLaunchTouches(event) }
         }
         if let presses = event as? UIPressesEvent {
@@ -235,14 +237,15 @@ public final class BrowserWindow: UIWindow {
     }
 
     #if DEBUG
-    /// Isolated test runs only (`-PlainTestLoseSwipeEnd`): the end of the first swipe that moves
-    /// the browser's view from an edge never reaches the window, as a touch the system loses.
+    /// Isolated test runs only (`-PlainTestLoseSwipeEnd`): the end of the first drag one of the
+    /// browser's view's own pans follows (an edge swipe, the side pane's divider, Reader's swipe)
+    /// never reaches the window, as a touch the system loses.
     private static var losesASwipesEnd =
         TestIsolation.isActive && ProcessInfo.processInfo.arguments.contains("-PlainTestLoseSwipeEnd")
 
     private func losesEnd(of event: UIEvent) -> Bool {
         guard event.type == .touches, event.allTouches?.contains(where: { $0.phase == .ended }) == true,
-              browser?.view.gestureRecognizers?.contains(where: { $0 is UIScreenEdgePanGestureRecognizer && $0.state == .changed }) == true
+              browser?.view.gestureRecognizers?.contains(where: { $0 is UIPanGestureRecognizer && $0.state == .changed }) == true
         else { return false }
         Self.losesASwipesEnd = false
         TestIsolation.note("swipeEndLost")
@@ -250,13 +253,16 @@ public final class BrowserWindow: UIWindow {
     }
     #endif
 
-    private func noteFingers(_ event: UIEvent) {
-        fingersDown = event.allTouches?.contains { $0.phase != .ended && $0.phase != .cancelled } ?? false
+    func noteTouches(_ event: UIEvent) {
+        let touches = knownTouches.follow(event, in: self)
+        fingersDown = touches.isDown
         fingersMayHaveLifted()
+        if touches.begins { StaleTouches.touchesBegan(in: event, of: self, known: knownTouches) }
     }
 
     /// The window is off the screen: no finger is on it, whatever end never came (`StaleTouches`).
     func forgetFingers() {
+        knownTouches.forget()
         fingersDown = false
         fingersMayHaveLifted()
         isTouching = false

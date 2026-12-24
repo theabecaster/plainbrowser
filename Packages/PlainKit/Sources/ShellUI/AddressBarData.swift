@@ -225,9 +225,6 @@ public final class LiveAddressBarData: AddressBarData {
     public func attach(_ database: AppDatabase, profiles: ((ProfileID) async -> AppDatabase?)? = nil) async {
         self.database = database
         profileDatabase = profiles
-        // Once per install, before the settings are read: a saved One Week becomes One Day. A
-        // failure leaves the marker unwritten, so the next launch tries again.
-        _ = try? await database.applyArchiveDayOnce()
         await settingsRead.run { [weak self] in try await self?.readSettings(from: database) }
     }
 

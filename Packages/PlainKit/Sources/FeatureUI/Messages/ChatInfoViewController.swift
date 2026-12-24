@@ -22,6 +22,8 @@ protocol ChatGalleryHost: AnyObject {
     /// gallery's covered items then; the owner is asked once per visit, as in the chat. Pages
     /// read later come covered.
     func galleryShowAll(_ loaded: Set<UUID>)
+    /// Messages' own toast, over Info.
+    func galleryShow(_ toast: Toast)
     /// Every item the gallery has loaded, across its tabs (empty when Info closes): the visit
     /// covers again one it showed that is hidden again or left, and keeps the chat open while
     /// one shows (hidden-rework, `noteGalleryItems`).
@@ -59,6 +61,7 @@ protocol ChatGalleryHost: AnyObject {
 }
 
 extension ChatGalleryHost {
+    func galleryShow(_ toast: Toast) {}
     func galleryDeleted(_ message: UUID) {}
     /// The visit covers this item now.
     func galleryIsCovered(_ item: ChatGalleryCoverQuery) -> Bool { galleryCoverRule().isCovered(item) }
@@ -233,7 +236,6 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     /// Per-task tokens so an obsolete page read never clears a newer one's `pageTasks` entry.
     private var pageTaskTurns: [ChatGalleryTab: Int] = [:]
     private var pageTaskTurn = 0
-    private let notice = ChatGalleryNotice()
     private let galleryHeights = ChatGalleryHeightCache()
     private nonisolated struct HeaderContentKey: Hashable, Sendable {
         var title: String?
@@ -355,14 +357,13 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         tabsBar.onPick = { [weak self] tab in self?.pick(tab) }
         tabsBar.layer.zPosition = 10
         collectionView.addSubview(tabsBar)
-        notice.attach(to: view)
         linkPictures.totalCostLimit = 8 * 1024 * 1024
         // A picture is made only for a listed item not removed since the applied list and not
         // covered by the visit now: the visit may cover it or an unsend may commit before Info's
         // replacement plan lands (independent review 13).
         let mayStart: (String) -> Bool = { [weak self] mediaID in
             guard let self, !self.closed,
-                  let id = self.byMedia[mediaID],
+                  let id = self.byMedia[mediaID] ?? (self.shownFile?.media == mediaID ? self.shownFile?.item : nil),
                   !self.isGone(id),
                   let item = self.byID[id] else { return false }
             return !(self.host?.galleryIsCovered(self.liveQuery(item)) ?? false)
@@ -3287,7 +3288,14 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
             #endif
             return
         }
-        if let id = openWhenHere, let item = byID[id], item.media?.state == .ready, item.media?.file != nil, presentedViewController == nil {
+        if let id = openWhenHere, let item = byID[id], item.file?.state == .ready, item.file?.file != nil, presentedViewController == nil {
+            openWhenHere = nil
+            // Its row still on screen and Plain in front; else it stays, ready for a tap.
+            guard isLooking(at: id) else { return }
+            gate(id) { controller, now in
+                if let file = now.file, file.state == .ready { controller.openFile(file, of: now, loaded: true) }
+            }
+        } else if let id = openWhenHere, let item = byID[id], item.media?.state == .ready, item.media?.file != nil, presentedViewController == nil {
             openWhenHere = nil
             // Through the gate, as the tap was: a change since this plan's read (an Undo Send, a
             // delete) is read before the viewer opens (review code-12).
@@ -3703,6 +3711,9 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
     private var shownItems: [String: ChatGalleryItem] = [:]
     /// The listed items on their way (`ListPlan.loadingIDs`).
     private var loadingIDs: [String] = []
+    /// The photo or video that came as a file and shows in the viewer: its media id, and its
+    /// listed item, which decides whether it may still show.
+    private var shownFile: (media: String, item: String)?
     /// The listed item of each photo or video, by media id (`ListPlan.byMedia`).
     private var byMedia: [String: String] = [:]
     /// The viewer's pages as last applied, with their media-id index and id set (`ListPlan`).
@@ -4922,30 +4933,69 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         case .file(let file):
             switch file.state {
             case .ready:
-                guard let url = file.file, lease.canOpen else { return }
-                Signposts.signposter.emitEvent(Signposts.messagesGalleryOpenItem, "file")
-                quickLookFile = url
-                #if DEBUG
-                let preview: UIViewController
-                if let make = quickLookForTest {
-                    preview = make(url)
-                } else {
-                    let sheet = QLPreviewController()
-                    sheet.dataSource = self
-                    preview = sheet
-                }
-                #else
-                let preview = QLPreviewController()
-                preview.dataSource = self
-                #endif
-                lease.open(preview, holding: .item(item.id), from: selectedTab, animated: true)
+                openFile(file, of: item)
             case .remote:
                 Signposts.signposter.emitEvent(Signposts.messagesLoadMedia, "gallery-file")
+                openWhenHere = item.id
                 model.loadGalleryItem(item, in: conversation)
-            case .loading, .unavailable:
+            case .loading:
+                openWhenHere = item.id
+            case .unavailable:
                 Haptic.nothingThere.play(in: view)
             }
         }
+    }
+
+    /// A file: in the viewer when it is a photo or video Plain can show, as in the chat; else in
+    /// Quick Look.
+    /// - Parameter loaded: opened by its load's end, not by a tap: only while its row still shows.
+    private func openFile(_ file: ChatFile, of item: ChatGalleryItem, loaded: Bool = false) {
+        guard let url = file.file, lease.canOpen else { return }
+        guard ChatAttachmentPicking.mediaKind(of: url) != nil else { return quickLook(url, of: item) }
+        let tab = selectedTab
+        Task { [weak self] in
+            let media = await file.shown(in: item.message)
+            guard let self, !self.closed, self.selectedTab == tab else { return }
+            // Read off the main thread: through the gate again, as the tap was.
+            self.gate(item.id) { controller, now in
+                guard now.file?.file == url, controller.lease.canOpen, !loaded || controller.isLooking(at: now.id) else { return }
+                guard let media else { return controller.quickLook(url, of: now) }
+                Signposts.signposter.emitEvent(Signposts.messagesGalleryOpenItem, "file-viewer")
+                controller.shownFile = (media.id, now.id)
+                let summary = controller.model.summary(controller.conversation)
+                let shown = MediaViewerItem(
+                    media: media, message: now.message, sender: now.isOwn ? MessagesWording.youName : now.sender.name, date: now.date,
+                    isHidden: now.isHidden || Self.isMarked(now, marks: summary?.hiddenMessageIDs) || summary?.hidesMedia == true
+                )
+                let viewer = MediaViewerController(items: [shown], index: 0, source: controller, pictures: controller.viewerPictures)
+                viewer.gate = { [weak controller] _ in await controller?.gated(now.id) != nil }
+                controller.lease.open(viewer, holding: .item(now.id), from: tab, animated: false)
+            }
+        }
+    }
+
+    private func isLooking(at id: String) -> Bool {
+        guard UIApplication.shared.applicationState != .background, let place = indexPath(forGalleryID: id) else { return false }
+        return collectionView.indexPathsForVisibleItems.contains(place)
+    }
+
+    private func quickLook(_ url: URL, of item: ChatGalleryItem) {
+        Signposts.signposter.emitEvent(Signposts.messagesGalleryOpenItem, "file")
+        quickLookFile = url
+        #if DEBUG
+        let preview: UIViewController
+        if let make = quickLookForTest {
+            preview = make(url)
+        } else {
+            let sheet = QLPreviewController()
+            sheet.dataSource = self
+            preview = sheet
+        }
+        #else
+        let preview = QLPreviewController()
+        preview.dataSource = self
+        #endif
+        lease.open(preview, holding: .item(item.id), from: selectedTab, animated: true)
     }
 
     /// The viewer over Info, paging through the gallery's photos and videos in its order (pinned,
@@ -6078,7 +6128,7 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
         Task { [weak self] in
             let saved = await execute(file, media.kind == .video, allowed)
-            self?.viewerSay(saved ? MessagesWording.saved : MessagesWording.couldNotSave)
+            self?.host?.galleryShow(MediaSaving.toast(saved: saved))
             if saved { Haptic.success.play(in: self?.view) }
         }
     }
@@ -6192,7 +6242,10 @@ final class ChatInfoViewController: UIViewController, UICollectionViewDelegate, 
         }
     }
 
-    func viewerSay(_ text: String) { notice.say(text) }
+    func viewerFile(for item: MediaViewerItem) -> URL? {
+        if let id = byMedia[item.media.id] { return byID[id]?.media?.file }
+        return byMessage[item.message]?.lazy.compactMap { self.byID[$0]?.file?.file }.first
+    }
 
     func viewerSetChrome(visible: Bool) {}
 
@@ -7285,47 +7338,6 @@ struct ChatGalleryCoverView: View {
         Button(action: showAll) { Text(MessagesWording.showAll).font(.headline).padding(.horizontal, Spacing.m) }
             .passportMainButton()
             .accessibilityIdentifier("chat.gallery.showAll")
-    }
-}
-
-// MARK: - A line
-
-/// One quiet line over Info (Save's outcome), as the chat's notice says it.
-@MainActor
-final class ChatGalleryNotice {
-    private let label = PaddedLabel()
-    private var hideTask: Task<Void, Never>?
-
-    func attach(to view: UIView) {
-        label.font = .preferredFont(forTextStyle: .footnote)
-        label.adjustsFontForContentSizeCategory = true
-        label.textColor = Palette.ink
-        label.backgroundColor = Palette.paperCard
-        label.insets = UIEdgeInsets(top: 7, left: 14, bottom: 7, right: 14)
-        label.numberOfLines = 0
-        label.textAlignment = .center
-        label.clipsToBounds = true
-        label.alpha = 0
-        label.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(label)
-        NSLayoutConstraint.activate([
-            label.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            label.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -Spacing.l),
-            label.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -Spacing.xl * 2),
-        ])
-    }
-
-    func say(_ text: String) {
-        label.text = text
-        label.layer.cornerRadius = 16
-        UIAccessibility.post(notification: .announcement, argument: text)
-        UIView.animate(withDuration: Motion.crossfadeDuration) { self.label.alpha = 1 }
-        hideTask?.cancel()
-        hideTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2.5))
-            guard let self, !Task.isCancelled else { return }
-            UIView.animate(withDuration: Motion.crossfadeDuration) { self.label.alpha = 0 }
-        }
     }
 }
 

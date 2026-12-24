@@ -25,6 +25,11 @@ New items go under "Open" or "New".
 
 ## New
 
+### Tab switcher zoom (2026-12-22, switcher-card-face)
+
+- **A split picked while both its pages sleep** still lands on blank pages until they paint: the held
+  face (`CardFaceHold`) covers one page, not a split's two halves.
+
 ### Motion (2026-12-21, motion-audit)
 
 - **One still frame after a release:** a page let go in a swipe stands still for one frame (8 ms at
@@ -43,6 +48,23 @@ New items go under "Open" or "New".
   and direct `UIView.animate(springDuration:)`), which carry no finger's speed.
   The one place that hands a finger's speed to one, the photo viewer closing on a swipe, was: five
   closes on the iPhone 14 Pro, optimized build, no wait (2026-12-21).
+
+### ShellUITests' process dies in a layout commit (2026-12-22, gesture-freeze)
+
+- **Open, cause not found.** `EXC_BAD_ACCESS` on the main thread in `objc_msgSend`, called from
+  `-[UIView(CALayerDelegate) layoutSublayersOfLayer:]` (+2744), under `-[CALayer layoutSublayers]`,
+  `CA::Layer::perform_update_`, `CA::Context::commit_transaction` and the run loop's Core Animation
+  observer. No Plain frame in all 28, so the report names neither the view nor who freed it.
+- **Dates:** reports with that same whole stack from 2026-12-16 07:04, 12-21 06:34, and 12-22 13:17,
+  13:46 and 14:21. The 14:21 one ran without the gesture-freeze change, so that change is not needed
+  for it. Earlier ones (12-11, twice, and 12-13) are known by signature only.
+- **Where it came on 12-22:** once in all of ShellUITests; twice in a short run of BarItemGateTests,
+  DatabaseMemoryReleaseTests, HostLabelDrawingTests, CommentMentionsClearTests and ChromeHideTests
+  (once with StaleTouchesTests too), which died in 2 of 10 runs. The smallest set known to die is
+  those five classes.
+- **Not measured: the rate,** and whether any change moves it. The tests it names are the ones
+  running when the process died, not failures of their own.
+- Reports and the runs' log: build/gesture-freeze-proof (`crash-without-the-change.ips`, `bisect.log`).
 
 ### Side pane (2026-12-16)
 
@@ -138,10 +160,6 @@ New items go under "Open" or "New".
   (docs/ui-motion.md §3). Fix: give the collapse the cover's rise, shrink and fade over the
   remaining page, transform and opacity only, with a crossfade under Reduce Motion. Found by Codex
   review round 1.
-- **The "Tab closed / Reopen" toast wraps "Tab closed" onto two lines on the iPhone SE at Large
-  text.** Seen in the tab-close frame strips on `se` after a close; it predates this lane, which
-  does not touch `ShellToast` or its strings. Fix: fit the label on one line, by a tighter layout
-  or a shorter string, without truncating Reopen.
 - **Frame-strip captures under Reduce Motion never go idle at `-PlainAnimationSpeed 0.05`.** On
   the `17-motion` matrix row, every XCUITest idle wait in `TabCloseCaptureTests` ran its full
   ~120 s (the long press at 14 s, the Close Tab tap at 136 s, the next tap at 267 s), and the test
@@ -168,7 +186,11 @@ New items go under "Open" or "New".
   there (an unlocked GUI session and Accessibility access for the runner, then a check), and make
   the resizable stand-in draw the app. Until then, run duo-inner rows on this Mac's simulator slot
   (`matrix.sh --host fold --rows duo-inner`). Since 2026-12-17 the matrix and the queue's `fold`
-  host send those rows only to this Mac and the test Macs in `PLAIN_FOLD_HOSTS` (none yet).
+  host send those rows only to this Mac and the test Macs in `PLAIN_FOLD_HOSTS`. Since 2026-12-22
+  test Mac 1 works: its Device Hub, up for a week with no menu bar, was restarted, and
+  `duo-fold.sh` no longer needs the row's `selected` value, which it does not give. Test Mac 2 still
+  fails: after a restart and with its system prompts closed, Device Hub runs but shows Accessibility
+  no window and no menu bar. It has macOS 27.0.1, test Mac 1 has 27.2.1 (suspected, not proven).
 - **`IPadCaptureTests.shot(_:)` captures the Duo's closed outer display when open (2026-12-14,
   perf-batch).** `PlainUITests/Capture/IPadCaptureTests.swift` calls `attachMainScreen`, which
   reads `XCUIScreen.main.screenshot()`. On an open iPhone Duo simulator (`duo-inner`),
@@ -271,6 +293,21 @@ New items go under "Open" or "New".
   duo-inner-portrait at 48f13f17f), never again: 18 menu opens on dev and on the lane head, with
   the first responder logged (`BrowserViewController`, no text input, keyboard down;
   build/menu-keyboard-diag-proof/runs/diag.log, diag-lane.log). Watch for it in the device pass.
+- **A keyboard shows over Settings when a row's menu opens, seen only on simulators; the cause is
+  open** (settings-keyboard, 2026-12-23). Opening Appearance's menu raised it on the closed and the
+  open iPhone Duo and on the iPhone 17, on both test Macs, on `dev` before and after the Settings rows
+  changed; it goes after a choice. It comes and goes: the same steps showed it in two runs and not
+  in the third.
+  - Not the cause: a field (none has the focus, and no responder asked for it between Settings
+    opening and the keyboard), the launch search (the same with `-PlainNoLaunchSearch`), our
+    test-only keyboard patch (`TestKeyboard`; the same without it).
+  - iOS does post keyboard-will-show for it here, unlike in the runs docs/testing.md describes
+    ("A keyboard with no first responder").
+  - Not settled: whether an app with nothing of Plain in it gets it too. A window with one button
+    and its menu showed none, but in that run Plain's own menu showed none either.
+  - Next time it shows on a simulator, run both in the same launch order. On a phone, open
+    Settings, then Appearance: a keyboard there makes it Plain's bug, in 1.0 too.
+  - Pictures and logs: build/tidy-layouts-proof/keyboard-bug/.
 
 ### Open Copied Link (2026-12-09, copied-link-row design round)
 
@@ -619,3 +656,59 @@ Kept for the record, not to pick up: nothing here can be done with what the plat
   back gets "No messages to report." and Block, as a member whose only message is that far back
   already did (ugc-report-block). Fix: the engine finds the member's latest reportable item
   (message or group line, evidence kept) whatever the window, and the sheet lists it.
+
+- **A rotation or fold in the 0.3 s of the search sheet's opening** (field-focus-motion review,
+  2026-12-23, open; the same before that change): where the pill rests is measured once, as the
+  opening starts, so the rest of that one motion runs from the old screen's place. It ends right, and
+  the close measures again. Fix: `layOutSearchSheet` measures again while opening, as while closing.
+
+- **A rounded shape under the clock with the sidebar open** (private-look, 2026-12-22, lead accepted):
+  on the Duo's inner screen, one row of chrome (74 pt), a capsule about 107 pt wide around the status
+  items (x 821-928) reaches about 1 pt below the bar's edge: a small dent in it, clear on Pine, faint on
+  Paper. Not Plain's: no view of ours is placed there (every glass view, the band and the page's edge
+  effect, which is off under the top bar, checked in code); it follows the status items, so it reads as
+  the system's own backing for them. It was there in the old grey private look too. With the tab row shown the bar is taller and it does not show.
+  Fix if wanted: a bar that ends a few points lower there. Proof:
+  build/private-look-proof/round3-duo/pl-10-sidebar-private.png.
+
+- **A chat's "on screen" said just before an account switch can reach the next account** (unread-stuck
+  review, 2026-12-23, open; the same before that change): the word goes to the engine on a task of its
+  own, and one that runs after the switch counts for the new account. It matters only for a group both
+  accounts are in, until that chat's screen goes. Fix: the word carries the session it was said in, and
+  the engine drops one of another session.
+
+- **What first left a chat's screen counted is not found** (unread-stuck, 2026-12-23, open; it no longer
+  matters for reading: each opening reads, and a screen out of sight counts nowhere). On the code
+  before the fix, none of these left one: a tap on a notice or notification (twice, over a hidden
+  chat, during another chat's push, during Back, while Messages closes), a held notice closed or
+  opened, Back and in again, a fold and an unfold, the switcher (`MessagesReadingTests`). Not tried:
+  a notification from outside Plain on a phone, and a tap or a held notice over a sheet:
+  a package test's window puts no sheet up, and a UI test can post a notice over one
+  (`-PlainInAppNotices`), but on made-up Messages (`MessagesFixtureModel`) that read at each opening
+  and count no screens, so it could not fail. Fix: let that model count its screens and show the
+  number to a UI test. A Debug build logs "chat screen dropped" (category
+  `chatScreens`) when a screen goes that UIKit never said had left: start there.
+- **Leaving Plain and coming back at once could leave Messages in the wrong state** (messages-small-3,
+  2026-12-23, open; read in the code, not reproduced): `MessagesService.setActive` starts a task of its own
+  for each call, with no count of what was said last, so an older word could land after a newer one:
+  Messages connected in the background, or not while Plain is in front, until the next change. Fix: an
+  order, as `setVisible` has (`OnScreenReadTests.anOlderWordComesTooLate`).
+- **A card answered late opens its post behind the chat** (covered-chat, 2026-12-23, open; older than that
+  lane; shown by `MessagesReadingTests.aLatePostBehindTheChatCoversNothing`): tapped in the chat beside
+  the page on an open Duo and answered only after a fold, its post opens on the page, under the
+  full window's Messages, where nobody sees it. `openPostViewer` picks its place (`.pageArea`) from the
+  pane's controller, which no longer shows. Fix: pick the place from where Messages is now.
+- Open Duo, right-to-left layout, beside a pane: the address pill is only 28 pt wide upright, 55 on its
+  side. Not seen today (Plain ships English and Spanish): fix before the first right-to-left language.
+- **The side pane's expand and close symbols touch at the largest text size** (duo-bar-pairs review,
+  2026-12-23, open; `SidePane.swift` is the same on dev): both buttons are capped at the largest regular
+  size (`maximumContentSizeCategory`), yet their symbols draw larger, while the picker's beside them stay
+  small. Likely cause, not tested: their images are made with a weight only, so the size comes from the
+  system's text size as the image is made, not from the button. Fix: a point size from the capped traits,
+  as `SidePanePicker` does, set again when the text size changes. Proof:
+  build/duo-centering-proof/b2/review-side-pane-split.png, the middle row.
+- **A photo or a video opened with the keyboard up: the keyboard is gone in one frame** (media-send-feel film,
+  2026-12-23, open; a sent picture and a pick in the tray alike): the picture flies from where it stood, but the
+  keyboard under it does not slide. Look at how the viewer's presentation takes the first responder away.
+- **A playing video that closes goes back to its first picture in one frame** (the same film, open; sent and in the
+  tray alike): the zoom back uses the still, not the frame that was playing.

@@ -16,8 +16,7 @@ import WebKit
 final class BarItemGate {
     /// What changes. The latest change of a key wins.
     enum Key: Hashable {
-        case hidden(PageButton), enabled(PageButton), menu(PageButton), value(PageButton)
-        case selected(PageButton), badge(PageButton)
+        case enabled(PageButton), menu(PageButton), value(PageButton), priority(PageButton)
         case buttonVisibility(PageButton), buttonValue(PageButton), buttonMenu(PageButton)
         case toolbarItems, sidebarMenu, sidebarToggle
     }
@@ -187,7 +186,7 @@ final class BarTouchWatcher: UIGestureRecognizer, UIGestureRecognizerDelegate, T
     private let onBar: (UITouch) -> Bool
     private var down: Set<ObjectIdentifier> = []
     /// Every touch it was given, on a bar or not: it fails once the last one is over.
-    private var received: Set<UITouch> = []
+    private(set) var received: Set<UITouch> = []
 
     init(onBar: @escaping (UITouch) -> Bool, began: @escaping () -> Void, ended: @escaping (Bool) -> Void) {
         self.onBar = onBar

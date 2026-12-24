@@ -26,6 +26,9 @@ import WebKit
 public final class WebViewPool {
     /// The shell. Without one, popups are refused, dialogs dismissed and permissions denied.
     public weak var host: (any EngineHost)?
+    /// Whether the private tabs are locked: nothing Plain starts by itself asks a site for one then
+    /// (`WebViewPool+Stop`). The app's lock answers.
+    public var privateTabsAreLocked: () -> Bool = { false }
     /// The child tab being handed to the host, when a link the person tapped opened it.
     private var childByLinkTap: UUID?
 
@@ -1244,11 +1247,15 @@ public final class WebViewPool {
             tab.set(\.askedURL, url)
         }
         perform(in: tab) { [weak tab] webView in
-            guard let token else { return load(webView) }
+            guard let token else {
+                if let tab { tab.pool?.slot(for: tab)?.stop.newLoadAsked() }
+                return load(webView)
+            }
             guard let tab, tab.askedLoad == token else { return }
             tab.askedLoad = nil
             // WebKit publishes the load's address as it starts (`WKWebView.url`, in `load`): it
             // stands for the tab from here, in the same turn.
+            tab.pool?.slot(for: tab)?.stop.newLoadAsked()
             load(webView)
             tab.set(\.askedURL, nil)
         }
@@ -1302,7 +1309,8 @@ public final class WebViewPool {
         guard tab.pool === self, let slot = slots[tab.id], !slot.isRestoring, !tab.isAwaitingResubmit, !tab.isFormResult else {
             return reload(tab)
         }
-        perform(in: tab) { webView in
+        perform(in: tab) { [weak slot] webView in
+            slot?.stop.newLoadAsked()
             if let url = webView.url, url.fragment == nil, !url.isFileURL {
                 webView.load(URLRequest(url: url, cachePolicy: .reloadRevalidatingCacheData))
             } else {
@@ -1356,6 +1364,11 @@ public final class WebViewPool {
             let granted = held && slot?.settlesHeldPage != true
             if granted { slot?.userFormLoads += 1 }
             if work(webView) {
+                // Only now: a command that starts nothing leaves a Stop to finish its own way.
+                if let slot, slot.stop.isShown {
+                    slot.stop.newLoadAsked()
+                    if let url = webView.url { tab?.set(\.url, url) }
+                }
                 if !held || granted { tab?.set(\.isAwaitingResubmit, false) }
             } else if granted, let slot, slot.userFormLoads > 0 {
                 // Nothing started (a history pick whose entry is gone): its OK is taken back.
@@ -1615,6 +1628,7 @@ public final class WebViewPool {
     private func keepCommittedState(of slot: Slot, interactionState: Data? = nil) {
         // No address: no page (a fresh tab, or its process died). The web view's state stands.
         if interactionState == nil { keptStateReads += 1 }
+        slot.shownURL = slot.webView.url
         slot.committed = slot.webView.url.map { ($0, interactionState ?? slot.webView.interactionState as? Data) }
         slot.committedIsSaved = false
     }
@@ -1625,12 +1639,14 @@ public final class WebViewPool {
     /// whole back-forward list on the main thread). Until then the kept page, address and
     /// history together, is the one before the moves.
     func pageMovedWithinDocument(_ slot: Slot) {
+        slot.shownURL = slot.webView.url
         scheduleSave(slot)
     }
 
     func navigationBecameProvisional(_ slot: Slot, _ navigation: WKNavigation?) {
         slot.isNavigationProvisional = true
         slot.provisionalNavigation = navigation
+        slot.startedNavigationCount = slot.tab?.navigationCount ?? 0
         // The tab's record keeps the page until the commit (`Tab.savedURL`). A tab with no page
         // yet has nothing to keep.
         if let committed = slot.committed, let tab = slot.tab, !tab.showsPostFrame {
@@ -1646,6 +1662,7 @@ public final class WebViewPool {
         if let navigation, let current = slot.provisionalNavigation, current !== navigation { return }
         slot.isNavigationProvisional = false
         slot.provisionalNavigation = nil
+        stoppedLoadEnded(slot, navigation)
         keepCommittedState(of: slot)
         slot.tab?.set(\.uncommittedFrom, nil)
         guard let fetchingSessionStorage = slot.skippedSaveFetchesSessionStorage else { return }
@@ -2037,6 +2054,7 @@ public final class WebViewPool {
         // WebKit must get its answer before the web view goes.
         endAppLinkWindow(slot)
         slot.pendingSave?.cancel()
+        slot.stop.newLoadAsked()
         cancelSwitch(slot)
         forgetPlace(of: slot)
         slot.invalidate()
@@ -2360,7 +2378,19 @@ public final class WebViewPool {
     }
 
     private func reloadPage(of slot: Slot, tab: Tab) {
-        if slot.webView.url != nil {
+        if slot.webView.backForwardList.currentItem == nil, let url = tab.url, NavigationRules.schemeKind(of: url) == .web {
+            // The process died before the tab's first page began: the web view may still name its
+            // address, but its reload has no page to reload and does nothing. A form on its way is
+            // not sent again, and its address alone would replace it: it waits for the user, also
+            // once the tab was discarded or saved meanwhile (`isFormResult`).
+            if slot.pendingNavigationIsFormSubmission {
+                slot.holdsForm = true
+                tab.isFormResult = true
+                tab.set(\.isAwaitingResubmit, true)
+            } else {
+                slot.webView.load(URLRequest(url: url))
+            }
+        } else if slot.webView.url != nil {
             slot.webView.reload()
         } else if let url = tab.url {
             slot.webView.load(URLRequest(url: url))
@@ -2526,6 +2556,8 @@ extension WebViewPool {
         /// Which one. WebKit names some navigations with nil (a page from the back/forward
         /// cache), so the flag above says one is in flight.
         var provisionalNavigation: WKNavigation?
+        /// The person's Stop, until WebKit has ended the load too (`WebViewPool+Stop`).
+        var stop = StoppedLoad()
         /// Set when a save was due while a navigation was provisional: whether that save read
         /// sessionStorage. It runs when the navigation ends.
         var skippedSaveFetchesSessionStorage: Bool?
@@ -2533,6 +2565,16 @@ extension WebViewPool {
         /// is saved in place of the web view's state while a navigation is provisional
         /// (`currentState`). Nil until the tab has a page.
         var committed: (url: URL, interactionState: Data?)?
+        /// The address of the page on screen, its own moves (`pushState`) counted at once: what Stop
+        /// goes back to. `committed` keeps address and history together, so it follows later.
+        var shownURL: URL?
+        /// `Tab.navigationCount` when the last navigation started.
+        var startedNavigationCount = 0
+        /// Whether another main-frame navigation was decided or started after `navigation`.
+        func hasNewerNavigation(than navigation: WKNavigation?) -> Bool {
+            if let navigation, let current = provisionalNavigation, current !== navigation { return true }
+            return tab.map { $0.navigationCount != startedNavigationCount } ?? false
+        }
         /// The tab's file holds `committed`.
         var committedIsSaved = false
         /// `isLoading` too, so a navigation WebKit never reported the end of (a WebContent
@@ -2870,6 +2912,8 @@ extension WebViewPool {
                         guard let self, let tab = self.tab, !tab.showsPostFrame, let url = webView.url else { return }
                         // The warm-up page's own address is not the tab's (`warmUpNavigation`).
                         if self.warmUpNavigation != nil, url.absoluteString == "about:blank" { return }
+                        // The shown page's own address, without its fragment, to end a stopped load.
+                        if self.stop.wayOutURL != nil { return }
                         let previous = tab.url
                         let sameDocument = previous != nil && previous != url && !webView.isLoading
                         tab.set(\.url, url)
@@ -2902,8 +2946,14 @@ extension WebViewPool {
                 webView.observe(\.isLoading, options: .new) { [weak self] webView, _ in
                     MainActor.assumeIsolated {
                         guard self?.tab?.showsPostFrame != true else { return }
+                        // Stopped: only the next load's start shows loading again.
+                        if webView.isLoading, self?.stop.isShown == true { return }
                         self?.tab?.set(\.isLoading, webView.isLoading)
                         if !webView.isLoading {
+                            if self?.stop.wayOutURL == nil { self?.stop.ended() }
+                            // The page may have moved while it loaded.
+                            if let self, !self.isNavigationProvisional, self.warmUpNavigation == nil, self.tab != nil,
+                               webView.url == webView.backForwardList.currentItem?.url { self.shownURL = webView.url }
                             self?.reportVisit()
                             self?.loadDidEnd()
                         }

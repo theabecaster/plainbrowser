@@ -187,7 +187,7 @@ final class EmptyTabCardTests: XCTestCase {
         XCTAssertTrue(newTabCard(app).waitFor(timeout: 3))
         gallery(app).swipeLeft(velocity: .fast)
         let dark = cardImage(app)
-        // Night paper under the mark, the sentence and the button: well below the light card.
+        // Pine paper under the mark, the sentence and the button: well below the light card.
         XCTAssertLessThan(lightness(dark), lightness(light) - 0.3, "the New Tab card turned Dark with the appearance")
     }
 

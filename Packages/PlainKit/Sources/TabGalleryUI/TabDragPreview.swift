@@ -10,7 +10,7 @@ import UIKit
 /// target, square, with the plate floating inside it (owner, 2026-11-29: "weird black
 /// backgrounds as I drag"). The lifted tab is the tab's plate alone: its own rounded shape, the
 /// system's lift and shadow following that shape, on a solid fill of the list's own ground
-/// (Paper, Deep Lagoon by night, Night while private), so a tab not on screen, a veil on the
+/// (Paper, Deep Lagoon by night, Pine while private), so a tab not on screen, a veil on the
 /// glass at rest, reads as one object held above any page rather than a see-through plate. The
 /// drop and the cancel settle back into the list in the same shape, so nothing jumps on the
 /// hand-over. The menu a long press opens lifts the same shape (docs/decisions.md, "The lifted tab").
@@ -155,14 +155,14 @@ extension TabStripViewController {
     }
 
     /// The strip's plate: 30 pt high in the middle of the 44 pt cell (`TabStripCell`). The strip
-    /// is drawn dark while private (`setPrivate`); its ground is then Night.
+    /// is drawn dark while private (`setPrivate`); its ground is then Pine.
     private func liftedTab(at indexPath: IndexPath) -> UIDragPreviewParameters? {
         guard let (bounds, traits) = TabDragPreview.cell(collectionView, indexPath) else { return nil }
         let plate = bounds.insetBy(dx: 0, dy: max(0, (bounds.height - Self.tabHeight) / 2))
         if (collectionView.cellForItem(at: indexPath) as? TabStripCell)?.showsOpaquePlate == true {
             return TabDragPreview.parameters(ringedPlate: plate)
         }
-        let ground = view.overrideUserInterfaceStyle == .dark ? Palette.night : Palette.background
+        let ground = view.overrideUserInterfaceStyle == .dark ? Palette.pine : Palette.background
         return TabDragPreview.parameters(plate: plate, ground: ground, traits: traits)
     }
 }

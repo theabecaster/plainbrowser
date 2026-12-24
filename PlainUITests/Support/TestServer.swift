@@ -46,7 +46,8 @@ import UIKit
 ///   when its link is tapped; the target shows "Paint <ms> fcp", from that tap to its own first
 ///   contentful paint (Paint Timing), both on the page's clock.
 /// - `/audio`: a looping audio track with Play Audio; its heading says "Audio playing".
-///   `/audio-tail` plays the clip's last four seconds once ("Audio ended").
+///   `/audio-tail` plays until the page leaves the screen, then the clip's last four seconds
+///   ("Audio ended").
 /// - `/video`, `/video-bare`, `/custom-player`, `/autoplay`: media pages (`mediaPage`) with
 ///   `/media-clip.mp4`: a video with controls and `playsinline`; one with neither (iPhone plays
 ///   it in the native player); a site's own player box that asks for fullscreen the way YouTube's
@@ -466,7 +467,8 @@ final class TestServer: @unchecked Sendable {
     /// The media pages: a heading that reports what happened (`mediaScript`), a tall block above
     /// the player so fullscreen starts from a scrolled page, and the player.
     private func mediaPage(
-        _ title: String, video: String, wrapped: Bool = false, autoplay: Bool = false, desktopPlayer: Bool? = nil
+        _ title: String, video: String, wrapped: Bool = false, autoplay: Bool = false, desktopPlayer: Bool? = nil,
+        top: String = ""
     ) -> String {
         let player = wrapped
             ? "<div id=\"player\" style=\"position:relative;background:#000\">\(video)</div>" : video
@@ -476,7 +478,7 @@ final class TestServer: @unchecked Sendable {
                 + (desktop ? "<script>window.desktopPlayer = true;</script>" : "")
         } ?? ""
         return html("Plain \(title)", """
-            <h1 id="state">Video</h1><p id="fe"></p><p id="pp"></p>\(site)
+            <h1 id="state">Video</h1><p id="fe"></p><p id="pp"></p>\(site)\(top)
             <div style="height:520px;background:linear-gradient(#8ab,#fda);border-radius:8px"></div>
             \(player)
             <p><button id="fs" style="\(Self.mediaButton)" onclick="fullscreen()">Go Fullscreen</button>\
@@ -594,6 +596,11 @@ final class TestServer: @unchecked Sendable {
             return ("200 OK", html("Plain Opener", "<h1>Opener Page</h1>"
                 + "<p><a id=\"newtab\" href=\"/b\" target=\"_blank\">Open B in a new tab</a></p>"
                 + "<p><a id=\"plain\" href=\"/long\">Read the long page</a></p>" + paragraphs.joined()))
+        case "/closes-itself-opener":
+            return ("200 OK", html("Plain Closing Opener", "<h1>Closing Opener</h1><p><a href=\"/closes-itself\" target=\"_blank\">Open it</a></p>"))
+        case "/closes-itself":
+            // `window.close()` some time after it shows (`PrivateLockTests`).
+            return ("200 OK", html("Plain Closing Page", "<h1>Closes Itself</h1><script>setTimeout(() => window.close(), 25000)</script>"))
         case "/b":
             return ("200 OK", html("Plain Test B", "<h1>Page B</h1>"))
         case "/key-count", "/tally":
@@ -1061,12 +1068,15 @@ final class TestServer: @unchecked Sendable {
                 + "<p><a id=\"back\" href=\"/paint-start\" style=\"display:block;font-size:32px;padding:48px 0\">Back to Paint Start</a></p>"
             return ("200 OK", html("Plain Paint Target", body + script))
         case "/audio-tail":
-            // The clip's last four seconds, once: it ends by itself, so it stops while the app is away.
+            // The clip, looping until the page leaves the screen, then its last four seconds: it ends
+            // while the app is away, however long the app took to leave.
             let script = "<script>const a = document.getElementById('a');"
                 + "a.onplaying = () => document.getElementById('state').textContent = 'Audio playing';"
-                + "a.onended = () => document.getElementById('state').textContent = 'Audio ended';</script>"
-            let body = "<h1 id=\"state\">Audio ready</h1><audio id=\"a\" src=\"/media-clip.mp4\" preload=\"auto\"></audio>"
-                + "<p><button style=\"font-size:20px;padding:10px 16px\" onclick=\"a.currentTime = 56; a.play()\">Play Audio</button></p>"
+                + "a.onended = () => document.getElementById('state').textContent = 'Audio ended';"
+                + "document.addEventListener('visibilitychange', () => {"
+                + " if (document.hidden) { a.loop = false; a.currentTime = 56; } });</script>"
+            let body = "<h1 id=\"state\">Audio ready</h1><audio id=\"a\" src=\"/media-clip.mp4\" loop preload=\"auto\"></audio>"
+                + "<p><button style=\"font-size:20px;padding:10px 16px\" onclick=\"a.play()\">Play Audio</button></p>"
             return ("200 OK", html("Plain Audio Tail", body + script))
         case "/audio":
             // A looping tone (the clip's sound) that keeps playing after the app leaves (Plain has
@@ -1096,8 +1106,9 @@ final class TestServer: @unchecked Sendable {
                 """, wrapped: true, desktopPlayer: !userAgent.contains("Mobile")))
         case "/autoplay":
             return ("200 OK", mediaPage("Autoplay", video: """
-                <video id="v" src="/media-clip.mp4" muted autoplay loop playsinline style="width:100%;display:block"></video>
-                """, autoplay: true))
+                <video id="v" src="/media-clip.mp4" muted autoplay loop playsinline style="width:100%;display:block"
+                onpause="document.getElementById('paused').textContent = 'Paused once'"></video>
+                """, autoplay: true, top: "<p id=\"paused\">Never paused</p>"))
         case "/big":
             return ("200 OK", Self.bigPage)
         case "/slow", "/held":

@@ -4,10 +4,11 @@ import DesignSystem
 import PerfSignposts
 import UIKit
 
-/// The gallery's floating bar: the gallery menu, the Private | Tabs switch, New Tab and Done, on
-/// one glass capsule. A control the state rules leave out is taken out of the row and the capsule
-/// fits the rest, centered (UX audit, 2026-11-27: a hidden-in-place More left the row
-/// off-centre). Text is capped at the pill's size; a long press shows the Large Content Viewer.
+/// The gallery's floating bar, in three pieces of glass: the gallery menu at the leading end, the
+/// Private | Tabs switch on the bar's middle, New Tab and Done at the trailing end. Every control
+/// has one place in every state (docs/decisions.md, "The switcher's bar stands still"): one the
+/// state rules leave out goes with its glass, and nothing else moves. Text is capped at the pill's
+/// size; a long press shows the Large Content Viewer.
 final class GalleryBottomBar: UIView {
     let menuButton = MenuReportingButton(type: .system)
     let modeSwitch = GalleryModeSwitch()
@@ -17,144 +18,219 @@ final class GalleryBottomBar: UIView {
     var showsPrivateButton = false {
         didSet {
             modeSwitch.isHidden = !showsPrivateButton
+            middle.isHidden = !showsPrivateButton
             setNeedsLayout()
         }
     }
-    private let glass = Glass.makeView(shape: .capsule, tint: Palette.glassTintOnPaper)
-    /// A paper ground under the glass, as the shell's bar has: over the dense grid (the Duo's
-    /// inner landscape) the cards' titles and close buttons showed through the clear glass.
-    private let scrim = ChromeScrim(
-        feather: FixedChoices.chromeGlowFeather, inset: FixedChoices.chromeGlowInset, opacity: FixedChoices.chromeGlowOpacity
-    )
-    /// Which of the optional controls are in the row (the private toggle follows
-    /// `showsPrivateButton`).
+
+    /// One piece of the bar: its glass, and the paper ground under it, as the shell's bar has: over
+    /// the dense grid (the Duo's inner landscape) the cards' titles and close buttons showed
+    /// through the clear glass.
+    private struct Piece {
+        let glass = Glass.makeView(shape: .capsule, tint: Palette.glassTintOnPaper)
+        let scrim = ChromeScrim(
+            feather: FixedChoices.chromeGlowFeather, inset: FixedChoices.chromeGlowInset, opacity: FixedChoices.chromeGlowOpacity
+        )
+
+        var isHidden: Bool {
+            get { glass.isHidden }
+            nonmutating set {
+                glass.isHidden = newValue
+                scrim.isHidden = newValue
+            }
+        }
+
+        func place(_ frame: CGRect) {
+            glass.frame = frame
+            scrim.frame = frame
+            scrim.shapes = [CGRect(origin: .zero, size: frame.size)]
+        }
+    }
+
+    private let leading = Piece()
+    private let middle = Piece()
+    private let trailing = Piece()
+    /// The trailing glass's place, for the tests.
+    var trailingFrame: CGRect { trailing.glass.frame }
+    /// The three pieces' glass is drawn as one surface; they stand too far apart to merge.
+    private let container = Glass.makeContainer(spacing: 0)
+    /// Holds all the bar draws.
+    private let stage = UIView()
+    /// Not drawn yet: an opening switcher's page moves first (`TabGalleryTransition`). Bringing the
+    /// glass on screen costs the main thread some milliseconds, and in the frame that starts the
+    /// zoom the page waited for a bar that is still clear then.
+    var isHeld: Bool {
+        get { stage.isHidden }
+        set { if stage.isHidden != newValue { stage.isHidden = newValue } }
+    }
+    /// Which of the optional controls show (the private toggle follows `showsPrivateButton`).
     private(set) var showsMenu = true
     private(set) var showsNewTab = true
     private(set) var showsDone = true
+    /// What the trailing glass is as wide as: what it holds, or held last while it fades out.
+    private var trailingHolds = (newTab: true, done: true)
 
     private static let height: CGFloat = 52
     private static let padding: CGFloat = 4
+    /// The leading piece: one target.
+    private static let leadingWidth = Metrics.tapTarget + padding * 2
+    /// The trailing piece with both of its targets.
+    private static let trailingWidth = Metrics.tapTarget * 2 + padding * 2
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        addSubview(scrim)
-        addSubview(glass)
-        // The pill's cap (AddressPill): past it the capsule would outgrow its row.
+        for piece in [leading, middle, trailing] {
+            stage.addSubview(piece.scrim)
+            container.contentView.addSubview(piece.glass)
+        }
+        stage.addSubview(container)
+        addSubview(stage)
+        // The pill's cap (AddressPill): past it the bar would outgrow its room.
         maximumContentSizeCategory = .extraExtraExtraLarge
         addInteraction(UILargeContentViewerInteraction())
 
-        let symbols = UIImage.SymbolConfiguration(textStyle: .body, scale: .large)
-        menuButton.setImage(UIImage(systemName: "ellipsis", withConfiguration: symbols), for: .normal)
+        menuButton.setImage(UIImage(systemName: "ellipsis"), for: .normal)
         menuButton.accessibilityLabel = String(localized: "More")
         menuButton.accessibilityIdentifier = "galleryMenu"
 
-        newTabButton.setImage(UIImage(systemName: "plus", withConfiguration: symbols.applying(UIImage.SymbolConfiguration(weight: .semibold))), for: .normal)
+        newTabButton.setImage(UIImage(systemName: "plus"), for: .normal)
         newTabButton.accessibilityLabel = String(localized: "New Tab")
         newTabButton.accessibilityIdentifier = "galleryNewTab"
 
-        var done = UIButton.Configuration.plain()
-        done.title = String(localized: "Done")
-        // Glass content draws text in the label color unless the button names its own.
-        done.baseForegroundColor = Palette.accentOnGlass
-        done.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { [weak doneButton] attributes in
-            var attributes = attributes
-            // The bar's capped size, not the app's: at the accessibility sizes "Done" read "D…".
-            // A long press shows it large.
-            attributes.font = UIFont.preferredFont(forTextStyle: .headline, compatibleWith: doneButton?.traitCollection)
-            return attributes
-        }
-        done.contentInsets = .init(top: 0, leading: Spacing.m, bottom: 0, trailing: Spacing.m)
-        done.titleLineBreakMode = .byTruncatingTail
-        doneButton.configuration = done
+        // The system's own Done: a check mark, still "Done" to VoiceOver and on a long press.
+        doneButton.setImage(UIImage(systemName: "checkmark"), for: .normal)
+        doneButton.accessibilityLabel = String(localized: "Done")
         doneButton.accessibilityIdentifier = "galleryDone"
-        for button in [menuButton, newTabButton, doneButton] { Pointer.highlight(button) }
-
-        modeSwitch.isHidden = true
 
         // The glyphs are the label color (white on the always-dark gallery), so they read as
         // active on the dark glass; Done keeps the accent as the bar's one main action.
-        for button in [menuButton, newTabButton] {
-            button.tintColor = Palette.textPrimary
-        }
+        for button in [menuButton, newTabButton] { button.tintColor = Palette.textPrimary }
         doneButton.tintColor = Palette.accentOnGlass
         for button in [menuButton, newTabButton, doneButton] {
+            Pointer.highlight(button)
             button.showsLargeContentViewer = true
             button.largeContentTitle = button.accessibilityLabel
-            glass.contentView.addSubview(button)
         }
-        glass.contentView.addSubview(modeSwitch)
-        doneButton.largeContentTitle = String(localized: "Done")
+        leading.glass.contentView.addSubview(menuButton)
+        middle.glass.contentView.addSubview(modeSwitch)
+        trailing.glass.contentView.addSubview(newTabButton)
+        trailing.glass.contentView.addSubview(doneButton)
+        modeSwitch.isHidden = true
+        middle.isHidden = true
+        applyGlyphSize()
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (bar: GalleryBottomBar, _) in bar.applyGlyphSize() }
     }
 
-    /// Puts the optional controls in or out of the row. Returns whether anything changed; the
-    /// caller lays the bar out again (animated or not, `animateRowChange`).
+    private var glyphSize: CGFloat = 0
+
+    /// The glyphs grow with the text as far as the page's bar's do (`ButtonBar`): past it "+" and
+    /// the check mark meet; a long press shows them large. A size, not a text style: the style's
+    /// symbols grew past the bar's cap.
+    private func applyGlyphSize() {
+        let scaled = UIFontMetrics(forTextStyle: .body).scaledValue(for: 17, compatibleWith: traitCollection)
+        let size = min(max(scaled.rounded(), 17), 21)
+        guard size != glyphSize else { return }
+        glyphSize = size
+        let weights: [(UIButton, UIImage.SymbolWeight)] = [(menuButton, .regular), (newTabButton, .semibold), (doneButton, .semibold)]
+        for (button, weight) in weights {
+            button.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(pointSize: size, weight: weight, scale: .large), forImageIn: .normal)
+        }
+    }
+
+    /// Puts the optional controls in or out of the bar. Returns whether anything changed; the
+    /// caller then shows it (animated or not, `animateRowChange`).
     @discardableResult
     func setShown(menu: Bool, newTab: Bool, done: Bool) -> Bool {
         guard menu != showsMenu || newTab != showsNewTab || done != showsDone else { return false }
         showsMenu = menu
         showsNewTab = newTab
         showsDone = done
+        if newTab || done { trailingHolds = (newTab, done) }
         return true
     }
 
-    /// After `setShown`: a control leaving fades where it stands, then the others glide to the
-    /// new centered row with a short spring as the capsule takes its new width (`layout` lays the
-    /// bar out in its parent); one arriving fades in at its place. Without `animated`, or when
-    /// `canAnimate` says a finger is on the gallery by the time the glide would start, everything
-    /// lands at once. A newer change takes over from wherever the last one was.
+    /// After `setShown`: a control leaving fades where it stands, its glass with it; then one
+    /// arriving fades in at its place, as the trailing glass takes the width of what it holds
+    /// (`layout` lays the bar out in its parent). Without `animated`, or when `canAnimate` says a
+    /// finger is on the gallery by then, everything lands at once. A newer change takes over from
+    /// wherever the last one was.
     func animateRowChange(animated: Bool, canAnimate: @escaping () -> Bool, layout: @escaping () -> Void) {
         rowGeneration += 1
         let generation = rowGeneration
         let buttons: [(UIButton, Bool)] = [(menuButton, showsMenu), (newTabButton, showsNewTab), (doneButton, showsDone)]
-        let land = {
+        let pieces: [(Piece, Bool)] = [(leading, showsMenu), (trailing, showsNewTab || showsDone)]
+        let land = { [weak self] in
+            guard let self else { return }
             for (button, shown) in buttons {
                 button.layer.removeAllAnimations()
                 button.isHidden = !shown
                 button.alpha = 1
             }
+            for (piece, shown) in pieces {
+                piece.isHidden = !shown
+                piece.glass.effect = glassEffect
+                piece.scrim.alpha = 1
+            }
+            setNeedsLayout()
             layout()
         }
         guard animated, window != nil, !Motion.prefersCrossfade else { return land() }
         let leaving = buttons.filter { !$0.1 && !$0.0.isHidden }.map(\.0)
         // Arriving: hidden ones, and any caught fading out by the change before this one.
         let arriving = buttons.filter { $0.1 && ($0.0.isHidden || $0.0.alpha < 1) }.map(\.0)
+        let leavingPieces = pieces.filter { !$0.1 && !$0.0.isHidden }.map(\.0)
+        let arrivingPieces = pieces.filter { $0.1 && ($0.0.isHidden || $0.0.glass.effect == nil) }.map(\.0)
         for button in arriving where button.isHidden {
             button.alpha = 0
             button.isHidden = false
         }
-        Motion.animate(Motion.quick, changes: { for button in leaving { button.alpha = 0 } }, completion: Motion.ensured(Motion.quickSpring) { [weak self] in
+        // At its place before it shows: it never slides in.
+        if trailing.isHidden { UIView.performWithoutAnimation { placePieces() } }
+        for piece in arrivingPieces where piece.isHidden {
+            piece.glass.effect = nil
+            piece.scrim.alpha = 0
+            piece.isHidden = false
+        }
+        Motion.animate(Motion.quick, changes: {
+            for button in leaving { button.alpha = 0 }
+            for piece in leavingPieces {
+                piece.glass.effect = nil
+                piece.scrim.alpha = 0
+            }
+        }, completion: Motion.ensured(Motion.quickSpring) { [weak self] in
             guard let self, generation == rowGeneration else { return }
             for button in leaving {
                 button.isHidden = true
                 button.alpha = 1
             }
+            for piece in leavingPieces { piece.isHidden = true }
         })
-        // The glide starts as the fade is mostly done, so nothing slides under a fading glyph.
+        // Starts as the fade is mostly done, so the glass never closes on a glyph still showing.
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.glideDelay) { [weak self] in
             guard let self, generation == rowGeneration else { return }
             guard canAnimate() else { return land() }
-            Motion.animate(Motion.barGlide, changes: layout)
-            Motion.animate(Motion.quick) { for button in arriving { button.alpha = 1 } }
+            Motion.animate(Motion.barGlide) {
+                self.setNeedsLayout()
+                layout()
+            }
+            Motion.animate(Motion.quick) {
+                for button in arriving { button.alpha = 1 }
+                for piece in arrivingPieces {
+                    piece.glass.effect = self.glassEffect
+                    piece.scrim.alpha = 1
+                }
+            }
         }
     }
 
     private var rowGeneration = 0
 
-    /// Only the controls in the row. A control taken out of it is hidden, yet stayed in the
-    /// accessibility tree inside the glass (a Done that VoiceOver and UI tests could still reach
-    /// in a list without the tab on screen, 2026-11-28), so the bar names its elements itself.
+    /// Only the controls that show. A control left out is hidden, yet stayed in the accessibility
+    /// tree inside the glass (a Done that VoiceOver and UI tests could still reach in a list
+    /// without the tab on screen, 2026-11-28), so the bar names its elements itself.
     override var accessibilityElements: [Any]? {
         get { [menuButton, modeSwitch, newTabButton, doneButton].filter { !$0.isHidden } }
         set {}
-    }
-
-    private func isShown(_ button: UIButton) -> Bool {
-        switch button {
-        case menuButton: showsMenu
-        case newTabButton: showsNewTab
-        case doneButton: showsDone
-        default: true
-        }
     }
 
     private static let glideDelay: TimeInterval = 0.1
@@ -162,91 +238,119 @@ final class GalleryBottomBar: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    /// Over the private list the bar is the private chrome's Pine, as the address bar is (design
+    /// review: the blue-grey glass read as borrowed from the regular list).
+    private var glassEffect: UIGlassEffect {
+        let effect = UIGlassEffect(style: .regular)
+        effect.tintColor = modeSwitch.isPrivate ? Palette.privateGlassTint : Palette.glassTintOnPaper
+        return effect
+    }
+
     /// The switch's side and counts. Returns whether its width may have changed.
     @discardableResult
     func setMode(isPrivate: Bool, regularCount: Int, privateCount: Int) -> Bool {
-        if isPrivate != modeSwitch.isPrivate {
-            // Over the private list the bar is the private chrome's Night, as the address bar is
-            // (design review: the blue-grey glass read as borrowed from the regular list).
-            let effect = UIGlassEffect(style: .regular)
-            effect.tintColor = isPrivate ? Palette.privateGlassTint : Palette.glassTintOnPaper
-            glass.effect = effect
-            scrim.isPrivate = isPrivate
-        }
+        let changesMode = isPrivate != modeSwitch.isPrivate
         let changed = modeSwitch.set(isPrivate: isPrivate, regularCount: regularCount, privateCount: privateCount)
+        if changesMode {
+            for piece in [leading, middle, trailing] {
+                // One fading away keeps fading; it takes the color when it comes back.
+                if piece.glass.effect != nil { piece.glass.effect = glassEffect }
+                piece.scrim.isPrivate = isPrivate
+            }
+        }
         if changed { setNeedsLayout() }
         return changed
     }
 
-    /// The controls in the row, in order, with their widths.
-    private func row(fitting size: CGSize) -> [(UIView, CGFloat)] {
-        var row: [(UIView, CGFloat)] = []
-        let side = Metrics.tapTarget
-        if showsMenu { row.append((menuButton, side)) }
-        if showsPrivateButton { row.append((modeSwitch, modeSwitch.sizeThatFits(size).width)) }
-        if showsNewTab { row.append((newTabButton, side)) }
-        if showsDone {
-            // At the largest text "Done" truncates rather than push the capsule off the screen.
-            let done = min(max(side, doneButton.sizeThatFits(size).width), Self.maxDoneWidth)
-            row.append((doneButton, done))
+    /// What gives way, in order, when the bar is wider than its room (large text, a narrow phone):
+    /// the counts, then the switch's text size. Where the switch still has no room on the bar's
+    /// middle beside New Tab and Done, it stands as near to it as they let it, in every state.
+    enum Form: Int, CaseIterable {
+        case counts, plain, small, plainAside, smallAside, smallestAside, tightestAside
+        var showsCounts: Bool { self == .counts }
+        /// The switch is on the bar's middle.
+        var isCentered: Bool { rawValue <= Form.small.rawValue }
+        /// The switch's own text; nil follows the person's.
+        var switchText: GalleryModeSwitch.SmallText? {
+            switch self {
+            case .counts, .plain, .plainAside: nil
+            case .small, .smallAside: GalleryModeSwitch.SmallText(size: .medium, inset: Spacing.s)
+            case .smallestAside: GalleryModeSwitch.SmallText(size: .extraSmall, inset: Spacing.s)
+            case .tightestAside: GalleryModeSwitch.SmallText(size: .extraSmall, inset: Spacing.xs)
+            }
         }
-        return row
     }
 
-    /// The space between two controls: the glyphs' usual gap, closer beside the switch, whose
-    /// capsule is its own edge.
-    private func gap(_ a: UIView, _ b: UIView) -> CGFloat {
-        a === modeSwitch || b === modeSwitch ? Spacing.s : Spacing.xl
+    private(set) var form = Form.counts {
+        didSet { if form != oldValue { setNeedsLayout() } }
+    }
+    /// The space between two pieces: at least so much that they stay apart, at most what reads as
+    /// one bar on a wide screen.
+    private static let gaps: ClosedRange<CGFloat> = Spacing.s...Spacing.m
+
+    /// The switch's piece in `form`; the width counts a two-digit number on each side, so no count
+    /// moves anything.
+    private func middleWidth(_ form: Form) -> CGFloat {
+        guard showsPrivateButton else { return 0 }
+        return modeSwitch.fittingWidth(showingCounts: form.showsCounts, text: form.switchText) + Self.padding * 2
     }
 
-    private func width(of row: [(UIView, CGFloat)]) -> CGFloat {
-        var width = Self.padding * 2 + row.reduce(0) { $0 + $1.1 }
-        for index in row.indices.dropFirst() { width += gap(row[index - 1].0, row[index].0) }
-        return width
+    /// The bar's width in `form`, every control counted whether or not it shows.
+    private func width(_ form: Form, gap: CGFloat) -> CGFloat {
+        let middle = middleWidth(form)
+        guard showsPrivateButton else { return Self.leadingWidth + gap + Self.trailingWidth }
+        return form.isCentered
+            ? middle + (gap + Self.trailingWidth) * 2
+            : Self.leadingWidth + gap + middle + gap + Self.trailingWidth
     }
 
-    /// Fits the bar into `width`: the switch drops its counts before the bar outgrows the screen
-    /// (the Duo's outer screen, the largest text). Measured first; the switch changes only when
-    /// the answer does. Returns the bar's size.
+    /// Fits the bar into `width` and returns its size, the same in every state. Measured first; the
+    /// switch changes only when the answer does.
     func fit(width available: CGFloat) -> CGSize {
-        let size = CGSize(width: available, height: Self.height)
-        if showsPrivateButton {
-            let counted = modeSwitch.fittingWidth(showingCounts: true)
-            let withCounts = row(fitting: size).map { $0.0 === modeSwitch ? ($0.0, counted) : $0 }
-            let fits = width(of: withCounts) <= available
-            if modeSwitch.showsCounts != fits { modeSwitch.showsCounts = fits }
-        }
-        return sizeThatFits(size)
+        let next = Form.allCases.first { width($0, gap: Self.gaps.lowerBound) <= available } ?? .tightestAside
+        form = next
+        if modeSwitch.showsCounts != next.showsCounts { modeSwitch.showsCounts = next.showsCounts }
+        if modeSwitch.smallText != next.switchText { modeSwitch.smallText = next.switchText }
+        return CGSize(width: min(available, width(next, gap: Self.gaps.upperBound)), height: Self.height)
     }
 
     override func sizeThatFits(_ size: CGSize) -> CGSize {
-        CGSize(width: max(width(of: row(fitting: size)), Self.height), height: Self.height)
+        CGSize(width: width(form, gap: Self.gaps.upperBound), height: Self.height)
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        glass.frame = bounds
-        scrim.frame = bounds
-        scrim.shapes = [bounds]
-        let side = Metrics.tapTarget
-        let y = ((bounds.height - side) / 2).rounded()
-        var x = Self.padding
-        var previous: UIView?
-        for (view, width) in row(fitting: bounds.size) {
-            if let previous { x += gap(previous, view) }
-            view.frame = CGRect(x: x, y: y, width: width, height: side)
-            x += width
-            previous = view
-        }
+        stage.frame = bounds
+        container.frame = bounds
+        placePieces()
     }
 
-    /// "Done" never takes more than this, in points.
-    private static let maxDoneWidth: CGFloat = 120
+    /// Every control at its one place; the trailing glass is as wide as what it holds.
+    private func placePieces() {
+        let side = Metrics.tapTarget, padding = Self.padding
+        let trailingX = bounds.width - Self.trailingWidth
+        leading.place(CGRect(x: 0, y: 0, width: Self.leadingWidth, height: bounds.height))
+        let y = ((bounds.height - side) / 2).rounded()
+        menuButton.frame = CGRect(x: padding, y: y, width: side, height: side)
+
+        let width = middleWidth(form)
+        let centered = (bounds.width - width) / 2
+        // Aside: the room that is left goes to both of its gaps alike.
+        let aside = (Self.leadingWidth + trailingX - width) / 2
+        middle.place(CGRect(x: form.isCentered ? centered : aside, y: 0, width: width, height: bounds.height))
+        modeSwitch.frame = CGRect(x: padding, y: y, width: max(0, width - padding * 2), height: side)
+
+        let start = trailingHolds.newTab ? 0 : side
+        let end = trailingHolds.done ? Self.trailingWidth : Self.trailingWidth - side
+        trailing.place(CGRect(x: trailingX + start, y: 0, width: end - start, height: bounds.height))
+        newTabButton.frame = CGRect(x: padding - start, y: y, width: side, height: side)
+        doneButton.frame = CGRect(x: padding + side - start, y: y, width: side, height: side)
+    }
 }
 
 /// The switcher's two lists as one two-state control, Safari's "Private | N Tabs": Private on the
 /// leading side (Safari's order), each side named, with its count. The side shown sits on a
-/// filled capsule: Horizon for Private, light for Tabs, so the mode reads from across the room and
+/// filled capsule: Pine's ink for Private, light for Tabs, so the mode reads from across the room and
 /// the way back is the other word, one tap away (owner, 2026-11-27: "confusing how to turn off
 /// private mode"; NN/g: name the modes, show the active one, keep the exit labelled).
 ///
@@ -268,10 +372,31 @@ final class GalleryModeSwitch: UIView {
     var showsCounts = true {
         didSet { if showsCounts != oldValue { applyTitles() } }
     }
+    struct SmallText: Equatable {
+        let size: UIContentSizeCategory
+        /// The space beside each word.
+        let inset: CGFloat
+    }
+
+    /// A text size of the bar's choosing, with closer sides: its last way to stay on a narrow
+    /// screen. Nil follows the person's.
+    var smallText: SmallText? {
+        didSet {
+            guard smallText != oldValue else { return }
+            applyTitles()
+            setNeedsLayout()
+        }
+    }
     /// A side was tapped: true for Private.
     var onSelect: (Bool) -> Void = { _ in }
 
-    private let sideInset: CGFloat = 12
+    /// The two sides' words.
+    var words = (private: GalleryModeSwitch.privateTitle, tabs: String(localized: "Tabs")) {
+        didSet { applyTitles() }
+    }
+
+    /// Leaves the switch 8 pt of space to "+" on an iPhone 17, with its counts.
+    private let sideInset: CGFloat = 7
     private let minSide: CGFloat = 64
     private let textStyle: UIFont.TextStyle = .subheadline
 
@@ -294,7 +419,7 @@ final class GalleryModeSwitch: UIView {
         tabsSide.accessibilityIdentifier = "galleryRegular"
         tabsSide.accessibilityLabel = String(localized: "Tabs")
         tabsSide.largeContentTitle = String(localized: "Tabs")
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitUserInterfaceStyle.self]) {
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitUserInterfaceStyle.self, PrivateLook.self]) {
             (view: GalleryModeSwitch, _) in view.applyTitles()
         }
         applyTitles()
@@ -317,20 +442,21 @@ final class GalleryModeSwitch: UIView {
         return (fittingWidth(showingCounts: showsCounts), fittingWidth(showingCounts: true)) != before
     }
 
-    /// The text of a side: ink on the filled capsule (Horizon, or the light Tabs one), light on
+    /// The text of a side: ink on the filled capsule (Pine's ink, or the light Tabs one), light on
     /// the gallery's dark glass.
     private func textColor(selected: Bool, privateSide isPrivateSide: Bool) -> UIColor {
         if selected { return isPrivateSide ? Palette.privateSelectionInk : Palette.galleryModeInk }
         return .white
     }
 
-    private func title(privateSide isPrivateSide: Bool, showingCounts: Bool) -> NSAttributedString {
-        let font = UIFont.preferredFont(forTextStyle: textStyle, compatibleWith: traitCollection)
+    private func title(privateSide isPrivateSide: Bool, showingCounts: Bool, count: Int, text: UIContentSizeCategory?) -> NSAttributedString {
+        let font = UIFont.preferredFont(
+            forTextStyle: textStyle, compatibleWith: text.map { UITraitCollection(preferredContentSizeCategory: $0) } ?? traitCollection
+        )
         let selected = isPrivateSide == isPrivate
-        let count = isPrivateSide ? counts.private : counts.regular
         let color = textColor(selected: selected, privateSide: isPrivateSide).resolvedColor(with: traitCollection)
         let title = NSMutableAttributedString(
-            string: isPrivateSide ? Self.privateTitle : String(localized: "Tabs"),
+            string: isPrivateSide ? words.private : words.tabs,
             attributes: [.font: font.withWeight(.semibold), .foregroundColor: color]
         )
         if showingCounts, count > 0 {
@@ -345,29 +471,30 @@ final class GalleryModeSwitch: UIView {
     private func applyTitles() {
         for (button, isPrivateSide) in [(privateSide, true), (tabsSide, false)] {
             let count = isPrivateSide ? counts.private : counts.regular
-            button.setAttributedTitle(title(privateSide: isPrivateSide, showingCounts: showsCounts), for: .normal)
+            button.setAttributedTitle(title(privateSide: isPrivateSide, showingCounts: showsCounts, count: count, text: smallText?.size), for: .normal)
             button.accessibilityValue = String(localized: "\(count) tabs")
             button.accessibilityTraits = isPrivateSide == isPrivate ? [.button, .selected] : .button
         }
         thumb.backgroundColor = isPrivate ? Palette.privateSelection : Palette.galleryModeLight
     }
 
-    private func sideWidth(_ title: NSAttributedString) -> CGFloat {
-        max(minSide, ceil(title.size().width) + sideInset * 2)
-    }
-
-    private func sideWidth(_ button: UIButton) -> CGFloat {
-        sideWidth(button.attributedTitle(for: .normal) ?? NSAttributedString())
+    /// A side's width, with room for a two-digit count whatever it is now, so a tab opened or
+    /// closed moves nothing: only the label inside grows.
+    private func sideWidth(privateSide isPrivateSide: Bool, showingCounts: Bool, text: SmallText?) -> CGFloat {
+        let count = max(88, isPrivateSide ? counts.private : counts.regular)
+        let title = title(privateSide: isPrivateSide, showingCounts: showingCounts, count: count, text: text?.size)
+        let width = ceil(title.size().width) + (text?.inset ?? sideInset) * 2
+        return max(text == nil ? minSide : Metrics.tapTarget, width)
     }
 
     /// The switch's width with or without the counts, measured without changing what it shows.
-    func fittingWidth(showingCounts: Bool) -> CGFloat {
-        sideWidth(title(privateSide: true, showingCounts: showingCounts))
-            + sideWidth(title(privateSide: false, showingCounts: showingCounts))
+    func fittingWidth(showingCounts: Bool, text: SmallText? = nil) -> CGFloat {
+        sideWidth(privateSide: true, showingCounts: showingCounts, text: text)
+            + sideWidth(privateSide: false, showingCounts: showingCounts, text: text)
     }
 
     override func sizeThatFits(_ size: CGSize) -> CGSize {
-        CGSize(width: sideWidth(privateSide) + sideWidth(tabsSide), height: Metrics.tapTarget)
+        CGSize(width: fittingWidth(showingCounts: showsCounts, text: smallText), height: Metrics.tapTarget)
     }
 
     /// The filled capsule's height: the gallery's bar less a hair.
@@ -375,7 +502,7 @@ final class GalleryModeSwitch: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let privateWidth = sideWidth(privateSide)
+        let privateWidth = sideWidth(privateSide: true, showingCounts: showsCounts, text: smallText)
         // Private leads: on the right in a right-to-left language.
         let rightToLeft = effectiveUserInterfaceLayoutDirection == .rightToLeft
         let tabsWidth = max(0, bounds.width - privateWidth)
@@ -444,223 +571,6 @@ final class GalleryPageDots: UIView {
     }
 }
 
-/// "Reopen Tab", shown only after a close and gone a few seconds later (docs/ui-reference.md).
-final class ReopenToast: UIView {
-    let button = UIButton(type: .system)
-    private let glass = Glass.makeView(shape: .capsule, interactive: true, tint: Palette.glassTintOnPaper)
-    private var hideTask: Task<Void, Never>?
-    private(set) var isShowing = false
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        addSubview(glass)
-        var configuration = UIButton.Configuration.plain()
-        configuration.title = String(localized: "Reopen Tab")
-        configuration.image = UIImage(systemName: "arrow.uturn.backward")
-        configuration.imagePadding = Spacing.s
-        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .subheadline, scale: .medium)
-        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
-            var attributes = attributes
-            attributes.font = UIFont.preferredFont(forTextStyle: .subheadline).withWeight(.semibold)
-            return attributes
-        }
-        configuration.contentInsets = .init(top: 0, leading: Spacing.l, bottom: 0, trailing: Spacing.l)
-        configuration.baseForegroundColor = Palette.accentOnGlass
-        button.configuration = configuration
-        button.tintColor = Palette.accentOnGlass
-        button.accessibilityIdentifier = "reopenTab"
-        glass.contentView.addSubview(button)
-        alpha = 0
-        isHidden = true
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func sizeThatFits(_ size: CGSize) -> CGSize {
-        let fit = button.sizeThatFits(size)
-        return CGSize(width: ceil(fit.width), height: Metrics.tapTarget)
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        glass.frame = bounds
-        button.frame = bounds
-    }
-
-    /// Shows the toast, or keeps it up a little longer after another close. `count`, the tabs its
-    /// close took, names what comes back: "Reopen Tab", "Reopen 7 Tabs" (Close Other Tabs).
-    func show(animated: Bool, count: Int = 1) {
-        let title = CloseOthersWording.reopen(count: count)
-        if button.configuration?.title != title {
-            button.configuration?.title = title
-            superview?.setNeedsLayout()
-        }
-        hideTask?.cancel()
-        hideTask = Task { [weak self] in
-            try? await Task.sleep(for: FixedChoices.toastDuration)
-            guard !Task.isCancelled else { return }
-            self?.hide(animated: true)
-        }
-        guard !isShowing else { return }
-        isShowing = true
-        isHidden = false
-        UIAccessibility.post(notification: .announcement, argument: count == 1 ? String(localized: "Tab closed") : String(localized: "Tabs closed"))
-        if animated, !Motion.prefersCrossfade { transform = CGAffineTransform(translationX: 0, y: 12) }
-        let changes = {
-            self.alpha = 1
-            self.transform = .identity
-        }
-        if animated {
-            Motion.animate(Motion.reflow, changes: changes)
-        } else {
-            changes()
-        }
-    }
-
-    func hide(animated: Bool) {
-        hideTask?.cancel()
-        hideTask = nil
-        guard isShowing else { return }
-        isShowing = false
-        let finish = { [weak self] in
-            guard let self, !isShowing else { return }
-            isHidden = true
-        }
-        guard animated else {
-            alpha = 0
-            finish()
-            return
-        }
-        Motion.animate(Motion.quick, changes: {
-            self.alpha = 0
-            if !Motion.prefersCrossfade { self.transform = CGAffineTransform(translationX: 0, y: 8) }
-        }, completion: Motion.ensured(Motion.quickSpring, finish))
-    }
-}
-
-/// "3 tabs archived · Show", once after an archive pass moved tabs of the shown list (D5 of
-/// docs/research/tab-model-2026-11-30.md; docs/state-rules.md, "Toasts"). The Reopen toast's
-/// capsule and place; it goes by itself after `FixedChoices.archiveNoticeDuration`, with Show,
-/// a swipe down on it, or any action in the switcher but a scroll.
-final class ArchiveNotice: UIView {
-    let button = UIButton(type: .system)
-    private let label = UILabel()
-    private let glass = Glass.makeView(shape: .capsule, interactive: true, tint: Palette.glassTintOnPaper)
-    private var hideTask: Task<Void, Never>?
-    private(set) var isShowing = false
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        addSubview(glass)
-        label.font = UIFont.preferredFont(forTextStyle: .subheadline)
-        label.adjustsFontForContentSizeCategory = true
-        label.textColor = Palette.textPrimary
-        label.lineBreakMode = .byTruncatingTail
-        glass.contentView.addSubview(label)
-        var configuration = UIButton.Configuration.plain()
-        configuration.title = String(localized: "Show")
-        configuration.baseForegroundColor = Palette.accentOnGlass
-        configuration.contentInsets = .init(top: 0, leading: Spacing.s, bottom: 0, trailing: Spacing.s)
-        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
-            var attributes = attributes
-            attributes.font = UIFont.preferredFont(forTextStyle: .subheadline).withWeight(.semibold)
-            return attributes
-        }
-        button.configuration = configuration
-        button.accessibilityIdentifier = "archiveNotice.show"
-        button.accessibilityLabel = String(localized: "Show Archived Tabs")
-        glass.contentView.addSubview(button)
-        let swipe = UISwipeGestureRecognizer(target: self, action: #selector(swipedDown))
-        swipe.direction = .down
-        addGestureRecognizer(swipe)
-        accessibilityIdentifier = "archiveNotice"
-        label.accessibilityIdentifier = "archiveNotice.text"
-        alpha = 0
-        isHidden = true
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    /// The message for `count` archived tabs.
-    static func message(count: Int) -> String {
-        String(localized: "\(count) tabs archived")
-    }
-
-    override func sizeThatFits(_ size: CGSize) -> CGSize {
-        let text = label.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: Metrics.tapTarget))
-        let width = Spacing.l + ceil(text.width) + Spacing.xs + ceil(button.sizeThatFits(size).width) + Spacing.xs
-        return CGSize(width: min(width, size.width), height: Metrics.tapTarget)
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        glass.frame = bounds
-        let buttonWidth = ceil(button.sizeThatFits(bounds.size).width)
-        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
-        let buttonX = rtl ? Spacing.xs : bounds.width - Spacing.xs - buttonWidth
-        button.frame = CGRect(x: buttonX, y: 0, width: buttonWidth, height: bounds.height)
-        let labelWidth = max(0, bounds.width - Spacing.l - Spacing.xs * 2 - buttonWidth)
-        label.frame = CGRect(x: rtl ? bounds.width - Spacing.l - labelWidth : Spacing.l, y: 0, width: labelWidth, height: bounds.height)
-    }
-
-    /// Shows "`count` tabs archived". Not animated as the switcher opens: it arrives with the bar.
-    func show(count: Int, animated: Bool) {
-        label.text = Self.message(count: count)
-        setNeedsLayout()
-        hideTask?.cancel()
-        hideTask = Task { [weak self] in
-            try? await Task.sleep(for: FixedChoices.archiveNoticeDuration)
-            guard !Task.isCancelled else { return }
-            self?.hide(animated: true)
-        }
-        guard !isShowing else { return }
-        isShowing = true
-        isHidden = false
-        UIAccessibility.post(notification: .announcement, argument: label.text)
-        guard animated else {
-            alpha = 1
-            transform = .identity
-            return
-        }
-        if !Motion.prefersCrossfade { transform = CGAffineTransform(translationX: 0, y: 12) }
-        Motion.animate(Motion.reflow) {
-            self.alpha = 1
-            self.transform = .identity
-        }
-    }
-
-    func hide(animated: Bool) {
-        hideTask?.cancel()
-        hideTask = nil
-        let wasShowing = isShowing
-        isShowing = false
-        let finish = { [weak self] in
-            guard let self, !isShowing else { return }
-            isHidden = true
-        }
-        // Not animated: gone now, even mid-way through an animated hide (the switcher opening
-        // again must never find one half gone).
-        guard animated else {
-            layer.removeAllAnimations()
-            alpha = 0
-            finish()
-            return
-        }
-        guard wasShowing else { return }
-        Motion.animate(Motion.quick, changes: {
-            self.alpha = 0
-            if !Motion.prefersCrossfade { self.transform = CGAffineTransform(translationX: 0, y: 8) }
-        }, completion: Motion.ensured(Motion.quickSpring, finish))
-    }
-
-    @objc private func swipedDown() {
-        Signposts.signposter.emitEvent(Signposts.archiveNotice, "dismissed")
-        hide(animated: true)
-    }
-}
-
 /// Shown only when the gallery opens with no tabs. After the last tab closes, the shell goes
 /// straight to the search field instead (docs/ui-reference.md).
 final class GalleryEmptyView: UIView {
@@ -685,6 +595,7 @@ final class GalleryEmptyView: UIView {
         var configuration = UIButton.Configuration.filled()
         configuration.title = String(localized: "New Tab")
         configuration.baseBackgroundColor = Palette.accent
+        configuration.baseForegroundColor = Palette.onAccent
         configuration.cornerStyle = .capsule
         configuration.contentInsets = .init(top: Spacing.m, leading: Spacing.xl, bottom: Spacing.m, trailing: Spacing.xl)
         button.configuration = configuration
@@ -697,6 +608,7 @@ final class GalleryEmptyView: UIView {
 
     /// The sentence and button for regular or private tabs.
     func setPrivate(_ isPrivate: Bool) {
+        mark.isPrivate = isPrivate
         label.text = isPrivate
             ? String(localized: "Private tabs show up here, and Plain keeps no history of them.")
             : String(localized: "Your open tabs show up here.")
@@ -746,12 +658,17 @@ extension UIFont {
 /// own (the Page Appearance offer) waits while the menu is open: the switcher's More and profile
 /// menus.
 final class MenuReportingButton: UIButton {
+    /// The menu is gone, its choice made.
+    var onMenuGone: (() -> Void)?
+    private(set) var isMenuOpen = false
+
     override func contextMenuInteraction(
         _ interaction: UIContextMenuInteraction, willDisplayMenuFor configuration: UIContextMenuConfiguration,
         animator: (any UIContextMenuInteractionAnimating)?
     ) {
         super.contextMenuInteraction(interaction, willDisplayMenuFor: configuration, animator: animator)
         MenuPresence.opened(configuration)
+        isMenuOpen = true
     }
 
     override func contextMenuInteraction(
@@ -760,6 +677,9 @@ final class MenuReportingButton: UIButton {
     ) {
         super.contextMenuInteraction(interaction, willEndFor: configuration, animator: animator)
         MenuPresence.ended(configuration, after: animator)
+        isMenuOpen = false
+        guard let animator else { onMenuGone?(); return }
+        animator.addCompletion { MainActor.assumeIsolated { self.onMenuGone?() } }
     }
 }
 #endif

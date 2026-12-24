@@ -279,7 +279,7 @@ struct TeamReportEditor: View {
                 .paperRows()
             }
             .listStyle(.insetGrouped)
-            .paperSheet()
+            .paperList()
             .navigationTitle(TeamWording.reportTitle)
             .sheetTitle(TeamWording.reportTitle) {
                 Button("Cancel") { done(nil, nil) }

@@ -28,6 +28,24 @@ extension BrowserViewController {
         applyVerticalBarPageColor()
     }
 
+    /// The system's capsule in the column, dark while the column is Pine: light glyphs on dark glass, as
+    /// the pill beside it. Left to itself it takes the app's style, and by day it stood pale on Pine with
+    /// black glyphs. Regular while Messages fills the window: its paper is over the column.
+    /// The bar is drawn beside the toolbar, not in it, and hears neither the toolbar's style nor its
+    /// appearances (iOS 27.2). Plain's own Messages button stands in it, so the bar is the last view
+    /// above that button that does not hold the page too. Not found, the capsule keeps the app's style.
+    /// Called in the same step as the column's ground (`setChromeLook`), as Messages comes and goes,
+    /// and as the button joins a bar (a fold, a bar with room again).
+    func updateVerticalBarStyle() {
+        if let button = barItems[.messages]?.customView, let window = view.window, button.window === window {
+            let above = sequence(first: button) { $0.superview }
+            verticalBarContainer = above.prefix { !self.view.isDescendant(of: $0) }.reversed().first
+        }
+        let style: UIUserInterfaceStyle = pill.isPrivateTint && !isMessagesSurfaceOpen ? .dark : .unspecified
+        guard let bar = verticalBarContainer, bar.overrideUserInterfaceStyle != style else { return }
+        bar.overrideUserInterfaceStyle = style
+    }
+
     /// The start screen's wash under the column, where the start screen shows beside it (not
     /// under the switcher). Called with the ground and on each layout of the column.
     func updateVerticalBarWash() {
@@ -46,10 +64,10 @@ extension BrowserViewController {
         return engineUI.reader.webView ?? session.pool.webView(for: tab)
     }
 
-    /// The page's edge color, else the private start screen's Night where it shows beside the
+    /// The page's edge color, else the private start screen's Pine where it shows beside the
     /// column: the column meets either through the seam's short ramp. A page's is faint; the
-    /// start screen's starts at all of its Night (`verticalBarStartSeamBleed`), so its Night and
-    /// the column's lifted Night meet without a hard vertical line.
+    /// start screen's starts at all of its Pine (`verticalBarStartSeamBleed`), so its Pine and
+    /// the column's lifted Pine meet without a hard vertical line.
     private func applyVerticalBarPageColor() {
         let start = tabsUI.start
         let startBeside = !isShowingGallery && !start.isHidden && start.window != nil

@@ -338,7 +338,7 @@ final class PlainTeamTests: XCTestCase {
         XCTAssertFalse(app.buttons["team.ai.allow"].firstMatch.exists, "the card folded")
         // The card is not shown again.
         ask("and where is my history", in: app)
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Search History")).firstMatch
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Type in Search")).firstMatch
             .waitFor(timeout: 8), "the second answer")
         XCTAssertFalse(element("team.ai.title", in: app).exists, "no second card")
         shot("team-ai-allowed")

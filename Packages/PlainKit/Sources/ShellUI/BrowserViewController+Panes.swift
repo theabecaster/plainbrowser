@@ -72,8 +72,10 @@ final class DuoUIState {
     var statusCornerSource = "none"
     var lastStatusReading: StatusZoneReading?
     /// Page tabs of the shown mode in the window, kept as tabs change: the strip shows from the
-    /// second.
-    var pageTabCount = 0
+    /// first. 1 until the saved tabs are in, so the row does not arrive after the launch.
+    var pageTabCount = 1
+    /// The saved tabs were in at the last count.
+    var hasCountedTabs = false
     /// The mode `pageTabCount` was counted in: a change of it fades the list in or out in place.
     var pageTabCountIsPrivate = false
     /// The lists (a profile's regular tabs by its id, the private tabs by nil) that have shown in
@@ -282,6 +284,7 @@ extension BrowserViewController {
         }
         guard layout != previous || shown != panes.shown else { return }
         duo.layout = layout
+        updateWhichMessagesShows()
         // Messages moves between its full-screen surface and the side pane with the window's
         // width (a fold, an unfold), after this layout pass.
         if layout.sidePaneAvailable != previous?.sidePaneAvailable {
@@ -336,7 +339,16 @@ extension BrowserViewController {
             updateButtons()
         }
         // The side pane left the screen with the layout (a fold to the outer screen).
-        if previous?.sidePaneColumn != nil, layout.sidePaneColumn == nil { sidePaneUI.controller?.paneWillHide() }
+        if previous?.sidePaneColumn != nil, layout.sidePaneColumn == nil {
+            sidePaneUI.controller?.paneWillHide(underSwitcher: isShowingGallery)
+        }
+        // It is back with the layout (an unfold) on the section it had, which it does not show
+        // anew: that section reads the page that shows now. An opening pane does this at its rest.
+        if let previous, !previous.sidePaneAvailable, layout.sidePaneColumn != nil {
+            sidePaneUI.controller?.pageDidChange()
+        }
+        // A pane or a sidebar that a new size brought beside the page under the switcher at rest.
+        if isShowingGallery, chromeGlass.isHidden { placeSwitcherGround(1) }
     }
 
     /// Puts the chrome's lane at `lane`, touching only the constants that differ.
@@ -619,8 +631,7 @@ extension BrowserViewController {
         let focused = session.tabs.focusedPane
         Signposts.signposter.emitEvent(Signposts.paneFocus, "\(focused)")
         updatePaneLooks()
-        duo.sidebar?.reloadTabs()
-        duo.strip?.reloadTabs()
+        reloadTabLists()
         view.setNeedsLayout()
         Motion.animate(Motion.even(Motion.urlFocusSpring), changes: { self.view.layoutIfNeeded() })
         expandChrome(animated: true)
@@ -916,6 +927,7 @@ extension BrowserViewController {
         keepTurnAnchors()
         session.pool.panesDidChange()
         tabsUI.swipe.resumeQueuedSteps()
+        showWaitingMicrophone()
     }
 }
 

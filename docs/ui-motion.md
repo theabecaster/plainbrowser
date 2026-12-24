@@ -42,7 +42,7 @@ only one screen uses may stay a literal; when a second screen needs it, it moves
 
 | Meaning | Glyph | Symbol |
 |---|---|---|
-| Private browsing (action / state / leave) | `privateBrowsing`, `privateMark`, `leavePrivate` | `hand.raised`, `hand.raised.fill`, `hand.raised.slash` |
+| Private browsing (action / state / leave) | `privateBrowsing`, `privateMark`, `leavePrivate` | `plain.private`, `plain.private.fill`, `plain.private.leave` (Plain's own: the P with its eye closed; open to leave) |
 | Reply / replying (the composer's line) | `reply` | `arrowshape.turn.up.left` (`.fill` on the line) |
 | Copy, Copy Link, Share | `copy`, `copyLink`, `share` | `doc.on.doc`, `link`, `square.and.arrow.up` |
 | Save, Files | `save`, `files` | `square.and.arrow.down`, `folder` |
@@ -84,7 +84,9 @@ Rules:
 - **In Messages, clock means waiting to send and Coral means did not send.** No other delivery
   or status mark uses them. (History's clock and the progress bar's Coral tip are outside
   Messages and stay.)
-- **The hand is private browsing.** Never Block, never a content blocker.
+- **The P with a closed eye is private browsing** ("Plain isn't looking"). Never Block, never a content
+  blocker, never Hide. Plain's own symbols start with `plain.` and are drawn by
+  `Brand/tools/gen_private_symbol.swift`; load any symbol kept as a name with `UIImage(symbol:)`.
 
 ### 2.2 Sizes and weights
 
@@ -106,7 +108,7 @@ plates.
 - Weight follows the text. Only header controls, disclosure chevrons and plates go to
   semibold; nothing goes bold except a plate glyph at 12 pt or under (a tab card's ×).
 - **Rendering:** monochrome, tinted by role: accent for actions and row symbols, secondary ink
-  for status, Coral for failure, Horizon for private. Hierarchical only for a filled circle
+  for status, Coral for failure, Pine's ink for private. Hierarchical only for a filled circle
   button (`submit`, `dismiss`), so the circle reads lighter than its arrow. Palette only for
   `checked` sitting on a picture or an avatar (a white check on accent, as Photos does), so it
   reads on any image. Never multicolor.
@@ -149,6 +151,8 @@ kind fits, add one here with a reason, and a test in `MotionKindsTests` for the 
 |---|---|---|---|
 | Small state change: a highlight, an armed mark, a symbol's tint, a line under a field | `Motion.quick` | snappy 0.15 s | Answers in the next frames; too short to watch |
 | Selection pill or segment moving | `Motion.selection` | spring 0.32 s, bounce 0 (`content`'s) | A tap, not a flick; the leaving word fades in `selectionLabelOut` (0.06 s), the arriving one from `selectionLabelInDelay` (0.2 s, the pill nearly its width) over `selectionLabelIn` (0.12 s) |
+| A transfer's bar (`ProgressBar` with a track, no creep) | `Motion.quickSpring` for each step, `Motion.crossfadeDuration` for its end | the bar fills, then fades as the word fades in | The render server draws it; a step is a transform, never a layout. The same under Reduce Motion |
+| An upload's row closing above a newer message | `Motion.contentSpring` | spring 0.32 s, bounce 0 | What is looked at stays still; a crossfade under Reduce Motion |
 | A selection mark in a list (the strip's Lagoon ring, a checkmark) | `Motion.quick` + `.replace` | snappy 0.15 s | Nothing slides; the mark fades out on one and in on the other |
 | Content changing size or place in a screen: a message arriving, a card folding to a line, a section opening | `Motion.content` | spring 0.32 s, bounce 0 | Nothing threw it; the length Messages already used three times |
 | A new message rising from the composer | `Motion.content` + `Motion.rowRise` | 18 pt | Reads as coming from the field |
@@ -162,6 +166,8 @@ kind fits, add one here with a reason, and a test in `MotionKindsTests` for the 
 | A group member's seen face moving to the newer message they read / a face arriving or leaving | `Motion.content` (a copy glides from the old place to the new over the history, the real face waits hidden under it) / `Motion.crossfadeDuration` fade in place | spring 0.32 s; 0.2 s | The person moved on, so their face travels; one that comes from off screen or goes has no path to show. Reduce Motion: the history crossfades, nothing glides |
 | Reflowing many items (cards, Nearby's list) | `Motion.reflow` | snappy 0.3 s | The existing reflow |
 | A part opening in place in a form | `Motion.reveal` | spring 0.36 s, bounce 0 | Field and keyboard arrive together |
+| The composer's tray opening with picked items | `Motion.revealSpring` (`animate(spring:)`) | the same curve, drawn by the render server | The keyboard may come up in the same moment; a SwiftUI animation held the composer under it until both ended. The tray fades in with the move, so its places never stand over the last picture |
+| "Sent" where the sending bar ran | The bar fills on `quickSpring` and fades over `crossfadeDuration`; the word fades in from the middle of that fade | about 0.25 s, then 0.2 s each | The bar would strike through the word |
 | A screen rising over the page (Messages, a page from under the pane) | `Motion.surfaceArrive` | spring 0.38 s, bounce 0 | Covers the whole window: a touch longer than a sheet |
 | That screen going | `Motion.surfaceLeave` | spring 0.32 s, bounce 0 | Leaving never keeps the user waiting |
 | System sheets and their detents | UIKit's own | system | Never re-timed |
@@ -175,12 +181,17 @@ kind fits, add one here with a reason, and a test in `MotionKindsTests` for the 
 | A pinned chat carried (the finger moves off its menu's hold) | the face up `messagesPinCarryScale` on its shadow over `Motion.quickSpring`, then 1:1 under the finger; the others make room on `Motion.cardReflow`; on let-go the same tile springs into its place (or back home) on `cardReflow` | spring 0.15 s, bounce 0.15; spring 0.3 s, bounce 0.1 | The tile itself moves from hold to place; the system drag's picture is clear, so nothing fades and no place is empty at the let-go (fix-pinned-drop-fade, 2026-12-18) |
 | A press on something that answers on release | `Motion.pressScale` on `quick` | 0.97 | Feedback, not a bounce |
 | A pulse on the thing the screen jumped to | `Motion.pulseScale`, out on `quick`, back on `zoomReturn` | 1.04 | Once, never a loop |
+| A tap on a pick in the tray | §4.1's zoom, from where the tile stood as it was tapped; the keyboard goes under it and comes back once the picture is in its tile again | `zoomSpring` | The tray moves with the keyboard; Reduce Motion: §4.1's crossfade |
+| A pick in the tray, once read | Its place widens into its picture's shape on `reveal`, the picture fading in over `crossfadeDuration` | the spring 0.36 s; 0.2 s | The shape is not known before; Reduce Motion: a crossfade |
+| "Sent" or "Not sent" arriving under a message that had no line (`lineArrives`) | The chat rises by the line on `content`; under a row that is there already (the bar, "Delivered") the words change in place | the spring 0.32 s | It stepped up in one frame; Reduce Motion: there at once, nothing fades |
 | A Plain Team report card after Send to the Team (`TeamReportCard`) | Edit and Send out and the "Sending…" capsule in over `crossfadeDuration`; the card and the rows below close up on `content` (`teamFolds`); "Sent" and its check replace "Sending…" in place | 0.2 s; the spring 0.32 s | The device card's fold, so a done card has one look; Reduce Motion: the chat crossfades it all |
 | Plain Team's picture in an empty chat | in over `crossfadeDuration`, out on `stepFadeOut` as the first message comes, in place | 0.2 s; 0.08 s | Nothing moved to make it; it marks whose chat this is until the first message |
 | A Plain Team device card after Share or Not Now (`TeamDeviceCardView`) | the rows and buttons out on `stepFadeOut`, then the capsule in over `crossfadeDuration`; the bubble and the rows below close up on `content` | 0.08 s, then 0.2 s; the spring 0.32 s | The card folds where it is, nothing slides; Reduce Motion: the chat crossfades it all (`Motion.crossfade`) |
 | A place a Plain Team card opened (the arrival mark, `PlaceMark`, `placeMarkRow`) | the target into view on `content`, then the pulse above with `Palette.pressed` in on `quick` and fading on `content`; a target over 60% of the window wide keeps the tint and does not scale; a menu item (UIKit draws menus) takes the accent on its glyph while the menu is open | 1.04; 0.45 s rest first (`FixedChoices.helpPlaceSettle`) | Once, after the screen has settled; Reduce Motion: the tint alone (docs/decisions.md, "Plain Team's places") |
 | A moment the user earned: an account made, the Passport printed, the first friend | `Motion.celebrate` | spring 0.5 s, bounce 0.15 | The one bounce no flick drives; at most one per flow |
-| A change of mode: into Private and out (Night ⇄ paper) | `Motion.modeChange` (`modeChangeDuration`) | 0.35 s ease in and out, a crossfade | The whole screen at once: the page area from its picture, the chrome's material, the tab lists. A touch over Appearance's 0.3 s, since content changes too; the field opening with it rises inside it (2026-12-07) |
+| A change of mode: into Private and out | `PaperFold` (`Motion.paperDuration`); the bars change in one step as the page's edge passes them, the clock when it passes the clock | 0.5 s at most, bezier (0.4, 0.1, 0.35, 1) | The regular page is a sheet that folds away along a straight crease from the mark's corner, private under it, and folds back on the way out. The new mode takes taps from the first frame. A second change starts from where the first one is (docs/decisions.md, "Private folds") |
+| Another profile's cards in the switcher | `CardsTurn` (`Motion.paperDuration`) | 0.5 s at most | Two lists on one wheel, by the menu's order; back again turns back from where it is. The bar takes its new row in one step, with nothing fading |
+| Those two with Reduce Motion, Low Power Mode or a hot phone, and a mode change in the switcher | `Motion.modeChange` (`modeChangeDuration`) for the mode, `Motion.crossfade` for a list | 0.35 s ease in and out, a crossfade | The whole screen at once: the page area from its picture, the chrome's material, the tab lists. Another profile's cards fade alone, and the bar takes its new row in one step. A touch over Appearance's 0.3 s, since content changes too; the field opening with it rises inside it (2026-12-07) |
 | Crossfading two contents in one place (a photo over an initial, a new text) | `Motion.crossfadeDuration` or `suggestionFade` | 0.2 s / 0.12 s linear | Opacities add to one; nothing dims to empty |
 | Reduce Motion, any move | `Motion.animate(_:crossfading:)`, SwiftUI `Motion.orCrossfade(_:)` | 0.2 s crossfade | One fallback everywhere |
 
@@ -203,6 +214,9 @@ For a thing that becomes its full view: a photo bubble into the viewer, a post c
 4. The backdrop fades in over the first 60% of the travel. The source's chrome leaves on
    `galleryChromeLeave` (gone in ~80 ms) and the destination's arrives on `galleryChromeArrive`
    (0.12 s later), so two sets of controls never show at once.
+   On the way back from a tap the backdrop leaves on its own token, `Motion.galleryBackdropLeave`,
+   over the last part of the travel. Set inside the zoom's spring it would fade over the whole way,
+   and a half-faded blur shows the page as a second copy beside the moving card (2026-12-23).
 5. At rest, swap the snapshot for the live view in the same frame. A sharper image crossfades in
    over `suggestionFade` only if it differs.
 6. Back is the same motion reversed. If the source is gone (scrolled away, deleted), the view
@@ -213,6 +227,12 @@ For a thing that becomes its full view: a photo bubble into the viewer, a post c
    `galleryChromeLeave`, and leaving without a choice fades it out the same way to what it
    covered, the bar arriving on `galleryChromeArrive`. A card picked still zooms into its page,
    the chat stepping back on the divider's spring underneath (design lead, 2026-12-18).
+   A side pane beside the page leaves past its edge with the zoom, and comes back with it: one
+   progress from a finger, `Motion.galleryZoomSpring` from a tap, turned around with it. The
+   moving page goes under the pane. Reduce Motion: the pane fades in place (2026-12-22).
+   A card with no picture zooms with its own face (icon, title, host on paper), never as an empty
+   sheet. Over a page that was asleep the face stays until the page has drawn, then fades on
+   `Motion.quick` (2026-12-23).
 7. Swipe down to dismiss: the view follows the finger 1:1, shrinking to at most 0.8 and fading
    the backdrop with distance. Release past 28% of the height or faster than 500 pt/s down
    commits, flying back into the source with the release velocity (`Motion.zoom`); else
@@ -230,6 +250,31 @@ For a thing that becomes its full view: a photo bubble into the viewer, a post c
   message rising in, a view going back to a source that is gone.
 - **Scale** only for growth from a source (a popover from its button, a zoom) and the press. No
   zoom-in entrances from nowhere.
+
+**On is a circle** (`OnCircle`): how a round icon button that toggles in place turns on: the
+search field's microphone and Browse for Me, the bars' Messages, the face at the end of a chat's
+reactions row. Tiles, pickers, list rows and check marks keep their own form. Turning on or off
+(`optionTurn`, 0.35 s, no bounce) is one circle growing out of the glyph from the finger, or
+shrinking back to that point: inside it the glyph is filled and in the accent, outside it the outline
+is untouched. At rest it is a 40 pt disc in a 44 pt target. The glyph's ink is about half the disc
+across. Messages in a bar takes its whole 44 pt target, and its two wide bubbles shrink to 0.8 with
+the circle, to the width of Tabs beside them. Reduce Motion:
+the two looks fade. Its haptic is in §4.5.
+
+**The search field's options** (`FieldOptions`: Copy, the microphone, Browse for Me, Clear) turn on
+as that circle, and both keep their places. "Ask Browse for Me" takes the old words' turn in the same time: they fade out, then it fades in. Buttons that come and go do it in
+order: what leaves fades and shrinks to `closeScale` (`stepFadeOut`, 0.08 s), what stays slides to
+its place (`quickSpring`, no bounce), what is new fades in where it belongs (`suggestionFade`,
+0.12 s); a listening microphone turns off before it leaves. A change in the middle of another goes
+on from what is on screen. Reduce Motion: fades only. The disc is 40 pt at the default text size, 36 in the 44 pt field of a top bar (34
+at the smallest), always 4 pt or more inside the field's edge, and the glyphs are 0.41 of it.
+
+**Opening the field, what takes another's place comes once it is gone** (`SearchSheetGeometry`): the
+site's name fades out and then the address fades in, and under a top bar the bar's buttons fade out
+and then Cancel fades in. Its border runs from the finger to both ends in 0.58 s, its own time
+(`FocusRim`, `Motion.fieldBorder`). Closing runs the bar and Cancel backwards, the border fades and is
+gone after about 130 ms, and the site's name is back at once. The glass is never scaled: its ends are round at
+every step.
 
 ### 4.3 Interruptions
 
@@ -283,7 +328,13 @@ The rules are `docs/ui-reference.md`, "Haptics". For motion, in short:
 | Nothing to do (Return refused, a swipe with nowhere to go) | `nothingThere` |
 | A held item dragged among others (tab gallery cards, pinned chats) | the system's lift; `selection` per new place; `drop` on landing in a new place, none back home |
 | A celebration | the outcome's haptic (`success`; a stamp pressed in is a `tap`), once, on the frame it lands |
+| The notice's sticker put on | its own two taps, as its first edge touches and as its last corner sticks (`NoticeStickerHaptics`) |
+| The notice's sticker ages, comes off and falls | nothing: nobody did it |
+| A round button turned on or off by a tap (`OnCircle`) | `tap` on, `selection` off, as the circle's edge passes the glyph's (`Motion.optionTurnFelt`, 0.09 s) |
 | System controls (menus, swipe actions, pickers, toggles) | theirs; never a second |
+| Private's fold, in | a soft low tap as the sheet starts to turn, a crisp one as the crease lands (`PaperHaptics`) |
+| Private's fold, out | the crisp tap as the crease opens, the soft one as the sheet lies flat |
+| Another profile's cards turn in | `selection`, once, as the turn passes its middle |
 
 Never decorative: no haptic for a crossfade, a scroll, a symbol effect or a list insert.
 
@@ -348,6 +399,9 @@ Design so it passes:
    takes `Motion.even(<spring>)`: a plain `Animation.spring` moves in uneven steps on a 120 Hz
    phone, the same curve as an interpolating spring does not (iPhone 14 Pro, 2026-12-21;
    docs/perf-log.md, "Motion audit").
+   A move a finger may also hold (the search sheet) has both: `SpringDriver` keeps the clock and
+   `RenderedMotion` plays the same spring in the render server, which the keyboard's
+   start, several frames of held main thread, cannot stop.
 5. **The first frame is the tap's.** The work in the tap's turn fits one 120 Hz frame (8 ms);
    anything heavier starts after the first frame.
 6. **Loops only on screen.** A repeating effect stops when its view leaves the window or the

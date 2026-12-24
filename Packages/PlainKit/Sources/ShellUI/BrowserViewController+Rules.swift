@@ -148,16 +148,15 @@ extension BrowserViewController {
         let onPage = !isShowingGallery
         // The phone bar draws the tabs slot as its grabber, not a button (`applyGrabber`).
         let tabsSlot = rules.tabsButton
-        // Beside the Duo's vertical bar, Messages filling the window rests nothing: each page
-        // button brings the page forward, then acts (`bringPageForwardForItsBar`; design lead,
-        // 2026-12-18, pending the owner). Until then they rested, dim.
+        // Beside the Duo's vertical bar, Messages filling the window rests the page's buttons, dim
+        // in their places (`ControlRules.barRestsForMessages`).
         let visibility: [PageButton: ControlVisibility] = [
-            .back: rules.back,
-            .forward: rules.forward,
+            .back: rules.resting(rules.back),
+            .forward: rules.resting(rules.forward),
             .messages: rules.messagesButton,
-            .tabs: tabsSlot,
-            .newTab: rules.newTab,
-            .more: rules.more,
+            .tabs: rules.resting(tabsSlot),
+            .newTab: rules.resting(rules.newTab),
+            .more: rules.resting(rules.more),
         ]
         let phoneBar = usesSingleRow
         var forwardInBar = ControlVisibility.hidden
@@ -170,9 +169,9 @@ extension BrowserViewController {
             } else {
                 barGate.apply(.buttonVisibility(kind)) { [buttonBar] in buttonBar.setVisibility(applied, for: kind) }
             }
+            if applied.isVisible { shownBarItems.insert(kind) } else { shownBarItems.remove(kind) }
             guard let item = barItems[kind] else { continue }
             // Set only when it changes, and never under a press or an open menu (`BarItemGate`).
-            barGate.update(.hidden(kind), current: { item.isHidden }, to: !applied.isVisible) { item.isHidden = $0 }
             barGate.update(.enabled(kind), current: { item.isEnabled }, to: applied.isEnabled) { item.isEnabled = $0 }
         }
         if phoneBar {
@@ -251,11 +250,16 @@ extension BrowserViewController {
     /// The system's vertical bar (Duo) holds the page buttons only where the bar shows (state
     /// rules: hidden while editing, the gallery has its own). It empties rather than hides, so its
     /// column keeps its width and nothing under it lays out again.
+    ///
+    /// A button that does not show is not in the bar, and never an item with `isHidden`: an item
+    /// unhidden while the bar still draws its first buttons (a link that opens Plain: the bar comes,
+    /// Tabs 0.15 s later with the page) kept the system's blue, and so did its neighbour, until the
+    /// bar was next filled (iOS 27.2, measured 2026-12-23).
     func applyToolbarItems() {
         // Kept in step in either bar mode, so a switch to the vertical bar finds them right.
         // A card growing into its page brings the page's buttons back with it, not after it.
         let galleryUp = isShowingGallery && tabsUI.galleryTransition?.destination != .page
-        let items = rules.barShown && !galleryUp ? PageButton.allCases.compactMap { barItems[$0] } : []
+        let items = rules.barShown && !galleryUp ? PageButton.allCases.filter(shownBarItems.contains).compactMap { barItems[$0] } : []
         barGate.update(.toolbarItems, current: { [weak self] in self?.toolbarItems ?? [] }, to: items) { [weak self] items in
             guard let self else { return }
             // The buttons coming back (editing ended: Return, Cancel, a suggestion picked) are

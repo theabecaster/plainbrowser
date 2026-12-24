@@ -121,6 +121,37 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertEqual(app.buttons["addressPill"].label, "Address", "out of private")
     }
 
+    /// The empty Private side stays when the space around its words is tapped or swiped; the Tabs
+    /// side's empty space still goes back to its page (owner, 2026-12-23).
+    func testEmptyPrivateSwitcherStaysPrivate() throws {
+        let app = try launch()
+        go(app, to: "/a")
+        waitForPage(app, "Page A")
+        let gallery = openGallery(app)
+        app.buttons["galleryPrivate"].tap()
+        XCTAssertTrue(waitForSelected(app.buttons["galleryPrivate"]))
+        XCTAssertTrue(waitForTabCount(gallery, 0))
+        for (x, y) in [(0.1, 0.2), (0.9, 0.25), (0.5, 0.12), (0.1, 0.75), (0.9, 0.7)] {
+            gallery.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)).tap()
+            // Proves nothing happens: there is no state to wait for
+            pause(0.7)
+            XCTAssertTrue(gallery.exists && app.buttons["emptyNewTab"].isHittable, "still the switcher after a tap at \(x), \(y)")
+            XCTAssertTrue(app.buttons["galleryPrivate"].isSelected, "still private after a tap at \(x), \(y)")
+        }
+        gallery.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.75))
+            .press(forDuration: 0.05, thenDragTo: gallery.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.25)))
+        // Proves nothing happens: there is no state to wait for
+        pause(0.7)
+        XCTAssertTrue(gallery.exists && app.buttons["galleryPrivate"].isSelected, "still private after a swipe up")
+        XCTAssertFalse(app.buttons["galleryDone"].exists, "no Done: the tab on screen is not in this list")
+
+        app.buttons["galleryRegular"].tap()
+        XCTAssertTrue(waitForTabCount(gallery, 1))
+        gallery.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.15)).tap()
+        XCTAssertTrue(gallery.waitForNonExistence(timeout: 5), "the Tabs side goes back to its page")
+        waitForPage(app, "Page A")
+    }
+
     /// A page seen only in a private tab never becomes a suggestion; a regular tab's page does.
     func testPrivatePagesNeverBecomeSuggestions() throws {
         let app = try launch()
@@ -203,7 +234,8 @@ final class PrivateModeTests: XCTestCase {
     /// The tabs menu offers no Close Tab: nothing is open in this list.
     private func expectNoCloseTab(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         app.openTabsMenu(file: file, line: line)
-        let menuShown = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "New")).firstMatch
+        // By its identifier: the bar's own "+" is named New Tab too, and shows with no tabs.
+        let menuShown = app.buttons["menu.newTab"].firstMatch
         XCTAssertTrue(menuShown.waitFor(timeout: 3), "the tabs menu", file: file, line: line)
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label == %@", L("Close Tab"))).firstMatch.exists,
                        "no Close Tab with no tab", file: file, line: line)
@@ -533,10 +565,11 @@ final class PrivateModeTests: XCTestCase {
 
     /// The switcher opened from the private start screen (no private pages, a regular one open)
     /// stays private: it opens on the private list, where the empty private tab is its card, on
-    /// Night (owner, 2026-11-29: "it should stay in private if I'm in private regardless of the
+    /// Pine (owner, 2026-11-29: "it should stay in private if I'm in private regardless of the
     /// amount of actual tabs open on private"; and an empty tab is a tab, the same day). Leaving it
-    /// without a choice (the empty space, Escape, after a look at the Tabs side) comes back to the
-    /// private start. A regular card leaves.
+    /// without a choice (the empty space, Escape, also after a look at the Tabs side) comes back to
+    /// the private start. A regular card leaves, and so does the Tabs side's empty space: it goes to
+    /// that list's own tab (owner, 2026-12-23).
     func testSwitcherFromPrivateStartComesBackPrivate() throws {
         let app = try launch()
         go(app, to: "/a")
@@ -562,10 +595,7 @@ final class PrivateModeTests: XCTestCase {
             app.buttons["galleryRegular"].tap()
             XCTAssertTrue(self.waitForSelected(app.buttons["galleryRegular"]))
         }
-        var exits: [(String, (XCUIElement) -> Void)] = [
-            ("the empty space", emptySpace),
-            ("Tabs side, then the empty space", { gallery in lookAtRegular(); emptySpace(gallery) }),
-        ]
+        var exits: [(String, (XCUIElement) -> Void)] = [("the empty space", emptySpace)]
         if !isWide(app) {
             exits.append(("Show All Tabs again", { _ in showAllTabs() }))
             exits.append(("Tabs side, then Show All Tabs", { _ in lookAtRegular(); showAllTabs() }))
@@ -578,15 +608,28 @@ final class PrivateModeTests: XCTestCase {
             XCTAssertEqual(fastWait(for: [gone], timeout: 3), .completed, "\(name): the switcher left")
             expectPrivateStart(app, "after \(name)")
         }
-        // A regular card is a choice: it leaves private.
-        let gallery = openGallery(app)
-        expectPrivateNewTabCard(app, gallery, "before the regular card")
-        lookAtRegular()
-        let card = gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
-        XCTAssertTrue(card.waitFor(timeout: 2))
-        card.tap()
-        waitForPage(app, "Page A")
-        XCTAssertEqual(app.buttons["addressPill"].label, "Address")
+        // The Tabs side's own tab, by the space around its card or by the card: both leave private.
+        let regularCard: (XCUIElement) -> Void = { gallery in
+            let card = gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch
+            XCTAssertTrue(card.waitFor(timeout: 2))
+            card.tap()
+        }
+        for (name, leave) in [("the Tabs side's empty space", emptySpace), ("the regular card", regularCard)] {
+            if !app.staticTexts["start.privateTitle"].exists {
+                // Back in private, by its card.
+                let gallery = openGallery(app)
+                app.buttons["galleryPrivate"].tap()
+                XCTAssertTrue(waitForSelected(app.buttons["galleryPrivate"]))
+                gallery.descendants(matching: .any).matching(identifier: "tabCard").firstMatch.tap()
+                expectPrivateStart(app, "before \(name)")
+            }
+            let gallery = openGallery(app)
+            expectPrivateNewTabCard(app, gallery, "before \(name)")
+            lookAtRegular()
+            leave(gallery)
+            waitForPage(app, "Page A")
+            XCTAssertEqual(app.buttons["addressPill"].label, "Address", "after \(name)")
+        }
     }
 
     /// Every way into the switcher from an empty private tab, with a regular page open, opens the
@@ -636,7 +679,7 @@ final class PrivateModeTests: XCTestCase {
 
     /// The switcher shows the empty private tab as a card of the private list: Private selected,
     /// one card ("New Tab, Private"), the one on screen, no empty state, the regular count on the
-    /// Tabs side, on Night.
+    /// Tabs side, on Pine.
     private func expectPrivateNewTabCard(
         _ app: XCUIApplication, _ gallery: XCUIElement, _ why: String, file: StaticString = #filePath, line: UInt = #line
     ) {
@@ -651,11 +694,10 @@ final class PrivateModeTests: XCTestCase {
         XCTAssertFalse(app.buttons["emptyNewTab"].exists, "\(why): a card, not an empty list", file: file, line: line)
         XCTAssertEqual(app.buttons["galleryRegular"].value as? String, "1 tab", "\(why): the regular page waits",
                        file: file, line: line)
-        let brightness = topBrightness(app)
-        // Night under the private list reads about 0.09 (iPhone 17) and 0.03 (iPad Pro); the
-        // list's Night tint over a regular (paper) screen read 0.19, so 0.14 tells them apart.
-        XCTAssertLessThan(brightness, 0.14, "\(why): Night, not the regular look (brightness \(brightness))",
-                          file: file, line: line)
+        // Pine is dark and green alone; the regular list's ground is a grey blue, paper is bright.
+        let top = topColor(app)
+        XCTAssertTrue(top.g > top.r + 0.04 && top.g > top.b && top.g < 0.4, "\(why): Pine, not the regular look (\(top))",
+                      file: file, line: line)
     }
 
     /// Taps the switcher's empty space under its card, above its bar: leaving without a choice.
@@ -668,10 +710,10 @@ final class PrivateModeTests: XCTestCase {
             .withOffset(CGVector(dx: card.frame.midX, dy: (card.frame.maxY + barTop) / 2)).tap()
     }
 
-    /// Mean brightness (0 black, 1 white) of a patch near the window's top leading corner, under
-    /// the status bar: Night there is the private look, paper the regular one (light appearance).
-    private func topBrightness(_ app: XCUIApplication) -> Double {
-        guard let image = app.windows.firstMatch.screenshot().image.cgImage else { return 1 }
+    /// Mean color (0 to 1) of a patch near the window's top leading corner, under
+    /// the status bar: Pine there is the private look, paper the regular one (light appearance).
+    private func topColor(_ app: XCUIApplication) -> (r: Double, g: Double, b: Double) {
+        guard let image = app.windows.firstMatch.screenshot().image.cgImage else { return (1, 1, 1) }
         let patch = CGRect(x: image.width / 20, y: image.height * 9 / 100, width: image.width / 6, height: max(4, image.height / 40))
         guard let crop = image.cropping(to: patch),
               let context = CGContext(
@@ -679,11 +721,11 @@ final class PrivateModeTests: XCTestCase {
                   space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
               ),
               let data = context.data
-        else { return 1 }
+        else { return (1, 1, 1) }
         context.interpolationQuality = .medium
         context.draw(crop, in: CGRect(x: 0, y: 0, width: 1, height: 1))
         let pixel = data.assumingMemoryBound(to: UInt8.self)
-        return (0.299 * Double(pixel[0]) + 0.587 * Double(pixel[1]) + 0.114 * Double(pixel[2])) / 255
+        return (Double(pixel[0]) / 255, Double(pixel[1]) / 255, Double(pixel[2]) / 255)
     }
 
     // MARK: Captures

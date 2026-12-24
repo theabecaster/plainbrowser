@@ -1,5 +1,5 @@
 #if os(iOS)
-import AVKit
+import AVFoundation
 import BrowserCore
 import DesignSystem
 import os
@@ -15,6 +15,9 @@ nonisolated struct MediaViewerItem: Hashable, Sendable {
     /// From a hidden message shown in this visit: its video never goes to picture in picture,
     /// which would outlive the visit (docs/state-rules.md, "Messages: hidden messages").
     var isHidden = false
+    /// Picked and not sent yet (the composer's tray): nobody sent it, and it is in the person's
+    /// photos already, so the viewer has no title, no Save and no Share (docs/state-rules.md).
+    var isPicked = false
 }
 
 /// Where the viewer zooms from and back to: the conversation's bubbles.
@@ -24,8 +27,9 @@ protocol MediaViewerSource: AnyObject {
     func viewerTile(for item: MediaViewerItem) -> ChatMediaTile?
     /// Hides `item`'s tile while the viewer owns its picture (nil shows every tile again).
     func viewerHide(_ item: MediaViewerItem?)
-    /// One quiet line (Save's outcome).
-    func viewerSay(_ text: String)
+    /// Where `item`'s file is now. An own photo or video on its way is made smaller first, and its
+    /// smaller file takes the picked one's place: a path from the opening can be gone by the tap.
+    func viewerFile(for item: MediaViewerItem) -> URL?
     /// The conversation's own chrome (header, composer) leaves while the viewer's shows: two
     /// sets of controls never show at once (ui-motion §4.1, step 4).
     func viewerSetChrome(visible: Bool)
@@ -34,7 +38,7 @@ protocol MediaViewerSource: AnyObject {
 /// The full-screen viewer (owner, 2026-12-07: "full screen carousel etc."): a photo zooms out of
 /// its bubble (ui-motion §4.1), pages sideways through the conversation's photos and videos,
 /// pinches and double-taps to zoom, and a swipe down shrinks it back into its bubble. Share and
-/// Save (add-only photo access) in its chrome; videos play with the system's controls.
+/// Save (add-only photo access) in its chrome; a video plays in its page, with one row of controls.
 final class MediaViewerController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UIGestureRecognizerDelegate {
     private var items: [MediaViewerItem]
     /// The photos and videos the viewer can page to, by media id, kept as its items change (the
@@ -53,6 +57,12 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     /// reads a change and refuses a photo gone or covered meanwhile (review code-10). Nil in the
     /// conversation, whose list is the chat's own.
     var gate: (@MainActor (MediaViewerItem) async -> Bool)?
+    /// Where the opening flight starts, in the window, when the source moves as the viewer opens
+    /// (the tray, as the keyboard goes); nil: from the source's tile.
+    var origin: CGRect?
+    /// Called once it closed by itself (never when it was taken down).
+    var onClosed: (() -> Void)?
+    var showsPicked: Bool { items.first?.isPicked == true }
     private var loadingMore = false
     private weak var source: (any MediaViewerSource)?
     private let pictures: ChatMediaPictures
@@ -66,14 +76,26 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     private let saveButton = ViewerButton(symbol: Glyph.save.rawValue, label: MessagesWording.save, identifier: "viewer.save")
     private let titleLabel = UILabel()
     private let detailLabel = UILabel()
+    private lazy var titles = UIStackView(arrangedSubviews: [titleLabel, detailLabel])
     private let pageGap: CGFloat = 20
     private var chromeHidden = false
+    /// A playing video's controls, at the foot: they show and hide with the top bar.
+    /// Made at the first Play: opening a photo pays nothing for it.
+    private var videoRow: VideoRow?
+    private var videoRowWidth: NSLayoutConstraint?
+    private lazy var titleMiddle = titles.centerXAnchor.constraint(equalTo: topBar.centerXAnchor)
+    /// Hides the chrome a while after the last touch, as long as a video plays.
+    private var chromeLeaves: Task<Void, Never>?
     private var didOpen = false
     private var closing = false
     /// The opening flight owns the picture until it rests: a Close or a swipe meanwhile waits for
     /// it (a tap's flight is 0.3 s), so two moves never fight over one picture.
     private var opening = false
     private var closeWhenOpen = false
+    private var silenced = false
+    private var videoRuns = false
+    /// The page whose video is open: stopped however the viewer goes, on screen or not.
+    private var playingPage: MediaViewerPage?
     private let dismissPan = UIPanGestureRecognizer()
     private var dragLatched = false
     private var openInterval: OSSignpostIntervalState?
@@ -171,18 +193,35 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         detailLabel.adjustsFontForContentSizeCategory = true
         detailLabel.textColor = Palette.inkSecondary
         detailLabel.textAlignment = .center
-        let titles = UIStackView(arrangedSubviews: [titleLabel, detailLabel])
         titles.axis = .vertical
         titles.spacing = 1
         titles.isAccessibilityElement = true
         titles.accessibilityTraits = .header
+        // On a plate, as the buttons beside it: read over any picture, in light and dark.
+        LargeContent.show(titles, title: nil, image: nil)
+        titles.isLayoutMarginsRelativeArrangement = true
+        titles.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 4, leading: 14, bottom: 4, trailing: 14)
+        titles.backgroundColor = Palette.paperCard
+        titles.layer.cornerCurve = .continuous
+        titles.layer.cornerRadius = Metrics.tapTarget / 2
+        titles.layer.borderWidth = 0.5
+        let rim = { [weak titles = titles] (traits: UITraitCollection) in
+            titles?.layer.borderColor = Palette.paperHairline.resolvedColor(with: traits).cgColor
+        }
+        rim(traitCollection)
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (viewer: MediaViewerController, _) in rim(viewer.traitCollection) }
         let trailing = UIStackView(arrangedSubviews: [saveButton, shareButton])
         trailing.spacing = Spacing.s
+        trailing.isHidden = showsPicked
+        titles.isHidden = showsPicked
         for view in [closeButton, titles, trailing] {
             view.translatesAutoresizingMaskIntoConstraints = false
             topBar.addSubview(view)
         }
         topBar.translatesAutoresizingMaskIntoConstraints = false
+        // One bar's height, whatever the text size: past this a held finger shows it large, as on
+        // the system's bars.
+        topBar.maximumContentSizeCategory = .extraExtraLarge
         topBar.alpha = 0
         view.addSubview(topBar)
         NSLayoutConstraint.activate([
@@ -194,11 +233,14 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
             closeButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             trailing.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
             trailing.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            titles.centerXAnchor.constraint(equalTo: topBar.centerXAnchor),
+            titleMiddle,
             titles.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
             titles.leadingAnchor.constraint(greaterThanOrEqualTo: closeButton.trailingAnchor, constant: Spacing.s),
             titles.trailingAnchor.constraint(lessThanOrEqualTo: trailing.leadingAnchor, constant: -Spacing.s),
         ])
+        for name in [UIAccessibility.voiceOverStatusDidChangeNotification, UIAccessibility.switchControlStatusDidChangeNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(assistanceChanged), name: name, object: nil)
+        }
         closeButton.addAction(UIAction { [weak self] _ in self?.close() }, for: .primaryActionTriggered)
         shareButton.addAction(UIAction { [weak self] _ in self?.share() }, for: .primaryActionTriggered)
         saveButton.addAction(UIAction { [weak self] _ in self?.save() }, for: .primaryActionTriggered)
@@ -231,16 +273,21 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         #endif
         super.viewDidLayoutSubviews()
         backdrop.frame = view.bounds
+        centreChrome()
         // Pages a gap apart: the scroll view is the gap wider than the screen.
         let frame = CGRect(x: 0, y: 0, width: view.bounds.width + pageGap, height: view.bounds.height)
         guard pages.frame != frame else { return }
         placingPages = true
         defer { placingPages = false }
+        let turned = pages.frame.width > 0
         pages.frame = frame
         layout.itemSize = view.bounds.size
         layout.sectionInset = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: pageGap)
         layout.minimumLineSpacing = pageGap
         layout.invalidateLayout()
+        // A turn to the side: at its place before the cells are laid out. At the old offset another
+        // page showed for a moment, the playing one was reused, and its video stopped.
+        if turned { pages.contentOffset.x = CGFloat(index) * frame.width }
         pages.layoutIfNeeded()
         pages.contentOffset.x = CGFloat(index) * frame.width
         // Back on `index` (a rotation mid-swipe): the title names it again.
@@ -255,6 +302,25 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         loadMoreIfNear()
     }
 
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        // Taken down from outside (another chat opened): no close of its own ran.
+        guard isBeingDismissed || presentingViewController == nil else { return }
+        chromeLeaves?.cancel()
+        playingPage?.stop()
+        guard !closing else { return }
+        // The chat may still be the one shown (a notification of its own): its controls are back.
+        closing = true
+        source?.viewerSetChrome(visible: true)
+        source?.viewerHide(nil)
+    }
+
+    /// VoiceOver or Switch Control came on: the controls are there for it, and stay.
+    @objc private func assistanceChanged() {
+        if UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning { showChrome(true) }
+        stayAWhile()
+    }
+
     override func accessibilityPerformEscape() -> Bool {
         close()
         return true
@@ -262,6 +328,9 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
 
     // MARK: Opening and closing (matched geometry, ui-motion §4.1)
 
+    private var page: MediaViewerPage? { pages.cellForItem(at: IndexPath(item: index, section: 0)) as? MediaViewerPage }
+    /// `item`'s file as it is now (`MediaViewerSource.viewerFile`), else as it was at the opening.
+    func file(of item: MediaViewerItem) -> URL? { source?.viewerFile(for: item) ?? item.media.file }
     private var current: MediaViewerItem? { items.indices.contains(index) ? items[index] : nil }
     /// The item the title names: Save and Share act on it, so mid-swipe they act on what the
     /// title says (Codex review).
@@ -282,6 +351,10 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
             self.openInterval = nil
             self.opening = false
             if self.closeWhenOpen { return self.close() }
+            // Covered during the flight: nothing starts any more.
+            guard !self.closing, !self.silenced else { return }
+            // Opened by a tap on a video: it plays (Messages' way), once, not when paged to.
+            if item?.media.kind == .video { self.page?.play() }
             UIAccessibility.post(notification: .screenChanged, argument: self.pages)
         }
         guard !Motion.prefersCrossfade, let tile, let image, let item else {
@@ -290,11 +363,11 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
             UIView.animate(withDuration: Motion.crossfadeDuration, animations: {
                 self.backdrop.alpha = 1
                 self.pages.alpha = 1
-                self.topBar.alpha = 1
+                self.chromeAlpha = 1
             }, completion: { _ in end() })
             return
         }
-        let start = tile.convert(tile.bounds, to: view)
+        let start = origin.map { view.convert($0, from: nil) } ?? tile.convert(tile.bounds, to: view)
         let flight = UIImageView(image: image)
         flight.contentMode = .scaleAspectFill
         flight.clipsToBounds = true
@@ -308,7 +381,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         let spring = Motion.zoomSpring
         UIView.animate(withDuration: spring.duration * 0.6) { self.backdrop.alpha = 1 }
         source?.viewerSetChrome(visible: false)
-        UIView.animate(Motion.galleryChromeArrive) { self.topBar.alpha = 1 }
+        UIView.animate(Motion.galleryChromeArrive) { self.chromeAlpha = 1 }
         UIView.animate(springDuration: spring.duration, bounce: spring.bounce, options: [.beginFromCurrentState, .allowUserInteraction]) {
             flight.frame = target
             flight.layer.cornerRadius = 0
@@ -327,6 +400,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     /// Stops every page at once (their decodes and playback), before the close that follows when
     /// UIKit allows it (the gallery's lease, revoked during a transition).
     func silenceNow() {
+        silenced = true
         for case let page as MediaViewerPage in pages.visibleCells { page.silence() }
         loadMore = nil
     }
@@ -366,7 +440,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
             guard let self else { return }
             self.source?.viewerHide(nil)
             Signposts.signposter.endInterval(Signposts.messagesViewerClose, interval)
-            self.dismiss(animated: false)
+            self.dismiss(animated: false, completion: self.onClosed)
         }
         let image = page?.image ?? tile?.imageView.image
         guard !Motion.prefersCrossfade, let page, let image else {
@@ -383,7 +457,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         flight.frame = start
         view.insertSubview(flight, belowSubview: topBar)
         pages.alpha = 0
-        UIView.animate(Motion.galleryChromeLeave) { self.topBar.alpha = 0 }
+        UIView.animate(Motion.galleryChromeLeave) { self.chromeAlpha = 0 }
         let spring = Motion.zoomSpring
         UIView.animate(withDuration: spring.duration * 0.6) { self.backdrop.alpha = 0 }
         if let tile, let item, tile.window != nil {
@@ -422,11 +496,23 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     }
 
     #if DEBUG
+    var rowForTest: CGRect? { videoRow.map { $0.convert($0.bounds, to: view) } }
+    /// The top bar's controls and title that show, by identifier (the title is "title").
+    var barForTest: [String] {
+        [closeButton, saveButton, shareButton].filter { !$0.isHidden && $0.superview?.isHidden == false }.compactMap(\.accessibilityIdentifier)
+            + (titles.isHidden ? [] : ["title"])
+    }
+    var titleForTest: CGRect { titles.convert(titles.bounds, to: view) }
+    var saveForTest: CGRect { saveButton.convert(saveButton.bounds, to: view) }
+    var chromeShownForTest: Bool { !chromeHidden && rowIsUp }
+    func tapForTest() { tapped() }
+    var chromeLeavesForTest: Bool { chromeLeaves != nil }
+    var isOpeningForTest: Bool { opening || !didOpen }
     var collectionViewItemCount: Int { items.count }
     var pagesView: UICollectionView { pages }
     func walkBackdrop(alpha: CGFloat) {
         backdrop.alpha = alpha
-        topBar.alpha = 0
+        chromeAlpha = 0
     }
     #endif
 
@@ -471,6 +557,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         // A swipe against the end asks for more again (an earlier ask found none for now).
         guard new != index, items.indices.contains(new) else { return loadMoreIfNear() }
         (pages.cellForItem(at: IndexPath(item: index, section: 0)) as? MediaViewerPage)?.stop()
+        playingPage?.stop()
         index = new
         Signposts.signposter.emitEvent(Signposts.messagesViewerPage)
         updateTitle()
@@ -567,22 +654,131 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         detailLabel.text = MessagesDates.separator(item.date, now: Date(), calendar: .current)
         saveButton.isEnabled = item.media.file != nil
         shareButton.isEnabled = item.media.file != nil
-        topBar.subviews.first { $0 is UIStackView && $0.isAccessibilityElement }?.accessibilityLabel = [titleLabel.text, detailLabel.text]
-            .compactMap { $0 }.joined(separator: ", ")
+        titles.accessibilityLabel = [titleLabel.text, detailLabel.text].compactMap { $0 }.joined(separator: ", ")
+        LargeContent.set(titles, title: titles.accessibilityLabel, image: nil)
+        centreChrome()
     }
 
     // MARK: Chrome, share, save
 
+    private var chromeAlpha: CGFloat {
+        get { topBar.alpha }
+        set {
+            topBar.alpha = newValue
+            videoRow?.alpha = newValue
+        }
+    }
+
+    private func makeVideoRow() -> VideoRow {
+        let videoRow = VideoRow()
+        videoRow.translatesAutoresizingMaskIntoConstraints = false
+        videoRow.alpha = topBar.alpha
+        videoRow.used = { [weak self] in self?.stayAWhile() }
+        view.addSubview(videoRow)
+        // Over the picture's middle, which is the window's: the Duo's clock corner takes from one
+        // side of the safe area only, and is far above the row.
+        let width = videoRow.widthAnchor.constraint(equalTo: view.widthAnchor)
+        width.priority = .defaultHigh
+        videoRowWidth = width
+        NSLayoutConstraint.activate([
+            width,
+            videoRow.widthAnchor.constraint(lessThanOrEqualToConstant: CGFloat(FixedChoices.messagesVideoRowWidth)),
+            videoRow.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            videoRow.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -Spacing.s),
+        ])
+        self.videoRow = videoRow
+        centreChrome()
+        return videoRow
+    }
+
+    /// The row and the title keep to the window's middle, as the picture does.
+    private func centreChrome() {
+        let safe = view.safeAreaInsets, bounds = view.bounds.width
+        guard bounds > 0 else { return }
+        let margins = -2 * (min(safe.left, safe.right) + Spacing.m)
+        if let videoRowWidth, videoRowWidth.constant != margins { videoRowWidth.constant = margins }
+        let text = max(titleLabel.intrinsicContentSize.width, detailLabel.intrinsicContentSize.width)
+        let shift = Self.titleShift(
+            window: bounds, safe: safe, title: text + titles.layoutMargins.left + titles.layoutMargins.right,
+            isRightToLeft: view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        )
+        if titleMiddle.constant != shift { titleMiddle.constant = shift }
+    }
+
+    /// How far the title goes from the bar's middle to be in the window's; 0 where it would come
+    /// against the buttons there (the closed Duo), so it stays between them.
+    static func titleShift(window: CGFloat, safe: UIEdgeInsets, title: CGFloat, isRightToLeft: Bool) -> CGFloat {
+        let bar = (from: safe.left + Spacing.m, to: window - safe.right - Spacing.m)
+        let one = Metrics.tapTarget + Spacing.s, two = 2 * (Metrics.tapTarget + Spacing.s)
+        let room = (from: bar.from + (isRightToLeft ? two : one), to: bar.to - (isRightToLeft ? one : two))
+        guard window / 2 - title / 2 >= room.from, window / 2 + title / 2 <= room.to else { return 0 }
+        return window / 2 - (bar.from + bar.to) / 2
+    }
+
+    /// The row is up (its video is open), whether the chrome shows or not.
+    private var rowIsUp: Bool { videoRow?.isHidden == false }
+    private func isOnRow(_ gesture: UIGestureRecognizer, slack: CGFloat = 0) -> Bool {
+        guard rowIsUp, let videoRow else { return false }
+        return videoRow.bounds.insetBy(dx: 0, dy: -slack).contains(gesture.location(in: videoRow))
+    }
+
     @objc private func tapped() {
-        chromeHidden.toggle()
+        showChrome(chromeHidden)
+        stayAWhile()
+    }
+
+    private func showChrome(_ shows: Bool) {
+        guard chromeHidden == shows else { return }
+        chromeHidden = !shows
         Motion.animate(Motion.quick) {
-            self.topBar.alpha = self.chromeHidden ? 0 : 1
+            self.chromeAlpha = shows ? 1 : 0
             self.setNeedsStatusBarAppearanceUpdate()
         }
     }
 
+    /// The page's video started, stopped or moved.
+    func playbackChanged(of changed: MediaViewerPage) {
+        if changed.playback != nil {
+            if playingPage !== changed { playingPage?.stop() }
+            playingPage = changed
+        } else if playingPage === changed {
+            playingPage = nil
+        }
+        let playback = playingPage?.playback
+        if let row = videoRow ?? (playback == nil ? nil : makeVideoRow()) {
+            if row.playback !== playback { row.playback = playback } else { row.update() }
+        }
+        let runs = playback?.isRunning == true
+        guard runs != videoRuns else { return }
+        videoRuns = runs
+        // At its end, paused or gone: the controls are there.
+        if !runs, !closing { showChrome(true) }
+        stayAWhile()
+    }
+
+    /// The controls leave a while after the last touch. Never under VoiceOver, under a finger on
+    /// the time line, or while nothing plays.
+    private func stayAWhile() {
+        chromeLeaves?.cancel()
+        chromeLeaves = nil
+        guard videoRuns, !chromeHidden else { return }
+        chromeLeaves = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(FixedChoices.messagesVideoControlsStay))
+            guard !Task.isCancelled, let self, self.videoRuns, !self.closing, self.videoRow?.isDragging != true,
+                  self.presentedViewController == nil, !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isSwitchControlRunning else { return }
+            self.showChrome(false)
+        }
+    }
+
+    /// VoiceOver's two-finger double tap.
+    override func accessibilityPerformMagicTap() -> Bool {
+        guard let playback = page?.playback else { return false }
+        playback.toggle()
+        return true
+    }
+
     private func share() {
-        guard let item = shown, let file = item.media.file else { return }
+        guard let item = shown, let file = file(of: item) else { return }
         Signposts.signposter.emitEvent(Signposts.messagesViewerAction, "share")
         guard let gate else { return presentShare(file) }
         Task { [weak self] in
@@ -595,26 +791,24 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     private func presentShare(_ file: URL) {
         let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
         sheet.popoverPresentationController?.sourceView = shareButton
+        sheet.completionWithItemsHandler = { [weak self] _, _, _, _ in self?.stayAWhile() }
         present(sheet, animated: true)
     }
 
     private func save() {
-        guard let item = shown, let file = item.media.file else { return }
+        guard let item = shown, let file = file(of: item) else { return }
         Signposts.signposter.emitEvent(Signposts.messagesViewerAction, "save")
         let video = item.media.kind == .video
         Task { [weak self] in
             // The viewer closed meanwhile (its message covered): nothing is saved.
-            let saved = await MediaSaving.save(file, video: video) { [weak self] in
-                await self?.saveAllowed(item) ?? false
-            }
+            // Photos' question can outlast the picked file: where it is then is what is saved.
+            let saved = await MediaSaving.save(
+                file, video: video, allowed: { [weak self] in await self?.saveAllowed(item) ?? false }, now: { [weak self] in self?.file(of: item) }
+            )
             guard let self else { return }
-            if saved {
-                Haptic.success.play(in: self.view)
-                self.say(MessagesWording.saved)
-            } else {
-                Haptic.failed.play(in: self.view)
-                self.say(MessagesWording.couldNotSave)
-            }
+            (saved ? Haptic.success : Haptic.failed).play(in: self.view)
+            self.toast.place(in: self.view, above: self.toastFoot)
+            self.toast.show(MediaSaving.toast(saved: saved))
         }
     }
 
@@ -640,43 +834,29 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     }
     #endif
 
-    /// One line over the viewer's foot, gone by itself.
-    private func say(_ text: String) {
-        let label = PaddedLabel()
-        label.text = text
-        label.font = .preferredFont(forTextStyle: .footnote)
-        label.textColor = Palette.ink
-        label.backgroundColor = Palette.paperCard
-        label.insets = UIEdgeInsets(top: 8, left: 14, bottom: 8, right: 14)
-        label.numberOfLines = 2
-        label.textAlignment = .center
-        label.layer.cornerRadius = 16
-        label.clipsToBounds = true
-        let size = label.sizeThatFits(CGSize(width: view.bounds.width - 48, height: 100))
-        label.frame = CGRect(
-            x: view.bounds.midX - size.width / 2, y: view.bounds.maxY - view.safeAreaInsets.bottom - size.height - Spacing.l,
-            width: size.width, height: size.height
-        )
-        label.alpha = 0
-        view.addSubview(label)
-        UIAccessibility.post(notification: .announcement, argument: text)
-        UIView.animate(withDuration: Motion.crossfadeDuration, animations: { label.alpha = 1 }, completion: { _ in
-            UIView.animate(withDuration: Motion.crossfadeDuration, delay: 2, animations: { label.alpha = 0 }, completion: { _ in label.removeFromSuperview() })
-        })
+    /// One line over the viewer's foot.
+    fileprivate func say(_ text: String) {
+        toast.place(in: view, above: toastFoot)
+        toast.show(Toast(text))
     }
+
+    private lazy var toast = ToastView()
+    private var toastFoot: NSLayoutYAxisAnchor { rowIsUp ? videoRow!.topAnchor : view.safeAreaLayoutGuide.bottomAnchor }
 
     // MARK: Swipe down to close (ui-motion §4.1, rule 7)
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer is UITapGestureRecognizer {
             // A tap on the chrome's buttons is theirs.
-            let point = gestureRecognizer.location(in: topBar)
-            return chromeHidden || !topBar.bounds.contains(point)
+            return chromeHidden || !topBar.bounds.contains(gestureRecognizer.location(in: topBar))
+                && !isOnRow(gestureRecognizer)
         }
         guard gestureRecognizer === dismissPan else { return true }
         guard !closing, !opening else { return false }
         let page = pages.cellForItem(at: IndexPath(item: index, section: 0)) as? MediaViewerPage
-        guard page?.isZoomed != true, page?.isPlaying != true else { return false }
+        guard page?.isZoomed != true else { return false }
+        // A finger on the row moves the time.
+        if !chromeHidden, isOnRow(dismissPan, slack: Spacing.s) { return false }
         let velocity = dismissPan.velocity(in: view)
         return velocity.y > 0 && abs(velocity.y) > abs(velocity.x) * 1.2
     }
@@ -694,7 +874,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         switch pan.state {
         case .began:
             pages.isScrollEnabled = false
-            UIView.animate(Motion.galleryChromeLeave) { self.topBar.alpha = 0 }
+            UIView.animate(Motion.galleryChromeLeave) { self.chromeAlpha = 0 }
         case .changed:
             let scale = max(CGFloat(FixedChoices.messagesViewerMinScale), 1 - progress * 0.6)
             page.content.transform = CGAffineTransform(translationX: travel.x, y: travel.y).scaledBy(x: scale, y: scale)
@@ -717,7 +897,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
                     self.backdrop.alpha = 1
                 })
                 // Its fade out may still run: a plain spring turns it round, where an even one adds to it.
-                Motion.animate(Motion.zoomReturn, changes: { self.topBar.alpha = self.chromeHidden ? 0 : 1 })
+                Motion.animate(Motion.zoomReturn, changes: { self.chromeAlpha = self.chromeHidden ? 0 : 1 })
             }
         default:
             break
@@ -821,7 +1001,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
 }
 
 /// One page of the viewer: the picture in a zooming scroll view, or a video's first frame with
-/// Play, which hands over to the system's player and its controls.
+/// Play, and the video over it as it plays (`VideoPlayback`).
 final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
     /// Everything the swipe down moves.
     let content = UIView()
@@ -830,7 +1010,9 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
     private let playButton = UIButton(type: .system)
     /// The viewer's play disc: its glyph a plate's share of it.
     private static let playSide: CGFloat = 72
-    private var player: AVPlayerViewController?
+    private(set) var playback: VideoPlayback?
+    /// Looks at the playing video until it plays or fails.
+    private var watching: Task<Void, Never>?
     private weak var host: UIViewController?
     private var item: MediaViewerItem?
     private var shownKey: String?
@@ -898,10 +1080,15 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
 
     var image: UIImage? { imageView.image }
     var isZoomed: Bool { zoom.zoomScale > zoom.minimumZoomScale + 0.01 }
-    var isPlaying: Bool { player != nil }
+    var isPlaying: Bool { playback != nil }
     #if DEBUG
     var playShownForTest: Bool { !playButton.isHidden }
     func playForTest() { play() }
+    var playerStateForTest: String {
+        guard let player = playback?.player else { return "no player" }
+        return "item \(player.currentItem?.status.rawValue ?? -1), player \(player.status.rawValue), control \(player.timeControlStatus.rawValue), \(player.currentItem?.error.map { "\($0)" } ?? "no error")"
+    }
+    var playedForTest: Double { playback?.player.currentTime().seconds ?? 0 }
     #endif
 
     /// Clears any retained image and invalidates full decode when a kept cell redisplays after the
@@ -924,8 +1111,9 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
         isCovered = false
         let video = item.media.kind == .video
         playButton.isHidden = !video || item.media.file == nil
-        imageView.accessibilityLabel = "\(video ? MessagesWording.video : MessagesWording.photo), \(item.sender)"
-        let key = ChatMediaPictures.key(item.media)
+        let what = video ? MessagesWording.video : MessagesWording.photo
+        imageView.accessibilityLabel = item.isPicked ? what : "\(what), \(item.sender)"
+        let key = ChatMediaPictures.key(item.media) + (item.media.file?.lastPathComponent ?? "")
         if !(pictures.mayStart?(item.media.id) ?? true) {
             pictures.invalidateTickets(for: item.media.id)
             clearCovered()
@@ -939,7 +1127,7 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
             self.imageView.image = image
         } }
         setNeedsLayout()
-        guard let file = item.media.file else { return }
+        guard let file = (host as? MediaViewerController)?.file(of: item) ?? item.media.file else { return }
         let maxPixels = Int(max(bounds.width, bounds.height) * 3 * CGFloat(FixedChoices.messagesViewerDoubleTapZoom) / 2)
         if let old = fullTicket {
             old.invalidate()
@@ -1032,7 +1220,7 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
         }
         playButton.bounds = CGRect(x: 0, y: 0, width: Self.playSide, height: Self.playSide)
         playButton.center = CGPoint(x: content.bounds.midX, y: content.bounds.midY)
-        player?.view.frame = content.bounds
+        playback?.surface.frame = content.bounds
     }
 
     /// Where the picture shows now, in `view`'s coordinates (the swipe's move included).
@@ -1048,7 +1236,7 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
     }
 
     @objc private func doubleTapped(_ tap: UITapGestureRecognizer) {
-        guard item?.media.kind != .video else { return }
+        guard item?.media.kind != .video else { return skip(tap.location(in: content).x < content.bounds.midX ? -1 : 1) }
         if isZoomed {
             if Motion.prefersCrossfade {
                 Motion.crossfade(zoom) { self.zoom.setZoomScale(1, animated: false) }
@@ -1068,22 +1256,69 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
         }
     }
 
-    private func play() {
-        guard let item, let file = item.media.file, let host, player == nil, !isCovered else { return }
+    /// A double tap on a video's side: 10 s back on the left, on by 10 s on the right.
+    private func skip(_ way: Double) {
+        guard let playback else { return }
+        playback.skip(way * FixedChoices.messagesVideoSkip)
+        let mark = UIImageView(image: UIImage(systemName: way < 0 ? "gobackward.10" : "goforward.10"))
+        mark.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 28, weight: .semibold)
+        mark.tintColor = .white
+        mark.contentMode = .center
+        mark.backgroundColor = UIColor.black.withAlphaComponent(0.45)
+        mark.bounds.size = CGSize(width: Self.playSide, height: Self.playSide)
+        mark.layer.cornerRadius = Self.playSide / 2
+        mark.center = CGPoint(x: content.bounds.width * (way < 0 ? 0.2 : 0.8), y: content.bounds.midY)
+        content.addSubview(mark)
+        UIView.animate(withDuration: Motion.crossfadeDuration, delay: 0.35, animations: { mark.alpha = 0 }, completion: { _ in mark.removeFromSuperview() })
+    }
+
+    fileprivate func play() {
+        let viewer = host as? MediaViewerController
+        guard let item, let file = viewer?.file(of: item) ?? item.media.file, playback == nil, !isCovered else { return }
         // Covered since the page last asked: the tap plays nothing.
         guard mayStart?(item.media.id) ?? true else { return clearCovered() }
-        let controller = AVPlayerViewController()
-        controller.allowsPictureInPicturePlayback = item.isHidden != true
-        controller.player = AVPlayer(url: file)
-        controller.view.backgroundColor = .clear
-        host.addChild(controller)
-        controller.view.frame = content.bounds
-        content.addSubview(controller.view)
-        controller.didMove(toParent: host)
-        player = controller
+        let video = VideoPlayback(file: file, seconds: item.media.durationSeconds, pictureInPicture: !item.isHidden)
+        video.surface.frame = content.bounds
+        content.insertSubview(video.surface, belowSubview: playButton)
+        video.changed = { [weak self] in
+            guard let self else { return }
+            (self.host as? MediaViewerController)?.playbackChanged(of: self)
+        }
+        playback = video
         playButton.isHidden = true
         Signposts.signposter.emitEvent(Signposts.messagesViewerAction, "play")
-        controller.player?.play()
+        video.play()
+        viewer?.playbackChanged(of: self)
+        if let movie = video.item { watch(movie, from: file) }
+    }
+
+    /// A video that can't play never stays a black page: a file that moved just now (its smaller
+    /// one took its place) plays from its new one; else Play comes back, with one line.
+    private func watch(_ movie: AVPlayerItem, from file: URL) {
+        watching?.cancel()
+        watching = Task { [weak self] in
+            while movie.status == .unknown {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled, self != nil else { return }
+            }
+            if movie.status == .readyToPlay {
+                // It can still break off on the way (a damaged file).
+                let broke = NotificationCenter.default.notifications(named: AVPlayerItem.failedToPlayToEndTimeNotification, object: movie).map { _ in () }
+                for await _ in broke { break }
+            }
+            for _ in 0..<FixedChoices.messagesViewerFileTries {
+                guard !Task.isCancelled, let self, let item = self.item, self.playback?.item === movie else { return }
+                if let now = (self.host as? MediaViewerController)?.file(of: item), now != file {
+                    self.stop()
+                    return self.play()
+                }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            guard !Task.isCancelled, let self, self.playback?.item === movie else { return }
+            self.stop()
+            (self.host as? MediaViewerController)?.say(MessagesWording.couldNotRead)
+            Haptic.failed.play(in: self)
+        }
     }
 
     /// Ends everything the page does now: its full picture's decode and its playback (the
@@ -1094,16 +1329,15 @@ final class MediaViewerPage: UICollectionViewCell, UIScrollViewDelegate {
     }
 
     func stop() {
-        guard let player else {
+        guard let playback else {
             if isCovered { playButton.isHidden = true }
             return
         }
-        player.player?.pause()
-        player.willMove(toParent: nil)
-        player.view.removeFromSuperview()
-        player.removeFromParent()
-        self.player = nil
+        watching?.cancel()
+        playback.end()
+        self.playback = nil
         playButton.isHidden = isCovered || item?.media.kind != .video || item?.media.file == nil
+        (host as? MediaViewerController)?.playbackChanged(of: self)
     }
 }
 
@@ -1124,6 +1358,7 @@ private final class ViewerButton: UIButton {
         self.configuration = configuration
         accessibilityLabel = label
         accessibilityIdentifier = identifier
+        LargeContent.show(self, title: label, image: UIImage(systemName: symbol))
         translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: Metrics.tapTarget),

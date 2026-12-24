@@ -26,9 +26,6 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
     private weak var pane: SidePaneController?
     /// The strip the divider takes touches and the pointer in, and the handle on the seam.
     private let stripView = SidePaneDividerStrip()
-    /// The topmost of the pane's views (its strip, over the pane): what covers the whole window
-    /// over a Full Width pane goes above it (the switcher).
-    var topView: UIView { stripView }
     private let handle = SidePaneDividerHandle()
     /// The page's own background past its frame while the page grows under the finger.
     private let fill = UIView()
@@ -91,15 +88,19 @@ final class SidePaneDividerController: NSObject, UIGestureRecognizerDelegate, UI
         veil.isUserInteractionEnabled = false
         veil.backgroundColor = Palette.galleryDim
         veil.alpha = 0
-        root.insertSubview(fill, belowSubview: pane.view)
-        root.insertSubview(veil, belowSubview: pane.view)
-        root.insertSubview(stripView, aboveSubview: pane.view)
+        // On the pane's stage, as big as the root view and at its place: what the switcher puts
+        // away goes together.
+        let stage = pane.view.superview ?? root
+        stage.insertSubview(fill, belowSubview: pane.view)
+        stage.insertSubview(veil, belowSubview: pane.view)
+        stage.insertSubview(stripView, aboveSubview: pane.view)
         stripView.handle = handle
         stripView.addSubview(handle)
         stripView.isHidden = true
         stripView.addInteraction(UIPointerInteraction(delegate: self))
 
         pan.addTarget(self, action: #selector(panned(_:)))
+        pan.name = "side pane divider"
         pan.delegate = self
         pan.maximumNumberOfTouches = 1
         root.addGestureRecognizer(pan)

@@ -419,7 +419,11 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
     /// The message waits for the other person to accept the request: the clock (`Glyph.waiting`)
     /// leads the footer, alone on all but the last such message.
     var footerWaits = false
-    /// What the footer says to VoiceOver when it differs from what it draws (a clock alone).
+    /// The sending bar: the picture's width, in the middle of the row `footer` keeps for it.
+    var footerBar: CGRect?
+    /// The footer is the sending bar's row, with the bar or kept empty after it.
+    var footerIsSendRow = false
+    /// What the footer says to VoiceOver when it differs from what it draws (a clock alone, a bar).
     var footerSpoken: String?
 
     /// The room the footer's clock takes before its words.
@@ -481,6 +485,18 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
         return parts.dropFirst().reduce(first) { $0.union($1) }
     }
 
+    /// The message this row shows, nil for a separator.
+    var shownMessage: ChatMessage? {
+        guard case .bubble(_, let bubble) = row else { return nil }
+        return bubble.message
+    }
+
+    /// A message with no line under it.
+    var hasNoStatus: Bool {
+        guard case .bubble(_, let bubble) = row else { return false }
+        return bubble.status == nil
+    }
+
     /// Covered before its covered layout is measured (a long chat measures off the main thread):
     /// the same place and size, the cover over all of it, nothing of the message left to draw,
     /// decode, speak or act on. The measured covered layout then closes it to its own size.
@@ -517,6 +533,10 @@ nonisolated struct ChatRowLayout: @unchecked Sendable {
         covered.answerCapsules = []
         covered.answerIntro = nil
         covered.answerIntroText = nil
+        // On its way up: nothing under the cover says so.
+        covered.footerBar = nil
+        covered.footerIsSendRow = false
+        covered.footerSpoken = nil
         covered.cover = content
         return covered
     }
@@ -1143,6 +1163,26 @@ nonisolated enum ChatMeasurer {
             layout.footerWaits = true
             // The clock alone still says it to VoiceOver.
             if showsLine { footerParts.append(line) } else { layout.footerSpoken = (footerParts + [line]).joined(separator: " · ") }
+        case .waitingTurn:
+            footerParts.append(MessagesWording.waitingToSend)
+        case .keptRow where !footerParts.isEmpty, .receiving(loads: false) where !footerParts.isEmpty:
+            // "Edited" stands in it.
+            break
+        case .uploading, .keptRow, .receiving:
+            let uploads = bubble.status == .uploading
+            if uploads { layout.footerSpoken = (footerParts + [MessagesWording.sending]).joined(separator: " · ") }
+            // The row "Delivered" takes over, as tall: nothing moves when it does. An edited
+            // caption's word comes back with it.
+            footerParts = []
+            layout.footerEdits = false
+            layout.footerIsSendRow = true
+            let row = ceil((MessagesWording.delivered as NSString).size(withAttributes: fonts.footerStrongAttrs).height)
+            let wide = (layout.media ?? layout.bubble)?.width ?? 0
+            let height = CGFloat(FixedChoices.messagesSendingBarHeight)
+            let frame = place(CGSize(width: wide, height: row), at: y + 3)
+            layout.footer = frame
+            if uploads || bubble.status == .receiving(loads: true) { layout.footerBar = CGRect(x: frame.minX, y: frame.minY + ((row - height) / 2).rounded(), width: wide, height: height) }
+            y = frame.maxY
         case nil:
             break
         }

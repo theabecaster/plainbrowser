@@ -30,7 +30,7 @@ final class TabCloseCaptureTests: XCTestCase {
     }
 
     /// The same closes in private tabs, shot for shot (`<tag>-private-…`), with one regular tab
-    /// open: the two strips side by side show the same motion on Night (owner, 2026-12-22).
+    /// open: the two strips side by side show the same motion on Pine (owner, 2026-12-22).
     func testCapturePrivateTabCloseStrips() throws {
         try captureCloses(private: true)
     }

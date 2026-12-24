@@ -40,7 +40,7 @@ struct AddFriendsView: View {
         }
         .listStyle(.insetGrouped)
         .tint(Style.ink)
-        .paperSheet()
+        .paperList()
         .modifier(AddFriendsTitle(onDone: onDone))
         // Under Reduce Motion the rows take their places at once inside a crossfade, and nothing
         // slides (docs/ui-motion.md §4.4).
@@ -113,6 +113,7 @@ struct AddFriendsView: View {
                 }
             }
             .frame(minHeight: Metrics.tapTarget)
+            .oneLineRow()
             searchResult
         } footer: {
             if case .invalid(let problem) = model.search {
@@ -334,6 +335,7 @@ struct AddFriendsView: View {
                 }
                 .frame(minHeight: Metrics.tapTarget)
             }
+            .oneLineRow()
             .background { PassportShareAnchorView(anchor: linkAnchor) }
             .accessibilityIdentifier("addFriends.shareLink")
         }
@@ -395,10 +397,18 @@ struct AddFriendsView: View {
 
     // MARK: Actions
 
+    private func openChat(_ check: PassportCheck) {
+        let deliver = coordinator.prepareConversationDelivery()
+        Task {
+            if let conversation = await model.openChat(check) { coordinator.open(conversation: conversation, deliver: deliver) }
+        }
+    }
+
     private func act(_ action: PersonRow.Action, friend: Friend, check: PassportCheck?) {
         switch action {
         case .add, .retry:
             guard let check else { return }
+            if action == .retry, model.isChatFailed(friend) { return openChat(check) }
             Task { await model.add(check) }
         case .accept:
             if case .wantsYou(let request) = model.relation(of: friend, state: check?.state) {
@@ -408,12 +418,7 @@ struct AddFriendsView: View {
             if let conversation { return coordinator.open(conversation: conversation) }
             // A changed identity is the conversation's to accept: never through an add.
             guard let check, check.state != .identityChanged else { return }
-            let deliver = coordinator.prepareConversationDelivery()
-            Task {
-                if let conversation = try? await coordinator.service.add(check, n: nil) {
-                    coordinator.open(conversation: conversation, deliver: deliver)
-                }
-            }
+            openChat(check)
         case .unblock:
             Task {
                 try? await coordinator.service.unblock(accountID: friend.id)
@@ -461,6 +466,8 @@ struct PersonRowLayout<Avatar: View, Control: View>: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                // The hairline starts under the name, not under the picture.
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             }
             .accessibilityElement(children: .combine)
             control()
@@ -468,6 +475,12 @@ struct PersonRowLayout<Avatar: View, Control: View>: View {
         }
         .padding(.vertical, 2)
     }
+}
+
+private extension View {
+    /// A row of one line whose content is a 44 pt target: 52 pt, as the app's other rows. The
+    /// list's own insets around the target made it 66.
+    func oneLineRow() -> some View { listRowInsets(.vertical, Spacing.xs) }
 }
 
 /// A row's button: the filled pill for the step that starts something (Add, Accept), plain accent
@@ -706,7 +719,9 @@ private struct RequestRow: View {
             }
             if let card = request.card, !isAccepted {
                 // A link's card: its words, then the card with its picture (owner, 2026-12-07).
-                VStack(alignment: .leading, spacing: Spacing.xs) {
+                // Between them, what shows between the name and the words: the room the buttons'
+                // height leaves under the name.
+                VStack(alignment: .leading, spacing: Spacing.l) {
                     if let text = request.text, !text.isEmpty {
                         Text(text).font(.subheadline).foregroundStyle(Style.inkSecondary)
                             .lineLimit(isExpanded || typeSize.isAccessibilitySize ? nil : 2)

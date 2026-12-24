@@ -54,7 +54,7 @@ func BackfillDecisions(ctx context.Context, pool interface {
 					return err
 				}
 				if ok {
-					mode, err := modeOf(ctx, tx, c.Host)
+					mode, err := modeOf(ctx, tx, c.Host, now)
 					if err != nil {
 						return err
 					}

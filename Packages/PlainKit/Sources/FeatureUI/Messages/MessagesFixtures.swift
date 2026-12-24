@@ -400,7 +400,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
         }
         return true
     }
-    public func setVisible(_ visible: Bool, conversation: UUID) {
+    public func setVisible(_ visible: Bool, conversation: UUID, screen: UUID) {
         if visible { markRead(conversation) }
         if visible, typingPlays, typingPlay[conversation] == nil { playTyping(in: conversation) }
         if visible, seenPlays, conversation == Conversation.runClub, seenPlay == nil { playSeen() }
@@ -1132,7 +1132,7 @@ public final class MessagesFixtureModel: MessagesUIModel {
             change(id, in: conversation) { message in
                 message.media = media.enumerated().map { index, draft in
                     ChatMedia(
-                        id: "\(id.uuidString)/\(index)", index: index, kind: draft.kind == .video ? .video : .photo, aspect: draft.aspect ?? 1,
+                        id: ChatMedia.id(of: id, index: index), index: index, kind: draft.kind == .video ? .video : .photo, aspect: draft.aspect ?? 1,
                         thumb: draft.thumb, file: draft.file, durationSeconds: draft.durationSeconds
                     )
                 }
@@ -1156,20 +1156,40 @@ public final class MessagesFixtureModel: MessagesUIModel {
     /// A made-up upload: the ring fills over a couple of seconds, then the message is sent.
     private func upload(_ id: UUID, in conversation: UUID) {
         transfers[id] = 0
+        // `-PlainSlowUploads`: twelve seconds, for a test that taps while one is on its way.
+        let pause = ProcessInfo.processInfo.arguments.contains("-PlainSlowUploads") ? 1_200 : 220
         Task { [weak self] in
             for step in 1...10 {
-                try? await Task.sleep(for: .milliseconds(220))
+                try? await Task.sleep(for: .milliseconds(pause))
                 guard let self, self.transfers[id] != nil else { return }
                 self.transfers[id] = Double(step) / 10
+                // As the engine does: the smaller copy is here now, and the picked file goes.
+                if step == 5 { await self.replacePicked(id, in: conversation) }
             }
             self?.transfers[id] = nil
         }
     }
 
+    private func replacePicked(_ id: UUID, in conversation: UUID) async {
+        guard let media = history[conversation]?.first(where: { $0.id == id })?.media else { return }
+        for (index, item) in media.enumerated() {
+            guard let picked = item.file else { continue }
+            let made = picked.deletingLastPathComponent().appending(path: "sent-\(index)").appendingPathExtension(picked.pathExtension)
+            guard await Task.detached(operation: { (try? FileManager.default.moveItem(at: picked, to: made)) != nil }).value else { continue }
+            change(id, in: conversation) { $0.media[index].file = made }
+        }
+    }
+
     public func transfer(of message: UUID) -> Double? { transfers[message] }
 
+    /// The messages whose item was asked for, in order.
+    @ObservationIgnored private(set) var loadsForTests: [UUID] = []
+
     public func load(_ message: UUID, item index: Int, in conversation: UUID) {
-        // A made-up download: loading with its ring, then here.
+        loadsForTests.append(message)
+        // On its way already.
+        guard transfers[message] == nil else { return }
+        // A made-up download: loading with its bar or ring, then here.
         func set(_ state: ChatMedia.State) {
             change(message, in: conversation) {
                 if $0.media.indices.contains(index) { $0.media[index].state = state }
@@ -1824,11 +1844,17 @@ public final class MessagesFixtureModel: MessagesUIModel {
         conversations.sort { $0.date > $1.date }
     }
 
+    /// As the engine's outbox: a chat keeps its order. Only among the last few messages.
+    private func uploadsAhead(of message: UUID, in conversation: UUID) -> Bool {
+        let recent = (history[conversation] ?? []).suffix(8)
+        return recent.prefix { $0.id != message }.contains { transfers[$0.id] != nil && ChatTimeline.uploads($0) }
+    }
+
     private func deliver(_ message: UUID, in conversation: UUID, fails: Bool) {
         Task { [weak self, sendDelay] in
             try? await Task.sleep(for: sendDelay)
-            // Photos leave once their upload is done.
-            while self?.transfers[message] != nil { try? await Task.sleep(for: .milliseconds(100)) }
+            // Photos leave once their upload is done, and what was sent after them waits for them.
+            while self?.transfers[message] != nil || self?.uploadsAhead(of: message, in: conversation) == true { try? await Task.sleep(for: .milliseconds(100)) }
             self?.change(message, in: conversation) { $0.delivery = fails ? .failed : .sent }
             guard !fails else { return }
             try? await Task.sleep(for: sendDelay)
@@ -2760,12 +2786,14 @@ nonisolated enum FixtureMedia {
         return url
     }
 
-    /// Two seconds of a sun crossing a wash, H.264 in MP4, so a video plays in the viewer.
-    static func video() async -> URL? {
-        let url = folder.appending(path: "trail.mp4")
+    /// Ten seconds of a sun crossing a wash, H.264 in MP4, so a video plays in the viewer.
+    static func video(upright: Bool = false) async -> URL? {
+        let url = folder.appending(path: upright ? "trail-upright.mp4" : "trail.mp4")
         if FileManager.default.fileExists(atPath: url.path) { return url }
-        guard let writer = try? AVAssetWriter(outputURL: url, fileType: .mp4) else { return nil }
-        let width = 640, height = 360
+        // Written beside its place: another caller never reads a half-written one.
+        let draft = folder.appending(path: "\(UUID().uuidString).mp4")
+        guard let writer = try? AVAssetWriter(outputURL: draft, fileType: .mp4) else { return nil }
+        let width = upright ? 360 : 640, height = upright ? 640 : 360
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height,
         ])
@@ -2776,7 +2804,7 @@ nonisolated enum FixtureMedia {
         writer.add(input)
         guard writer.startWriting() else { return nil }
         writer.startSession(atSourceTime: .zero)
-        for frame in 0..<30 {
+        for frame in 0..<150 {
             while !input.isReadyForMoreMediaData { try? await Task.sleep(for: .milliseconds(5)) }
             var buffer: CVPixelBuffer?
             CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32ARGB, nil, &buffer)
@@ -2790,7 +2818,7 @@ nonisolated enum FixtureMedia {
                 context.setFillColor(CGColor(red: 0.07, green: 0.2, blue: 0.3, alpha: 1))
                 context.fill(CGRect(x: 0, y: 0, width: width, height: height))
                 context.setFillColor(CGColor(red: 1, green: 0.75, blue: 0.55, alpha: 1))
-                let x = CGFloat(frame) / 30 * CGFloat(width - 120) + 30
+                let x = CGFloat(frame) / 150 * CGFloat(width - 120) + 30
                 context.fillEllipse(in: CGRect(x: x, y: 120, width: 90, height: 90))
             }
             CVPixelBufferUnlockBaseAddress(buffer, [])
@@ -2798,6 +2826,8 @@ nonisolated enum FixtureMedia {
         }
         input.markAsFinished()
         await writer.finishWriting()
-        return writer.status == .completed ? url : nil
+        guard writer.status == .completed else { return nil }
+        if (try? FileManager.default.moveItem(at: draft, to: url)) == nil { try? FileManager.default.removeItem(at: draft) }
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 }

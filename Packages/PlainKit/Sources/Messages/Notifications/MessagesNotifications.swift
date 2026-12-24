@@ -41,6 +41,10 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     private let openCommentMention: (@MainActor (CommentMentionTap, String?) -> Void)?
     /// Shows Notices (a tap on the account update, docs/messages-api.md §12b).
     private let openNotices: @MainActor () -> Void
+    /// Shows a site's comments (a tap on a site claim's push, docs/messages-api.md §13).
+    private let openSite: @MainActor (_ host: String) -> Void
+    /// A site claim's push arrived while Plain is in front: the claims read again (no banner).
+    private let siteUpdated: @MainActor () -> Void
     /// The account update arrived while Plain is in front: Notices read again (no banner).
     private let accountUpdated: @MainActor () -> Void
     /// Synchronous capture hooks run when a notification tap is handled, BEFORE any async lookup
@@ -56,6 +60,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     private var registeredFor: String?
     private var asked = false
     private var lastUnread: [String: Int] = [:]
+    /// Chats read while the engine had not caught up: their rows wait (`NotificationRows.cleared`).
+    private var readOwed: Set<String> = []
     /// What each chat hid at the last sweep: the published list's, and with this device's
     /// changes still on their way to the store. In memory only: a launch sweeps once anyway.
     private var sweptListed: [ID16: NotificationRows.Hiding]?
@@ -69,6 +75,31 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     private var wasSignedInForCountdowns = false
     private var lastCountdownAccountTag: String?
     private var timeObserver: (any NSObjectProtocol)?
+    /// The message at a place in a chat, for a push the extension could not open. A fake in the tests.
+    lazy var pushedMessage: @MainActor (_ conversation: String, _ seq: UInt64) async -> PushedMessage = { [service] in
+        await service.pushedMessage(conversationID: $0, seq: $1)
+    }
+    /// Removes these chats' delivered rows. A value for the tests, as `pushedMessage`.
+    lazy var clearRows: @MainActor ([String]) -> Void = { [weak self] in self?.clear(conversations: $0) }
+    /// Shows a push that came while Plain is in front in the app's own card
+    /// (docs/research/in-app-notices.md); set by the app once a window can.
+    public var showInApp: (@MainActor (InAppNotice) -> Void)?
+    /// Plain's notifications off, and Show Previews: Never, in the Settings app. A value so the
+    /// tests, whose process has no notification center, can say.
+    var alertSettings: @MainActor () async -> (alertsOff: Bool, previewsOff: Bool) = {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        return (settings.alertSetting == .disabled, settings.showPreviewsSetting == .never)
+    }
+    /// The pushes in the order they came, and the last one shown for each card: one that had to wait
+    /// for its message never takes the place of a newer one.
+    private var inAppPushes = 0
+    private var inAppShown: [String: Int] = [:]
+    /// By chat, the push whose message was read or unsent while its notice waited or showed.
+    private var inAppOver: [String: InAppPush] = [:]
+    /// The notice last asked about: one that shows is asked about four times a second.
+    private var inAppAsked: (push: InAppPush, at: ContinuousClock.Instant)?
+    /// When Plain last came to the front: a push from before it is the unread mark's.
+    private var activeSince = Date.distantPast
 
     /// - Parameters:
     ///   - secrets: the shared Keychain store (for the push refs that name rows); nil in a
@@ -84,6 +115,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     ///   - openCommentMention: a tap on a mention row (comment mentions): the app's pending route.
     ///   - openNotices: shows Notices (a tap on the account update).
     ///   - accountUpdated: the account update arrived while Plain is in front (read Notices again).
+    ///   - openSite: shows a site's comments (a tap on a site claim's push).
+    ///   - siteUpdated: a site claim's push arrived while Plain is in front.
     @discardableResult
     public static func install(
         service: MessagesService, secrets: (any SecretStore)?, environment: MessagesSharedEnvironment?,
@@ -95,6 +128,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         openCommentMention: (@MainActor (CommentMentionTap, String?) -> Void)? = nil,
         openNotices: @escaping @MainActor () -> Void = {},
         accountUpdated: @escaping @MainActor () -> Void = {},
+        openSite: @escaping @MainActor (_ host: String) -> Void = { _ in },
+        siteUpdated: @escaping @MainActor () -> Void = {},
         prepareOpen: (@MainActor () -> (@MainActor (_ conversationID: String) -> Void))? = nil,
         prepareOpenRequests: (@MainActor () -> (@MainActor () -> Void))? = nil,
         effectsRunner: CountdownEffectsRunner? = nil
@@ -102,7 +137,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         let n = MessagesNotifications(
             service: service, secrets: secrets, environment: environment, outbox: outbox, registerForRemote: registerForRemote,
             keepAlive: keepAlive, open: open, openRequests: openRequests, openCommentMention: openCommentMention,
-            openNotices: openNotices, accountUpdated: accountUpdated,
+            openNotices: openNotices, accountUpdated: accountUpdated, openSite: openSite, siteUpdated: siteUpdated,
             prepareOpen: prepareOpen, prepareOpenRequests: prepareOpenRequests,
             effectsRunner: effectsRunner
         )
@@ -145,6 +180,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         openCommentMention: (@MainActor (CommentMentionTap, String?) -> Void)? = nil,
         openNotices: @escaping @MainActor () -> Void = {},
         accountUpdated: @escaping @MainActor () -> Void = {},
+        openSite: @escaping @MainActor (_ host: String) -> Void = { _ in },
+        siteUpdated: @escaping @MainActor () -> Void = {},
         prepareOpen: (@MainActor () -> (@MainActor (_ conversationID: String) -> Void))? = nil,
         prepareOpenRequests: (@MainActor () -> (@MainActor () -> Void))? = nil,
         resolveThread: (@MainActor (String) async -> String?)? = nil,
@@ -154,6 +191,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         self.openCommentMention = openCommentMention
         self.openNotices = openNotices
         self.accountUpdated = accountUpdated
+        self.openSite = openSite
+        self.siteUpdated = siteUpdated
         self.badgeCenter = badgeCenter
         self.effectsRunner = effectsRunner
         self.service = service
@@ -268,11 +307,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     func apply() {
         let account = service.account.account
         let ready: Bool = if case .ready = service.account { true } else { false }
-        // Read here: a conversation whose unread count this process saw go to zero. A count that
-        // was never above zero says nothing (the app may not have fetched yet what a push showed).
-        let counts = Dictionary(service.conversations.map { ($0.id, $0.unreadCount) }, uniquingKeysWith: { a, _ in a })
-        let read = counts.filter { $0.value == 0 && (lastUnread[$0.key] ?? 0) > 0 }.map(\.key)
-        lastUnread = counts
+        followReads(clears: ready && account != nil)
 
         if ready, let account {
             // Once per readiness: the token, if notifications are already allowed.
@@ -282,7 +317,6 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             }
             sendToken(for: account.id)
             importHandoff()
-            clear(conversations: read)
             followHiding()
             reconcileRequests()
             if !wasSignedInForCountdowns {
@@ -306,6 +340,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             asked = false
             registeredFor = nil
             clearedRequests = nil
+            readOwed = []
             // Its countdowns' reminders and cards go with it (chat-timer-plan §14 P11).
             if wasSignedInForCountdowns {
                 wasSignedInForCountdowns = false
@@ -363,6 +398,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     /// Settings meanwhile gets its token, and what the Share extension queued goes to the outbox.
     public func appBecameActive() {
         guard !TestIsolation.isActive else { return }
+        activeSince = Date()
         clearIfSignedOut()
         registerIfAuthorized()
         importHandoff()
@@ -479,6 +515,19 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         }
     }
 
+    /// Read here: a conversation whose unread count this process saw go to zero. A count that
+    /// was never above zero says nothing (the app may not have fetched yet what a push showed).
+    /// Internal for the tests, whose process has no notification center for all of `apply`.
+    func followReads(clears: Bool) {
+        let counts = Dictionary(service.conversations.map { ($0.id, $0.unreadCount) }, uniquingKeysWith: { a, _ in a })
+        let read = counts.filter { $0.value == 0 && (lastUnread[$0.key] ?? 0) > 0 }.map(\.key)
+        lastUnread = counts
+        guard clears else { return }
+        clearRows(NotificationRows.cleared(
+            read: read, owed: &readOwed, unread: counts, connected: service.connection == .connected, isVisible: service.isVisible
+        ))
+    }
+
     private func swept() {
         sweeping = false
         guard sweepAgain else { return }
@@ -544,24 +593,31 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     // `targetScene`), and each method still calls its handler once on the main actor (Codex round
     // 60, item 4).
 
-    /// While Plain is active nothing is presented: no banner, list row or sound, for every case
-    /// (§5 "Presentation override"). The app shows the message itself; the account update is
-    /// read into Notices (`presented`).
+    /// While Plain is active the system presents nothing: no banner, list row or sound (§5
+    /// "Presentation override"). Plain's own card shows the push where the person is
+    /// (`InAppNoticeRules`); the account update is read into Notices (`presented`).
     public nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
         let content = notification.request.content
         let isAccountUpdate = NotificationChoices.isAccountUpdate(category: content.categoryIdentifier, userInfo: content.userInfo)
+        let site = Self.site(category: content.categoryIdentifier, userInfo: content.userInfo)
         nonisolated(unsafe) let done = completionHandler
         // The one exception (chat-timer-plan §5.2): the reminder at zero shows while Plain is
         // active, since Plain is often open on a page.
         let reminder = notification.request.identifier.hasPrefix(CountdownNotifications.reminderPrefix)
         let chat = content.userInfo[NotificationChoices.conversationKey] as? String
+        let push = InAppPush(
+            identifier: notification.request.identifier, category: content.categoryIdentifier, title: content.title,
+            body: content.body, sounds: content.sound != nil, thread: content.threadIdentifier,
+            userInfo: content.userInfo, deliveredAt: notification.date
+        )
         Task { @MainActor in
-            self.presented(isAccountUpdate: isAccountUpdate)
+            self.presented(isAccountUpdate: isAccountUpdate, site: site)
+            defer { self.offerInApp(push) }
             // Not over its own chat on screen: the bubble's "Now" says it there.
-            let onScreen = chat != nil && MessagesNotifications.current?.service.visibleConversationID == chat
+            let onScreen = chat.map { self.service.isVisible($0) } ?? false
             done(reminder && !onScreen ? [.banner, .list, .sound] : [])
         }
     }
@@ -569,8 +625,115 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     /// A push that came while Plain is in front: the account update has Notices read again, so
     /// an answer or a ban shows where the person is (the in-app toast tells them). Internal for
     /// the delegate tests.
-    func presented(isAccountUpdate: Bool) {
+    func presented(isAccountUpdate: Bool, site: String? = nil) {
         if isAccountUpdate { accountUpdated() }
+        if site != nil { siteUpdated() }
+    }
+
+    /// The site a claim's push names: a push with no category and a `site` that is a thread's key.
+    nonisolated static func site(category: String, userInfo: [AnyHashable: Any]) -> String? {
+        NotificationChoices.site(category: category, userInfo: userInfo)
+    }
+
+    /// Hands the push to the app's card when the rules let it show.
+    private func offerInApp(_ push: InAppPush) {
+        guard let showInApp else { return }
+        switch push.kind {
+        case .accountUpdate, .reminder, .empty: return
+        case .message, .mention, .request, .other: break
+        }
+        inAppPushes += 1
+        let number = inAppPushes
+        Task {
+            let (alertsOff, previewsOff) = await alertSettings()
+            var conversation = push.conversation, message = PushedMessage.missing
+            if push.isUnopened {
+                conversation = await resolveThread(push.thread)
+                // The push can come before the message itself.
+                let deadline = ContinuousClock.now + .seconds(FixedChoices.inAppNoticeMessageWait)
+                if let id = conversation, let seq = push.seq {
+                    message = await pushedMessage(id, seq)
+                    while message == .missing, ContinuousClock.now < deadline {
+                        try? await Task.sleep(for: .milliseconds(100))
+                        message = await pushedMessage(id, seq)
+                    }
+                }
+            }
+            // Read last, after every wait: a sign-out, a mute or a hide meanwhile counts.
+            let chatID = conversation
+            @MainActor func judged(_ message: PushedMessage) -> (InAppNoticeRules.App, InAppNotice?) {
+                let app = InAppNoticeRules.App(
+                    account: inAppAccount,
+                    alertsOff: alertsOff, previewsOff: previewsOff, activeSince: activeSince, conversation: chatID,
+                    chat: chatID.flatMap { inAppChat($0) }, message: message,
+                    isOnScreen: chatID.map { service.isVisible($0) } ?? false
+                )
+                return (app, InAppNoticeRules.notice(for: push, app: app))
+            }
+            let (app, made) = judged(message)
+            guard let notice = made, number > inAppShown[notice.key] ?? 0 else {
+                return InAppNoticeLog.say("push \(push.logName): DROPPED by the rules or a newer one: \(push.kind), alerts off \(alertsOff), chat \(app.chat != nil), unread \(app.chat?.unread ?? 0), on screen \(app.isOnScreen), account \(app.account != nil), before this return \(push.deliveredAt < app.activeSince)")
+            }
+            inAppShown[notice.key] = number
+            showInApp(notice)
+            if push.isUnopened, let id = conversation, let seq = push.seq { await followInApp(notice, in: id, seq: seq, number: number, judged: { judged($0).1 }) }
+        }
+    }
+
+    /// While a notice whose push could not be opened waits or shows: "New message" gives way to
+    /// its message's words once they are here, and it goes once that message is read or unsent.
+    private func followInApp(_ notice: InAppNotice, in chat: String, seq: UInt64, number: Int, judged: @MainActor (PushedMessage) -> InAppNotice?) async {
+        var awaitsWords = notice.awaitsWords
+        let deadline = ContinuousClock.now + .seconds(FixedChoices.inAppNoticeFollowed)
+        while ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(250))
+            // A newer one of its chat took its place, or it has left the screen.
+            guard inAppShown[notice.key] == number else { return }
+            if let inAppAsked, inAppAsked.push.isSame(as: notice.push), ContinuousClock.now - inAppAsked.at > .seconds(1) { return }
+            let message = await pushedMessage(chat, seq)
+            guard inAppShown[notice.key] == number else { return }
+            if message == .over {
+                inAppOver[notice.key] = notice.push
+                return
+            }
+            guard awaitsWords, case .message = message else { continue }
+            awaitsWords = false
+            guard var late = judged(message), late.body != notice.body else { continue }
+            late.isLate = true
+            showInApp?(late)
+        }
+    }
+
+    private func inAppChat(_ id: String) -> InAppNoticeRules.Chat? {
+        guard let c = service.conversations.first(where: { $0.id.caseInsensitiveCompare(id) == .orderedSame }) else { return nil }
+        let hiding = ID16(uuidString: id.lowercased()).flatMap { hidingNow().ahead[$0] } ?? .init(media: c.hidesMedia, marks: [])
+        return .init(
+            title: c.title, isGroup: c.kind == .group, isMuted: (c.mutedUntil ?? .distantPast) > Date(), unread: c.unreadCount,
+            hiding: hiding, isBlocked: c.kind == .dm && c.peer?.isBlocked == true
+        )
+    }
+
+    private var inAppAccount: String? {
+        service.isSignOutQuarantined || !service.account.isReady ? nil : service.account.account?.id
+    }
+
+    /// For a card that waits or shows: whether it still may, and still has something to say.
+    public func inAppStanding(_ notice: InAppNotice) -> InAppNoticeRules.Standing {
+        inAppAsked = (notice.push, .now)
+        let standing = InAppNoticeRules.standing(of: notice, account: inAppAccount, chat: notice.conversation.flatMap(inAppChat))
+        if standing != .gone, let over = inAppOver[notice.key], over.isSame(as: notice.push) { return .over }
+        return standing
+    }
+
+    /// A tap on the card: exactly what a tap on its notification does.
+    public func open(_ notice: InAppNotice, sceneID: String?) {
+        var response = ReceivedResponse(
+            category: notice.push.category, conversation: notice.conversation, originAccount: notice.push.originAccount,
+            thread: notice.push.thread, action: UNNotificationDefaultActionIdentifier, commentMention: notice.push.commentMention,
+            sceneID: sceneID
+        )
+        response.site = notice.push.site
+        Task { await respond(to: response) }
     }
 
     public nonisolated func userNotificationCenter(
@@ -594,6 +757,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         let thread: String
         let action: String
         let text: String?
+        /// What the extension made the row with: the message it shows and its sender.
+        var made: NotificationRows.Made?
         /// A countdown's row: its message (client id), key, sender account id, and account tag.
         var message: String?
         var countdownKey: String?
@@ -606,6 +771,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         let sceneID: String?
         /// The moderation push: no category and no `p` (api §12b).
         let isAccountUpdate: Bool
+        /// A site claim's push: the site it names.
+        var site: String?
 
         /// For the delegate tests.
         init(
@@ -617,6 +784,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             self.thread = thread
             self.action = action
             self.text = text
+            made = NotificationRows.Made(userInfo: userInfo)
             message = userInfo[CountdownNotifications.messageKey] as? String
             countdownKey = userInfo[CountdownNotifications.keyKey] as? String
             senderAccountID = userInfo[CountdownNotifications.senderKey] as? String
@@ -624,18 +792,21 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             commentMention = NotificationComposer.commentMentionTap(category: category, userInfo: userInfo)
             sceneID = nil
             isAccountUpdate = NotificationChoices.isAccountUpdate(category: category, userInfo: userInfo)
+            site = MessagesNotifications.site(category: category, userInfo: userInfo)
         }
 
         @MainActor
         init(_ response: UNNotificationResponse) {
             let content = response.notification.request.content
             isAccountUpdate = NotificationChoices.isAccountUpdate(category: content.categoryIdentifier, userInfo: content.userInfo)
+            site = MessagesNotifications.site(category: content.categoryIdentifier, userInfo: content.userInfo)
             category = content.categoryIdentifier
             conversation = content.userInfo[NotificationChoices.conversationKey] as? String
             originAccount = content.userInfo[NotificationChoices.originAccountKey] as? String
             thread = content.threadIdentifier
             action = response.actionIdentifier
             text = (response as? UNTextInputNotificationResponse)?.userText
+            made = NotificationRows.Made(userInfo: content.userInfo)
             message = content.userInfo[CountdownNotifications.messageKey] as? String
             countdownKey = content.userInfo[CountdownNotifications.keyKey] as? String
             senderAccountID = content.userInfo[CountdownNotifications.senderKey] as? String
@@ -681,6 +852,12 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             openNotices()
             return
         }
+        if let site = response.site {
+            guard response.action == UNNotificationDefaultActionIdentifier else { return }
+            Signposts.signposter.emitEvent(Signposts.messagesNotificationOpen)
+            openSite(site)
+            return
+        }
         if response.category == NotificationChoices.requestCategory {
             // A friend request's row: Add Friends, where the requests are answered.
             guard response.action == UNNotificationDefaultActionIdentifier else { return }
@@ -707,11 +884,13 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         }
         await handle(
             action: response.action, text: response.text, conversation: response.conversation,
-            originAccount: response.originAccount, thread: response.thread
+            originAccount: response.originAccount, thread: response.thread, made: response.made
         )
     }
 
-    private func handle(action: String, text: String?, conversation direct: String?, originAccount: String?, thread: String) async {
+    private func handle(
+        action: String, text: String?, conversation direct: String?, originAccount: String?, thread: String, made: NotificationRows.Made?
+    ) async {
         switch action {
         case NotificationChoices.replyAction:
             let text = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -726,7 +905,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             let end = keepAlive()
             defer { end() }
             let outcome = await service.replyFromNotification(
-                text, conversationID: direct, pushThread: thread, originAccount: originAccount,
+                text, conversationID: direct, pushThread: thread, originAccount: originAccount, answering: made,
                 within: TimeInterval(NotificationChoices.replyWait)
             )
             await tellNotSent(outcome, text: text, originAccount: originAccount)

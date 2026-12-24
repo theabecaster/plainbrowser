@@ -1,5 +1,6 @@
 #if canImport(UIKit)
 import BrowserCore
+import DesignSystem
 @testable import FeatureUI
 import Foundation
 @testable import Messages
@@ -7,6 +8,7 @@ import MessagesCore
 import Observation
 @testable import ShellUI
 import Testing
+import UIKit
 
 /// The Messages adapter (`MessagesServiceModel`) on the engine's in-memory preview
 /// (docs/research/messages-review-2026-12-06.md §4).
@@ -103,6 +105,37 @@ struct MessagesAdapterTests {
         #expect(model.failure == nil)
     }
 
+    /// Accept on a key change that did not go through says so with the usual line, and its row still
+    /// asks; the next tap works.
+    @Test func aRefusedAcceptSaysSoAndStillAsks() async throws {
+        let service = MessagesService.preview()
+        let model = MessagesServiceModel(service: service, defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
+        await until { !model.conversations.isEmpty }
+        let chat = try #require(await service.debugPreviewKeyChange().flatMap(UUID.init(uuidString:)))
+        func row() -> ChatMessage? { model.messages(in: chat).last { $0.kind == .keyChange } }
+        await until { row()?.keyChange?.isPending == true }
+        let person = try #require(row()?.sender), change = try #require(row()?.keyChange)
+        await service.debugPreviewRefuseAccept(true)
+        let screen = MessagesViewController(model: model, style: .fullScreen)
+        screen.loadViewIfNeeded()
+        // The sentence the toast was given (`ToastView.fill`). Its label keeps it once the toast has
+        // gone, so a wait that comes back late on a loaded Mac still reads it.
+        func said() -> String? {
+            func first<V: UIView>(_: V.Type, in view: UIView) -> V? {
+                (view as? V) ?? view.subviews.lazy.compactMap { first(V.self, in: $0) }.first
+            }
+            return first(ToastView.self, in: screen.view).flatMap { first(UILabel.self, in: $0) }?.accessibilityLabel
+        }
+        model.acceptKeyChange(of: person.id, change: change, in: chat)
+        await until { said() != nil }
+        #expect(said() == MessagesWording.couldNot)
+        #expect(row()?.keyChange == change, "the row lost its Accept")
+        await service.debugPreviewRefuseAccept(false)
+        model.acceptKeyChange(of: person.id, change: change, in: chat)
+        await until { row()?.keyChange?.isPending == false }
+        #expect(row()?.keyChange?.isPending == false)
+    }
+
     /// The list never gets the new DM in time: the sheet says it did not go through (the usual
     /// failure line), never a silent nothing.
     @Test func aFirstChatTheListNeverGetsSaysSo() async throws {
@@ -185,12 +218,13 @@ struct MessagesAdapterTests {
         let model = MessagesServiceModel(service: .preview(), defaults: UserDefaults(suiteName: "plain.test.adapter.\(UUID())")!)
         await until { !model.conversations.isEmpty }
         let chat = try #require(model.conversations.first?.id)
-        model.setVisible(true, conversation: chat)
-        model.setVisible(true, conversation: chat)
-        #expect(model.screensShowing[chat] == 2)
-        model.setVisible(false, conversation: chat)
-        #expect(model.screensShowing[chat] == 1, "one window leaving counted both gone")
-        model.setVisible(false, conversation: chat)
+        let first = UUID(), second = UUID()
+        model.setVisible(true, conversation: chat, screen: first)
+        model.setVisible(true, conversation: chat, screen: second)
+        #expect(model.screensShowing[chat]?.count == 2)
+        model.setVisible(false, conversation: chat, screen: first)
+        #expect(model.screensShowing[chat]?.count == 1, "one window leaving counted both gone")
+        model.setVisible(false, conversation: chat, screen: second)
         #expect(model.screensShowing[chat] == nil)
     }
 
@@ -213,25 +247,26 @@ struct MessagesAdapterTests {
             }
         }
 
-        model.setVisible(true, conversation: chat)
-        model.setVisible(true, conversation: chat)
+        let first = UUID(), second = UUID()
+        model.setVisible(true, conversation: chat, screen: first)
+        model.setVisible(true, conversation: chat, screen: second)
         model.setTyping(true, in: chat)
         await drainBackend()
-        #expect(model.screensShowing[chat] == 2)
+        #expect(model.screensShowing[chat]?.count == 2)
         let shownCalls = await backend.visibilityCallsForTests.filter { $0.conversationID == chatID }
         #expect(shownCalls.contains { $0.visible }, "opening the chat did not tell the backend it is visible")
 
         // Close one of the two screens: one still shows the chat, so the backend must stay visible.
-        model.setVisible(false, conversation: chat)
+        model.setVisible(false, conversation: chat, screen: first)
         await drainBackend()
-        #expect(model.screensShowing[chat] == 1)
+        #expect(model.screensShowing[chat]?.count == 1)
         let afterOneClose = await backend.visibilityCallsForTests.filter { $0.conversationID == chatID }
         #expect(!afterOneClose.contains { !$0.visible }, "closing one of two screens told the backend the chat is invisible")
         let typingAfterOneClose = await backend.typingCallsForTests.filter { $0.conversationID == chatID }
         #expect(!typingAfterOneClose.contains { !$0.typing }, "closing one of two screens cleared typing while the other screen still shows the chat")
 
         // Close the second (last) screen: now the backend is told the chat left.
-        model.setVisible(false, conversation: chat)
+        model.setVisible(false, conversation: chat, screen: second)
         await drainBackend()
         #expect(model.screensShowing[chat] == nil)
         let afterBothClosed = await backend.visibilityCallsForTests.filter { $0.conversationID == chatID }

@@ -1,5 +1,6 @@
 #if os(iOS)
 import BrowserCore
+import DesignSystem
 import os
 import PerfSignposts
 import Storage
@@ -94,7 +95,7 @@ public struct PackagesView: View {
                     Section(PackagesWording.received) { rows(model.received) }
                 }
             }
-            .paperSheet()
+            .paperList()
             .animation(.snappy(duration: 0.25), value: model.packages)
             .overlay {
                 if model.loadFailed {
@@ -258,9 +259,13 @@ struct PackageDetailView: View {
     @State private var mentions: [PackageMentionItem]?
     @State private var asksDelete = false
     @State private var copied = false
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dismiss) private var dismiss
 
     private var package: SavedPackage? { model.package(forKey: key) }
+    /// A filled button's label, as Site Comments' Try Again: white by day, the paper's deep tone
+    /// on the night's pale accent.
+    private var onAccent: Color { colorScheme == .dark ? Color(uiColor: Palette.background) : .white }
 
     var body: some View {
         List {
@@ -280,6 +285,7 @@ struct PackageDetailView: View {
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
+                        .foregroundStyle(onAccent)
                         .controlSize(.large)
                         .listRowSeparator(.hidden)
                         .accessibilityIdentifier("package.detail.track")
@@ -325,7 +331,7 @@ struct PackageDetailView: View {
             }
             .paperRows()
         }
-        .paperSheet()
+        .paperList()
         // The sheet's own pinned header with Back, as every pushed screen in a sheet: the system
         // bar put Back in the Duo's outer status rail, outside the sheet (design lead, 2026-12-19).
         .sheetTitle(package?.carrier.name ?? "")

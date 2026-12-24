@@ -314,9 +314,10 @@ func (s *Service) dropPushBetween(ctx context.Context, tx pgx.Tx, a, b ids.ID) e
 
 // The payload (wire §13). Members are in the order every JSON answer has.
 type pushAlert struct {
-	Body   string `json:"body,omitempty"`
-	LocKey string `json:"loc-key,omitempty"`
-	Title  string `json:"title,omitempty"`
+	Body    string   `json:"body,omitempty"`
+	LocArgs []string `json:"loc-args,omitempty"`
+	LocKey  string   `json:"loc-key,omitempty"`
+	Title   string   `json:"title,omitempty"`
 }
 
 type pushAPS struct {
@@ -346,6 +347,8 @@ type pushP struct {
 type pushPayload struct {
 	APS pushAPS `json:"aps"`
 	P   *pushP  `json:"p,omitempty"`
+	// Site is the site a claim's alert is about: a tap opens its comments.
+	Site string `json:"site,omitempty"`
 }
 
 // pushJob is a claimed job.
@@ -360,6 +363,7 @@ type pushJob struct {
 	Sender   *ids.ID
 	Quiet    bool
 	Body     *string
+	Site     *string
 	Attempts int
 }
 
@@ -718,7 +722,7 @@ func (s *Service) claimPush(ctx context.Context) ([]outgoing, error) {
 	err := db.Tx(ctx, s.Pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		out = out[:0]
 		now := s.now()
-		rows, err := tx.Query(ctx, `SELECT id, device_id, account_id, conversation_id, kind, seq, q, sender, quiet, body, attempts FROM push_jobs
+		rows, err := tx.Query(ctx, `SELECT id, device_id, account_id, conversation_id, kind, seq, q, sender, quiet, body, site, attempts FROM push_jobs
 			WHERE done_at IS NULL AND due_at <= $1 AND (claimed_at IS NULL OR claimed_at < $2)
 			ORDER BY due_at, id LIMIT $3 FOR UPDATE SKIP LOCKED`, now, now.Add(-pushLease), pushBatch)
 		if err != nil {
@@ -726,7 +730,7 @@ func (s *Service) claimPush(ctx context.Context) ([]outgoing, error) {
 		}
 		jobs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (pushJob, error) {
 			var j pushJob
-			err := r.Scan(&j.ID, &j.Device, &j.Account, &j.Conv, &j.Kind, &j.Seq, &j.Q, &j.Sender, &j.Quiet, &j.Body, &j.Attempts)
+			err := r.Scan(&j.ID, &j.Device, &j.Account, &j.Conv, &j.Kind, &j.Seq, &j.Q, &j.Sender, &j.Quiet, &j.Body, &j.Site, &j.Attempts)
 			return j, err
 		})
 		if err != nil || len(jobs) == 0 {
@@ -820,6 +824,12 @@ func (s *Service) preparePush(ctx context.Context, tx pgx.Tx, j pushJob, batch *
 	if j.Kind == "o" {
 		// The owner push (moderation 6.1): no user data, no mutable-content.
 		payload.APS.Alert = pushAlert{Title: "Plain", Body: *j.Body}
+		if j.Site != nil {
+			// A site claim's alert: its body is the English words with %@ for
+			// the site, and is the key of their translation in the app.
+			payload.Site = *j.Site
+			payload.APS.Alert = pushAlert{Title: "Plain", LocKey: *j.Body, LocArgs: []string{*j.Site}}
+		}
 		n.CollapseID = "report"
 		if j.Seq > 0 {
 			// A reminder (seq 1 and up) is its own alert on the device: never

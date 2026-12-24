@@ -106,7 +106,7 @@ public struct PassportView: View {
             }
         }
         .tint(Style.accent)
-        .overlay(alignment: .bottom) { toast }
+        .toast($coordinator.toast)
         .sheet(item: $coordinator.found) { model in
             FoundCardView(model: model, coordinator: coordinator, n: nil)
         }
@@ -138,26 +138,6 @@ public struct PassportView: View {
         }
         // One of Plain's places once signed in; the sign-up has the intro's score.
         .accessibilityIdentifier("passport")
-    }
-
-    @ViewBuilder private var toast: some View {
-        if let toast = coordinator.toast {
-            HStack(spacing: Spacing.s) {
-                Text(toast.message).font(.subheadline).foregroundStyle(Color(uiColor: Palette.textPrimary))
-                if toast.opensSettings {
-                    Button("Settings") { coordinator.openSettings() }
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color(uiColor: Palette.accentOnGlass))
-                        .accessibilityIdentifier("passportToastButton")
-                }
-            }
-            .padding(.horizontal, Spacing.l)
-            .frame(minHeight: Metrics.tapTarget)
-            .glassEffect(.regular.interactive(), in: .capsule)
-            .padding(.bottom, Spacing.xl)
-            .transition(.opacity.combined(with: .offset(y: 8)))
-            .accessibilityIdentifier("passportToast")
-        }
     }
 }
 
@@ -385,31 +365,39 @@ struct PassportHomeView: View {
 
                 Section {
                     NavigationLink(value: PassportCoordinator.Route.profile) {
-                        HStack(spacing: Spacing.m) {
-                            PassportAvatar(photo: profile.photoJPEG, name: displayName, size: 44)
-                            VStack(alignment: .leading, spacing: Spacing.xs) {
-                                Text(profile.name.isEmpty ? ProfileEditView.title : profile.name)
-                                Text("Friends see this.").font(.footnote).foregroundStyle(Style.inkSecondary)
+                        disclosing {
+                            HStack(spacing: Spacing.m) {
+                                PassportAvatar(photo: profile.photoJPEG, name: displayName, size: 44)
+                                VStack(alignment: .leading, spacing: Spacing.xs) {
+                                    Text(profile.name.isEmpty ? ProfileEditView.title : profile.name)
+                                    Text("Friends see this.").font(.footnote).foregroundStyle(Style.inkSecondary)
+                                }
                             }
                         }
                     }
+                    .navigationLinkIndicatorVisibility(.hidden)
                     .accessibilityIdentifier("passportProfile")
                 }
                 .paperRows()
 
                 // Every way to add someone is one screen (docs/research/add-friends-redesign.md); it
-                // needs this phone's keys, so it waits for the setup above.
-                if home.setup == nil {
+                // needs this phone's keys, so it waits for the setup above. Sites shares its card.
+                if home.setup == nil || !sites.isEmpty {
                     Section {
-                        NavigationLink(value: PassportCoordinator.Route.addFriends) {
-                            LabeledContent {
-                                if !home.incomingRequests.isEmpty {
-                                    Text("\(home.incomingRequests.count)").monospacedDigit()
-                                        .accessibilityLabel(AddFriendsWording.requestCount(home.incomingRequests.count))
+                        if home.setup == nil {
+                            NavigationLink(value: PassportCoordinator.Route.addFriends) {
+                                let requests = home.incomingRequests.count
+                                disclosing {
+                                    ValueLabel(
+                                        AddFriendsWording.title, value: requests == 0 ? nil : "\(requests)",
+                                        spokenValue: AddFriendsWording.requestCount(requests), glyph: Glyph.addFriend.rawValue
+                                    )
                                 }
-                            } label: { row(AddFriendsWording.title, Glyph.addFriend.rawValue) }
+                            }
+                            .navigationLinkIndicatorVisibility(.hidden)
+                            .accessibilityIdentifier("passportAddFriends")
                         }
-                        .accessibilityIdentifier("passportAddFriends")
+                        ForEach(sites, id: \.placeMarkID) { entryRow($0) }
                     }
                     .paperRows()
                 }
@@ -419,31 +407,21 @@ struct PassportHomeView: View {
                 if let notices = coordinator.notices, notices.showsRow {
                     Section {
                         NavigationLink(value: PassportCoordinator.Route.notices) {
-                            row(NoticeWording.title, Glyph.notices.rawValue)
+                            disclosing { row(NoticeWording.title, Glyph.notices.rawValue) }
                         }
+                        .navigationLinkIndicatorVisibility(.hidden)
                         .accessibilityIdentifier("passportNotices")
                     }
                     .paperRows()
                     .transition(.opacity)
                 }
 
-                if !coordinator.entries.isEmpty || notificationsValue != nil {
+                if !privacyEntries.isEmpty || notificationsValue != nil {
                     Section {
                         // Each row's identity in the list is its place id, the id `placeMarkRow`
                         // gives it: a scroll to a row the list has not made yet (below the fold)
                         // finds it by that id.
-                        ForEach(coordinator.entries.filter { $0.isShown?() ?? true }, id: \.placeMarkID) { entry in
-                            Button { coordinator.entry = entry } label: {
-                                LabeledContent {
-                                    HStack(spacing: Spacing.xs) {
-                                        if let value = entry.value?() { Text(value) }
-                                        Image(glyph: .disclosure).font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-                                    }
-                                } label: { row(entry.title, entry.systemImage) }
-                            }
-                            .accessibilityIdentifier("passportEntry." + entry.id)
-                            .placeMarkRow(entry.placeMarkID)
-                        }
+                        ForEach(privacyEntries, id: \.placeMarkID) { entryRow($0) }
                         // Only when notifications can't arrive as asked: the row is the way back. Not
                         // asked yet, it asks; after a no, Plain's notification settings.
                         if let value = notificationsValue {
@@ -454,15 +432,17 @@ struct PassportHomeView: View {
                                     PassportNotifications.openSettings()
                                 }
                             } label: {
-                                LabeledContent { Text(value) } label: { row(String(localized: "Notifications"), "bell") }
+                                ValueLabel(String(localized: "Notifications"), value: value, glyph: "bell")
                             }
                             .accessibilityIdentifier("passportNotifications")
                             // The same place as the privacy rows' Notifications, when they leave it
                             // out (Neon #6).
                             .placeMarkRow("passport.notifications")
+                            .paperRows()
                         }
                     }
-                    // The entries draw their own paper (`placeMarkRow`), so the mark's tint lies on it.
+                    // Each row has its paper last, over `placeMarkRow`: the ground set inside that
+                    // does not show, and the rows stood white beside Add Friends.
                 }
 
                 Section {
@@ -475,8 +455,8 @@ struct PassportHomeView: View {
                     }
                     .accessibilityIdentifier("passportSignOut")
                     .disabled(leavesDisabled)
-                    // Its own paper (`placeMarkRow`), in place of the section's.
                     .placeMarkRow("passport.signOut")
+                    .paperRows()
                     // Outside `.disabled`, so the question never takes the row's disabled state; on a
                     // wide screen it points at the row that asked (owner, 2026-12-09).
                     .accessibleQuestion(home.signOutMessage(device: deviceName), isPresented: confirmationBinding(.signOut), asAlert: $signOutAsAlert) {
@@ -526,8 +506,8 @@ struct PassportHomeView: View {
                     .padding(.top, Spacing.xl * 2)
                     .padding(.bottom, Spacing.l)
                 }
-                // Sign Out draws its own paper (`placeMarkRow`).
             }
+            .paperListSpacing()
             // Each confirmation hangs on the control that asked (Sign Out's row, Delete Account's
             // words, Start Fresh's button), placed outside that control's `.disabled`: a dialog takes
             // the enabled state of the view it hangs on, and on a wide screen it is a popover that
@@ -786,12 +766,34 @@ struct PassportHomeView: View {
         }
     }
 
-    private func row(_ title: String, _ systemImage: String) -> some View {
-        Label {
-            Text(title).foregroundStyle(Style.ink)
-        } icon: {
-            Image(systemName: systemImage).foregroundStyle(Style.accent)
+    /// The entries that show now: the account's sites, beside Add Friends, and the rest.
+    private var sites: [PassportEntry] { shownEntries.filter { $0.id == PassportEntry.sitesID } }
+    private var privacyEntries: [PassportEntry] { shownEntries.filter { $0.id != PassportEntry.sitesID } }
+    private var shownEntries: [PassportEntry] { coordinator.entries.filter { $0.isShown?() ?? true } }
+
+    private func entryRow(_ entry: PassportEntry) -> some View {
+        Button { coordinator.entry = entry } label: {
+            disclosing {
+                ValueLabel(entry.title, value: entry.value?(), glyph: entry.systemImage)
+            }
         }
+        .accessibilityIdentifier("passportEntry." + entry.id)
+        .placeMarkRow(entry.placeMarkID)
+        .paperRows()
+    }
+
+    /// A row that opens something, with the chevron at its edge. Pushed or over the Passport, it
+    /// is one drawing: the system's own chevron stood a few points off the one drawn here.
+    private func disclosing(@ViewBuilder _ content: () -> some View) -> some View {
+        HStack(spacing: Spacing.s) {
+            content().frame(maxWidth: .infinity, alignment: .leading)
+            Image(glyph: .disclosure).font(.footnote.weight(.semibold)).foregroundStyle(Color(uiColor: .tertiaryLabel))
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func row(_ title: String, _ systemImage: String) -> some View {
+        SettingsLabel(title, glyph: systemImage)
     }
 }
 

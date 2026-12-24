@@ -98,6 +98,10 @@ extension FixedChoices {
     /// draft, receipts, a new name's announcement): the history ladder, for the same reason, but
     /// its last wait repeats, since none of these may be given up.
     public static let messagesOwedWriteBackoff: [TimeInterval] = messagesHistoryRetryBackoff
+    /// Checks, Accepts and holds of one friend's key kept in memory while the disk refuses them, in
+    /// order. More than a person makes before the disk has room again; past it a further act fails
+    /// with the error a full disk gives, and the friend's key stays as strict as it was.
+    public static let messagesKeptTrustEvents = 8
     /// The waits before each new try of a history read the server refused as too many (429), each
     /// at least the server's own `retry_after_s`. A phone held at the limit costs a few reads over
     /// about 15 minutes instead of one per connect and stream event; after the last, reads wait
@@ -271,9 +275,21 @@ extension FixedChoices {
     /// encrypted. A file larger than this is refused at the pick with one line.
     public static let messagesPhotoMaxBytes = 25 << 20
     public static let messagesVideoMaxBytes = 100 << 20
+    /// The largest video a pick from Files takes: it is made smaller before it goes, read as a
+    /// stream, so its size costs time and the disk its copy takes, not memory.
+    public static let messagesVideoSourceMaxBytes: Int64 = 4 << 30
     /// Videos up to this size load by themselves on arrival; larger ones on a tap, with their
     /// size shown (plan §8, storage S12.3). Photos always load by themselves.
     public static let messagesAutoLoadVideoBytes = 25 << 20
+    /// How often the app looks whether what was being sent when it left the screen has gone, to
+    /// give iOS its background time back: the look is one small read, and half a second of
+    /// background time is nothing against the 30 s iOS gives.
+    public static let messagesSendsEndLook: Duration = .milliseconds(500)
+    /// The larger videos that load by themselves while their chat is open on a free network (no
+    /// cellular, no hotspot, no Low Data Mode): the newest ones only. They are what someone opening
+    /// a chat came to see, and at most 100 MB each; a chat with years of videos must not fill the
+    /// phone because it was opened once. Older ones load on a tap.
+    public static let messagesOpenChatVideos = 3
     /// Downloads at once (storage S12.3).
     public static let messagesMaxDownloads = 3
     /// An upload or download that fails for the network tries again on this ladder (seconds)

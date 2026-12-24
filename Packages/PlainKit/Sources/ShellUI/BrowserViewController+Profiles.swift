@@ -120,12 +120,19 @@ extension BrowserViewController {
     }
 
     /// The switcher lists `profile`'s tabs; the window keeps its profile until one is opened.
-    private func showProfile(_ profile: ProfileID, tick: Bool = true) {
+    func showProfile(_ profile: ProfileID, tick: Bool = true) {
         guard let galleryTabs = tabsUI.galleryTabs, galleryTabs.shownProfile != profile || galleryTabs.isShowingPrivateTabs
         else { return }
         Signposts.signposter.emitEvent(Signposts.profileShow)
+        // Sideways, by the menu's order; from the private list the cards crossfade.
+        let order = session.tabs.profiles.map(\.id)
+        var step: ProfileStep?
+        if !galleryTabs.isShowingPrivateTabs, let from = order.firstIndex(of: galleryTabs.shownProfile),
+           let to = order.firstIndex(of: profile) {
+            step = ProfileStep(from: galleryTabs.shownProfile, to: profile, isForward: to > from)
+        }
         galleryTabs.setShowingProfile(profile)
-        tabsUI.gallery?.showList(tick: tick)
+        tabsUI.gallery?.showList(tick: tick, turning: step)
     }
 
     // MARK: New, rename, delete
@@ -167,8 +174,8 @@ extension BrowserViewController {
     private func confirmDeleteProfile(_ profile: Profile) {
         let count = session.tabs.entries(private: false, profile: profile.id).count
         let message = count == 0
-            ? String(localized: "This deletes archived tabs, history, favorites, website logins and site data in \(profile.name). This can't be undone.")
-            : String(localized: "This deletes \(count) open tabs, archived tabs, history, favorites, website logins and site data in \(profile.name). This can't be undone.")
+            ? String(localized: "Its archived tabs, history, favorites, logins and site data go too. This can't be undone.")
+            : String(localized: "Its \(count) open tabs, archived tabs, history, favorites, logins and site data go too. This can't be undone.")
         let alert = UIAlertController(
             title: String(localized: "Delete “\(profile.name)”?"),
             message: message,

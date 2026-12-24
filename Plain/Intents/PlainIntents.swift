@@ -182,7 +182,7 @@ nonisolated struct PlainShortcuts: AppShortcutsProvider {
         AppShortcut(
             intent: NewPrivateTabIntent(),
             phrases: ["New private tab in \(.applicationName)", "Open a private tab in \(.applicationName)"],
-            shortTitle: "New Private Tab", systemImageName: "hand.raised"
+            shortTitle: "New Private Tab", systemImageName: "sunglasses"
         )
         AppShortcut(
             intent: OpenFavoriteIntent(),

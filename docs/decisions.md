@@ -392,6 +392,10 @@ Each entry: what was chosen, and why. Newest last.
   does not reload (it would send the form again): it waits for the user's reload, as a restored
   one does; its sessionStorage still comes back for that reload. So does a hidden one kept for a
   download.
+- **A process that dies before the tab's first page begins: the address is loaded, not reloaded**
+  (2026-12-23). WebKit's `reload()` does nothing with no page committed, though the web view can
+  still name the address as its process ends: the tab stayed empty until it was left and shown
+  again. A form on its way to a new tab is not sent again; it waits for the user.
 - **A tab with the user's commands waiting is never discarded** (behind a restore or a held form
   result's own load): the commands would be lost. Tier limits apply to it again at the next
   enforcement, not when its commands have run: enforcing right then could discard the tab whose
@@ -1228,7 +1232,9 @@ below; its engine, suggestion and per-site memory stay.
   "dark mode on or off", is gone: it changed meaning by color.)
 - **The suggestion** stays one-time, before any default exists: "Page Appearance" / "Show every
   website dark, even ones made only in light?" / No Thanks, Use Dark, on a light page in dark
-  colors (and its mirror for Light, section above). Use Dark makes Dark the default.
+  colors (and its mirror for Light, section above). Use Dark makes Dark the default. Under a top
+  bar it is at least 360 pt wide where the page has the room, whatever the pill is, and its answers stand one over the other where
+  they do not fit whole side by side (2026-12-23: beside a side pane "No Thanks" broke inside a word).
 - **Settings:** the Dark Pages switch becomes **Page Appearance** (Off, Dark, Light), the default,
   under Appearance, footer "Shows websites dark, light or as they were made, apart from Plain's
   own colors. Change one site from the address bar." Appearance's footers now speak of Plain's own
@@ -2397,7 +2403,7 @@ Research: docs/research/groups-profiles.md.
 - **Profiles only.** A profile is its own open tabs, archive, recently closed tabs, history,
   favorites, typed-input learning, and its own website data store (cookies, logins, caches, site
   storage). Settings, per-site choices (zoom, Desktop Site, blocking, permissions), downloads and
-  private tabs belong to the app. **No tab groups:** tabs archive themselves after a day by default (a week until 2026-12-09), so the
+  private tabs belong to the app. **No tab groups:** tabs archive themselves after a week by default (a day from 2026-12-09 to 2026-12-23), so the
   list stays short, and groups are where Safari's iPhone confusion and "lost tabs" come from. Two
   logins to one site is the need people state, and only a separate store meets it.
 - **Personal is the first profile and keeps everything Plain had** (`Profile.defaultID`, fixed):
@@ -2596,7 +2602,7 @@ bar above every page. Research: docs/research/inset-fill.md.
 ## Tab switcher UX audit fixes (2026-11-27)
 
 From docs/research/ux-audit.md, items 6, 10, 11, 12 (gallery part) and 25.
-- **The gallery bar re-centres** when More, Done or "+" leaves (one card; the regular list while
+- (Replaced 2026-12-23, "The switcher's bar stands still".) **The gallery bar re-centres** when More, Done or "+" leaves (one card; the regular list while
   a private tab shows). Lead's call over hide-in-place: the empty slot read as a misaligned bar.
   The change waits for a bar at rest (no scroll, lift or reorder under a finger): the leaving
   control fades (`Motion.quick`), then the rest glide to the centred row (`Motion.barGlide`,
@@ -2630,6 +2636,15 @@ The owner: "change the default clean up for tabs to one day, I like it better." 
 - **Everyone gets it (owner, 2026-12-09 night, asked whether testers with One Week saved should move too):** "everyone gets one day". A one-time change at the first launch of this build turns a saved One Week into One Day, and only that: any other saved value (12 hours, One Day, Never) can only be an explicit choice and stays. It runs once per install (`AppDatabase.applyArchiveDayOnce`, called when the shell attaches the database, off the main thread): the new value and a marker row (`archiveDayApplied`) are written in one transaction, so a kill leaves neither or both and the next launch tries again; the marker stays, so someone who picks One Week afterwards keeps it. Nothing is written for a person who never chose: the default (One Day) applies. Settings live in the device's own database and iCloud sync does not carry them (`SyncSchema` has no setting table), so two devices cannot flip the value back and forth; each runs its own change once.
 - **First pass after the update:** one pass at launch archives every tab not opened for a day, except pinned, private, empty, on-screen and media-playing tabs, and the switcher says "N tabs archived · Show" once (the existing notice counts every pass; a test pins it for a pass of 40). Tabs sit in Archived Tabs for 30 days and one tap brings one back.
 - **The 1,000-tab archive limit no longer drops tabs silently:** the archive keeps at most 1,000 tabs (`FixedChoices.archivedTabLimit`) and used to delete its oldest past that, so a big first pass could push out older archived tabs. A pass now moves only what fits (limit minus what the archive holds, counted after the 30-day prune), longest idle first, and leaves the rest open for a later pass. This holds for every pass, not only the first, so a full archive stops taking tabs until its oldest leave after 30 days.
+
+## Archive after a week, for everyone (2026-12-23)
+
+The owner: "Change it to 1 week by default for everyone on 1.1, even if they had changed the default; everyone on the next update gets reset to the default of 1 week; they can still change it in Settings." And: only at that one update; every later one leaves what the user chose, or the default. `FixedChoices.defaultArchiveAfter` is One Week; the choices and their order stay. Nothing in the app announces it (owner: "just silent change"); the release notes have one line.
+
+- **The reset is a migration, `v21.archiveOneWeek`.** It saves One Week as the choice, over any other, Never and 12 Hours too. SQLite commits it with its record in `grdb_migrations`, so it runs once per database and a kill leaves neither. No code checks anything at each start; 1.0's one-time change to One Day (`applyArchiveDayOnce`) is gone. The step must never be copied, renamed or renumbered.
+- **Before the first archive pass.** The database is migrated as it opens, and the shell runs no pass until it has read the settings from it.
+- **When it runs.** Once per database, never again on one that has had it. A backup made after the update carries the record: the choice stays. A backup from 1.0 has not had the step, so it runs once there, and a choice made after that backup is gone with it. A reinstall or a lost database starts new: the default. Plain never rebuilds a damaged database, so no copy keeps the choice and loses the record. TestFlight and the App Store version share one database when one replaces the other: the record stays. A 1.0 put back over 1.1 opens the database (it ignores migrations it does not know) and keeps the record; the step also writes 1.0's mark `archiveDayApplied`, so 1.0 keeps One Week.
+- **Between devices.** Settings stay on the device: iCloud sync has no setting table (`SyncSchema`), so no device can bring an old value to another or undo its choice.
 
 ## UX audit leftovers: legibility, landscape, Back to the opener, errors (2026-11-27)
 
@@ -2943,6 +2958,14 @@ GPU mesh used for the sticker peel. We don't need a sticker peel." Rules in docs
   go through to the app while the splash fades.
   Typing, a link from another app, a rotation or a fold end it too; leaving the foreground
   removes it at once with nothing drawn in the background.
+- **No Core Animation commit off the main thread (2026-12-23).** A commit goes over every window of
+  the app on the thread it runs on, not only the layer it was made for, and lays out what an earlier
+  commit, on any thread, left marked for layout. The app's views may only be laid out on the main
+  thread. Setting a layer's own properties opens a transaction, which commits by itself as the
+  thread ends or its run loop turns, and freeing a layer may; reading a property opens none. So
+  `SplashLayer` makes, sets up and lets go of the layer on the main thread (0.2 ms); off it the
+  renderer only uses `device`, `nextDrawable()` and the display link, which open none
+  (`SplashOffMainTests`). The same holds for any other thread that draws.
 - **The keyboard waits for the dive.** On a search-first launch the field is first responder
   under the splash, but iOS draws the keyboard above every window an app has (checked on the
   simulator: a window at alert level sits under it), so it would lie over the icon's world.
@@ -3332,10 +3355,9 @@ rows' content and the copied-link rules there stand.
   so it need not stay between them); the card grows down from it (a clip whose height follows the
   progress; its content is pinned to the top and never lays out). Before, the pill left the bar
   for the keyboard and came back, a jump across the screen.
-- **The motion shows all of itself.** `SpringDriver.animate(fromFirstFrame:)`: the spring's clock
-  starts at the first frame after the tap and a late frame moves it on by 1/30 s at most, so the
-  keyboard's start (a stall of several frames on the main thread) stretches the motion a little
-  instead of cutting to its end.
+- **The motion shows all of itself.** The render server plays it, so the keyboard's start (a stall
+  of several frames on the main thread) never touches it ("The address bar's stutter", 2026-12-22;
+  until then the frames were stepped on the main thread and a late one was capped at 1/30 s).
 - **Hardware keyboard.** Command-L opens the sheet; Escape or Command-period closes it.
 - **Field options.** Microphone (on-device dictation, `FieldDictation`; Speech and the microphone
   are asked for on the first tap; `NSSpeechRecognitionUsageDescription` added) and Browse for Me
@@ -4092,6 +4114,8 @@ limits: docs/research/perf-pass-3.md.
 
 ## Private as a clear mode on wide screens, in Night and Horizon (2026-11-28)
 
+**Colour and mark superseded 2026-12-22** by "Private in Pine, with its own mark"; the mode's rules below stand.
+
 Owner, on TestFlight: "Private mode on regular phone screens and the Duo outer screen is great and
 clear. However it doesn't go very well for the inner Duo and iPad layouts: it mixes the private
 and regular tabs. It should be more like the outer screen, where it's a clear mode ... as well as
@@ -4166,7 +4190,8 @@ Focus (its brand), Brave, and the gradient-violet look the owner calls AI slop. 
   capsules stay filled. Not taken: one symbol only (Browse for Me keeps its binoculars, Leave
   Private keeps `hand.raised.slash`, the phone's design); a smaller start screen (the phone's
   design, unchanged); the pale capsule on the outer screen's private page is the system's own
-  vertical bar, which Plain can't tint (its panel behind it is Night).
+  vertical bar, which Plain could not tint (its panel behind it is Night; dark since 2026-12-23,
+  private-side-capsule).
 - **Design review round 2: "Ship."** Taken: no hand on each strip tab (the strip lists one mode;
   the marks cost the titles their room), and a private tab's title off screen is white at 78%
   (`privateInactiveTitle`). Not taken: the start screen's sentence ("Plain keeps no history of
@@ -5553,6 +5578,20 @@ keyboard as they were.
   where an animation starts, not which API runs it. Open follow-up: every `Motion.animate` names
   its target view, so this check (scene active, no hidden ancestor) covers the callers that pass
   none, such as the start screen's button fade on a return to an empty tab.
+
+- A sixth, Plain's own (2026-12-23, ipad-idle): the plate fading from the tab left to the tab
+  chosen, in the tab row. With three pages opened at launch, 2 of 3 launches on an iPad Pro and 1
+  of 4 on an unfolded Duo waited 60 s before every step. The idle probe named the same state each
+  time: three starts and no stop from `TabStripCell.configure`, a SwiftUI animation
+  (`Motion.animate(Motion.quick)`) started while the collection view reconfigures the cell, inside
+  the update's own animation. What makes UIKit lose the stop is not known: a package test of the
+  row alone (pages opened in one turn, the row hidden or taken out mid-fade) never lost one. It
+  was a stop XCUITest never heard, not an animation that ran for ever: while it waited, Plain used
+  under 1% of a processor. Now
+  the row's plate and the sidebar's mark, which started the same way, change at once and fade as
+  layer animations (`Motion.fade`, the same spring), so no UIKit state waits for a stop. Rejected:
+  a UIKit spring (`Motion.animate(spring:)`), which inside the update takes on the update's curve:
+  measured 370 ms, or cut off at 220 ms with the inherited duration overridden, against 165 ms.
 
 **Freed states report their stop (2026-12-10, ipad-idle).** The keyboard fix above closed one
 path. The iPad stalls after `typeText("<url>\n")` (IPadSplitTests, DuoTests, SidebarBarTests,
@@ -7490,6 +7529,7 @@ days, as Safari does. Research and sources: the lane's plan (WebKit SPI, DuckDuc
   header, giving it only the width that keeps 12 pt (`Spacing.m`) from the wider side on both
   sides. The title then scales down to 80% (`SheetHeader.titleScaleFloor`) and only then
   truncates; it stays one line, at most the accessibility1 size, as before. Every sheet uses it.
+  (2026-12-22, tidy-layouts: a title too wide for the center now leaves it for the free room first.)
 
 ## Import from another browser (2026-12-03)
 
@@ -9164,7 +9204,12 @@ screens" (2026-12-03); the phone layout is untouched.
 - **One top row.** The rings sit on the window's sky at its leading edge, as on the phone; the
   music's glyph and Skip sit on the paper over the words, in ink, on the same center line, Skip's
   word on the spread's trailing edge. The window was 12 pt inside its column; it now spans the
-  column, so the window and Skip mark the spread's two outer edges.
+  column, so the window and Skip mark the spread's two outer edges. On the Duo's inner screen on
+  its side the safe area keeps 84 pt clear at the right for the clock, which only fills the top
+  corner: there only Skip's row stays clear of it, and the headline, its line and the buttons take
+  the column to the 24 pt margin and center in it, as the art does at the left (2026-12-22; they
+  stood 42 pt off before). In a right-to-left language the art is on that side and keeps clear
+  whole.
 - **Margins and size.** The spread keeps the phone's 24 pt margin from the safe edges
   (`introWideMargin`), including the top where the screen has no status bar (the Duo's inner
   screen in landscape), and stops at 760 pt tall (`introWideMaxHeight`), centered: an iPad Pro
@@ -10219,7 +10264,7 @@ apart. Design detail in `docs/messages-account-data.md` §4.4, wire in protocol 
   longer marked seen and dropped. Once per pass per sender the phone fetches the sender's current
   list, then every earlier list page by page (was: the first 100 only, and only lists older than
   the pin). A record whose sender's new key or list waits for Accept is parked in `history_wait`
-  and tried again when that sender's pin changes (`saveTrust` marks it ready: a list, Accept).
+  and tried again when that sender's pin changes (`writePin` marks it ready: a list, Accept).
 - **Final refusals (N8):** 404 (an account deleted more than 90 days ago, keys removed) or a device
   no list of the chain names skips the record and the log reads on. Only an unknown outcome (no
   answer, 5xx, 401, 429) stops the pass. Before, the first record of a purged account stopped the
@@ -16346,6 +16391,53 @@ itself, its re-authentication and the trust policy are unchanged.
   one account until step 2; a friend who never verified moves to the new key with the quiet row
   only (owner, 2026-12-06).
 
+## Site claims: a site's owner manages its comments, by a DNS record (2026-12-09, site-claim-design lane)
+
+For after 1.0: `docs/research/site-claim-design.md`. The owner's ask:
+"a way for users to claim a page domain so they can manage the comments themselves ... with some
+sort of DNS record verification". He decided its open questions the same day:
+
+- **Hidden is one tap away; only Plain removes.** A site owner can hide a comment, pin one, slow
+  the thread or turn it off. A hidden comment leaves the thread and stays readable under "3
+  Hidden by nytimes.com". Why: threads stay worth reading, Plain stays the one moderator (App
+  Review 1.2), and a wrong or stolen claim does little harm, since everything it did is undone
+  when it ends.
+- **The DNS record only**, no file on the site: `TXT _plain.<host>` = `plain-site=<token>`, the
+  token random per account and host. Why: a taken-over subdomain can serve a file but not that
+  record, and with DNS the server never connects to an address a stranger picks (it asks three
+  public resolvers over HTTPS and goes by two).
+- **One claim per thread**, the host key Site Comments already uses. The domain's DNS can add a
+  record for each subdomain it wants.
+- **Powers stop when Plain sees the record gone; the claim and its settings wait 7 days** for it
+  to return, 1 day if someone else has proven the site. A claim is a 72-hour lease renewed by
+  each confirmation and checked by the clock, so a late job keeps nobody in power.
+- **No approval by Plain.** A push per new claim, and `claims revoke`.
+- **Nobody ever learns which account owns a site** (owner: "the site comments should show no
+  indication of who the owner is, ever"). No mark on the owner's comments, no handle on the
+  thread, no field in any answer, no name in the record, in a push or to a rival claimant. Acts
+  are the site's. Only the account itself and `plain-server` can tell. Speaking as the site is
+  out of scope.
+- **Build order:** the server first, and a
+  build already on someone's phone never sees a difference (new fields and behaviour only for a
+  build whose `Plain-Client` version knows them).
+- **Reviewed** by Codex and by Neon (Gemini 4), adversarially, twice; findings, fixes and what was
+  rejected are in the document's "Review history".
+- **Round 3 (2026-12-09, site-claim lane): did not converge, so simplified.** Two Codex rounds (an
+  abuse brief and a builder brief; Neon's quota was out) found 26 blocking issues, mostly in the
+  round-2 fixes. Cut: one-tap add (its own design later), `claims grant`, `claims adopt-optout`,
+  the SOA lookup and provider detection at the start (step 10), the "no look until the Value is
+  copied" rule, the per-domain caps, lowering `effects_until` on replacement. Fixed: clock events
+  before proof events (expired settings never return), one `claimed` predicate, exact hidden-list
+  rules, a lock order for several accounts, leases with a sequence number. The doc's new §9 holds
+  the limits, the state machines and the edge-case table (one test per row).
+- **Phase 1 = steps 1, 2, 3 and 5**: prove a site and see it is yours; nothing public changes, so
+  "nytimes.com can hide comments." waits for Hide. Server steps 1 to 3 are built on branch
+  `site-claim`.
+- **2026-12-22, for 1.0.1:** brought up to `dev` as migration 0051, without `claims_mode` or
+  `claims_powers`: the owner's rule of 2026-12-11 (no feature flags, no off switches) is newer than
+  the design. Plain keeps `claims revoke` and `claims deny`. What else changed is in the design,
+  "Changed on 2026-12-22".
+
 ## Plain Team on the server: friendship, greeting, watchdog, sign-in (2026-12-09, team-friend-server)
 
 - **Chosen:** the server parts of `research/team-friend-design.md` §7, §8.2, §8.4, §8.6, §11 and
@@ -16526,8 +16618,9 @@ in `makeMessagesController`, so the chat reaches the browser only through it.
   one pulse to `Motion.pulseScale` on `quick`, back on `zoomReturn`, the pressed wash
   (`Palette.pressed`, the selection tint) in on `quick` and fading on `content`. In SwiftUI lists
   the wash is a rounded highlight behind the row's content, inside its card, and pulses with it:
-  a row's `listRowBackground` never redrew for the change, and a ground set around the rows
-  (`paperRows` on a section) wins over the row's own, so markable rows draw their own paper. A target wider
+  a row's `listRowBackground` never redrew for the change. The row's paper is set last, outside the
+  mark (tidy-layouts, 2026-12-22: set inside it the list never saw it, and Settings and the
+  Passport stood on the system's white). A target wider
   than 60% of the window (a full-width row) keeps its tint and does not scale: 4% of a row is
   16 pt past its card. Reduce Motion: the tint alone. VoiceOver moves to the target
   (`.layoutChanged`; `accessibilityFocused` in SwiftUI). It waits for the screen to rest first
@@ -16597,7 +16690,7 @@ tab." Design: docs/research/comment-mentions-design.md. The owner answered on 20
 
 ## A new device's journey: Use Another Device, the Start Fresh limit and notice (2026-12-09, new-device-journey)
 
-Design: `docs/research/key-recovery-design.md` (branch `key-recovery-design`), owner rulings of
+Design: `docs/research/key-recovery-design.md`, owner rulings of
 2026-12-09: recovery is iCloud Keychain, a scan from another signed-in device, or Start Fresh;
 never a passkey, recovery code, PIN or server-held key; Read Receipts keep the normal default.
 
@@ -16644,8 +16737,7 @@ never a passkey, recovery code, PIN or server-held key; Read Receipts keep the n
   key, and can show a phone a list under a key it does not hold so that Start Fresh replaces the
   real key in iCloud Keychain). Keeping the old key after the person chose to give it up would
   break the rule that a Start Fresh takes the retired key out of iCloud Keychain, so it never
-  signs again (`docs/messages-protocol.md` §4 rule 1; key-recovery-design §7.3, branch
-  `key-recovery-design`). If an honest server later disagrees (the old key current, this phone in
+  signs again (`docs/messages-protocol.md` §4 rule 1; `docs/research/key-recovery-design.md` §7.3). If an honest server later disagrees (the old key current, this phone in
   no list), the phone is signed out with that reason, then signing in asks for the key again (Use
   Another Device or Start Fresh), and Start Fresh works once:
   `NewDeviceJoinTests.aStartFreshTheServerLiedAboutEndsInAWayBack`.
@@ -17892,16 +17984,14 @@ Replaces the "whole rows only" rule on the search sheet:
   and closes up like a regular suggestion row leaving.
 - **Why:** with "whole rows only" hiding rows cut by the keyboard, the owner saw only about three
   suggestions while typing and could not reach the rest.
-- **Chosen (Messages in search):** `ControlRules.messagesInSearch` shows a 44 pt Messages button
-  (`search.messages`, reusing `BarButton`'s glyph, selected face, unread dot and VoiceOver face) at
-  the open field's trailing end inside the card (between the field and Cancel in `.dropdown`, using
-  trailing room only so the top-bar pill never resizes; Cancel hides first if both do not fit, then
-  Messages if it alone does not fit) on an empty tab while focused, decided once when the sheet
-  opens (including cold launch before `startSession` with no placeholder) and fading with the
-  sheet's progress. Tapping it closes the search sheet first (`dismissSearchSheet(.messages)`) and
-  opens Messages through `messagesEntryTapped(source: "search", cause: .user)`.
-- **Why:** on an empty tab with the keyboard up the bar is hidden under the keyboard, leaving
-  Messages unreachable from the start screen.
+- **No Messages beside the field (owner, 2026-12-22; reverses his 2026-12-13 choice):** the 44 pt
+  `search.messages` button the sheet showed on an empty tab is gone, with its rule and layout.
+  Someone typing an address has not asked to send or read a message, so Messages is one more bar
+  button: it dims, leaves and returns with its neighbours, on every screen. Under the keyboard it
+  is out of reach until the field closes. The one thing that still set it apart there was its
+  higher overflow priority in the system's vertical bar (the keyboard shortens that bar, so
+  Messages stayed while neighbours overflowed): it now applies only while Messages fills the
+  window.
 
 ## Composer: Send concentric with the field (owner, 2026-12-13)
 
@@ -19013,7 +19103,7 @@ Owner (TestFlight, iPhone Duo, iCloud sync on): "very often I open the browser a
 - **Cause 3, empty tabs never left.** The archive pass left every empty tab open ("archived, it would bring nothing back"), so empty tabs from any source, older builds included, stayed for good while the pages around them went to the archive. Every other tab went to the archive after a day, so these were most of what was left. `closeIdleEmptyTabs` runs with each archive pass, with the archive's rules (never pinned, private, on screen, in use, a load waiting, or a split's half) and the archive's interval: an empty tab not opened for that long closes with no trace. With After Never nothing closes. `theArchivePassClosesIdleEmptyTabs`. This narrows "An empty tab is a tab" (2026-11-29) only after the archive interval: a New Tab still stays, is a card and comes back at launch.
 - **Checked, not a cause:** iCloud sync never writes the tab list (only each device's own tabs record, shown under On Other Devices in menus; opening one needs a tap); the archive pass removes nothing but idle pages, which return only by a tap in Archived Tabs; App Intents, widgets and controls queue commands in memory only (`CommandInbox`), never replayed at a later launch; the share extension saves to Read Later and Favorites, never to tabs; Handoff and Spotlight open a tab only when the system hands Plain an activity. Tabs the user did open but may not remember: a search typed into the field over a page, and the fresh search after four hours away (`FixedChoices.freshSearchAfter`), each open a new tab by design, and each link from another app opens one.
 
-## A page covered by Messages: the bar belongs to the page (design lead, 2026-12-18, pending the owner; fix-duo-chat-tabswitch)
+## A page covered by Messages: the bar belongs to the page (design lead, 2026-12-18; fix-duo-chat-tabswitch)
 
 Owner, TestFlight 2026-12-18, the Duo's inner screen: "i am on chat full screen and press the tab
 switch button on the address bar then the bar is gone, this experience is confusing". Cause: the
@@ -19034,12 +19124,15 @@ on something the user can't see; none rests.
 - **Back, Forward**, **the pill** (its address stays, not dimmed: it says what is behind) and
   **More's page items** bring the page forward first. More's window items act in place.
 - **The outer screen** follows the same rule: Tabs, New Tab, Back and Forward work beside Messages
-  (they rested, dim, since 2026-12-07).
-- **The keyboard on the outer screen** shortens the vertical bar: Messages (the way back) stays,
-  More goes to the overflow first.
+  (they rested, dim, since 2026-12-07). Replaced 2026-12-22 by "The side buttons rest beside
+  Messages": there they rest again.
+- **The keyboard on the outer screen** shortens the vertical bar: while Messages fills the window,
+  it (the way back) stays and More goes to the overflow first. Otherwise it overflows as its
+  neighbours do (owner, 2026-12-22).
 - **The selected Messages button** should never wear the unread dot (§3), and on the outer screen
   it still does: clearing the item's badge before it turns selected did not take it away (the
-  lane's after frames). Open.
+  lane's after frames). Closed 2026-12-23: the button is Plain's own now ("One
+  circle for every button that turns on").
 - Rejected: resting Back, Forward and More at Full Width (a dim control the user has to decode),
   and dimming the pill (it is the only sign of what is behind the chat).
 
@@ -20229,6 +20322,37 @@ elegant, in 1.0. After the intro's page, Plain now asks at most twice more.
 - **People from before the asks.** A card they closed counts as the first ask, ended the day this
   build first runs. No ask shows until they have met the setup update intro, nor on the day it shows.
 
+## Site claims in the app (2026-12-22)
+
+A site's owner proves the site with a DNS record and manages its comments
+(`research/site-claim-design.md`; "Changed on 2026-12-22" there has the server's changes).
+
+- **Found fast.** The server looks again 5, 15, 30 and 60 minutes after a claim begins, every 30
+  minutes to 6 hours, every 2 hours to 72, then every 12. While the claim screen is open the app
+  asks for a look every 30 seconds, the server's shortest gap, for ten looks, then every 6 minutes.
+- **The first look waits two minutes.** DNS services remember "no such record" for as long as the
+  zone says, often 5 to 60 minutes. A look before the record can exist therefore delays the moment
+  it is seen. Coming back to Plain after Copy or Send to Someone looks at once: that is when a
+  record is likely there.
+- **Opening a thread says nothing new.** Reads carry no account. The phone keeps the account's own
+  claims in one small file and asks the server about them only on a thread whose site is in it, so
+  no signed-in request ever follows the reading of another site. Rejected: asking because the
+  thread says `claimed`; every reader of a managed site would then send one.
+- **Hidden is not deleted.** Anyone can open what an owner hid, from the count in the thread. The
+  list is the comments sheet over another read, so a hidden comment keeps every action: Report
+  still goes to Plain.
+- **Hide is optimistic and asks nothing.** The row leaves at the tap and Unhide is its undo. A refused
+  hide reads the thread again and says "Couldn't hide."
+- **The owner's acts go one after another,** in the order they were tapped, and no read is put on
+  screen while one is on its way. Rejected: sending each at once; two quick pins could reach the
+  server in the other order, and a read from before a hide brought the comment back.
+- **A link to a hidden comment opens the hidden list.** "This comment is no longer here." would be
+  untrue, and showing it in the thread would undo the owner's hide for whoever has the link.
+- **A pin is one comment,** repeated at the top of the first page and taken out of its own place on
+  the phone, so the server's pages and cursors stay as they were.
+- **"Remove Site"** puts away a claim nobody proved; "Stop Managing" would be untrue there.
+- **No off switch.** Plain's protection is `claims revoke` and `claims deny`, which are moderation.
+
 ## Localization: one String Catalog, Spanish first (2026-12-10, spanish lane)
 
 Owner, 2026-12-09: "Spanish only first, with full string-catalog plumbing; more languages
@@ -20315,25 +20439,838 @@ drop-downs and modals stand to the left, upright and on its side.
   (the page beside a side pane or a sidebar), the pill over the bottom bar, where nothing moves.
   System sheets and alerts were already centered on the window; menus and popovers point at their
   button.
-- **Not part of this:** the pill, the search dropdown that grows from it, and the host while reading.
-  Centered with today's buttons the pill would be 41 pt wide upright, so centering it means moving
-  buttons. That is its own change.
+- The pill itself: "Duo inner screen: even pairs around an address in the middle".
 - Tests: `OverlayCenteringTests`.
 
 ## Touches whose end never comes (2026-12-22, gesture-freeze)
 
-The owner's Duo, twice, after a fold and a lock: no page scrolled or took a tap, in any tab or in
-Messages, while buttons worked, until a restart.
+The owner's Duo, twice, after a fold and a lock: no page scrolled or took a tap, in any tab, and
+Messages' lists did not scroll, while the bar's buttons and taps on thread rows worked. Leaving Plain
+and coming back did not end it; a restart did. **Its cause is still open.** The change below ends a
+gesture that lost its end once Plain is left and opened again. It is not known to end that freeze.
 
-- **What a simulator shows.** When the browser's edge swipe never hears its finger lift, it stays
-  active on the browser's view, and UIKit lets no scroll or tap under that view begin. New tabs load
-  and are as stuck. The Duo's system bar is outside that view, so its buttons work. Leaving and
-  returning does not end it. That is the owner's picture. It is not
-  proved that the phone lost a touch this way: folding open or closed under a finger, leaving with a finger
-  down and an idle lock all cancelled their touches properly in the simulator.
+- **What a simulator shows.** A gesture on the browser's view that never hears its finger lift stays
+  active, and UIKit then lets no scroll or tap of the page begin. Tested by losing the end of one
+  drag (`-PlainTestLoseSwipeEnd`), then leaving and returning, with the reset and without it:
+  - Reader's swipe back: page dead, bar alive, and a return does not end it. The reset does.
+  - The swipe back to the opener: a return does not end it either, and it kills Plain's own bar too
+    (it takes every new touch). With the reset all works again, except that the first touch on the
+    page after the return can do nothing: the page's own gestures had the lost touch as well, and
+    turning them off and on does not take it from them. Resetting every gesture that is not at rest,
+    instead of the active ones, changes nothing about that (tried).
+  - The side pane's divider: page and Messages dead, bar alive, but a return ends it without the reset.
 - **Off the screen, nothing holds a touch.** When the window's scene enters the background, and again
   as it returns, every recognizer in the window still in a gesture is turned off and on, UIKit's own
-  way to cancel it (`StaleTouches`). It takes the path it takes when the system cancels it. A log
-  line names it, so the next report says which one it was.
-- **The bar watcher was not the cause**: the freeze came with it, without it, and with it failing. It
-  now fails once its last touch is over all the same, as the other watchers do.
+  way to cancel it (`StaleTouches`). It takes the path it takes when the system cancels it.
+- **Ruled out for the owner's freeze:** the divider (a return ends it); the swipe back to the opener
+  (the bar would be dead); the bar watcher (the freeze came with it, without it, and with it failing);
+  a cover over the page, a pane's own gesture or one page's scrolling switched off (Messages' lists
+  would scroll); a suspended web process (new sites loaded, and Messages is not a web page).
+- **Left:** Reader's swipe fits what the owner saw, but the screen captured during the freeze shows no
+  Reader, no side pane and the page in its place, and the owner remembers neither. Or iOS itself still
+  counted a finger as down, which nothing here shows or excludes: folding open or closed under a
+  finger, leaving with a finger down and an idle lock all cancelled their touches in the simulator.
+- **A test of a return must check that the gesture is still held as its last step before leaving, look
+  again before any touch, and fail with the reset off.** Two earlier versions passed because the
+  gesture had already ended by itself.
+- **The next freeze names its cause.** A finger that comes down while an older touch still holds a
+  gesture over it, or while an older finger has been silent for 10 s, writes one line to the system log
+  (category `gestures`): the kind, its name (Plain's gestures have one), the view's kind, its state and
+  its touches, never a page or a text.
+- **On the screen, the next touch frees the clear case only** (2026-12-23): a finger went without its
+  end reaching the window, every finger iOS knows of comes down now, yet a scroll, swipe or pinch under
+  it is still active with a touch. It is turned off and on. After a lift the window did hear of nothing
+  is reset: UIKit does not promise that a scroll has ended by the time the next finger comes down, and a
+  reset then would take a quick scroll's glide. With an older finger, even one silent for long or lifting in
+  the same event, nothing is reset: a thumb at rest looks the same, and iOS wrongly counting a finger as
+  down is therefore not covered. Nor is any other kind of gesture (the system's drag may go on under a
+  finger the app no longer hears of). A gesture does not tell what kind of touch it holds, and a pointer
+  or a Pencil may come in events of its own: while one is down on the window, or a trackpad's gesture is
+  under way in it, or one's own end never came, nothing is reset either (`WindowTouches`).
+- **Two limits of that, accepted** (2026-12-23). A lost finger stays on record until Plain is left, so
+  until then a quick scroll's glide rests on UIKit ending the scroll before the next finger comes down.
+  And when the window did hear the end but the gesture stays stuck, the next touch only writes the line;
+  leaving Plain and returning resets it.
+
+## A message while Plain is in front shows as a sticker (2026-12-22, in-app-notices)
+
+Owner: "when the app is open and people receive messages [...] we can have those notifications still
+show to the user within the app".
+
+- **Plain's own card, not the system's banner.** The system's would cover the chrome, open nothing in
+  place and say Plain's name. The push path still decides: iOS asks Plain first (`willPresent`), the
+  answer stays "show nothing", and the card takes the row's words. `InAppNoticeRules` can only take away.
+- **It is the chat's header.** Same picture, serif name and places as the chat, so a hold
+  grows it into the chat (`MessagesViewController`, `Style.held`) without anything changing place.
+  Telegram does the same with its own; a menu with a copy of the message would have been a second chat.
+- **Two lines at most.** The row's "4 new" and "Ana and 3 more" are left out: the unread mark counts.
+- **Its words leave at once, or within a quarter of a second.** At once, with no fade: private tabs begin to
+  show, the screen is recorded or shared, or Plain leaves the front, since someone else may be looking.
+  At the next check, up to 0.25 s later: the person signs out or hides the message. They did that
+  themselves inside Messages, so no one else gains a look (lead, 2026-12-22).
+- **A sticker, drawn in Metal.** A card on a hinge (Core Animation) was built first. The owner saw both as
+  films and chose the sticker, then asked for an arrival more like one: it comes bent from its sheet and
+  is smoothed on. A bent sheet needs `PaperMetal`'s shading, so it has a renderer, which draws only while
+  something moves and is let go when memory is short.
+- **It leaves as paper, by a simulation.** Three eased exits were drawn and turned down: "it feels
+  machine-like how it lifts and goes down [...] it ages and then it falls off" (owner, 2026-12-23). So the
+  last 1.3 s of its time dries it, its glue fails and it falls (`NoticeStickerPaper`). Keyframes would have been the
+  same every time; a solver frame by frame would have cost the main thread or the GPU. Solved once, read per frame.
+- **The held chat is a child of the browser**, presented only over a sheet: presenting made iOS
+  lay out the Duo's status items again, and the top band moved.
+- **No setting.** Mute, Show Previews, Focus and Plain's own notifications switch already say it.
+- Research, sources and every state: docs/research/in-app-notices.md.
+
+## One toast (2026-12-22, one-toast)
+
+Eight places drew their own toast: the page (glass), the switcher's Reopen and its archive notice, the
+Passport, Site Comments, Messages (a dark bubble), Info and the photo viewer, each with its own size,
+place and time.
+
+- **One view, `ToastView` in DesignSystem**, with one value, `Toast`. DesignSystem now imports
+  BrowserCore, for the toast's times and width in `FixedChoices`.
+- **Paper, not glass.** Glass takes the colour of what is under it: over a sheet's own paper it had
+  nothing to show, and over a busy page its words lost contrast. Private tabs use the private paper.
+  In the dark it takes `Palette.surface` and `Palette.cardEdge`, not a card's `paperCard` and
+  `paperHairline`: a chat's bubbles are those too, and "Saved to Photos" had no edge over them.
+- **The view is the room, the capsule is inside it.** Hosts give a room and a bottom line, so a toast
+  that takes another's place changes its shape without moving any host's layout, and only the capsule
+  takes touches.
+- **One text at a time.** The old words go, the paper takes its new shape, the new words come.
+- **A toast that stays** (a closed account, "Saving as PDF…") gives way to a passing one and comes back.
+- **Waiting toasts are a queue** (`WaitingToasts`). Only the newest used to be kept, so a failed download
+  behind a sheet was lost when another finished.
+- **The archive notice keeps its 8 s**: Plain did it unasked, and it took tabs out of view (lead).
+- **Over the open search a toast sits above the keyboard**, not above the field near the top of the
+  screen: there it was far from the hand, and the first suggestions stay clear of it, on an SE too.
+  Under a top bar it is in the middle of the search's panel, which the status items push off the page's.
+- Tests: `ToastTests`, `WaitingToastsTests`, `OverlayCenteringTests`, `ToastKeyboardTieTests`.
+
+## A card on the pill never sizes the pill (2026-12-22, duo-bar-card-width)
+
+On the unfolded Duo the address bar went from 532 to 420 pt once the Page Appearance card had shown,
+and stayed so. The card's "as wide as the pill" had the same priority as the pill's "fill the row", so
+the layout could meet the card's 420 pt cap by narrowing the pill; and a card that had gone was only
+hidden, its constraints still on.
+
+- **A width that follows the pill has `TopBarLayout.followsPill`,** under every priority that sizes or
+  places the pill. The other things hung on the pill (the toast's cap, the host while reading) only
+  stay inside it and cannot narrow it.
+- **A card that has left the screen has no constraints.** `DarkPagesSuggestionView.onHidden` ends them.
+- Test: `OverlayCenteringTests.theCardNeverSizesThePill`.
+
+## Paper lists: one card, one top margin, one gap (2026-12-22, tidy-layouts)
+
+- **Every `List` on paper takes `paperList()`** (`FeatureUI/Style.swift`): `paperSheet()` with a top
+  margin of `Spacing.l` (16) and `Spacing.xl` (24) between cards. The system's own left about 35 pt
+  over the first card and between cards, so a sheet of short cards read as scattered. A sheet whose
+  paper is around more than the list puts `paperListSpacing()` on the list. Nothing is measured or
+  computed for it: both are constants the list's layout already takes, so scrolling costs the same.
+- **A row's symbol is outside the words it leads** (`GlyphRow`), so a value that wraps under its
+  name (large text, Spanish on the closed Duo) starts at the name's edge. The Passport's rows use
+  the same `ValueLabel` as Settings; a chevron or arrow stays at the row's edge at every size.
+- **A title leaves the center before it shrinks or is cut** (`SheetHeaderLayout.titlePlace`; this
+  replaces "centered at any cost" of 2026-12-03): "Nuevo mensaje" was cut on the SE at large text with
+  the header's right side empty. It keeps 12 pt from Done and Back as before.
+- **A long word in a value breaks at a syllable with a hyphen** at the accessibility sizes
+  (`Hyphenation.softened`, soft hyphens from the system's own table): "rastreado / res" had none.
+- **In a list under 320 pt a row's time follows the address** (`FixedChoices.timedRowOneLineWidth`).
+  The list measures itself once and tells its rows, so scrolling costs the same.
+- **Settings' four menu rows are `ChoiceRow`**, a `Menu` whose label is the whole row, not a
+  menu-style `Picker`: the picker needed the symbol inside its label (the value wrapped back under
+  it) or beside it (a tap on the symbol did nothing), and its button set the wrapped value in.
+  A menu's button is only as large as its label, and the list keeps its margins around that, so the
+  label takes those margins in: before, the button was the words' own strip (330 x 21 pt of a
+  370 x 52 pt row, measured with a hit test) while VoiceOver was told the whole row.
+
+## Second layout pass: one text size per sheet, and bars that fit (2026-12-22, tidy-layouts-2)
+
+- **The page sheet has one text size.** Its full-width rows (Listen to Page, Site Settings) keep to
+  the tiles' limit (`PageSheet.gridLimit`) and show large on a long press, as the tiles do; growing
+  alone they took three lines beside small tiles. The site's host is in the header only.
+- **The header's host shrinks to 80% before its front is cut** (`FixedChoices.pageSheetHostScale`):
+  the popover's header cut "en.wikipedia.org" by a few points.
+- **The switcher's bar gives way in a fixed order** when it is wider than its room
+  (`GalleryBottomBar.Form`; changed 2026-12-23, "The switcher's bar stands still"): the counts go,
+  then the switch's words take a smaller size.
+- **A short name's 44 pt target in Site Comments takes no room**, so the gap to the age is the same
+  after every name. The room above each comment stays: it is the name's touch target.
+- **Reading List keeps the eyeglasses**, as Read Later does: it is Safari's symbol for the list, and
+  no other system symbol says it as plainly.
+- **Shorter words** (approved by the owner, 2026-12-22): the Site Comments note is "Public comments
+  by Plain users, not nytimes.com."; its sheet's title in Spanish is "Comentarios" (the sheet only:
+  `siteComments.sheetTitle`); History's field says "Search"; the Clear History and Data and Delete
+  Profile questions name the same things in fewer words, so they show whole at large text.
+
+## Dictate asks again after a no (2026-12-22)
+
+- **The fault:** Plain asked iOS once per launch, after the first frame, whether speech can be
+  recognised on the phone. A no (a cold start, a language still downloading) kept the microphone out
+  of the field until the next launch.
+- **Now a no is asked again** as the field closes and as Plain comes back to the front, off the main
+  thread. A yes is final for the launch and never asked again. The field's opening waits for nothing.
+- **A yes in an open field:** while the field moves (its own motion, a finger, a rotation, a fold) it
+  is held, and the microphone fades in once the field is at rest, so someone who taps search right
+  after launch has it on that visit. In a field at rest it fades in at once. Only while the field is
+  empty; the field's own size does not change.
+
+## The search field's options (2026-12-22)
+
+Owner: "the circle clips the icon", again on the next build "still too small"; with the microphone
+"the browse for me thing disappears", and turning it on does not feel connected.
+
+- **One circle does it all.** Turning an option on is a circle that grows out of the glyph from the
+  finger; inside it the glyph is filled, outside it the outline stands, and at rest it is the disc. Turning it off runs
+  the same circle back. Before, the glyph, the disc and the color each changed on their own.
+- **40 pt, the most two neighbours allow** (44 pt targets; 36 in the lower field of a top bar), and glyphs of 0.41 of it: the binoculars
+  keep more than 5 pt on every side at every text size. The microphone has the same disc.
+- **Both stay while dictation listens.** They answer two questions: how the words come, and what
+  Return does with them. The narrowest phone keeps more than 120 pt for the words.
+- **One view for good** (`FieldOptions`) as the field's right view, instead of views swapped whole:
+  only so can a change move. That takes Plain's own Clear button; it clears as an edit, so undo
+  brings the text back.
+- **A longer text keeps the room it has** until it is edited or the field changes width: more room
+  would move all of it in one frame.
+
+## The tab switcher has the window to itself: the side pane is put away (owner, 2026-12-22; switcher-no-pane)
+
+Owner: "side pane shouldnt be open when tab switcher is on too, talking about ipad and duo unfolded
+views". The switcher opened under a pane beside the page, so the pane covered part of the cards.
+
+- **Put away, not closed.** The pane, its divider and their dimming sit on one view
+  (`SidePaneStage`). The switcher moves that view past the pane's edge and hides it at rest. The
+  pane's state, layout and saved value do not change, so it comes back as it was, and the page
+  keeps its frame: no web view lays out for the switcher.
+- **One owner.** Whether the pane is put away is read from the switcher (`isSidePanePutAway`),
+  never stored.
+- **One motion.** The pane takes the switcher's own progress (`setChromeGalleryProgress`,
+  `setChromeHiddenForGallery`), so a finger, a tap, a turn-around and Reduce Motion all follow.
+  The page zooms from its true frame, under the pane.
+- **Full Width** keeps the rule of 2026-12-18: the switcher fades in over the pane and back to it.
+  The pane stays drawn under the blur, as the page does elsewhere, and takes no touch or key.
+- **Messages asked for from outside** (a notification, a link) leaves the switcher first.
+- **The sidebar** was already under the switcher, as the page is. One that a narrower window turns
+  into a drawer meanwhile no longer rises over the switcher; it opens as the switcher leaves.
+- **An even ground.** The page keeps its narrower frame, so in dark the blur showed a dark strip
+  where the pane and the sidebar had stood, as if they were still there. With either beside the
+  page, the page's own color fills the window under the blur (`placeSwitcherGround`).
+- **A fold under the switcher** keeps the pane's article and matches until the switcher leaves, so
+  an unfold brings them back; if the pane has no room then, it lets go of them as on any fold.
+- **A split** is unchanged: both pages zoom as one card. With the pane over its second page, that
+  page draws nothing, so its card's picture stands in for it under the leaving pane.
+- Rejected: closing and reopening the pane (two relayouts of the page, and its section, draft and
+  scroll place to restore), and laying the cards out in the width beside the pane.
+
+## A video in a chat plays, from the first moment (2026-12-22, files-video)
+
+Owner: "I just shared a video in plain and it doesn't play within our app", with "two X's on the top
+left"; and "if I'm the sender I should be able to play the media and then something else indicates
+that it's still sending".
+
+- **The file under an open viewer went.** A picked video is made smaller before it goes, and the
+  picked copy is deleted then. A viewer opened before that kept its path, Play failed, and nobody
+  looked at the failure. The viewer now asks the chat where the file is at Play, Save and Share. A
+  video already playing keeps its open file and is never touched.
+- **A video that can't play says so**: Play comes back with "Couldn't open that item".
+- **The ring left the middle.** It sat where everybody taps to play, and a tap on it threw the
+  message away. It is 28 pt in the corner, and its 44 pt target never reaches the middle.
+- **Files sends a photo or video as one**, judged by its content. A video is made smaller first, so
+  the 100 MB limit holds for what goes as it is; a video's source may be 4 GB. An animated GIF stays
+  a file, because a sent photo is one still picture and Quick Look keeps it moving.
+- **A photo or video that came as a file** opens in the viewer. No change to the protocol.
+- **One X in every state.** The second was the system player's own: it comes with its controls at any
+  size near the window's, and has no public switch. The viewer now plays on a bare layer with one row
+  of Plain's own, so the picture still grows out of its bubble, pages and swipes away as it plays.
+  Showing the system's player full screen instead would have lost all three. Given up: its playback
+  speed and subtitles. A double tap on a side keeps the 10 s skip.
+  The row and the title are in the window's middle, as the picture is, not the safe area's (the Duo's
+  clock corner takes one side of it); the title stays between the buttons where it would touch them.
+  The title has the buttons' plate, and the top bar stops growing at one text size, with the large
+  content viewer past it.
+
+## New Tab with no tabs, and a start screen that never loses its buttons (2026-12-22)
+
+Owner, on the unfolded Duo: "when I close all tabs in regular mode, there's no way to add more empty
+tabs if I wanted to", and a private start screen whose buttons came back only after he left the app.
+States, causes and Safari: docs/research/tabs-private-flow.md.
+
+- **New Tab stays with no tabs,** in both modes: the bar's "+", and More's chip on the phone bar. "No
+  tabs" itself stays (2026-12-07). The first New Tab makes the empty tab on screen the user's, so the
+  row or the count shows it; the next adds one. This reverses the "+" part of "Always a tab".
+- **No tabs, no row.** The tab row goes with the last tab and returns with the first, on the spring
+  the sidebar uses, the start screen moving with it. Until now its empty 44 pt stayed. D7 A holds:
+  with one tab the row shows.
+- **Under the wide top bar the start screen's column is centred** in the room between the bar and the
+  home indicator. It sat 26 pt higher, for a reserve nothing used.
+- **Taking the fallback is a change of the tabs** (`EngineTabs.takeFallback`), announced as any other.
+- **The start screen reads where the keyboard is** (its layout guide) and keeps no record of the
+  keyboard's notifications: one show with no hide left Search and the shortcuts clear until the next
+  keyboard.
+- **Tabs keeps its place in the wide top bar with nothing open** (the lead's call; it narrows the
+  owner's rule of 2026-11-26, which stays for the phone and the Duo's outer screen). It opens the
+  switcher on its empty list. A commit of its own, so it can be taken out alone.
+
+## The address bar's stutter (2026-12-22)
+
+Owner, on the Duo: "there's a weird stutter when I tap on the address bar, the animation that
+expands it and focuses on it", on both screens.
+
+- **Cause.** The sheet's spring was stepped frame by frame on the main thread, and the keyboard
+  starts there right after the first step. Measured on an unfolded Duo, the first tap: the picture
+  stood at 17% for 67 ms (eight frames at 120 Hz) and was at 50% two steps later. Before that, the
+  tap's own turn (80 ms, half of it the keyboard's) passed with nothing on screen.
+- **The render server plays it now.** `RenderedMotion` samples the same spring once, reads what each
+  sample sets on the moving layers, and hands Core Animation the keyframes, in the first frame after
+  the tap's own turn.
+- **`SpringDriver` is still the clock.** A finger or a turn back asks it where the sheet is now
+  (`catchUp`) and goes on from there with its speed. While the motion plays, the views stand at its
+  end, so the keyboard's layout passes change nothing; a new place (a fold, a rotation) makes the
+  rest of the motion again. Turned while closing, the resting place is measured again too: it was
+  measured once, as the close began, and the pill jumped to its real place at the end.
+- **A touch means what is drawn.** The rows stand at their final places from the first frame, so the
+  sheet asks where the card is on screen before it answers a touch (`SearchSheet.hitAsDrawn`), and the
+  bar's row the same for the pill and the buttons (`ChromeRowView.hitAsDrawn`).
+- **The field and the keyboard rise together.** Smooth from the tap on, the field was 64 to 74% of
+  its way up when the keyboard started (46 to 49% before, thanks to the standstill), and the keyboard
+  seemed to lag. A fixed wait of 40 ms cured that only while the main thread was free: held up after
+  the tap, the keyboard came 300 to 400 ms after an open field (3 of 24 openings on a loaded Duo
+  simulator; with the main thread held for 300 ms on purpose, 407 ms against dev's 60). The sheet now starts with the keyboard's own word (`keyboardWillShow`), or 12 ms after
+  the first frame that follows the tap's turn (`Motion.searchSheetLongestWait`), whichever is first.
+  The word alone would make every tap about 40 ms later than before.
+- **Not chosen.** Starting the keyboard after the motion: a longer wait to type. Starting the motion
+  after the keyboard: a longer wait to see anything.
+
+## The side buttons rest beside Messages (owner, 2026-12-22, side-buttons-rest)
+
+Owner: "the button[s] on the side used to be disabled when the message[s] were up as they are
+pointless except the messages button of course. check when that change[d] and bring it back". They
+changed on 2026-12-18, a design call that waited for the owner ("A page covered by Messages"); this
+is the answer.
+
+- **On the Duo's outer screen** Back, Forward, Tabs, New Tab and More are dim in their places while
+  Messages fills the window. Messages stays on, selected, and goes back to the page.
+- **The inner screen and iPad keep the 2026-12-18 rule:** the page is beside the chat or one step
+  behind it, so the top bar's buttons bring it forward and act.
+- **Settings and the other places need no rule:** on the outer screen they are sheets over the bar.
+- **`pageIsCoveredForItsBar` keeps its outer half.** A menu held open on Back while a notification
+  opens Messages can still pick a page, and that page must come into view.
+- The tabs menu's tip never points at a Tabs that rests.
+- **Messages stays in the bar the keyboard shortens.** Since 388870b22 its priority went up only as
+  Messages opened, and the system's bar ranks its items only as they are put in: it went to the
+  overflow, on dev too. The items are now taken out and put in again when the priority changes
+  (setting the same items again does nothing). A fast run of taps on Messages loses none.
+
+## Private in Pine, with its own mark (2026-12-22, private-look)
+
+Owner: "im not a big fan of the private orange color ... that brown is ugly, but something more fitting
+that does the job and has a more paper like feel to it, that shows still it's in private", "look at
+what we were trying to solve when we changed it so we dont undo it", "the logo for private is pretty
+slop too, make our own that makes sense with the use". Supersedes the colours and the hand of "Private
+as a clear mode on wide screens, in Night and Horizon" (2026-11-28); that entry's mode rules stand.
+
+- **What stays solved.** Private is unmistakable on every screen, the unfolded Duo and iPad above all.
+  No purple. Never mistaken for the dark app (navy) or a dark page (so not black). Never by colour
+  alone: the mark, the word "Private" and the named, filled switch side say it too.
+- **Pine: green paper, pale mint ink** (`Palette.pine` and its steps, values in Brand/identity.md). On
+  white the old graphite turned brown beside its orange. Green is the one dark colour the app did not
+  use: the dark app is navy, sites are black or grey, violet is other browsers' private mode. It is
+  green alone, so the focus rim ends in leaf green, not the regular rim's blue.
+- **One family, light enough to be green** (lead, 2026-12-22): the first Pine was so dark that the bar,
+  the sidebar and the start screen read as black. The band, the sidebar, the start screen, the lock, the
+  switcher and the page sheet are one ground; the address capsule is a step deeper; a card and the tab
+  on screen a step lighter. Measured on screen: ground (23,54,46), capsule on the Duo (24,46,40), the
+  tab on screen (33,72,61). The band's tint is solid: at 0.94 a white page washed it to (34,64,57) beside
+  the sidebar. The switcher's private side is paper too: a tinted blur over a white page
+  read as grey fog. The closed Duo's side bar keeps its translucent veil (owner), at 96% in private
+  (was 90%, which a white page washed to (46,74,67)).
+- **No blue inside private.** The loading line runs leaf green to mint with a white tip. `Palette.accent` and its steps, a press, a card and a filled button's words
+  follow a trait (`PrivateLook`, set with `setPrivateLook` where a surface turns private): mint on Pine,
+  Lagoon on Paper. A view that resolves one of them for a layer watches the trait too: in the dark app
+  going private changes neither light nor dark, and the ring round a new private tab stayed blue. What
+  dims the page behind the search sheet and the drawer is Pine's shade too, not navy. A control moved into
+  private is right without a line of its own. The system keyboard's blue key stays.
+- **The button capsule in the closed Duo's side bar stays the system's pale glass** with black glyphs, as
+  it was in the old private look. The system keeps that bar outside Plain's views; the dark style set on the
+  navigation toolbar that owns the buttons changed nothing (tried 2026-12-23, pictures). White glyphs
+  alone would be unreadable on it. The dark style on the whole window was not tried: pages and the app's
+  own sheets would turn dark with it.
+- **A toast in private is the lifted Pine of a card**, with a mint button: on Pine itself it would have only
+  its edge to stand out on the start screen and in the switcher.
+- **The page sheet over a private page is Pine**, sheet and popover, so the dark app shows no navy there.
+  Settings, History and the other sheets stay regular: they are the app's, not the tab's.
+- **Contrast** (`InkContrastTests.testPineKeepsItsContrastOverAnyPage`), over a white and a black page,
+  light and dark app, with and without Increase Contrast: words and live glyphs (pure white: the glass
+  dims any other light glyph by a fifth under Increase Contrast) 10:1 or more, the mark
+  and "Private" 8:1 or more, a glyph that cannot act 4:1 or more.
+- **Paper.** What is solid in private carries the grain the regular paper has: a third tile
+  (`PaperTexture.Sheet.pine`, 256 KB, made off the main thread the first time private shows), drawn by
+  Core Animation as a pattern colour, nothing per frame. Flat under Increase Contrast and Reduce
+  Transparency. The bars and the search sheet stay glass and blur, as in regular; nothing is added over
+  a page.
+- **The mark: Plain's P with a closed eye in its window.** Plain isn't looking. The outline is the way
+  in, the filled one says private is on, and the eye opens to leave. The lid is two thirds of the bowl
+  with three short, thin lashes, at every size: without lashes it read as a smile, with thick ones as a
+  moustache at 13 pt; a slash over the closed eye was noise at 17 pt. The hand meant "stop" and was
+  every app's.
+- **The private start screen's big mark is the private one**: the paper P and its coral fold, Pine and the
+  closed eye in its window, no sunrise, and the title is the word alone. Before, three Ps stood under
+  each other. The empty private list and a private New Tab card show the same mark (`MarkView.isPrivate`:
+  layers built once per size, as the dawn's).
+- **One symbol asset** (`Symbols.xcassets` in DesignSystem, drawn by
+  `Brand/tools/gen_private_symbol.swift`): nine weights in three scales, so it sits on the baseline,
+  grows with Dynamic Type and works in menus and controls. Names that start with `plain.` load from it
+  (`UIImage(symbol:)`, `Glyph`). The widget extension carries it too, since the system draws a control's
+  symbol from there. An App Shortcut takes only a system symbol by name, so Shortcuts and Spotlight show
+  `sunglasses` (`eye.slash` is Hide in Plain).
+- **Under the switcher too.** With the side pane or the sidebar beside the page, the switcher lays the
+  page's own color under itself (switcher-no-pane). Over a private tab that color is Pine: a private
+  page is most often white, and the white showed where the pane stood while the switcher came and went.
+
+## Messages: one path for a friend's key (2026-12-22, messages-trust-serial lane)
+
+About 20 places read a friend's pin, waited for the network or the disk, and saved it whole, so what
+changed meanwhile was lost. Guards added one by one did not close it. Design, rule tables and the ten
+faults it ends: `research/messages-trust-serial.md`.
+
+- **One path.** `settleTrust` (`MessagesEngine+TrustDecide.swift`) takes events, never pins. Calls run
+  one at a time. One transaction reads the pin, the account's record and the pending changes, asks
+  `TrustRule` (pure, `MessagesCore`), and writes the pin, its rows and its choice. Memory follows the
+  commit. Only that file can change a pin: the compiler checks it.
+- **Network first.** The rule names the lists it lacks; the caller fetches and asks again, and all is
+  read again.
+- **A refused act fails, and says so** (lead, 2026-12-22). An Accept, a code check or an Add that the disk
+  refuses changes nothing, and nothing of it is kept or tried again: the chat says "That didn't go
+  through. Try again." and the row keeps its Accept. Before, it held until the next launch and was then
+  gone. An error the person sees is better than a yes that is gone at the next launch.
+- **A refused hold still holds,** in memory, and is written again later. It ends only when that same change
+  is settled. A queue row is done in the same write as what it decided, else it comes again. A record that
+  cannot be read is never "nobody checked": a new key is not taken. An act of the person goes on when the
+  record was read but does not decode; its choice never replaces another phone's check.
+- **Four changes a person can notice** (approved with the design):
+  1. A key taken by itself on another phone never takes a checked friend's new key here.
+  2. A later checked key stays when the record still names an earlier one, and goes back to the record.
+  3. Accept of a device change keeps a checked friend checked: the key is the same.
+  4. Accept takes only the change its card showed. A later one asks again.
+- **A choice carries the entry it was made against** (`TrustBasis`), so one that reaches the record late
+  never replaces another phone's check. No format change: 1.0 ignores it, and still replaces the old way
+  until it is updated.
+- **No migration, no new wording, no layout change.**
+
+## A button that does not show is not in the Duo's side bar (2026-12-23, side-capsule-tint)
+
+With a page opened by a link, Tabs and often New Tab stood in the system's blue beside a black Messages
+and More, until the bar was next filled.
+
+- **Cause.** The bar came with the page, and Tabs, an item in it with `isHidden`, was unhidden about
+  0.15 s later. An item unhidden while the system still draws its bar's first buttons keeps the
+  toolbar's own tint, and so can its neighbour (iOS 27.2). Unhidden 2.5 s later it was black; without
+  animation it was still blue.
+- **Now the bar is given only the buttons that show** (`shownBarItems`, `applyToolbarItems`), and
+  `isHidden` is not used.
+- **Not chosen:** a tint of Plain's own on the items. The system picks the ink that suits its glass
+  by day and by night, and a fixed color would lose that.
+- Test: `SideCapsuleColorTests`.
+
+## The Duo's side capsule is dark in private (2026-12-23, private-side-capsule)
+
+By day a private tab's column is Pine, and the system's capsule stood pale on it with black glyphs.
+
+- **Now the capsule is dark with light glyphs,** as the pill beside it and as it already was in the dark
+  app. It turns in the same step as the column (`setChromeLook`), and is regular while Messages fills
+  the window, whose paper covers the column.
+- **How: the bar's own view takes the dark style** (`updateVerticalBarStyle`). The toolbar's
+  `overrideUserInterfaceStyle` and all four of its appearances change nothing: the system draws the
+  vertical bar beside the toolbar. Plain's Messages button stands in the bar, so the bar is found above
+  it, with public API and no class name: the last view above the button that does not hold the page too.
+  A later iOS may build it otherwise. With no such view the capsule is pale again; a larger one would take
+  the dark style whole, so the closed Duo in private is looked at with each new iOS.
+- **Contrast** on the capsule's middle: white glyphs 7.2 to 7.4 to 1 (black on the pale one had 8.2). The
+  dimmed Back and Forward have 2.1 to 1, the system's own dimming, the same as in the dark app (2.9 before).
+- **Not chosen:** the dark style on the navigation controller with the page set back to the app's. It
+  works too, but every screen under it would have to follow the app's style by hand.
+- Test: `SideCapsuleColorTests`, a fold included.
+
+## A chat on screen is read every time it opens (2026-12-23, unread-stuck)
+
+A chat opened many times stayed unread until Plain was opened again (owner, 2026-12-23).
+
+- **Each opening reads.** Before, only the first screen on a chat did, by a count of screens. One screen
+  that never said it had left kept the count up, and no later opening read anything.
+- **Screens are kept by name, not by number,** and one that is let go takes its place with it.
+- **Whether a message is read as it lands is decided once it is stored,** by what shows then. Before, it
+  was decided while the message was made ready: a chat opened in between left it unread on screen, and
+  one closed in between was read with nobody there.
+- **On screen means in a window, and in front in its navigation.** UIKit's word alone is not enough: a
+  screen it never told that it left would read, and send receipts for, what nobody sees. A window in
+  the background shows nothing either. Taken out and put back in one pass, a screen says nothing.
+- **The engine knows every chat on screen,** and drops an older word on one that comes after a newer.
+- **A read the disk refused** is tried again while the chat shows, with the "visible" signal, and never
+  after it left.
+- **One place says which Messages shows** (`updateWhichMessagesShows`, unread-stuck-2): the pane's or the
+  full window's, worked out from what the window shows now. Before, the pane had to be told each time
+  that it was back, and closed and opened again, or folded and unfolded, on the same section it was not:
+  every message in the open chat stayed unread, with a notice for each (owner, 2026-12-23).
+- **Covered is not left** (2026-12-23): under a post that fills the window the chat reads nothing and lets
+  its notices through (`isCovered`), but the visit goes on: hidden messages shown stay shown until the
+  chat is left, and the draft stays. Beside a post, in the side pane, the chat is on screen as before.
+- **A reply from a notification reads up to the message it answers** (2026-12-23), from the moment the reply
+  is stored, sent or not. What came after it stays unread, and so does a chat marked unread by hand
+  while more waits.
+  The message is found by its id in this phone's own store, in this chat and from the sender the
+  notification extension verified, and its place is the one stored there. The place in the notification is
+  never used: a rebuilt row takes it from the sender, who could make unseen messages count as read.
+  So a reply reads nothing when Plain does not have the message yet, or when its row names none
+  ("New message", a reaction, a row rebuilt after an unsend, a row from an earlier build): it stays unread
+  until the chat is opened. A chat read this way in the background keeps its other rows until Plain has
+  caught up: one may be of a newer message this phone has not read from the server.
+  Two limits are accepted. The server's own word on what is read is trusted, in a push as in the
+  event stream. And a row left from a chat deleted since names its message by id alone: if that id is
+  used again, a reply to the old row reads up to the new message.
+- **A window's return counts by its scene,** also while a fold has the chat in no window.
+- Tests: `OnScreenReadTests`, `MessagesReadingTests`, `ChatOnScreenTests` (the real app, folded).
+
+## A tab opens with its card's own face (2026-12-23, switcher-card-face)
+
+A card with no picture shows the site's icon, title and host. Picked, it turned into an empty white
+sheet for the zoom, and a tab that had been asleep stayed white until its page drew.
+
+- **One face.** `SiteFaceView` draws it for the card and for the zoom, so the two cannot differ.
+- **Held until the page draws.** Over a page that was asleep, the face stays after the landing and
+  leaves at the page's first paint (`CardFaceHold`, built on the launch picture's `PictureHold`).
+  The page loads under it from the first moment: the face delays nothing.
+- **Never in the way.** The face goes at the first touch, and after `FixedChoices.cardFaceMaxHold`
+  for a page that never paints.
+- **The backdrop leaves late.** A tap set the backdrop's end value inside the zoom's spring, so the
+  page showed through as a gray second copy. It has its own token now
+  (`Motion.galleryBackdropLeave`).
+- Rejected: a snapshot of the card, which blurs when it grows to the page's size.
+- Open: a split of two sleeping pages still lands blank (`docs/polish-backlog.md`).
+
+## One circle for every button that turns on (2026-12-22, on-circle)
+
+Owner: "I really like the animation on the mic and browse for me buttons when you enable them. the
+messages button on the side and maybe other places the circle is also too small and that animation
+would look good in it too"; then "all of these animations should get proper haptics too."
+
+- **One component** (`OnCircle`, DesignSystem) for the field's options, Messages in every bar and
+  the face at the end of a chat's reactions row: the round icon buttons that toggle in place. The
+  sidebar's Private row, tiles, pickers, the address pill's glyphs, the Site Comments heart and list
+  check marks keep their form.
+- **Messages in the Duo's vertical bar is a view of Plain's own** in the system's bar item. UIKit
+  draws a selected item's disc itself, 38 pt in a capsule of 48, and offers no size for it. The view
+  is as large as a system button, so the capsule and its places stay; the disc and the target are 44.
+- **The outline is never swapped.** A bar button whose image changed was rebuilt by the system and
+  lost every second fast tap (2026-12-09), so the circle lies over it.
+- **In a private tab the top bars' circle is Pine's mint; the vertical bar's stays blue.** There it is
+  on only while Messages fills the window, on Paper, and the capsule is the regular one there.
+- **A turn survives the bar.** The system's bar is ranked again as Messages opens and closes (its items
+  go out and come back), which takes a view's animations away: the circle goes on from where it was.
+- **Messages' disc is its whole 44 pt target,** and its bubbles shrink to 0.8 as they turn on. They
+  are wider than any other bar glyph; so they have clear room and are still as wide as Tabs beside
+  them. Shrunk further, in a 40 pt disc, they would look small in the row.
+- **One haptic per tap, from the circle:** `tap` on, `selection` off, as its edge passes the glyph's.
+  At full size, 0.26 s in, it would feel late. Dictate and Browse for Me gave up the ones they played
+  on the tap. Not `close` for off: that one says a tab or a pane is gone. Nothing for the pointer,
+  for keys, or when the state changes by itself.
+
+## GitHub's Macs are one more test machine (2026-12-23, actions-queue)
+
+Owner: "we should make use of GitHub Actions as another machine, to run tests there when needed, tell
+the lanes that option is open, and it should have a proper queue as well"; "it is a public repo so we
+should have free hours on there." This lifts his stop of 2026-12-11, when lanes had started 19 runs,
+Mac jobs stopped starting and the API limit ran out once.
+
+- **The line is on this Mac, never on GitHub.** The job queue has a host `actions`: 4 slots, one job
+  per lane, and nothing is sent before a slot is held.
+- **`auto:` never picks it.** A lane's first job there builds everything on 3 cores, and the
+  log is public. The lane decides.
+- **Started by `workflow_dispatch`, not by a push.** GitHub needs the workflow's name on `main`, which
+  is there, and runs the branch's own file, so `main` does not move. A start is one call that answers
+  with the run's id; a push would need a search for it.
+- **One general job instead of shards, matrix rows and a request file.** A lane sends the command it
+  would send to a test Mac. The old jobs, `smoke-shards.zsh` and the pushes that started them are gone.
+- **A lane's next job starts from its last build** (`actions/cache`, the build folders): 9 minutes of
+  building became 1.2. Each file's time is set from its content, so a changed file is always compiled.
+- The account's 5 Macs are shared with the owner's other repositories. A job that gets none within 15
+  minutes ends with 75, and the lane uses a test Mac.
+
+## Private folds, profiles turn (2026-12-22, mode-motion)
+
+Owner, choosing from three filmed prototypes (Fold, Leaf, Horizon): Fold for private, in and out;
+Horizon's sideways turn for profiles.
+
+- **Fold (`PaperFold`).** The regular page is a sheet of paper. It folds away from the mark's corner
+  along a straight crease, private under it; leaving, it folds back from where it went. A straight
+  crease needs no mesh: the flap is the mirror of the paper it left (Brand/identity.md), so the
+  whole motion is a render-server picture in clipped, shifted layers. Core Animation runs it; a busy
+  main thread holds no frame. No Metal, and nothing is kept after it: the flap's grain (a
+  256 KB tile, about 1.5 ms off the main thread) is made for each fold and goes with it.
+- **The page's underside is Pine** (`Palette.pineUnderside`), with the paper's grain, a soft light
+  along the bend, and one thin line of Pine's ink at the edge.
+- **The bars change colour in one step** as the edge passes their middle, with nothing fading. An
+  ease through the two materials was a muddy tan, and two lists' titles lay over each other. The tab
+  row lists the new mode's tabs, and the address bar's data takes the new mode, from the first frame,
+  so no title or tap is the mode left's. The pill's address waits for the colours: address, private
+  mark and colour change in one frame, so a private address never stands without its mark. A field
+  that opens brings them all with it.
+- **There and back.** One number says where a change is. A second change reads it off the screen and
+  starts there, with its own picture; the first one's is gone, so there are never two pages.
+- **Privacy.** Leaving locks the private tabs where the lock is on (a passcode is set, nothing
+  private plays, no other window shows private: `PrivateLock.closesOnLeaving`). Then the page is gone
+  with the tap, and the sheet folds back over bare private ground; the crossfade fades that ground
+  too. With the lock off the page's picture stays until the paper covers it: it is what the user was
+  looking at. No fold and no crossfade under the private shield or for 0.5 s after it
+  (`isUnderPrivateShield`). A picture is dropped when the shield comes up or the lock closes, the app
+  leaves the front, the window changes size, or the switcher opens.
+- **Profiles (`CardsTurn`).** Both lists lie on one wheel that turns a step sideways, by the menu's
+  order. The system's edge effect at the top of the cards is hidden: nothing scrolls under it, and
+  it drew a grey line across the turning picture.
+- **The switcher's Private | Tabs keeps its crossfade.** Its cards are many small pages; one sheet
+  folding over them says something else, and a fold per card is not simple.
+- **Fallback.** Reduce Motion, Low Power Mode and a phone at `serious` heat keep the crossfade.
+- **Felt (owner, 2026-12-22).** The fold plays two taps, a `HapticFigure` on its own moments: soft then
+  crisp on the way in, crisp then soft on the way out. The times are read from the motion's curve and
+  from the frame it starts on, never kept as numbers of their own. The profiles' turn moves the tick it
+  had on the tap to its middle. These answer a touch, so they are UI haptics: the system's generators
+  play them, readied as the press or the menu begins, and System Haptics rules them. Core Haptics
+  (`HapticCue`) stays with the splash and the intro: Apple documents no effect of that switch on it.
+  Turned back, dropped or covered, the taps still ahead are cancelled; one the main thread is too late
+  for is dropped.
+
+## The switcher's bar stands still (2026-12-23, switcher-bar-still)
+
+Private | Tabs moved sideways whenever More, "+" or Done came or went, because the row was centered
+again each time. Chosen by the lead from drawings of three layouts.
+
+- **Three pieces of glass, today's order:** More at the leading end, Private | Tabs on the bar's
+  middle, "+" and Done at the trailing end. Every control has one place in every state. One that is
+  left out goes with its glass, so no piece has a hole; "+" keeps its own place when Done is gone.
+- **Done is a check mark,** the system's symbol for it. As a word it left no room for the switch on
+  the middle of an iPhone 17. VoiceOver and a long press still say "Done".
+- **"+" stays on the right.** Beside More it would have left Done its word, and moved the most used
+  button of the bar away from the thumb.
+- **A count moves nothing.** Each side of the switch has room for two digits, whatever it shows. From
+  100 tabs a side is one digit wider.
+- **Less room:** the counts go first, then the words are smaller. Where the switch has no room on the
+  middle even so (Spanish on the narrowest phones, a phone zoomed to 320 pt), it stands beside the
+  middle, at one place in every state.
+- **The same on every screen.** The open Duo's and the iPad's switcher had the same moving row.
+- The three pieces are one glass container, drawn as one surface.
+- **The page moves first.** Three pieces of glass cost more to bring on screen than one: the opening
+  ended a frame later. The bar is clear as the zoom starts, so it is drawn from the page's first moved
+  frame on (`setControlsHeld`).
+- **8 pt between two pieces, at least,** and glyphs no larger than the page's bar draws them (21 pt).
+- Tests: `GalleryBarTextFitTests`; pictures of every state: `SwitcherBarCaptureTests`.
+
+## The search field's border comes in from the finger (owner, 2026-12-22; field-focus-motion)
+
+Owner: he likes the gradient border and wants it to animate in like the "nice premium feeling
+borders". Three were filmed on iPhone 17 and both Duo screens, light, dark and private: a line drawn
+round the field, a soft bloom, and a glint running along the border.
+
+- **The bloom.** It comes out of the place touched, softly, to both ends. The drawn line's open gap
+  catches the eye every time, and the glint is a hard white bar on dark. This is seen many times a day,
+  so the quiet one wins. No loop, no haptic, and at rest it is the same plain stroke as before.
+- **It runs in its own time, 0.58 s, of which about 0.36 s are seen** (owner, 2026-12-23, on build b150: "I don't see the border doing
+  anything different"). Tied to the sheet it was whole in about 100 ms, before the eye found it. Now
+  it starts with the field and arrives after it. Typing waits for nothing.
+- **Closing, it fades and is gone after about 130 ms.** Run backwards it left two short ticks at the finger's
+  place, and it was still drawn on the outline as that landed.
+- **It costs the opening nothing on the main thread.** The border is masked by a stretched one-row
+  picture made with the bar, and the render server plays it. The mask is off at rest.
+- **Reduce Motion and Low Power:** the plain fade. **Increase Contrast:** the whole border at once.
+- **The words take turns.** The site's name goes, then the address comes; under a top bar the bar's
+  buttons go, then Cancel comes. Before, the address jumped in before anything moved, and Cancel
+  stood over the leaving buttons. Closing, the name is back at once: the address would run under the
+  page's glyphs.
+- **Stop fades in where it stands.** On a new tab's first load the button was made while the field
+  closed, with no place yet, and the next animated layout slid it over the name from the corner. It has
+  its place as it is made, and waits for the close to end.
+- **The leaving name keeps its resting form,** and Reload fades with it in its place. Reload's room, free
+  at once, let the phone's "⚠ host" become "Not Secure — host" for a few pictures.
+- **One handle.** The bar's goes before the sheet's comes, and back. The two stood over each other.
+- **Reduce Motion really fades.** The crossfade also animated the sheet's move, so it still rode up.
+- **The glass has its real size at every step** (owner, 2026-12-23: "the corners look weird and then it
+  settles and boom it gets rounded nicely", on the open Duo and iPad). The pill was scaled between the
+  open field and the resting pill. Where the two differ much in width, the round ends were squeezed
+  into ovals and jumped round as the pill landed. The pill now only moves. Its
+  glass is laid out once at each end, and UIKit's animator plays it between them on the sheet's own
+  spring; one of its private layers takes no keyframes. The border and the ground play through
+  `RenderedMotion`, from the moment UIKit gives the glass: 4 ms apart the border stood 5 pt off its end. So the render server still draws it all.
+
+## Sending a photo or a video, smooth from Send to Delivered (2026-12-22, media-send-feel, part A)
+
+Owner, on a 62 MB video from the photo library: "that whole UX needs to be reviewed. Sending it was
+kind of buggy and stuttery too, from when I picked it to it sending on the thread". He chose drawing C,
+the bar under the video. Parts B (the pick and long videos) and C (the receiver, leaving Plain) follow.
+
+- **One bar, one progress.** Making the video smaller, sealing it and uploading it were three counts,
+  each from 0, and the ring went back twice. They are now shares of one (`UploadProgress`), weighted by
+  size, and never move back, a try again included. The last 4% wait for the server's answer.
+- **The bar stands in the row "Delivered" takes over,** from the bubble's first frame. The row used to
+  appear at the end and push the chat up.
+- **Its color is the page bar's.** `ProgressBar` moved to DesignSystem; the creep that moves a page's
+  bar by itself is off for a transfer, which shows only what happened.
+- **The × left the bar for the picture's top left corner.** This replaces the 28 pt ring in the
+  bottom corner (files-video, the same day); the middle still plays.
+- **One picture from the tray to Delivered.** Pictures were kept by file name, so the smaller copy
+  dissolved in over the same picture. They are kept by item.
+- **A chat keeps its order,** so a message behind an upload waits, and says so.
+- **An earlier upload's row closes only while nobody touches the chat.**
+- **What a tall message pushes away leaves with the move** (2026-12-23). The list drops a row's cell the
+  moment its place is off screen, so a video just sent made the chat go blank for a few frames and then
+  rose alone. The rows it pushes out now have a picture each that leaves with the same spring. A text
+  send never showed it: its small step keeps the rows on screen.
+- **The chat stays still until the sent message's row is there** (2026-12-23). Send empties the field and
+  the tray at once, and the row is measured a frame or two later. The chat used to follow the freed room
+  down first, by the tray's height, and then came back up with the message.
+
+## Duo inner screen: even pairs around an address in the middle (2026-12-22, duo-bar-pairs)
+
+Owner, on drawings of the choices: "I actually like B a lot better. It's feels a lot more balanced",
+and to decide on data. The lead chose B2 (docs/research/duo-bar-composition.md has the scores).
+
+- **Chosen: Back and Forward, a gap, Messages and Tabs by the pill, the pill, New Tab and More.** The
+  pill is in the middle of the screen: 226 to 443 pt of 669 upright (217 wide, was 249), 226 to 725
+  of 951 on its side (499, was 531). Back, Forward, New Tab and More are where they were.
+- **Only beside a status corner** (`TopBarLayout.cornerSide`), never by device. iPad has no clock in
+  the row to stand against and from 948 pt its pill was in the middle already: unchanged.
+- **The spare 32 pt.** The middle leaves 32 pt on the left that the pill cannot take, as New Tab stops
+  it on the right. All of it before Messages would look like a missing button. So 20 pt stand before
+  Messages and 12 between Messages and Tabs (`FixedChoices.topBarPairLead`, `topBarPairGap`): 35, 40 and 28 pt between
+  the glyphs, from Back to Tabs. Every target stays 44 pt.
+- **Never a hole.** Owner, on the bar with no tabs: "notice the bar is aligned left and there's a bunch
+  of empty [space] on the right of it". The pill stands in the middle in every state, and with New Tab
+  and Tabs staying with no tabs ("New Tab with no tabs", above) every place in the row holds a button.
+- **One place.** Beside the pair every button keeps its slot, shown or not. The pair hangs on where
+  the pill rests (`TopBarLayout.pillRest`), not on the pill, so the open field moves no button.
+- **The open field and Cancel stand in the middle as one,** so the search sheet around them does, on
+  every top bar (iPad too; its bar at rest is as it was). Centering the field alone put the sheet 34 pt
+  to the right, half of Cancel. On the Duo on its side the sheet is 153 to 798 of 951 pt with the
+  field at its full 560; upright 132 to 537 of 669, where the clock's room starts, and the field is 320
+  (it was 448, with the sheet 65 pt off the middle). The upright width can go back alone:
+  `FixedChoices.topBarFieldCenteredMinWidth` at 440.
+- **At the accessibility text sizes the open field's full width comes before the middle** (lead, 2026-12-23):
+  upright the sheet runs from the page's edge to the clock, as before, or its rows end in "…" sooner.
+- **The text being typed grows to 33 pt** (`accessibilityLarge`), what the 44 pt field holds. Uncapped, its
+  letters were cut at the bottom at the two largest sizes.
+- **Beside the side pane** the pill takes the room between its neighbours, 6 pt from each, at every
+  width of the pane, and does not hold on to a middle. Held in the middle of the page it left 94 pt empty
+  before New Tab (design lead, 2026-12-23: a hole, which the owner had ruled out). On its side Back,
+  Forward, Messages and Tabs stay exactly where they are without the pane; only the pill's end, New Tab
+  and More move. Upright the page is 419 pt and six buttons take 264 of it: the gaps in the row go and
+  the pill gets the same 119 pt as before.
+- **Beside the sidebar** the bar has no Tabs, New Tab or More: the pill is in the middle of the page.
+- **Right to left** the status items stay at the right, beside Back and Forward. A true mirror would
+  put four buttons beside the clock and leave the pill 41 pt, so the pair stands on the pill's other side.
+- **What it costs.** About four letters upright; the phone's rules for a narrow pill now hold here
+  (`AddressPill.fitsNarrowRow`): the name first, then the glyphs, then Reload. The empty tab's words draw a little
+  smaller where the private mark leaves them short (`FixedChoices.topBarPlaceholderMinScale`).
+- **The toast** over the open search needs no shift now: the sheet's middle is the page's.
+- Tests: `TopBarPairsTests`, `DuoLayoutTests`.
+
+
+## Picking a photo or a video, and long videos (2026-12-23, media-send-feel, part B)
+
+The first half of the same complaint: "from when I picked it". A pick showed nothing until its last
+item was read, and a video over about eight minutes was prepared for minutes and then refused.
+
+- **Every item has its place in the tray in the same step as the pick,** in the order picked. Each is
+  read on its own, with the sending bar at its foot, and its picture is ready before it shows.
+- **Send tapped while an item is still read counts.** The message goes when the last item is here,
+  because its bubble must arrive in its final shape and an item not read has none. Send stays lit and
+  held in, and VoiceOver says "Waiting to send".
+- **Any change ends that wait and lights Send again:** typing, an item added, taken off or failed, a
+  reply begun or ended, and leaving the chat, from the moment it begins to slide away. Nothing goes later
+  from a chat the person left. Who heard "Waiting to send" hears "Not sent".
+- **Nothing shows for the first 250 ms** (`messagesReadingLookDelay`; a 12 MP photo on the phone took 90 to 200 ms, and a bar at 100 ms flickered): a photo on the phone is mostly
+  here sooner, and a look that comes and goes is a flicker.
+- **A long video's size and bitrate come from its length** (`VideoFit`). The system's exporter does not
+  keep to a limit: asked for 99 MB, eight minutes came out at 111. Most videos still go at 720p.
+- **A video that can't fit, past about 14 minutes, is refused at the pick** with the line for files.
+  One already under the limit is never refused for its length.
+- **An export iOS interrupted is tried again,** then "Not Delivered" with Retry. Only a finished file over
+  the limit, or a length no size fits, is too large. A cancelled message stops its export.
+- **Not chosen:** a bubble in a guessed shape while an item is read. It would jump, and the message
+  would be lost if iOS closed Plain meanwhile.
+
+## Stop always stops (2026-12-23)
+
+- **The fault.** A page of another site gets a new WebKit process. When that process dies before the
+  page begins, WebKit tells the app nothing: the web view says it is loading for good, the load bar
+  stands at about a third, and `stopLoading()` does nothing (measured on iOS 27.2). The page on screen
+  and its process are fine.
+- **What the person sees ends with the tap.** `WebViewPool.stopAsked` ends the bar and brings the
+  shown page's address back in the same turn, for every Stop, and does not wait for WebKit.
+- **Then WebKit is made to let go**, only if it still says it is loading a second later
+  (`EngineChoices.stopSettle`). Measured ways out: a reload and a jump to the same history entry both
+  work and both lose typed text. A load of the shown address that is stopped as it starts works and keeps the
+  text, the scripts' state and the scroll place, so that is the one. It costs one request that is cut off.
+- **A form's result gets no such load**, not even a cut-off one, and neither does a private tab while the
+  private tabs are locked. The tab shows the load as ended, and the
+  next load, link or Back gets WebKit out by itself.
+- **No guess about slow sites.** Nothing happens without a Stop, and a Stop that WebKit can do asks for
+  nothing. No private process id is read; the tests read one to end the right process.
+- Tests: `StopTests`.
+
+## What is picked opens before it is sent (2026-12-23, media-send-feel, part C)
+
+The owner: "there should be a way to view the videos once I've picked them and haven't sent yet,
+tapping on the preview above the textfield should play them the same way it does when you tap the
+message bubble with the preview, maybe making the present preview a bit bigger to properly show and
+access the x and play functions in that tile".
+
+- **One viewer.** The tile opens the viewer a sent picture opens in, on the picked file itself, and
+  the picture goes back into the tile. A photo opens the same way: one tile never behaves
+  differently from the next. The tile is the bubble's own (`ChatMediaTile`) with its play sign, on a
+  34 pt disc as dark as the ×'s: at a bubble's darkness then it was lost on a busy picture this small.
+  Since 2026-12-24 a bubble's play sign is as dark, at its own size, for the same reason.
+- **What a message has is not there:** title, Save, Share, picture in picture (docs/state-rules.md).
+- **The tile is 112 pt high in the picture's shape**, 84 to 150 pt wide, also with the keyboard up on
+  an upright phone: that is when the owner looks at it. The closed Duo has 316 pt from the header to
+  the keyboard (measured), so the full tile leaves the chat about 136 pt, three lines. With less room
+  the height follows it down to 72 pt, so that two messages stay readable above: the larger text
+  sizes, a small window. A phone on its side with the keyboard up has 120 pt, less than a 72 pt tile and the
+  field need: there the tile goes down to 40 pt and the field stays whole. Under 56 pt it has a low face: play at the
+  leading end, × at the other, both in the middle of the height, no length, at least 96 pt wide. Before, the history list pushed
+  the field half under the keyboard, with the old 64 pt tray too. Decided by that room, never by the device, and the draft's own lines are not
+  part of it, so typing never moves a tile.
+- **The ×'s 44 pt target reaches 7 pt past the tile's corner**, so on the smallest tile it still
+  leaves the middle to Play.
+- **A Send that waits ends when a pick is opened.** Else the message could go from under the viewer,
+  and its file with it.
+- **The keyboard comes back after the picture has landed**, not before: the tray rises with the
+  keyboard, and a picture flying to it would miss.
+- **The × of an upload keeps to the top of what is in sight.** On the closed Duo with its keyboard up an
+  upright video is taller than the chat's room, and its × was under the header the moment it landed.
+  Stopping an upload stays one tap (owner's lead, 2026-12-23). Only a message that is still going up is
+  looked at, so a scroll with none costs nothing.
+
+## Receiving photos and videos, and leaving Plain while one goes (2026-12-23, media-send-feel, part D)
+
+The owner: "that whole UX needs to be reviewed", receiving included.
+
+- **The bar that sends is the bar that loads.** Someone's photo or video had a ring in its middle,
+  where Play stands. Now it has the bar the owner chose for sending ("C"), under the picture.
+- **Its row stays until the chat is next opened.** Closing it would move what the person reads, for a
+  thing that ended by itself.
+- **A photo that loads by itself never says "Tap to load" first.** It said so until its turn came.
+- **Large videos load in the open chat on a free network,** the newest three, and stop when the chat
+  is left. Plain has no limit on kept media, so the bound is that number and iOS's own opportunistic
+  room, not a cache size. Not on cellular, a hotspot or in Low Data Mode: up to 100 MB each is the
+  person's to spend there.
+- **Leaving Plain:** iOS gives a short time (about 30 s), held only while something goes and given
+  back once it has gone. An export or upload cut short waits and starts again when Plain is back. It
+  takes no step of the retries, so leaving can never end in "Not Delivered". Until then nothing else
+  that Plain does in the background starts it again.
+- **Not built: uploads that go on after that time** (a background `URLSession`):
+  1. iOS runs such an upload in its own process, from a file, also while Plain is suspended.
+  2. The sealed file is already on disk (`Transfers/`), so the source is ready.
+  3. The upload address is signed for 5 minutes. iOS may start later, and then the store refuses it.
+  4. So the server would have to sign for hours (a longer-lived right to write one object).
+  5. The upload is one PUT with no resume: a dropped connection starts 100 MB again.
+  6. Resuming needs a multipart upload: a server change, and one signed address a part.
+  7. The message itself is posted after the upload, by the engine, with keys the app holds.
+  8. Plain would be woken for that, and would need the store open while the phone may be locked.
+  9. The export can't go on in the background at all: iOS takes the encoder.
+  10. Worth it only for long uploads on slow networks. First step if wanted: 4 and 6, on the server.

@@ -1446,18 +1446,50 @@ extension MessagesEngine {
         }
     }
 
-    private func performMarkRead(conversationID: String) async {
-        guard let store, let conversation = ID16(uuidString: conversationID) else { return }
+    /// Read up to one message and no further (a reply from a notification): what came after stays
+    /// unread. Its place is the one stored here, never one the notification says: a rebuilt
+    /// notification's comes from the sender. A message that is not here, not in this chat or not
+    /// from `sender` reads nothing. True when something was read: the caller tells the server
+    /// (`sendReadPosition`). Not stored, the chat stays unread, as shown.
+    func markRead(conversationID: String, through message: ID16, from sender: ID16) async -> Bool {
+        await withSession(orElse: false) {
+            await performMarkRead(conversationID: conversationID, upTo: (message, sender))
+        }
+    }
+
+    @discardableResult
+    private func performMarkRead(conversationID: String, upTo: (message: ID16, sender: ID16)? = nil) async -> Bool {
+        guard let store, let conversation = ID16(uuidString: conversationID) else { return false }
         let now = nowMs
-        // Lost, the conversation stays unread, as shown, and is marked again when next opened.
+        // Refused, the conversation stays unread, as shown, and is marked again while it shows
+        // (`startVisibleSignal`) and when next opened.
         // Nil inside: nothing to mark; else whether it was marked unread.
+        let session = scope
         let changed = await store.attempt("messages.markRead") { db -> Bool? in
             guard let row = try Row.fetchOne(
                 db, sql: "SELECT id, state, kind, read_seq, last_seq, unread_count, marked_unread FROM conversation WHERE server_id = ?", arguments: [conversationID]
             ) else { return nil }
             let id: Int64 = row["id"]
             let readSeq: Int64 = row["read_seq"], lastSeq: Int64 = row["last_seq"]
-            guard lastSeq > readSeq || (row["unread_count"] as Int64) > 0 || (row["marked_unread"] as Int64) == 1 else { return nil }
+            var through: Int64?
+            if let upTo {
+                through = try db.int(
+                    """
+                    SELECT m.seq FROM message m JOIN contact c ON c.id = m.author_id
+                    WHERE m.conversation_id = ? AND m.client_id = ? AND c.account_id = ? AND m.seq IS NOT NULL
+                      AND m.kind IN (0, 1, 2, 6)
+                    """,
+                    [id, upTo.message.bytes, upTo.sender.uuidString]
+                )
+                if through == nil { return nil }
+            }
+            // A mark set by hand stands for the whole chat: a read that stops before its end leaves it.
+            let isMarked = (row["marked_unread"] as Int64) == 1, readsAll = through.map { $0 >= lastSeq } ?? true
+            if let through {
+                guard through > readSeq || (isMarked && readsAll) else { return nil }
+            } else {
+                guard lastSeq > readSeq || (row["unread_count"] as Int64) > 0 || isMarked else { return nil }
+            }
             // Read receipts go only with the switch On and once this device knows the account's
             // choice (protocol §9B, M18).
             let receipts = try Self.readReceiptsOn(db)
@@ -1468,9 +1500,9 @@ extension MessagesEngine {
                     db,
                     sql: """
                         SELECT m.client_id, m.seq, c.account_id FROM message m JOIN contact c ON c.id = m.author_id
-                        WHERE m.conversation_id = ? AND m.state = 3 AND m.kind != 3 AND m.seq > ? ORDER BY m.seq DESC LIMIT 100
+                        WHERE m.conversation_id = ? AND m.state = 3 AND m.kind != 3 AND m.seq > ? AND m.seq <= ? ORDER BY m.seq DESC LIMIT 100
                         """,
-                    arguments: [id, readSeq]
+                    arguments: [id, readSeq, through ?? .max]
                 )
                 if (row["kind"] as Int64) == 1 {
                     let read = unread.compactMap { r in ID16(blob: r["client_id"] as Data).map { (client: $0, seq: r["seq"] as Int64) } }
@@ -1492,18 +1524,29 @@ extension MessagesEngine {
                     }
                 }
             }
-            try db.execute(sql: "UPDATE conversation SET read_seq = max(read_seq, last_seq), unread_count = 0, marked_unread = 0 WHERE id = ?", arguments: [id])
+            if let through {
+                try db.execute(sql: "UPDATE conversation SET read_seq = max(read_seq, ?) WHERE id = ?", arguments: [through, id])
+                try Self.recountUnread(id, in: db)
+                guard readsAll else { return false }
+                try db.execute(sql: "UPDATE conversation SET marked_unread = 0 WHERE id = ?", arguments: [id])
+            } else {
+                try db.execute(sql: "UPDATE conversation SET read_seq = max(read_seq, last_seq), unread_count = 0, marked_unread = 0 WHERE id = ?", arguments: [id])
+            }
             // "Marked unread" ends on the account too, in this transaction: the account's record
             // never brings the mark back over a read that stuck here.
-            let wasMarked = (row["marked_unread"] as Int64) == 1
-            if wasMarked { try Self.keepSettings([.mark(conversationID, false)], in: db) }
-            return wasMarked
+            if isMarked { try Self.keepSettings([.mark(conversationID, false)], in: db) }
+            return isMarked
         }
-        guard let wasMarked = changed ?? nil else { return }
+        // Owed is the whole chat's read: one up to a message neither owes nor pays it.
+        if upTo == nil {
+            if changed == nil { session?.readOwed.insert(conversation) } else { session?.readOwed.remove(conversation) }
+        }
+        guard let wasMarked = changed ?? nil else { return false }
         if wasMarked { Task { await self.syncSettings() } }
         await publishAll()
-        await sendReadPosition(conversation)
+        if upTo == nil { await sendReadPosition(conversation) }
         wakeOutbox()
+        return true
     }
 
     /// Tells the server this account's read position (api §7), which moves the badge and the
@@ -1549,25 +1592,38 @@ extension MessagesEngine {
         await publishAll()
     }
 
-    func setVisible(_ visible: Bool, conversationID: String) async {
+    /// `order`: the caller's count of what it said (`MessagesService.setVisible`). Each call comes
+    /// on a task of its own, so an older word may come after a newer one: it changes nothing.
+    func setVisible(_ visible: Bool, conversationID: String, order: Int? = nil) async {
         await withSession(orElse: ()) {
-            guard let conversation = ID16(uuidString: conversationID) else { return }
+            guard let s = scope, let conversation = ID16(uuidString: conversationID) else { return }
+            if let order {
+                guard order > s.visibleOrder[conversation] ?? .min else { return }
+                s.visibleOrder[conversation] = order
+            }
+            let wasVisible = s.visibleConversations.contains(conversation)
+            s.visibleConversations.removeAll { $0 == conversation }
             if visible {
-                visibleConversation = conversation
+                s.visibleConversations.append(conversation)
                 notifyCountdownChatOpen(conversationID: conversation.uuidString)
-                await markRead(conversationID: conversationID)
+                // In the background nobody reads it: the return reads what shows then (`setActive`).
+                if active { await markRead(conversationID: conversationID) }
                 startVisibleSignal()
-            } else if visibleConversation == conversation {
+                await syncOpenChatLoads()
+            } else if wasVisible {
+                s.readOwed.remove(conversation)
+                // First: "stopped typing" below can wait for the network.
+                await syncOpenChatLoads()
                 // Left the conversation: no bubble of this account stays behind.
                 await setTyping(false, conversationID: conversationID)
-                visibleConversation = nil
-                visibleTask?.cancel()
-                visibleTask = nil
+                // For what still shows; ends with nothing on screen.
+                startVisibleSignal()
             }
         }
     }
 
-    /// The server holds the conversation on screen's pushes while the signal repeats (api §7).
+    /// The server holds the pushes of the conversations on screen while the signal repeats (api
+    /// §7), and a read the disk refused is tried again.
     /// Started when it comes on screen, and again when Plain returns from the background with it
     /// still there (review round 2, minor: the other phone buzzed).
     func startVisibleSignal() {
@@ -1575,7 +1631,7 @@ extension MessagesEngine {
         let key = Self.bound ?? current.key
         s.visibleTask?.cancel()
         s.visibleTask = nil
-        guard let conversation = s.visibleConversation else { return }
+        guard !s.visibleConversations.isEmpty else { return }
         s.visibleTask = LifecycleGateContext.$heldEngines.withValue([]) {
             Task { [weak self, sleep = config.sleep] in
                 while !Task.isCancelled {
@@ -1583,7 +1639,11 @@ extension MessagesEngine {
                     let outcome = Mutex<(live: Bool, sent: Bool)>((false, false))
                     await self.inSession(key) {
                         // Before the stream is up (a return from the background) it tries again soon.
-                        let sent = await self.sendVisible(conversation)
+                        var sent = true
+                        for conversation in await self.visibleConversations {
+                            await self.readIfOwed(conversation)
+                            if await !self.sendVisible(conversation) { sent = false }
+                        }
                         outcome.withLock { $0 = (true, sent) }
                     }
                     let state = outcome.withLock { $0 }
@@ -1592,6 +1652,12 @@ extension MessagesEngine {
                 }
             }
         }
+    }
+
+    /// Only while it really shows: Plain in the background reads nothing.
+    private func readIfOwed(_ conversation: ID16) async {
+        guard active, let s = scope, s.readOwed.contains(conversation), s.visibleConversations.contains(conversation) else { return }
+        await performMarkRead(conversationID: conversation.uuidString)
     }
 
     private func sendVisible(_ conversation: ID16) async -> Bool {

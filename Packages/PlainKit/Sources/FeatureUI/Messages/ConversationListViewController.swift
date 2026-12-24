@@ -27,6 +27,9 @@ final class ChatHeaderView: UIView {
     /// compression resistance (750), so a name is never truncated to stay centred.
     static let centring = UILayoutPriority.defaultHigh - 1
 
+    /// `SheetHeader.titleScaleFloor`, for the title beside UIKit's controls.
+    private static let titleScaleFloor: CGFloat = SheetHeader<EmptyView, EmptyView>.titleScaleFloor
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         Paper.apply(to: self)
@@ -35,6 +38,10 @@ final class ChatHeaderView: UIView {
         titleLabel.maximumContentSizeCategory = .accessibilityMedium
         titleLabel.textColor = Palette.ink
         titleLabel.textAlignment = .center
+        // Out of room once off center, it shrinks a little before it is cut, as a sheet's title does.
+        titleLabel.adjustsFontSizeToFitWidth = true
+        titleLabel.minimumScaleFactor = Self.titleScaleFloor
+        titleLabel.baselineAdjustment = .alignCenters
         titleLabel.accessibilityTraits = .header
         hairline.backgroundColor = Palette.paperHairline
         hairline.alpha = 0
@@ -591,10 +598,11 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
         configuration.itemSeparatorHandler = { [weak self] indexPath, separator in
             var separator = separator
             guard let self, let item = self.dataSource.itemIdentifier(for: indexPath) else { return separator }
-            // Lines only between conversations, starting at the text's edge.
+            // Lines only between conversations, from the text's one edge to its other.
             if case .conversation = item {
                 separator.topSeparatorVisibility = .hidden
-                separator.bottomSeparatorInsets.leading = Spacing.l + 12 + MessagesDesign.listAvatar + Spacing.m
+                separator.bottomSeparatorInsets.leading = ConversationRowCell.textInset
+                separator.bottomSeparatorInsets.trailing = Spacing.l
             } else {
                 separator.topSeparatorVisibility = .hidden
                 separator.bottomSeparatorVisibility = .hidden
@@ -1239,13 +1247,21 @@ final class ConversationListViewController: UIViewController, UICollectionViewDe
 /// A conversation's row: the unread dot, the avatar, the name and the time, two lines of the
 /// last message, and what stands out about it (muted, waiting, not sent).
 final class ConversationRowCell: UICollectionViewListCell {
+    /// Where the picture starts: the search field's edge, and room for the unread dot.
+    private static let avatarInset = Spacing.l + Spacing.s
+    /// Where the name and the message start, and the hairline under them.
+    static let textInset = avatarInset + MessagesDesign.listAvatar + Spacing.m
+
     private let dot = UIView()
     private let avatar = ChatAvatarView()
     private let title = UILabel()
     private let time = UILabel()
     private let preview = UILabel()
     private let state = UIImageView()
-    private let count = UILabel()
+    private let count = UnreadCountBadge(color: MessagesDesign.unreadDot, digits: Palette.onAccentOnPaper)
+    /// The count's room at the preview's end; the count itself sits on the preview's first line.
+    private let countRoom = UIView()
+    private lazy var countLine = count.centerYAnchor.constraint(equalTo: preview.firstBaselineAnchor)
     /// `@`: a group with an unread mention of the user or reply to them (group mentions).
     private let mentionMark = UIImageView(image: UIImage(glyph: .mention))
     private let top = UIStackView()
@@ -1285,14 +1301,6 @@ final class ConversationRowCell: UICollectionViewListCell {
         state.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .footnote)
         state.setContentHuggingPriority(.required, for: .horizontal)
         state.setContentCompressionResistancePriority(.required, for: .horizontal)
-        count.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
-        count.textColor = .white
-        count.backgroundColor = MessagesDesign.unreadDot
-        count.textAlignment = .center
-        count.clipsToBounds = true
-        count.layer.cornerRadius = 9
-        count.setContentHuggingPriority(.required, for: .horizontal)
-        count.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         countdownTime.font = .monospacedDigitSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .footnote).pointSize, weight: .semibold)
         countdownTime.adjustsFontForContentSizeCategory = false
@@ -1325,7 +1333,10 @@ final class ConversationRowCell: UICollectionViewListCell {
         mentionMark.setContentHuggingPriority(.required, for: .horizontal)
         mentionMark.setContentCompressionResistancePriority(.required, for: .horizontal)
         mentionMark.isHidden = true
-        let bottom = UIStackView(arrangedSubviews: [preview, mentionMark, count])
+        count.translatesAutoresizingMaskIntoConstraints = false
+        countRoom.addSubview(count)
+        countRoom.isHidden = true
+        let bottom = UIStackView(arrangedSubviews: [preview, mentionMark, countRoom])
         bottom.spacing = Spacing.s
         bottom.alignment = .top
         let text = UIStackView(arrangedSubviews: [top, bottom])
@@ -1335,6 +1346,10 @@ final class ConversationRowCell: UICollectionViewListCell {
             view.translatesAutoresizingMaskIntoConstraints = false
             contentView.addSubview(view)
         }
+        // Below required, so the stack's own zero size wins while there is no count.
+        let countSize = [countRoom.widthAnchor.constraint(equalTo: count.widthAnchor), countRoom.heightAnchor.constraint(equalTo: count.heightAnchor)]
+        countSize.forEach { $0.priority = .init(999) }
+        NSLayoutConstraint.activate(countSize + [count.leadingAnchor.constraint(equalTo: countRoom.leadingAnchor), countLine])
         let minHeight = contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: 76)
         minHeight.priority = .init(999)
         NSLayoutConstraint.activate([
@@ -1342,7 +1357,7 @@ final class ConversationRowCell: UICollectionViewListCell {
             dot.centerYAnchor.constraint(equalTo: avatar.centerYAnchor),
             dot.widthAnchor.constraint(equalToConstant: 10),
             dot.heightAnchor.constraint(equalToConstant: 10),
-            avatar.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Spacing.l + 8),
+            avatar.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Self.avatarInset),
             avatar.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
             avatar.widthAnchor.constraint(equalToConstant: MessagesDesign.listAvatar),
             avatar.heightAnchor.constraint(equalToConstant: MessagesDesign.listAvatar),
@@ -1350,8 +1365,6 @@ final class ConversationRowCell: UICollectionViewListCell {
             text.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -Spacing.l),
             text.topAnchor.constraint(greaterThanOrEqualTo: contentView.topAnchor, constant: Spacing.m),
             text.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
-            count.heightAnchor.constraint(equalToConstant: 18),
-            count.widthAnchor.constraint(greaterThanOrEqualToConstant: 18),
             minHeight,
         ])
         var background = UIBackgroundConfiguration.clear()
@@ -1428,8 +1441,10 @@ final class ConversationRowCell: UICollectionViewListCell {
         state.isHidden = symbol == nil
         // The dot says unread; the count shows from two on; `@` says one of them is about the user.
         mentionMark.isHidden = !(summary.hasUnreadMention && unread)
-        count.isHidden = summary.unreadCount < 2
-        count.text = summary.unreadCount > 99 ? "99+" : " \(summary.unreadCount) "
+        count.text = summary.unreadCount < 2 ? nil : MessagesUnread(summary.unreadCount).badge
+        countRoom.isHidden = count.text == nil
+        // Its middle on the middle of the line's capitals, at every text size.
+        countLine.constant = -preview.font.capHeight / 2
         showCountdown(summary.countdown, now: now)
         isAccessibilityElement = true
         accessibilityLabel = [

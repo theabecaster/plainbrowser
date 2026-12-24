@@ -74,10 +74,14 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// The page whose edge color the ground shows, watched for a change of it (`+VerticalBar`).
     var verticalBarPageColor: NSKeyValueObservation?
     weak var verticalBarPage: WKWebView?
+    /// The system's vertical bar itself, for its style in private (`updateVerticalBarStyle`).
+    weak var verticalBarContainer: UIView?
     /// The bottom-edge strip a hidden bar leaves behind (the home-indicator zone over the focused
     /// pane): a tap there brings the bar back. It takes touches only while the bar is hidden.
     private let revealEdge = UIView()
     var barItems: [PageButton: UIBarButtonItem] = [:]
+    /// The system bar's buttons as the rules last had them (`applyToolbarItems`).
+    var shownBarItems: Set<PageButton> = []
     /// Every change to the bars' items goes through it: held while a press is on a bar or one of
     /// its menus shows, so the press and the menu are never taken away (`BarItemGate`).
     let barGate = BarItemGate()
@@ -105,6 +109,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     #endif
     /// Messages on this window: its full-screen surface and the post tabs' ways back (`Messages/`).
     let messagesUI = MessagesShellState()
+    /// The card for a message that arrives while Plain is in front (`Messages/+InAppNotices`).
+    let inAppNoticeUI = InAppNoticeUIState()
     let summaryUI = SummaryUIState()
     /// Listen to Page in this window: the tab it reads and the pill's menu (`+Listen`).
     let listenUI = ListenUIState()
@@ -120,6 +126,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     let launchUI = LaunchUIState()
     /// The private lock's shield over this window (`BrowserViewController+PrivateLock`).
     let privateLockUI = PrivateLockUIState()
+    let modeFoldUI = ModeFoldUIState()
     /// What the focused address bar offers before typing, and whether it edits the page's
     /// address (`+AddressFocus`).
     let focusUI = AddressFocusState()
@@ -266,7 +273,12 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         Paper.apply(to: view)
         view.tintColor = Palette.accent
         // The switcher shows the status items whatever the bar behind it is doing.
-        tabsUI.onGalleryChange = { [weak self] in self?.reconcileStatusItems() }
+        tabsUI.onGalleryChange = { [weak self] in
+            guard let self else { return }
+            reconcileStatusItems()
+            // The pane under the clock is put away, or back (`isSidePanePutAway`).
+            if sidePaneUI.holdsStatusItems { setNeedsStatusBarAppearanceUpdate() }
+        }
         startPrivateLock()
         installAutoFill()
         defer { updateStartScreen() }
@@ -277,6 +289,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             view.addSubview(subview)
         }
         tabsUI.toast.placementChanged = { [weak self] in self?.placeLowToast() }
+        tabsUI.toast.didLeave = { [weak self] in self?.showPendingToast() }
         // A pane control acting on VoiceOver's own activation (no touch): as focus moving in.
         NotificationCenter.default.addObserver(
             self, selector: #selector(paneControlActivatesWithoutTouch(_:)), name: .plainActivatesWithoutTouch, object: nil
@@ -356,11 +369,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         sheet.onBrowse = { [weak self] query in self?.browseForMe(query) }
         sheet.onDismiss = { [weak self] how in self?.dismissSearchSheet(how) }
         sheet.onPan = { [weak self] pan in self?.searchSheetPanned(pan) }
-        sheet.onMessages = { [weak self] in
-            guard let self else { return }
-            self.dismissSearchSheet(.messages)
-            self.messagesEntryTapped(source: "search", cause: .user)
-        }
         sheet.passesTouch = { [weak self] point in
             self?.searchSheetPassesTouchToSidePane(at: point) ?? false
         }
@@ -382,6 +390,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // What is open at the side is one state: the bar's Messages button and Messages'
         // full-screen surface are drawn from it whenever it changes.
         sidePaneUI.onChange = { [weak self] in self?.sideRequestDidChange() }
+        messagesUI.viewer.onCoverChange = { [weak self] in self?.updateWhichMessagesShows() }
         // A mention row's tap waiting for the window takes its mark in the turn it is ready.
         messagesUI.onZoomEnd = { [weak self] in self?.noteCommentMentionReadiness() }
         installGestures()
@@ -433,7 +442,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         session.pool.onTranslationFailed = { [weak self] tab in
             guard let self, tab === self.currentTab else { return }
             // The user waited for the translation: the warning, with its toast (haptics plan, §4.2).
-            self.showToastWhenFree { [weak self] in self?.tabsUI.toast.show(String(localized: "This page couldn't be translated"), haptic: .failed) }
+            self.showToastWhenFree(isFailure: true) { [weak self] in self?.tabsUI.toast.show(String(localized: "Couldn't translate this page"), haptic: .failed) }
         }
         session.pool.onMemoryWarning = { [weak self] in
             self?.tabsUI.previews = [:]
@@ -465,6 +474,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         for name in [NSNotification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
             NotificationCenter.default.addObserver(self, selector: #selector(browserUndoDidAct), name: name, object: undo)
         }
+        claimKeysWhenAKeyboardConnects()
         // A page's form taking the keyboard brings the whole bar back, so it is there when the
         // keyboard leaves (state rules §7, item 8).
         NotificationCenter.default.addObserver(
@@ -505,6 +515,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Browser, the system is asked.
         defaultAskMayHaveChanged()
         refreshDefaultBrowserStatus()
+        focusUI.dictation.askAgain()
     }
 
     private func layOut() {
@@ -558,6 +569,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             ]
         }
 
+        let toast = tabsUI.toast.fit(in: lane)
+        duo.top.toastCenter = toast[0]
         NSLayoutConstraint.activate([
             rest.heightAnchor.constraint(equalToConstant: 0),
             rest.topAnchor.constraint(lessThanOrEqualTo: safe.bottomAnchor),
@@ -605,13 +618,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
             duo.top.pillHeight as NSLayoutConstraint,
 
-            // The toast floats just above the pill, centered on it (under a top bar: low on the
-            // page and centered there, `TopBarLayout.overlayCenter`).
+            // The toast floats just above the pill (under a top bar: low on the page), in the
+            // middle of the page.
             duo.top.toastOverPill as NSLayoutConstraint,
-            tabsUI.toast.centerXAnchor.constraint(equalTo: duo.top.overlayCenter.centerXAnchor),
-            tabsUI.toast.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.tapTarget),
-            tabsUI.toast.widthAnchor.constraint(lessThanOrEqualTo: pill.widthAnchor),
-        ] + capWidth(centerX: row.centerXAnchor, width: row.widthAnchor))
+        ] + toast + capWidth(centerX: row.centerXAnchor, width: row.widthAnchor))
 
         view.addLayoutGuide(pillFrameGuide)
         NSLayoutConstraint.activate([
@@ -691,7 +701,14 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
                     self.messagesEntryTapped(source: "bar", cause: .user)
                 }
                 button.addAction(action, for: .primaryActionTriggered)
-                item = UIBarButtonItem(primaryAction: action)
+                // Plain's own button in the system's bar too, so Messages turns on the same way
+                // everywhere (`OnCircle`): a system item draws its selected look itself, a small
+                // disc behind the outline. In the overflow menu, the system's row.
+                let vertical = BarButton.forVerticalBar()
+                vertical.addAction(action, for: .primaryActionTriggered)
+                vertical.onJoiningWindow = { [weak self] in self?.updateVerticalBarStyle() }
+                item = UIBarButtonItem(customView: vertical)
+                item.menuRepresentation = action
             case .back, .forward:
                 let action = UIAction(title: kind.title, image: UIImage(systemName: kind.symbol)) { [weak self] _ in
                     kind == .back ? self?.goBack() : self?.goForward()
@@ -700,11 +717,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
                 item = UIBarButtonItem(primaryAction: action)
             }
             item.axisBehavior = .verticalPreferred
-            // Back, Forward and Tabs overflow last (docs/research/design-audit.md, Duo); Messages
-            // never, as it is the way back while Messages fills the window and the keyboard
-            // shortens the vertical bar: More goes first (design lead, 2026-12-18).
+            // Back, Forward and Tabs overflow last (docs/research/design-audit.md, Duo).
             item.visibilityPriority = kind == .more ? .standard : .high
-            if kind == .messages { item.visibilityPriority = .init(rawValue: item.visibilityPriority.rawValue + 1) }
             item.accessibilityIdentifier = kind.identifier
             item.isEnabled = false
             barItems[kind] = item
@@ -742,7 +756,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             MainActor.assumeIsolated {
                 self?.barGate.appLeftFront()
                 // Its watchers wait for no touch from before, ended or not (`StaleTouches`).
-                self?.barWatchers.forEach { $0.cancelTouches() }
+                self?.barWatchers.forEach { $0.letGo() }
             }
         }
     }
@@ -868,9 +882,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // The phone bar: two capsules at the bottom row's ends, the pill between them.
         buttonBar.setSplit((onTop || singleRow) && hasBar)
         buttonBar.setBare(onTop && hasBar)
+        arrangeTopBar()
         updateSingleRowPillInsets()
-        // Only the phone bar's pill is narrow enough to need its fitting rules.
-        pill.fitsNarrowRow = usesSingleRow
         buttonBar.keepsDimmedGlyphReadable = usesSingleRow
         buttonBar.setBesidePill(beside)
         if singleRow, !open {
@@ -880,7 +893,6 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             if beside, !open {
                 pillBesideBar.isActive = true
             } else {
-                pillSpansRow.constant = open && sheetUI.showsMessages ? -SearchSheet.messagesRoom : 0
                 pillSpansRow.isActive = true
             }
         }
@@ -1041,7 +1053,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// Light over the private start screen, which is always drawn dark; otherwise the system's,
     /// also where the side pane's paper is under the status items (`holdsStatusItems`).
     override public var preferredStatusBarStyle: UIStatusBarStyle {
-        tabsUI.prefersLightStatusBar && !sidePaneUI.holdsStatusItems ? .lightContent : .default
+        let paneHoldsClock = sidePaneUI.holdsStatusItems && !isSidePanePutAway
+        if let style = modeFoldUI.clockStyle, !paneHoldsClock, modeFoldUI.fold != nil || duo.topGeometry != nil {
+            return style
+        }
+        return tabsUI.prefersLightStatusBar && !paneHoldsClock ? .lightContent : .default
     }
 
     /// Hidden while the top bar is collapsed where the status items share its row (the Duo's
@@ -1167,6 +1183,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Locked private tabs open nothing until they are unlocked (⌘L comes here too).
         guard !isPrivateLocked else { return }
         notePersonAction()
+        settleModeChrome()
         // A collapsed bar first comes back, as Safari's does; the next tap edits. A bar already
         // springing back out takes the tap as an edit.
         let restingProgress = snap.isRunning ? snap.target : collapse.progress
@@ -1210,6 +1227,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     }
 
     public func textFieldDidBeginEditing(_ textField: UITextField) {
+        settleModeChrome()
         // The address bar's data is the app's: this window's private state wins while it types.
         data.isPrivate = pill.isPrivateTint
         // First, so a preconnect to the suggestion host overlaps the sheet opening.
@@ -1589,6 +1607,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // Never under a surface that covers the bar (a late launch step under Messages opened by
         // a notification or a link): the hidden field would hold the keyboard (fix-hold-keyboard).
         guard !addressBarIsCovered else { return }
+        // The field and what it searches take the mode on screen before it opens.
+        settleModeChrome()
         // The field is the page's: under a whole-width pane the page comes forward with it.
         bringPageForwardForItsBar()
         // The user took the tab: it no longer closes for an app, and a late app answer is dropped.
@@ -1631,12 +1651,15 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         if !editing {
             launchUI.isFreshSearch = false
             focusUI.intent = nil
+            focusUI.microphoneWaits = false
+            focusUI.dictation.askAgain()
             endDefaultAskRow()
         }
         guard changed || !animated else { return }
         // Editing is a mode: the bar's controls and gestures follow the rules for it, and the start
         // screen's button and shortcuts step aside for the field.
         isApplyingEditingLayout = true
+        if editing { pill.willOpen() }
         updateButtons()
         isApplyingEditingLayout = false
         tabsUI.start.isSearchFieldActive = editing
@@ -1673,7 +1696,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             engineUI.typedVisitTabs.remove(tab.id)
         }
         tab.load(url)
-        pill.display(url: url)
+        displayAddress(url, notSecure: false)
         pill.textField.text = url.absoluteString
         if isEditingAddress { endEditing() }
     }
@@ -1875,6 +1898,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     }
 
     @objc private func keyboardWillShow() {
+        startHeldSheet()
         hideDarkPagesSuggestion()
         guard !isEditingAddress else { return }
         revealChrome(.keyboard)
@@ -2391,7 +2415,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// Whether something the user chose covers the page while its bar is there: the side pane
     /// with the whole width (a chat filling the window under the top bar), or Messages filling
-    /// the window beside the Duo's vertical bar.
+    /// the window beside the Duo's vertical bar. There the bar's buttons rest, but a menu of
+    /// theirs that was open when Messages came up can still pick a page.
     var pageIsCoveredForItsBar: Bool {
         let wholePane = sidePaneUI.isRequested && (sidePaneUI.takesOver || sidePaneUI.widthChoice.takesOver)
         return wholePane || (isMessagesSurfaceOpen && currentRules().state.usesVerticalBar)
@@ -2399,7 +2424,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// The bar belongs to the page behind what covers it: a control that acts on the page brings
     /// it forward first (the chat steps back beside it, or Messages goes down), then acts, so no
-    /// control acts on something the user can't see (design lead, 2026-12-18, pending the owner;
+    /// control acts on something the user can't see (design lead, 2026-12-18;
     /// docs/state-rules.md, "A page covered by Messages").
     func bringPageForwardForItsBar() {
         guard pageIsCoveredForItsBar else { return }
@@ -2505,7 +2530,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
             if presentedViewController !== pageSheet { endPageSheetShow() }
             return
         }
-        let controller = PageSheetController { [weak self] in
+        let isPrivate = currentTab?.isPrivate == true
+        let controller = PageSheetController(isPrivate: isPrivate) { [weak self] in
             self?.pageSheetModel(marks: self?.lastPageMarks) ?? PageSheetModel()
         }
         controller.onEditAddress = { [weak self, weak controller] in
@@ -2529,7 +2555,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
                 popover.permittedArrowDirections = [.up, .down]
                 // Arrow and card as one paper surface (PaperPopoverBackground), not a glass arrow
                 // and rim around a paper card.
-                popover.popoverBackgroundViewClass = PaperPopoverBackground.self
+                popover.popoverBackgroundViewClass = isPrivate ? PinePopoverBackground.self : PaperPopoverBackground.self
                 popover.delegate = controller
                 controller.fit(popover.adaptiveSheetPresentationController)
             }
@@ -2795,7 +2821,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
         guard !sections.isEmpty else { return nil }
         let menu = UIMenu(
-            title: String(localized: "Site Settings"), subtitle: url.host().map(Self.siteName), image: UIImage(systemName: "slider.horizontal.3"),
+            // No host under it: the page sheet's header names the site.
+            title: String(localized: "Site Settings"), image: UIImage(systemName: "slider.horizontal.3"),
             children: sections
         )
         menu.accessibilityIdentifier = "menu.siteSettings"
@@ -2973,6 +3000,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         let sheet = UIActivityViewController(activityItems: items, applicationActivities: exportActivities(currentRules()))
         sheet.completionWithItemsHandler = { [weak self, weak sheet] type, completed, _, _ in
             if completed, let type, let sheet { self?.runExportActivity(type, after: sheet) }
+            self?.shareSheetDidClose()
         }
         sheet.popoverPresentationController?.sourceItem = source ?? pill
         present(sheet, animated: true)

@@ -15,7 +15,7 @@ import UIKit
 /// (docs/research/new-tab.md). Tap a tab to show it, long press for Open in Other Pane and Close
 /// Tab, drag to reorder. It shows one mode's tabs, the regular ones or the private ones, never
 /// both: the tab switcher's Private | Tabs moves between them (docs/research/private-mode-edges.md,
-/// revision 2: no switch on the row), and while private the band behind it is Night. It tucks
+/// revision 2: no switch on the row), and while private the band behind it is Pine. It tucks
 /// under the band with the bar; the host moves it.
 /// Two tabs side by side are one entry, as wide as two tabs (`SplitStripCell`,
 /// docs/research/split-tab-entry.md): it stays while another tab is on screen, a tap brings the
@@ -57,7 +57,10 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     /// Holds the tabs and fades the edge a scrolled tab leaves under, so a cut-off tab reads as
     /// "more this way" rather than a broken fragment.
     private let fade = UIView()
-    private let fadeMask = CAGradientLayer()
+    /// A view, so a width change that moves (the side pane opening) moves the mask with the row; a
+    /// bare layer's frame was at its end in the first frame and cut the tabs there (2026-12-22).
+    private let fadeMaskView = StripMaskView()
+    private var fadeMask: CAGradientLayer { fadeMaskView.gradient }
     private var fadedEdges: (leading: Bool, trailing: Bool) = (false, false) {
         didSet { showReloadCounts() }
     }
@@ -156,11 +159,11 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
     private var closeMotion: CloseMotion?
     private var nextCloseMotionID: UInt64 = 0
 
-    /// The row's look follows the window's mode: the band behind it is Night while private
+    /// The row's look follows the window's mode: the band behind it is Pine while private
     /// (`TopBand.setPrivate`), and the tabs resolve their dark colors on it.
     public func setPrivate(_ isPrivate: Bool) {
         loadViewIfNeeded()
-        view.overrideUserInterfaceStyle = isPrivate ? .dark : .unspecified
+        view.setPrivateLook(isPrivate)
     }
 
     public init(dataSource: any SideTabsDataSource) {
@@ -241,7 +244,7 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         fadeMask.endPoint = CGPoint(x: 1, y: 0.5)
         // Solid until the first layout says which edges fade: a gradient with no colors hides all.
         fadeMask.colors = [UIColor.black.cgColor, UIColor.black.cgColor]
-        fade.layer.mask = fadeMask
+        fade.mask = fadeMaskView
         view.addSubview(fade)
         fade.addSubview(collectionView)
         for label in [moreLeading, moreTrailing] {
@@ -335,11 +338,8 @@ public final class TabStripViewController: UIViewController, UICollectionViewDel
         updateItemWidth()
         collectionView.layoutIfNeeded()
         updateSnapInset()
-        if fadeMask.frame != fade.bounds {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            fadeMask.frame = fade.bounds
-            CATransaction.commit()
+        if fadeMaskView.frame != fade.bounds {
+            fadeMaskView.frame = fade.bounds
             updateFade(force: true)
         } else {
             // The tabs' width may have changed (a tab opened or closed).
@@ -1132,6 +1132,12 @@ private final class StripView: UIView {
     }
 }
 
+/// The row's mask: solid, clear at an edge the tabs continue past (`updateFade`).
+final class StripMaskView: UIView {
+    override class var layerClass: AnyClass { CAGradientLayer.self }
+    var gradient: CAGradientLayer { layer as! CAGradientLayer }
+}
+
 /// The row's flow layout: a tab opened grows in from no width at its place, and a tab closed
 /// shrinks to `Motion.closeScale` and fades behind its neighbours (`zIndex = -1`) at its frame
 /// while they slide over its place on `Motion.contentSpring` (docs/ui-motion.md §3). Under Reduce
@@ -1247,7 +1253,7 @@ enum StripLook {
     /// The lifted plate's fill: Paper's solid card (`FixedChoices.tabStripPlateSolid`), or the
     /// veil the sidebar's rows use.
     static func plateFill(private isPrivate: Bool) -> UIColor {
-        FixedChoices.tabStripPlateSolid ? Palette.surface : (isPrivate ? Palette.privateTabPlate : Palette.tabPlate)
+        FixedChoices.tabStripPlateSolid ? (isPrivate ? Palette.pineLifted : Palette.surface) : (isPrivate ? Palette.privateTabPlate : Palette.tabPlate)
     }
 
     /// A flat tab's title: one step over the secondary ink (`FixedChoices.tabStripFlatTitleInk`).
@@ -1372,7 +1378,7 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
         Pointer.highlight(self, .rounded(Radius.large))
         isAccessibilityElement = true
         accessibilityIdentifier = "stripTab"
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (cell: TabStripCell, _) in cell.resolveBorder() }
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, PrivateLook.self]) { (cell: TabStripCell, _) in cell.resolveBorder() }
     }
 
     @available(*, unavailable)
@@ -1415,15 +1421,20 @@ final class TabStripCell: UICollectionViewCell, TabDragHeldCell, StripDividing {
             self.applyPlate(focused: isFocused, otherPane: isInOtherPane)
             self.closeButton.alpha = isFocused ? 1 : 0
         }
-        // The card fades from the tab left to the tab chosen; nothing moves.
+        // The card fades from the tab left to the tab chosen; nothing moves. The close button fades
+        // in only: the tab left hides it below, and a hidden layer never ends an animation.
         if sameTab, isFocused != isOnScreen, window != nil {
-            Motion.animate(Motion.quick, changes: changes)
+            Motion.fade([highlight.layer], on: Motion.quickSpring) {
+                Motion.fade([closeButton.layer], on: Motion.quickSpring, animated: isFocused, changes: changes)
+            }
+        } else if !sameTab || isInOtherPane != self.isInOtherPane {
+            Motion.fade([highlight.layer, closeButton.layer], on: Motion.quickSpring, animated: false, changes: changes)
         } else {
             UIView.performWithoutAnimation(changes)
         }
         isOnScreen = isFocused
         self.isInOtherPane = isInOtherPane
-        // On Night a tab not on screen is a step brighter than the secondary ink, so a crowded
+        // On Pine a tab not on screen is a step brighter than the secondary ink, so a crowded
         // private row still scans (design review, round 2).
         titleLabel.textColor = isFocused
             ? Palette.textPrimary : (item.isPrivate ? Palette.privateInactiveTitle : StripLook.flatTitle)

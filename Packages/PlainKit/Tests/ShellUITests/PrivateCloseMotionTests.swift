@@ -1,6 +1,6 @@
 #if os(iOS)
 import BrowserCore
-import DesignSystem
+@testable import DesignSystem
 import Foundation
 @testable import ShellUI
 import Storage
@@ -14,11 +14,13 @@ import UIKit
 /// the strip and the sidebar play the close instead of swapping their list for the other mode's,
 /// and the page leaves as a card with no mode crossfade over it. A real change of mode still
 /// crossfades.
-@MainActor @Suite(.serialized, .timeLimit(.minutes(2)))
+@MainActor @Suite(.serialized, .ownMotion, .timeLimit(.minutes(2)))
 struct PrivateCloseMotionTests {
     /// What a close did to the screen, compared between the two modes.
     private struct Outcome: Equatable {
         var modeSwaps = 0
+        /// How often the row was laid out again for the close.
+        var rowReloads = 0
         var modeCovers = 0
         var pageCovers = 0
         var staysInMode = false
@@ -105,9 +107,11 @@ struct PrivateCloseMotionTests {
     }
 
     /// Into private and out of it: the lists swap in their crossfade, once each way, and the page
-    /// area crossfades from its picture.
+    /// area crossfades from its picture, where it does not fold (`ModeFoldTests`).
     @Test(arguments: [TabLayout.above, .left])
     func aRealChangeOfModeStillCrossfades(layout: TabLayout) async throws {
+        Motion.debugPlaysPaper = false
+        defer { Motion.debugPlaysPaper = nil }
         let (browser, window) = try await Self.makeHost(layout: layout)
         defer { Self.tearDown(browser, in: window) }
         let regular = Self.open(2, private: false, in: browser)
@@ -136,7 +140,11 @@ struct PrivateCloseMotionTests {
         await Self.settle(browser)
         browser.dropModeCrossfades()
         #expect(browser.showsPrivateMode == isPrivate)
-        let swaps = Self.modeSwaps(browser)
+        // Counted on the lists on screen now too: the row leaves with the last tab, its count with it.
+        let lists = Self.lists(browser)
+        let swaps = Self.modeSwaps(lists)
+        let strip = browser.duo.strip
+        let reloads = strip?.reloadApplies ?? 0
         switch close {
         case .shownTab, .lastTab: browser.closeTab(try #require(browser.currentTab), offer: .toast)
         case .otherTab: browser.closeTab(tabs[0], offer: .toast)
@@ -155,7 +163,9 @@ struct PrivateCloseMotionTests {
         outcome.pageCovers = browser.tabsUI.closeCovers.count
         // The tabs-changed pass of the next turn counts too.
         await Self.settle(browser)
-        outcome.modeSwaps = Self.modeSwaps(browser) - swaps
+        let added = Self.lists(browser).filter { list in !lists.contains { $0 === list } }
+        outcome.modeSwaps = Self.modeSwaps(lists + added) - swaps
+        outcome.rowReloads = (strip?.reloadApplies ?? 0) - reloads
         outcome.staysInMode = browser.showsPrivateMode == isPrivate && browser.currentTab?.isPrivate == isPrivate
         outcome.tabsLeft = browser.session.tabs.userTabCount(private: isPrivate)
         return outcome
@@ -170,8 +180,15 @@ struct PrivateCloseMotionTests {
         }
     }
 
-    private static func modeSwaps(_ browser: BrowserViewController) -> Int {
-        (browser.duo.strip?.modeSwaps ?? 0) + (browser.duo.sidebar?.modeSwaps ?? 0)
+    private static func modeSwaps(_ browser: BrowserViewController) -> Int { modeSwaps(lists(browser)) }
+
+    private static func modeSwaps(_ lists: [UIViewController]) -> Int {
+        lists.reduce(0) { $0 + (($1 as? TabStripViewController)?.modeSwaps ?? ($1 as? SideTabsViewController)?.modeSwaps ?? 0) }
+    }
+
+    /// The tab lists on screen: the row, the sidebar.
+    private static func lists(_ browser: BrowserViewController) -> [UIViewController] {
+        [browser.duo.strip, browser.duo.sidebar].compactMap { $0 }
     }
 
     private static func modeCovers(_ browser: BrowserViewController) -> Int {

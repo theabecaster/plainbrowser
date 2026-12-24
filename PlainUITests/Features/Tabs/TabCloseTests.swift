@@ -104,8 +104,8 @@ final class TabCloseTests: XCTestCase {
         let field = app.textFields["searchField"]
         Thread.sleep(forTimeInterval: 0.8)
         XCTAssertFalse(field.exists && field.hasKeyboardFocus, "the last close rests, keyboard down")
-        // Alone, it is the start screen with nothing open: no Tabs, no +.
-        XCTAssertFalse(app.tabsButton.exists)
+        // Alone, it is the start screen with nothing open: no Tabs, but in the wide top bar.
+        XCTAssertEqual(app.tabsButton.exists, app.chromeOnTop)
         let reopen = app.buttons["start.reopenClosedTab"]
         XCTAssertTrue(reopen.waitFor(timeout: 3))
         reopen.tap()
@@ -388,6 +388,24 @@ final class TabCloseTests: XCTestCase {
         XCTAssertTrue(gallery.waitForNonExistence(timeout: 3))
         app.waitForPage("Page A")
         XCTAssertFalse(app.webViews.staticTexts["Page B"].exists)
+    }
+
+    /// A swipe down takes a toast away before its time, and does not press its button.
+    func testASwipeDownTakesTheToastAway() throws {
+        let app = try launch()
+        app.submit(server.address("/a"))
+        app.waitForPage("Page A")
+        tabsMenu(app, pick: "New Tab")
+        app.submit(server.address("/b"))
+        app.waitForPage("Page B")
+        tabsMenu(app, pick: "Close Tab")
+        let reopen = app.buttons["toastButton"]
+        XCTAssertTrue(reopen.waitFor(timeout: 3.5))
+        // `swipeDown()` keeps inside the small label: too short for a swipe.
+        let start = app.staticTexts["Tab closed"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 90)), withVelocity: .fast, thenHoldForDuration: 0)
+        XCTAssertTrue(reopen.waitForNonExistence(timeout: 1), "gone before its 4 s")
+        app.waitForPage("Page A")
     }
 
     /// Tab undo is off in private: after a regular close, a private tab's menus offer no Reopen

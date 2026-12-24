@@ -48,6 +48,7 @@
       "paths": [
         "Packages/PlainKit/Sources/ShellUI/AddressBarData.swift",
         "Packages/PlainKit/Sources/ShellUI/AddressPill.swift",
+        "Packages/PlainKit/Sources/ShellUI/FocusRim.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+AddressFocus.swift",
         "Packages/PlainKit/Sources/ShellUI/FieldDictation.swift",
         "Packages/PlainKit/Sources/FeatureUI/Pasteboard.swift",
@@ -84,6 +85,7 @@
       "paths": [
         "Packages/PlainKit/Sources/ShellUI/SearchSheet.swift",
         "Packages/PlainKit/Sources/ShellUI/SearchSheetGeometry.swift",
+        "Packages/PlainKit/Sources/ShellUI/FieldOptions.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+SearchSheet.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+DefaultAsk.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+SheetPaneTapScript.swift",
@@ -91,6 +93,7 @@
       ],
       "classes": [
         "SearchSheetTests",
+        "FieldOptionsCaptureTests",
         "SearchSheetIdleTests",
         "DefaultAskTests",
         "SidePaneSheetTapTests"
@@ -107,13 +110,14 @@
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+TopBar.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+VerticalBar.swift",
         "Packages/PlainKit/Sources/ShellUI/VerticalBarGround.swift",
-        "Packages/PlainKit/Sources/ShellUI/ProgressBar.swift",
+        "Packages/PlainKit/Sources/ShellUI/ProgressBar+PageLoad.swift",
         "Packages/PlainKit/Sources/ShellUI/PullIndicator.swift",
         "Packages/PlainKit/Sources/ShellUI/BarLog.swift",
         "Packages/PlainKit/Sources/ShellUI/BarTouchTracker.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+Rules.swift",
         "Packages/PlainKit/Sources/ShellUI/PageStateView.swift",
-        "Packages/PlainKit/Sources/ShellUI/ShellToast.swift",
+        "Packages/PlainKit/Sources/DesignSystem/Toast.swift",
+        "Packages/PlainKit/Sources/BrowserCore/WaitingToasts.swift",
         "Packages/PlainKit/Sources/ShellUI/MenuReportingButton.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+TopWalk.swift",
         "Packages/PlainKit/Sources/ShellUI/PillGrabber.swift",
@@ -183,6 +187,7 @@
         "TabsTests",
         "ShortTitleCaptureTests",
         "GalleryFeelCaptureTests",
+        "SwitcherBarCaptureTests",
         "TabCloseCaptureTests",
         "TabCloseTests",
         "BarWhilePageSettlesTests",
@@ -251,6 +256,7 @@
         "Packages/PlainKit/Sources/ShellUI/SidePane.swift",
         "Packages/PlainKit/Sources/ShellUI/SidePaneDivider.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+SidePane.swift",
+        "Packages/PlainKit/Sources/ShellUI/BrowserViewController+SidePaneAway.swift",
         "Packages/PlainKit/Sources/ShellUI/BrowserViewController+SidePaneDivider.swift"
       ],
       "classes": [
@@ -291,6 +297,7 @@
         "PrivateModeTests",
         "PrivateLockTests",
         "PrivateWideTests",
+        "PrivateLookCaptureTests",
         "TabsTests/testPrivateTabLeavesNoHistory"
       ]
     },
@@ -705,6 +712,8 @@
         "Packages/PlainKit/Sources/FeatureUI/KeyboardReveal.swift",
         "Packages/PlainKit/Sources/FeatureUI/SheetDragTrace.swift",
         "Packages/PlainKit/Sources/FeatureUI/SiteComments/**",
+        "Packages/PlainKit/Sources/FeatureUI/SiteClaims/**",
+        "Packages/PlainKit/Sources/BrowserCore/SiteComments/FixedChoices+SiteComments.swift",
         "Packages/PlainKit/Sources/ShellUI/Messages/**",
         "Packages/PlainKit/Sources/ShellUI/Passport/**",
         "Packages/PlainKit/Sources/ShellUI/SiteComments/**",
@@ -727,7 +736,9 @@
         "MentionsTests",
         "MentionsPerfTests",
         "GroupPhotoTests",
+        "ChatOnScreenTests",
         "MessagesButtonTapsTests",
+        "MessagesOnCaptureTests",
         "GroupPhotoCaptureTests",
         "HiddenMessagesTests",
         "HiddenMessagesCaptureTests",
@@ -747,6 +758,7 @@
         "SafetyMenusTests",
         "MessagesMediaCaptureTests",
         "MessagesPasteTests",
+        "VideoViewerTests",
         "PostViewerCaptureTests",
         "MessagesTypingCaptureTests",
         "PlainTeamTests",
@@ -763,7 +775,8 @@
         "ChatSendScrollTests",
         "CommentMentionsTests",
         "CommentMentionTapTests",
-        "CommentNamesTests"
+        "CommentNamesTests",
+        "SiteClaimTests"
       ]
     },
     "autofill": {
@@ -782,6 +795,21 @@
         "AutoFillTests",
         "AutoFillCaptureTests",
         "AutoFillDeviceTests"
+      ]
+    },
+    "in-app-notices": {
+      "about": "The card for a message that arrives while Plain is in front (docs/research/in-app-notices.md): its rules, the card, the held chat. The capture runs on request only.",
+      "paths": [
+        "Packages/PlainKit/Sources/Messages/Notifications/InAppNotice.swift",
+        "Packages/PlainKit/Sources/FeatureUI/Messages/InApp/**",
+        "Packages/PlainKit/Sources/ShellUI/Messages/BrowserViewController+InAppNotices.swift",
+        "Packages/PlainKit/Sources/BrowserCore/FixedChoices+InAppNotices.swift",
+        "Packages/PlainKit/Sources/PerfSignposts/Signposts+InAppNotices.swift"
+      ],
+      "classes": [
+        "InAppNoticeCaptureTests",
+        "InAppNoticeDismissTests",
+        "InAppNoticePerfTests"
       ]
     },
     "store-listing": {

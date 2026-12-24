@@ -161,7 +161,7 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
 
         isAccessibilityElement = true
         accessibilityIdentifier = "sideTab"
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (cell: SideTabCell, _) in
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, PrivateLook.self]) { (cell: SideTabCell, _) in
             cell.resolveBorder()
         }
     }
@@ -202,9 +202,9 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
             }
             // The mark fades from the tab left to the tab chosen; nothing moves.
             if sameTab, window != nil {
-                Motion.animate(Motion.quick, changes: changes)
+                Motion.fade([mark.layer], on: Motion.quickSpring, changes: changes)
             } else {
-                UIView.performWithoutAnimation(changes)
+                Motion.fade([mark.layer], on: Motion.quickSpring, animated: false, changes: changes)
             }
         }
         setVisibleWidth(visibleWidth)
@@ -310,7 +310,7 @@ final class SideTabCell: UICollectionViewCell, TabDragHeldCell {
             mark.alpha = SideTabMetrics.titleAlpha(visibleWidth: visibleWidth)
         case .focused:
             // The tab on screen: Lagoon, tinted with the pane ring's color around it.
-            mark.backgroundColor = Palette.pressed
+            mark.backgroundColor = isPrivate ? Palette.pineLifted : Palette.pressed
             mark.layer.borderWidth = TabPlateEdge.onScreen
             mark.alpha = 1
         case .otherPane:
@@ -470,7 +470,7 @@ final class SideActionRow: UIControl {
     }
 
     func set(symbolName: String, title: String) {
-        symbol.image = UIImage(systemName: symbolName)
+        symbol.image = UIImage(symbol: symbolName)
         label.text = title
         accessibilityLabel = title
         largeContentTitle = title
@@ -481,14 +481,14 @@ final class SideActionRow: UIControl {
         label.alpha = SideTabMetrics.titleAlpha(visibleWidth: width)
     }
 
-    /// A switch row (the sidebar's Private): on, its tile fills in Horizon with the glyph in ink,
+    /// A switch row (the sidebar's Private): on, its tile fills in Pine's ink with the glyph in ink,
     /// as the switcher's filled Private side, and the glyph takes its filled form, so on is told by
     /// shape too, not colour alone. VoiceOver hears a toggle button with its state.
     func setOn(_ on: Bool, symbolName: String, onSymbolName: String) {
-        symbol.image = UIImage(systemName: on ? onSymbolName : symbolName)
+        symbol.image = UIImage(symbol: on ? onSymbolName : symbolName)
         largeContentImage = symbol.image
         tile.backgroundColor = on ? Palette.privateSelection : .clear
-        symbol.tintColor = on ? Palette.ink.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light)) : Palette.inkSecondary
+        symbol.tintColor = on ? Palette.privateSelectionInk : Palette.inkSecondary
         // The toggle trait reads on or off from `.selected`.
         accessibilityTraits = on ? [.button, .toggleButton, .selected] : [.button, .toggleButton]
     }

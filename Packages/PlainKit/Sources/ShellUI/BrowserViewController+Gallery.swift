@@ -42,6 +42,10 @@ final class TabsUIState: Observable {
     var isLaunchDone = false
     /// The page ↔ card transition running now, if any.
     var galleryTransition: TabGalleryTransition?
+    /// The picked card's face over a page that has not drawn yet (`holdCardFace`).
+    var cardFace: CardFaceHold?
+    /// The even ground under the switcher's blur (`placeSwitcherGround`).
+    var switcherGround: UIView?
     /// Bumped whenever a running transition is replaced or dropped, and at each showing, so a
     /// late completion is ignored instead of removing the gallery a newer showing uses.
     var galleryGeneration = 0
@@ -61,7 +65,7 @@ final class TabsUIState: Observable {
     /// there yet (`showsPrivateMode`). Set only inside a close, in one turn; nil at every other
     /// time (`endClosingMode`).
     var closingMode: Bool?
-    let toast = ShellToast()
+    let toast = ToastView()
     /// The center whose toast this window offers; set by `attachNotices`.
     weak var noticesCenter: NoticesCenter?
     /// Calls the app's shared toast-offer path when a blocked offer's page comes free.
@@ -85,9 +89,9 @@ final class TabsUIState: Observable {
     var startMessagesBadge = MessagesUnread.none
     /// The private start screen is on screen: drawn dark, it wants the light status bar.
     var prefersLightStatusBar = false
-    /// A toast that waits while the gallery or a sheet is up (it could not act from there); the
-    /// newest one shows when they close.
-    var pendingToast: (() -> Void)?
+    /// Toasts that wait while the gallery or a sheet is up (they could not act from there); they
+    /// show one after another when it closes.
+    var waitingToasts = WaitingToasts<() -> Void>()
     /// The one-time hint for the tabs slot's long press.
     let tip = TabsTipPresenter()
     /// The drag-to-split tip over the strip or the sidebar (`FeatureTips`).
@@ -136,13 +140,13 @@ extension BrowserViewController: GalleryHost {
         let screenMode: Bool? = currentTab != nil || session.tabs.panes.count > 1 ? showsPrivateMode : nil
         // A list holding only its fallback has no tab (principle 1): opened from its "no tabs"
         // screen, the switcher shows that list empty, the other side one tap away.
-        guard currentRules().galleryHasCards,
-              let showsPrivate = GalleryRules.listToOpen(
-                  screenTabIsPrivate: screenMode,
-                  regularCount: session.tabs.userTabCount(private: false, profile: profile),
-                  privateCount: session.tabs.userTabCount(private: true)
-              )
-        else { return nil }
+        guard currentRules().opensGallery else { return nil }
+        // Nothing open at all: the empty list of the mode on screen.
+        let showsPrivate = GalleryRules.listToOpen(
+            screenTabIsPrivate: screenMode,
+            regularCount: session.tabs.userTabCount(private: false, profile: profile),
+            privateCount: session.tabs.userTabCount(private: true)
+        ) ?? screenMode ?? false
         return (profile, showsPrivate)
     }
 
@@ -167,6 +171,9 @@ extension BrowserViewController: GalleryHost {
         let (profile, showsPrivate) = opening
         // Opening the tab switcher takes over from any running tab slide and its queued presses.
         tabsUI.swipe.cancel()
+        // The side pane is put away with the zoom: one still opening, closing or resizing rests
+        // first, and its field lets the keyboard go (`+SidePaneAway`).
+        settleSidePaneForGallery()
         let tabs = galleryTabs()
         tabs.setShowingProfile(profile)
         tabs.setShowingPrivateTabs(showsPrivate)
@@ -206,15 +213,13 @@ extension BrowserViewController: GalleryHost {
         // covers it too, and leaving without a choice comes back to it as it was (owner,
         // TestFlight 2026-12-18: "press the tab switch button on the address bar then the bar is
         // gone"; under the pane the switcher was out of sight while the bar left for it).
-        // Messages filling the window beside the Duo's vertical bar is the same: the switcher goes
-        // over it, and back to it (design lead, 2026-12-18, pending the owner).
+        // Messages filling the window beside the Duo's vertical bar is the same (⇧⌘\ opens it
+        // there; Tabs rests): the switcher goes over it, and back to it.
         let overWholePane = duo.layout?.sidePaneTakesOver == true
         let overMessages = isMessagesSurfaceOpen ? messagesUI.surface?.view : nil
-        let cover = overMessages ?? (overWholePane ? sidePaneUI.divider?.topView : nil)
+        let cover = overMessages ?? (overWholePane ? sidePaneUI.stage : nil)
         view.insertSubview(gallery.view, aboveSubview: cover ?? pageAreaTopView)
         gallery.leavesToWhatItCovered = cover != nil
-        // Messages under the switcher is out of sight: it marks nothing read meanwhile.
-        if cover != nil { setCoveredMessagesShown(false) }
         gallery.pageTopInset = currentTab.map { session.pool.obscuredTop(for: $0) } ?? 0
         gallery.prepareToShow()
         // Tabs an archive pass moved since the switcher last said so: once, with the bar.
@@ -223,6 +228,9 @@ extension BrowserViewController: GalleryHost {
         // A new showing: an earlier one's late end (a fade out) no longer applies to it.
         tabsUI.galleryGeneration += 1
         tabsUI.gallery = gallery
+        // Messages under the switcher, or in the pane it puts away, is out of sight: it marks
+        // nothing read meanwhile.
+        updateWhichMessagesShows()
         if !isHint { notePersonAction() }
         updatePrivateShield(animated: true)
         // The gallery has its own bar: the system's vertical bar (Duo) empties rather than hides,
@@ -240,7 +248,7 @@ extension BrowserViewController: GalleryHost {
         guard let tab = currentTab, cover == nil, tab.isPrivate == tabs.isShowingPrivateTabs,
               session.tabs.loneFallback(private: tab.isPrivate, profile: tab.isPrivate ? nil : tab.profileID) != tab.id,
               tab.isPrivate || tab.profileID == tabs.shownProfile,
-              let snapshot = splitFrame.flatMap({ splitSnapshot($0) }) ?? (isStart && wasEditing
+              let snapshot = splitFrame.flatMap({ splitSnapshot($0, top: session.pool.obscuredTop(for: tab)) }) ?? (isStart && wasEditing
                   ? cardPicture(for: tab.id, top: session.pool.obscuredTop(for: tab))
                   : webContainer.snapshotView(afterScreenUpdates: false))
         else {
@@ -265,7 +273,8 @@ extension BrowserViewController: GalleryHost {
         // A fresh card for the page being left.
         if !isStart { session.pool.captureThumbnail(of: tab) }
         // A split's other page is on screen too: its half of the split card shows it as it is now.
-        if splitFrame != nil, let other = otherShownPaneTabID, !session.tabs.isEmpty(other),
+        // (Not one the side pane covers: it draws nothing, and its stored picture stands.)
+        if splitFrame != nil, !sidePaneCoversSplitHalf, let other = otherShownPaneTabID, !session.tabs.isEmpty(other),
            let otherTab = session.tabs.existingTab(other) {
             session.pool.captureThumbnail(of: otherTab)
         }
@@ -278,6 +287,7 @@ extension BrowserViewController: GalleryHost {
             self?.galleryTransitionEnded(at: end, generation: generation)
         }
         transition.onReverse = { [weak self] end, staggered in self?.galleryTransitionReversed(to: end, staggered: staggered) }
+        keepSidePaneOver(transition)
         // The chrome stays above the zooming page while it fades.
         view.bringSubviewToFront(chromeGlass)
         view.bringSubviewToFront(tabsUI.toast)
@@ -348,10 +358,10 @@ extension BrowserViewController: GalleryHost {
         tabsUI.spareGallery = gallery
     }
 
-    /// The switcher can open (it has a card) and is the gallery, not the sidebar.
+    /// The switcher can open and is the gallery, not the sidebar.
     private var wantsSpareGallery: Bool {
         let rules = currentRules()
-        return rules.galleryHasCards && !rules.state.sideTabs
+        return rules.opensGallery && !rules.state.sideTabs
     }
 
     /// Drops the spare gallery (a memory warning).
@@ -385,6 +395,8 @@ extension BrowserViewController: GalleryHost {
         // The top band goes with the bar it backs (the gallery has its own bar).
         duo.top.galleryFade = chromeGlass.alpha
         updateTopBandAlpha()
+        placeSidePane(away: t)
+        placeSwitcherGround(t)
     }
 
     /// A swipe's release: the run now moves the page's bar with the page, frame by frame
@@ -406,6 +418,7 @@ extension BrowserViewController: GalleryHost {
             guard let self, current == tabsUI.galleryChromeGeneration else { return }
             // Hidden, the chrome's glass and controls leave the accessibility tree too.
             chromeGlass.isHidden = hidden && isShowingGallery
+            if hidden { restSidePaneAway() }
         }
         if !hidden { chromeGlass.isHidden = false }
         guard animated else {
@@ -416,6 +429,7 @@ extension BrowserViewController: GalleryHost {
         // It slides with the zoom; its opacity has a spring of its own, so it leaves before the
         // gallery's bar is readable and comes back only once that bar has gone.
         let target: CGFloat = hidden ? 1 : 0
+        slideSidePane(away: target)
         Motion.animate(Motion.galleryZoom, changes: {
             self.chromeGlass.transform = CGAffineTransform(translationX: 0, y: target * Spacing.xl)
         }, completion: Motion.ensured(Motion.galleryZoomSpring, finish))
@@ -466,9 +480,13 @@ extension BrowserViewController: GalleryHost {
         tabsUI.gallery = nil
         // Left without a pick while another window's change took the tab under it.
         showStoreChoiceIfCurrentLeft()
-        if gallery.leavesToWhatItCovered {
-            gallery.leavesToWhatItCovered = false
-            setCoveredMessagesShown(true)
+        gallery.leavesToWhatItCovered = false
+        updateWhichMessagesShows()
+        // What a new window size under the switcher left for now: a pane with no room lets go of
+        // its article, and a sidebar with none beside the bar opens over it.
+        if let layout = duo.layout {
+            if sidePaneUI.isRequested, layout.sidePaneColumn == nil { sidePaneUI.controller?.paneWillHide() }
+            if layout.sidebarFloats { applySidebarLayout(layout) }
         }
         if currentTab == nil { setPrivateChrome(showsPrivateMode) }
         updatePrivateShield(animated: true)
@@ -477,6 +495,7 @@ extension BrowserViewController: GalleryHost {
         // Usually the bar is on its way back already. A zoom into the switcher turned back to the
         // page midway (a tap on the moving page) left it leaving: it fades back in, not pops.
         setChromeHiddenForGallery(false, animated: chromeGlass.alpha < 0.5)
+        cardFaceLanded()
         updateButtons()
         updatePageState()
         showPendingToast()
@@ -486,13 +505,6 @@ extension BrowserViewController: GalleryHost {
         claimKeyFocusIfFree()
     }
 
-    /// Messages under the switcher (`leavesToWhatItCovered`) counts as out of sight: it marks
-    /// nothing read and lets notifications through; shown again only where it is still open.
-    private func setCoveredMessagesShown(_ shown: Bool) {
-        if let surface = messagesUI.surface { surface.isShown = shown && isMessagesSurfaceOpen }
-        if let pane = sidePaneUI.controller?.messages { pane.isShown = shown && isMessagesInPane && sidePaneUI.isRequested }
-    }
-
     /// Ends a running transition where it was heading, without running its end (the caller
     /// decides what happens next).
     private func dropGalleryTransition() {
@@ -500,6 +512,7 @@ extension BrowserViewController: GalleryHost {
         let running = tabsUI.galleryTransition
         tabsUI.galleryTransition = nil
         running?.cancel()
+        tabsUI.gallery?.dropCardsTurn()
     }
 
     /// Fades the gallery out with no zoom (a new tab, the last tab closed).
@@ -535,6 +548,8 @@ extension BrowserViewController: GalleryHost {
         let firstFrameInterval = Signposts.signposter.beginInterval(Signposts.galleryOpenTabFirstFrame)
         // A page still zooming lands at once, without its end; the new zoom starts from the gallery.
         dropGalleryTransition()
+        // Asked before the tab is shown, which wakes it.
+        let wakes = isAsleep(id)
         let tab = session.tabs.tab(id)
         // A card of the list the switcher shows: the pick that may move the window to its profile.
         if picked { showPicked(tab, pickingProfile: true) } else { show(tab, pickingProfile: true) }
@@ -545,6 +560,7 @@ extension BrowserViewController: GalleryHost {
         // A split card opens into the whole split: both pages grow from it together.
         if gallery.isSplitCard(id) { view.layoutIfNeeded() }
         let splitFrame = splitPageFrame(for: id, in: gallery)
+        if wakes, splitFrame == nil { holdCardFace(cardPicture(for: id, top: top), over: tab) }
         let transition = TabGalleryTransition(
             tabID: id, gallery: gallery, container: view,
             snapshot: splitFrame.map { splitCardPicture(frame: $0, top: top) } ?? cardPicture(for: id, top: top),
@@ -554,6 +570,7 @@ extension BrowserViewController: GalleryHost {
             self?.galleryTransitionEnded(at: end, generation: generation)
         }
         transition.onReverse = { [weak self] end, staggered in self?.galleryTransitionReversed(to: end, staggered: staggered) }
+        keepSidePaneOver(transition)
         view.bringSubviewToFront(chromeGlass)
         view.bringSubviewToFront(tabsUI.toast)
         tabsUI.galleryTransition = transition
@@ -569,13 +586,19 @@ extension BrowserViewController: GalleryHost {
     private func cardPicture(for id: TabID, top: CGFloat, size: CGSize? = nil) -> UIView {
         let size = size ?? webContainer.bounds.size
         let view = UIView(frame: CGRect(origin: .zero, size: size))
-        view.backgroundColor = Palette.surface
+        // A private page with no picture is Pine, as its card is.
+        if session.tabs.entry(id)?.isPrivate == true {
+            view.setPrivateLook(true)
+            Paper.apply(to: view, private: true)
+        } else {
+            view.backgroundColor = Palette.surface
+        }
         view.clipsToBounds = true
         let thumbnail = session.tabs.isEmpty(id) ? startPicture(for: id) : session.pool.thumbnails.cachedThumbnail(for: id)
-        if let image = thumbnail ?? tabsUI.previews[id], image.size.width > 0 {
+        if let image = thumbnail ?? tabsUI.previews[id] ?? tabsUI.gallery?.shownPicture(for: id), image.size.width > 0 {
             let imageView = UIImageView(image: image)
             // A neighbour's full-screen picture includes the strip; a thumbnail does not.
-            let y = thumbnail != nil ? top : 0
+            let y = thumbnail == nil && tabsUI.previews[id] != nil ? 0 : top
             imageView.frame = CGRect(x: 0, y: y, width: size.width, height: size.width * image.size.height / image.size.width)
             view.addSubview(imageView)
             // The strip the thumbnail leaves out (under the status bar or a floating bar) takes the
@@ -587,6 +610,10 @@ extension BrowserViewController: GalleryHost {
                 strip.frame = CGRect(x: 0, y: 0, width: size.width, height: y)
                 view.addSubview(strip)
             }
+        } else if let face = tabsUI.gallery?.siteFace(for: id, size: size, top: top) {
+            // No picture yet: the card shows its site on paper, and the page leaves it with the
+            // same face, never as an empty sheet.
+            view.addSubview(face)
         }
         return view
     }
@@ -603,8 +630,15 @@ extension BrowserViewController: GalleryHost {
         return frame.isNull || frame.isEmpty ? nil : frame
     }
 
-    /// Both panes as they show, for the zoom into a split card.
-    private func splitSnapshot(_ frame: CGRect) -> UIView? {
+    /// Both panes as they show, for the zoom into a split card. Beside the side pane the second
+    /// one draws nothing: its card's picture stands in under the pane as the pane leaves.
+    private func splitSnapshot(_ frame: CGRect, top: CGFloat) -> UIView? {
+        if sidePaneCoversSplitHalf, let page = webContainer.snapshotView(afterScreenUpdates: false) {
+            let picture = splitCardPicture(frame: frame, top: top)
+            page.frame = webContainer.convert(webContainer.bounds, to: view).offsetBy(dx: -frame.minX, dy: -frame.minY)
+            picture.addSubview(page)
+            return picture
+        }
         let host = panes.view
         return host.resizableSnapshotView(from: host.convert(frame, from: view), afterScreenUpdates: false, withCapInsets: .zero)
     }
@@ -675,7 +709,8 @@ extension BrowserViewController: GalleryHost {
         // and the fallback goes with no trace (`openNewTab`, principle 1 of the tab model).
         let fallback = currentTab.flatMap { session.tabs.isFallback($0.id) ? $0 : nil }
         if let current = fallback, current.isPrivate == isPrivate, isPrivate || current.profileID == profile {
-            session.tabs.store.endFallback(current.id)
+            session.tabs.takeFallback(current.id)
+            tabsDidChange()
             dismissGalleryFading()
             givePageItsRoom(for: .requestedTab, cause: .user)
             beginAddressEditing()
@@ -685,7 +720,7 @@ extension BrowserViewController: GalleryHost {
         // but its fallback off screen gets that one (`offscreenLoneFallback`).
         let tab: Tab
         if let lone = offscreenLoneFallback(private: isPrivate, profile: profile) {
-            session.tabs.store.endFallback(lone.id)
+            session.tabs.takeFallback(lone.id)
             tab = lone
         } else {
             tab = session.tabs.newTab(isPrivate: isPrivate, profile: profile)
@@ -746,8 +781,8 @@ extension BrowserViewController: GalleryHost {
         sheets.isReady && session.tabs.hasArchivedTabs(in: profile)
     }
 
-    /// The empty space was tapped with no card of the tab on screen in the list (the other list,
-    /// or no tab on screen): back to where the user was, as it is.
+    /// Done in a list with no tabs, or the empty space of another profile's list: back to where the
+    /// user was, as it is.
     func galleryReturnToPage() {
         leaveGalleryWithoutChoice()
     }
@@ -810,18 +845,34 @@ extension BrowserViewController: GalleryHost {
     // MARK: Toasts that wait
 
     /// Shows a toast now, or when the gallery or a sheet closes (a toast over them could not act).
-    func showToastWhenFree(_ show: @escaping () -> Void) {
+    /// - Parameter id: what it is about: a later one about the same thing takes its place.
+    func showToastWhenFree(id: String? = nil, isFailure: Bool = false, _ show: @escaping () -> Void) {
         if isShowingGallery || presentedViewController != nil {
-            tabsUI.pendingToast = show
+            tabsUI.waitingToasts.add(show, id: id, isFailure: isFailure)
         } else {
             show()
         }
     }
 
+    /// The next toast that waited: when what covered the page closes, and when the one before it is
+    /// gone. One whose page has gone shows nothing, so the one after it comes.
     func showPendingToast() {
-        guard !isShowingGallery, presentedViewController == nil, let show = tabsUI.pendingToast else { return }
-        tabsUI.pendingToast = nil
-        show()
+        guard !isShowingGallery, presentedViewController == nil else { return }
+        while !tabsUI.toast.isBusy, let show = tabsUI.waitingToasts.next() { show() }
+        // One that stays never comes back over the search: its close asks again.
+        if !sheetUI.isLaidOutOpen { tabsUI.toast.resume() }
+    }
+
+    /// The system's share sheet tells no presentation delegate that it is gone.
+    func shareSheetDidClose() {
+        guard let closing = presentedViewController?.transitionCoordinator else { return showPendingToast() }
+        closing.animate(alongsideTransition: nil) { [weak self] _ in self?.showPendingToast() }
+    }
+
+    /// What `id` tells is over: its toast goes, shown or waiting.
+    func removeToast(_ id: String) {
+        tabsUI.waitingToasts.remove(id)
+        tabsUI.toast.remove(id)
     }
 
     // MARK: The start screen
@@ -838,6 +889,9 @@ extension BrowserViewController: GalleryHost {
             start.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             start.buttonTitle = String(localized: "Search")
             start.onAction = { [weak self] in self?.beginAddressEditing() }
+            start.onPressShortcut = { [weak self] id in
+                if id == "start.privateTab" || id == "start.regularTab" { self?.modeFoldUI.haptics.prepare(in: self?.view) }
+            }
             webContainer.addSubview(start)
             updateStartChrome()
         }
@@ -851,7 +905,7 @@ extension BrowserViewController: GalleryHost {
         if showsStart, !isEditingAddress, start.isReceded { start.setReceded(false, animated: true) }
         if showsStart {
             applyStartShortcuts()
-            // An empty private tab says what it is, on Night; with profiles, the
+            // An empty private tab says what it is, on Pine; with profiles, the
             // window's is named.
             start.setPrivate(showsPrivateMode)
             updateStartScreenMessage()
@@ -872,9 +926,9 @@ extension BrowserViewController: GalleryHost {
         let start = tabsUI.start
         if let top = duo.topGeometry {
             start.chromeInsets = UIEdgeInsets(top: top.expandedInset, left: 0, bottom: view.safeAreaInsets.bottom, right: 0)
-            // The field opens from the bar: nothing of Plain's rests at the bottom. A row's height
-            // keeps the mark a little above the middle.
-            start.bottomReserve = Metrics.rowHeight
+            // The field opens from the bar: nothing of Plain's rests at the bottom, so the column
+            // sits in the middle of the room the bar leaves (lead, 2026-12-22).
+            start.bottomReserve = 0
         } else {
             let bottom = geometry.viewHeight > 0 ? geometry.expandedInset(pageBottom: geometry.viewHeight) : 0
             start.chromeInsets = UIEdgeInsets(top: 0, left: 0, bottom: bottom, right: 0)
@@ -976,7 +1030,7 @@ extension BrowserViewController: GalleryHost {
     func startShortcutItem(_ shortcut: StartShortcut) -> EmptyTabView.Shortcut {
         switch shortcut {
         case .privateTab:
-            EmptyTabView.Shortcut(id: "start.privateTab", title: String(localized: "Private Tab"), symbol: "hand.raised") {
+            EmptyTabView.Shortcut(id: "start.privateTab", title: String(localized: "Private Tab"), symbol: Glyph.privateBrowsing.rawValue) {
                 [weak self] in self?.openNewTab(private: true)
             }
         case .regularTab:
@@ -984,7 +1038,7 @@ extension BrowserViewController: GalleryHost {
             // goes (UX audit item 26), with the switcher's word for the other side.
             EmptyTabView.Shortcut(
                 id: "start.regularTab", title: String(localized: "Leave Private"),
-                accessibilityLabel: String(localized: "Leave Private Browsing"), symbol: "hand.raised.slash"
+                accessibilityLabel: String(localized: "Leave Private Browsing"), symbol: Glyph.leavePrivate.rawValue
             ) {
                 [weak self] in self?.leavePrivate()
             }
@@ -1046,8 +1100,7 @@ extension BrowserViewController: GalleryHost {
             guard let self else { return }
             tabsUI.isIconReloadScheduled = false
             tabsUI.gallery?.reloadTabs(animated: false)
-            duo.sidebar?.reloadTabs()
-            duo.strip?.reloadTabs()
+            reloadTabLists()
         }
     }
 
@@ -1066,8 +1119,7 @@ extension BrowserViewController: GalleryHost {
         openTabsChanged()
         // Another window's archive pass moved tabs of the list shown here.
         offerArchiveNotice()
-        duo.sidebar?.reloadTabs()
-        duo.strip?.reloadTabs()
+        reloadTabLists()
         // A tab closed or archived elsewhere may have left the other pane, or ended a split.
         settlePanesWithStore()
         updateStartScreen()

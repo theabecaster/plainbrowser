@@ -16,7 +16,7 @@ import WebEngine
 /// (including width / Full Width / drag start) invalidates earlier tickets, a refused `.late`
 /// change touches neither pane state nor gate generation, and content always opens.
 @MainActor
-@Suite(.serialized) struct PaneGateTests {
+@Suite(.serialized, .ownMessages) struct PaneGateTests {
     // MARK: SidePaneUIState cause & gate rules
 
     @Test func lateSetAppliesWithCurrentTicketAndBumpsGate() {
@@ -1100,6 +1100,13 @@ import WebEngine
 
         let wideStaleTicket = wideBrowser.sidePaneUI.ticket()
         wideBrowser.sidePaneUI.set(requested: true, section: .history, cause: .user)
+        // The pane is on screen, as the layout has it once History is asked for.
+        wideBrowser.duo.layout = DuoLayout(DuoLayoutInput(
+            pageArea: CGRect(x: 0, y: 24, width: 951, height: 645),
+            isRegularWidth: true, isRegularHeight: true, tabLayout: .above, requestedSidebar: .rail,
+            paneCount: 1, tabCount: 1, division: nil, isDivisionActive: false,
+            sidePaneOpen: true, sidePaneWidth: .narrow, sidePaneTakesOver: false
+        ))
         let openedWidePane = wideBrowser.openMessages(
             conversationID: targetID.uuidString, cause: .late(wideStaleTicket, door: "notification")
         )
@@ -2702,7 +2709,7 @@ import WebEngine
         var capabilities: ChatCapabilities { base.capabilities }
         var failure: ChatFailure? { base.failure }
         func clearFailure() { base.clearFailure() }
-        func setVisible(_ visible: Bool, conversation: UUID) { base.setVisible(visible, conversation: conversation) }
+        func setVisible(_ visible: Bool, conversation: UUID, screen: UUID) { base.setVisible(visible, conversation: conversation, screen: screen) }
         func hasEarlier(in conversation: UUID) -> Bool { base.hasEarlier(in: conversation) }
         func loadEarlier(in conversation: UUID) async { await base.loadEarlier(in: conversation) }
         func dropEarlier(in conversation: UUID, screen: UUID) { base.dropEarlier(in: conversation, screen: screen) }

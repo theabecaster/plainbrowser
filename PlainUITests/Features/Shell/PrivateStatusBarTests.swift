@@ -122,6 +122,22 @@ final class PrivateStatusBarTests: XCTestCase {
         app.terminate()
     }
 
+    /// For a film of a wide window: the pane's first slide in outside private.
+    func testCaptureThePanesFirstSlide() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let server = try startTestServer()
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "empty", "-PlainOpen", "http://" + server.address("/a")]
+        app.launch()
+        app.waitForPage("Page A")
+        try XCTSkipUnless(app.chromeOnTop, "needs a pane beside the page")
+        pause(2)
+        messages(app).tap()
+        pause(2)
+        attachShowingScreen("pane-first-open")
+        app.terminate()
+    }
+
     private func messages(_ app: XCUIApplication) -> XCUIElement {
         let button = app.buttons["bar.messages"].firstMatch
         XCTAssertTrue(button.waitFor(timeout: 10), "Messages is on the bar")

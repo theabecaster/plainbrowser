@@ -14,11 +14,13 @@ extension BrowserViewController {
     /// Opens the field of a tab that just came, its start screen made first where that is seen
     /// (`StartMaking`). The keyboard never waits.
     func openField(on door: StartMaking.Door) {
+        // Another new tab while the last one's sheet still waits: tabs in a row don't.
+        if isEditingAddress { bringSheetNow() }
         makeStartScreen(door)
-        let restsUnderFold = sheetUI.waitsForMaking && modeFoldUI.fold != nil
+        let opens = !isEditingAddress
         beginAddressEditing()
         // The fold has been felt, and is the only thing that is.
-        if restsUnderFold { tabsUI.start.sinksUnfelt() }
+        if opens, modeFoldUI.fold != nil { tabsUI.start.sinksUnfelt() }
         // The field did not open (a surface covers the bar): the start screen is made all the same.
         if !isEditingAddress { makeStartScreenNow() }
     }
@@ -79,6 +81,8 @@ extension BrowserViewController {
     }
 
     private func prepareImprint(private isPrivate: Bool) {
+        // Asked for before Plain left the screen: made again when it is back.
+        guard view.window?.windowScene?.activationState != .background else { return }
         let profile = session.tabs.activeProfile
         // Everything the pictures show is in the card picture's key.
         let key = startPictureKey(private: isPrivate, profile: profile)

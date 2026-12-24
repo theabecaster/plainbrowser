@@ -195,6 +195,8 @@ public final class EmptyTabView: UIView {
     private var imprintFeels = true
     /// Going under is felt (`sinksUnfelt`).
     private var sinkFeels = true
+    /// When a new tab's start screen has said all it says (`make(at:)`).
+    private var madeFelt: TimeInterval?
     private var laidOutSize = CGSize.zero
     private let glow = CAGradientLayer()
 
@@ -464,13 +466,17 @@ public final class EmptyTabView: UIView {
     /// The shortcuts in the row, by identifier.
     var shortcutIDs: [String] { shortcutRow.arrangedSubviews.compactMap(\.accessibilityIdentifier) }
 
+    override public var isHidden: Bool {
+        didSet { if isHidden, !oldValue { endPaperMotion() } }
+    }
+
     override public func layoutSubviews() {
         super.layoutSubviews()
         followKeyboard()
         if laidOutSize != bounds.size {
             laidOutSize = bounds.size
             // A fold or a rotation: the motion ends where it was going.
-            if !isRestingCopy { relief.finish() }
+            endPaperMotion()
         }
         if glow.frame != bounds {
             CATransaction.begin()
@@ -682,6 +688,7 @@ extension EmptyTabView {
         }
         isImprinted = true
         isMaking = blank
+        madeFelt = nil
         imprintFeels = !Haptic.isSuppressed
         sinkFeels = true
         if blank { relief.settle(up: false) }
@@ -695,14 +702,29 @@ extension EmptyTabView {
         guard isImprinted else { return }
         // A start screen just made has been felt twice; its going under is the sheet's. Asked under
         // before it was all there (a key), what it has not said yet is off.
-        if isMaking, let last = relief.felt(.shortcuts), start < last { reliefHaptics.cancel() }
+        if isMaking, let madeFelt, start < madeFelt { reliefHaptics.cancel() }
         relief.play(up: false, from: start)
         guard !isMaking, sinkFeels else { return }
         feel("startIn", [(relief.felt(.shortcuts), .soft, FixedChoices.imprintHapticSoft)])
     }
 
     /// This time it goes under without a tap: another motion has just been felt.
-    public func sinksUnfelt() { sinkFeels = false }
+    public func sinksUnfelt() {
+        guard isImprinted else { return }
+        sinkFeels = false
+        if !isMaking { reliefHaptics.cancel() }
+    }
+
+    /// The parts are on their way into the paper or out of it: no picture of the screen at rest.
+    public var isPaperMoving: Bool { relief.isPlaying }
+
+    /// Out of sight, or laid out anew: the motion ends where it was going, and nothing is felt later.
+    private func endPaperMotion() {
+        guard !isRestingCopy, relief.isPlaying else { return }
+        reliefHaptics.cancel()
+        relief.finish()
+    }
+
 
     /// Under the paper at once: a sheet that opens without a motion.
     public func sinkAtOnce() {
@@ -715,6 +737,7 @@ extension EmptyTabView {
     public func make(at start: TimeInterval) {
         guard isImprinted, isMaking else { return }
         relief.play(up: true, from: start, pace: StartReliefMotion.making)
+        madeFelt = relief.felt(.shortcuts)
         feel("startMade", [
             (relief.felt(.mark), .soft, FixedChoices.imprintHapticSoft), (relief.felt(.shortcuts), .light, FixedChoices.imprintHapticLight),
         ])

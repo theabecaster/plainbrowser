@@ -21,13 +21,13 @@ extension BrowserViewController {
     /// `EngineChoices.thumbnailPixelsPerPoint`), leaving out the strip a floating bar covers (the
     /// tab's `obscuredTop`). At rest it becomes its mode's card picture, so the zoom lands on
     /// exactly what moved. Nil when the start screen is not on screen at rest (under the open
-    /// field, or stepped back for its rows, the resting picture stays).
+    /// field, stepped back for its rows, or coming out of the paper, the resting picture stays).
     @discardableResult
     func startScreenPicture() -> UIImage? {
         let start = tabsUI.start
         let size = start.bounds.size
         guard !start.isHidden, start.window != nil, size.width > 0, size.height > 0,
-              !isEditingAddress, !start.isReceded, !start.isSearchFieldActive else { return nil }
+              !isEditingAddress, !start.isReceded, !start.isSearchFieldActive, !start.isPaperMoving else { return nil }
         // What it shows must be the look it is filed under: leaving for another profile's tab
         // the window's profile has already changed while this screen still shows the old one.
         let profile = session.tabs.activeProfile

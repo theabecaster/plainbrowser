@@ -1,0 +1,2086 @@
+import BrowserCore
+import Foundation
+import MessagesCore
+import PerfSignposts
+import PlainSQLite
+import Synchronization
+
+// The queue and the event stream (docs/messages-api.md §6): fetch, open, check, store, dedupe,
+// acknowledge. One row at a time, in queue order; a row is acknowledged only after its effect is
+// committed (rule 1).
+extension MessagesEngine {
+    // MARK: Loops
+
+    func startLoops() {
+        guard let s = scope, active, s.stored?.enrolled == true, store != nil else { return }
+        let key = s.key
+        if outboxTask == nil {
+            let (signal, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            outboxWake = wake
+            outboxTask = Self.$bound.withValue(key) {
+                LifecycleGateContext.$heldEngines.withValue([]) {
+                    Task { [weak self] in
+                        await self?.runOutbox(signal)
+                    }
+                }
+            }
+            wake.yield()
+        } else {
+            if s.draining, s.countdownHoldRetryOwed {
+                s.drainAgain = true
+            }
+            wakeOutbox()
+        }
+        if streamTask == nil {
+            streamRun += 1
+            let run = streamRun
+            streamTask = Self.$bound.withValue(key) {
+                LifecycleGateContext.$heldEngines.withValue([]) {
+                    Task { [weak self] in
+                        await self?.resumeParked()
+                        await self?.applyKeyPolicyToHeld()
+                        await self?.resumeHeld(from: nil)
+                        await self?.maintainPrekeys()
+                        await self?.flushReports()
+                        await self?.runStream(run: run)
+                    }
+                }
+            }
+        }
+    }
+
+    /// The reconnect wait for the nth failure in a row (api §6 client rule 6).
+    nonisolated static func reconnectDelay(failures: Int, random: Double) -> TimeInterval {
+        let ladder = FixedChoices.messagesReconnectBackoff
+        let base = ladder[min(max(failures, 1), ladder.count) - 1]
+        return base * (1 + FixedChoices.messagesReconnectJitter * (random * 2 - 1))
+    }
+
+    /// Holds one stream while the app is active, reconnecting by the client rules of api §6.
+    /// `run`: the run `startLoops` started; only the current run clears the handle and the state.
+    func runStream(run: Int) async {
+        // A run cancelled by a trip to the background can end after the next run started: it
+        // leaves that run's handle and connection alone (review round 2, minor).
+        func ended() {
+            guard streamRun == run else { return }
+            setConnection(.offline)
+            streamTask = nil
+        }
+        var failures = 0
+        // The first connect of a run follows `resume`, which already started the account data's
+        // sync; later ones (a reconnect) start it again (`didConnect`).
+        var connects = 0
+        while !Task.isCancelled, active, session?.enrolled == true, let token {
+            setConnection(.connecting)
+            // What the stream missed while it was down comes from the queue first.
+            let caughtUp = await drainQueue()
+            if caughtUp {
+                notifyCountdownDrained()
+            }
+            if Task.isCancelled { break }
+            guard caughtUp else {
+                failures += 1
+                setConnection(.offline)
+                await config.sleep(Self.reconnectDelay(failures: failures, random: config.random()))
+                continue
+            }
+            // Work that waited on a fetch that failed is tried again with the connection.
+            if await hasAnyHeldCommits() { await resumeHeld(from: nil) }
+            // Behind the queue, what the account's other devices accepted and this one missed
+            // (the history log, docs/messages-account-data.md §4.4): read now, so a stream the
+            // server refuses (busy, an error) never holds the log back, and again once the stream
+            // is open (below).
+            Task { await self.readHistory() }
+            let cursor = await committedQueue()
+            guard !Task.isCancelled, active, let connectSession = scope,
+                  connectSession.live, connectSession.streamRun == run, connectSession.token == token
+            else { break }
+            // Capture the session's obligation sequence before opening the stream so a delayed
+            // HTTP 200 can only clear obligations that already existed when this connect started,
+            // never a newer bare 401 that arrived while this connect was in flight (C2/A4).
+            let connectRevocationSeq = connectSession.revocationSeq
+            var request: URLRequest
+            do {
+                request = try await api.request("GET", "/v1/events?after=\(cursor)", token: token)
+            } catch {
+                break
+            }
+            request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+            request.setValue(String(cursor), forHTTPHeaderField: "Last-Event-ID")
+            var openedAt: UInt64?
+            var end = StreamEnd.dropped
+            var statusChecked = false
+            do {
+                let (response, chunks) = try await config.transport.stream(for: request)
+                if config.serverTime !== ServerTime.shared {
+                    config.serverTime.observe(response)
+                }
+                if response.statusCode == 200 {
+                    guard !Task.isCancelled, let s = scope, s.live, s.streamRun == run, s.token == token else { break }
+                    openedAt = nowMs
+                    // A 200 stream connect from the current, uncancelled run confirms the session
+                    // was live as of `connectRevocationSeq`: clear only obligations with seq <=
+                    // that capture (C2/A4).
+                    s.streamConfirmedThrough = max(s.streamConfirmedThrough, connectRevocationSeq)
+                    s.revocationClearedThrough = max(s.revocationClearedThrough, connectRevocationSeq)
+                    if let seq = s.revocation.seq, seq <= connectRevocationSeq {
+                        s.revocation = .none
+                    }
+                    if let retry = s.revocationRetry, retry.seq <= connectRevocationSeq {
+                        retry.task.cancel()
+                        s.revocationRetry = nil
+                    }
+                    // Subscribed, then read again: a history upload announced after the read above
+                    // and before this stream opened reached no stream of this device. A pass that
+                    // still runs asks for one more (readHistory), so a pass always starts after the
+                    // subscription; the log is applied once (its own cursor).
+                    Task { await self.readHistory() }
+                    setConnection(.connected)
+                    wakeOutbox()
+                    connects += 1
+                    let reconnect = connects > 1
+                    connectWorks += 1
+                    Task {
+                        await self.didConnect(reconnect: reconnect)
+                        self.connectWorks -= 1
+                    }
+                    end = await readStream(chunks)
+                } else {
+                    // An already-received refusal for the still-live originating session (or a
+                    // global 426) must still be handled even if backgrounding cancelled this stream
+                    // task before or during body consumption (C6/A5, hole 1). Revoke any joined key
+                    // synchronously on HTTP 401 before awaiting, and drain the small error body in
+                    // an uncancelled task so `AsyncThrowingStream` does not discard buffered bytes
+                    // before parsing.
+                    if response.statusCode == 401, let s = scope, s.live, s.token == token {
+                        revokeJoinedKey(reason: nil)
+                    }
+                    let readBody = LifecycleGateContext.$heldEngines.withValue([]) {
+                        Task<Data, any Error> {
+                            var data = Data()
+                            for try await chunk in chunks { data.append(chunk) }
+                            return data
+                        }
+                    }
+                    let body = (try? await readBody.value) ?? Data()
+                    let error = MessagesAPI.error(status: response.statusCode, data: body, response: response)
+                    if let outcome = await resolveBareSessionInvalid(error, token: token) {
+                        statusChecked = true
+                        if !Task.isCancelled {
+                            switch outcome {
+                            case .ended, .confirmedActive:
+                                end = .revoked
+                            case .supersededActive, .unreachable:
+                                end = .dropped
+                            case .stale:
+                                // A new session took over while this run waited (e.g. a
+                                // same-account sign-in whose `startLoops` saw this task still
+                                // set): release only our own handle without calling `ended()`
+                                // and start loops for the current session if it is ready.
+                                if streamRun == run {
+                                    streamTask = nil
+                                    if active, !updateRequired, let session, !session.invalid, !session.banned,
+                                       self.token != nil, session.handle != nil, session.enrolled, store != nil
+                                    {
+                                        startLoops()
+                                    }
+                                    if streamTask == nil { setConnection(.offline) }
+                                }
+                                return
+                            }
+                        }
+                    } else {
+                        handleSessionError(error, token: token)
+                        if response.statusCode == 401 { end = .revoked }
+                        // A cursor above the server's head: the device's queue started again (a
+                        // restore). The store's cursor goes back so nothing is skipped.
+                        if !Task.isCancelled, error.code == "ack_ahead" { await resetQueueCursor() }
+                    }
+                }
+            } catch {
+                end = .dropped
+            }
+            if Task.isCancelled { break }
+            if end == .revoked, !statusChecked {
+                // A revocation is a ban, an ended session or a device that left the list: the
+                // status call says which, instead of assuming "Sign in again" (account minors).
+                let outcome = await resolveRevocation(trigger: .revokedStream)
+                statusChecked = true
+                if Task.isCancelled { break }
+                switch outcome {
+                case .ended, .confirmedActive:
+                    end = .revoked
+                case .supersededActive, .unreachable:
+                    end = .dropped
+                case .stale:
+                    if streamRun == run {
+                        streamTask = nil
+                        if active, !updateRequired, let session, !session.invalid, !session.banned,
+                           self.token != nil, session.handle != nil, session.enrolled, store != nil
+                        {
+                            startLoops()
+                        }
+                        if streamTask == nil { setConnection(.offline) }
+                    }
+                    return
+                }
+            }
+            switch end {
+            case .rollover:
+                // Reconnect at once, no backoff (rule 2).
+                failures = 0
+                continue
+            case .resync:
+                failures = 0
+                continue
+            case .replaced, .revoked:
+                // Rule 4 and 5: not until the app next becomes active, or never.
+                ended()
+                return
+            case .dropped:
+                let now = nowMs
+                if let openedAt, Double(now - min(now, openedAt)) / 1000 >= FixedChoices.messagesStreamStableAfter {
+                    failures = 1
+                } else {
+                    failures += 1
+                }
+                setConnection(.connecting)
+                await config.sleep(Self.reconnectDelay(failures: failures, random: config.random()))
+            }
+        }
+        ended()
+    }
+
+    enum StreamEnd { case rollover, resync, replaced, revoked, dropped }
+
+    private func readStream(_ chunks: AsyncThrowingStream<Data, any Error>) async -> StreamEnd {
+        var parser = Wire.EventStreamParser()
+        do {
+            for try await chunk in chunks {
+                for event in parser.feed(chunk) {
+                    // Stopped (Plain went to the background): what came meanwhile waits for the
+                    // queue, even a row that reached the stream while it was busy with another.
+                    if Task.isCancelled { return .dropped }
+                    switch event {
+                    case .row(let row):
+                        guard await process([row]) else { return .dropped }
+                    case .meta(let meta):
+                        await noteRetired(meta.retiredPrekeys)
+                        if await committedQueue() < meta.expiredThrough { await skipExpired(through: meta.expiredThrough) }
+                    case .read(let read):
+                        await noteAccountRead(read.conversationID, seq: read.seq)
+                    case .settings:
+                        Task { await self.syncSettings() }
+                    case .history:
+                        Task { await self.readHistory() }
+                    case .profile:
+                        // Renamed on another phone: this one shows and sends the new name (N9).
+                        Task { await self.syncProfile(force: true) }
+                    case .rollover: return .rollover
+                    case .resync: return .resync
+                    case .replaced: return .replaced
+                    case .revoked:
+                        revokeJoinedKey(reason: nil)
+                        return .revoked
+                    case .typing(let typing):
+                        await handleTyping(typing)
+                    case .join(let join):
+                        // Another device of the account shows a code: the Scan Code row.
+                        noteJoinEvent(join)
+                    case .joinEnded(let id, let reason):
+                        noteJoinEnded(joinID: id, reason: reason)
+                    case .heartbeat, .unknown, .malformed: break
+                    }
+                }
+                if parser.failed { return .dropped }
+            }
+        } catch {
+            return .dropped
+        }
+        return .dropped
+    }
+
+    func committedQueue() async -> UInt64 {
+        guard let store else { return 0 }
+        return UInt64((try? await store.read { db in try db.int("SELECT queue_committed FROM account WHERE id = 1") } ?? 0) ?? 0)
+    }
+
+    private func resetQueueCursor() async {
+        guard let store else { return }
+        // Lost, the next connect is refused `ack_ahead` again and comes back here.
+        await store.attempt("messages.resetQueueCursor") { db -> Void in try db.execute(sql: "UPDATE account SET queue_committed = 0, queue_acked = 0 WHERE id = 1") }
+    }
+
+    /// A bare 401 `session_invalid` has no reason; revokes any joined key synchronously, asks
+    /// `/v1/account/status` first because clean-up and the notice depend on it, and falls back to
+    /// `handleSessionError` only when status explicitly applies as active for the still-latest
+    /// obligation sequence (C1/hole 3). Returns nil for any other error.
+    func resolveBareSessionInvalid(_ error: APIError, token: String) async -> RevocationOutcome? {
+        guard error.status == 401, error.code == "session_invalid", Self.endReason(error) == nil else { return nil }
+        guard let s = scope, s.token == token else { return .stale }
+        revokeJoinedKey(reason: nil)
+        guard !Task.isCancelled else { return .unreachable }
+        let resolution = await resolveRevocationWithSequence(trigger: .bare401)
+        guard resolution.outcome == .confirmedActive else { return resolution.outcome }
+        guard s.live, s.token == token else { return .stale }
+        if s.stored?.invalid == true || s.stored?.banned == true || updateRequired {
+            return .ended
+        }
+        guard let confirmedSeq = resolution.confirmedSeq,
+              canConfirmActive(session: s, token: token, seq: confirmedSeq)
+        else {
+            return .supersededActive
+        }
+        handleSessionError(error, token: token)
+        return .confirmedActive
+    }
+
+    /// Pages the queue to its head. False when the server could not be reached.
+    /// When `preallocatedReadLc` is supplied (tap-triggered bounded catch-up), uses that `lc`
+    /// instead of allocating a fresh one. Reaching head raises both `read_lc` and `full_read_lc`;
+    /// a transport error or incomplete read (while still on the same session/store) raises
+    /// `read_lc` only so pending taps can settle without falsely satisfying Row 8 (`full_read_lc`).
+    func drainQueue(preallocatedReadLc: (accountTag: String, readLc: Int64)? = nil) async -> Bool {
+        await withSession(orElse: false) {
+            guard let s = scope, let token = s.token, let startStore = s.store else { return false }
+            let drainAccountTag: String?
+            let drainReadLc: Int64?
+            if let pre = preallocatedReadLc {
+                drainAccountTag = pre.accountTag
+                drainReadLc = pre.readLc
+            } else if countdownWorkLive {
+                let canTag = s.stored?.enrolled == true && s.stored?.invalid == false && s.stored?.banned == false
+                let tag = canTag ? s.own.flatMap { CountdownAccountTag.make(account: $0.account, ensuringIn: config.secrets) } : nil
+                drainAccountTag = tag
+                if let tag, !tag.isEmpty {
+                    drainReadLc = await allocateCountdownLc(for: tag, in: startStore.base)
+                } else {
+                    drainReadLc = nil
+                }
+            } else {
+                drainAccountTag = nil
+                drainReadLc = nil
+            }
+            guard s.live, s.token == token, startStore.sameLease(s.store) else { return false }
+            queueDrains += 1
+            defer { queueDrains -= 1 }
+            while !Task.isCancelled {
+                let cursor = await committedQueue()
+                // Stop before fetching if the session changed while reading the cursor.
+                guard s.live, s.token == token, startStore.sameLease(s.store) else { return false }
+                let page: Wire.QueuePage
+                do {
+                    page = try await api.call("GET", "/v1/queue?after=\(cursor)&limit=\(FixedChoices.messagesQueuePage)", token: token)
+                } catch {
+                    if let error = error as? APIError {
+                        if await resolveBareSessionInvalid(error, token: token) != nil { return false }
+                        handleSessionError(error, token: token)
+                        // An ack_ahead for an older session never resets another account's cursor.
+                        if error.code == "ack_ahead", s.live, s.token == token, startStore.sameLease(s.store) { await resetQueueCursor() }
+                    }
+                    if !Task.isCancelled, s.live, s.token == token, startStore.sameLease(s.store) {
+                        await recordQueueReadCompletion(accountTag: drainAccountTag, readLc: drainReadLc, reachedHead: false, in: startStore.base)
+                    }
+                    return false
+                }
+                // A page fetched as one account is never written into another's store.
+                guard s.live, s.token == token, startStore.sameLease(s.store) else { return false }
+                await noteRetired(page.retiredPrekeys)
+                // Stop before skipExpired or process if the session changed while noting retired prekeys.
+                guard s.live, s.token == token, startStore.sameLease(s.store) else { return false }
+                if cursor < page.expiredThrough {
+                    await skipExpired(through: page.expiredThrough)
+                    // A page fetched as one account is never written into another's store.
+                    guard s.live, s.token == token, startStore.sameLease(s.store) else { return false }
+                }
+                let applied = await process(page.rows, expecting: (token: token, store: startStore))
+                guard applied else {
+                    if !Task.isCancelled, s.live, s.token == token, startStore.sameLease(s.store) {
+                        await recordQueueReadCompletion(accountTag: drainAccountTag, readLc: drainReadLc, reachedHead: false, in: startStore.base)
+                    }
+                    return false
+                }
+                if page.rows.isEmpty || (page.rows.last?.q ?? 0) >= page.head { break }
+            }
+            guard !Task.isCancelled, s.live, s.token == token, startStore.sameLease(s.store) else { return false }
+            await recordQueueReadCompletion(accountTag: drainAccountTag, readLc: drainReadLc, reachedHead: true, in: startStore.base)
+            queueCaughtUpOnce = true
+            queueDrainsCompleted += 1
+            return true
+        }
+    }
+
+    private func recordQueueReadCompletion(accountTag: String?, readLc: Int64?, reachedHead: Bool, in store: MessagesStore) async {
+        guard let accountTag, !accountTag.isEmpty, let readLc else { return }
+        _ = try? await CountdownActionStore.recordQueueReadCompletion(
+            accountTag: accountTag,
+            readLc: readLc,
+            reachedHead: reachedHead,
+            in: store
+        )
+    }
+
+    /// Rows up to `expiredThrough` are gone (api §6 rule 3): the cursor moves past them. Blocks
+    /// and unblocks made on another phone may have been among them: the list is read again.
+    private func skipExpired(through: UInt64) async {
+        guard let s = scope, let store = s.store else { return }
+        // Lost, the next page or meta says `expiredThrough` again.
+        await store.attempt("messages.skipExpired") { db -> Void in
+            try db.execute(sql: "UPDATE account SET queue_committed = max(queue_committed, ?) WHERE id = 1", arguments: [Int64(through)])
+        }
+        if s.live, let token = s.token { Task { await self.syncBlocks(token: token) } }
+    }
+
+    private func noteRetired(_ retired: [Wire.RetiredPrekey]) async {
+        guard let store, !retired.isEmpty else { return }
+        let now = nowMs
+        // A hint: the server names retired prekeys again, and the prekey upkeep reads the server.
+        await store.attempt("messages.noteRetired") { db -> Void in
+            for r in retired {
+                try db.execute(
+                    sql: "UPDATE own_prekey SET state = max(state, 1), watermark = ?, retired_at = coalesce(retired_at, ?) WHERE prekey_id = ?",
+                    arguments: [Int64(r.watermark), Int64(now), r.prekeyID.data]
+                )
+            }
+        }
+    }
+
+    /// Processes rows in order, then acknowledges. False: a row could not be processed now (the
+    /// network was needed and missing); the cursor stays before it.
+    func process(_ rows: [Wire.QueueRow], expecting: (token: String, store: SessionStore)? = nil) async -> Bool {
+        guard let s = scope else { return false }
+        let key = s.key
+        // One batch at a time, in arrival order: the stream and a queue page never interleave.
+        let previous = s.processGate
+        let task = Self.$bound.withValue(key) {
+            Task { [weak self] () -> Bool in
+                _ = await previous?.value
+                guard let self else { return false }
+                return await self.processIfCurrent(rows, expecting: expecting)
+            }
+        }
+        s.processGate = Self.$bound.withValue(key) { Task { _ = await task.value } }
+        return await task.value
+    }
+
+    private func processIfCurrent(_ rows: [Wire.QueueRow], expecting: (token: String, store: SessionStore)?) async -> Bool {
+        // A batch queued under one account never starts under another.
+        guard let s = scope else { return false }
+        // A page fetched as one account is never written into another's store.
+        if let expecting, s.token != expecting.token || !expecting.store.sameLease(s.store) { return false }
+        return await processNow(rows)
+    }
+
+    private func processNow(_ rows: [Wire.QueueRow]) async -> Bool {
+        guard !rows.isEmpty else { return true }
+        // The session these rows are read under: a late error never ends a newer one.
+        guard let s = scope, let startStore = s.store, let used = s.token else { return false }
+        var cursor = await committedQueue()
+        // Stop before handling any row if the session changed while reading the cursor.
+        guard s.live, s.token == used, startStore.sameLease(s.store) else { return false }
+        var touched = Set<ID16>()
+        var unnotifiedCommitted = Set<ID16>()
+        var ok = true
+        let canBatch = rows.count > 1 && queueRowBeforeHandle == nil && applyAfterCommit == nil && applyAfterWrite == nil
+        if !canBatch {
+            for row in rows {
+                // A repeated `q` is skipped (rule 7).
+                guard row.q > cursor else { continue }
+                guard s.live, s.token == used, startStore.sameLease(s.store) else {
+                    ok = false
+                    break
+                }
+                if let hook = queueRowBeforeHandle { await hook() }
+                // Re-checked right before `handle` with no suspension in between so a session switch
+                // mid-batch never writes a row into another account's store.
+                guard s.live, s.token == used, startStore.sameLease(s.store) else {
+                    ok = false
+                    break
+                }
+                do {
+                    if let conversation = try await handle(row) {
+                        touched.insert(conversation)
+                        // Single-envelope `handle` already emitted `.messagesCommitted` inside `applyBody`.
+                        if case .envelope = row {} else {
+                            unnotifiedCommitted.insert(conversation)
+                        }
+                    }
+                } catch {
+                    handleSessionError(error, token: used)
+                    let e = error as NSError
+                    Self.log.error("queue row \(row.q) (\(row.kind, privacy: .public)) waits: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
+                    ok = false
+                    break
+                }
+                cursor = row.q
+            }
+        } else {
+            let pendingRows = rows.filter { $0.q > cursor }
+            let envelopeRows = pendingRows.compactMap { row -> Wire.EnvelopeRow? in
+                if case .envelope(let e) = row { return e }
+                return nil
+            }
+            struct SenderDevice: Hashable, Sendable {
+                let account: ID16
+                let device: ID16
+            }
+            var keysBySender: [SenderDevice: [ID16]] = [:]
+            for e in envelopeRows {
+                keysBySender[SenderDevice(account: e.senderAccount, device: e.senderDevice), default: []].append(e.clientID)
+            }
+            let groupedKeys = keysBySender
+            let preloaded: (held: Set<String>, replayed: Set<ReplayKey>)
+            do {
+                preloaded = try await startStore.read { db -> (held: Set<String>, replayed: Set<ReplayKey>) in
+                    let held = try String.fetchSet(db, sql: "SELECT DISTINCT conversation_server_id FROM held_commit")
+                    var seen = Set<ReplayKey>()
+                    for (sender, clientIDs) in groupedKeys {
+                        let uniqueIDs = Array(Set(clientIDs))
+                        for start in stride(from: 0, to: uniqueIDs.count, by: 200) {
+                            let chunk = uniqueIDs[start..<min(start + 200, uniqueIDs.count)]
+                            let placeholders = Array(repeating: "?", count: chunk.count).joined(separator: ",")
+                            var args = StatementArguments([sender.account.uuidString, sender.device.uuidString])
+                            args += StatementArguments(chunk.map(\.bytes))
+                            let found = try Data.fetchAll(
+                                db,
+                                sql: "SELECT client_id FROM replay WHERE sender_account = ? AND sender_device = ? AND client_id IN (\(placeholders))",
+                                arguments: args
+                            )
+                            for raw in found {
+                                if let cid = ID16(raw) {
+                                    seen.insert(ReplayKey(senderAccount: sender.account, senderDevice: sender.device, clientID: cid))
+                                }
+                            }
+                        }
+                    }
+                    return (held, seen)
+                }
+            } catch {
+                let e = error as NSError
+                Self.log.error("queue preload waits: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
+                return false
+            }
+            guard s.live, s.token == used, startStore.sameLease(s.store) else { return false }
+            let senders = Array(Set(envelopeRows.map(\.senderAccount)))
+            if !senders.isEmpty { await loadPins(senders) }
+            guard s.live, s.token == used, startStore.sameLease(s.store) else { return false }
+
+            enum QueueBatchOp: Sendable {
+                case commitOnly(q: UInt64)
+                case duplicate(conversation: ID16, seq: UInt64, q: UInt64)
+                case envelope(PreparedApply, conversation: ID16, sender: ID16, endTyping: Bool, q: UInt64)
+
+                var q: UInt64 {
+                    switch self {
+                    case .commitOnly(let q), .duplicate(_, _, let q), .envelope(_, _, _, _, let q): q
+                    }
+                }
+            }
+
+            var heldCommits = preloaded.held
+            var batchReplays = preloaded.replayed
+            var batch: [QueueBatchOp] = []
+            // Speculative chains stay local until `writeStore.write` commits; `s.chains` is never
+            // mutated before commit, so abandonment or rollback leaves concurrent updates intact.
+            var stagedChains: [ID16: MembershipChain] = [:]
+            let batchKeys = accountDataKeys()
+            let batchCountdownAccountTag = s.own.flatMap { CountdownAccountTag.make(account: $0.account, readingFrom: config.secrets) }
+            var stagedThrough = cursor
+
+            func flushBatch(
+                _ ops: [QueueBatchOp], chains: [ID16: MembershipChain]
+            ) async throws -> (lastQ: UInt64, touched: Set<ID16>, notified: Set<ID16>) {
+                guard let lastQ = ops.last?.q else { return (0, [], []) }
+                guard s.live, s.token == used, let writeStore = s.store, startStore.sameLease(writeStore) else {
+                    throw StoreRetired()
+                }
+                let parkedOwn = s.own
+                let parkedShownName = ownShownName
+                let parkedNow = nowMs
+                let parkedWaits = waitsSQL()
+                let parkedTeam = config.plainTeam
+                let parkedTeamKey = config.plainTeamKey
+                let parkedGate = teamLogGate
+                #if DEBUG
+                let beforeCommitHook = queueBatchBeforeCommitForTest
+                #endif
+                let results = try await writeStore.write { db -> [(PreparedApply, ApplyResult, ID16, ID16, Bool)] in
+                    var applied: [(PreparedApply, ApplyResult, ID16, ID16, Bool)] = []
+                    for op in ops {
+                        switch op {
+                        case .commitOnly(let q):
+                            try Self.commitQueue(q, in: db)
+                        case .duplicate(let conversation, let seq, let q):
+                            try Self.noteIngest(conversation, seq: seq, in: db)
+                            try Self.commitQueue(q, in: db)
+                        case .envelope(let prepared, let conversation, let sender, let endTyping, _):
+                            var result = try prepared.write(db)
+                            let parked = result.parked
+                            result.parked = []
+                            applied.append((prepared, result, conversation, sender, endTyping))
+                            if !parked.isEmpty, let own = parkedOwn {
+                                let ctx = ApplyContext(
+                                    own: own, ownShownName: parkedShownName, now: parkedNow,
+                                    waits: parkedWaits, keys: batchKeys,
+                                    countdownAccountTag: batchCountdownAccountTag,
+                                    plainTeam: parkedTeam, plainTeamKey: parkedTeamKey, teamLogGate: parkedGate
+                                )
+                                for (parkedPrepared, parkedResult) in try Self.applyParkedInTransaction(parked, conversation: conversation, context: ctx, in: db) {
+                                    applied.append((parkedPrepared, parkedResult, conversation, parkedPrepared.fields.senderAccount, false))
+                                }
+                            }
+                        }
+                    }
+                    #if DEBUG
+                    if let beforeCommitHook { try beforeCommitHook() }
+                    #endif
+                    return applied
+                }
+                if s.live, s.token == used, startStore.sameLease(s.store) {
+                    // Merge only the committed receive watermark into the current chain so
+                    // concurrent membership updates (`ahead`, `unverifiable`) during the DB await
+                    // are preserved.
+                    for (cid, updatedChain) in chains {
+                        if var current = s.chains[cid] {
+                            _ = current.admit(rowSeq: updatedChain.lastRowSeq)
+                            s.chains[cid] = current
+                        }
+                    }
+                }
+                var batchTouched = Set<ID16>()
+                var notified = Set<ID16>()
+                if !results.isEmpty {
+                    var committed = Set<String>()
+                    var removed: [ID16: [ID16]] = [:]
+                    for (prepared, result, conversation, _, _) in results {
+                        notified.insert(conversation)
+                        committed.insert(conversation.uuidString)
+                        if case .sync(.deleteConversation(let target, _, _)) = prepared.body {
+                            notified.insert(target)
+                            committed.insert(target.uuidString)
+                        }
+                        for (cid, ids) in result.removed {
+                            removed[cid, default: []].append(contentsOf: ids)
+                        }
+                    }
+                    emit(.messagesCommitted(conversationIDs: Array(committed), removedMessages: Self.removedMessageUUIDs(removed)))
+                }
+                for (prepared, result, conversation, sender, endTyping) in results {
+                    batchTouched.insert(conversation)
+                    await finishApplyBody(prepared, result: result, emitCommitted: false)
+                    if s.live, endTyping, s.typingIn[conversation]?[sender] != nil {
+                        s.typingEndedInBatch.append((conversation, sender))
+                    }
+                }
+                return (lastQ, batchTouched, notified)
+            }
+
+            for row in pendingRows {
+                guard row.q > stagedThrough else { continue }
+                guard s.live, s.token == used, startStore.sameLease(s.store) else {
+                    ok = false
+                    break
+                }
+                var staged = false
+                switch row {
+                case .void(let r):
+                    batch.append(.commitOnly(q: r.q))
+                    staged = true
+                case .unknown(_, let q):
+                    batch.append(.commitOnly(q: q))
+                    staged = true
+                case .envelope(let e):
+                    if !heldCommits.contains(e.conversationID.uuidString), let own = s.own {
+                        let now = nowMs
+                        let prekey = (try? e.prekey()).flatMap { cachedPrekey($0) }
+                        let sealed = try? e.sealed()
+                        let plaintext: EnvelopePlaintext? = if let prekey, let sealed {
+                            try? Envelope.open(sealed, prekey: prekey, recipientAccount: own.account, recipientDevice: own.device)
+                        } else { nil }
+                        var candidateChain: MembershipChain?
+                        if let existing = stagedChains[e.conversationID] {
+                            candidateChain = existing
+                        } else {
+                            candidateChain = await chain(of: e.conversationID)
+                        }
+                        guard s.live, s.token == used, startStore.sameLease(s.store) else {
+                            ok = false
+                            break
+                        }
+                        var admitted = true
+                        if var c = candidateChain {
+                            if c.admit(rowSeq: e.seq) {
+                                candidateChain = c
+                            } else {
+                                admitted = false
+                            }
+                        }
+                        if !admitted {
+                            batch.append(.commitOnly(q: e.q))
+                            staged = true
+                        } else if let plaintext, let prekeyID = prekey?.prekeyID {
+                            let rk = ReplayKey(senderAccount: e.senderAccount, senderDevice: e.senderDevice, clientID: e.clientID)
+                            let outcome = Opening.check(
+                                plaintext, row: e.fields, own: own.named(ownShownName), prekeyID: prekeyID, nowMs: now,
+                                context: OpeningState(pin: s.trust[e.senderAccount], replayed: batchReplays.contains(rk), chain: candidateChain, nowMs: now)
+                            )
+                            switch outcome {
+                            case .accepted(let opened):
+                                let deferToSingle: Bool = switch opened.body {
+                                case .unsend, .sync(.deleteConversation), .unknown(kind: "met"): true
+                                default: false
+                                }
+                                if !deferToSingle,
+                                   let prepared = prepareApplyBody(
+                                       opened, fields: Wire.EnvelopeFields(e), heldID: nil, keys: batchKeys,
+                                       countdownAccountTag: batchCountdownAccountTag
+                                   ) {
+                                    if let candidateChain {
+                                        stagedChains[e.conversationID] = candidateChain
+                                    }
+                                    if e.envelopeClass != .ephemeral { batchReplays.insert(rk) }
+                                    let endTyping = opened.header.envelopeClass == .message && opened.body.kind != .reaction
+                                    batch.append(.envelope(prepared, conversation: e.conversationID, sender: e.senderAccount, endTyping: endTyping, q: e.q))
+                                    staged = true
+                                }
+                            case .failed(.duplicate):
+                                if let candidateChain {
+                                    stagedChains[e.conversationID] = candidateChain
+                                }
+                                batch.append(.duplicate(conversation: e.conversationID, seq: e.seq, q: e.q))
+                                staged = true
+                            default:
+                                break
+                            }
+                        }
+                    }
+                default:
+                    break
+                }
+                if !ok { break }
+                if staged {
+                    stagedThrough = row.q
+                    #if DEBUG
+                    if let hook = queueBatchAfterStageForTest { await hook(batch.count) }
+                    #endif
+                    continue
+                }
+                do {
+                    if !batch.isEmpty {
+                        let ops = batch
+                        let chains = stagedChains
+                        batch = []
+                        stagedChains = [:]
+                        let flushed = try await flushBatch(ops, chains: chains)
+                        cursor = flushed.lastQ
+                        touched.formUnion(flushed.touched)
+                        unnotifiedCommitted.subtract(flushed.notified)
+                    }
+                    guard s.live, s.token == used, startStore.sameLease(s.store) else {
+                        ok = false
+                        break
+                    }
+                    if let conversation = try await handle(row) {
+                        touched.insert(conversation)
+                        // Single-envelope `handle` already emitted `.messagesCommitted` inside `applyBody`.
+                        if case .envelope = row {} else {
+                            unnotifiedCommitted.insert(conversation)
+                        }
+                    }
+                    cursor = row.q
+                    stagedThrough = row.q
+                    switch row {
+                    case .commit, .deviceList:
+                        guard s.live, s.token == used, let readStore = s.store, startStore.sameLease(readStore) else {
+                            ok = false
+                            break
+                        }
+                        heldCommits = try await readStore.read { db in
+                            try String.fetchSet(db, sql: "SELECT DISTINCT conversation_server_id FROM held_commit")
+                        }
+                    default: break
+                    }
+                    if !ok { break }
+                } catch {
+                    handleSessionError(error, token: used)
+                    let e = error as NSError
+                    Self.log.error("queue row \(row.q) (\(row.kind, privacy: .public)) waits: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
+                    ok = false
+                    break
+                }
+            }
+            if ok, !batch.isEmpty {
+                do {
+                    let ops = batch
+                    let chains = stagedChains
+                    batch = []
+                    stagedChains = [:]
+                    let flushed = try await flushBatch(ops, chains: chains)
+                    cursor = flushed.lastQ
+                    touched.formUnion(flushed.touched)
+                    unnotifiedCommitted.subtract(flushed.notified)
+                } catch {
+                    handleSessionError(error, token: used)
+                    let e = error as NSError
+                    Self.log.error("queue batch waits: \(e.domain, privacy: .public) \(e.code, privacy: .public)")
+                    ok = false
+                }
+            }
+        }
+        if !unnotifiedCommitted.isEmpty {
+            // Move each touched chat's change count as soon as the rows commit, before the network
+            // acknowledgement (Codex round 46, item 1). Conversations already notified by
+            // `flushBatch` are omitted so they are not emitted twice.
+            emit(.messagesCommitted(conversationIDs: unnotifiedCommitted.map(\.uuidString)))
+        }
+        if !touched.isEmpty {
+            // Trigger countdown effects immediately after store commit, before ackCommitted,
+            // flushReceipts, and publishAll, so a committed cancel/extend/answer acts even when
+            // network acks stall (L2 r1 #10).
+            notifyCountdownDrained()
+        }
+        // A batch whose session changed leaves everything after the loop to the new account's own work.
+        guard s.live, s.token == used, startStore.sameLease(s.store) else { return false }
+        await ackCommitted(through: cursor)
+        guard s.live, s.token == used, startStore.sameLease(s.store) else { return false }
+        await flushReceipts()
+        guard s.live, s.token == used, startStore.sameLease(s.store) else { return false }
+        // What this batch accepted goes to the account's history log, with the batches after it.
+        scheduleHistoryFlush()
+        if !touched.isEmpty {
+            // A mention card of a comment deleted within its window, arriving late as a copy
+            // from another of the account's phones, is taken back now (design §2.2 step 5).
+            await takeBackLateMentionCards()
+            guard s.live, s.token == used, startStore.sameLease(s.store) else { return false }
+            await publishAll()
+            guard s.live, s.token == used, startStore.sameLease(s.store) else { return false }
+            for conversation in touched { emit(.messagesChanged(conversationID: conversation.uuidString)) }
+            notifyCountdownDrained()
+            wakeOutbox()
+        } else {
+            // A device list or a deleted account changes what the extensions trust, with no
+            // conversation to publish: their copy is written now, not at the next message.
+            await writeTrustSnapshotIfNeeded()
+            guard s.live, s.token == used, startStore.sameLease(s.store) else { return false }
+        }
+        // After the messages are told: a typing bubble leaves as its person's message arrives.
+        let ended = s.typingEndedInBatch
+        s.typingEndedInBatch = []
+        for (conversation, account) in ended {
+            guard s.live, s.token == used, startStore.sameLease(s.store) else { return false }
+            await typingEnded(by: account, in: conversation)
+        }
+        return ok
+    }
+
+    /// Acknowledges what is committed (rule 1). A failed acknowledgement repeats with the next
+    /// batch, and on the next connect (`didConnect`), so the last batch's is not left out.
+    /// `through`: the batch's cursor; nil reads the committed cursor.
+    func ackCommitted(through: UInt64? = nil) async {
+        guard let s = scope, let startStore = s.store, let token = s.token else { return }
+        let marks = try? await startStore.read { db in
+            try Row.fetchOne(db, sql: "SELECT queue_committed, queue_acked FROM account WHERE id = 1")
+                .map { (committed: UInt64($0["queue_committed"] as Int64), acked: UInt64($0["queue_acked"] as Int64)) }
+        }
+        guard s.live, s.token == token, startStore.sameLease(s.store) else { return }
+        guard let marks = marks ?? nil else { return }
+        // Never past what is committed: a row whose effect did not commit (a failed write) is
+        // still the server's to send again.
+        let target = min(through ?? marks.committed, marks.committed)
+        guard target > marks.acked else { return }
+        guard let answer: Wire.AckResponse = await bestEffortAuthed(token: token, { token in
+            try await self.api.call("POST", "/v1/queue/ack", token: token, body: Wire.AckRequest(through: target))
+        }) else { return }
+        guard s.live, s.token == token, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
+        // Lost, the next batch or connect acknowledges again (the server takes a repeat).
+        await writeStore.attempt("messages.ackMark") { db -> Void in
+            // The connect's retry and a batch's can cross: the mark only grows.
+            try db.execute(sql: "UPDATE account SET queue_acked = max(queue_acked, ?) WHERE id = 1", arguments: [Int64(answer.ackedThrough)])
+        }
+    }
+
+    /// Marks `q` committed inside the transaction that holds the row's effect.
+    nonisolated func commitQueue(_ q: UInt64, in db: Database) throws {
+        try Self.commitQueue(q, in: db)
+    }
+
+    nonisolated static func commitQueue(_ q: UInt64, in db: Database) throws {
+        try db.execute(sql: "UPDATE account SET queue_committed = max(queue_committed, ?) WHERE id = 1", arguments: [Int64(q)])
+    }
+
+    /// One row. Returns the conversation whose messages changed, if any. Throws only when the
+    /// row must wait (a needed fetch failed); every other outcome commits the row.
+    private func handle(_ row: Wire.QueueRow) async throws -> ID16? {
+        guard let s = scope, let startStore = s.store, let own = s.own else { return nil }
+        let now = nowMs
+        switch row {
+        case .envelope(let e):
+            do { return try await handleEnvelope(e) } catch {
+                // The row waits: the chain it advanced in memory is read again from the store,
+                // so the retry is not taken for a repeat.
+                if s.live { s.chains[e.conversationID] = nil }
+                throw error
+            }
+        case .commit(let c):
+            do { return try await handleCommit(c) } catch {
+                // The row waits: a chain moved in memory before its write failed is read again
+                // from the store, so the retry applies the commit and saves it.
+                if s.live { s.chains[c.conversationID] = nil }
+                throw error
+            }
+        case .deviceList(let r):
+            let before = Set(s.trust[r.accountID]?.head.list.devices.map(\.deviceID) ?? [])
+            if let list = try? r.list.parsed(), list.list.accountID == r.accountID {
+                // The row is done in the same write as what it decided, or it comes again.
+                try await offerList(list, of: r.accountID, source: .queueRow(q: r.q)) { db in try Self.commitQueue(r.q, in: db) }
+                if s.live { s.offered[r.accountID] = nil }
+            } else {
+                try await startStore.write { db in try self.commitQueue(r.q, in: db) }
+            }
+            guard s.live, startStore.sameLease(s.store) else { return nil }
+            await resumeHeldNow(from: r.accountID)
+            guard s.live else { return nil }
+            // A friend's new device learns this account's name and its groups' names (M25).
+            let after = Set(s.trust[r.accountID]?.head.list.devices.map(\.deviceID) ?? [])
+            if r.accountID != own.account, !before.isEmpty, !after.subtracting(before).isEmpty { await resendAccountData(to: r.accountID) }
+            // This account's own new phone gets its groups' photos from this one (its history
+            // may name a copy the server no longer has; a fresh copy may have to go up, so the queue
+            // does not wait for it). A friend's new phone has them with the next fresh copy.
+            if s.live, r.accountID == own.account, !before.isEmpty, !after.subtracting(before).isEmpty { Task { await self.repeatGroupPhotosToOwnPhones() } }
+            return nil
+        case .accountDeleted(let r):
+            _ = try await settleTrust([TrustItem(account: r.accountID, event: .deleted(nil))]) { db in try Self.commitQueue(r.q, in: db) }[0].get()
+            guard s.live, startStore.sameLease(s.store) else { return nil }
+            return r.accountID
+        case .conversationState(let r):
+            let state: StoredConversationState = switch r.state { case .accepted: .active; case .request: .request; case .deleted: .deleted }
+            let muted = r.mutedUntil, generation = r.generation
+            let ownAccount: ID16? = own.account
+            let keys = accountDataKeys()
+            let forget = try await startStore.write { db -> [ForgetTarget] in
+                var forget = [ForgetTarget]()
+                if let id = try db.conversationRowID(r.conversationID) {
+                    // The row is the server's and unsigned. `deleted` is only ever a request this
+                    // account deleted on another device (api §8: an accepted conversation is never
+                    // deleted by the server): it clears a request, never an accepted conversation's
+                    // history. Deleting a whole conversation travels signed, as a `sync`.
+                    // Nor does it make an accepted conversation a request again (api §8: a new
+                    // request follows only a deleted one), so no pair of rows can erase one.
+                    let current = try db.int("SELECT state FROM conversation WHERE id = ?", [id]).flatMap(StoredConversationState.init(rawValue:))
+                    let pendingOrGone = current == .request || current == .deleted
+                    let moves = switch state {
+                    case .active: pendingOrGone
+                    case .request: try pendingOrGone || (current == .active && Self.neverAnswered(id, own: ownAccount, in: db))
+                    case .deleted: pendingOrGone
+                    default: false
+                    }
+                    let clears = state == .deleted && moves
+                    if moves {
+                        try db.execute(sql: "UPDATE conversation SET state = ? WHERE id = ?", arguments: [state.rawValue, id])
+                        // A new request: an Accept tapped here for the earlier one is owed no
+                        // statement (protocol §10A). Deleted on another device of the account:
+                        // refused here too.
+                        if state == .request, current != .request { try db.execute(sql: "UPDATE conversation SET accept_owed = 0 WHERE id = ?", arguments: [id]) }
+                        if state == .deleted { try db.execute(sql: "UPDATE conversation SET \(Self.refusedSQL) WHERE id = ?", arguments: [id]) }
+                    }
+                    try db.execute(
+                        sql: "UPDATE conversation SET muted_until = ?, request_generation = coalesce(?, request_generation) WHERE id = ?",
+                        arguments: [muted.map { Int64($0) }, generation.map { Int64($0) }, id]
+                    )
+                    if clears {
+                        forget = try Self.forgetTargets(id, server: r.conversationID, through: nil, in: db)
+                        try Self.clearConversation(id, in: db)
+                        try Self.noteForget(forget, keys: keys, in: db)
+                    }
+                }
+                try self.commitQueue(r.q, in: db)
+                return forget
+            }
+            if !forget.isEmpty {
+                emit(.messagesCommitted(
+                    conversationIDs: [r.conversationID.uuidString],
+                    removedMessages: Self.removedMessageUUIDs([r.conversationID: forget.map(\.client)])
+                ))
+            }
+            guard s.live else { return nil }
+            if !forget.isEmpty { Task { await self.flushHistory() } }
+            if state == .deleted {
+                notifyCountdownDeleteConversation()
+                // Deleted on another phone: its photo's file goes here now, not at some later sweep.
+                await sweepAttachmentFiles()
+            } else if state == .active {
+                // Accepted on another phone: its photo is fetched from now on.
+                Task { await self.fetchPendingGroupPhotos() }
+            }
+            return r.conversationID
+        case .requestAccepted(let r):
+            try await takeAcceptRow(r, nowMs: now)
+            return r.conversationID
+        case .block(let r):
+            s.blockChanges += 1
+            let team = config.plainTeam
+            let preparedCut: PreparedBlockCut?
+            if r.blocked {
+                preparedCut = await prepareBlockCut(for: r.accountID.uuidString)
+            } else {
+                preparedCut = nil
+            }
+            guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return nil }
+            let sampledNow = sampledServerNowMs
+            let (affectedDMs, appliedCutLc) = try await writeStore.write { db -> ([String], Int64?) in
+                var cutLc: Int64? = nil
+                if r.blocked {
+                    try db.execute(sql: "INSERT OR IGNORE INTO block (account_id, blocked_at) VALUES (?, ?)", arguments: [r.accountID.uuidString, Int64(now)])
+                    try Self.dropOwedAccepts(of: r.accountID.uuidString, in: db)
+                    if r.accountID == team, let team {
+                        try Self.teamForgetBlocked(nowMs: now, in: db)
+                        try Self.withdrawTeamBodies(team: team, serverSince: r.at, nowMs: now, in: db)
+                    }
+                    if let preparedCut {
+                        cutLc = try Self.applyBlockCutInTransaction(
+                            accountTag: preparedCut.accountTag,
+                            senderAccountID: r.accountID.uuidString,
+                            preallocatedCutLc: preparedCut.cutLc,
+                            nowMs: now,
+                            sampledNowMs: sampledNow,
+                            in: db
+                        )
+                    }
+                } else {
+                    try db.execute(sql: "DELETE FROM block WHERE account_id = ?", arguments: [r.accountID.uuidString])
+                }
+                let dms = try String.fetchAll(
+                    db,
+                    sql: """
+                        SELECT c.server_id FROM conversation c JOIN contact p ON p.id = c.peer_contact_id
+                        WHERE c.kind = 0 AND p.account_id = ?
+                        """,
+                    arguments: [r.accountID.uuidString]
+                )
+                try self.commitQueue(r.q, in: db)
+                return (dms, cutLc)
+            }
+            if let preparedCut, let appliedCutLc {
+                finishBlockCutJournalSync(accountTag: preparedCut.accountTag, cutLc: appliedCutLc)
+            }
+            if !affectedDMs.isEmpty {
+                // Invalidate the affected DM immediately after the block commits, before any
+                // suspension, so a waiting mention tap cannot open the blocked sender's page
+                // (Codex round 50, item 1).
+                emit(.messagesCommitted(conversationIDs: affectedDMs))
+                if let hook = applyAfterCommit { await hook() }
+            }
+            guard s.live else { return nil }
+            // Blocked on another of the account's devices: their bubble leaves here too.
+            if r.blocked {
+                await typingEnded(byBlocked: r.accountID)
+                if let preparedCut, let appliedCutLc {
+                    await appendJournalBlockCutIfNeeded(
+                        accountTag: preparedCut.accountTag,
+                        senderAccountID: r.accountID.uuidString,
+                        cutLc: appliedCutLc,
+                        nowMs: now
+                    )
+                }
+                notifyCountdownBlock()
+            } else {
+                notifyCountdownDrained()
+            }
+            // Plain Team blocked or unblocked on another phone: a notice owed here waits or goes.
+            if r.accountID == config.plainTeam { Task { await self.flushTeamForget() } }
+            return own.account
+        case .void(let r):
+            try await startStore.write { db in try self.commitQueue(r.q, in: db) }
+            return nil
+        case .unknown(_, let q):
+            try await startStore.write { db in try self.commitQueue(q, in: db) }
+            return nil
+        }
+    }
+
+    // MARK: Commit rows (protocol §10 "Recipient rules")
+
+    private func fetchCommits(_ conversation: ID16, after: UInt64, through: UInt64?) async throws(APIError) -> [MembershipChain.Fetched] {
+        var out = [MembershipChain.Fetched]()
+        var cursor = after
+        for _ in 0..<50 {
+            let path = "/v1/conversations/\(conversation.uuidString)/commits?after=\(cursor)&limit=100" + (through.map { "&through=\($0)" } ?? "")
+            let page: Wire.CommitsResponse = try await authed { token throws(APIError) in try await self.api.call("GET", path, token: token) }
+            let parsed = page.commits.compactMap { c in (try? c.parsed()).map { MembershipChain.Fetched(seq: c.seq, commit: $0) } }
+            out += parsed
+            guard page.commits.count == 100, let last = parsed.last else { break }
+            cursor = last.commit.commit.newVersion
+        }
+        return out
+    }
+
+    /// One commit row applied to a chain at its place in the queue (rule 2). The actor device's
+    /// key is only ever the queue-relative one (`commitActorKey`): a device that was removed, is
+    /// unknown, or belongs to an identity change the user has not accepted never moves the chain
+    /// (review M2). Nil: no such key yet, and the row waits. Throws when a needed fetch failed for
+    /// want of the network.
+    private func applyCommit(
+        _ commit: SignedCommit, seq: UInt64, q: UInt64, to chain: inout MembershipChain, admitted: Bool
+    ) async throws(APIError) -> CommitRowOutcome? {
+        let now = nowMs
+        let actor = commit.commit.actorAccount, device = commit.commit.actorDevice
+        _ = await pin(of: actor)
+        var actorKey = trust[actor]?.commitActorKey(device, queue: q, nowMs: now)
+        var outcome = chain.applyCommitRow(commit, seq: seq, actorKey: actorKey, admitted: admitted)
+        if case .needActorList(let account) = outcome {
+            do { try await refreshDevices(account) } catch { if error.isUnknownOutcome || error.status == 401 || error.status == 429 { throw error } }
+            actorKey = trust[account]?.commitActorKey(device, queue: q, nowMs: now)
+            outcome = chain.applyCommitRow(commit, seq: seq, actorKey: actorKey, admitted: admitted)
+        }
+        if case .gap(let after, let through) = outcome {
+            let missing = try await fetchCommits(chain.conversationID, after: after, through: through)
+            // Commits fetched outside the queue: their actors by the current lists only (N14).
+            // One whose actor waits on an identity change waits with it, and so does this row.
+            let version = chain.receiveState.version
+            guard await prepareOutOfBandActors(missing.map(\.commit).filter { $0.commit.newVersion > version }) else { return nil }
+            if chain.fillGap(missing, before: seq, actorKey: { [trust] a, d in trust[a]?.currentDeviceKey(d) }) {
+                outcome = chain.applyCommitRow(commit, seq: seq, actorKey: actorKey, admitted: admitted)
+            } else {
+                outcome = .invalid
+            }
+        }
+        if case .needActorList = outcome {
+            let t = trust[actor]
+            let old = t?.historicalDeviceKey(device)
+            let keys = [t?.candidate?.head.list.device(device)?.deviceKey, old].compactMap { $0 }
+            // A signature none of the device's known keys verifies: forged, refused.
+            if !keys.isEmpty, !keys.contains(where: { commit.isSigned(by: $0) }) { return chain.refuseActor() }
+            // Signed by a device this account removed before the row's place (its key verifies,
+            // but not here): a revoked key never moves the chain.
+            if let t, t.state != .changed, let old, commit.isSigned(by: old) { return chain.refuseActor() }
+            // An identity change that waits for Accept, or a device no list shows yet: it waits.
+            return nil
+        }
+        return outcome
+    }
+
+    /// A conversation that can't be verified (or is gone) applies nothing more: what waited
+    /// behind its commits goes.
+    nonisolated static func dropHeld(_ conversation: String, in db: Database) throws {
+        try db.execute(sql: "DELETE FROM held_commit WHERE conversation_server_id = ?", arguments: [conversation])
+        try db.execute(sql: "DELETE FROM held_envelope WHERE conversation_server_id = ? AND reason = 2", arguments: [conversation])
+    }
+
+    func hasAnyHeldCommits() async -> Bool {
+        guard let store else { return false }
+        return ((try? await store.read { db in try db.int("SELECT 1 FROM held_commit LIMIT 1") }) ?? nil) != nil
+    }
+
+    private func hasHeldCommits(_ conversation: ID16) async -> Bool {
+        guard let store else { return false }
+        return ((try? await store.read { db in
+            try db.int("SELECT 1 FROM held_commit WHERE conversation_server_id = ? LIMIT 1", [conversation.uuidString])
+        }) ?? nil) != nil
+    }
+
+    /// A commit row that waits for its actor's key: kept at its place in the queue and
+    /// acknowledged, so the rest of the queue goes on. Later rows of the same conversation wait
+    /// behind it. It is applied when the actor's list arrives or its key is accepted.
+    private func holdCommit(_ row: Wire.CommitRow, _ commit: SignedCommit, after lastRowSeq: UInt64) async throws {
+        guard let store else { return }
+        let now = nowMs
+        let actor = commit.commit.actorAccount
+        let blob = SignedBlob.encode(commit.c, commit.sig)
+        let limit = FixedChoices.messagesHeldCommitsPerConversation
+        try await store.write { db in
+            let conversation = row.conversationID.uuidString
+            // Rule 3 first: a row at or below a `seq` already taken is refused, as if applied now.
+            // A commit already waiting is not stored twice.
+            guard row.seq > lastRowSeq,
+                  try db.int("SELECT 1 FROM held_commit WHERE conversation_server_id = ? AND change = ?", [conversation, blob]) == nil
+            else {
+                try self.commitQueue(row.q, in: db)
+                return
+            }
+            // A server that keeps sending rows that cannot be applied fills nothing: past the
+            // limit the conversation can't be verified, and what waited goes.
+            if try db.int("SELECT count(*) FROM held_commit WHERE conversation_server_id = ?", [conversation]) ?? 0 >= Int64(limit) {
+                try Self.dropHeld(conversation, in: db)
+                try db.execute(
+                    sql: "UPDATE conversation SET state = ? WHERE server_id = ?", arguments: [StoredConversationState.unverifiable.rawValue, conversation]
+                )
+                try self.commitQueue(row.q, in: db)
+                return
+            }
+            try db.execute(
+                sql: """
+                    INSERT INTO held_commit (queue_number, seq, conversation_server_id, actor_account, change, received_at)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                arguments: [Int64(row.q), Int64(row.seq), conversation, actor.uuidString, blob, Int64(now)]
+            )
+            // Its `seq` is taken in queue order now: a later row below it is refused (rule 3).
+            try Self.noteIngest(row.conversationID, seq: row.seq, in: db)
+            try self.commitQueue(row.q, in: db)
+        }
+        // Read again from the store: its `seq` is taken, or it can't be verified now.
+        chains[row.conversationID] = nil
+        Self.log.info("commit row \(row.q) waits for its actor's key")
+    }
+
+    private func handleCommit(_ row: Wire.CommitRow) async throws -> ID16? {
+        guard let s = scope, let startStore = s.store, let own = s.own else { return nil }
+        let now = nowMs
+        guard let commit = try? row.parsed(), commit.commit.conversationID == row.conversationID else {
+            try await startStore.write { db in try self.commitQueue(row.q, in: db) }
+            return nil
+        }
+        let conversation = row.conversationID
+        if var chain = await chain(of: conversation) {
+            let floor = chain.lastRowSeq
+            // Rows behind a commit that waits, wait with it, in order.
+            if await hasHeldCommits(conversation) {
+                try await holdCommit(row, commit, after: floor)
+                return nil
+            }
+            guard try await applyCommit(commit, seq: row.seq, q: row.q, to: &chain, admitted: false) != nil else {
+                try await holdCommit(row, commit, after: floor)
+                return nil
+            }
+            guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return nil }
+            let applied = chain
+            let unverifiable = chain.unverifiable
+            s.chains[conversation] = unverifiable ? nil : applied
+            let account = own.account
+            let leavingKeys = accountDataKeys()
+            let sessionKey = s.key
+            try await writeStore.write { db in
+                if let id = try db.conversationRowID(conversation) {
+                    if unverifiable {
+                        try db.execute(sql: "UPDATE conversation SET state = ? WHERE id = ?", arguments: [StoredConversationState.unverifiable.rawValue, id])
+                    } else {
+                        try self.saveChain(applied, in: db, nowMs: now, own: account, keys: leavingKeys, sessionKey: sessionKey)
+                        try db.execute(sql: "UPDATE conversation SET ingest_seq = max(ingest_seq, ?) WHERE id = ?", arguments: [Int64(row.seq), id])
+                    }
+                }
+                try self.commitQueue(row.q, in: db)
+            }
+            guard s.live else { return nil }
+            // People just added hear this account's name and photo (as they hear the group's
+            // name, M25): the profile goes to the group again, the photo under the ref already
+            // sent while the server keeps it.
+            if !unverifiable, commit.commit.op == .add, !commit.commit.targets.contains(own.account), commit.commit.actorDevice != own.device {
+                await resendProfile(to: conversation)
+            }
+            // The people added get the group's photo from the phone that added them, and from
+            // whoever changed it last (a phone on a build before group photos sends none). Here,
+            // where the add comes back in the queue, and not when it was made: every change
+            // made before the add has been applied by now, so the photo sent is never one that
+            // was replaced before the people came (final review, Neon 1). If its picture is
+            // still coming, the send is owed and goes when it lands.
+            if s.live, !unverifiable, commit.commit.op == .add, !commit.commit.targets.contains(own.account) {
+                let added = commit.commit.actorDevice == own.device
+                let changedIt = commit.commit.actorAccount != own.account ? await setGroupPhotoHere(conversation) : false
+                // Not awaited here: a fresh copy may have to go up first, and the queue does
+                // not wait for an upload.
+                if s.live, added || changedIt {
+                    Task {
+                        await self.repeatGroupPhoto(conversation)
+                        // The name the same way, from the phone that added them.
+                        if added, let now = await self.chain(of: conversation) {
+                            await self.sendGroupName(conversation: conversation, hash: now.sendState.hash)
+                            self.wakeOutbox()
+                        }
+                    }
+                }
+            }
+            return conversation
+        }
+
+        guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return nil }
+        // A conversation that can't be verified stays so: a later row never builds it again.
+        let isUnverifiable = try await readStore.read({ db in
+            try db.int("SELECT 1 FROM conversation WHERE server_id = ? AND state = ?", [conversation.uuidString, StoredConversationState.unverifiable.rawValue])
+        }) != nil
+        guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return nil }
+        if isUnverifiable {
+            try await writeStore.write { db in try self.commitQueue(row.q, in: db) }
+            return nil
+        }
+
+        // The first row of a conversation this device does not hold: bootstrap (rule 1). Every
+        // fetch it needs must answer: one that failed for want of the network makes the row wait
+        // and come again, never drops the new chat or request (review M6).
+        let fetched = try await fetchCommits(conversation, after: 0, through: commit.commit.newVersion)
+        let actors = fetched.map(\.commit.commit.actorAccount) + [commit.commit.actorAccount]
+        try await requirePins(actors)
+        guard s.live else { return nil }
+        // An actor's old device may be in a list before the first one this device saw.
+        var historyIncomplete = false
+        for account in Set(actors) {
+            guard s.live else { return nil }
+            guard let t = s.trust[account], fetched.contains(where: { $0.commit.commit.actorAccount == account && t.historicalDeviceKey($0.commit.commit.actorDevice) == nil }) else { continue }
+            // Every page: a list kept only from page two on (an account past 100 lists) is linked
+            // to the pin through the lists after page one, so one page alone adds nothing and a
+            // valid chain was dropped (bug audit D10).
+            let lists: [SignedDeviceList]
+            do {
+                lists = try await fetchListHistory(account, after: 0)
+            } catch {
+                if error.isUnknownOutcome || error.status == 401 || error.status == 429 { throw error }
+                historyIncomplete = true
+                continue
+            }
+            guard s.live else { return nil }
+            // Kept: the chain is rebuilt from these after Plain starts again (owner 2026-12-07: a
+            // reinstalled phone could not send into a DM its old phone had made).
+            // A history that does not link to the pin (out of order, a gap) adds nothing.
+            if try await !addEarlierLists(lists, to: account) { historyIncomplete = true }
+        }
+        guard s.live else { return nil }
+        var chainToBuild = fetched
+        // A DM holds only its create commits; the row is the one that counts.
+        if commit.commit.kind == .dm { chainToBuild = fetched.filter { $0.commit.commitHash == commit.commitHash } }
+        guard let chain = MembershipChain(
+            bootstrap: chainToBuild, row: commit, rowSeq: row.seq, actorKey: { [trust] a, d in trust[a]?.bootstrapDeviceKey(d) }
+        ) else {
+            guard s.live, let dropStore = s.store, startStore.sameLease(dropStore) else { return nil }
+            // Everything it needed answered: the chain itself does not verify. Or an actor's
+            // earlier lists were refused for good (a deleted account) or do not link to the pin:
+            // told apart in the log, dropped the same way, as nothing here can verify it.
+            if historyIncomplete {
+                Self.log.error("conversation chain incomplete: device history refused or unlinked; row dropped")
+            } else {
+                Self.log.error("conversation chain did not verify; row dropped")
+            }
+            try await dropStore.write { db in try self.commitQueue(row.q, in: db) }
+            return nil
+        }
+        // This account's own state there: accepted, or a request (api §8).
+        let info: Wire.ConversationResponse = try await authed { token throws(APIError) in
+            try await self.api.call("GET", "/v1/conversations/\(conversation.uuidString)", token: token)
+        }
+        guard s.live else { return nil }
+        let mine = info.members.first { $0.accountID == own.account }?.state ?? .accepted
+        let state: StoredConversationState = switch mine { case .accepted: .active; case .request: .request; case .deleted: .deleted }
+        let listed = state
+        // A DM whose other member has not accepted yet is a request this account sent (on a new
+        // phone too), not a friend.
+        var outgoing = commit.commit.kind == .dm && mine == .accepted
+            && info.members.contains { $0.accountID != own.account && $0.state == .request }
+        s.chains[conversation] = chain
+        let account = own.account
+        // "Accepted" is the server's word (protocol §10A). In a DM this account made, the other
+        // member's statement decides: one that holds is the accept and is kept, one that does
+        // not never is. None: the server's word stands as it does anywhere, and past the cut-over
+        // the DM waits by having no proof (`waitsSQL`). A message of theirs that the history log
+        // brings later is proof then (`applyBody`).
+        // Who the other member is comes from the commit, and what the server says of this
+        // account's own state there decides nothing about the wait: a list without them, or with
+        // someone else, is a DM that waits.
+        var proven = false
+        let ownMade = commit.commit.kind == .dm && commit.commit.actorAccount == account
+        if ownMade {
+            let peer = chain.receiveState.members.map(\.account).first { $0 != account }
+            let them = peer.flatMap { p in info.members.first { $0.accountID == p } }
+            if let peer, Identifiers.dmConversationID(account, peer) == conversation {
+                switch await judgeAccept(them?.proof, conversation: conversation, peer: peer) {
+                case .proven:
+                    proven = true
+                    outgoing = false
+                case .refused: outgoing = true
+                case .bare: outgoing = them == nil || them?.state == .request
+                }
+            } else {
+                outgoing = true
+            }
+        }
+        let acceptProven = proven, asked = outgoing
+        // Every member's handle and keys, so a group shows who is in it and can be answered.
+        await loadPins(chain.receiveState.members.map(\.account))
+        guard s.live, let insertStore = s.store, startStore.sameLease(insertStore) else { return nil }
+        // The person who put this account in: the creator, or the actor of the commit that added it.
+        let adder = chain.receive.last { e in
+            (e.commit.commit.op == .create || e.commit.commit.targets.contains(account)) && e.commit.commit.actorAccount != account
+        }?.commit.commit.actorAccount
+        let sessionKey = s.key
+        try await insertStore.write { db in
+            try self.insertConversation(
+                chain, state: chain.receiveState.role(of: account) == nil ? .left : listed, mutedUntil: info.mutedUntil,
+                generation: info.generation, in: db, nowMs: now, own: account, sessionKey: sessionKey
+            )
+            if let id = try db.conversationRowID(conversation) {
+                try db.execute(sql: "UPDATE conversation SET ingest_seq = max(ingest_seq, ?) WHERE id = ?", arguments: [Int64(row.seq), id])
+                if let adder {
+                    try db.execute(
+                        sql: "UPDATE conversation SET added_by_contact_id = ? WHERE id = ?", arguments: [try db.contactID(adder, nowMs: now), id]
+                    )
+                }
+                if asked { try db.execute(sql: "UPDATE conversation SET outgoing_request = 1 WHERE id = ?", arguments: [id]) }
+                if acceptProven { try db.execute(sql: "UPDATE conversation SET accept_proven = 1 WHERE id = ?", arguments: [id]) }
+            }
+            try self.commitQueue(row.q, in: db)
+        }
+        guard s.live else { return nil }
+        // A DM someone made with this account, shown with no request: this device signs for it
+        // only on its own group record (`autoAccept`, protocol §10A). Off this row.
+        if commit.commit.kind == .dm, !ownMade { Task { await self.autoAccept(conversation) } }
+        // A group someone else put this account in, as a member (not a request): the others
+        // hear its name and photo now, not only at its first message, as it hears theirs. A group
+        // request waits for Accept (`accept(requestID:)` sends it); a DM waits for a message or
+        // Accept, so a DM the server still lists as accepted before its first message (api §8)
+        // never tells the one who asked.
+        if commit.commit.kind == .group, adder != nil { await sendProfileIfNeeded(conversation) }
+        guard s.live else { return nil }
+        // The account's pins, marks and deletions for it, and history records that waited for it.
+        Task {
+            await self.reapplySettings()
+            await self.readHistory()
+        }
+        return conversation
+    }
+
+    /// A DM listed as accepted only because the server reports a member as accepted until the
+    /// first message (api §8): the other side made it, this account never accepted them (its
+    /// contact not accepted), and nothing is in it yet (the request row comes before the message
+    /// that starts the request). Only then may a request row make it a request: an empty
+    /// conversation has no history a server could hide (add-friends-redesign §3.2: an Add, or any
+    /// first message, reached an online phone as an accepted conversation).
+    nonisolated static func neverAnswered(_ conversation: Int64, own: ID16?, in db: Database) throws -> Bool {
+        guard own != nil,
+              let kind = try db.int("SELECT kind FROM conversation WHERE id = ?", [conversation]), kind == 0,
+              let peerState = try db.int(
+                  "SELECT p.state FROM conversation c JOIN contact p ON p.id = c.peer_contact_id WHERE c.id = ?", [conversation]
+              ),
+              peerState != 1
+        else { return false }
+        return try db.int("SELECT 1 FROM message WHERE conversation_id = ? LIMIT 1", [conversation]) == nil
+    }
+
+    // MARK: Envelope rows (protocol §8 "Opening")
+
+    struct OpeningState: OpeningContext {
+        let pin: ContactTrust?
+        let replayed: Bool
+        let chain: MembershipChain?
+        let nowMs: UInt64
+
+        func senderDevice(account: ID16, device: ID16, queue: UInt64?) -> SenderDeviceLookup {
+            pin?.senderDevice(device, queue: queue, nowMs: nowMs) ?? .unknown
+        }
+
+        func hasReplay(_ key: ReplayKey) -> Bool { replayed }
+
+        func membership(conversation: ID16, version: UInt64, hash: Bytes32, sender: ID16, seq: UInt64?) -> MembershipVerdict {
+            chain?.check(version: version, hash: hash, sender: sender, seq: seq) ?? .notMember
+        }
+
+        func isGroup(conversation: ID16) -> Bool { chain?.kind == .group }
+    }
+
+    private func handleEnvelope(_ row: Wire.EnvelopeRow) async throws -> ID16? {
+        guard let s = scope, let startStore = s.store, let own = s.own else { return nil }
+        let now = nowMs
+        let conversation = row.conversationID
+        let sender = row.senderAccount, senderDevice = row.senderDevice, clientID = row.clientID
+
+        // Steps 1 to 3: the prekey, HPKE, the plaintext's shape.
+        var prekey: PrekeyPrivate?
+        if let id = try? row.prekey(), let found = cachedPrekey(id) { prekey = found }
+        let sealed = try? row.sealed()
+        var plaintext: EnvelopePlaintext?
+        if let prekey, let sealed {
+            plaintext = try? Envelope.open(sealed, prekey: prekey, recipientAccount: own.account, recipientDevice: own.device)
+        }
+
+        // Rule 3: `seq` strictly increases per conversation, whatever the outcome.
+        var chain = await chain(of: conversation)
+        guard s.live else { return nil }
+        if var c = chain {
+            guard c.admit(rowSeq: row.seq) else {
+                guard let writeStore = s.store, startStore.sameLease(writeStore) else { return nil }
+                try await writeStore.write { db in try self.commitQueue(row.q, in: db) }
+                return nil
+            }
+            chain = c
+            s.chains[conversation] = c
+        }
+
+        guard let plaintext, let prekeyID = prekey?.prekeyID else {
+            try await recordFailure(row, result: 0, placeholder: row.envelopeClass == .message && sender != own.account)
+            return conversation
+        }
+
+        if await hasHeldCommits(conversation) {
+            guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return nil }
+            // A commit of this conversation waits for its actor's key: whatever came after it
+            // waits behind it at its own place, whatever version it names, and is checked once
+            // the commit is applied (never against the chain as it stood before the commit).
+            // Its bindings to the row are checked now: the later check has no row.
+            guard Opening.bindingsHold(plaintext, row: row.fields, own: own, prekeyID: prekeyID) else {
+                try await recordFailure(row, result: 1, placeholder: false)
+                return nil
+            }
+            let held = (try? await readStore.read { db in
+                try db.int("SELECT count(*) FROM held_envelope WHERE conversation_server_id = ? AND reason = 2", [conversation.uuidString])
+            } ?? 0) ?? 0
+            guard s.live else { return nil }
+            guard held < Int64(FixedChoices.messagesHeldEnvelopesPerConversation) else {
+                try await recordFailure(row, result: 0, placeholder: row.envelopeClass == .message && sender != own.account)
+                return conversation
+            }
+            try await holdEnvelope(row, plaintext, reason: 2)
+            return nil
+        }
+        await loadPins([sender])
+        guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return nil }
+        let replayed = (try? await readStore.read { db in
+            try db.int(
+                "SELECT 1 FROM replay WHERE sender_account = ? AND sender_device = ? AND client_id = ?",
+                [sender.uuidString, senderDevice.uuidString, clientID.bytes]
+            )
+        } ?? nil) != nil
+        guard s.live else { return nil }
+
+        func check() -> OpenOutcome {
+            Opening.check(
+                plaintext, row: row.fields, own: own.named(ownShownName), prekeyID: prekeyID, nowMs: now,
+                context: OpeningState(pin: s.trust[sender], replayed: replayed, chain: chain, nowMs: now)
+            )
+        }
+        var outcome = check()
+        if outcome == .unverified {
+            // Fetch the list and try once more (step 5).
+            try await refreshDevices(sender)
+            guard s.live else { return nil }
+            outcome = check()
+        }
+        if outcome == .needCommits, var c = chain {
+            let missing = try await fetchCommits(conversation, after: c.receiveState.version, through: plaintext.header.membershipVersion)
+            // Their actors by the current lists only (N14). An actor that waits on an identity
+            // change keeps the envelope waiting with it, re-checked after the Accept.
+            let version = c.receiveState.version
+            guard await prepareOutOfBandActors(missing.map(\.commit).filter { $0.commit.newVersion > version }) else {
+                try await holdEnvelope(row, plaintext, reason: 2)
+                return nil
+            }
+            guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return nil }
+            if c.fillGap(missing, before: row.seq, actorKey: { [trust] a, d in trust[a]?.currentDeviceKey(d) }) {
+                // Stored, as a gap filled for a held envelope is: a commit that took this
+                // account out of the group is acted on now (the group's photo and name go),
+                // not only when its own row comes.
+                let moved = c, account = own.account, leavingKeys = accountDataKeys(), at = nowMs, sessionKey = s.key
+                await writeStore.attempt("messages.saveFilledChain") { db -> Void in try self.saveChain(moved, in: db, nowMs: at, own: account, keys: leavingKeys, sessionKey: sessionKey) }
+                guard s.live else { return nil }
+                chain = c
+                s.chains[conversation] = c
+                outcome = check()
+            }
+        }
+
+        switch outcome {
+        case .accepted(let opened):
+            try await apply(opened, row: row)
+            // Someone's message: their typing bubble is done (a reaction or an edit is not one).
+            if s.live, opened.header.envelopeClass == .message, opened.body.kind != .reaction, s.typingIn[conversation]?[sender] != nil {
+                s.typingEndedInBatch.append((conversation, sender))
+            }
+            return conversation
+        case .unverified, .held:
+            try await holdEnvelope(row, plaintext, reason: outcome == .held ? 1 : 0)
+            return nil
+        case .needCommits:
+            try await recordFailure(row, result: 5, placeholder: false)
+            return nil
+        case .failed(.duplicate):
+            guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return nil }
+            try await writeStore.write { db in
+                try Self.noteIngest(conversation, seq: row.seq, in: db)
+                try self.commitQueue(row.q, in: db)
+            }
+            return nil
+        case .failed(let failure):
+            let result: Int64 = switch failure {
+            case .malformed: 1
+            case .forged: 2
+            case .stale: 3
+            case .notMember: 4
+            case .membershipFork: 5
+            case .duplicate: 1
+            }
+            try await recordFailure(row, result: result, placeholder: false)
+            return nil
+        }
+    }
+
+    /// Stores a decrypted envelope to check again later, at its own place in the queue. `reason`:
+    /// 0 its sender's device is not known yet, 1 its sender's identity change waits for Accept,
+    /// 2 a commit of its conversation waits for its actor's key.
+    private func holdEnvelope(_ row: Wire.EnvelopeRow, _ plaintext: EnvelopePlaintext, reason: Int64) async throws {
+        guard let store else { return }
+        let now = nowMs
+        let bytes = SignedBlob.encode(plaintext.headerBytes, SignedBlob.encode(plaintext.body, plaintext.sig))
+        try await store.write { db in
+            // The same envelope again (a repeat at another place) waits once.
+            let repeated = try db.int(
+                "SELECT 1 FROM held_envelope WHERE sender_account = ? AND sender_device = ? AND client_id = ?",
+                [row.senderAccount.uuidString, row.senderDevice.uuidString, row.clientID.bytes]
+            ) != nil
+            if !repeated { try db.execute(
+                sql: """
+                    INSERT INTO held_envelope (queue_number, seq, conversation_server_id, sender_account, sender_device, client_id, reason, plaintext, received_at, server_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                arguments: [
+                    Int64(row.q), Int64(row.seq), row.conversationID.uuidString, row.senderAccount.uuidString, row.senderDevice.uuidString,
+                    row.clientID.bytes, reason, bytes, Int64(now), Int64(row.at),
+                ]
+            ) }
+            try Self.noteIngest(row.conversationID, seq: row.seq, in: db)
+            try self.commitQueue(row.q, in: db)
+        }
+    }
+
+    nonisolated static func noteIngest(_ conversation: ID16, seq: UInt64, in db: Database) throws {
+        try db.execute(
+            sql: "UPDATE conversation SET ingest_seq = max(ingest_seq, ?) WHERE server_id = ?", arguments: [Int64(seq), conversation.uuidString]
+        )
+    }
+
+    /// A failure record (protocol §11), and for a message that could not be opened a placeholder
+    /// bubble at its place in the conversation.
+    private func recordFailure(_ row: Wire.EnvelopeRow, result: Int64, placeholder: Bool) async throws {
+        guard let store else { return }
+        let now = nowMs
+        try await store.write { db in
+            var messageID: Int64?
+            // S6.5: no placeholder for what was deleted, already consumed or already recorded.
+            let suppressed = try db.int(
+                "SELECT 1 FROM conversation WHERE server_id = ? AND (cleared_seq >= ? OR state = 3)", [row.conversationID.uuidString, Int64(row.seq)]
+            ) != nil || db.int(
+                "SELECT 1 FROM replay WHERE sender_account = ? AND sender_device = ? AND client_id = ?",
+                [row.senderAccount.uuidString, row.senderDevice.uuidString, row.clientID.bytes]
+            ) != nil || db.int(
+                "SELECT 1 FROM receive_failure WHERE sender_account = ? AND sender_device = ? AND client_id = ?",
+                [row.senderAccount.uuidString, row.senderDevice.uuidString, row.clientID.bytes]
+            ) != nil || Self.isDeletedForMe(row.conversationID, row.senderAccount, row.clientID, in: db)
+            if placeholder, !suppressed, let conversation = try db.conversationRowID(row.conversationID) {
+                let author = try db.contactID(row.senderAccount, nowMs: now)
+                try db.execute(
+                    sql: """
+                        INSERT OR IGNORE INTO message (conversation_id, author_id, client_id, seq, sort_key, membership_version, sent_at, server_at, kind, state)
+                        VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
+                        """,
+                    arguments: [
+                        conversation, author, row.clientID.bytes, Int64(row.seq), Int64(row.seq), Int64(row.at), Int64(row.at),
+                        StoredMessageKind.undecryptable.rawValue, StoredMessageState.received.rawValue,
+                    ]
+                )
+                if db.changesCount > 0 {
+                    messageID = db.lastInsertedRowID
+                    try Self.bumpConversation(conversation, seq: row.seq, unread: true, in: db)
+                }
+            }
+            try db.execute(
+                sql: """
+                    INSERT OR IGNORE INTO receive_failure (conversation_server_id, sender_account, sender_device, client_id, result, message_id, at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                arguments: [
+                    row.conversationID.uuidString, row.senderAccount.uuidString, row.senderDevice.uuidString, row.clientID.bytes, result,
+                    messageID, Int64(now),
+                ]
+            )
+            try Self.noteIngest(row.conversationID, seq: row.seq, in: db)
+            try self.commitQueue(row.q, in: db)
+        }
+    }
+
+    /// What waited on an account goes on when its list arrives or its key is accepted: commits
+    /// that waited for its key, then the held envelopes, each checked at its own place. Nil: at
+    /// start, everything that waits (a resume cut short by a quit or a lost network).
+    func resumeHeld(from account: ID16?) async {
+        guard let s = scope else { return }
+        let key = s.key
+        // In line with queue processing: the chains are not moved by two hands at once.
+        let previous = s.processGate
+        let task = Self.$bound.withValue(key) {
+            Task { [weak self] () -> Void in
+                _ = await previous?.value
+                guard let self else { return }
+                await self.resumeHeldNow(from: account)
+            }
+        }
+        s.processGate = Self.$bound.withValue(key) { Task { _ = await task.value } }
+        await task.value
+    }
+
+    /// `recheckHeld` from outside queue processing, in line with it: a re-check never races the
+    /// queue's own, so no envelope is applied twice.
+    func recheckHeldInLine(_ scope: HeldScope) async {
+        guard let s = self.scope else { return }
+        let key = s.key
+        let previous = s.processGate
+        let task = Self.$bound.withValue(key) {
+            Task { [weak self] () -> Void in
+                _ = await previous?.value
+                guard let self else { return }
+                await self.recheckHeld(scope)
+            }
+        }
+        s.processGate = Self.$bound.withValue(key) { Task { _ = await task.value } }
+        await task.value
+    }
+
+    /// `resumeHeld` from inside queue processing.
+    func resumeHeldNow(from account: ID16?) async {
+        let moved = await resumeHeldCommits()
+        if let account {
+            await recheckHeld(.sender(account))
+            for conversation in moved { await recheckHeld(.conversation(conversation)) }
+            // Envelopes that waited on commits whose actor was this account (N14).
+            await recheckHeld(.behindCommits)
+        } else {
+            await recheckHeld(.all)
+        }
+        await writeTrustSnapshotIfNeeded()
+    }
+
+    /// Applies held commits in queue order, each conversation up to the first one whose actor's
+    /// key is still unknown at its place. Returns the conversations whose chain moved.
+    private func resumeHeldCommits() async -> Set<ID16> {
+        guard let s = scope, let startStore = s.store, let own = s.own else { return [] }
+        struct Held: Sendable {
+            let id: Int64
+            let q: UInt64
+            let seq: UInt64
+            let conversation: String
+            let change: Data
+        }
+        // A commit that waited past the limit will not be applied: its conversation can't be
+        // verified (and says so) rather than waiting without end. One whose conversation waits
+        // on a person's identity change waits for that choice, however long it takes (review
+        // N12); the Accept starts its clock again.
+        let oldest = nowMs - min(nowMs, UInt64(FixedChoices.messagesHeldCommitMaxAge * 1000))
+        // Lost, the same commits are found stale again on the next resume.
+        let stale = (await startStore.attempt("messages.dropStaleHeld") { db -> [String] in
+            let stale = try String.fetchAll(
+                db,
+                sql: """
+                    SELECT DISTINCT h.conversation_server_id FROM held_commit h WHERE h.received_at < ? AND NOT EXISTS (
+                      SELECT 1 FROM held_commit w JOIN contact p ON p.account_id = w.actor_account
+                      WHERE w.conversation_server_id = h.conversation_server_id AND p.key_state = 2)
+                    AND NOT EXISTS (
+                      SELECT 1 FROM conversation c JOIN member m ON m.conversation_id = c.id JOIN contact p ON p.id = m.contact_id
+                      WHERE c.server_id = h.conversation_server_id AND m.left_version IS NULL AND p.key_state = 2)
+                    """,
+                arguments: [Int64(oldest)]
+            )
+            for conversation in stale {
+                try Self.dropHeld(conversation, in: db)
+                try db.execute(
+                    sql: "UPDATE conversation SET state = ? WHERE server_id = ?", arguments: [StoredConversationState.unverifiable.rawValue, conversation]
+                )
+            }
+            return stale
+        }) ?? []
+        guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return [] }
+        for c in stale.compactMap(ID16.init(uuidString:)) { s.chains[c] = nil }
+        let rows = (try? await readStore.read { db in
+            try Row.fetchAll(
+                db, sql: "SELECT id, queue_number, seq, conversation_server_id, change FROM held_commit ORDER BY conversation_server_id, queue_number"
+            ).map { Held(id: $0["id"], q: UInt64($0["queue_number"] as Int64), seq: UInt64($0["seq"] as Int64), conversation: $0["conversation_server_id"], change: $0["change"]) }
+        }) ?? []
+        var moved = Set<ID16>()
+        var stopped = Set<String>()
+        for held in rows where !stopped.contains(held.conversation) {
+            guard s.live else { return moved }
+            guard let conversation = ID16(uuidString: held.conversation), var chain = await chain(of: conversation) else {
+                guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return moved }
+                // A conversation that is gone or can't be verified applies nothing more.
+                stopped.insert(held.conversation)
+                await writeStore.attempt("messages.dropHeld") { db -> Void in
+                    guard try db.int(
+                        "SELECT 1 FROM conversation WHERE server_id = ? AND state NOT IN (?, ?)",
+                        [held.conversation, StoredConversationState.unverifiable.rawValue, StoredConversationState.deleted.rawValue]
+                    ) == nil else { return }
+                    try Self.dropHeld(held.conversation, in: db)
+                }
+                continue
+            }
+            guard s.live else { return moved }
+            guard let (c, sig) = SignedBlob.decode(held.change), let commit = try? SignedCommit(c: c, sig: sig) else {
+                guard let writeStore = s.store, startStore.sameLease(writeStore) else { return moved }
+                await writeStore.attempt("messages.dropUnreadableHeld") { db -> Void in try db.execute(sql: "DELETE FROM held_commit WHERE id = ?", arguments: [held.id]) }
+                continue
+            }
+            let outcome: CommitRowOutcome?
+            do { outcome = try await applyCommit(commit, seq: held.seq, q: held.q, to: &chain, admitted: true) } catch {
+                // No network: it waits for the next list or Accept, or the next start.
+                stopped.insert(held.conversation)
+                continue
+            }
+            guard outcome != nil else {
+                stopped.insert(held.conversation)
+                continue
+            }
+            guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return moved }
+            let applied = chain
+            let unverifiable = chain.unverifiable
+            let account = own.account, now = nowMs
+            let leavingKeys = accountDataKeys()
+            let sessionKey = s.key
+            // The chain moves in memory only once its move is stored with the held row's removal:
+            // a failed write leaves both as they were, and the commit is applied on the next resume.
+            let saved: Void? = await writeStore.attempt("messages.applyHeldCommit") { db -> Void in
+                try db.execute(sql: "DELETE FROM held_commit WHERE id = ?", arguments: [held.id])
+                guard let id = try db.conversationRowID(conversation) else { return }
+                if unverifiable {
+                    // "Can't verify this group.": nothing more is applied; what waited goes.
+                    try db.execute(sql: "UPDATE conversation SET state = ? WHERE id = ?", arguments: [StoredConversationState.unverifiable.rawValue, id])
+                    try Self.dropHeld(held.conversation, in: db)
+                } else {
+                    try self.saveChain(applied, in: db, nowMs: now, own: account, keys: leavingKeys, sessionKey: sessionKey)
+                }
+            }
+            guard s.live else { return moved }
+            guard saved != nil else {
+                s.chains[conversation] = nil
+                stopped.insert(held.conversation)
+                continue
+            }
+            s.chains[conversation] = unverifiable ? nil : applied
+            if unverifiable { stopped.insert(held.conversation) }
+            moved.insert(conversation)
+        }
+        if !moved.isEmpty, s.live {
+            await publishAll()
+            if s.live {
+                for c in moved { emit(.messagesChanged(conversationID: c.uuidString)) }
+                notifyCountdownDrained()
+            }
+        }
+        return moved
+    }
+
+    enum HeldScope: Sendable {
+        case sender(ID16)
+        case conversation(ID16)
+        /// Envelopes that wait behind commits (reason 2).
+        case behindCommits
+        case all
+    }
+
+    /// Held envelopes are checked again from step 5, each at its own place in the queue (its
+    /// queue number for the sender's device, its `seq` for the membership version), never against
+    /// whatever is current when the check runs (protocol §10 rule 3; review M1). A held envelope
+    /// is deleted only when a check at its own place fails; one whose conversation cannot be read
+    /// now, or that still waits, stays.
+    func recheckHeld(_ scope: HeldScope) async {
+        guard let s = self.scope, let startStore = s.store, let own = s.own else { return }
+        let now = nowMs
+        let (filter, arguments): (String, [String]) = switch scope {
+        case .sender(let account): ("sender_account = ?", [account.uuidString])
+        case .conversation(let conversation): ("conversation_server_id = ?", [conversation.uuidString])
+        case .behindCommits: ("reason = 2", [])
+        case .all: ("1", [])
+        }
+        let rows = (try? await startStore.read { db in
+            try Row.fetchAll(
+                db,
+                sql: "SELECT id, queue_number, seq, conversation_server_id, sender_account, sender_device, client_id, plaintext, server_at FROM held_envelope WHERE \(filter) ORDER BY queue_number",
+                arguments: StatementArguments(arguments)
+            ).map { r in
+                (id: r["id"] as Int64, q: UInt64(r["queue_number"] as Int64), seq: UInt64(r["seq"] as Int64),
+                 conversation: r["conversation_server_id"] as String, sender: r["sender_account"] as String, device: r["sender_device"] as String,
+                 client: r["client_id"] as Data, plaintext: r["plaintext"] as Data, serverAt: (r["server_at"] as Int64?).map { UInt64($0) })
+            }
+        }) ?? []
+        var touched = Set<ID16>()
+        for held in rows {
+            guard s.live else { return }
+            guard let conversation = ID16(uuidString: held.conversation), let account = ID16(uuidString: held.sender),
+                  let (header, rest) = SignedBlob.decode(held.plaintext), let (body, sig) = SignedBlob.decode(rest),
+                  let h = try? EnvelopeHeader(parsing: header)
+            else { continue }
+            // Its conversation is not readable now (not yet stored, or "Can't verify"): it stays.
+            guard let chain = await chain(of: conversation) else { continue }
+            // Still behind a commit that waits: it stays.
+            if await hasHeldCommits(conversation) { continue }
+            guard s.live, let readStore = s.store, startStore.sameLease(readStore) else { return }
+            let p = EnvelopePlaintext(header: h, headerBytes: header, body: body, sig: sig, bucket: MessagesRules.paddingBuckets[0])
+            let device = held.device, client = held.client
+            let replayed = (try? await readStore.read { db in
+                try db.int(
+                    "SELECT 1 FROM replay WHERE sender_account = ? AND sender_device = ? AND client_id = ?", [held.sender, device, client]
+                )
+            } ?? nil) != nil
+            let pin = await pin(of: account)
+            guard s.live else { return }
+            // Bindings were checked when the row came; the re-check starts at step 5.
+            func check(_ chain: MembershipChain) -> OpenOutcome {
+                Opening.check(
+                    p, row: nil, heldAt: Opening.Place(q: held.q, seq: held.seq), own: own.named(ownShownName), prekeyID: h.prekeyID, nowMs: now,
+                    context: OpeningState(pin: pin, replayed: replayed, chain: chain, nowMs: now)
+                )
+            }
+            var outcome = check(chain)
+            if outcome == .needCommits, var c = Optional(chain),
+               let missing = try? await fetchCommits(conversation, after: c.receiveState.version, through: h.membershipVersion) {
+                // Its commits expired from the queue (rule 4): fetched and checked, their actors
+                // by the current lists only (N14), then it is. Behind a pending identity change
+                // it stays.
+                let version = c.receiveState.version
+                guard await prepareOutOfBandActors(missing.map(\.commit).filter { $0.commit.newVersion > version }) else { continue }
+                guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
+                if c.fillGap(missing, before: held.seq, actorKey: { [trust] a, d in trust[a]?.currentDeviceKey(d) }) {
+                    let moved = c, account = own.account
+                    let leavingKeys = accountDataKeys()
+                    let sessionKey = s.key
+                    // Stored before it counts: a failed write leaves the chain and the envelope
+                    // as they were, for the next re-check.
+                    guard await writeStore.attempt("messages.saveFilledChain", { db -> Void in try self.saveChain(moved, in: db, nowMs: now, own: account, keys: leavingKeys, sessionKey: sessionKey) }) != nil
+                    else {
+                        if s.live { s.chains[conversation] = nil }
+                        continue
+                    }
+                    guard s.live else { return }
+                    s.chains[conversation] = c
+                    outcome = check(c)
+                }
+            }
+            guard case .accepted(let opened) = outcome else {
+                if case .failed = outcome, s.live, let writeStore = s.store, startStore.sameLease(writeStore) {
+                    // Lost, the next re-check fails it again and tries once more.
+                    await writeStore.attempt("messages.dropHeldEnvelope") { db -> Void in try db.execute(sql: "DELETE FROM held_envelope WHERE id = ?", arguments: [held.id]) }
+                }
+                continue
+            }
+            // The server's time when it took it (a countdown counts from it, §14 G2); rows held
+            // before it was kept have only the sender's.
+            let fields = Wire.EnvelopeFields(q: held.q, seq: held.seq, at: held.serverAt ?? h.senderTs, conversationID: conversation, header: h)
+            // Its removal commits with its effect: a failed write keeps it held for the next re-check.
+            do { try await applyBody(opened, fields: fields, heldID: held.id) } catch {
+                WriteFailures.note("messages.applyHeldEnvelope", error)
+                continue
+            }
+            touched.insert(conversation)
+        }
+        if !touched.isEmpty, s.live {
+            await publishAll()
+            if s.live {
+                for c in touched { emit(.messagesChanged(conversationID: c.uuidString)) }
+                notifyCountdownDrained()
+            }
+        }
+    }
+}
+
+extension Wire {
+    /// What applying an opened envelope needs from its queue row.
+    struct EnvelopeFields: Sendable {
+        let q: UInt64
+        let seq: UInt64
+        let at: UInt64
+        let conversationID: ID16
+        let senderAccount: ID16
+        let senderDevice: ID16
+        let clientID: ID16
+
+        init(_ row: EnvelopeRow) {
+            q = row.q
+            seq = row.seq
+            at = row.at
+            conversationID = row.conversationID
+            senderAccount = row.senderAccount
+            senderDevice = row.senderDevice
+            clientID = row.clientID
+        }
+
+        init(q: UInt64, seq: UInt64, at: UInt64, conversationID: ID16, header: EnvelopeHeader) {
+            self.q = q
+            self.seq = seq
+            self.at = at
+            self.conversationID = conversationID
+            senderAccount = header.senderAccount
+            senderDevice = header.senderDevice
+            clientID = header.clientID
+        }
+    }
+}
+
+// An accept of this account's DM request: from its `request_accepted` row, or from the server's
+// answer at a connect when the row never came (`recheckRequests`).
+extension MessagesEngine {
+    /// Before the accept is stored: a send or reserve refused `request_pending` meanwhile asks
+    /// again at once instead of waiting for an accept that already came.
+    func noteAccept(_ conversation: ID16) {
+        acceptsWhileCreating.insert(conversation)
+        acceptsWhileSending.insert(conversation)
+        acceptCounts[conversation, default: 0] += 1
+    }
+
+    /// The other side accepted, in the caller's transaction: held items go (api §14
+    /// `request_pending`), and the one who accepted is a friend.
+    nonisolated static func applyAccept(conversation: ID16, by account: ID16, nowMs: UInt64, in db: Database) throws {
+        guard let id = try db.conversationRowID(conversation) else { return }
+        try applyAccept(conversationRow: id, by: account, nowMs: nowMs, in: db)
+    }
+
+    nonisolated static func applyAccept(conversationRow id: Int64, by account: ID16, nowMs: UInt64, in db: Database) throws {
+        try db.execute(sql: "UPDATE conversation SET outgoing_request = 0 WHERE id = ?", arguments: [id])
+        try db.execute(
+            sql: "UPDATE outbox SET state = 1, next_attempt_at = ? WHERE conversation_id = ? AND state = 0", arguments: [Int64(nowMs), id]
+        )
+        // Photos and files that waited go up now.
+        try Self.releaseHeldUploads(conversationRow: id, in: db)
+        try db.execute(sql: "UPDATE contact SET state = 1 WHERE account_id = ? AND state = 0", arguments: [account.uuidString])
+    }
+
+    /// A `request_accepted` row (api §8): an accept only where the other member's device proves
+    /// it, or, before the cut-over, on the server's word as older builds send it. The row names
+    /// this account's DM with the account it says accepted; anything else is no accept. Applied
+    /// once: a row for a DM that no longer waits changes nothing but the proof kept with it.
+    private func takeAcceptRow(_ r: Wire.RequestAcceptedRow, nowMs now: UInt64) async throws {
+        guard let s = scope, let startStore = s.store, let own = s.own else { return }
+        var verdict = AcceptVerdict.refused
+        if r.accountID != own.account, Identifiers.dmConversationID(own.account, r.accountID) == r.conversationID {
+            verdict = await judgeAccept(r.proof, conversation: r.conversationID, peer: r.accountID)
+        }
+        guard s.live, let writeStore = s.store, startStore.sameLease(writeStore) else { return }
+        // The server's word alone: not past the cut-over.
+        let proven = verdict == .proven
+        guard proven || (verdict == .bare && !acceptNeedsProof()) else {
+            Self.log.error("request_accepted without a proof that holds; ignored")
+            try await writeStore.write { db in try self.commitQueue(r.q, in: db) }
+            return
+        }
+        noteAccept(r.conversationID)
+        let waits = waitsSQL()
+        let ended = try await writeStore.write { db -> Bool in
+            try self.commitQueue(r.q, in: db)
+            guard let id = try db.conversationRowID(r.conversationID) else { return false }
+            if proven { return try Self.noteProvenAccept(conversationRow: id, waits: waits, nowMs: now, in: db) }
+            // Never for a DM that holds no request of this account's (nothing waits there).
+            guard try db.int(
+                "SELECT 1 FROM conversation c JOIN contact p ON p.id = c.peer_contact_id WHERE c.id = ? AND c.kind = 0 AND c.outgoing_request = 1 AND p.state != ?",
+                [id, StoredContactState.deleted.rawValue]
+            ) != nil else { return false }
+            try Self.applyAccept(conversationRow: id, by: r.accountID, nowMs: now, in: db)
+            return true
+        }
+        if ended, s.live { didAccept(r.conversationID, by: r.accountID) }
+    }
+
+    /// After the accept is stored.
+    func didAccept(_ conversation: ID16, by account: ID16) {
+        guard scope != nil else { return }
+        // Friends now: the friend who accepted sent their name with the accept, and this
+        // account's name and photo go back (owner 2026-12-07: "I should get their name once
+        // they accept"), again even where a message request carried them: a request deleted
+        // before it was read lost them (api §8, `void`). The photo goes under the ref already
+        // sent while the server keeps it. Off this row's processing: the queue does not wait
+        // for an upload.
+        // Never to someone this account blocked since it asked (`sendProfileIfNeeded`).
+        Task { await self.resendProfile(to: conversation) }
+        // People Nearby shows the match live.
+        let accepted = account.uuidString.lowercased()
+        let targets = listeners.withLock { $0.accepts }
+        for c in targets.values { c.yield(accepted) }
+    }
+}

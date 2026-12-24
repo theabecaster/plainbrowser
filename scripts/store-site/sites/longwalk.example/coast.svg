@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#9DB9C9"/>
+      <stop offset="0.55" stop-color="#E9CFB4"/>
+      <stop offset="1" stop-color="#F3B48B"/>
+    </linearGradient>
+    <radialGradient id="sun" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#FFF6E2"/>
+      <stop offset="0.6" stop-color="#FFE0B8"/>
+      <stop offset="1" stop-color="#FFE0B8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7FA3A8"/>
+      <stop offset="1" stop-color="#3E6670"/>
+    </linearGradient>
+    <linearGradient id="far" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8E9B95"/>
+      <stop offset="1" stop-color="#6F7F79"/>
+    </linearGradient>
+    <linearGradient id="mid" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6C7D5E"/>
+      <stop offset="1" stop-color="#4C5D43"/>
+    </linearGradient>
+    <linearGradient id="near" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3F4F36"/>
+      <stop offset="1" stop-color="#2A3626"/>
+    </linearGradient>
+    <linearGradient id="glint" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#FFF3DE" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#FFF3DE" stop-opacity="0.85"/>
+      <stop offset="1" stop-color="#FFF3DE" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="1600" height="1000" fill="url(#sky)"/>
+  <circle cx="1060" cy="470" r="210" fill="url(#sun)"/>
+  <circle cx="1060" cy="470" r="62" fill="#FFF7E8"/>
+  <path d="M0 330 Q 300 300 520 345 T 1100 330 T 1600 320" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="10" fill="none"/>
+  <path d="M120 240 Q 420 215 640 250" stroke="#FFFFFF" stroke-opacity="0.25" stroke-width="8" fill="none"/>
+  <rect y="520" width="1600" height="480" fill="url(#sea)"/>
+  <rect x="860" y="525" width="400" height="6" fill="url(#glint)"/>
+  <rect x="900" y="548" width="320" height="5" fill="url(#glint)"/>
+  <rect x="940" y="572" width="240" height="4" fill="url(#glint)"/>
+  <rect x="980" y="600" width="160" height="4" fill="url(#glint)"/>
+  <path d="M0 520 L0 430 C 120 420 200 440 300 470 C 380 495 420 505 480 520 Z" fill="url(#far)"/>
+  <path d="M1600 520 L1600 400 C 1500 395 1420 430 1360 470 C 1320 497 1290 510 1250 520 Z" fill="url(#far)" opacity="0.9"/>
+  <path d="M0 1000 L0 560 C 160 540 300 560 420 610 C 560 670 640 700 780 720 C 900 738 980 760 1040 1000 Z" fill="url(#mid)"/>
+  <path d="M1600 1000 L1600 600 C 1480 610 1400 650 1330 720 C 1270 780 1240 860 1220 1000 Z" fill="url(#mid)"/>
+  <path d="M0 1000 L0 760 C 200 740 380 790 520 850 C 640 900 700 950 760 1000 Z" fill="url(#near)"/>
+  <path d="M340 1000 C 420 900 520 840 640 790 C 720 760 800 742 880 735" stroke="#D9C7A4" stroke-width="14" stroke-linecap="round" fill="none" opacity="0.9"/>
+  <path d="M1400 1000 C 1440 900 1500 830 1600 800 L1600 1000 Z" fill="url(#near)"/>
+  <g fill="#2F3A2A" opacity="0.55">
+    <path d="M760 512 l6 -14 l6 14 z"/>
+    <path d="M300 470 l0 -18 l3 0 l0 18 z"/>
+  </g>
+  <g stroke="#4B4B4B" stroke-width="3" fill="none" opacity="0.6">
+    <path d="M560 300 q 10 -10 20 0 q 10 -10 20 0"/>
+    <path d="M620 330 q 8 -8 16 0 q 8 -8 16 0"/>
+  </g>
+</svg>

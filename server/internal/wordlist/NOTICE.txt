@@ -1,0 +1,15 @@
+Site Comments word filter: source and license
+=============================================
+
+blocked-words.txt in this folder is adapted from the following work. It is distributed
+under CC-BY-4.0, which is compatible with Plain's AGPL-3.0-only license. The attribution
+below is kept as the license requires.
+
+List of Dirty, Naughty, Obscene, and Otherwise Bad Words (files `en` and `es`)
+  Source:      https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words
+  Version:     commit 5faf2ba42d7b1c0977169ec3611df25a3c08eb13, fetched 2026-12-06
+  License:     CC-BY-4.0 (https://creativecommons.org/licenses/by/4.0/)
+  Attribution: (c) 2012-2020 Shutterstock, Inc.
+  Changes:     trimmed to slurs, hate terms, sexually explicit terms and strong profanity
+               (entries with a common innocent meaning or use removed), lowercased, sorted
+               and deduplicated. The trimming rule is in blocked-words.txt's header.

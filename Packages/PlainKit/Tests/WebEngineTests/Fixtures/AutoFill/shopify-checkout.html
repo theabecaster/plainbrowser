@@ -1,0 +1,22 @@
+<!doctype html><meta charset=utf-8><title>Checkout</title>
+<form action="/checkouts/c/1" method="post" novalidate>
+  <input type=hidden name="authenticity_token" value="x" data-expect="-">
+  <label for=email>Email or mobile phone number</label>
+  <input id=email name=email type=email autocomplete="shipping email" placeholder="Email" data-expect="email">
+  <input id=marketing type=checkbox name="buyer_accepts_marketing" data-expect="-">
+  <select id=Select0 name=countryCode autocomplete="shipping country" data-expect="country">
+    <option value=US>United States</option><option value=CA>Canada</option><option value=GB>United Kingdom</option><option value=DE>Germany</option>
+  </select>
+  <input id=TextField0 name=firstName placeholder="First name (optional)" autocomplete="shipping given-name" data-expect="givenName">
+  <input id=TextField1 name=lastName placeholder="Last name" autocomplete="shipping family-name" data-expect="familyName">
+  <input id=shipping-address1 name=address1 placeholder="Address" autocomplete="shipping address-line1" role=combobox data-expect="line1">
+  <input id=TextField2 name=address2 placeholder="Apartment, suite, etc. (optional)" autocomplete="shipping address-line2" data-expect="line2">
+  <input id=TextField3 name=city placeholder="City" autocomplete="shipping address-level2" data-expect="city">
+  <select id=Select1 name=zone autocomplete="shipping address-level1" data-expect="state">
+    <option value="">State</option><option value=CA>California</option><option value=NY>New York</option><option value=TX>Texas</option>
+  </select>
+  <input id=TextField4 name=postalCode placeholder="ZIP code" inputmode=numeric autocomplete="shipping postal-code" data-expect="postalCode">
+  <input id=TextField5 name=phone type=tel placeholder="Phone" autocomplete="shipping tel" data-expect="phone">
+  <input id=ReductionsInput name=reductions placeholder="Discount code or gift card" data-expect="-">
+  <button type=submit>Pay now</button>
+</form>

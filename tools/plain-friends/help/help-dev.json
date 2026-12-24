@@ -15829,15 +15829,22 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2612231935,
+   "order": 2612231935,
    "version": "1.1.0",
    "lines": [
     {
      "kind": "Changed",
      "article": "address-suggestions",
      "text": "On iPad and the unfolded iPhone Duo, search opens in the middle of the screen."
-    },
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
     {
      "kind": "Fixed",
      "article": "messages",

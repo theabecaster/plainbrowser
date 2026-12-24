@@ -48,7 +48,7 @@ final class FramelessWatch: NSObject {
             ("sidebar", browser.duo.sidebar?.view), ("column", browser.verticalBarGround),
         ]
         seen = bars.first { $0.1.map { isDrawn($0, in: browser.view) } == true }?.0
-            ?? (browser.prefersStatusBarHidden ? nil : "status items") ?? (browser.usesVerticalBar ? "vertical bar" : nil)
+            ?? (browser.prefersStatusBarHidden ? nil : "status items") ?? (browser.navigationController?.isToolbarHidden == false ? "vertical bar" : nil)
     }
 
     /// Something of `view` is on the screen, from the layers as they are drawn now.

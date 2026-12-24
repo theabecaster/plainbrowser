@@ -66,7 +66,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     var onLeaving: (() -> Void)?
     /// The keyboard leaves as the viewer opens. UIKit takes it away with a presentation, in one
     /// frame when that is not animated: this one is, by a transition that shows the viewer at once
-    /// and lasts only as the length of the keyboard's slide.
+    /// and only says how long the keyboard has. Upright only: on its side UIKit still cuts it.
     var keyboardGoes = false {
         didSet { transitioningDelegate = keyboardGoes ? keyboardSlide : nil }
     }

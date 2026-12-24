@@ -21419,6 +21419,7 @@ The owner: "that whole UX needs to be reviewed", receiving included.
   one frame with a presentation that is not animated, whatever the chat asked of it first. Seven ways were filmed; only an
   animated presentation lets it slide. The transition itself does nothing but say its length: the zoom stays the
   viewer's own, so it starts as early as before.
+  On a phone on its side and on an open Duo UIKit still cuts it (docs/polish-backlog.md).
 - **The surface that played flies back, never a copy.** A copy of the frame would be a decode as the
   viewer closes. A video in picture in picture, or on a TV, has no frame here: its still flies, as before.
 - **On its side with a tray and the keyboard, the history still has no room.** The rows go under the

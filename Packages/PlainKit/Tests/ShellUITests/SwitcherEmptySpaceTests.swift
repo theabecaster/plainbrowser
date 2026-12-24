@@ -162,6 +162,10 @@ struct SwitcherEmptySpaceTests {
         if window.windowScene == nil {
             window.windowScene = UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first
         }
+        // As big as the scene, as the app's window is: the cover is made in the scene, whatever
+        // simulator this runs on.
+        window.frame = try #require(window.windowScene).coordinateSpace.bounds
+        window.layoutIfNeeded()
         browser.openNewTab(private: true)
         await rest(browser)
         browser.openNewTab(private: false)

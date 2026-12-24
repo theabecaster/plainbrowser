@@ -55,7 +55,8 @@ struct StartScreenPlacementTests {
         if !screen.isShort { #expect(abs(mark.width - EmptyTabView.markSize) < 0.5, "whole size where there is room") }
         if screen.isWide {
             let middle = (top + bottom) / 2
-            #expect(frame.midY <= middle && frame.midY > middle - 60, "about the middle, a little above: \(frame.midY), \(middle)")
+            // At the middle or above it, to a rounding of the layout's.
+            #expect(frame.midY <= middle + 0.5 && frame.midY > middle - 60, "about the middle, a little above: \(frame.midY), \(middle)")
         }
     }
 

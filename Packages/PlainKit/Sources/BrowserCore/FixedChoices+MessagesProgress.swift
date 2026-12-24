@@ -18,9 +18,9 @@ extension FixedChoices {
     /// video still moves it.
     public static let messagesItemLeastShare: Double = 0.05
     /// How long a picked item may take to be read before anything shows for it: its bar in the
-    /// tray, Send held in. A photo on the phone is mostly here sooner, and a look that comes and
-    /// goes in that time is a flicker.
-    public static let messagesReadingLookDelay: Duration = .milliseconds(100)
+    /// tray, Send held in. A 12 MP photo on the phone is here in 0.09
+    /// to 0.2 s (iPhone 17 and iPhone Duo simulators, 2026-12-23): at 0.1 s the bar flickered.
+    public static let messagesReadingLookDelay: Duration = .milliseconds(250)
     /// The sending bar's height. As thin as the page's load bar reads, a hair more for its track.
     public static let messagesSendingBarHeight: Double = 3
 }

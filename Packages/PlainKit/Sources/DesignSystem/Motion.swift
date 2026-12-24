@@ -151,6 +151,9 @@ public enum Motion {
     /// opens and the part fades in, no bounce, quick enough that the field and the keyboard
     /// arrive together (docs/research/messages-signin-flow.md, "One page that reveals itself").
     public static let reveal = Animation.spring(duration: 0.36, bounce: 0)
+    /// `reveal`'s curve as a Core Animation spring (`animate(spring:)`), for a part that opens
+    /// while the keyboard comes up: the two moves add up on the render server.
+    public static let revealSpring = Spring(duration: 0.36, bounce: 0)
     /// The start screen stepping back for typed suggestions (`EmptyTabView.setReceded`, with
     /// `reflow`): the mark, sentence and shortcuts fade, shrink to this share of their size and
     /// drift up this far, in points. Enough to read as making room under the rows, not a zoom.

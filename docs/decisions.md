@@ -21107,7 +21107,7 @@ item was read, and a video over about eight minutes was prepared for minutes and
 - **Any change ends that wait and lights Send again:** typing, an item added, taken off or failed, a
   reply begun or ended, and leaving the chat, from the moment it begins to slide away. Nothing goes later
   from a chat the person left. Who heard "Waiting to send" hears "Not sent".
-- **Nothing shows for the first 100 ms** (`messagesReadingLookDelay`): a photo on the phone is mostly
+- **Nothing shows for the first 250 ms** (`messagesReadingLookDelay`; a 12 MP photo on the phone took 90 to 200 ms, and a bar at 100 ms flickered): a photo on the phone is mostly
   here sooner, and a look that comes and goes is a flicker.
 - **A long video's size and bitrate come from its length** (`VideoFit`). The system's exporter does not
   keep to a limit: asked for 99 MB, eight minutes came out at 111. Most videos still go at 720p.

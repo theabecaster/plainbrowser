@@ -166,6 +166,7 @@ kind fits, add one here with a reason, and a test in `MotionKindsTests` for the 
 | A group member's seen face moving to the newer message they read / a face arriving or leaving | `Motion.content` (a copy glides from the old place to the new over the history, the real face waits hidden under it) / `Motion.crossfadeDuration` fade in place | spring 0.32 s; 0.2 s | The person moved on, so their face travels; one that comes from off screen or goes has no path to show. Reduce Motion: the history crossfades, nothing glides |
 | Reflowing many items (cards, Nearby's list) | `Motion.reflow` | snappy 0.3 s | The existing reflow |
 | A part opening in place in a form | `Motion.reveal` | spring 0.36 s, bounce 0 | Field and keyboard arrive together |
+| The composer's tray opening with picked items | `Motion.revealSpring` (`animate(spring:)`) | the same curve, drawn by the render server | The keyboard may come up in the same moment; a SwiftUI animation held the composer under it until both ended |
 | A screen rising over the page (Messages, a page from under the pane) | `Motion.surfaceArrive` | spring 0.38 s, bounce 0 | Covers the whole window: a touch longer than a sheet |
 | That screen going | `Motion.surfaceLeave` | spring 0.32 s, bounce 0 | Leaving never keeps the user waiting |
 | System sheets and their detents | UIKit's own | system | Never re-timed |

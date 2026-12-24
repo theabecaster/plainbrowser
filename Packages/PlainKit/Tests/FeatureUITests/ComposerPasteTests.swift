@@ -55,6 +55,26 @@ import UniformTypeIdentifiers
         for draft in drafts { try? FileManager.default.removeItem(at: draft.file.deletingLastPathComponent()) }
     }
 
+    /// The tray opens on the render server: the keyboard may come up in the same moment (a paste, a
+    /// drop), and a SwiftUI animation held the composer under it until both had ended.
+    @Test func theTrayOpensAsACoreAnimationSpring() {
+        let composer = ChatComposerView(), window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
+        composer.translatesAutoresizingMaskIntoConstraints = false
+        window.addSubview(composer)
+        NSLayoutConstraint.activate([
+            composer.leadingAnchor.constraint(equalTo: window.leadingAnchor), composer.trailingAnchor.constraint(equalTo: window.trailingAnchor),
+            composer.bottomAnchor.constraint(equalTo: window.bottomAnchor),
+        ])
+        window.isHidden = false
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+        let before = composer.frame.height
+        composer.addAttachments([Self.place()])
+        #expect(composer.frame.height > before)
+        let moves = (composer.layer.animationKeys() ?? []).compactMap { composer.layer.animation(forKey: $0) }
+        #expect(moves.contains { $0 is CASpringAnimation })
+    }
+
     /// What `take` hands over, in the places' order, once every item came or was left out.
     private func take(_ providers: [NSItemProvider], limit: Int) async -> (drafts: [ChatAttachmentDraft], refused: String?) {
         let picking = ChatAttachmentPicking()

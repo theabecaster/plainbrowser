@@ -782,10 +782,14 @@ final class ChatComposerView: UIView, UITextViewDelegate {
 
     private func setTray(shown: Bool) {
         guard tray.isHidden == shown else { return }
-        Motion.animate(Motion.reveal, crossfading: self) {
+        let changes = {
             self.tray.isHidden = !shown
-            self.superview?.layoutIfNeeded()
+            _ = self.superview?.layoutIfNeeded()
         }
+        guard shown else { return Motion.animate(Motion.reveal, crossfading: self, changes: changes) }
+        // The keyboard may come up in the same moment (a paste, a drop, a quick picker). UIKit steps
+        // a SwiftUI animation itself, and the composer then sat under the keyboard until both ended.
+        Motion.animate(spring: Motion.revealSpring, crossfading: self, changes: changes)
     }
 
     // MARK: Reply and edit

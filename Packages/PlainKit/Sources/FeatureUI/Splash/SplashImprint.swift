@@ -332,19 +332,42 @@ nonisolated struct SplashField {
     }
 }
 
-/// The mark bursting up out of its imprint, before the fold: the start screen's own way up
-/// (`StartReliefMotion`), from the blank imprint, which stands on the first frame.
+/// The mark bursting up out of its imprint, before the fold (owner: "the logo bursts through"): it
+/// comes free at full speed, stands off the paper for a moment, larger and over a wider shadow, and
+/// settles onto it, once. Its color comes with the first part of the way up. Pure math, in seconds
+/// after the rise starts; Core Animation plays it from these values.
 nonisolated enum SplashRise {
-    /// Seconds from the start of the color to the mark lying flat.
-    static let duration = StartReliefMotion.rests - StartReliefMotion.breaks
-    /// The color is half through: the mark comes free.
-    static let crest = StartReliefMotion.crest - StartReliefMotion.breaks
+    static let duration = 0.2
+    /// The highest point: 4 frames up, 8 down.
+    static let top = 0.07
+    /// The corner's turn starts this long after the rise. Its first tenth of a second only curls the
+    /// corner's tip by a point, so the mark settles over it, and nobody waits for the one to end
+    /// before the other.
+    static let fold = 0.1
+    /// How much larger the mark is at the top: it is nearer.
+    static let scale = 1.07
 
-    static func pose(at t: Double) -> StartReliefMotion.Pose {
-        StartReliefMotion.pose((StartReliefMotion.breaks + min(max(t, 0), duration)) / StartReliefMotion.rests)
+    /// How high the mark stands: 0 on the paper, 1 at the top.
+    static func height(at t: Double) -> Double {
+        if t <= 0 || t >= duration { return 0 }
+        return t < top ? sin(.pi / 2 * t / top) : (1 + cos(.pi * (t - top) / (duration - top))) / 2
     }
 
-    /// The turn of each of the mark's pictures, as on the start screen: high places first. The dawn
-    /// goes on under the ring, so it waits until the ring covers it.
-    static let ring = 0.85, dawn = 0.5
+    /// The ring and its flat corner: there within three frames, so none shows it half clear and still.
+    static func ring(at t: Double) -> Double { StartReliefMotion.ramp(t, 0, 0.05) }
+    /// The dawn goes on under the ring, so it waits until the ring all but covers it.
+    static func dawn(at t: Double) -> Double { StartReliefMotion.ramp(t, 0.04, 0.08) }
+
+    /// The light on the pressed paper: as strong as the start screen's blank imprint, and gone little by
+    /// little as the mark comes down, the fibres it shows on the mark with it.
+    static func relief(at t: Double) -> Double {
+        StartReliefMotion.pose(StartReliefMotion.blank).relief * (1 - StartReliefMotion.ramp(t, 0.02, 0.17))
+    }
+
+    /// What the mark throws on the paper while it is up, on top of its own shadow at rest: down and
+    /// to the right, away from the light, wider and softer the higher it stands. Points.
+    static func shadow(at t: Double) -> (offset: CGSize, radius: CGFloat, opacity: Double) {
+        let h = height(at: t)
+        return (CGSize(width: 4 * h, height: 11 * h), 2 + 8 * h, 0.5 * h)
+    }
 }

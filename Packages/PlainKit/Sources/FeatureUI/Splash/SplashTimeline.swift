@@ -292,11 +292,11 @@ nonisolated enum SplashFold {
 /// What is felt with the fold and the dive (docs/decisions.md, "Launch splash: the fold first").
 /// Times are from each animation's own start, on its own clock, so feel and sight match.
 nonisolated enum SplashHaptics {
-    /// The mark bursting out of its imprint: the new tab's taps, as it comes free and as it lies flat.
+    /// The mark bursting out of its imprint: the new tab's taps, as it comes free and as it settles.
     static func rise(slow k: Double = 1) -> HapticCue {
         let sharp = FixedChoices.splashRiseHapticSharpness
         return HapticCue("splashRise", taps: [
-            .init(time: SplashRise.crest * k, intensity: FixedChoices.imprintHapticSoft, sharpness: sharp.soft),
+            .init(time: 0, intensity: FixedChoices.imprintHapticSoft, sharpness: sharp.soft),
             .init(time: SplashRise.duration * k, intensity: FixedChoices.imprintHapticLight, sharpness: sharp.light),
         ])
     }

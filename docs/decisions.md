@@ -21032,9 +21032,10 @@ in `FeatureUI/Splash`; the relief is the start screen's (`StartReliefArt`, `Star
 `DesignSystem`).
 
 - **What is new is one piece in front of today's splash.** The first frame is the icon's own field with
-  paper grain and the mark pressed up from under it: light only, no color, no line. The mark comes up
-  (0.2 s, the way up of a new tab's start screen), gets its colors, and lies where the splash's first
-  frame had it. The fold and the dive are the same code and the same times. iOS's launch screen and its
+  paper grain and the mark pressed up from under it: light only, no color, no line. The mark bursts up
+  off the paper (`SplashRise`, 0.2 s: 7% nearer at its highest, over a wider and softer shadow, then
+  down, once), its colors coming with the first part of the way up, and lies where the splash's first
+  frame had it. As a fade in place, which it was first, it did not read as an object (design review). The fold and the dive are the same code and the same times. iOS's launch screen and its
   fade are as before.
 - **The field never changes.** Its grain stays through the fold and is carried by the dive, tied to the
   mark's corner, so it neither jumps nor swims; it thins out as the camera comes close (1.2 to 3.5
@@ -21060,18 +21061,19 @@ in `FeatureUI/Splash`; the relief is the start screen's (`StartReliefArt`, `Star
   (`SplashDiskCache`) for the icon and the screen, and made anew when the icon is changed
   (`LaunchSplash.prepare`), so a start only reads them. The splash's own pictures never wait for either:
   the grain once sat on their way, and in a debug build a normal start then had no splash at all.
-- **The dive comes 0.1 s later**, not 0.2: the rise starts 0.1 s after the first frame's callback
-  (`splashRiseHandoff`), its first frames being the imprint that iOS's fade shows. The keyboard of a
+- **The dive comes 0.1 s later**, not 0.4: iOS's fade already shows the imprint, which stands whole for
+  0.15 s after it (`splashRiseHandoff`, 0.2 s after the first frame's callback), and the corner starts
+  to turn while the mark settles (`SplashRise.fold`): that turn's first 0.1 s only curls its tip. The keyboard of a
   search-first start is seen that much later, on a start nobody touches. The field has focus, and takes
   typing, when it did before, and a touch or a key ends the opening at once, in the rise too.
 - **Nothing waits for it.** Not drawn by the first frame: the splash opens as it did before, to the
   millisecond (`SplashPlan.stillHold(rises: false)`). Low Power Mode and a hot phone get no imprint;
   Reduce Motion keeps its still splash and crossfade; Increase Contrast and Reduce Transparency get no
   grain. When a splash shows is unchanged (`SplashGate`).
-- **Felt:** a new tab's two taps, on the mark coming free and on its landing (`SplashHaptics.rise`), then
+- **Felt:** a new tab's two taps, as the mark comes free and as it settles (`SplashHaptics.rise`), then
   today's fold tap and build-up in their old order and gaps.
-- **Core Animation plays the rise.** It is only opacity on pictures that are already there, so it needs
-  no renderer; the GPU renderer takes over at the landing or before the fold, as it did.
+- **Core Animation plays the rise.** It is opacity, size and a shadow on pictures that are already there, so it
+  needs no renderer; the GPU renderer takes over at the landing or before the fold, as it did.
 - **Not done:** the field opening out of cream paper (the lead's first plan; the owner: nothing fills
   in), any other part of the start screen in the opening (owner: "Don't add any components").
 

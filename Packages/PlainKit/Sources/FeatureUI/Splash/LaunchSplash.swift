@@ -56,11 +56,11 @@ nonisolated struct SplashPlan: Sendable, Equatable {
     /// small motion, starts once the fade is over (`splashFoldHandoff`): the dive comes about
     /// 0.3 s later than without the fold, not 0.46 s (design review, 2026-12-07).
     ///
-    /// `rises`: the mark comes up out of its imprint first. That starts a little sooner still
-    /// (`splashRiseHandoff`), its first frames being the imprint, and counts as time the mark is seen.
+    /// `rises`: the imprint stands first (`splashRiseHandoff`), then the mark comes up out of it, and
+    /// the corner starts to turn as it settles (`SplashRise.fold`).
     static func stillHold(elapsed: Double, folds: Bool, rises: Bool = false) -> Double {
         if rises {
-            return max(FixedChoices.splashMinimumTime - SplashFold.added - SplashRise.duration - elapsed, FixedChoices.splashRiseHandoff)
+            return max(FixedChoices.splashMinimumTime - SplashFold.added - SplashRise.fold - elapsed, FixedChoices.splashRiseHandoff)
         }
         return folds
             ? max(FixedChoices.splashMinimumTime - SplashFold.added - elapsed, FixedChoices.splashFoldHandoff)
@@ -560,12 +560,12 @@ public final class LaunchSplash {
             mainCost.append(("haptics", CACurrentMediaTime() - began))
             signposter.endInterval(Signposts.launchSplashBuild, made)
         }
-        // The mark comes up out of the paper first, and everything after it is that much later: each
-        // starts, and is felt, on its own start below.
+        // The mark comes up out of the paper first, and everything after it is that much later
+        // (`SplashRise.fold`): each starts, and is felt, on its own start below.
         if rises {
             let begin = CACurrentMediaTime() + delay
             view.playRise(at: begin, slow: debug.slow)
-            delay += SplashRise.duration * debug.slow
+            delay += SplashRise.fold * debug.slow
             haptics?.play(SplashHaptics.rise(slow: debug.slow), atHost: begin, last: false)
             riseNote = "imprint"
         }

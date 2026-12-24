@@ -826,7 +826,7 @@ the motion's own constants (`StartReliefMotion.felt`).
 
 | Interaction | Haptic | Moment | Feel | Reduce Motion | Lane |
 |---|---|---|---|---|---|
-| The mark comes up out of the icon's paper | `SplashHaptics.rise`, two taps, Core Haptics like the fold and dive after it | 0.055 s into the rise, as the mark comes free; 0.200 s, as it lies flat | soft 0.45; light 0.50 | none: no rise | launch-relief |
+| The mark comes up out of the icon's paper | `SplashHaptics.rise`, two taps, Core Haptics like the fold and dive after it | as the rise starts and the mark comes free; 0.200 s later, as it settles | soft 0.45; light 0.50 | none: no rise | launch-relief |
 
 The fold's tap and the dive's build-up are untouched and follow on their own motions' clocks, so all of
-them come later by the rise's length together. A touch stops what has not played.
+them come later together, by `SplashRise.fold` and the imprint's stand. A touch stops what has not played.

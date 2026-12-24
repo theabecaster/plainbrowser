@@ -159,25 +159,52 @@ import UniformTypeIdentifiers
 
     // MARK: Times
 
-    @Test func theRiseIsTheStartScreensOwn() {
+    private static let frames = stride(from: 0.0, through: 0.3, by: 1.0 / 60).map { $0 }
+
+    /// The mark comes up as an object, nearer and over a wider shadow, once, and lies down exactly.
+    @Test func theMarkRisesOffThePaperOnce() {
         #expect(SplashRise.duration <= 0.25)
-        let blank = SplashRise.pose(at: 0), flat = SplashRise.pose(at: SplashRise.duration)
-        #expect(blank.cover == 0 && blank.relief > 0.75)
-        #expect(flat.cover == 1 && flat.relief == 0)
-        // The light, and the fibres it shows on the mark, leave little by little: nothing is left to
-        // go in the landing's own frame, and no frame before it takes more than a third.
-        #expect(SplashRise.pose(at: SplashRise.duration - 1.0 / 60).relief < 0.05)
-        for frame in 1 ... 12 {
-            let t = Double(frame) / 60
-            #expect(SplashRise.pose(at: t - 1.0 / 60).relief - SplashRise.pose(at: t).relief < 0.34)
+        let fine = stride(from: 0.0, through: 0.3, by: 0.001).map { SplashRise.height(at: $0) }
+        #expect(fine[0] == 0 && fine.last == 0 && SplashRise.height(at: SplashRise.duration) == 0)
+        #expect(abs(fine.max()! - 1) < 0.001 && (1.06 ... 1.08).contains(SplashRise.scale))
+        let top = fine.firstIndex(of: fine.max()!)!
+        #expect(zip(fine[..<top], fine[1 ... top]).allSatisfy { $0 <= $1 }, "one way up")
+        #expect(zip(fine[top...], fine[(top + 1)...]).allSatisfy { $0 >= $1 }, "and one way down, no second bounce")
+        // The shadow goes with it, and leaves nothing to the renderer's first frame.
+        let up = SplashRise.shadow(at: SplashRise.top), down = SplashRise.shadow(at: SplashRise.duration)
+        #expect(up.offset.height > 8 && up.radius > 8 && down.opacity == 0 && SplashRise.shadow(at: 0).opacity == 0)
+    }
+
+    @Test func theColorComesWithTheWayUp() {
+        #expect(SplashRise.ring(at: 0) == 0 && SplashRise.dawn(at: 0) == 0)
+        #expect(SplashRise.ring(at: SplashRise.duration) == 1 && SplashRise.dawn(at: SplashRise.duration) == 1)
+        for t in Self.frames where SplashRise.ring(at: t) > 0 && SplashRise.ring(at: t) < 1 {
+            // Half clear only while it moves: by a point and a half a frame at the ring's edge.
+            let step = SplashRise.height(at: t + 1.0 / 60) - SplashRise.height(at: t)
+            #expect(SplashRise.height(at: t) > 0.3 && t < SplashRise.top, "\(t)")
+            #expect(step > 0, "\(t)")
         }
-        #expect(StartReliefMotion.through(SplashRise.pose(at: SplashRise.crest).cover, rank: SplashRise.ring) > 0.3)
         // The dawn, which goes on under the ring, starts once the ring all but covers it.
-        let first = stride(from: 0, through: 1, by: 0.001).first { StartReliefMotion.through($0, rank: SplashRise.dawn) > 0.02 } ?? 1
-        #expect(StartReliefMotion.through(first, rank: SplashRise.ring) > 0.9)
-        for rank in [SplashRise.ring, SplashRise.dawn] {
-            #expect(StartReliefMotion.through(0, rank: rank) == 0 && StartReliefMotion.through(1, rank: rank) == 1)
-        }
+        let first = stride(from: 0, through: 0.2, by: 0.001).first { SplashRise.dawn(at: $0) > 0.02 } ?? 1
+        #expect(SplashRise.ring(at: first) > 0.9)
+    }
+
+    /// The light, and the fibres it shows on the mark, leave little by little: nothing is left to go in
+    /// the landing's own frame.
+    @Test func theLightLeavesLittleByLittle() {
+        #expect(SplashRise.relief(at: 0) > 0.75 && SplashRise.relief(at: SplashRise.duration) == 0)
+        #expect(SplashRise.relief(at: SplashRise.duration - 1.0 / 60) < 0.05)
+        for t in Self.frames { #expect(SplashRise.relief(at: t) - SplashRise.relief(at: t + 1.0 / 60) < 0.2) }
+    }
+
+    /// The mark settles over the start of the corner's turn. The renderer takes over as it lies flat:
+    /// until then its corner has only begun to curl, by less than an eye finds in one frame.
+    @Test func theCornerHasHardlyMovedAsTheMarkLands() {
+        let turned = SplashFold.uniforms(at: SplashRise.duration - SplashRise.fold, layout: Self.phone)
+        let rolled = turned.curl.x, radius = turned.curl.y
+        let angle = min(rolled / radius, .pi)
+        #expect(angle < .pi / 2, "its underside does not show")
+        #expect(rolled - radius * sin(angle) < 1.5, "\(rolled - radius * sin(angle)) pt")
     }
 
     /// The dive comes at most this much later than without the imprint, and not a moment later when
@@ -189,7 +216,7 @@ import UniformTypeIdentifiers
             let rise = SplashPlan.stillHold(elapsed: elapsed, folds: true, rises: true)
             #expect(rise >= FixedChoices.splashRiseHandoff)
             // Never sooner than today, nor more than 0.1 s later; the fold itself starts 0.3 s after the first frame.
-            let added = rise + SplashRise.duration - today
+            let added = rise + SplashRise.fold - today
             #expect(added > -0.001 && added < 0.101, "\(elapsed): \(added)")
         }
         #expect(!SplashPlan(firstRun: true, reduceMotion: true).presses)
@@ -204,13 +231,13 @@ import UniformTypeIdentifiers
     @Test func theTapsOfTheRiseComeBeforeTodays() throws {
         let rise = SplashHaptics.rise()
         #expect(rise.taps.map(\.intensity) == [FixedChoices.imprintHapticSoft, FixedChoices.imprintHapticLight])
-        #expect(rise.taps.map(\.time) == [SplashRise.crest, SplashRise.duration])
+        #expect(rise.taps.map(\.time) == [0, SplashRise.duration])
         func moved(_ cue: HapticCue, by time: Double) -> [HapticCue.Tap] { cue.taps.map { var tap = $0; tap.time += time; return tap } }
         let today = SplashHaptics.fold().taps + moved(SplashHaptics.dive(), by: SplashFold.added)
-        let all = HapticCue("all", taps: rise.taps + today.map { var tap = $0; tap.time += SplashRise.duration; return tap })
+        let all = HapticCue("all", taps: rise.taps + today.map { var tap = $0; tap.time += SplashRise.fold; return tap })
         #expect(all.keepsLimits())
-        // The two patterns are apart: a breath between them longer than any gap within one.
-        #expect(all.taps[2].time - all.taps[1].time > 0.25)
+        // The two patterns are apart: a breath between them, no shorter than the gap within the first.
+        #expect(all.taps[2].time - all.taps[1].time >= 0.2)
         #expect(SplashHaptics.rise(slow: 6).taps.last?.time == SplashRise.duration * 6)
     }
 
@@ -221,7 +248,7 @@ import UniformTypeIdentifiers
     @Test(.enabled(if: ProcessInfo.processInfo.environment["PLAIN_IMPRINT_SHEETS"] != nil)) func sheets() throws {
         let folder = URL(filePath: ProcessInfo.processInfo.environment["PLAIN_IMPRINT_SHEETS"]!)
         let layout = Self.phone, crop = CGRect(x: 60, y: 280, width: 282, height: 314)
-        for (name, time) in [("1-imprint", 0.0), ("2-coming-free", SplashRise.crest), ("3-half-risen", 0.1), ("4-landed", SplashRise.duration)] {
+        for (name, time) in [("1-imprint", 0.0), ("2-coming-free", 1.0 / 60), ("3-top", SplashRise.top), ("4-landed", SplashRise.duration)] {
             let width = Int(crop.width * 3), height = Int(crop.height * 3)
             let sheet = try #require(SplashBitmap(width: width * 4, height: height) { ctx in
                 for (i, icon) in AppIconChoice.allCases.enumerated() {
@@ -292,15 +319,18 @@ import UniformTypeIdentifiers
             for j in -9 ... 9 { for i in -7 ... 7 { lay(half.image, CGRect(x: o.x + CGFloat(i) * side, y: o.y + CGFloat(j) * side, width: side, height: side)) } }
             ctx.restoreGState()
         }
-        let pose = SplashRise.pose(at: time)
-        func through(_ rank: Double) -> Double { StartReliefMotion.through(pose.cover, rank: rank) }
-        let from = layout.markRect.origin
-        lay(art.view.image, layout.viewRect, through(SplashRise.dawn))
-        lay(fold.base.image, layout.tileRect, through(SplashRise.ring))
-        lay(fold.front.image, SplashFoldArt.capFrame(scale: k).offsetBy(dx: from.x, dy: from.y), through(SplashRise.ring))
+        let from = layout.markRect.origin, ring = SplashRise.ring(at: time), light = SplashRise.relief(at: time)
+        let scale = 1 + (SplashRise.scale - 1) * SplashRise.height(at: time), c = layout.center
+        ctx.translateBy(x: c.x * k, y: c.y * k)
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.translateBy(x: -c.x * k, y: -c.y * k)
+        ctx.interpolationQuality = .high
+        lay(art.view.image, layout.viewRect, SplashRise.dawn(at: time))
+        lay(fold.base.image, layout.tileRect, ring)
+        lay(fold.front.image, SplashFoldArt.capFrame(scale: k).offsetBy(dx: from.x, dy: from.y), ring)
         let frame = imprint.pictures.frame.offsetBy(dx: from.x, dy: from.y)
-        lay(imprint.pictures.shade, frame, pose.relief)
-        lay(imprint.pictures.sheen, frame, pose.relief * (1 - SplashImprintArt.sheenLeaves(theme) * pose.cover))
+        lay(imprint.pictures.shade, frame, light)
+        lay(imprint.pictures.sheen, frame, light * (1 - SplashImprintArt.sheenLeaves(theme) * ring))
     }
 
     /// A picture's premultiplied pixels, blue first, as Core Animation lays them over a color.

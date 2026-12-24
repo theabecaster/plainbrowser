@@ -88,6 +88,8 @@ final class LaunchSplashView: UIView {
     /// The renderer's layer, put in before the landing and seen from then on.
     private weak var waiting: CALayer?
     private let mark = CALayer()
+    /// The shadow of the mark while it is up (`SplashRise.shadow`).
+    private let cast = CALayer()
     /// The fold before the dive (nil when its pictures missed the first frame, or Reduce Motion).
     private let fold: FoldLayers?
 
@@ -209,6 +211,13 @@ final class LaunchSplashView: UIView {
             cover.addSublayer(grain.group)
             self.grain = grain
         }
+        if self.imprint != nil {
+            // The field's own color, dark: never gray.
+            let tint = art.theme.field.reduce(SIMD3<Double>.zero) { $0 + SIMD3($1.r, $1.g, $1.b) } / Double(art.theme.field.count) * 0.2
+            cast.shadowColor = SplashColor(r: tint.x, g: tint.y, b: tint.z, a: 1).cgColor
+            cast.shadowOpacity = 0
+            cover.addSublayer(cast)
+        }
         cover.addSublayer(dawn)
         cover.addSublayer(depth)
         if let fold = self.fold {
@@ -253,6 +262,19 @@ final class LaunchSplashView: UIView {
             let frame = imprint.frame.offsetBy(dx: next.markRect.minX, dy: next.markRect.minY)
             imprint.shade.frame = frame
             imprint.sheen.frame = frame
+            cast.frame = bounds
+            let place = CGAffineTransform(translationX: next.markRect.minX, y: next.markRect.minY).scaledBy(x: next.unit, y: next.unit)
+                .translatedBy(x: -StemGeometry.box.minX, y: -StemGeometry.box.minY)
+            let shape = CGMutablePath(), stem = StemGeometry()
+            shape.addPath(stem.paper, transform: place)
+            shape.addPath(stem.flap, transform: place)
+            cast.shadowPath = shape
+            // What comes up grows about the ring's centre.
+            for layer in lifted {
+                let frame = layer.frame
+                layer.anchorPoint = CGPoint(x: (next.center.x - frame.minX) / frame.width, y: (next.center.y - frame.minY) / frame.height)
+                layer.position = next.center
+            }
         }
         CATransaction.commit()
     }
@@ -267,18 +289,23 @@ final class LaunchSplashView: UIView {
 
     private typealias RiseTrack = (layer: CALayer, value: (Double) -> Double)
 
-    /// What changes as the mark comes up, by the seconds since its start: opacities alone.
+    /// What comes nearer as the mark comes up, the light on its edges too.
+    private var lifted: [CALayer] {
+        guard let imprint, let fold else { return [] }
+        return [dawn, fold.whole, imprint.shade, imprint.sheen]
+    }
+
+    /// The opacities that change as the mark comes up, by the seconds since its start.
     private var riseTracks: [RiseTrack] {
         guard let imprint, let fold else { return [] }
         let leaves = imprint.leaves
-        func color(_ rank: Double) -> (Double) -> Double { { StartReliefMotion.through(SplashRise.pose(at: $0).cover, rank: rank) } }
         return [
-            (imprint.shade, { SplashRise.pose(at: $0).relief }),
-            (imprint.sheen, { let pose = SplashRise.pose(at: $0); return pose.relief * (1 - leaves * pose.cover) }),
+            (imprint.shade, { SplashRise.relief(at: $0) }),
+            (imprint.sheen, { SplashRise.relief(at: $0) * (1 - leaves * SplashRise.ring(at: $0)) }),
             // The ring and its flat corner as one picture: faded each by itself, their shared edge
             // showed as a line where the fold will be.
-            (fold.whole, color(SplashRise.ring)),
-            (dawn, color(SplashRise.dawn)),
+            (fold.whole, { SplashRise.ring(at: $0) }),
+            (dawn, { SplashRise.dawn(at: $0) }),
             // Under the corner's paper side, and coral: not there until that covers it.
             (fold.back, { $0 >= SplashRise.duration ? 1 : 0 }),
         ]
@@ -290,20 +317,27 @@ final class LaunchSplashView: UIView {
         guard imprint != nil, landing == nil else { return }
         let length = SplashRise.duration * k
         landing = start + length
-        let steps = 24
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        for track in riseTracks {
-            let rise = CAKeyframeAnimation(keyPath: "opacity")
-            rise.values = (0...steps).map { track.value(SplashRise.duration * Double($0) / Double(steps)) }
+        let times = (0...40).map { SplashRise.duration * Double($0) / 40 }
+        func play(_ layer: CALayer, _ key: String, _ value: (Double) -> Any) {
+            let rise = CAKeyframeAnimation(keyPath: key)
+            rise.values = times.map(value)
             rise.calculationMode = .linear
             rise.beginTime = start
             rise.duration = length
             rise.fillMode = .backwards
             rise.preferredFrameRateRange = Self.frameRate
-            track.layer.add(rise, forKey: "rise")
+            layer.add(rise, forKey: "rise " + key)
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for track in riseTracks {
+            play(track.layer, "opacity", track.value)
             track.layer.opacity = Float(track.value(SplashRise.duration))
         }
+        for layer in lifted { play(layer, "transform.scale") { 1 + (SplashRise.scale - 1) * SplashRise.height(at: $0) } }
+        play(cast, "shadowOpacity") { SplashRise.shadow(at: $0).opacity }
+        play(cast, "shadowRadius") { SplashRise.shadow(at: $0).radius }
+        play(cast, "shadowOffset") { NSValue(cgSize: SplashRise.shadow(at: $0).offset) }
         CATransaction.commit()
     }
 

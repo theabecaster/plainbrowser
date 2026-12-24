@@ -182,8 +182,8 @@ final class LaunchSplashTests: XCTestCase {
         app = launch(["-PlainTestStore"])
         _ = ending(app)
         app.terminate()
-        // Twenty times slower: the rise starts about 0.2 s after the first frame and lasts 4 s.
-        app = launch(["-PlainTestStore", "-PlainSplashSlow", "20"])
+        // Forty times slower: the rise starts 0.2 s after the first frame, the fold 4 s after that.
+        app = launch(["-PlainTestStore", "-PlainSplashSlow", "40"])
         // Nothing on screen marks the rise's start.
         pause(1)
         app.tapInWindow(CGVector(dx: 0.5, dy: 0.5))
@@ -197,7 +197,7 @@ final class LaunchSplashTests: XCTestCase {
     /// A touch while the corner turns over ends the splash at once, as it does the dive: the app
     /// underneath is untouched and the keyboard comes.
     func testATouchDuringTheFoldEndsIt() {
-        // Twenty times slower: the mark rises for 4 s, then the turn lasts 7.2 s, then a 2 s beat
+        // Twenty times slower: 2 s after the rise starts the turn does, for 7.2 s, then a 2 s beat
         // before the dive.
         let app = launch(["-PlainSplashSlow", "20"])
         // The turn has begun (it is chosen just before it starts); nothing on screen marks it.

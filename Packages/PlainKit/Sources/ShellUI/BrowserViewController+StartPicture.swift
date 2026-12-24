@@ -139,7 +139,7 @@ extension BrowserViewController {
         tabsUI.isStartPrewarmScheduled = true
         DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.startPictureIdleDelay) { [weak self] in
             RunLoop.main.perform(inModes: [.default]) { [weak self] in
-                MainActor.assumeIsolated { self?.refreshStartLook() }
+                MainActor.assumeIsolated { self?.onceSplashIsGone { $0.refreshStartLook() } }
             }
         }
     }
@@ -158,9 +158,8 @@ extension BrowserViewController {
 
     private func refreshStartLook() {
         tabsUI.isStartPrewarmScheduled = false
-        // Never under the splash (its keyboard would come late), a transition or a finger: the next
-        // idle moment.
-        if MainThreadQuiet.holds > 0 || tabsUI.galleryTransition != nil || tabsUI.swipe.isActive {
+        // Never under a transition or a finger: the next idle moment.
+        if tabsUI.galleryTransition != nil || tabsUI.swipe.isActive {
             scheduleStartLookRefresh()
             return
         }

@@ -329,16 +329,19 @@ extension BrowserViewController: GalleryHost {
         tabsUI.isPrewarmScheduled = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
             RunLoop.main.perform(inModes: [.default]) { [weak self] in
-                MainActor.assumeIsolated {
-                    guard let self else { return }
-                    // Never under the splash: its keyboard would come late.
-                    if MainThreadQuiet.holds > 0 {
-                        self.tabsUI.isPrewarmScheduled = false
-                        return self.scheduleGalleryPrewarm()
-                    }
-                    self.prewarmWhenQuiet()
-                }
+                MainActor.assumeIsolated { self?.onceSplashIsGone { $0.prewarmWhenQuiet() } }
             }
+        }
+    }
+
+    /// Idle work that holds the main thread runs once the splash's keyboard is on its way, at the end
+    /// of the dive: before it, the keyboard would come late.
+    func onceSplashIsGone(waited: Bool = false, _ work: @escaping (BrowserViewController) -> Void) {
+        let holds = launchUI.keyboardHolds.contains(.splash)
+        guard holds || waited else { return work(self) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + (holds ? 0.05 : 0.25)) { [weak self] in
+            guard let self else { return }
+            holds ? onceSplashIsGone(waited: true, work) : work(self)
         }
     }
 

@@ -1,0 +1,258 @@
+#if canImport(UIKit)
+import BrowserCore
+import DesignSystem
+import os
+import PerfSignposts
+import UIKit
+
+/// The paper frame round the page that opens as the page goes frameless, and closes on the way back
+/// (docs/decisions.md, "Frameless: the frame opens").
+///
+/// Add it once, over the page and under the bars, filling the window. At rest it is hidden and
+/// empty: no layer, no thread, no display link. It takes no touches and never reads the page.
+///
+/// One number says where it is, `progress`: 0 the bars, 1 frameless. `move` springs it to an end from
+/// where it is drawn and hands every frame's value to the shell, for the bars; `hold` puts it under a
+/// finger. Where nothing folds (Reduce Motion, Low Power Mode, a hot phone) `move` is the app's 0.2 s
+/// crossfade; where the paper is not ready, or another paper figure is on screen, the bars move alone.
+@available(iOSApplicationExtension, unavailable)
+public final class FrameFoldView: UIView, PaperFigure {
+    /// Where the way is on screen.
+    public var progress: CGFloat { driver.value }
+    /// The paper is made: a move now folds (where it may).
+    public var isReady: Bool { kit != nil }
+    public var isMoving: Bool { driver.isRunning }
+
+    private let driver = SpringDriver(spring: FrameFold.spring(to: 1), restDistance: 0.001)
+    private let haptics = HapticFigurePlayer()
+    private var kit: FrameFoldKit?
+    private var look: FrameFoldLook?
+    private var renderer: FrameFoldRenderer?
+    private var warming: Task<Void, Never>?
+    private var interval: OSSignpostIntervalState?
+    private var movedAt = 0.0
+    /// Counts the moves, so a crossfade's end acts only for its own.
+    private var generation = 0
+
+    public init() {
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+        accessibilityElementsHidden = true
+        isHidden = true
+        NotificationCenter.default.addObserver(self, selector: #selector(leavesForeground), name: UIApplication.willResignActiveNotification, object: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    // MARK: Ready
+
+    /// The icon shows: the paper is made, off the main thread. Cheap to repeat.
+    public func prepare(private isPrivate: Bool) {
+        guard Motion.playsPaper else { return }
+        let look = FrameFoldLook(
+            sheet: isPrivate ? .pine : traitCollection.userInterfaceStyle == .dark ? .night : .day,
+            isFlat: traitCollection.accessibilityContrast == .high || UIAccessibility.isReduceTransparencyEnabled
+        )
+        guard self.look != look || (kit == nil && warming == nil) else { return }
+        self.look = look
+        kit = nil
+        warming?.cancel()
+        warming = Task { [weak self] in
+            let kit = await FrameFoldKit.load(look)
+            guard !Task.isCancelled, let self else { return }
+            self.kit = kit
+            self.warming = nil
+        }
+    }
+
+    /// A finger is down on the icon, or on the way back: the renderer and the haptics' engine wake, so
+    /// the motion's first frame is the one after the tap. Nothing shows. Ends with `move`, or
+    /// `pressCancelled` if it was no tap.
+    public func pressBegan() {
+        guard Motion.playsPaper, window != nil, !isMoving else { return }
+        haptics.prepare([.soft, .rigid], in: self)
+        _ = draw(.held(Double(progress)))
+    }
+
+    public func pressCancelled() {
+        if !isMoving { endPaper() }
+    }
+
+    /// The icon went without a tap, or the way back is over: what `prepare` made goes (256 KB; the
+    /// pipelines stay, as the splash's and the Passport's do).
+    public func discard() {
+        warming?.cancel()
+        warming = nil
+        look = nil
+        kit?.dropGrain()
+        kit = nil
+    }
+
+    // MARK: Moving
+
+    /// Springs to frameless (`true`) or back, from where it is drawn and at its speed.
+    ///
+    /// - Parameters:
+    ///   - velocity: a finger's, at its release, in ways per second.
+    ///   - felt: false for an end nobody asked for by hand, and a release already announced.
+    ///   - host: the view whose contents crossfade where nothing folds.
+    ///   - alongside: the bars at a progress, 0 to 1; every frame, and once with the end.
+    ///   - completion: at rest; not when another move, a finger or `jump` took over.
+    public func move(
+        toFrameless entering: Bool, velocity: CGFloat? = nil, felt: Bool = true, crossfading host: UIView,
+        alongside: @escaping (CGFloat) -> Void, completion: @escaping () -> Void
+    ) {
+        let start = Signposts.signposter.beginInterval(Signposts.framelessFoldStart)
+        defer { Signposts.signposter.endInterval(Signposts.framelessFoldStart, start) }
+        let begun = CACurrentMediaTime()
+        generation += 1
+        let own = generation, end: CGFloat = entering ? 1 : 0
+        haptics.cancel()
+        if interval == nil {
+            interval = Signposts.signposter.beginInterval(Signposts.framelessFold, "\(entering ? "in" : "back", privacy: .public)")
+        }
+        guard Motion.playsPaper, window != nil else {
+            driver.jump(to: end)
+            rest()
+            if felt { haptics.play(FrameFold.crossfadeFigure(in: entering), in: self, from: begun) }
+            Motion.crossfade(host, changes: { alongside(end) }, completion: { [weak self] in
+                if self?.generation == own { completion() }
+            })
+            return
+        }
+        // Where it is now, not at the last frame.
+        let from = isMoving ? currentMove?.value(at: begun) ?? Double(driver.value) : Double(driver.value)
+        let speed = velocity.map(Double.init) ?? (isMoving ? Double(driver.velocity) : 0)
+        if isMoving { driver.shift(to: CGFloat(from)) }
+        let spring = FrameFold.spring(to: Double(end))
+        driver.animate(to: end, velocity: CGFloat(speed), spring: spring, in: self, onFrame: { [weak self] value in
+            self?.nudge()
+            alongside(value)
+        }, completion: { [weak self] in
+            self?.rest()
+            completion()
+        })
+        guard isMoving else { return }
+        var move = FrameFold.Move(from: from, to: Double(end), velocity: speed, spring: spring, start: driver.startsAt)
+        #if DEBUG
+        move.pace = SpringDriver.debugTimeScale
+        #endif
+        currentMove = move
+        movedAt = begun
+        let folds = draw(.move(move))
+        if felt {
+            let figure = folds ? FrameFold.figure(for: move) : FrameFold.crossfadeFigure(in: entering)
+            if let figure { haptics.play(figure, in: self, from: move.start) }
+        }
+        FrameFoldKit.logger.debug("fold start: \(entering ? "in" : "back", privacy: .public) paper \(folds, privacy: .public) main \((CACurrentMediaTime() - begun) * 1000, format: .fixed(precision: 2), privacy: .public) ms")
+    }
+
+    private var currentMove: FrameFold.Move?
+
+    /// Under a finger: stays at `progress` until the next call. The caller places its bars itself.
+    public func hold(at progress: CGFloat) {
+        generation += 1
+        haptics.cancel()
+        currentMove = nil
+        let progress = min(max(progress, 0), 1)
+        driver.jump(to: progress)
+        guard Motion.playsPaper, window != nil else { return }
+        _ = draw(.held(Double(progress)))
+    }
+
+    /// At an end at once: no motion, nothing felt, no callback.
+    public func jump(toFrameless entering: Bool) {
+        generation += 1
+        haptics.cancel()
+        driver.jump(to: entering ? 1 : 0)
+        rest()
+    }
+
+    /// The private fold or the cards' turn starts: the bars go on alone.
+    public func yieldPaper() { endPaper() }
+
+    // MARK: Paper
+
+    /// False: there is no paper to draw (not ready, or another figure's turn).
+    private func draw(_ drive: FrameFoldRenderer.Drive) -> Bool {
+        if let renderer {
+            renderer.set(drive)
+            return true
+        }
+        guard let kit, let look, PaperStage.take(self),
+              let renderer = FrameFoldRenderer(kit: kit, look: look, scale: traitCollection.displayScale, drive: drive) else { return false }
+        self.renderer = renderer
+        isHidden = false
+        // In a transaction of its own, so nobody else's completion is replaced: the renderer starts
+        // once the layer is on its way to the screen.
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { renderer.start() }
+        layer.addSublayer(renderer.layer)
+        placeLayer()
+        CATransaction.commit()
+        return true
+    }
+
+    /// The paper's link falls silent where nothing else on screen changes (seen in the simulator, with
+    /// the bars already away): a change nobody can see, once a frame, keeps it coming.
+    private func nudge() {
+        guard let layer = renderer?.layer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.opacity = layer.opacity == 1 ? 0.999 : 1
+        CATransaction.commit()
+    }
+
+    private func placeLayer() {
+        guard let layer = renderer?.layer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.frame = bounds
+        layer.drawableSize = CGSize(width: (bounds.width * layer.contentsScale).rounded(), height: (bounds.height * layer.contentsScale).rounded())
+        CATransaction.commit()
+    }
+
+    override public func layoutSubviews() {
+        super.layoutSubviews()
+        placeLayer()
+    }
+
+    override public func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil { endPaper() }
+    }
+
+    private func rest() {
+        currentMove = nil
+        endPaper()
+        guard let interval else { return }
+        self.interval = nil
+        Signposts.signposter.endInterval(Signposts.framelessFold, interval, "\(self.drawn, privacy: .public)")
+    }
+
+    /// What the last paper drew, for the signpost.
+    private var drawn = ""
+
+    private func endPaper() {
+        guard let renderer else { return }
+        self.renderer = nil
+        renderer.stop()
+        renderer.layer.removeFromSuperlayer()
+        isHidden = true
+        let r = renderer.record
+        drawn = String(
+            format: "frames=%d late=%d gapMs=%.1f firstMs=%.1f encodeMs=%.2f/%.2f gpuMs=%.2f", r.frames, r.late, r.gap * 1000,
+            (r.first - movedAt) * 1000, r.encodeSum / Double(max(r.frames, 1)) * 1000, r.encodeMost * 1000, r.gpuMost * 1000
+        )
+        FrameFoldKit.logger.debug("fold drawn: \(self.drawn, privacy: .public)")
+    }
+
+    /// The GPU is not ours in the background: the motion ends where it was going.
+    @objc private func leavesForeground() {
+        haptics.cancel()
+        driver.complete()
+        endPaper()
+    }
+}
+#endif

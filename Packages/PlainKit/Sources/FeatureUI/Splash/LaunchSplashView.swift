@@ -346,7 +346,7 @@ final class LaunchSplashView: UIView {
     }
 
     /// A value held from `from` until `until`, then the model value.
-    private func hold(_ key: String, _ value: CGFloat, from: CFTimeInterval, until: CFTimeInterval) -> CABasicAnimation {
+    private func hold(_ key: String, _ value: Any, from: CFTimeInterval, until: CFTimeInterval) -> CABasicAnimation {
         let a = CABasicAnimation(keyPath: key)
         a.fromValue = value
         a.toValue = value
@@ -357,10 +357,15 @@ final class LaunchSplashView: UIView {
     }
 
     /// The iris's own pictures, once drawn: the field with its hole (hidden under the ring, so
-    /// the change can't be seen) and the opening's depth.
+    /// the change can't be seen) and the opening's depth. While the mark still rises there is no ring to
+    /// hide it: the whole field stays until the landing.
     func setIrisArt(_ iris: SplashIrisArt) {
+        let now = CACurrentMediaTime()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        if let landing, landing > now {
+            field.add(hold("contents", art.field.image, from: now, until: landing), forKey: "whole")
+        }
         field.contents = iris.field.image
         depth.contents = iris.depth.image
         depth.frame = iris.depthRect

@@ -9,18 +9,24 @@ iPad. Research: `frameless.md`. No setting, no off switch.
 
 1. **The icon.** Reading down, the bar goes away as today. As it goes, a 48 pt round glass button
    (four corner brackets, `Glyph.frameless`) comes up at the bottom trailing corner of the focused
-   page. It stays while the page scrolls and fades 4 s after the last scroll; the next scroll down
-   with the bar away brings it back. It leaves with any reveal of the bar. It needs no pause: a
-   prototype that waited for one was never found (owner, 2026-12-24).
+   page. It stays 4 s from then, scrolling or not, and fades. It leaves with any reveal of the bar, and
+   comes again only when the bar goes away again; after two offers nobody took, not until another
+   page loads (`frameless-voices.md`: people dislike a button that floats over what they read). It
+   needs no pause: a prototype that waited for one was never found (owner, 2026-12-24). Under a top bar it is offered
+   only on pages of two screens or more, after the same 120 pt of reading past the slim band as
+   hides the bottom bar (`FixedChoices.chromeHideDistance`). On the Duo's outer screen it sits inside
+   the page, clear of the system's vertical bar, in both reading directions.
 2. **Going in.** A tap: the four brackets fly from the icon to the screen's corners and off; the
    status items, home indicator, and whatever bars are left go in the same motion. The lines being
    read do not move.
 3. **Frameless.** Scrolling, the page's top and its end bring nothing back.
-4. **The hint,** first use: a glass capsule, "Tap the bottom edge to go back", with an ×. It stays
-   until × or the first way back. × and a way back both count as learned; else it shows again, at
-   most 3 times.
-5. **Coming back.** A tap on the bottom edge strip (`revealEdge`, the existing way back from a
-   hidden bar). A pull down from the top edge, tracked by the finger, joins it only if the edge
+4. **The hint,** first use: a glass capsule, "Tap the bottom edge to show controls" ("Toca el borde
+   inferior para ver los controles"), with an ×, clear of the strip. It stays at least 4 s, then fades
+   at the next scroll. × closes it for this time only. It shows on each entry until the person has come
+   back by the strip once, and never again after that. It is Plain's one toast (`ToastView`), with the ×
+   as its button.
+5. **Coming back.** A tap on the bottom edge strip, 44 pt tall on every screen (Apple's smallest
+   target), as the bar that hides while reading comes back. A pull down from the top edge, tracked by the finger, joins it only if the edge
    test in `frameless.md` shows it is reliable; the hint then names the better one.
 
 ## 2. When it can be on
@@ -40,13 +46,47 @@ iPad. Research: `frameless.md`. No setting, no off switch.
 - **Ends:** a commit on another origin or none (checked at the redirect and the commit, before the new document paints); a failed, crashed or resend page; a page field focused, by
   touch or by hardware keys (no page may draw a fake address bar over typing); any certificate,
   sign-in, permission or page alert, at the one place each is presented from (`topPresenter`
-  included), bars back first; another tab, new or closed tab; address field, Find, gallery, sheet,
+  included), bars back first; another tab on screen, or its tab closed (a link opened in a background
+  tab is no reason); address field, Find, gallery, sheet,
   Messages, side pane, split, Reader; VoiceOver or Switch Control; Escape; **a change of the bar's kind
   (fold, unfold, a window resized across it)**.
 - **Not kept** across a launch. One state per window; keyboard and focus events count only for the
   window they are in.
 - In-app Messages stickers, tips and offers Plain makes by itself wait for the return. Toasts that
   answer the person's own act still show.
+
+### Every layout, every way up
+The acceptance list (owner, 2026-12-24). Everything is decided from size classes, bounds, safe areas and
+the bar in use, never from the device or its orientation. The strip is the bottom 44 pt of the window,
+across its whole width, in every row. The hint sits just above it, in the middle of the page's lane.
+
+| Layout | The icon | What goes | A rotation or resize while frameless |
+|---|---|---|---|
+| 1. iPhone upright, Face ID or Home button | bottom trailing corner, above the strip | the bottom bar (already away), status items, home indicator | on its side: same bar, stays, place kept |
+| 2. iPhone on its side | the same, inside the safe area: clear of the camera on either side | the one bottom row, home indicator | upright: same bar, stays, place kept |
+| 3. Duo outer, upright and on its side | the page's bottom trailing corner, clear of the vertical bar on whichever edge it takes | the address pill (already away), the vertical bar and its column, status items | turning keeps the vertical bar: stays, place kept. Unfolding: the bars come back |
+| 4. Duo inner, upright and on its side, tab row above or tabs left or right | the page's bottom trailing corner, beside a sidebar and never over it | the slim band, the tab row, the sidebar, status items | turning keeps the top bar: stays, place kept. Folding: the bars come back |
+| 5. iPad, full screen or a regular window | as row 4 | as row 4 | stays while the window keeps its top bar |
+| 5b. iPad, a compact window | as row 1, from the window's own edges | the bottom bar, status items | the window grows into a top bar: the bars come back |
+
+### What else lives at the edges
+- **Home, switching apps, Reachability, the iPad's Dock and corner swipes.** The strip answers one clean
+  tap: one finger, lifted within 0.35 s and 10 pt. Anything else does nothing in Plain and waits for nothing.
+- **The home indicator** hides. The first tap must bring the bars back: if the system ever spends it on
+  showing the indicator, the indicator stays visible instead.
+- **The page's own controls.** Fixed ones end above the strip, through the page's bottom inset. A link that
+  scrolls under the strip is reached by scrolling on.
+- **The icon's corner** is where sites keep a chat or back-to-top button. The icon goes after 4 s and never
+  moves with the page. Page buttons are not looked for.
+- **An iPad window's resize handle.** The icon sits above the strip, and the strip keeps between the corners,
+  by the system's corner-adaptive safe area.
+- **The side edges.** Back and Forward keep today's swipes. The side pane's and the sidebar's edge swipes do
+  nothing while frameless.
+- **Selecting text.** A handle dragged into the strip and a long press there stay the page's.
+- **What lies over the strip for a moment** (a toast, a call, picture in picture, a screenshot's thumbnail,
+  the keyboard) leaves the state as it was.
+- **The Duo's fold.** The strip runs across it; the icon and the hint keep to the page's lane, off the fold.
+- **An iPhone on its side.** The strip ends at the safe area's sides, never narrower than the page's text.
 
 ## 3. How it is built
 
@@ -63,8 +103,10 @@ Signposts: `frameless.offer`, `frameless.enter`, `frameless.leave(reason)`.
   Everything else that asks for the bar (`revealChrome`, `expandChrome`) calls `endFrameless(reason)`,
   except `chromeRulesChanged`, which asks `FramelessRules.mayStay` first: a load inside the origin is no reason.
   A completion acts only for its own generation. Entering and leaving reverse from where they are drawn.
-- **The way back is frameless's own.** `revealEdge` takes taps from the tap on the icon until the
-  return settles, whatever `collapse.rest` is, under a top bar too, above every page view.
+- **The way back is frameless's own.** A tap recognizer on the browser's root view, over the strip only,
+  from the tap on the icon until the return settles, whatever `collapse.rest` is, under a top bar too. It is
+  outside the web view, so no page can hold it back, and it takes a tap alone: a drag, a long press, a
+  selection handle and the swipe back that begin there stay the page's.
 - **Escape** is validated and handled by frameless before the page's, except in video full screen.
 - **Status bar and home indicator** answer from the state (the navigation controller forwards both).
   `layoutSafeTop` latches while the status bar is hidden.
@@ -74,12 +116,13 @@ Signposts: `frameless.offer`, `frameless.enter`, `frameless.leave(reason)`.
 
 ### Bottom bar (iPhones)
 The bar already rests hidden: the status items, their edge effect and the home indicator go. The page's
-bottom inset stays `hiddenInset`, so fixed footers stay clear of the strip.
+bottom inset is the strip's 44 pt, so fixed footers stay clear of it.
 
 ### The Duo's outer screen (the system's vertical bar)
-`preferredVerticalBarBehavior` answers `.disabled` while on. Entry and return call
-`setNeedsUpdateOfVerticalBarConfiguration()` and reconcile `updateBarMode` themselves, in one layout
-pass, with the phone bar placed at hidden before it enters the tree. A sheet that ends frameless is
+Apple says not to switch `preferredVerticalBarBehavior` with a view's state, so first the bar is hidden
+(`setToolbarHidden`) with the behaviour left alone; only if the page does not get the column that way does
+it answer `.disabled` while on, with `setNeedsUpdateOfVerticalBarConfiguration()`. Entry and return
+reconcile `updateBarMode` themselves, in one layout pass, with the phone bar placed at hidden before it enters the tree. A sheet that ends frameless is
 presented after that pass, from the restored bar item.
 
 ### Top bar (the Duo's inner screen, iPad)
@@ -92,14 +135,16 @@ written; its edge swipe is off while frameless owns the chrome, and there is no 
 
 ### Keeping the reading place
 Where the width does not change, the offset is kept. Where it does (the vertical bar's column, a docked
-sidebar), `PageTurnAnchor` cannot help: it needs equal sizes. The page's topmost visible text is noted in
-Plain's isolated world before the change and put back at the same height after the reflow, at most once,
+sidebar), `PageTurnAnchor` cannot help: it needs equal sizes. The place is read before the
+change and put back at the same height after the reflow by the scripts the fold's reload uses
+(`ContentModeScripts.place` and `restore`), at most once,
 dropped if the person scrolls. If it cannot be found, the scroll fraction is used.
 
 ### Motion and haptics
-In: `Motion.framelessIn` (spring 0.5 s, no bounce), brackets by transform, faded over the last fifth.
+In: `Motion.toolbarHide` (0.35 s), brackets by transform, faded over the last fifth.
 Back: `Motion.toolbarSnap` for the bar and the status items' own fade. Interruptible both ways from
-where it is drawn. Reduce Motion: one 0.2 s crossfade, no brackets. In: a light tap at the press, a
+where it is drawn. The status items' fade runs alongside the
+same motion, both ways. Reduce Motion: one 0.2 s crossfade, no brackets, and one haptic, at the crossfade. In: a light tap at the press, a
 soft one as the brackets reach the corners. Back: one crisp tap. Nothing for ends nobody asked for.
 
 ## 4. Ways back that never depend on the page
@@ -109,7 +154,10 @@ or any Plain screen brings the bars.
 
 ## 5. Order of work
 1. **Build 1, on the Duo:** icon, in, bottom tap, hint, every layout, the endings, tests.
-2. **Build 2:** the top pull if it passed, haptics and motion tuned, review findings.
+2. **Build 2:** the top pull if it passed, haptics and motion tuned, review findings. When Plain
+   itself ended frameless (another site, typing), the icon comes at once when the page has loaded or
+   the field is left, so going back in is one tap. Someone who looks lost while frameless sees the hint
+   again; the exact trigger is the lead's to choose (`frameless-voices.md`).
 3. **Build 3:** the update intro (`frameless-2026-12`, sequence 4) and Help, English and Spanish, once
    the owner has approved the words.
 

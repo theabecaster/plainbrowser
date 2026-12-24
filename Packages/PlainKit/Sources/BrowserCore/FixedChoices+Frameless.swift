@@ -1,0 +1,26 @@
+// Frameless mode (docs/research/frameless-plan.md): the values Plain decides, each with its reason.
+extension FixedChoices {
+    /// The icon's side, in points: the size of the bar's own round buttons, so it reads as one of
+    /// them, and above the 44 pt a finger needs.
+    public static let framelessButtonSize: Double = 48
+    /// How long the icon stays from when the bar goes away, in seconds, scrolling or not: long
+    /// enough to be seen and reached, and then the text is free of it. People dislike a button that
+    /// floats over what they read (docs/research/frameless-voices.md).
+    public static let framelessButtonStay: Double = 4
+    /// After this many offers left untouched the icon stays away until another page loads.
+    public static let framelessOffersPerPage = 2
+    /// Under a top bar the icon is offered on pages at least this many screens long, the length
+    /// from which the bottom bar hides: on a shorter page there is nothing to gain.
+    public static let framelessMinimumScreens: Double = 2
+    /// The strip along the bottom edge whose tap brings the bars back, in points, on every screen:
+    /// Apple's smallest target, since it is the one way back that is always there. The page's bottom
+    /// inset matches it, so no footer of the page sits under it.
+    public static let framelessEdgeHeight: Double = 44
+    /// The tap that brings the bars back is lifted within this many seconds and points: a finger that
+    /// stays longer or moves further is scrolling, selecting or swiping home.
+    public static let framelessEdgeTapTime: Double = 0.35
+    public static let framelessEdgeTapReach: Double = 10
+    /// How long the hint stays at least, in seconds, before the next scroll may take it: time to
+    /// read seven words twice.
+    public static let framelessHintMinimum: Double = 4
+}

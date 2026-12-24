@@ -21173,7 +21173,9 @@ item was read, and a video over about eight minutes was prepared for minutes and
 
 - **The idea.** The page is a picture in a paper frame. Going frameless, the frame's four sides fold
   outward on hinges at the window's edges and are gone; on the way back they fold in and the bars
-  settle. The page itself never moves, scales or becomes a picture, and takes touches throughout.
+  settle. The sides slide in from the window's edges as the finger goes down, already lifting, and on the
+  way back they slide out again: a movement at both ends, never a fade or a pop. They are 10 to 12 pt
+  wide on a phone and at most 16 elsewhere, inside a page's margin. The page itself never moves, scales or becomes a picture, and takes touches throughout.
 - **One number drives it,** 0 for the bars and 1 for frameless: the paper, the bars and the taps read
   it, so it can be dragged, interrupted and turned round from where it is drawn.
 - **Metal, not Core Animation.** Stiff paper gives a little along its length before it turns. Flat
@@ -21190,9 +21192,16 @@ item was read, and a video over about eight minutes was prepared for minutes and
   crossfade and one tap.
 - **A change on every frame.** In the simulator the paper's display link falls silent when nothing else
   on screen changes, so each frame of a move also changes the layer's opacity by a thousandth.
-- **No pipeline archive.** The first use after an install compiles the shaders; the splash's archive was
-  not to be shared while its own work was unmerged.
+- **Dark paper stays paper.** Under light, night's and Pine's sheets brighten in their own hue; going to
+  white made them look like plastic. Their grain shows three times as strongly, and the cut edge is lit.
+- **No pipeline archive.** On the test iPhone the paper takes 379 ms to make the first time after an
+  install, 319 of it compiling the shader's text, and 43 ms or less later. An archive holds pipelines (29 ms
+  of it), not that compile. Shaders compiled at build time would save it.
+- **On the test iPhone (120 Hz, 2026-12-24, optimized Debug):** the first way in after a cold start showed 51
+  frames, none late; the tap's work on the main thread was 0.4 to 0.6 ms, then 0.2. The bars alone and the
+  bars with the paper were the same on the main thread. The way back missed two single frames with two
+  drawables; it now has three, not yet measured on the phone.
 - **The underside is barely seen.** A side hinged at the window's edge is edge-on, off the screen, before
   its back faces the eye.
-- **Not proven:** the simulator says nothing about 120 Hz or how the taps feel.
+- **Not proven:** how the taps feel, and the Duo's own screen at 120 Hz.
 - Tests: `FrameFoldTests`.

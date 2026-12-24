@@ -3592,6 +3592,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         startStillWatch()
         #endif
         stopScrollAnimation()
+        freezeRowPlaces()
         freezeRowMotion()
         if let glide {
             self.glide = nil
@@ -3756,6 +3757,40 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         }
     }
 
+    /// A change that glides the whole history ("Sent" arriving, a card folding into a line) moves
+    /// the offset and the rows' places in a Core Animation spring: the values are already where
+    /// they go, so stopping UIKit's own scroll stops nothing, and the rows went on up to 3.9 pt
+    /// under a still finger (UI test, from 23bdcdec9). Each stops where it is drawn: the offset in
+    /// itself, a row's place as a frozen transform. A cover or a read face on its way has parts
+    /// that fly to the rows' new places, so those moves run to their end.
+    private func freezeRowPlaces() {
+        guard coverMovesRunning == 0, seenMovesRunning == 0 else { return }
+        for cell in collectionView.visibleCells {
+            let places = Self.animations(of: cell.layer, on: "position")
+            guard !places.isEmpty, let seen = cell.layer.presentation(),
+                  let index = collectionView.indexPath(for: cell)?.item, rows.indices.contains(index) else { continue }
+            // Its top alone: the row's new height is there at once. A row whose top stands still
+            // (its line comes in below) goes on.
+            let shift = seen.frame.minY - (cell.center.y - cell.bounds.height / 2)
+            guard abs(shift - seen.affineTransform().ty) > 0.01 else { continue }
+            for key in places + Self.animations(of: cell.layer, on: "bounds.size") + Self.animations(of: cell.layer, on: "transform") {
+                cell.layer.removeAnimation(forKey: key)
+            }
+            UIView.performWithoutAnimation { cell.transform = CGAffineTransform(translationX: 0, y: shift) }
+            frozenRows[rows[index].id] = cell.transform
+        }
+        let moves = Self.animations(of: collectionView.layer, on: "bounds.origin")
+        guard !moves.isEmpty, let seen = collectionView.layer.presentation()?.bounds.minY else { return }
+        for key in moves { collectionView.layer.removeAnimation(forKey: key) }
+        replacingOwnMove = true
+        UIView.performWithoutAnimation { setOffset(seen) }
+        replacingOwnMove = false
+    }
+
+    private static func animations(of layer: CALayer, on path: String) -> [String] {
+        (layer.animationKeys() ?? []).filter { (layer.animation(forKey: $0) as? CAPropertyAnimation)?.keyPath?.hasPrefix(path) == true }
+    }
+
     private func freezeRowMotion() {
         for (id, picture) in leavingRows where Self.stopTransformMotion(picture.view) {
             leavingMove += 1
@@ -3775,9 +3810,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// found none): a glide is told by the presentation differing from the view's own value, and
     /// a value set without animation is where it stops. True when one ran.
     static func stopTransformMotion(_ view: UIView) -> Bool {
-        let keyed = (view.layer.animationKeys() ?? []).filter { key in
-            (view.layer.animation(forKey: key) as? CAPropertyAnimation)?.keyPath?.hasPrefix("transform") == true
-        }
+        let keyed = animations(of: view.layer, on: "transform")
         let seen = view.layer.presentation()?.affineTransform() ?? view.transform
         guard !keyed.isEmpty || seen != view.transform else { return false }
         for key in keyed { view.layer.removeAnimation(forKey: key) }
@@ -3788,10 +3821,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
     /// Whether the view's transform is gliding: a keyed animation, or a presentation that is not
     /// yet where the view is going (tests).
     static func transformMoves(_ view: UIView) -> Bool {
-        let keyed = (view.layer.animationKeys() ?? []).contains { key in
-            (view.layer.animation(forKey: key) as? CAPropertyAnimation)?.keyPath?.hasPrefix("transform") == true
-        }
-        return keyed || (view.layer.presentation()?.affineTransform()).map { $0 != view.transform } == true
+        return !animations(of: view.layer, on: "transform").isEmpty || (view.layer.presentation()?.affineTransform()).map { $0 != view.transform } == true
     }
 
     private func thawRowMotion() {

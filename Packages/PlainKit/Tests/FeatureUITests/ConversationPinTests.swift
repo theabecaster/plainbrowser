@@ -1319,6 +1319,55 @@ import UIKit
         #expect(list.visibleCells.allSatisfy { $0.transform.isIdentity }, "the rows never went on to their places")
     }
 
+    /// "Sent" comes under the user's message and the chat glides up by its line, or the line leaves
+    /// their earlier message and the rows between close up; a finger comes down before they are
+    /// there: every row stops where the eye sees it, and the chat goes on to its end after the lift.
+    @Test(arguments: [false, true])
+    func aStillFingerStopsTheRowsAsSentGlidesIn(lineAbove: Bool) async throws {
+        try #require(UIView.areAnimationsEnabled && !UIAccessibility.isReduceMotionEnabled, "the line glides")
+        func own(_ number: Int, _ delivery: ChatDelivery) -> ChatMessage {
+            ChatMessage(
+                id: MessagesFixtureModel.id(71_200 + number), sender: me, isOwn: true, text: "On the bridge",
+                date: Date().addingTimeInterval(Double(number)), delivery: delivery
+            )
+        }
+        let past = history(40) + (lineAbove ? [own(1, .sent), incoming(2)] : [])
+        let screen = try await open(past + [own(3, .sending)])
+        let controller = screen.controller, list = screen.list
+        screen.window.layer.speed = 0.1
+        defer { screen.window.layer.speed = 1 }
+        /// Where each row on screen is drawn, and where it is going.
+        func tops(drawn: Bool) -> [ChatTimeline.RowID: CGFloat] {
+            let offset = drawn ? list.layer.presentation()?.bounds.minY ?? .nan : list.contentOffset.y
+            var places: [ChatTimeline.RowID: CGFloat] = [:]
+            for cell in list.visibleCells {
+                guard let index = list.indexPath(for: cell)?.item, controller.rows.indices.contains(index) else { continue }
+                places[controller.rows[index].id] = (drawn ? cell.layer.presentation()?.frame ?? cell.frame : cell.frame).minY - offset
+            }
+            return places
+        }
+        screen.model.replaceHistory(past + [own(3, .sent)], in: conversation)
+        try await settle(screen) {
+            let going = tops(drawn: false)
+            return $0.controller.rows.last?.footerText == MessagesWording.sent
+                && tops(drawn: true).contains { id, top in going[id].map { abs($0 - top) > 1 } ?? false }
+        }
+        let seen = tops(drawn: true)
+
+        controller.fingerDown()
+        let stopped = tops(drawn: false)
+        let jumps = seen.compactMap { id, top in stopped[id].map { abs($0 - top) } }
+        // The clock runs on between the two looks: a fraction of a point at a tenth of the speed.
+        #expect(!jumps.isEmpty && jumps.allSatisfy { $0 < 0.5 }, "rows moved as the finger came down: \(jumps)")
+        let layers = [list.layer] + list.visibleCells.map(\.layer)
+        let left = layers.flatMap { $0.animationKeys() ?? [] }.filter { key in ["bounds.origin", "transform"].contains { key.hasPrefix($0) } }
+        #expect(left.isEmpty, "rows went on under the still finger: \(left)")
+        controller.fingerUp()
+        landGlide(screen)
+        #expect(abs(list.contentOffset.y - (controller.layout.contentHeight - list.bounds.height)) < 0.6, "the chat never went on to its end")
+        #expect(controller.frozenRowsForTests.isEmpty)
+    }
+
     /// An arrival's rows are rising into place, a finger comes down to freeze them, and then
     /// starts dragging: the frozen cells must stay frozen with no new transform animation while
     /// the finger is down, and only settle once the finger lifts (Codex r1 on 41623e1c7:

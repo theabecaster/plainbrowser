@@ -21,6 +21,8 @@ T=${T:A}
 started_at() { print -r -- $(ps -o lstart= -p $1 2>/dev/null); }
 owner_start=$(started_at $$)
 print -r -- "$$ $owner_start" >$T/owner
+# The run that started this one for one of its tests (pid and start time): this one ends with it.
+parent=${PLAIN_REMOTE_TEST_PARENT:-}; unset PLAIN_REMOTE_TEST_PARENT
 [[ -n ${PLAIN_REMOTE_TEST_KEEP:-} ]] && : >$T/keep
 # A run killed outright (SIGKILL: no trap runs) leaves its folder. Removed here only when it is
 # surely one of these runs, surely over: its owner file names a pid whose process is gone or
@@ -65,6 +67,9 @@ trap 'exit 129' HUP
   # $$ is the test's own pid in a subshell too; its start time tells it from a reused pid.
   # Gone only when two looks a second apart agree, so one failed `ps` never ends a live run.
   while :; do
+    if [[ -n $parent && $(started_at ${parent%% *}) != ${parent#* } ]]; then
+      sleep 1; [[ $(started_at ${parent%% *}) == ${parent#* } ]] || { [[ $(started_at $$) == $owner_start ]] && kill $$; parent=""; }
+    fi
     [[ $(started_at $$) == $owner_start ]] && { sleep 1; continue; }
     sleep 1; [[ $(started_at $$) == $owner_start ]] || break
   done
@@ -668,7 +673,8 @@ test_dead_priority() {
   kill -KILL $(<$T/pid.dp)
   job n2 mac1
   free fake1 plain-sim-1.lock
-  check "another lane runs once the dead ticket runs out" wait_for "finished n2 && [[ \$(rc_of n2) == 0 ]]" 40
+  # Under the 2 minutes after which older copies take the mark itself for dead.
+  check "another lane runs once the dead ticket runs out" within "finished n2 && [[ \$(rc_of n2) == 0 ]]" 90
   check "the killed job never ran" eval '! started dp'
 }
 
@@ -1079,7 +1085,7 @@ test_owner_here() {
 }
 
 all=(chain owner_here first_ticket tickets signal_gate priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record undercount late_older late_older_whole checkout_order sim_cap sim_cap_old stale_build_note withdrawn build_backfill build_local client_gone client_silent wait_sync late_put hung_host stopped_waiter debris mark_age mix once killed_run linux actions)
-(( $# )) && all=($@)
+(( $# )) && all=(${(u)@})
 at_once=${PLAIN_REMOTE_TEST_JOBS:-12}
 [[ $at_once == <1-> ]] || { print -u2 "PLAIN_REMOTE_TEST_JOBS is a whole number"; exit 2; }
 if (( ${#all} == 1 || at_once == 1 )); then
@@ -1096,18 +1102,18 @@ else
   todo=(${(@)long:*all} ${(@)all:|long})
   while (( ${#todo} + ${#running} )); do
     while (( ${#todo} && ${#running} < at_once )); do
-      zsh $self $todo[1] >$T/result.$todo[1] 2>&1 &
+      PLAIN_REMOTE_TEST_PARENT="$$ $owner_start" zsh $self $todo[1] >$T/result.$todo[1] 2>&1 &
       p=$!; t=$todo[1]; running[$t]=$p; pids+=($p); shift todo
     done
     for t in ${(k)running}; do
       kill -0 $running[$t] 2>/dev/null && continue
-      wait $running[$t]; r=$?
-      unset "running[$t]"
-      # Its last line counts its checks. Without one the run died: a failure of its own.
-      last=$(tail -1 $T/result.$t)
+      p=$running[$t]; wait $p; r=$?
+      unset "running[$t]"; pids=(${pids:#$p})
+      # Its summary line counts its checks. Without one the run died: a failure of its own.
+      last=$(grep '^plain-remote tests: ' $T/result.$t | tail -1)
       if [[ $last =~ '^plain-remote tests: ([0-9]+)/([0-9]+) checks passed' ]]; then
         (( checks += match[2], fails += match[2] - match[1] ))
-        sed '$d' $T/result.$t
+        grep -v '^plain-remote tests: ' $T/result.$t
         (( r == 0 || match[1] < match[2] )) || bad "$t ended with $r"
       else cat $T/result.$t; bad "$t ran to its end (exit $r)"; fi
     done

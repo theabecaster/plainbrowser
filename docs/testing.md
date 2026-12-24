@@ -243,9 +243,8 @@ covering stalls before XCTest's execution time allowance starts. The default lim
 `scripts/test.sh` and 900 s in `scripts/matrix.sh`; set `PLAIN_XCODEBUILD_IDLE` (greater than each
 runner's maximum test allowance: 300 s for `test.sh`, 600 s for `matrix.sh`) to change it. GitHub's
 Macs have 1800 s (`.github/workflows/ci.yml`): compiling MessagesTests there is silent for 10
-minutes. A run
-stopped by the idle guard is a FAIL and is never retried. The retry run in `scripts/test.sh` is
-guarded too, a stopped warm-up in `scripts/matrix.sh` fails its row, and `scripts/check.sh`
+minutes. A run stopped by the idle guard is a FAIL and is never retried. The retry run in
+`scripts/test.sh` is guarded too, a stopped warm-up in `scripts/matrix.sh` fails its row, and `scripts/check.sh`
 forwards `PLAIN_XCODEBUILD_IDLE`.
 
 ## The switcher and the tabs menu in UI tests

@@ -22,7 +22,7 @@
 #                   no unchecked bridged-animation completion (scripts/lib/bridged_completion_lint.py),
 #                   Plain Team's retrieval gate (Go; in a lane only when tools/plain-friends or
 #                   docs/help changed, always with --merge and --all), and run the job queue's own tests (scripts/lib/plain-remote-test.zsh: fake
-#                   hosts, about 2 minutes)
+#                   hosts, about a minute)
 #   --status [rev]  whether rev (default HEAD) has a green tier-2 result; scripts/testflight.sh asks
 #
 # --merge also says when Plain Team's prompt, model or help changed: the smoke eval then runs on dev

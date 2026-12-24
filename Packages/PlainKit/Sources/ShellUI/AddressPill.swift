@@ -42,6 +42,8 @@ final class AddressPill: UIView {
         feather: FixedChoices.chromeGlowFeather, inset: FixedChoices.chromeGlowInset, opacity: FixedChoices.chromeGlowOpacity
     )
     private let hostLabel = HostLabel()
+    /// On the glass while it takes the new mode's tint (`coverWithMode`).
+    private weak var fieldCover: UIView?
     private let rim = FocusRim()
     /// Where the last tap landed, as a share of the width, until the field it opens takes it.
     private var touched: CGFloat?
@@ -476,6 +478,7 @@ final class AddressPill: UIView {
     private func placeGlass() {
         let drawn = drawnBounds.insetBy(dx: 0, dy: drawnInset)
         if glass.frame != drawn { glass.frame = drawn }
+        if let fieldCover, fieldCover.frame.size != drawn.size { fieldCover.frame = CGRect(origin: .zero, size: drawn.size) }
         // Framed in the same pass as the glass: a field bound to a hand-framed glass by
         // constraints lags a pass behind it, and a layout forced in between (the keyboard's) once
         // left its text off-centre for good.
@@ -2283,6 +2286,7 @@ final class AddressPill: UIView {
     /// dark (light text), the private mark before the host and in the field, and a dark keyboard
     /// that predicts and rewrites nothing (docs/decisions.md, "Private mode you can't miss").
     func setPrivate(_ isPrivate: Bool) {
+        fieldCover?.removeFromSuperview()
         let effect = UIGlassEffect(style: .regular)
         effect.tintColor = isPrivate ? Palette.privateGlassTint : Palette.glassTint
         effect.isInteractive = true
@@ -2323,6 +2327,29 @@ final class AddressPill: UIView {
         textField.keyboardAppearance = isPrivate ? .dark : .default
         applyPredictionTraits(lean: isPrivate || Self.leanFieldExperiment)
         if textField.isFirstResponder { textField.reloadInputViews() }
+    }
+
+    /// The field that opens with a change of mode has the new mode's color from its first frame: the
+    /// glass eases to its new tint on the way up, and until it had, the light app's pale field stood on
+    /// Pine, and the private one on paper. The color lies on the glass until the glass has it. Call after
+    /// `setPrivate`.
+    func coverWithMode() {
+        fieldCover?.removeFromSuperview()
+        let cover = UIView()
+        cover.backgroundColor = isPrivateTint ? Palette.pineDeep : Palette.fieldOnSheet
+        cover.cornerConfiguration = .capsule()
+        cover.isUserInteractionEnabled = false
+        fieldCover = cover
+        UIView.performWithoutAnimation {
+            glass.contentView.insertSubview(cover, at: 0)
+            placeGlass()
+        }
+        UIView.animate(withDuration: Motion.stepFadeOut, delay: Motion.modeCoverHold, options: .allowUserInteraction) {
+            cover.alpha = 0
+        } completion: { _ in
+            // cosmetic completion: it is clear by now.
+            cover.removeFromSuperview()
+        }
     }
 
     /// `-PlainPerfLeanField`, isolated test runs only: the field predicts, rewrites and
@@ -2832,7 +2859,10 @@ final class AddressPill: UIView {
     /// What the search sheet's progress moves and fades of the pill, for the render server
     /// (`RenderedMotion`).
     /// The glass's size is not among them (`playMorph`).
-    var movingLayers: [CALayer] { [layer, scrim.layer] + borderLayers + glass.contentView.subviews.map(\.layer) }
+    /// Nor is the color over it, which has the glass's (`coverWithMode`).
+    var movingLayers: [CALayer] {
+        [layer, scrim.layer] + borderLayers + glass.contentView.subviews.filter { $0 !== fieldCover }.map(\.layer)
+    }
     /// Those whose place and size follow the glass's (`RenderedMotion.play`).
     var borderLayers: [CALayer] { rim.movingLayers }
 

@@ -12,6 +12,8 @@ final class ModeFoldUIState {
     /// The mode is on its way into the bars: they keep the colours and the address of the mode left
     /// until the page's edge passes them, then change in one step (`settleModeChrome`).
     fileprivate(set) var holdsChrome = false
+    /// The search field opens with the change under way.
+    fileprivate(set) var fieldFollows = false
     /// The clock keeps its color until the edge passes it.
     fileprivate(set) var holdsClock = false
     /// Drawn over the system's own choice, which reads the color behind the clock and takes it off
@@ -43,6 +45,7 @@ extension BrowserViewController {
         modeFoldUI.folds = cover != nil && Motion.playsPaper
         modeFoldUI.holdsChrome = modeFoldUI.folds && !fieldFollows && !isEditingAddress
         modeFoldUI.holdsClock = false
+        modeFoldUI.fieldFollows = fieldFollows || isEditingAddress
         if cover == nil { endModeFold() }
         guard modeFoldUI.holdsChrome else { return dropHeldBars() }
         // Turned back before the edge reached the bars: they still show this mode's pictures.

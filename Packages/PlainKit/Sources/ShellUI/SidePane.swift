@@ -62,6 +62,9 @@ final class SidePaneController: UIViewController {
     private let header = UIView()
     private let content = UIView()
     private let separator = UIView()
+    /// Pine under an iPad's status bar in private (`setStatusGround`).
+    private let statusGround = UIView()
+    private lazy var statusGroundHeight = statusGround.heightAnchor.constraint(equalToConstant: 0)
     private var sections: [SidePaneSection: UIViewController & SidePaneContent] = [:]
     /// The header's top: on the top bar's row, or under it or the status items (set by the
     /// browser, `setHeaderPlacement`).
@@ -135,7 +138,10 @@ final class SidePaneController: UIViewController {
         expandButton.isHidden = true
         setExpandLook(takesOver: false)
 
-        for subview in [header, content, separator] as [UIView] {
+        statusGround.backgroundColor = Palette.privateBandGlassTint
+        statusGround.isUserInteractionEnabled = false
+        statusGround.alpha = 0
+        for subview in [header, content, separator, statusGround] as [UIView] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
         }
@@ -152,6 +158,10 @@ final class SidePaneController: UIViewController {
         headerLeading = header.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: SidePaneMetrics.margin)
         contentLeading = content.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: pixel)
         NSLayoutConstraint.activate([
+            statusGround.topAnchor.constraint(equalTo: view.topAnchor),
+            statusGround.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            statusGround.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            statusGroundHeight,
             separator.topAnchor.constraint(equalTo: view.topAnchor),
             separator.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             separator.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -316,6 +326,15 @@ final class SidePaneController: UIViewController {
     func setSeparatorHidden(_ hidden: Bool) {
         loadViewIfNeeded()
         if separator.isHidden != hidden { separator.isHidden = hidden }
+    }
+
+    /// The top band's Pine runs on over the pane, as high as the status bar
+    /// (`BrowserViewController.updateSidePaneStatusGround`).
+    func setStatusGround(height: CGFloat, shown: Bool) {
+        loadViewIfNeeded()
+        if statusGroundHeight.constant != height { statusGroundHeight.constant = height }
+        let alpha: CGFloat = shown ? 1 : 0
+        if statusGround.alpha != alpha { statusGround.alpha = alpha }
     }
 
     /// Messages' unread count on its segment (a red dot while it is not the section on screen).

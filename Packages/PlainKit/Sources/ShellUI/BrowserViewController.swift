@@ -1053,8 +1053,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     }
 
     /// Light over the private start screen, which is always drawn dark; otherwise the system's,
-    /// also where the side pane's paper is under the status items (`holdsStatusItems`).
+    /// also where the side pane's paper is under the status items (`holdsStatusItems`), or the
+    /// full window's Messages is.
     override public var preferredStatusBarStyle: UIStatusBarStyle {
+        guard !messagesUI.holdsClock else { return .default }
         let paneHoldsClock = sidePaneUI.holdsStatusItems && !isSidePanePutAway
         if let style = modeFoldUI.clockStyle, !paneHoldsClock, modeFoldUI.fold != nil || duo.topGeometry != nil {
             return style

@@ -10,7 +10,7 @@ import UIKit
 
 /// The clock's color after unlocking private tabs: from the moment the locked screen starts to leave,
 /// it is the color of the screen under it, never the locked screen's own.
-@MainActor @Suite(.serialized, .timeLimit(.minutes(2)))
+@MainActor @Suite(.serialized, .ownMessages, .timeLimit(.minutes(2)))
 struct PrivateClockTests {
     private typealias Walk = PrivateFlowWalkTests
 
@@ -48,6 +48,41 @@ struct PrivateClockTests {
         #expect(locked.preferredStatusBarStyle == .lightContent)
     }
 
+    /// Messages filling the window stands on its own paper: the clock is the system's from the moment its
+    /// edge reaches the clock, and light on the empty private screen again once it has left.
+    @Test(arguments: [false, true])
+    func messagesOverTheEmptyPrivateScreenHasItsOwnClock(reduceMotion: Bool) async throws {
+        let (model, service) = (MessagesEntry.debugModelOverride, MessagesEntry.service)
+        MessagesEntry.debugModelOverride = MessagesFixtureModel(.standard)
+        MessagesEntry.service = nil
+        defer {
+            MessagesEntry.debugModelOverride = model
+            MessagesEntry.service = service
+        }
+        let (browser, window) = try await Walk.makeHost(width: .phone, layout: .above)
+        defer { Walk.tearDown(browser, in: window) }
+        browser.openNewTab(private: true)
+        await Walk.rest(browser)
+        #expect(browser.preferredStatusBarStyle == .lightContent)
+        Motion.debugReducesMotion = reduceMotion
+        defer { Motion.debugReducesMotion = false }
+        for _ in 1...2 {
+            #expect(browser.setMessagesOpen(true, motion: .animated, cause: .user))
+            #expect(browser.preferredStatusBarStyle == .lightContent, "not before it is there")
+            await Self.messagesRests(in: browser)
+            #expect(browser.preferredStatusBarStyle == .default)
+            #expect(browser.setMessagesOpen(false, motion: .animated, cause: .user))
+            #expect(browser.preferredStatusBarStyle == .default, "not before it has left")
+            await Self.messagesRests(in: browser)
+            #expect(browser.preferredStatusBarStyle == .lightContent)
+        }
+        // At once, without a motion.
+        browser.setMessagesOpen(true, motion: .instant, cause: .user)
+        #expect(browser.preferredStatusBarStyle == .default)
+        browser.setMessagesOpen(false, motion: .instant, cause: .user)
+        #expect(browser.preferredStatusBarStyle == .lightContent)
+    }
+
     /// Reduce Motion: the locked screen is gone at once, and its clear window lets touches through
     /// until the system has seen the page.
     @Test func withReduceMotionTheClearWindowStaysAMoment() async throws {
@@ -62,6 +97,14 @@ struct PrivateClockTests {
         #expect(browser.privateLockUI.shield == nil && locked.shield.alpha == 0)
         #expect(!over.isHidden && !over.isUserInteractionEnabled)
         while !over.isHidden { await Task.yield() }
+    }
+
+    /// The slide is put at its end: a test's window without a screen gives it no frames. A fade ends by itself.
+    private static func messagesRests(in browser: BrowserViewController) async {
+        if browser.messagesUI.surfaceDriver.isRunning { return browser.messagesUI.surfaceDriver.complete() }
+        await withCheckedContinuation { continuation in
+            browser.messagesUI.afterSurfaceRest.append { continuation.resume() }
+        }
     }
 
     private static func makeHost(_ style: UIUserInterfaceStyle) async throws -> (BrowserViewController, UIWindow) {

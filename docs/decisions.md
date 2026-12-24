@@ -20900,14 +20900,19 @@ A chat opened many times stayed unread until Plain was opened again (owner, 2026
 ## A tab opens with its card's own face (2026-12-23, switcher-card-face)
 
 A card with no picture shows the site's icon, title and host. Picked, it turned into an empty white
-sheet for the zoom.
+sheet for the zoom, and a tab that had been asleep stayed white until its page drew.
 
 - **One face.** `SiteFaceView` draws it for the card and for the zoom, so the two cannot differ.
+- **Held until the page draws.** Over a page that was asleep, the face stays after the landing and
+  leaves at the page's first paint (`CardFaceHold`, built on the launch picture's `PictureHold`).
+  The page loads under it from the first moment: the face delays nothing.
+- **Never in the way.** The face goes at the first touch, and after `FixedChoices.cardFaceMaxHold`
+  for a page that never paints.
 - **The backdrop leaves late.** A tap set the backdrop's end value inside the zoom's spring, so the
   page showed through as a gray second copy. It has its own token now
   (`Motion.galleryBackdropLeave`).
 - Rejected: a snapshot of the card, which blurs when it grows to the page's size.
-- Open: a tab that was asleep still lands blank until its page draws (`docs/polish-backlog.md`).
+- Open: a split of two sleeping pages still lands blank (`docs/polish-backlog.md`).
 
 ## One circle for every button that turns on (2026-12-22, on-circle)
 

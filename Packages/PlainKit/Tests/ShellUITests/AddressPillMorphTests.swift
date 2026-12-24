@@ -5,9 +5,9 @@ import DesignSystem
 import Testing
 import UIKit
 
-/// The search sheet's morph scales the whole pill between the open field and the resting pill;
-/// its text and glyphs are drawn back at their own size (owner, 2026-12-07: after Go the URL
-/// "looks stretched weird for a slight second" on the inner screen upright).
+/// The search sheet's morph draws the pill's glass at its real size between the open field and the
+/// resting pill: nothing is scaled, so its text is never stretched (owner, 2026-12-07) and its ends
+/// are round at every step (owner, 2026-12-23: "then it settles and boom it gets rounded").
 @MainActor
 struct AddressPillMorphTests {
     private func pill(width: CGFloat) -> (AddressPill, UIWindow) {
@@ -24,13 +24,14 @@ struct AddressPillMorphTests {
     func theTextKeepsItsOwnSize(sx: CGFloat, sy: CGFloat) {
         let (pill, window) = pill(width: 600)
         let label = pill.hostLabelView
-        pill.transform = CGAffineTransform(scaleX: sx, y: sy)
         pill.setMorphScale(x: sx, y: sy, restWidth: 600 * sx)
         pill.layoutIfNeeded()
         let drawn = label.convert(label.bounds, to: window)
         #expect(abs(drawn.width - label.bounds.width) < 0.5, "no horizontal stretch at \(sx)")
         #expect(abs(drawn.height - label.bounds.height) < 0.5, "no vertical stretch at \(sy)")
-        let glass = pill.convert(pill.bounds, to: window)
+        let glass = pill.glassView.convert(pill.glassView.bounds, to: window)
+        #expect(abs(glass.width - 600 * sx) < 0.5 && abs(glass.minX - pill.frame.minX) < 0.5, "the glass has its size")
+        #expect(pill.transform == .identity, "and nothing is scaled")
         #expect(drawn.minX >= glass.minX - 0.5 && drawn.maxX <= glass.maxX + 0.5, "the host stays inside the scaled pill")
         let handle = pill.grabber.convert(pill.grabber.bounds, to: window)
         #expect(abs(handle.midX - glass.midX) < 0.5, "the handle stays in the middle")
@@ -40,9 +41,7 @@ struct AddressPillMorphTests {
 
     @Test func atRestNothingIsCounterScaled() {
         let (pill, _) = pill(width: 600)
-        pill.transform = CGAffineTransform(scaleX: 0.5, y: 1)
         pill.setMorphScale(x: 0.5, y: 1, restWidth: 300)
-        pill.transform = .identity
         pill.setMorphScale(x: 1, y: 1, restWidth: nil)
         pill.layoutIfNeeded()
         #expect(pill.hostLabelView.transform == .identity)
@@ -122,12 +121,42 @@ struct AddressPillMorphTests {
         #expect(reload.alpha == 1 && reload.isUserInteractionEnabled)
     }
 
-    @Test func theScaleMatchesTheTransform() {
+    /// The last step of a close and the pill at rest are the same drawing, in every layer of the
+    /// glass, the border and the ground: whatever differs there is seen as a jump.
+    @Test func theLastStepIsThePillAtRest() {
+        func looks(_ pill: AddressPill, in window: UIWindow) -> [String] {
+            func all(_ layer: CALayer) -> [CALayer] {
+                // Not what the glass keeps inside its shape layers: it is as large as it ever was, unseen.
+                "\(type(of: layer))".contains("SDFLayer") ? [layer] : [layer] + (layer.sublayers ?? []).flatMap(all)
+            }
+            func r(_ value: CGFloat) -> Double { (Double(value) * 10).rounded() / 10 + 0 }
+            func text(_ layer: CALayer, _ box: CGRect) -> String {
+                let frame = layer.convert(box, to: window.layer)
+                return "\(type(of: layer)) \(r(frame.minX)) \(r(frame.minY)) \(r(frame.width)) \(r(frame.height))"
+            }
+            // The field keeps the open one's width and is out of sight.
+            let glass = all(pill.glassView.layer).filter { layer in
+                !sequence(first: layer, next: \.superlayer).contains { $0 === pill.textField.layer }
+            }
+            let ground = pill.layer.sublayers?.first { $0.shadowPath != nil }
+            return glass.map { text($0, $0.bounds) } + pill.borderLayers.prefix(1).map { text($0, $0.bounds) }
+                + [ground.map { text($0, $0.shadowPath?.boundingBoxOfPath ?? .null) } ?? "no ground"]
+        }
+        let (moving, first) = pill(width: 700)
+        moving.setMorphScale(x: 300.0 / 700, y: 1, restWidth: 300, landing: true)
+        let (resting, second) = pill(width: 300)
+        let a = looks(moving, in: first), b = looks(resting, in: second)
+        #expect(a.count == b.count && a.count > 8)
+        for (step, rest) in zip(a, b) { #expect(step == rest, "\(step) is not \(rest)") }
+    }
+
+    @Test func theMoveScalesNothing() {
         let open = CGRect(x: 0, y: 0, width: 600, height: 44)
         let rest = CGRect(x: 100, y: 0, width: 300, height: 36)
         let scale = SearchSheetGeometry.scale(open: open, rest: rest, progress: 0.25)
         let transform = SearchSheetGeometry.transform(open: open, rest: rest, progress: 0.25)
-        #expect(abs(transform.a - scale.width) < 0.0001 && abs(transform.d - scale.height) < 0.0001)
+        #expect(transform.a == 1 && transform.d == 1, "a move only")
+        #expect(abs(scale.width - 0.625) < 0.0001)
         #expect(SearchSheetGeometry.scale(open: open, rest: rest, progress: 1) == CGSize(width: 1, height: 1))
     }
 }

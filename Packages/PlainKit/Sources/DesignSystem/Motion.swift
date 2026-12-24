@@ -24,6 +24,11 @@ public enum Motion {
     /// to 126 ms after it on an iPhone 14 Pro, where the sheet's first step used to show after 57 to
     /// 85 ms.
     public static let searchSheetLongestWait: TimeInterval = 0.012
+    /// The search field's border running from the finger to both ends (`FocusRim`). Its own time: the
+    /// field is most of the way in 100 ms, too soon to see where the border comes from.
+    public static let fieldBorder: TimeInterval = 0.42
+    /// `fieldBorder`'s curve: off at once, and slower as it arrives.
+    public static let fieldBorderCurve: (CGFloat, CGFloat, CGFloat, CGFloat) = (0.3, 0.4, 0.4, 1)
     /// Small state changes: a row highlight, an armed indicator.
     public static let quick = Animation.snappy(duration: 0.15)
     /// An option of the search field turning on or off (`FieldOptions`): its circle growing out of

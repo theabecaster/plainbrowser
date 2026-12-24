@@ -21024,13 +21024,16 @@ Owner: he likes the gradient border and wants it to animate in like the "nice pr
 borders". Three were filmed on iPhone 17 and both Duo screens, light, dark and private: a line drawn
 round the field, a soft bloom, and a glint running along the border.
 
-- **The bloom.** It comes out of the place touched, softly, to both ends, and is whole as the field
-  arrives. The drawn line's open gap catches the eye every time, and the glint is a hard white bar on
-  dark. This is seen many times a day, so the quiet one wins. No loop, no haptic, and at rest it is the
-  same plain stroke as before.
+- **The bloom.** It comes out of the place touched, softly, to both ends. The drawn line's open gap
+  catches the eye every time, and the glint is a hard white bar on dark. This is seen many times a day,
+  so the quiet one wins. No loop, no haptic, and at rest it is the same plain stroke as before.
+- **It runs in its own time, 0.42 s** (owner, 2026-12-23, on build b150: "I don't see the border doing
+  anything different"). Tied to the sheet it was whole in about 100 ms, before the eye found it. Now
+  it starts with the field and arrives after it. Typing waits for nothing.
+- **Closing, it fades and is gone half way.** Run backwards it left two short ticks at the finger's
+  place, and it was still drawn on the outline as that landed.
 - **It costs the opening nothing on the main thread.** The border is masked by a stretched one-row
-  picture made with the bar. `RenderedMotion` plays that mask with the sheet's own progress, so
-  closing runs it backwards from wherever it is. The mask is off at rest.
+  picture made with the bar, and the render server plays it. The mask is off at rest.
 - **Reduce Motion and Low Power:** the plain fade. **Increase Contrast:** the whole border at once.
 - **The words take turns.** The site's name goes, then the address comes; under a top bar the bar's
   buttons go, then Cancel comes. Before, the address jumped in before anything moved, and Cancel
@@ -21043,6 +21046,11 @@ round the field, a soft bloom, and a glint running along the border.
   at once, let the phone's "⚠ host" become "Not Secure — host" for a few pictures.
 - **One handle.** The bar's goes before the sheet's comes, and back. The two stood over each other.
 - **Reduce Motion really fades.** The crossfade also animated the sheet's move, so it still rode up.
+- **The glass has its real size at every step** (owner, 2026-12-23: "the corners look weird and then it
+  settles and boom it gets rounded nicely", on the open Duo and iPad). The pill was scaled between the
+  open field and the resting pill. Where the two differ much in width, the round ends were squeezed
+  into ovals and jumped round as the pill landed. The pill now only moves. `RenderedMotion` reads every
+  layer of the glass, the border and the ground at each step, so the render server still draws it all.
 
 ## Sending a photo or a video, smooth from Send to Delivered (2026-12-22, media-send-feel, part A)
 

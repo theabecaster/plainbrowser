@@ -85,21 +85,28 @@ extension PaneGateTests {
 
         // The border comes in with it, in the render server too.
         let rim = browser.pill.rimViewForTest
-        let grows = "plain.rendered.bounds"
+        let grows = FocusRim.growthKey
         if rim.entrance == .bloom { #expect(rim.veil.animation(forKey: grows) != nil) }
+        // The glass has its real size on the way, so its ends stay round: no scale anywhere.
+        for layer in browser.pill.movingLayers {
+            let steps = (layer.animation(forKey: key) as? CAKeyframeAnimation)?.values as? [NSValue] ?? []
+            #expect(steps.allSatisfy { $0.caTransform3DValue.m11 == 1 && $0.caTransform3DValue.m22 == 1 })
+        }
+        if rest.width != browser.sheetUI.open.width {
+            #expect(browser.pill.playsMorph)
+        }
 
         // Turned around: a new motion from where it is, to the resting pill.
         browser.applyEditingLayout(false, animated: true)
         #expect(browser.sheetUI.driver.target == 0)
         if rim.entrance == .bloom {
-            #expect(rim.veil.animation(forKey: grows) != nil, "it goes back the way it came")
-            #expect(rim.layer.mask === rim.veil, "and is seen through the veil until it has")
+            #expect(rim.layer.animation(forKey: "plain.rendered.opacity") != nil, "it fades with the field")
         }
         browser.sheetUI.driver.complete()
         #expect(!browser.sheetUI.isPlaying)
         #expect(!browser.sheetUI.isLaidOutOpen)
         #expect(browser.pill.transform == .identity)
-        #expect(browser.pill.layer.animation(forKey: key) == nil)
+        #expect(browser.pill.layer.animation(forKey: key) == nil && !browser.pill.playsMorph)
         #expect(rim.layer.mask == nil && rim.alpha == 0)
     }
 

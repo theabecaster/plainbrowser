@@ -188,6 +188,21 @@ public final class SpringDriver {
         lastTime = startTime
     }
 
+    /// The rest of the running spring from `start` (media time) for a UIKit animator, for a view whose
+    /// inside only UIKit can animate (a glass): the same spring, from the value and speed it has then.
+    /// Nil when nothing is left to move.
+    public func timing(from start: TimeInterval) -> (value: CGFloat, spring: UISpringTimingParameters)? {
+        guard isRunning else { return nil }
+        let time = springTime(at: start)
+        let value = origin + spring.value(target: target - origin, initialVelocity: initialVelocity, time: time)
+        let left = target - value
+        guard abs(left) > 0.001 else { return nil }
+        let speed = spring.velocity(target: target - origin, initialVelocity: initialVelocity, time: time) / left
+        return (value, UISpringTimingParameters(
+            duration: spring.duration, bounce: spring.bounce, initialVelocity: CGVector(dx: speed, dy: speed)
+        ))
+    }
+
     /// One point of the running spring: seconds from the time asked about, and the value then.
     public struct CurvePoint: Sendable {
         public let time: TimeInterval

@@ -3,23 +3,35 @@ import DesignSystem
 import UIKit
 
 /// The search field's gradient border (`Palette.focusRim`). As the field opens it comes out of the
-/// place the finger touched, softly, to both ends, and is whole as the field arrives; closing is
-/// the same backwards. It takes the sheet's own progress, so the render server plays it with the
-/// rest (`movingLayers`), and at rest it is a plain stroke with nothing over it.
+/// place the finger touched, softly, and runs to both ends in its own time (`Motion.fieldBorder`):
+/// the field is most of the way there before the eye finds the border. Closing, it fades with the
+/// field's first half, so it is never seen on the pill as it lands. The render server plays both,
+/// and at rest it is a plain stroke with nothing over it.
 final class FocusRim: UIView {
     /// How the border comes in.
     enum Entrance { case bloom, fade, atOnce }
 
     private let art = GradientView()
-    private let stroke = CAShapeLayer()
+    private let stroke = CALayer()
     /// What the border shows through on its way.
     private(set) var veil = CALayer()
     /// Where the finger touched, as a share of the field's width from its left.
     var origin: CGFloat = 0.5
     var colors: [CGColor] = [] { didSet { art.gradient.colors = colors } }
-    var movingLayers: [CALayer] { [layer, veil] }
+    /// The open field's width: how far the border runs, whatever size it is drawn at now.
+    var openWidth: CGFloat = 0
+    var movingLayers: [CALayer] { [layer, art.layer, stroke, veil] }
     private(set) var entrance = Entrance.bloom
     private var progress: CGFloat = 0
+    private var isMoving = false
+    /// The progress the field began to leave from: the border fades with it. Nil while it comes, or
+    /// stands.
+    private var leavesFrom: CGFloat?
+    /// The opening has been asked for and its motion has not begun.
+    private var growthWaits = false
+    private var growthStart: CFTimeInterval = 0
+    static let growthKey = "plain.rim.growth"
+    private var isGrowing: Bool { veil.animation(forKey: Self.growthKey) != nil }
 
     static let width: CGFloat = 2
     /// The veil's soft end: a third of a phone's field, so no end of the line is ever seen.
@@ -30,9 +42,8 @@ final class FocusRim: UIView {
         isUserInteractionEnabled = false
         art.gradient.startPoint = CGPoint(x: 0, y: 0.5)
         art.gradient.endPoint = CGPoint(x: 1, y: 0.5)
-        stroke.fillColor = nil
-        stroke.strokeColor = UIColor.black.cgColor
-        stroke.lineWidth = Self.width
+        stroke.borderColor = UIColor.black.cgColor
+        stroke.borderWidth = Self.width
         art.layer.mask = stroke
         addSubview(art)
         veil.contents = Self.veilPicture
@@ -63,8 +74,52 @@ final class FocusRim: UIView {
         highContrast ? .atOnce : plain ? .fade : .bloom
     }
 
-    /// `next`: 0 resting, 1 open. `moving`: a motion's ends are read or played, so the veil stays on
-    /// there too: a closing one is placed at 0 while its keyframes still draw the border.
+    /// The field starts to open, from rest or turned around: a border still seen comes back as it
+    /// went; one that is gone runs again from the finger.
+    func comes() {
+        if let from = leavesFrom, progress > 0, Self.leaving(progress, from: from) > 0 { return }
+        guard leavesFrom != nil || progress == 0 else { return }
+        leavesFrom = nil
+        growthWaits = true
+    }
+
+    /// The field starts to close, or a finger takes it, at `progress`.
+    func leaves(from progress: CGFloat) {
+        growthWaits = false
+        if leavesFrom == nil { leavesFrom = max(progress, 0.01) }
+    }
+
+    /// The border's opacity on the way out: gone half way.
+    static func leaving(_ progress: CGFloat, from: CGFloat) -> CGFloat {
+        min(max((progress / from - 0.5) / 0.4, 0), 1)
+    }
+
+    /// Runs the border from the finger to both ends, from `start` in media time. The render server
+    /// has it whole from here: typing, or a busy main thread, holds none of it up.
+    func grow(at start: CFTimeInterval) {
+        guard entrance == .bloom, growthWaits || (isGrowing && growthStart > CACurrentMediaTime()) else { return }
+        growthWaits = false
+        growthStart = start
+        let (x1, y1, x2, y2) = Motion.fieldBorderCurve
+        let growth = CABasicAnimation(keyPath: "bounds.size.width")
+        growth.fromValue = 0
+        growth.toValue = veil.bounds.width
+        growth.duration = Motion.fieldBorder
+        growth.timingFunction = CAMediaTimingFunction(controlPoints: Float(x1), Float(y1), Float(x2), Float(y2))
+        growth.beginTime = veil.convertTime(start, from: nil)
+        growth.fillMode = .backwards
+        growth.preferredFrameRateRange = SpringDriver.frameRateRange
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self] in
+            guard let self, !self.isGrowing else { return }
+            self.updateMask()
+        }
+        veil.add(growth, forKey: Self.growthKey)
+        updateMask()
+        CATransaction.commit()
+    }
+
+    /// `next`: 0 resting, 1 open. `moving`: a motion's ends are read or played, not a rest.
     func setProgress(_ next: CGFloat, moving: Bool) {
         let next = min(max(next, 0), 1)
         // Asked as it leaves either end, not at every step: a setting may change while it is open.
@@ -75,25 +130,32 @@ final class FocusRim: UIView {
             )
         }
         progress = next
+        isMoving = moving
+        if !moving, next == 1 { leavesFrom = nil }
+        if !moving, next == 0 {
+            leavesFrom = nil
+            veil.removeAnimation(forKey: Self.growthKey)
+        }
         switch entrance {
         case .fade: alpha = next
         // Whole in the first frames; it does not pop as the field lands closed.
         case .atOnce: alpha = min(1, next / 0.1)
-        case .bloom: alpha = next > 0 ? 1 : 0
+        case .bloom: alpha = leavesFrom.map { Self.leaving(next, from: $0) } ?? (next > 0 || moving ? 1 : 0)
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        if entrance == .bloom {
-            // Squared: the field is most of the way there in 100 ms, and the border would be
-            // whole before anyone saw where it came from.
-            let reach = next * next * (max(origin, 1 - origin) * bounds.width + Self.softEnd)
-            veil.bounds = CGRect(x: 0, y: 0, width: 2 * reach, height: bounds.height)
-            veil.position = CGPoint(x: origin * bounds.width, y: bounds.midY)
-        }
-        let mask = entrance == .bloom && (moving || (next > 0 && next < 1)) ? veil : nil
-        if layer.mask !== mask { layer.mask = mask }
+        // The veil stands whole over the open field; its growth is an animation of its own (`grow`).
+        let reach = max(origin, 1 - origin) * max(openWidth, bounds.width) + Self.softEnd
+        veil.bounds = CGRect(x: 0, y: 0, width: 2 * reach, height: max(veil.bounds.height, bounds.height))
+        veil.position = CGPoint(x: origin * bounds.width, y: bounds.midY)
+        updateMask()
         CATransaction.commit()
         drawStroke()
+    }
+
+    private func updateMask() {
+        let mask = entrance == .bloom && isGrowing ? veil : nil
+        if layer.mask !== mask { layer.mask = mask }
     }
 
     override func layoutSubviews() {
@@ -102,15 +164,15 @@ final class FocusRim: UIView {
     }
 
     /// The stroke follows the glass's size; drawn only while it shows (the focus), so the bar's
-    /// collapse, which never shows it, never draws it.
+    /// collapse, which never shows it, never draws it. A border of a layer, not a path: its ends
+    /// stay round at every size the render server draws between two steps.
     func drawStroke() {
-        guard alpha > 0, stroke.frame != bounds else { return }
-        let shape = bounds.insetBy(dx: Self.width / 2, dy: Self.width / 2)
+        guard alpha > 0 || isMoving, stroke.frame != bounds else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         art.frame = bounds
         stroke.frame = bounds
-        stroke.path = UIBezierPath(roundedRect: shape, cornerRadius: shape.height / 2).cgPath
+        stroke.cornerRadius = bounds.height / 2
         CATransaction.commit()
     }
 }

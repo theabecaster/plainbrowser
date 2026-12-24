@@ -232,6 +232,29 @@ final class PrivateStatusBarTests: XCTestCase {
         app.terminate()
     }
 
+    /// For a film: New Private Tab from a page and New Tab from private, first with the start screen's
+    /// relief pictures, then where there are none: no blank moment before the sheet in either.
+    func testCaptureNewTabsWithAndWithoutPictures() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let server = try startTestServer()
+        for arguments in [[], ["-PlainNoReliefPictures"]] {
+            let app = XCUIApplication.introSeen()
+            app.launchArguments += ["-PlainOpen", "http://" + server.address("/a")] + arguments
+            app.launch()
+            app.waitForPage("Page A")
+            // The start screen's pictures are made at idle.
+            pause(6)
+            for item in ["menu.newPrivateTab", "menu.newTab"] {
+                app.pickInTabsMenu(item)
+                XCTAssertTrue(app.textFields["searchField"].firstMatch.waitFor(timeout: 5))
+                pause(2.5)
+                app.closeSearchSheet()
+                pause(3)
+            }
+            app.terminate()
+        }
+    }
+
     /// For a film (`scripts/matrix.sh --record`): into private from a page and out of it, then Messages over
     /// the private start screen and away.
     func testCaptureInAndOutOfPrivate() throws {

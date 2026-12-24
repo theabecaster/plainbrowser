@@ -246,6 +246,8 @@ extension BrowserViewController {
             self.applyFocusProgress(progress)
         }, completion: finish)
         guard !held else { return }
+        // Turned around on its way down, by a new tab: no frame at rest is left to make its start screen on.
+        if target == 1 { ui.waitsForMaking = false }
         playSheetMotion()
         // On its way now, not at the end of this turn: the keyboard starts (or leaves) next, in
         // this same turn, and the motion would wait for it.

@@ -78,6 +78,9 @@ import UIKit
         let relief = try await Self.ready(view)
         #expect(relief.bytes > 500_000)
         #expect(relief.bytes < 3_000_000)
+        #expect(relief.isOnDisk, "they wait outside memory, so the background keeps them")
+        relief.drop()
+        #expect(!relief.isOnDisk)
     }
 
     /// The pictures belong to one look: another appearance or another place is another key.

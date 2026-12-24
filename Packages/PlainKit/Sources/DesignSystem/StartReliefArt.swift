@@ -90,11 +90,14 @@ package nonisolated enum StartReliefArt {
         package var frame: CGRect
         package var shade: CGImage
         package var sheen: CGImage
+        /// Their bytes lie in files (`onDisk`), outside Plain's memory.
+        package var areOnDisk: Bool
 
-        package init(frame: CGRect, shade: CGImage, sheen: CGImage) {
+        package init(frame: CGRect, shade: CGImage, sheen: CGImage, areOnDisk: Bool = false) {
             self.frame = frame
             self.shade = shade
             self.sheen = sheen
+            self.areOnDisk = areOnDisk
         }
 
         package var bytes: Int { shade.bytesPerRow * shade.height + sheen.bytesPerRow * sheen.height }
@@ -120,8 +123,8 @@ package nonisolated enum StartReliefArt {
             write(&shade, i, color: (kept - (1 - alpha)) * look.paper, alpha: alpha)
             let bright = min(over * look.sheenGain, 1)
             write(&sheen, i, color: look.sheen * bright, alpha: bright)
-        }), let shadeImage = image(shade, size.width, size.height), let sheenImage = image(sheen, size.width, size.height) else { return nil }
-        return Pictures(frame: size.frame, shade: shadeImage, sheen: sheenImage)
+        }), let dark = image(shade, size.width, size.height), let lit = image(sheen, size.width, size.height) else { return nil }
+        return Pictures(frame: size.frame, shade: dark.image, sheen: lit.image, areOnDisk: dark.isOnDisk && lit.isOnDisk)
     }
 
     /// What the light does to `part`, pixel by pixel: how far it turns away from the light, how far
@@ -286,14 +289,62 @@ package nonisolated enum StartReliefArt {
         bytes.withUnsafeMutableBufferPointer { write($0, index, color: color, alpha: alpha) }
     }
 
-    package static func image(_ bytes: [UInt8], _ width: Int, _ height: Int) -> CGImage? {
-        guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
-        return CGImage(
+    package static func image(_ bytes: [UInt8], _ width: Int, _ height: Int, in folder: String = NSTemporaryDirectory()) -> (image: CGImage, isOnDisk: Bool)? {
+        let file = onDisk(bytes, in: folder)
+        guard let provider = file ?? CGDataProvider(data: Data(bytes) as CFData), let image = CGImage(
             width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
             space: CGColorSpace(name: CGColorSpace.sRGB)!,
             // BGRA, premultiplied: what Core Animation takes without a copy.
             bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
             provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
-        )
+        ) else { return nil }
+        return (image, file != nil)
     }
+
+    /// The same bytes in a nameless file, read through memory: iOS may let these pages go and read
+    /// them back, so the pictures of both papers wait for their tab without counting as Plain's
+    /// memory (5 MB at 3x). The file loses its name before anything is written, so none is left behind
+    /// however Plain ends. Nil where it cannot be written (a full disk): then they stay in memory.
+    package static func onDisk(_ bytes: [UInt8], in folder: String = NSTemporaryDirectory()) -> CGDataProvider? {
+        guard !bytes.isEmpty else { return nil }
+        var name = Array((folder + "/relief.XXXXXX").utf8CString)
+        let file = mkstemp(&name)
+        guard file >= 0 else { return nil }
+        defer { close(file) }
+        guard unlink(name) == 0 else { return nil }
+        #if os(iOS)
+        // Class C, until the first unlock after a restart: a page read back while the phone is locked
+        // must never fail, that would end Plain. Set here, not left to the app's default, and read back.
+        let untilFirstUnlock: Int32 = 3
+        guard onSimulator || (fcntl(file, F_SETPROTECTIONCLASS, untilFirstUnlock) == 0 && fcntl(file, F_GETPROTECTIONCLASS) == untilFirstUnlock)
+        else { return nil }
+        #endif
+        let count = bytes.count
+        let whole = bytes.withUnsafeBytes { all in
+            var at = 0
+            while at < count {
+                let wrote = Darwin.write(file, all.baseAddress! + at, count - at)
+                if wrote < 0, errno == EINTR { continue }
+                guard wrote > 0 else { return false }
+                at += wrote
+            }
+            return true
+        }
+        // Every byte is written, zeros too, and on the disk before anything reads it back: a full disk is
+        // found here, never at a later read.
+        guard whole, fsync(file) == 0, let start = mmap(nil, count, PROT_READ, MAP_PRIVATE, file, 0), start != MAP_FAILED else { return nil }
+        guard let provider = CGDataProvider(dataInfo: nil, data: start, size: count, releaseData: { _, start, size in
+            munmap(UnsafeMutableRawPointer(mutating: start), size)
+        }) else {
+            munmap(start, count)
+            return nil
+        }
+        return provider
+    }
+
+    #if targetEnvironment(simulator)
+    private static let onSimulator = true
+    #else
+    private static let onSimulator = false
+    #endif
 }

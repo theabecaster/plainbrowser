@@ -126,6 +126,13 @@ final class StartRelief {
         return made
     }
 
+    /// Every picture there is, or is to be, lies outside Plain's memory: nothing to gain by letting go.
+    var isOnDisk: Bool {
+        making.isEmpty && !made.isEmpty && made.values.allSatisfy { $0.pictures.values.allSatisfy(\.areOnDisk) }
+            // The layers in place hold pictures too: one of these, or none.
+            && (key == nil || made.values.contains { $0.key == key })
+    }
+
     /// Lets the pictures go: a memory warning, the background. The live views stand at rest.
     func drop() {
         for own in making.values { own.task.cancel() }

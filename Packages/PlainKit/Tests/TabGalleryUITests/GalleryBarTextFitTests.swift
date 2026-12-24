@@ -46,6 +46,12 @@ struct GalleryBarTextFitTests {
                 Self.show(bar, Self.states[0], width: width)
                 bar.layoutIfNeeded()
                 let between = check.convert(check.bounds, to: bar).minX - plus.convert(plus.bounds, to: bar).maxX
+                // No larger than the page's bar draws its own.
+                let largest = UIImage.SymbolConfiguration(pointSize: 21, weight: .semibold, scale: .large)
+                for (view, name) in [(plus, "plus"), (check, "checkmark")] {
+                    let limit = try #require(UIImage(systemName: name, withConfiguration: largest)).size.width + 0.5
+                    #expect(view.bounds.width <= limit, "\(name) \(view.bounds.width) pt, at most \(limit), at \(category.rawValue)")
+                }
                 #expect(between >= Spacing.s, "\(between) pt between the two glyphs at \(category.rawValue)")
                 if bar.form.isCentered { #expect(abs(toggle.midX - bar.bounds.midX) < 0.01) }
                 for side in [bar.modeSwitch.privateSide, bar.modeSwitch.tabsSide] {

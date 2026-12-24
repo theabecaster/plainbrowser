@@ -21032,6 +21032,10 @@ again each time. Chosen by the lead from drawings of three layouts.
   middle, at one place in every state.
 - **The same on every screen.** The open Duo's and the iPad's switcher had the same moving row.
 - The three pieces are one glass container, drawn as one surface.
+- **The page moves first.** Three pieces of glass cost more to bring on screen than one: the opening
+  ended a frame later. The bar is clear as the zoom starts, so it is drawn from the page's first moved
+  frame on (`setControlsHeld`).
+- **8 pt between two pieces, at least,** and glyphs no larger than the page's bar draws them (21 pt).
 - Tests: `GalleryBarTextFitTests`; pictures of every state: `SwitcherBarCaptureTests`.
 
 ## The search field's border comes in from the finger (owner, 2026-12-22; field-focus-motion)

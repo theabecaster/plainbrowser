@@ -54,6 +54,15 @@ final class GalleryBottomBar: UIView {
     var trailingFrame: CGRect { trailing.glass.frame }
     /// The three pieces' glass is drawn as one surface; they stand too far apart to merge.
     private let container = Glass.makeContainer(spacing: 0)
+    /// Holds all the bar draws.
+    private let stage = UIView()
+    /// Not drawn yet: an opening switcher's page moves first (`TabGalleryTransition`). Bringing the
+    /// glass on screen costs the main thread some milliseconds, and in the frame that starts the
+    /// zoom the page waited for a bar that is still clear then.
+    var isHeld: Bool {
+        get { stage.isHidden }
+        set { if stage.isHidden != newValue { stage.isHidden = newValue } }
+    }
     /// Which of the optional controls show (the private toggle follows `showsPrivateButton`).
     private(set) var showsMenu = true
     private(set) var showsNewTab = true
@@ -71,26 +80,25 @@ final class GalleryBottomBar: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         for piece in [leading, middle, trailing] {
-            addSubview(piece.scrim)
+            stage.addSubview(piece.scrim)
             container.contentView.addSubview(piece.glass)
         }
-        addSubview(container)
+        stage.addSubview(container)
+        addSubview(stage)
         // The pill's cap (AddressPill): past it the bar would outgrow its room.
         maximumContentSizeCategory = .extraExtraExtraLarge
         addInteraction(UILargeContentViewerInteraction())
 
-        let symbols = UIImage.SymbolConfiguration(textStyle: .body, scale: .large)
-        let semibold = symbols.applying(UIImage.SymbolConfiguration(weight: .semibold))
-        menuButton.setImage(UIImage(systemName: "ellipsis", withConfiguration: symbols), for: .normal)
+        menuButton.setImage(UIImage(systemName: "ellipsis"), for: .normal)
         menuButton.accessibilityLabel = String(localized: "More")
         menuButton.accessibilityIdentifier = "galleryMenu"
 
-        newTabButton.setImage(UIImage(systemName: "plus", withConfiguration: semibold), for: .normal)
+        newTabButton.setImage(UIImage(systemName: "plus"), for: .normal)
         newTabButton.accessibilityLabel = String(localized: "New Tab")
         newTabButton.accessibilityIdentifier = "galleryNewTab"
 
         // The system's own Done: a check mark, still "Done" to VoiceOver and on a long press.
-        doneButton.setImage(UIImage(systemName: "checkmark", withConfiguration: semibold), for: .normal)
+        doneButton.setImage(UIImage(systemName: "checkmark"), for: .normal)
         doneButton.accessibilityLabel = String(localized: "Done")
         doneButton.accessibilityIdentifier = "galleryDone"
 
@@ -100,9 +108,6 @@ final class GalleryBottomBar: UIView {
         doneButton.tintColor = Palette.accentOnGlass
         for button in [menuButton, newTabButton, doneButton] {
             Pointer.highlight(button)
-            // Past it "+" and the check mark come close to each other and to the glass's edge; a long
-            // press shows them large.
-            button.maximumContentSizeCategory = .extraLarge
             button.showsLargeContentViewer = true
             button.largeContentTitle = button.accessibilityLabel
         }
@@ -112,6 +117,24 @@ final class GalleryBottomBar: UIView {
         trailing.glass.contentView.addSubview(doneButton)
         modeSwitch.isHidden = true
         middle.isHidden = true
+        applyGlyphSize()
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (bar: GalleryBottomBar, _) in bar.applyGlyphSize() }
+    }
+
+    private var glyphSize: CGFloat = 0
+
+    /// The glyphs grow with the text as far as the page's bar's do (`ButtonBar`): past it "+" and
+    /// the check mark meet; a long press shows them large. A size, not a text style: the style's
+    /// symbols grew past the bar's cap.
+    private func applyGlyphSize() {
+        let scaled = UIFontMetrics(forTextStyle: .body).scaledValue(for: 17, compatibleWith: traitCollection)
+        let size = min(max(scaled.rounded(), 17), 21)
+        guard size != glyphSize else { return }
+        glyphSize = size
+        let weights: [(UIButton, UIImage.SymbolWeight)] = [(menuButton, .regular), (newTabButton, .semibold), (doneButton, .semibold)]
+        for (button, weight) in weights {
+            button.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(pointSize: size, weight: weight, scale: .large), forImageIn: .normal)
+        }
     }
 
     /// Puts the optional controls in or out of the bar. Returns whether anything changed; the
@@ -297,6 +320,7 @@ final class GalleryBottomBar: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        stage.frame = bounds
         container.frame = bounds
         placePieces()
     }

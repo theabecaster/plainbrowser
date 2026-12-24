@@ -1480,6 +1480,10 @@ public final class TabGalleryViewController: UIViewController {
     /// card the page lands on stays where the run measured it.
     private var isTransitionLocked = false
 
+    public func setControlsHeld(_ held: Bool) {
+        bottomBar.isHeld = held
+    }
+
     public func setTransitionLock(_ locked: Bool) {
         isTransitionLocked = locked
         if scrollView.isScrollEnabled == locked { scrollView.isScrollEnabled = !locked }

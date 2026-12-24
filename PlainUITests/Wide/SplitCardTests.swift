@@ -210,4 +210,45 @@ final class SplitCardTests: XCTestCase {
         openSwitcher(app)
         wait("one split card") { app.buttons.matching(identifier: "closeSplit").count == 1 }
     }
+
+    /// A split of two sleeping pages (a relaunch left it off screen) opened from its card over a
+    /// slow network: each half shows its card's picture until its page answers, never an empty sheet.
+    func testASleepingSplitShowsItsPicturesUntilItsPagesAnswer() throws {
+        var app = try launch(pages: ["/c", "/launch-slow", "/launch-slow"], extra: ["-PlainTestStore", "-PlainResetStore"])
+        let tabs = stripTabs(app)
+        let pages = app.webViews.staticTexts.matching(identifier: "Launch Page")
+        wait("three tabs in the strip", timeout: 30) { tabs.count == 3 && pages.count == 1 }
+        tabs.element(boundBy: 0).tap()
+        wait("page C", timeout: 20) { self.heading(app, "C").exists && pages.count == 0 }
+        for index in [2, 1] {
+            tabs.element(boundBy: index).tap()
+            wait("page \(index) shows", timeout: 20) { pages.count == 1 }
+            // Its own page, not the last tab's on its way out: a later answer takes 5 s.
+            pause(6)
+        }
+        app.buttons["addressPill"].press(forDuration: 1.0)
+        let other = app.buttons["menu.otherPane"]
+        XCTAssertTrue(other.waitFor(timeout: 3))
+        other.tap()
+        wait("side by side", timeout: 10) { pages.count == 2 }
+        pause(1)
+        tabs.element(boundBy: 0).tap()
+        wait("page C alone", timeout: 10) { self.heading(app, "C").exists && pages.count == 0 }
+        pause(1.5)
+        app.terminate()
+
+        app = try launch(pages: [], extra: ["-PlainTestStore"])
+        if app.buttons["search.cancel"].waitFor(timeout: 3) { app.buttons["search.cancel"].tap() }
+        openSwitcher(app)
+        let half = card(app, "Plain Launch")
+        XCTAssertTrue(half.waitFor(timeout: 5), "the split's card")
+        attachEveryScreen("sleeping-split-1-card")
+        half.tap()
+        XCTAssertTrue(app.buttons["galleryDone"].waitForNonExistence(timeout: 5))
+        attachEveryScreen("sleeping-split-2-landed")
+        let after = app.webViews.staticTexts.matching(identifier: "Launch Page")
+        wait("both pages answered", timeout: 20) { after.count == 2 }
+        pause(1)
+        attachEveryScreen("sleeping-split-3-answered")
+    }
 }

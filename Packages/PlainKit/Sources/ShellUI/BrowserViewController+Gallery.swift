@@ -42,8 +42,12 @@ final class TabsUIState: Observable {
     var isLaunchDone = false
     /// The page ↔ card transition running now, if any.
     var galleryTransition: TabGalleryTransition?
-    /// The picked card's face over a page that has not drawn yet (`holdCardFace`).
-    var cardFace: CardFaceHold?
+    /// The picked card's face over a page that has not drawn yet (`holdCardFace`): one, or one for
+    /// each sleeping half of a split.
+    var cardFaces: [CardFaceHold] = []
+    var cardFace: CardFaceHold? { cardFaces.first }
+    /// How long a face may stay; a test that holds its page back gives itself longer.
+    var cardFaceMaxHold = FixedChoices.cardFaceMaxHold
     /// The even ground under the switcher's blur (`placeSwitcherGround`).
     var switcherGround: UIView?
     /// Bumped whenever a running transition is replaced or dropped, and at each showing, so a
@@ -564,7 +568,7 @@ extension BrowserViewController: GalleryHost {
         // A page still zooming lands at once, without its end; the new zoom starts from the gallery.
         dropGalleryTransition()
         // Asked before the tab is shown, which wakes it.
-        let wakes = isAsleep(id)
+        let sleeping = (session.tabs.split(of: id)?.tabs ?? [id]).filter(isAsleep)
         let tab = session.tabs.tab(id)
         // A card of the list the switcher shows: the pick that may move the window to its profile.
         if picked { showPicked(tab, pickingProfile: true) } else { show(tab, pickingProfile: true) }
@@ -575,7 +579,7 @@ extension BrowserViewController: GalleryHost {
         // A split card opens into the whole split: both pages grow from it together.
         if gallery.isSplitCard(id) { view.layoutIfNeeded() }
         let splitFrame = splitPageFrame(for: id, in: gallery)
-        if wakes, splitFrame == nil { holdCardFace(cardPicture(for: id, top: top), over: tab) }
+        holdCardFaces(of: sleeping) { cardPicture(for: $0, top: top, size: $1) }
         let transition = TabGalleryTransition(
             tabID: id, gallery: gallery, container: view,
             snapshot: splitFrame.map { splitCardPicture(frame: $0, top: top) } ?? cardPicture(for: id, top: top),

@@ -4,10 +4,10 @@
 # queue calls it, once the job holds a slot, so nothing waits in line on GitHub:
 #   ~/.claude/scripts/plain-remote.zsh actions <lane> '<command>'
 #
-# What goes up, in public: one commit with no parents and no person's name, of the tree this
-# checkout had committed when the job was queued (uncommitted changes NOT included), pushed to ci/queue/<lane>, and the command. The
-# command's output and exit status, build/test, build/check and build/*.log come back to
-# build/actions/<lane>/ here.
+# What goes up, in public: the command, and one commit with no parents and no person's name, of the
+# tree this checkout had committed when the job was queued (uncommitted changes NOT included), pushed
+# to ci/queue/<lane>. The command's output and exit status, build/test, build/check and build/*.log
+# come back to build/actions/<lane>/ here.
 # A passed run is deleted with its branch. A failed one is kept 2 days; the next job of any lane
 # deletes it after that, and whatever a client that was killed outright left behind.
 # Exit 75: nothing ran (GitHub started no Mac within 15 minutes, few API calls left, no answer).

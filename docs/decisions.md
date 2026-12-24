@@ -20905,10 +20905,10 @@ private start screen asked for a light clock and kept it, whatever came over it.
   status bar (`updateSidePaneStatusGround`). It is there before the pane first slides in, and
   so is the pane's header, private or not: they came down from the top edge during that slide. Not chosen: the system's own style, which reads each end's ground. It left the clock black on Pine in three of four pictures.
 - **The search field that opens with a change of mode has the new color from its first frame**
-  (`AddressPill.coverWithMode`). Its glass eases to the new tint in 0.15 s, and set at once it vanished on
-  the way up, so the light app's pale field stood on Pine for about 0.1 s, and the private one on paper.
-  The color lies on the glass until the glass has it. Not where the sheet waits for a new tab's start
-  screen (`newTabSheetDelay`): the glass has the tint long before the field moves.
+  (`AddressPill.coverWithMode`). Its glass keeps the old tint while it moves or fades in, up to 0.49 s on
+  film: the light app's pale field stood on Pine, and the private one on paper. Set at once, the glass
+  vanished on the way up. The color lies on the glass for 0.7 s (`Motion.modeCoverHold`), also on the pill
+  that waits for its sheet (`newTabSheetDelay`), which without it stood navy on paper as private closed.
 - Tests: `PrivateStatusBarTests`, `PrivateClockTests`.
 
 ## A chat on screen is read every time it opens (2026-12-23, unread-stuck)

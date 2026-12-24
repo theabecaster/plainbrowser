@@ -19,9 +19,6 @@ extension BrowserViewController {
         makeStartScreen(door)
         let opens = !isEditingAddress
         beginAddressEditing()
-        // The sheet comes later: the glass has the new mode's tint by then, and the pill that waits
-        // changes mode with the bar.
-        if sheetIsStillToCome { pill.dropModeCover() }
         // The fold has been felt, and is the only thing that is.
         if opens, modeFoldUI.fold != nil { tabsUI.start.sinksUnfelt() }
         // The field did not open (a surface covers the bar): the start screen is made all the same.

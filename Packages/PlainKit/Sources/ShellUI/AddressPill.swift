@@ -2344,18 +2344,12 @@ final class AddressPill: UIView {
             glass.contentView.insertSubview(cover, at: 0)
             placeGlass()
         }
-        UIView.animate(withDuration: Motion.stepFadeOut, delay: Motion.modeChangeDuration, options: .allowUserInteraction) {
+        UIView.animate(withDuration: Motion.stepFadeOut, delay: Motion.modeCoverHold, options: .allowUserInteraction) {
             cover.alpha = 0
         } completion: { _ in
             // cosmetic completion: it is clear by now.
             cover.removeFromSuperview()
         }
-    }
-
-    /// The field does not open yet: only the glass shows. In the turn of `coverWithMode`, so the color
-    /// is never seen.
-    func dropModeCover() {
-        fieldCover?.removeFromSuperview()
     }
 
     /// `-PlainPerfLeanField`, isolated test runs only: the field predicts, rewrites and

@@ -787,14 +787,15 @@ final class TestServer: @unchecked Sendable {
                 "<p>Paragraph \($0). A browser shows pages, and Plain promises nothing extra: the page gets the screen.</p>"
             }
             let css = "nav{position:fixed;top:160px;right:0;width:150px;background:#fff;padding:8px}"
-                + "nav>*{display:block;width:130px;height:40px;font-size:17px;margin:6px 0}iframe{border:0}"
+                + "nav>x-box{height:0;margin:0}nav>:not(x-box){display:block;width:130px;height:40px;font-size:17px;margin:6px 0}iframe{border:0}"
             let greedy = path == "/frameless-greedy"
                 ? "addEventListener('touchstart',(e)=>{if(scrollY>600)e.preventDefault()},{passive:false});" : ""
             return ("200 OK", styled("Frameless", css, """
                 <h1>Frameless Page</h1>
                 <nav><a href="http://127.0.0.1:\(port)/b">Elsewhere</a><button onclick="alert('Asked')">Ask</button>
+                <button onclick="inside.focus()">Component</button><x-box></x-box>
                 <iframe src="http://127.0.0.1:\(port)/frameless-field"></iframe><span id="taps">Taps 0</span></nav>
-                <script>let taps=0;document.addEventListener('click',()=>{document.getElementById('taps').textContent='Taps '+(++taps)});\(greedy)</script>
+                <script>const root=document.querySelector('x-box').attachShadow({mode:'closed'}),inside=document.createElement('p');inside.tabIndex=0;root.append(inside);let taps=0;document.addEventListener('click',()=>{document.getElementById('taps').textContent='Taps '+(++taps)});\(greedy)</script>
                 """ + paragraphs.joined()))
         case "/frameless-field":
             return ("200 OK", html("Field", "<input aria-label=\"Framed field\" style=\"width:100px;height:30px;font-size:17px\">"))

@@ -119,6 +119,9 @@ final class FramelessTests: XCTestCase {
         pause(0.5)
         edge(0.4).tap()
         XCTAssertTrue(waitUntil(timeout: 2) { self.barShows(app) }, "the first tap brings the bar back")
+        enter(app)
+        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        XCTAssertTrue(waitUntil(timeout: 2) { self.barShows(app) }, "and so does Escape")
     }
 
     /// The bars are back, with the site's own address, for another site, a question of the page's and a
@@ -133,17 +136,35 @@ final class FramelessTests: XCTestCase {
         shot("question")
         app.alerts.buttons["OK"].firstMatch.tap()
 
+        // The keys went into a component that shows nothing of its inside: it may be a field.
+        enter(app)
+        page.buttons["Component"].firstMatch.tap()
+        XCTAssertTrue(waitUntil(timeout: 3) { app.buttons["addressPill"].firstMatch.exists }, "a closed component brings the bar back")
+        page.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Taps'")).firstMatch.tap()
+
         enter(app)
         page.textFields["Framed field"].firstMatch.tap()
         XCTAssertTrue(waitUntil(timeout: 3) { app.buttons["addressPill"].firstMatch.exists }, "a field brings the bar back")
         shot("field")
-        page.staticTexts["Taps 1"].firstMatch.tap()
+        page.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Taps'")).firstMatch.tap()
 
         enter(app)
         page.links["Elsewhere"].firstMatch.tap()
         XCTAssertTrue(app.webViews.staticTexts["Page B"].waitFor(timeout: 5))
         XCTAssertTrue(barShows(app), "another site shows with its address")
         shot("elsewhere")
+        // Plain ended it, not the person: the icon comes back by itself, over the bar, at the page's top.
+        let icon = app.buttons["framelessButton"]
+        XCTAssertTrue(icon.waitFor(timeout: 3), "the icon comes back with the new page")
+        shot("again")
+        icon.tap()
+        XCTAssertTrue(waitUntil(timeout: 3) { !self.barShows(app) }, "and hides the bar from there")
+        pause(1.5)
+        shot("again-in")
+        tapEdge(app)
+        XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) }, "the bottom edge brings it back")
+        pause(0.5)
+        shot("again-back")
     }
 
     /// The way back is Plain's own: a page that takes every touch cannot hold it, and no page gets the

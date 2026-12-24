@@ -227,6 +227,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     private var showedIntro = false
     /// The browser was built (on launch, or when the intro finished).
     private(set) var browserShown = false
+    /// The browser's first screen is up (`onLaunchReady`): from then on only a full screen over it
+    /// takes its view out of the window.
+    private var browserIsUp = false
     weak var browser: BrowserViewController?
     /// A queued system command paired with the window's side-pane ticket taken when it was
     /// received (or nil on cold launch before a browser exists, backfilled when the browser becomes
@@ -436,6 +439,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             // Cold-launch commands received before a browser existed take their side-pane ticket at
             // the moment the browser becomes interactive, so a user pane choice before a queued
             // search drains drops only its pane effect (F3).
+            self?.browserIsUp = true
             self?.stampPendingCommandTickets()
             self?.openNewWindowRequest()
             self?.performPendingCommands()
@@ -614,10 +618,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         UpdateIntroAttempt.shared.commandArrived()
         IntroMusic.commandArrived()
         launchSplash?.end()
-        if let browser, browser.viewIfLoaded?.window != nil {
+        if let browser, !browser.isOutOfItsWindow {
             browser.receiveBrowserData(token: token)
         } else {
             pendingImportToken = token
+            if browserIsUp { return clearFullScreen() }
             if let windowScene = scene as? UIWindowScene, introWindow != nil {
                 introGivesWay()
                 showBrowser(in: windowScene)
@@ -641,8 +646,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         for command in commands {
             pendingCommands.append(PendingCommand(command: command, ticket: ticket))
         }
-        if browser?.viewIfLoaded?.window != nil {
+        if let browser, !browser.isOutOfItsWindow {
             performPendingCommands()
+            return
+        }
+        if browserIsUp {
+            clearFullScreen()
             return
         }
         guard let windowScene = scene as? UIWindowScene, introWindow != nil else { return }
@@ -668,6 +677,17 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
     }
 
+    /// Under a full screen (a camera, a scanner) nothing can open: it closes, and what waits goes
+    /// then. What waited was lost here until 2026-12-24.
+    @discardableResult
+    private func clearFullScreen() -> Bool {
+        browser?.clearScreen { [weak self] in
+            self?.performPendingCommands()
+            self?.performPendingImport()
+        }
+        return true
+    }
+
     private func performPendingImport() {
         guard let browser, let token = pendingImportToken else { return }
         pendingImportToken = nil
@@ -689,10 +709,16 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             switch pending.command {
             case .openChat(let conversationID, let messageID, let accountTag):
                 Signposts.signposter.emitEvent(Signposts.systemCommand, "\(pending.command.signpostName, privacy: .public)")
-                services.openMessagesFromLink(conversationID: conversationID, messageID: messageID, accountTag: accountTag, browser: browser, ticket: ticket)
+                browser.inOrder { [services] in
+                    services.openMessagesFromLink(
+                        conversationID: conversationID, messageID: messageID, accountTag: accountTag, browser: browser, ticket: ticket
+                    )
+                }
             case .openMessages:
                 Signposts.signposter.emitEvent(Signposts.systemCommand, "\(pending.command.signpostName, privacy: .public)")
-                services.openMessagesFromLink(conversationID: nil, messageID: nil, browser: browser, ticket: ticket)
+                browser.inOrder { [services] in
+                    services.openMessagesFromLink(conversationID: nil, messageID: nil, browser: browser, ticket: ticket)
+                }
             default:
                 browser.perform(pending.command, fromOutside: true, cause: .late(ticket, door: "system.command"))
             }
@@ -786,7 +812,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     /// Searches that waited for the saved engine go now, if the browser is up.
     private func addressBarIsReady() {
         addressBarReady = true
-        if browser?.viewIfLoaded?.window != nil { performPendingCommands() }
+        guard let browser, !pendingCommands.isEmpty else { return }
+        if !browser.isOutOfItsWindow { performPendingCommands() } else if browserIsUp { clearFullScreen() }
     }
 
     /// The system let the scene go (a window closed, or memory): its window stays in the app's

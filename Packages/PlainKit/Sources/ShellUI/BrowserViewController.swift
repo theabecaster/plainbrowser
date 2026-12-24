@@ -148,6 +148,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// they are (`+System`), using the side-pane ticket captured when the command arrived.
     var showTabsAwaitingSession = false
     var showTabsTicket: IntentGate.Ticket?
+    /// What commands from outside do once nothing covers the browser, in order (`+System`).
+    var waitingForClearScreen: [() -> Void] = []
     /// docs/state-rules.md for the state last applied (`updateButtons`), for hot paths such as
     /// pull to refresh that must not walk the tab list on every scroll callback.
     var rules = ControlRules(ChromeState())

@@ -42,9 +42,10 @@ import UIKit
         browser.queryChanged()
     }
 
-    /// The interval of a bounded poll: nothing reports that pictures or a motion are done.
+    /// The interval of a bounded poll: nothing reports that pictures or a motion are done. The pictures
+    /// are made at low priority, and in a Debug build beside other tests that takes many seconds.
     private static func until(_ what: String, line: Int = #line, _ done: () -> Bool) async throws {
-        for _ in 0..<250 where !done() { try await Task.sleep(for: .milliseconds(20)) }
+        for _ in 0..<1500 where !done() { try await Task.sleep(for: .milliseconds(20)) }
         try #require(done(), "line \(line): \(what)")
     }
 

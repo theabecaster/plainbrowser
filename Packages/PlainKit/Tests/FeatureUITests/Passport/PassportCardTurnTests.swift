@@ -10,16 +10,16 @@ import Testing
 @testable import FeatureUI
 import simd
 
-/// The splash's renderer is shared with the Passport card, and stays exactly as it was
-/// (docs/decisions.md, "Passport: the card turns as paper"): its shaders' sources are pinned to the
-/// bytes they had before the card shared them, so the splash's archive, look and cost cannot move.
+/// The splash's renderer is shared with the Passport card (docs/decisions.md, "Passport: the card
+/// turns as paper"): the splash's shader sources are pinned, so its archive, look and cost move only
+/// on purpose. Last moved 2026-12-23, when the dive took the paper's grain; the card has its own source.
 @Suite struct PaperMetalTests {
     private static func sha(_ s: String) -> String {
         SHA256.hash(data: Data(s.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     @Test func theSplashShadersAreUnchanged() {
-        #expect(Self.sha(splashShaderSource) == "b6899b04853a5438bc75443ba064f57ade26c00cd6512d970bfb82d0c299adc7")
+        #expect(Self.sha(splashShaderSource) == "10caf6a72c050d4a0ae5404d5f9c800da571376141aad389a49b499bcdcf98e3")
         #expect(Self.sha(splashFoldShaderSource) == "2b3ef96ea0a58b0b6d243da561ff9ddb99b13ab4fd5e6cb743013caae7c9ddb5")
     }
 

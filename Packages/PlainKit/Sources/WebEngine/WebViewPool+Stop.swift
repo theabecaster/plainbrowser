@@ -105,16 +105,27 @@ extension WebViewPool {
     /// other is shown, also when the web view never stopped saying it is loading (no KVO then).
     func loadStarted(_ slot: Slot, _ navigation: WKNavigation?) {
         if let wayOut = slot.stop.wayOut, wayOut === navigation { return slot.webView.stopLoading() }
-        guard slot.stop.isShown, let tab = slot.tab else { return }
+        guard let tab = slot.tab, !tab.showsPostFrame else { return }
         // Stop came before the load's own start: that start changes nothing the person sees.
-        if !slot.stop.isSuperseded {
+        if slot.stop.isShown, !slot.stop.isSuperseded {
             slot.webView.stopLoading()
             return stopAsked(in: tab)
         }
         slot.stop.ended()
-        guard !tab.showsPostFrame else { return }
         if let url = slot.webView.url { tab.set(\.url, url) }
         tab.set(\.isLoading, slot.webView.isLoading)
+    }
+
+    /// The page's process ended just as Stop was tapped on a tab that never had a page: it goes
+    /// back to Start, and nothing loads again. False: the crash is handled as any other.
+    func stoppedFirstPageDied(_ slot: Slot) -> Bool {
+        guard slot.stop.isShown, !slot.stop.isSuperseded, let tab = slot.tab, !tab.showsPostFrame,
+              slot.shownURL == nil, slot.webView.backForwardList.currentItem == nil else { return false }
+        navigationLeftProvisional(slot, nil)
+        slot.stop.ended()
+        tab.set(\.url, nil)
+        tab.set(\.isLoading, false)
+        return true
     }
 
     /// The load in flight committed or ended. One that committed as Stop was tapped is the tab's

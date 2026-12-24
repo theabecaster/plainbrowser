@@ -362,6 +362,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard let tab else { return }
         signposter.webViewWebContentProcessDidTerminate(webView)
+        if let pool, let slot = pool.slot(for: tab), pool.stoppedFirstPageDied(slot) { return }
         // WebKit may report no end for a navigation its process died under.
         if let slot = pool?.slot(for: tab) { pool?.navigationLeftProvisional(slot, nil) }
         pool?.webContentProcessDidTerminate(tab)

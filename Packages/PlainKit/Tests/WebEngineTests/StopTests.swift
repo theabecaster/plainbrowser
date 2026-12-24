@@ -199,6 +199,30 @@ struct StopTests {
         try await waitUntil("stopped") { !tab.isLoading && tab.url == harness.server.url("/field") }
     }
 
+    /// The very first page's process dies as Stop is tapped: back to Start, nothing loads again.
+    @Test func aFirstPageThatDiesUnderStopGoesBackToStart() async throws {
+        let harness = try await Self.harness()
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        tab.load(harness.server.url("/slow"))
+        try await waitUntil("asked for") {
+            Self.count("/slow", harness) == 1 && harness.pool.slot(for: tab)?.isNavigationProvisional == true
+        }
+        let webView = try #require(harness.pool.existingWebView(for: tab))
+        let own = webView.value(forKey: "_webProcessIdentifier") as? Int32 ?? 0
+        try #require(own > 0)
+        #expect(Darwin.kill(own, SIGKILL) == 0)
+        tab.stopLoading()
+        #expect(!tab.isLoading)
+        let end = ContinuousClock.now + EngineChoices.stopSettle * 2
+        try await waitUntil("some time later") { ContinuousClock.now > end }
+        #expect(tab.url == nil && !tab.isLoading && tab.loadError == nil)
+        #expect(Self.count("/slow", harness) == 1)
+        try await harness.load("/b", in: tab)
+        #expect(tab.title == "B")
+    }
+
     /// The page moved within itself just before: Stop goes back to where it was, not to before.
     @Test func aStopGoesBackToThePagesOwnMove() async throws {
         let harness = try await Self.harness()

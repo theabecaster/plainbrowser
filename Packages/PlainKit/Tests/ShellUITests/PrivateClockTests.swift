@@ -48,6 +48,31 @@ struct PrivateClockTests {
         #expect(locked.preferredStatusBarStyle == .lightContent)
     }
 
+    /// Messages filling the window stands on its own paper: the clock is the system's from the moment its
+    /// edge reaches the clock, and light on the empty private screen again once it has left.
+    @Test(arguments: [false, true])
+    func messagesOverTheEmptyPrivateScreenHasItsOwnClock(reduceMotion: Bool) async throws {
+        let (browser, window) = try await Walk.makeHost(width: .phone, layout: .above)
+        defer { Walk.tearDown(browser, in: window) }
+        browser.openNewTab(private: true)
+        await Walk.rest(browser)
+        #expect(browser.preferredStatusBarStyle == .lightContent)
+        Motion.debugReducesMotion = reduceMotion
+        defer { Motion.debugReducesMotion = false }
+        for _ in 1...2 {
+            #expect(browser.setMessagesOpen(true, motion: .animated, cause: .user))
+            if !reduceMotion { #expect(browser.preferredStatusBarStyle == .lightContent, "not before it is there") }
+            while browser.preferredStatusBarStyle != .default { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(browser.setMessagesOpen(false, motion: .animated, cause: .user))
+            while browser.preferredStatusBarStyle != .lightContent { try await Task.sleep(for: .milliseconds(10)) }
+        }
+        // At once, without a motion.
+        browser.setMessagesOpen(true, motion: .instant, cause: .user)
+        #expect(browser.preferredStatusBarStyle == .default)
+        browser.setMessagesOpen(false, motion: .instant, cause: .user)
+        #expect(browser.preferredStatusBarStyle == .lightContent)
+    }
+
     /// Reduce Motion: the locked screen is gone at once, and its clear window lets touches through
     /// until the system has seen the page.
     @Test func withReduceMotionTheClearWindowStaysAMoment() async throws {

@@ -1,0 +1,155 @@
+import XCTest
+
+/// The clock and battery over a private window are read on whatever covers it: Messages' paper in the
+/// light app had them white, the private start screen's own color (2026-12-24).
+@MainActor
+final class PrivateStatusBarTests: XCTestCase {
+    /// Every surface that can cover a private window, then the window again, on the start screen and on a
+    /// page. A Duo keeps its clock elsewhere: its pictures are looked at.
+    func testTheClockReadsOnWhatCoversPrivate() throws {
+        continueAfterFailure = true
+        executionTimeAllowance = 400
+        let server = try startTestServer()
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "media", "-PlainPrivate", "-PlainNoLaunchSearch"]
+        app.launch()
+        XCTAssertTrue(app.waitForFirstScreen(timeout: 15))
+        let field = app.textFields["searchField"].firstMatch
+        if field.waitFor(timeout: 3), field.hasKeyboardFocus { app.closeSearchSheet() }
+        pause(1.5)
+        check("01-start", app)
+
+        messages(app).tap()
+        let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN {'messages.pinned', 'messages.row'}")).firstMatch
+        XCTAssertTrue(row.waitFor(timeout: 20))
+        pause(1.5)
+        check("02-messages", app)
+        row.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["chat.messages"].firstMatch.waitFor(timeout: 10))
+        pause(1.5)
+        check("03-chat", app)
+        leaveMessages(app)
+        pause(1.5)
+        check("04-start-again", app)
+
+        openMore(app)
+        check("05-more", app)
+        app.buttons["menu.settings"].firstMatch.tap()
+        XCTAssertTrue(app.otherElements["settingsSheet"].waitFor(timeout: 5))
+        pause(1.2)
+        check("06-settings", app)
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(app.otherElements["settingsSheet"].waitForNonExistence(timeout: 5))
+        app.closePageSheet()
+        pause(1.2)
+
+        app.openSwitcher()
+        pause(1.2)
+        check("07-switcher-private", app)
+        app.buttons["galleryRegular"].firstMatch.tap()
+        pause(1.2)
+        check("08-switcher-regular", app)
+        app.buttons["galleryPrivate"].firstMatch.tap()
+        pause(1)
+        app.buttons["galleryDone"].firstMatch.tap()
+        pause(1.2)
+        check("09-start-after-switcher", app)
+
+        app.submit("http://" + server.address("/article"))
+        pause(2.5)
+        check("10-page", app)
+        messages(app).tap()
+        pause(2)
+        check("11-messages-over-page", app)
+        leaveMessages(app)
+        pause(1.5)
+        openMore(app)
+        let reader = app.buttons["menu.reader"].firstMatch
+        if reader.waitFor(timeout: 3) {
+            reader.tap()
+            pause(2)
+            check("12-reader", app)
+        }
+        app.terminate()
+    }
+
+    private func messages(_ app: XCUIApplication) -> XCUIElement {
+        let button = app.buttons["bar.messages"].firstMatch
+        XCTAssertTrue(button.waitFor(timeout: 10), "Messages is on the bar")
+        return button
+    }
+
+    /// Done where Messages fills the window, its button in a bar that stays beside it.
+    private func leaveMessages(_ app: XCUIApplication) {
+        let back = app.buttons["chat.back"].firstMatch, done = app.buttons["messages.done"].firstMatch
+        if !(done.exists && done.isHittable), back.exists, back.isHittable {
+            back.tap()
+            pause(1)
+        }
+        if done.exists, done.isHittable { done.tap() } else { messages(app).tap() }
+    }
+
+    private func openMore(_ app: XCUIApplication) {
+        app.buttons["more"].firstMatch.tap()
+        let settings = app.buttons["menu.settings"].firstMatch
+        XCTAssertTrue(settings.waitFor(timeout: 5))
+        _ = settings.waitForStableFrame()
+        pause(0.8)
+    }
+
+    private func check(_ name: String, _ app: XCUIApplication) {
+        attachShowingScreen("private-clock-\(name)")
+        guard !isDuoDevice else { return }
+        XCTAssertTrue(waitUntil(timeout: 4) { Self.clockContrast(app) > 0.5 }, "\(name): the clock reads on what is behind it")
+    }
+
+    /// How far the clock's ink stands from its ground, 0 to 1: the top leading corner of an iPhone or iPad.
+    private static func clockContrast(_ app: XCUIApplication) -> Double {
+        guard let image = XCUIScreen.main.screenshot().image.cgImage else { return 0 }
+        let width = app.windows.firstMatch.frame.width
+        guard width > 0 else { return 0 }
+        let scale = CGFloat(image.width) / width
+        let clock = width > 600 ? CGRect(x: 14, y: 5, width: 60, height: 16) : CGRect(x: 36, y: 16, width: 70, height: 30)
+        guard let cut = image.cropping(to: clock.applying(CGAffineTransform(scaleX: scale, y: scale)).integral) else { return 0 }
+        var bytes = [UInt8](repeating: 0, count: cut.width * cut.height)
+        CGContext(
+            data: &bytes, width: cut.width, height: cut.height, bitsPerComponent: 8, bytesPerRow: cut.width,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue
+        )?.draw(cut, in: CGRect(x: 0, y: 0, width: cut.width, height: cut.height))
+        let sorted = bytes.sorted()
+        guard let first = sorted.first, let last = sorted.last else { return 0 }
+        let ground = Double(sorted[sorted.count / 2])
+        return max(Double(last) - ground, ground - Double(first)) / 255
+    }
+
+    /// For a film (`scripts/matrix.sh --record`): into private from a page and out of it, then Messages over
+    /// the private start screen and away.
+    func testCaptureInAndOutOfPrivate() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["PLAIN_CAPTURE"] == "1", "capture runs on request only")
+        let server = try startTestServer()
+        let app = XCUIApplication.introSeen()
+        app.launchArguments += ["-PlainMessagesDesign", "empty", "-PlainOpen", "http://" + server.address("/a")]
+        app.launch()
+        app.waitForPage("Page A")
+        pause(2)
+        for _ in 1...2 {
+            app.pickInTabsMenu("menu.newPrivateTab")
+            XCTAssertTrue(app.textFields["searchField"].firstMatch.waitFor(timeout: 5))
+            pause(2)
+            app.closeSearchSheet()
+            pause(1.5)
+            messages(app).tap()
+            pause(2)
+            leaveMessages(app)
+            pause(2)
+            app.buttons["more"].firstMatch.tap()
+            let leave = app.buttons["more.leavePrivate"].firstMatch
+            XCTAssertTrue(leave.waitFor(timeout: 5) && leave.waitForStableFrame())
+            leave.tap()
+            pause(2.5)
+            app.closeSearchSheet()
+            pause(1.5)
+        }
+        app.terminate()
+    }
+}

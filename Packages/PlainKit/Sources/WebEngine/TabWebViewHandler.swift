@@ -184,6 +184,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         if response.isForMainFrame, decision == .allow, let tab, let slot = pool?.slot(for: tab) {
             slot.pendingNavigationIsPDF = NavigationRules.isPDF(mimeType: response.response.mimeType)
         }
+        if response.isForMainFrame, decision == .allow, let tab { pool?.onPageArriving?(tab, response.response.url) }
         switch decision {
         case .allow: decisionHandler(.allow)
         case .download:
@@ -221,6 +222,10 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         pool?.downloads.adopt(download, from: tab, isPrivate: isPrivate, privateSession: privateSession, in: pool)
     }
 
+    func fieldFocusChanged(_ focused: Bool) {
+        if let tab { pool?.onFieldFocus?(tab, focused) }
+    }
+
     // MARK: - Navigation progress
 
     /// The warm web view's own empty page, not the tab's (`Slot.warmUpNavigation`): its callbacks
@@ -244,6 +249,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         if isWarmUp(navigation) { return }
         signposter.webView(webView, didCommit: navigation)
+        if let tab { pool?.onPageArriving?(tab, webView.url) }
         if let tab, let pool, let slot = pool.slot(for: tab) {
             // A page of the tab's is in: the warm-up page is gone, whether or not WebKit says so,
             // and the address the URL observer held back while it was (`about:blank`) is the tab's.

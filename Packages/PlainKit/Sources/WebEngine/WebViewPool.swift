@@ -142,6 +142,11 @@ public final class WebViewPool {
     let translator: (any PageTranslator)?
     /// A translation failed after it started (the page is back to its own text): the shell says so.
     public var onTranslationFailed: ((Tab) -> Void)?
+    /// A field in one of the tab's frames took the keys (true) or lost them.
+    public var onFieldFocus: ((Tab, Bool) -> Void)?
+    /// The tab's page is about to be the one at `url`: its answer is in, after every redirect, or it
+    /// commits. Called before anything of it is drawn.
+    public var onPageArriving: ((Tab, URL?) -> Void)?
     /// False without the web-browser entitlement (Plain Dev: Apple granted it to the TestFlight
     /// app's id only, 2026-12-02): pages then get `SignInScripts`' passkey fallback
     /// (`FixedChoices.passkeysEnabled`).
@@ -3111,7 +3116,12 @@ extension WebViewPool {
                 if let press = message.body as? [String: Any], let time = press["at"] as? Double {
                     slot?.receiveSubframePress(at: time, imageSource: press["src"] as? String, link: press["href"] as? String)
                 }
-                if message.body as? String == "typed" { slot?.contentMode.subframeTyped = true }
+                switch message.body as? String {
+                case "typed": slot?.contentMode.subframeTyped = true
+                case "field": slot?.handler.fieldFocusChanged(true)
+                case "noField": slot?.handler.fieldFocusChanged(false)
+                default: break
+                }
                 return
             }
             if message.name == UserScripts.blockedLoadsHandlerName {

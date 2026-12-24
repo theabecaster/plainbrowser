@@ -104,7 +104,7 @@ enum UserScripts {
     /// an iframe): the time, and the pressed image's address and enclosing link when the finger is
     /// on one, so the link menu offers Save Image and Copy Image there too. The menu ignores a
     /// main-frame press older than that. Every frame, the main one included, also says once that
-    /// someone typed in it.
+    /// someone typed in it, and when a field in it takes or loses the keys.
     static func subframePressSource(allowsSynthetic: Bool) -> String {
         """
         (() => {
@@ -118,6 +118,22 @@ enum UserScripts {
           };
           addEventListener('input', () => { if (!typed) { typed = true; tell(); } }, { passive: true, capture: true });
           addEventListener('pageshow', (e) => { if (e.persisted && typed) tell(); });
+          // A field took the keys, or lost them, in any frame: the shell shows the site's address
+          // before anything is typed (frameless mode). The keyboard's own notices do not come with a
+          // hardware keyboard.
+          const takesText = (e) => {
+            const el = e.composedPath ? e.composedPath()[0] : e.target;
+            if (!el || el.nodeType !== 1) return false;
+            if (el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
+            return el.tagName === 'INPUT'
+              && !['button', 'submit', 'reset', 'image', 'checkbox', 'radio', 'range', 'color', 'file'].includes(el.type);
+          };
+          const tellFocus = (word) => (e) => {
+            if (!takesText(e)) return;
+            try { webkit.messageHandlers.\(subframePressHandlerName).postMessage(word); } catch (err) {}
+          };
+          addEventListener('focusin', tellFocus('field'), { passive: true, capture: true });
+          addEventListener('focusout', tellFocus('noField'), { passive: true, capture: true });
           if (window === window.top) return;
           let last = 0;
           addEventListener('pointerdown', (event) => {

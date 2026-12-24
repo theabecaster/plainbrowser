@@ -859,7 +859,12 @@ extension BrowserViewController {
                 withDuration: Motion.crossfadeDuration, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]
             ) {
                 if chromeFollows { self.setChromeGalleryProgress(target) }
-                self.setMessagesHoldsClock(wanted)
+            }
+            // The clock turns once, halfway, when what comes is most of what shows.
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(Motion.crossfadeDuration / 2))
+                guard let self, messagesUI.surfaceGeneration == generation else { return }
+                UIView.animate(withDuration: Motion.crossfadeDuration / 2) { self.setMessagesHoldsClock(wanted) }
             }
             CATransaction.commit()
             return
@@ -947,6 +952,7 @@ extension BrowserViewController {
         Self.offsetMessagesSurface(surface.view, by: 0)
         surface.view.alpha = 1
         surface.view.isHidden = !state.surfaceTarget
+        setMessagesHoldsClock(state.surfaceTarget)
         layoutMessagesSurface()
         UIAccessibility.post(notification: .screenChanged, argument: state.surfaceTarget ? surface.view : nil)
         runAfterSurfaceRest()

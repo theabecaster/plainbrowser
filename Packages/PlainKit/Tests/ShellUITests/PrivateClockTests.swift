@@ -61,10 +61,11 @@ struct PrivateClockTests {
         defer { Motion.debugReducesMotion = false }
         for _ in 1...2 {
             #expect(browser.setMessagesOpen(true, motion: .animated, cause: .user))
-            if !reduceMotion { #expect(browser.preferredStatusBarStyle == .lightContent, "not before it is there") }
-            while browser.preferredStatusBarStyle != .default { await Task.yield() }
+            #expect(browser.preferredStatusBarStyle == .lightContent, "not before it is there")
+            await Self.waitFor(.default, in: browser)
             #expect(browser.setMessagesOpen(false, motion: .animated, cause: .user))
-            while browser.preferredStatusBarStyle != .lightContent { await Task.yield() }
+            #expect(browser.preferredStatusBarStyle == .default, "not before it has left")
+            await Self.waitFor(.lightContent, in: browser)
         }
         // At once, without a motion.
         browser.setMessagesOpen(true, motion: .instant, cause: .user)
@@ -87,6 +88,12 @@ struct PrivateClockTests {
         #expect(browser.privateLockUI.shield == nil && locked.shield.alpha == 0)
         #expect(!over.isHidden && !over.isUserInteractionEnabled)
         while !over.isHidden { await Task.yield() }
+    }
+
+    private static func waitFor(_ style: UIStatusBarStyle, in browser: BrowserViewController) async {
+        let end = ContinuousClock.now + .seconds(20)
+        while browser.preferredStatusBarStyle != style, ContinuousClock.now < end { await Task.yield() }
+        #expect(browser.preferredStatusBarStyle == style)
     }
 
     private static func makeHost(_ style: UIUserInterfaceStyle) async throws -> (BrowserViewController, UIWindow) {

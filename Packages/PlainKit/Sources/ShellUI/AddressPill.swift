@@ -2818,9 +2818,10 @@ final class AddressPill: UIView {
     /// `held`: a finger has it, and may take it to either end and back.
     func borderLeaves(from progress: CGFloat, held: Bool = false) { rim.leaves(from: progress, held: held) }
     /// The opening is on its way from `start`, in media time.
-    /// Its glass has not begun yet: then it begins with the glass.
-    func growBorder(at start: CFTimeInterval) {
-        let drawn = glassStart
+    /// Its glass has not begun yet: then it begins with the glass. `withGlass` false: the glass's
+    /// start is not known before the coming commit; asked again after it, the border takes it.
+    func growBorder(at start: CFTimeInterval, withGlass: Bool = true) {
+        let drawn = withGlass ? glassStart : nil
         rim.grow(at: drawn.flatMap { $0 == 0 ? nil : $0 } ?? start, atCommit: drawn == 0)
     }
 

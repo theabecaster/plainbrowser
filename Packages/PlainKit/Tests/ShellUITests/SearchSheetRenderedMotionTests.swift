@@ -220,8 +220,22 @@ extension PaneGateTests {
         browser.applyEditingLayout(true, animated: true)
         browser.focusUI.microphoneWaits = true
         #expect(ui.driver.isHeld)
+        // The start is committed once on the way, to learn when the glass begins: the border may not
+        // show whole in that picture.
+        let rim = browser.pill.rimViewForTest
+        let probe = CommitProbe(frame: .zero)
+        var commits = 0, whole = 0
+        probe.onCommit = {
+            commits += 1
+            if rim.entrance == .bloom, rim.alpha > 0, rim.layer.mask == nil { whole += 1 }
+        }
+        window.addSubview(probe)
+        window.layoutIfNeeded()
+        commits = 0
+        probe.setNeedsLayout()
         let before = CACurrentMediaTime()
         ui.driver.stepForTesting(by: 0)
+        #expect(commits == 1 && whole == 0, "the border stood whole before it ran")
         #expect(!ui.driver.isHeld && ui.isPlaying, "the first frame gives it its start")
         #expect(ui.driver.startsAt >= before + Motion.searchSheetLongestWait)
         #expect(ui.driver.startsAt <= CACurrentMediaTime() + Motion.searchSheetLongestWait)
@@ -231,6 +245,12 @@ extension PaneGateTests {
         #expect(!browser.focusUI.microphoneWaits, "what waited for the end of the motion comes")
         let left = (browser.sheet.movingLayers + browser.pill.movingLayers).flatMap { $0.animationKeys() ?? [] }
         #expect(!left.contains { $0.hasPrefix("plain.rendered.") })
+    }
+
+    /// Laid out in the next commit: sees the views as that picture has them.
+    private final class CommitProbe: UIView {
+        var onCommit: () -> Void = {}
+        override func layoutSubviews() { onCommit() }
     }
 
     /// What a keyboard starting does to it.

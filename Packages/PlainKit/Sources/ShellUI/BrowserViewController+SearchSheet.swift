@@ -279,8 +279,12 @@ extension BrowserViewController {
                 after: wait
             )
             // With a wait UIKit's start is not a time until it is committed. Only a frame's own turn
-            // starts one that waits (`startHeldSheet`), so nothing half done goes with it.
-            if wait > 0 { CATransaction.flush() }
+            // starts one that waits (`startHeldSheet`), so nothing half done goes with it: the border
+            // runs already, or this commit would show it whole for a frame.
+            if wait > 0 {
+                if target == 1 { pill.growBorder(at: start, withGlass: false) }
+                CATransaction.flush()
+            }
             // UIKit starts it some milliseconds late: at full speed the border stood 5 pt off its end.
             if let (motion, layer) = pill.glassMotion {
                 ui.rendered.start(with: motion, of: layer)

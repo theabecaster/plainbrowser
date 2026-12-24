@@ -161,7 +161,7 @@ Every text field lays out on every screen Plain supports with the keyboard up
   field at once, with the sending bar at its foot while it is read, and goes with the text as its caption. A photo or a video pasted into the field (or, on
   an iPad, dragged onto the composer) joins the same tray, with no words of its own. **A picked photo or video opens before it is sent**
   (owner, 2026-12-23): its tile is 112 pt high in the picture's own shape (down to 72 pt where the
-  keyboard leaves little of the chat, and lower on a phone on its side, where the field comes first), with a play sign in its middle and × in its corner, both on the same
+  keyboard leaves little of the chat, and lower on a phone on its side, where the field comes first; under 56 pt play stands at the leading end and × at the other, with no length), with a play sign in its middle and × in its corner, both on the same
   dark disc; a tap zooms it into the same viewer, and back into the tray. One photo is a rounded bubble at its own shape; two
   or more stack as cards (Messages since iOS 17) that a sideways swipe goes through and a tap
   opens as a grid. A tap on a photo zooms it out of its bubble into the viewer (ui-motion §4.1),

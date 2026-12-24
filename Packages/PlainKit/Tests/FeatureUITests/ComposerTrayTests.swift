@@ -107,7 +107,7 @@ import UIKit
     /// The × keeps its 44 pt, some of it past the corner, and never takes a tap on the play sign's
     /// middle, on any tile.
     @Test func theCrossStaysOffTheMiddle() async throws {
-        for room in [500, 240, 150, 120] as [CGFloat] {
+        for room in [500, 240, 150] as [CGFloat] {
             for aspect in [0.3, 0.5625, 1, 1.78, 4] {
                 let (controller, window) = try await chat(room: room)
                 defer { window.isHidden = true }
@@ -116,7 +116,7 @@ import UIKit
                 controller.view.layoutIfNeeded()
                 controller.view.layoutIfNeeded()
                 let tile = try #require(composer.trayTile(of: item.id)), cross = try #require(all(composer, "chat.composer.tray.remove").first)
-                #expect(room == 500 ? tile.bounds.height == 112 : room == 150 ? tile.bounds.height == 72 : room == 120 ? (40..<56).contains(tile.bounds.height) : (73..<112).contains(tile.bounds.height), "\(room), \(aspect): \(tile.bounds)")
+                #expect(room == 500 ? tile.bounds.height == 112 : room == 150 ? tile.bounds.height == 72 : (73..<112).contains(tile.bounds.height), "\(room), \(aspect): \(tile.bounds)")
                 #expect(cross.bounds.size == CGSize(width: 44, height: 44))
                 let frame = composer.convert(cross.bounds, from: cross), middle = composer.convert(CGPoint(x: tile.bounds.midX, y: tile.bounds.midY), from: tile)
                 #expect(!frame.contains(middle), "\(room), \(aspect): \(frame), \(middle)")
@@ -128,20 +128,70 @@ import UIKit
         }
     }
 
+    /// A low tile (a phone on its side with the keyboard up): play, then ×, side by side in the
+    /// middle of the height, nothing else on the picture, and touch areas that never overlap.
+    @Test func aLowTileHasItsOwnFace() async throws {
+        func labels(_ view: UIView) -> [UILabel] { ((view as? UILabel).map { [$0] } ?? []) + view.subviews.flatMap(labels) }
+        func plate(_ view: UIView) -> UIView? {
+            view.backgroundColor == UIColor.black.withAlphaComponent(FixedChoices.messagesSendingCancelShade) ? view : view.subviews.lazy.compactMap(plate).first
+        }
+        for kind in [.video, .photo] as [ChatAttachmentDraft.Kind] {
+            for aspect in [0.3, 0.5625, 1, 1.78, 4] {
+                let (controller, window) = try await chat(room: 120)
+                defer { window.isHidden = true }
+                let composer = controller.composer, item = draft(kind, aspect: aspect)
+                composer.addAttachments([item])
+                for _ in 0..<2 { controller.view.setNeedsLayout(); controller.view.layoutIfNeeded() }
+                let tile = try #require(composer.trayTile(of: item.id)), cross = try #require(all(composer, "chat.composer.tray.remove").first)
+                #expect((40..<56).contains(tile.bounds.height) && tile.bounds.width >= 84, "\(aspect): \(tile.bounds)")
+                let touch = tile.convert(cross.bounds, from: cross), disc = try #require(plate(cross))
+                #expect(touch == CGRect(x: tile.bounds.maxX - 44, y: 0, width: 44, height: tile.bounds.height), "\(aspect): \(touch)")
+                let shut = tile.convert(disc.bounds, from: disc)
+                #expect(abs(shut.midY - tile.bounds.midY) < 1)
+                #expect(labels(tile).allSatisfy { $0.isHidden || $0.alpha == 0 }, "no length")
+                let play = plate(tile)
+                #expect((play != nil) == (kind == .video))
+                if let play {
+                    let sign = tile.convert(play.bounds, from: play)
+                    #expect(abs(sign.midY - tile.bounds.midY) < 1 && sign.minX >= 0)
+                    #expect(shut.minX - sign.maxX >= 8 && !touch.intersects(sign))
+                }
+                func hit(_ x: CGFloat) -> UIView? { composer.hitTest(composer.convert(CGPoint(x: x, y: tile.bounds.midY), from: tile), with: nil) }
+                #expect(hit(tile.bounds.midX) === tile && hit(4) === tile && hit(touch.minX + 2) === cross && hit(touch.maxX - 2) === cross)
+            }
+        }
+    }
+
+    /// The face changes with the room, both ways.
+    @Test func theFaceFollowsTheRoom() async throws {
+        let (controller, window) = try await chat(room: 120)
+        defer { window.isHidden = true }
+        let item = draft(.video)
+        controller.composer.addAttachments([item])
+        for _ in 0..<2 { controller.view.setNeedsLayout(); controller.view.layoutIfNeeded() }
+        let tile = try #require(controller.composer.trayTile(of: item.id)), cross = try #require(all(controller.composer, "chat.composer.tray.remove").first)
+        #expect(tile.isLow)
+        window.frame.size.height += 380
+        for _ in 0..<3 { controller.view.setNeedsLayout(); controller.view.layoutIfNeeded() }
+        #expect(!tile.isLow && tile.bounds.height == 112 && cross.bounds.size == CGSize(width: 44, height: 44))
+        window.frame.size.height -= 380
+        for _ in 0..<3 { controller.view.setNeedsLayout(); controller.view.layoutIfNeeded() }
+        #expect(tile.isLow && cross.bounds.height == tile.bounds.height)
+    }
+
     /// Play and × stand on the same dark disc, Play's the larger, whatever the tile's size.
     @Test func playAndTheCrossAreOneFamily() async throws {
         func discs(_ view: UIView) -> [CGFloat] {
             let dark = view.backgroundColor == UIColor.black.withAlphaComponent(FixedChoices.messagesSendingCancelShade)
             return (dark ? [view.bounds.width] : []) + view.subviews.flatMap(discs)
         }
-        for room in [500, 150] as [CGFloat] {
+        for room in [500, 150, 120] as [CGFloat] {
             let (controller, window) = try await chat(room: room)
             defer { window.isHidden = true }
             let item = draft(.video)
             controller.composer.addAttachments([item])
-            controller.view.layoutIfNeeded()
-            controller.view.layoutIfNeeded()
-            #expect(discs(try #require(controller.composer.trayTile(of: item.id)?.superview)).sorted() == [24, 34], "\(room)")
+            for _ in 0..<2 { controller.view.setNeedsLayout(); controller.view.layoutIfNeeded() }
+            #expect(discs(try #require(controller.composer.trayTile(of: item.id)?.superview)).sorted() == [24, room == 120 ? 28 : 34], "\(room)")
         }
     }
 

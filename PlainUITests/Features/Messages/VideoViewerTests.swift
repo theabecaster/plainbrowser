@@ -116,6 +116,18 @@ final class VideoViewerTests: XCTestCase {
             XCUIDevice.shared.orientation = .landscapeLeft
             pause(1.5)
             shot("tray-\(what)-side")
+            // Down again: the tile takes its other face with the keyboard's own move.
+            XCUIDevice.shared.orientation = .portrait
+            pause(1)
+            let field = app.textViews["chat.composer.field"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            field.withOffset(CGVector(dx: 0, dy: -200)).press(forDuration: 0.05, thenDragTo: field.withOffset(CGVector(dx: 0, dy: 380)))
+            XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+            XCUIDevice.shared.orientation = .landscapeLeft
+            pause(1.5)
+            shot("tray-\(what)-side-down")
+            app.textViews["chat.composer.field"].firstMatch.tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+            pause(1)
             XCUIDevice.shared.orientation = .portrait
             pause(1)
         }

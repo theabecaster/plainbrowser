@@ -835,6 +835,11 @@ final class ChatMediaTile: UIView {
     private var lengthLeads = false
     /// The play plate's side where it is not a share of the tile's (the tray).
     private var plateSide: CGFloat?
+    /// A low tile of the tray: play at its leading end, clear of the ×, and no length (VoiceOver
+    /// still says it).
+    var isLow = false {
+        didSet { if isLow != oldValue { setNeedsLayout() } }
+    }
 
     /// A photo or a video picked and not sent yet, in the composer's tray: its picture is handed
     /// over. One still read has no play sign and no length.
@@ -865,9 +870,9 @@ final class ChatMediaTile: UIView {
         super.layoutSubviews()
         imageView.frame = bounds
         if let playPlate, let playGlyph {
-            // In the tray's lowest tile it keeps a rim of picture around it.
-            let plate = plateSide.map { min($0, bounds.height * 0.7) } ?? min(44, bounds.width * 0.36)
-            playPlate.frame = CGRect(x: bounds.midX - plate / 2, y: bounds.midY - plate / 2, width: plate, height: plate)
+            let plate = isLow ? CGFloat(FixedChoices.messagesTrayLowPlay) : plateSide ?? min(44, bounds.width * 0.36)
+            let start = effectiveUserInterfaceLayoutDirection == .leftToRight ? Spacing.s : bounds.maxX - Spacing.s - plate
+            playPlate.frame = CGRect(x: isLow ? start : bounds.midX - plate / 2, y: bounds.midY - plate / 2, width: plate, height: plate)
             playPlate.layer.cornerRadius = plate / 2
             playGlyph.frame = playPlate.bounds
             playGlyph.preferredSymbolConfiguration = GlyphSize.plate(diameter: Double(plate)).configuration
@@ -877,8 +882,7 @@ final class ChatMediaTile: UIView {
             let atLeft = lengthLeads && effectiveUserInterfaceLayoutDirection == .leftToRight
             duration.frame.origin = CGPoint(x: atLeft ? 8 : bounds.maxX - duration.bounds.width - 8, y: bounds.maxY - duration.bounds.height - 8)
             duration.layer.cornerRadius = duration.bounds.height / 2
-            // In the tray's lowest tile it would stand on the play sign; VoiceOver still says it.
-            if plateSide != nil, let playPlate { duration.alpha = duration.frame.intersects(playPlate.frame) ? 0 : 1 }
+            duration.alpha = isLow ? 0 : 1
         }
         if let badge {
             badge.sizeToFit()

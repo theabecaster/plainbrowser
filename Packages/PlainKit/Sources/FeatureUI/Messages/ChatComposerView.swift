@@ -1009,26 +1009,29 @@ nonisolated enum ComposerTraySize {
     /// `room`: from the header's foot to the composer's, whatever takes the rest (the keyboard, a
     /// phone on its side, a small window). `line`: the text's line height. The composer's own rows
     /// are inside `room`, so a longer draft never changes a tile.
-    static func height(room: CGFloat, line: CGFloat) -> CGFloat {
+    @MainActor static func height(room: CGFloat, line: CGFloat) -> CGFloat {
         let left = room - CGFloat(FixedChoices.messagesTrayLeaves) - line * CGFloat(FixedChoices.messagesTrayLeavesLines)
         // Where even the smallest does not fit over the field, the field goes first.
         let fits = room - rows - max(ChatComposerView.fieldMinHeight, line.rounded(.up) + 2 * ChatComposerView.textVerticalInset)
         return max(min(max(left.rounded(), short), tall, fits.rounded(.down)), least)
     }
 
-    /// No lower than this: the × and the play sign still stand beside each other.
+    /// Whether a tile this high has its low face.
+    static func isLow(_ height: CGFloat) -> Bool { height < CGFloat(FixedChoices.messagesTrayLowFace) }
+
+    /// No lower than this.
     private static let least = CGFloat(FixedChoices.messagesTrayLeast)
     /// What the composer has besides a tile and the field: its two edges, the space between the
     /// two rows, and the tray's own room around a tile.
-    private static let rows = 3 * Spacing.s + ComposerAttachmentTray.above + ComposerAttachmentTray.below
+    @MainActor private static let rows = 3 * Spacing.s + ComposerAttachmentTray.above + ComposerAttachmentTray.below
 
     /// The picture's own shape within the widths for this height; one whose shape is not known yet
     /// (still read) stands as the narrowest.
     static func width(aspect: Double?, height: CGFloat) -> CGFloat {
         let from = FixedChoices.messagesTrayShortWidths, to = FixedChoices.messagesTrayWidths
-        let share = max(0, Double((height - short) / (tall - short)))
-        let narrowest = from.lowerBound + (to.lowerBound - from.lowerBound) * share
-        let widest = from.upperBound + (to.upperBound - from.upperBound) * share
+        let share = max(0, Double((height - short) / (tall - short))), low = FixedChoices.messagesTrayLowWidths
+        let narrowest = isLow(height) ? low.lowerBound : from.lowerBound + (to.lowerBound - from.lowerBound) * share
+        let widest = isLow(height) ? low.upperBound : from.upperBound + (to.upperBound - from.upperBound) * share
         guard let aspect, aspect.isFinite, aspect > 0 else { return CGFloat(narrowest).rounded() }
         return CGFloat(min(max(Double(height) * aspect, narrowest), widest)).rounded()
     }
@@ -1202,6 +1205,10 @@ private final class ComposerTrayItem: UIView {
     private var width: NSLayoutConstraint?
     private var height: NSLayoutConstraint?
     private var remove: UIButton?
+    /// Where the × stands: on the corner, or on a low tile's trailing end, as high as the tile.
+    private var removeOnCorner: [NSLayoutConstraint] = []
+    private var removeAtEnd: [NSLayoutConstraint] = []
+    private var barTrailing: NSLayoutConstraint?
 
     /// Starts as wide as the place it takes; false when that is its own width.
     func begin(width start: CGFloat) -> Bool {
@@ -1214,6 +1221,17 @@ private final class ComposerTrayItem: UIView {
         guard tile != nil else { return }
         width?.constant = ComposerTraySize.width(aspect: draft.aspect, height: tileHeight)
         height?.constant = tileHeight
+        fitFace()
+    }
+
+    private func fitFace() {
+        guard let tile else { return }
+        let low = ComposerTraySize.isLow(tileHeight)
+        tile.isLow = low
+        NSLayoutConstraint.deactivate(low ? removeOnCorner : removeAtEnd)
+        NSLayoutConstraint.activate(low ? removeAtEnd : removeOnCorner)
+        // A low tile's × reaches its foot: the bar ends before it.
+        barTrailing?.constant = low ? -Metrics.tapTarget : -Spacing.s
     }
 
     /// The ×'s target reaches past the tile's corner, so it stays off the play sign's middle.
@@ -1248,9 +1266,11 @@ private final class ComposerTrayItem: UIView {
         bar.layer.cornerRadius = height / 2
         bar.translatesAutoresizingMaskIntoConstraints = false
         addSubview(bar)
+        let end = bar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Spacing.s)
+        barTrailing = end
         NSLayoutConstraint.activate([
             bar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Spacing.s),
-            bar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Spacing.s),
+            end,
             bar.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Spacing.s),
             bar.heightAnchor.constraint(equalToConstant: height),
         ])
@@ -1386,14 +1406,22 @@ private final class ComposerTrayItem: UIView {
         button.addSubview(disc)
         NSLayoutConstraint.activate([
             button.widthAnchor.constraint(equalToConstant: Metrics.tapTarget),
-            button.heightAnchor.constraint(equalToConstant: Metrics.tapTarget),
             disc.widthAnchor.constraint(equalToConstant: side),
             disc.heightAnchor.constraint(equalToConstant: side),
             disc.centerXAnchor.constraint(equalTo: button.centerXAnchor),
             disc.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+        ])
+        removeOnCorner = [
+            button.heightAnchor.constraint(equalToConstant: Metrics.tapTarget),
             button.centerXAnchor.constraint(equalTo: trailingAnchor, constant: -(inset + side / 2)),
             button.centerYAnchor.constraint(equalTo: topAnchor, constant: inset + side / 2),
-        ])
+        ]
+        removeAtEnd = [
+            button.trailingAnchor.constraint(equalTo: trailingAnchor),
+            button.topAnchor.constraint(equalTo: topAnchor),
+            button.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ]
+        fitFace()
         return button
     }
 

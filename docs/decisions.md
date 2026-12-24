@@ -21135,7 +21135,8 @@ access the x and play functions in that tile".
   the keyboard (measured), so the full tile leaves the chat about 136 pt, three lines. With less room
   the height follows it down to 72 pt, so that two messages stay readable above: the larger text
   sizes, a small window. A phone on its side with the keyboard up has 120 pt, less than a 72 pt tile and the
-  field need: there the tile goes down to 40 pt and the field stays whole. Before, the history list pushed
+  field need: there the tile goes down to 40 pt and the field stays whole. Under 56 pt it has a low face: play at the
+  leading end, × at the other, both in the middle of the height, no length, at least 96 pt wide. Before, the history list pushed
   the field half under the keyboard, with the old 64 pt tray too. Decided by that room, never by the device, and the draft's own lines are not
   part of it, so typing never moves a tile.
 - **The ×'s 44 pt target reaches 7 pt past the tile's corner**, so on the smallest tile it still

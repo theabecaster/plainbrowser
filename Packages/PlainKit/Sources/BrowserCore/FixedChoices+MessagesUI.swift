@@ -294,14 +294,23 @@ extension FixedChoices {
     /// (owner, 2026-12-23). An upright one stays upright; a panorama leaves room for the next.
     public static let messagesTrayHeight = 112.0
     public static let messagesTrayWidths = 84.0...150.0
-    /// On a phone on its side with the keyboard up the tile goes down to this. The narrowest still
+    /// Where the chat has little room the tile goes down to this. The narrowest still
     /// keeps the ×'s 44 pt target off the play sign's middle.
     public static let messagesTrayShortHeight = 72.0
     public static let messagesTrayShortWidths = 76.0...112.0
     /// Lower still where the field would not fit under it: an iPhone 17 on its side has 120 pt from
-    /// the header to the keyboard (measured 2026-12-23). The ×'s disc and the play sign's still fit.
+    /// the header to the keyboard (measured 2026-12-23).
     public static let messagesTrayLeast = 40.0
-    /// Between the two the height follows the room from the header's foot to the composer's, less
+    /// Under this height a tile has its low face (the lead, 2026-12-23): play at the leading end and
+    /// × at the other, both in the middle of the height, and no length. ×, play and the length
+    /// already nearly touch at 72 pt.
+    public static let messagesTrayLowFace = 56.0
+    /// The low tile's widths. The narrowest keeps its middle out of the ×'s 44 pt, so a tap there,
+    /// VoiceOver's too, opens it.
+    public static let messagesTrayLowWidths = 96.0...112.0
+    /// The play sign's disc on a low tile, and from its leading edge.
+    public static let messagesTrayLowPlay = 28.0
+    /// From 112 down to 72 pt the height follows the room from the header's foot to the composer's, less
     /// the field's row and two messages of one line: these points, and this many lines of text.
     /// The closed Duo upright has 316 pt with the keyboard up and keeps the full tile, with over
     /// three lines of the chat above it (measured 2026-12-23).

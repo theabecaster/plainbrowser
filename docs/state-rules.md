@@ -400,6 +400,28 @@ base URL, and that sets a boundary there"; docs/research/safari-duo-top.md).
 - Under a full-width status bar (iPad-size windows) the band runs from the top edge to under the
   row; while reading it is the status bar plus a 30 pt host row.
 
+### Frameless: the page alone (docs/research/frameless-plan.md)
+
+The icon (`FramelessRules.mayOffer`) comes up with the bar's going while reading, at the page's
+bottom trailing corner, above the bottom-edge strip. It stays 4 s, whether the page still moves or
+not, and comes again only after the bar came back and went again; after two offers nobody took it
+stays away until another page loads.
+
+| Control | Shows when | Hidden when |
+|---|---|---|
+| Hide Controls (the icon) | a loaded web page is on its way to Hidden, or read 120 pt past a top bar's slim band on a page of two screens or more | Start, a load, a failed or crashed page, Editing, Find, a field of the page in use, the reader, any surface of Plain's over the page, a split or side pane, VoiceOver or Switch Control |
+| The bars, the status items, the sidebar, the Duo's vertical bar | not frameless | frameless |
+| The hint, with its × | on each way in until the bottom edge has been used once | after that; the ×, the way out, or a scroll once it has had its time |
+| A thin load line at the top edge | a page of the same site loads while frameless | otherwise |
+
+**Back** (`FramelessRules.ending`): one tap on the bottom 44 pt, whatever the page does with
+touches. A scroll, a swipe or a long press that begins there is the page's or the system's. The
+page's top and end, a load on the same site, and turning the phone keep it frameless.
+
+**The bars come back by themselves** for another site (before its first frame), a failed or crashed
+page, a field of the page, any of Plain's sheets, menus and alerts, another tab, a split or side
+pane, VoiceOver or Switch Control, and a fold or resize that changes the kind of bar.
+
 ## 4. The page sheet (More, and a long press on the pill)
 
 Order is fixed (docs/ui-reference.md, "Page sheet"; docs/decisions.md, "The page sheet,

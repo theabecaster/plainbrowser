@@ -256,3 +256,73 @@ These are suggestions, not decisions.
 8. **Suggestion: keep a small sign for loading and for a new tab.** Helium's users missed both.
 9. **Suggestion: hide the status bar only if the picture needs it.** Keeping it avoids safe area
    changes, keeps the time and battery, and keeps the status bar tap as another way back.
+
+## Top edge, measured
+
+Measured 2026-12-24 with a small test app: a full-screen `WKWebView`, a
+`UIScreenEdgePanGestureRecognizer` (`.top`), and a plain pan that accepts touches starting in the top
+60 pt. Swipes and taps were synthetic (XCUITest), portrait only. Phone: iPhone 14 Pro, iOS 27.2.1.
+Simulators: iPhone 17, iPhone Duo outer screen and iPad Pro 13-inch, iOS 27.2.
+
+**Who gets a pull down from the top.** Each cell is the number of first swipes iOS took, out of 15
+(left, center and right; starting 1, 10, 20, 30 and 45 pt down).
+
+| Setting | iPhone 14 Pro | iPhone 17 simulator | Duo outer simulator |
+|---|---|---|---|
+| 1. Status bar hidden, no deferral | 9 | 9 | 9 |
+| 2. Top edge deferred | 0 | 0 | 0 |
+| 3. Top edge deferred, home indicator hidden | 0 | 0 | 0 |
+| 4. Status bar shown, no deferral | 9 | 9 | not run |
+
+- **No deferral.** iOS takes the right side at every height tried, the left side down to 20 pt (10 pt on
+  the Duo) and the center at 1 pt (10 pt on the Duo). The app's touch is cancelled or never arrives.
+  Swipes that start lower reach the app whole.
+- **Deferral.** Every swipe that reached the app stayed with it to the end. On the phone 13 of 15 first
+  swipes did; the other 2, 1 pt down in the corners, reached neither the app nor a system surface.
+  The iPhone 17 simulator also lost 3 that started on the camera area; the phone did not. The Duo
+  lost none.
+- **Hiding the home indicator did not switch the deferral off**, unlike the old reports in section 3.
+- **The system's tab.** With deferral, a swipe from the very edge also shows a small tab with an arrow.
+  Three swipes from one point, a few seconds apart, never opened a system surface. Two quick swipes
+  in a row were not measured, so the number needed to reach iOS is not known.
+- **With the status bar shown**, the app received no touch at all from swipes that started on it.
+- **Recognizer.** The edge recognizer began only for swipes starting 1 pt down, never from 10 pt or
+  lower. The plain pan began from every start point in the top 45 pt.
+
+**The page** (Duo outer simulator, deferral on, center, one swipe per case):
+
+- Recognizing at the same time as the page: the page scrolls and pull to refresh fires along with the
+  app's pull.
+- Page scrolling made to wait for the app's pull, with no simultaneous recognition: the page stays
+  still and does not refresh.
+- A page that cancels touch events: the app's pull still works with simultaneous recognition, but
+  never begins in the second setup. A real design needs both: recognize beside the page's touch
+  handling, and make only page scrolling wait. That combination was not tested.
+
+**First tap in the bottom 44 pt, home indicator hidden.** One tap after 5 to 6 s without a touch, on a
+fresh launch and again after scrolling, 2 to 43 pt from the bottom.
+
+| Screen | First tap reached the app |
+|---|---|
+| iPhone 14 Pro | 52 of 52 on the glass; 0 of 8 at 2 pt from the bottom in the corners |
+| Duo outer simulator | 22 of 22 |
+| iPad Pro 13-inch simulator | 22 of 22 |
+
+On the simulators the indicator was read from the pixels as gone before every tap. On the phone,
+pictures of 8 of the taps show it gone before and back after. The corner misses probably lie outside
+the rounded glass [inference].
+
+**Status bar tap.** With the status bar hidden, no tap at the top called
+`scrollViewShouldScrollToTop` (0 of 48 on the phone). With it shown, 10 of 12 did.
+
+**What this does not prove.** Controls on the phone: from the Home Screen, long synthetic pulls opened
+Notification Center (left and center) and Control Center (right), so these swipes do reach the
+system's gestures. A shorter pull let Notification Center fall back. A synthetic swipe is still one
+exact point moving in a straight line. A real finger must check:
+
+- a thumb's wide contact, a pull that starts off the glass or in a case, and slow or slanted pulls;
+- two quick swipes, and how the tab looks and feels during a pull;
+- the new Siri swipe: the center opened Notification Center on the phone, and the simulators run
+  with Siri's services off, so Siri under deferral is untested.
+
+Also not tested: the Duo's inner screen, the top edge on iPad, iPad windows, landscape.

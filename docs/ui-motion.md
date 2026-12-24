@@ -57,6 +57,7 @@ only one screen uses may stay a literal; when a second screen needs it, it moves
 | Go on from a field | `submit` | `arrow.forward.circle.fill`, hierarchical |
 | Back, open a screen, open in place | `back`, `disclosure`, `expand` | `chevron.backward`, `chevron.forward`, `chevron.down` |
 | Close a sheet or card / end a line above a field | `close`, `dismiss` | `xmark`, `xmark.circle.fill` |
+| Hide Controls (frameless) | `frameless` | `viewfinder` |
 | New Message, Search | `newMessage`, `search` | `square.and.pencil`, `magnifyingglass` |
 | More actions, My Code, Scan a Code | `more`, `myCode`, `scanCode` | `ellipsis`, `qrcode`, `qrcode.viewfinder` |
 | Yes (picked, a field that is right, a step done) / not picked | `checked`, `unchecked` | `checkmark.circle.fill`, `circle` |
@@ -331,6 +332,8 @@ The rules are `docs/ui-reference.md`, "Haptics". For motion, in short:
 | System controls (menus, swipe actions, pickers, toggles) | theirs; never a second |
 | Private's fold, in | a soft low tap as the sheet starts to turn, a crisp one as the crease lands (`PaperHaptics`) |
 | Private's fold, out | the crisp tap as the crease opens, the soft one as the sheet lies flat |
+| Going frameless | a light tap with the press, a soft one as the brackets reach the corners (none under Reduce Motion) |
+| Back from frameless by the bottom edge | one rigid tap; nothing when the bars come back by themselves |
 | Another profile's cards turn in | `selection`, once, as the turn passes its middle |
 
 Never decorative: no haptic for a crossfade, a scroll, a symbol effect or a list insert.

@@ -21097,6 +21097,9 @@ effect needs to work the same in private tabs too".
 - **Where it does not play** (Reduce Motion, VoiceOver for a new tab's wait, Low Power Mode, a hot phone,
   Increase Contrast, Reduce Transparency, accessibility text sizes, the default-browser card, a spun mark,
   pictures not ready) today's motion plays, whole and with no delay. It never changes halfway.
+  Whether the paper can have the column is known only as it takes it: refused then, or lost while the
+  sheet waits (a memory warning), the sheet comes at once. Build b164 waited its half second over bare
+  paper there. Films: `PrivateStatusBarTests/testCaptureNewTabsWithAndWithoutPictures`.
 
 ## Launch splash: out of the paper (owner, 2026-12-23, launch-relief)
 

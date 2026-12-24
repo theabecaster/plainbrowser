@@ -207,6 +207,8 @@ extension BrowserViewController {
 
     /// Another tab shows: what was offered or owed was the last one's.
     func framelessTabChanged() {
+        // Now, with the tab itself: a new tab's search sheet comes half a second later.
+        endFrameless(.tab)
         framelessUI.offers.pageChanged()
         framelessUI.owesOffer = false
         framelessUI.isPageFieldFocused = false

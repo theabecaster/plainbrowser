@@ -127,6 +127,11 @@ final class FramelessTests: XCTestCase {
         enter(app)
         try app.typeKeyReachingPlain(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
         XCTAssertTrue(app.waitForNote("framelessEnded.escape", after: 0, timeout: 2), "and so does Escape")
+        // A new tab ends it itself, and not the search sheet that comes after it.
+        enter(app)
+        try app.typeKeyReachingPlain("t", modifierFlags: .command)
+        XCTAssertTrue(app.waitForNote("framelessEnded.tab", after: 0, timeout: 2), "a new tab has its bars")
+        shot("new-tab")
     }
 
     /// The bars are back, with the site's own address, for another site, a question of the page's and a

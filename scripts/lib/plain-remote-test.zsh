@@ -140,7 +140,7 @@ while (1) {
 EOF
 export PATH=$T/bin:$PATH HOME=$T/hosts/local/home PLAIN_REMOTE_TMP=$T/hosts/local/tmp
 export PLAIN_BUILD_HOSTS="mac1=fake1 mac2=fake2" PLAIN_LOCAL_SLOTS=2 PLAIN_REMOTE_SYNC=0 PLAIN_REMOTE_POLL=1 PLAIN_REMOTE_STALE=30
-unset ZDOTDIR PLAIN_PRIORITY PLAIN_REMOTE_SLOTS PLAIN_REMOTE_WAIT PLAIN_REMOTE_TRY PLAIN_TEST_HOST PLAIN_LANE PLAIN_REMOTE_KIND PLAIN_SIM_SLOTS PLAIN_REMOTE_GATE_HOOK
+unset ZDOTDIR PLAIN_PRIORITY PLAIN_REMOTE_SLOTS PLAIN_REMOTE_WAIT PLAIN_REMOTE_TRY PLAIN_TEST_HOST PLAIN_LANE PLAIN_REMOTE_KIND PLAIN_SIM_SLOTS PLAIN_REMOTE_GATE_HOOK PLAIN_ACTIONS_SLOTS PLAIN_ACTIONS_DENY
 # The need field of the one-slot tickets the tests make by hand (an older copy under test may
 # spell it another way: PLAIN_REMOTE_TEST_ONE).
 one=${PLAIN_REMOTE_TEST_ONE:-s}
@@ -930,6 +930,128 @@ test_linux() {
   unset PLAIN_LINUX_HOST PLAIN_LINUX_FALLBACK
 }
 
+# GitHub's Macs (host actions), with a stand-in for GitHub: a bare repository as origin and a `gh`
+# that keeps each run in $T/gh/<id>, runs its command here as the hosted Mac would, and answers
+# scripts/ci.sh's calls (its jq too). While $T/gh/away exists no Mac starts; $T/gh/left is what
+# the hour still has in API calls. Every call is logged (gh/calls).
+actions_setup() {
+  rm -rf $T/origin.git $T/lane $T/gh; mkdir -p $T/gh $T/lane/scripts/lib
+  git init -q --bare $T/origin.git; git -C $T/lane init -q -b work
+  cp ${queue:h}/../ci.sh $T/lane/scripts/; cp ${queue:h}/common.zsh $T/lane/scripts/lib/
+  print build >$T/lane/.gitignore
+  git -C $T/lane add -A; git -C $T/lane -c user.name=t -c user.email=t@t commit -qm x
+  git -C $T/lane remote add origin $T/origin.git
+  cat >$T/bin/gh <<EOF
+#!/bin/zsh
+G=$T/gh
+print -r -- "\$*" >>\$G/calls
+if [[ \$1 == run ]]; then [[ -e \$G/\$3/exit ]] && cp \$G/\$3/{exit,output.log} \$7/; exit; fi
+at=\${2#*/actions/}; shift 2; q=. m=GET; typeset -A f
+while (( \$# )); do case \$1 in --paginate) shift; continue ;; -q) q=\$2 ;; -X) m=\$2 ;; -f|-F) f[\${2%%=*}]=\${2#*=} ;; esac; shift 2; done
+state() { [[ -e \$1/result ]] && print completed || { [[ -e \$1/started ]] && print in_progress || print queued; }; }
+case \$m:\$at in
+  GET:rate_limit) print "{\"resources\":{\"core\":{\"remaining\":\$(cat \$G/left 2>/dev/null || print 5000)}}}" ;;
+  POST:*/dispatches)
+    id=\$\$ r=\$G/\$\$; mkdir \$r; print -r -- \${f[ref]} >\$r/branch; date +%s >\$r/made
+    git --git-dir=$T/origin.git rev-parse \${f[ref]} >\$r/sha
+    ( while [[ -e \$G/away && ! -e $T/stop && ! -e \$r/result ]]; do sleep 0.1; done
+      [[ -e \$r/result ]] && exit; : >\$r/started
+      /bin/sh -c "\${f[inputs[command]]}" >\$r/output.log 2>&1 & p=\$!; print \$p >\$r/pid; wait \$p; c=\$?
+      [[ -e \$r/result ]] && exit; print \$c >\$r/exit
+      (( c )) && print failure >\$r/result || print success >\$r/result ) </dev/null >/dev/null 2>&1 &!
+    [[ -e \$G/lose ]] && { rm \$G/lose; exit 1; }; print "{\"workflow_run_id\":\$id}" ;;
+  GET:workflows/*)
+    for r in \$G/<->(N/); do print "{\"id\":\${r:t},\"head_branch\":\"\$(<\$r/branch)\",\"head_sha\":\"\$(<\$r/sha)\",\"status\":\"\$(state \$r)\",\"conclusion\":\"\$(cat \$r/result 2>/dev/null)\",\"created_at\":\"\$(date -u -r \$(<\$r/made) +%Y-%m-%dT%H:%M:%SZ)\"}"
+    done | jq -s '{workflow_runs: .}' ;;
+  GET:runs\?*) for r in \$G/<->(N/); do [[ \$at == *head_sha=\$(<\$r/sha) ]] && print "{\"id\":\${r:t}}"; done | jq -s '{workflow_runs: .}' ;;
+  GET:runs/*/jobs) r=\$G/\${\${at#runs/}%/jobs}; print "{\"jobs\":[{\"id\":1,\"status\":\"\$(state \$r)\",\"conclusion\":\"\$(cat \$r/result 2>/dev/null)\"}]}" ;;
+  POST:runs/*/force-cancel) r=\$G/\${\${at#runs/}%/*}; print cancelled >\$r/result; [[ -e \$r/pid ]] && kill \$(<\$r/pid) 2>/dev/null; print '{}' ;;
+  DELETE:runs/*) r=\$G/\${at#runs/}; [[ -e \$r/result ]] || exit 1; rm -rf \$r; print '{}' ;;
+  *) exit 1 ;;
+esac | jq -r "\$q"
+EOF
+  chmod +x $T/bin/gh
+  # The job's login shell may put Homebrew's real gh first (path_helper): never that one here.
+  print "path=($T/bin \$path)" >$T/hosts/local/home/.zprofile
+  export PLAIN_ACTIONS_UNIT=0.02
+}
+gh_runs() { local r=($T/gh/<->(N/)); print ${#r}; }
+gh_branch() { git --git-dir=$T/origin.git rev-parse -q --verify refs/heads/ci/queue/$1 >/dev/null; }
+test_actions() {
+  actions_setup
+  local log=$T/hosts/local/home/Library/Logs/plain-queue.log r
+  # Two slots, one job per lane: the rest wait here, with nothing on GitHub.
+  export PLAIN_ACTIONS_SLOTS=2 PLAIN_ACTIONS_DENY="kept"
+  job a actions DIR=$T/lane PRE="echo said-a"
+  check "a job runs" wait_for "started a" 30
+  job a+2 actions DIR=$T/lane
+  sleep 2
+  job b actions DIR=$T/lane
+  check "another lane's job takes the second slot, past the lane that waits for itself" wait_for "started b" 30
+  job c actions DIR=$T/lane
+  sleep 2
+  job p actions DIR=$T/lane PLAIN_PRIORITY=1
+  sleep 3
+  check "the others wait with nothing on GitHub" eval "[[ \$(gh_runs) == 2 ]] && ! gh_branch c && ! gh_branch p && ! started a+2"
+  print 7 >$T/exit.b
+  go b p
+  check "a failure comes back with its exit status" wait_for "finished b && [[ \$(rc_of b) == 7 ]]" 30
+  check "its run and branch are kept" eval "[[ \$(gh_runs) -ge 2 ]] && gh_branch b"
+  check "the priority job goes first" wait_for "finished p && [[ \$(rc_of p) == 0 ]] && before p c" 30
+  go a a+2 c
+  check "all end with 0" wait_for "finished a && finished a+2 && finished c && [[ \$(rc_of a)\$(rc_of a+2)\$(rc_of c) == 000 ]]" 60
+  check "the output comes back" grep -qx said-a $T/out.a
+  check "passed runs and their branches are gone" eval "[[ \$(gh_runs) == 1 ]] && ! gh_branch a && ! gh_branch c && ! gh_branch p"
+  check "one line a job in this Mac's log" eval "[[ \$(cut -f2,9 $log | sort | uniq -c | tr -s ' \t\n' ' ') == ' 4 actions 0 1 actions 7 ' ]]"
+  print 75 >$T/exit.e; go e
+  job e actions DIR=$T/lane
+  check "a command's own 75 passes through" wait_for "finished e && [[ \$(rc_of e) == 75 ]]" 30
+  # A client killed outright: its run and branch go, and the slot.
+  job k actions DIR=$T/lane PLAIN_REMOTE_BEAT=1
+  check "a job to kill runs" wait_for "started k" 30
+  kill -KILL $(<$T/pid.k)
+  check "KILL: its run is cancelled and deleted, its branch gone" wait_for "! gh_branch k && [[ \$(gh_runs) == 2 ]]" 40
+  # What nobody took back: a run still going and an old failure, of lanes with no job.
+  for r in 1 2; do mkdir $T/gh/$r; print ci/queue/dead$r >$T/gh/$r/branch; git -C $T/lane push -q origin HEAD:refs/heads/ci/queue/dead$r
+    git -C $T/lane rev-parse HEAD >$T/gh/$r/sha; date +%s >$T/gh/$r/made; done
+  : >$T/gh/1/started
+  print failure >$T/gh/2/result; print $(( EPOCHSECONDS - 3 * 86400 )) >$T/gh/2/made
+  go s; job s actions DIR=$T/lane
+  check "the next job clears what dead clients left" wait_for "finished s && [[ \$(rc_of s) == 0 && \$(cat $T/gh/1/result) == cancelled && ! -e $T/gh/2 ]] && ! gh_branch dead1 && ! gh_branch dead2" 30
+  check "and keeps new failures" eval "gh_branch b && gh_branch e"
+  # GitHub starts the job but its answer is lost: the run is found, and ends as any other.
+  : >$T/gh/lose; go z; job z actions DIR=$T/lane
+  check "a lost answer to the start loses no run" wait_for "finished z && [[ \$(rc_of z) == 0 && ! -e $T/gh/lose && \$(ran_count z) == 1 ]] && ! gh_branch z" 30
+  # The commit is the one the job was queued with, and a name from local.env never goes up.
+  export PLAIN_ACTIONS_SLOTS=1
+  job q actions DIR=$T/lane; check "a job holds the one slot" wait_for "started q" 30
+  go h; job h actions DIR=$T/lane; sleep 2
+  print "ssh fake2.example" >$T/lane/note; git -C $T/lane add note; git -C $T/lane -c user.name=t -c user.email=t@t commit -qm y
+  mkdir -p $T/lane/scripts; print 'PLAIN_BUILD_HOSTS="mac1=me@fake2.example"' >$T/lane/scripts/local.env; print scripts/local.env >>$T/lane/.git/info/exclude
+  go q
+  check "a commit made while it waits stays here" wait_for "finished h && [[ \$(rc_of h) == 0 ]]" 30
+  job g actions DIR=$T/lane
+  check "a commit that names a test machine is refused" wait_for "finished g && [[ \$(rc_of g) == 2 ]] && ! gh_branch g && ! started g" 30
+  rm $T/lane/scripts/local.env; git -C $T/lane reset -q --hard HEAD~1; export PLAIN_ACTIONS_SLOTS=2
+  # Nothing ran: 75.
+  : >$T/gh/away
+  job w actions DIR=$T/lane PLAIN_ACTIONS_UNIT=0.004
+  check "no Mac in time: 75, and nothing left on GitHub" wait_for "finished w && [[ \$(rc_of w) == 75 ]] && ! gh_branch w" 60
+  rm -f $T/gh/away; print 999 >$T/gh/left; : >$T/gh/calls
+  job l actions DIR=$T/lane
+  check "few API calls left: 75, after that one question" wait_for "finished l && [[ \$(rc_of l) == 75 ]] && grep -q '999 GitHub API calls' $T/out.l && [[ \$(wc -l <$T/gh/calls) -eq 1 ]]" 30
+  # Lanes that are not for GitHub.
+  : >$T/gh/calls
+  job my-Private-x actions DIR=$T/lane; job kept actions DIR=$T/lane; job o actions DIR=$T/repo
+  git -C $T/lane checkout -qb private-y; job y actions DIR=$T/lane
+  check "a lane kept off GitHub is refused, by lane or branch" wait_for "finished my-Private-x && finished kept && finished y && [[ \$(rc_of my-Private-x)\$(rc_of kept)\$(rc_of y) == 222 ]]" 30
+  check "with a neutral message" eval "[[ \$(sort -u $T/out.my-Private-x $T/out.kept $T/out.y) == 'plain-remote: this lane runs on the test Macs only' ]]"
+  check "a checkout without the actions host is told so" wait_for "finished o && [[ \$(rc_of o) == 2 ]] && grep -q 'merge dev first' $T/out.o" 30
+  check "and GitHub is never asked" eval "[[ ! -s $T/gh/calls ]]"
+  check "no ticket is left" eval "[[ \$(tickets local) == 0 ]]"
+  unset PLAIN_ACTIONS_SLOTS PLAIN_ACTIONS_DENY PLAIN_ACTIONS_UNIT
+}
+
 # While the owner uses this Mac an auto: job goes to a test Mac, though a slot here is free; local
 # and fold jobs still run here. An idle limit no idle time reaches stands in for the owner.
 test_owner_here() {
@@ -946,7 +1068,7 @@ test_owner_here() {
   check "a local job still runs here" wait_for "finished o4 && [[ \$(rc_of o4) == 0 ]]" 60
 }
 
-all=(chain owner_here first_ticket tickets signal_gate priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record undercount late_older late_older_whole checkout_order sim_cap sim_cap_old stale_build_note withdrawn build_backfill build_local client_gone wait_sync late_put hung_host stopped_waiter debris mark_age mix once killed_run linux)
+all=(chain owner_here first_ticket tickets signal_gate priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record undercount late_older late_older_whole checkout_order sim_cap sim_cap_old stale_build_note withdrawn build_backfill build_local client_gone wait_sync late_put hung_host stopped_waiter debris mark_age mix once killed_run linux actions)
 (( $# )) && all=($@)
 for t in $all; do
   print "plain-remote test: $t"

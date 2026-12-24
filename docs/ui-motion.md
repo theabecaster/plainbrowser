@@ -151,6 +151,8 @@ kind fits, add one here with a reason, and a test in `MotionKindsTests` for the 
 |---|---|---|---|
 | Small state change: a highlight, an armed mark, a symbol's tint, a line under a field | `Motion.quick` | snappy 0.15 s | Answers in the next frames; too short to watch |
 | Selection pill or segment moving | `Motion.selection` | spring 0.32 s, bounce 0 (`content`'s) | A tap, not a flick; the leaving word fades in `selectionLabelOut` (0.06 s), the arriving one from `selectionLabelInDelay` (0.2 s, the pill nearly its width) over `selectionLabelIn` (0.12 s) |
+| A transfer's bar (`ProgressBar` with a track, no creep) | `Motion.quickSpring` for each step, `Motion.crossfadeDuration` for its end | the bar fills, then fades as the word fades in | The render server draws it; a step is a transform, never a layout. The same under Reduce Motion |
+| An upload's row closing above a newer message | `Motion.contentSpring` | spring 0.32 s, bounce 0 | What is looked at stays still; a crossfade under Reduce Motion |
 | A selection mark in a list (the strip's Lagoon ring, a checkmark) | `Motion.quick` + `.replace` | snappy 0.15 s | Nothing slides; the mark fades out on one and in on the other |
 | Content changing size or place in a screen: a message arriving, a card folding to a line, a section opening | `Motion.content` | spring 0.32 s, bounce 0 | Nothing threw it; the length Messages already used three times |
 | A new message rising from the composer | `Motion.content` + `Motion.rowRise` | 18 pt | Reads as coming from the field |
@@ -260,6 +262,12 @@ its place (`quickSpring`, no bounce), what is new fades in where it belongs (`su
 0.12 s); a listening microphone turns off before it leaves. A change in the middle of another goes
 on from what is on screen. Reduce Motion: fades only. The disc is 40 pt at the default text size, 36 in the 44 pt field of a top bar (34
 at the smallest), always 4 pt or more inside the field's edge, and the glyphs are 0.41 of it.
+
+**Opening the field, what takes another's place comes once it is gone** (`SearchSheetGeometry`): the
+site's name fades out and then the address fades in, and under a top bar the bar's buttons fade out
+and then Cancel fades in. Its border grows from the finger with the sheet's progress (`FocusRim`).
+Closing runs the border, the bar and Cancel
+backwards; the site's name is back at once.
 
 ### 4.3 Interruptions
 

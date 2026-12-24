@@ -100,6 +100,8 @@ extension ConversationViewController {
         }
         // The rows themselves cover now, on screen or not, so a cell filled in before the new
         // layout comes (a scroll) shows the cover too; a reply quoting one reads "Hidden message".
+        // No picture of a row on its way out shows what is covered now.
+        dropLeavingRows()
         var changed: [Int] = []
         for index in rows.indices {
             guard case .bubble(_, let bubble) = rows[index].row else { continue }

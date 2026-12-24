@@ -173,6 +173,16 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
         }
     }
 
+    /// Whether a post fills the window over Messages: its chat is still the one open, and reads
+    /// nothing meanwhile.
+    public var isCovered = false {
+        didSet {
+            for case let controller as ConversationViewController in navigation.viewControllers {
+                controller.isCovered = isCovered
+            }
+        }
+    }
+
     public func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
         if viewController === list { Signposts.signposter.emitEvent(Signposts.messagesLeaveConversation) }
     }
@@ -213,6 +223,7 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
             controller.helpPlaces = helpPlaces
             controller.packages = packages
             controller.isSurfaceShown = isShown
+            controller.isCovered = isCovered
             navigation.setViewControllers(style == .held ? [controller] : [list, controller], animated: animated && !Motion.prefersCrossfade)
         }
         if let message {
@@ -487,6 +498,7 @@ public final class MessagesViewController: UIViewController, ConversationHost, C
             controller.helpPlaces = helpPlaces
             controller.packages = packages
             controller.isSurfaceShown = isShown
+            controller.isCovered = isCovered
             navigation.setViewControllers([list, controller], animated: false)
         }
         guard let conversation else { return false }

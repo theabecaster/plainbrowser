@@ -42,17 +42,30 @@ final class FramelessUIState {
     fileprivate let progressLine = ProgressBar.pageLoad()
     /// The way back: a tap on the strip along the bottom edge.
     fileprivate let edgeTap = FramelessEdgeTap()
-    /// How often the icon has come up on this page, and the wait that takes it away again.
+    /// Where the icon has been in this window.
     var offers = FramelessOffers()
+    /// The address it was last asked for: a scroll asks once.
+    fileprivate var offerAsked: URL?
+    /// The icon on screen, and the wait that takes it away again.
+    fileprivate var showing: (since: ContinuousClock.Instant, record: Int, size: CGSize)?
     fileprivate var stay: Task<Void, Never>?
     /// A field of the page has the keys, as the page says.
     fileprivate var isPageFieldFocused = false
     /// The keyboard is up for this window's page: it says so where the page cannot.
     fileprivate var isKeyboardUp = false
-    /// Plain ended frameless itself (another site, a field): the icon comes back once the page is ready.
+    /// Plain ended frameless itself (another site, a field, a page that failed): the icon comes back once,
+    /// when the page is ready; after a failure only on the same site.
     fileprivate var owesOffer = false
+    fileprivate var owedOn: FramelessOrigin?
     /// The icon that shows came back so, over the bars.
     fileprivate var isOfferedAgain = false
+    #if DEBUG
+    /// Tests of the way in and back take the icon many times on one page, and XCUITest first waits until the
+    /// page has stopped, longer than the icon stays.
+    fileprivate let mayRepeatOffers = TestIsolation.isActive && ProcessInfo.processInfo.arguments.contains("-PlainFramelessIconAgain")
+    #else
+    fileprivate let mayRepeatOffers = false
+    #endif
     fileprivate var buttonBottom: NSLayoutConstraint?
 
     /// The page's bottom inset is the strip's height (`insetFramelessEdgeIfSettled`).
@@ -149,6 +162,10 @@ extension BrowserViewController {
         ui.edgeTap.isCovered = { [weak self] in self?.isUnderPresentation ?? true }
         ui.edgeTap.isEnabled = false
         view.addGestureRecognizer(ui.edgeTap)
+        screenTouches.onDown = { [weak self] in self?.framelessTouchBegan($0) }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(framelessSceneLeft(_:)), name: UIScene.willDeactivateNotification, object: nil
+        )
     }
 
     // MARK: The icon
@@ -178,23 +195,22 @@ extension BrowserViewController {
 
     private var framelessBarKind: FramelessBarKind { FramelessBarKind(onTop: chromeOnTop, vertical: usesVerticalBar) }
 
-    private var mayOfferFrameless: Bool {
+    /// Whether the person may go frameless now, but for a sheet over the page (More's row asks from one).
+    var mayHideControls: Bool { !framelessUI.ownsChrome && FramelessRules.mayHide(framelessState) }
+
+    private var mayShowFramelessButton: Bool {
         guard presentedViewController == nil, !framelessUI.ownsChrome else { return false }
-        return framelessUI.isOfferedAgain ? FramelessRules.mayOfferAgain(framelessState) : FramelessRules.mayOffer(framelessState)
+        return framelessUI.isOfferedAgain ? FramelessRules.mayHide(framelessState) : FramelessRules.mayOffer(framelessState)
     }
 
-    /// The bar goes away while reading: the icon comes up with it.
+    /// The bar is away while reading: the icon comes up, once on each site.
     func offerFrameless() {
         let ui = framelessUI
-        if ui.isOfferedAgain {
-            // It is up already: from the bar's going on it has its whole time, as any other.
-            guard ui.offers.mayOffer else { return }
-            ui.offers.offered()
-            return keepFramelessButton()
-        }
-        guard ui.offers.mayOffer, !ui.button.isShowing, mayOfferFrameless else { return }
+        guard !ui.button.isShowing, let tab = currentTab, tab.url != ui.offerAsked, mayShowFramelessButton else { return }
+        ui.offerAsked = tab.url
+        guard ui.mayRepeatOffers
+            || ui.offers.mayOffer(on: tab.url, isPrivate: tab.isPrivate) && FramelessIconRecord.shared.mayShow else { return }
         ui.owesOffer = false
-        ui.offers.offered()
         showFramelessButton()
     }
 
@@ -202,8 +218,9 @@ extension BrowserViewController {
     private func offerFramelessAgain() {
         let ui = framelessUI
         guard ui.owesOffer, !ui.ownsChrome, !ui.button.isShowing, presentedViewController == nil,
-              FramelessRules.mayOfferAgain(framelessState) else { return }
+              FramelessRules.mayHide(framelessState) else { return }
         ui.owesOffer = false
+        guard ui.owedOn?.covers(currentTab?.url) != false else { return }
         ui.isOfferedAgain = true
         showFramelessButton()
     }
@@ -211,6 +228,7 @@ extension BrowserViewController {
     private func showFramelessButton() {
         let ui = framelessUI
         Signposts.signposter.emitEvent(Signposts.framelessOffer)
+        TestIsolation.note("framelessOffer")
         // Just above the strip a tap comes back by, or above a bottom bar that is there.
         let strip = CGFloat(FixedChoices.framelessEdgeHeight)
         let bar = ui.isOfferedAgain && !chromeOnTop ? view.bounds.height - geometry.expandedTop : 0
@@ -219,9 +237,12 @@ extension BrowserViewController {
             ui.buttonBottom?.constant = bottom
             view.layoutIfNeeded()
         }
-        ui.button.setPrivate(currentTab?.isPrivate == true)
+        let isPrivate = currentTab?.isPrivate == true
+        ui.offers.spend(currentTab?.url, isPrivate: isPrivate)
+        ui.showing = (.now, FramelessIconRecord.shared.shown(), view.bounds.size)
+        ui.button.setPrivate(isPrivate)
         ui.button.setShowing(true)
-        ui.fold.prepare(private: currentTab?.isPrivate == true)
+        ui.fold.prepare(private: isPrivate)
         keepFramelessButton()
     }
 
@@ -229,11 +250,32 @@ extension BrowserViewController {
     private func keepFramelessButton() {
         framelessUI.stay?.cancel()
         framelessUI.stay = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(FixedChoices.framelessButtonStay))
+            try? await Task.sleep(for: .seconds(self?.framelessUI.mayRepeatOffers == true ? 10 : FixedChoices.framelessButtonStay))
             guard !Task.isCancelled, let self else { return }
             // Never from under a finger.
-            framelessUI.button.isTracking ? keepFramelessButton() : withdrawFramelessButton()
+            framelessUI.button.isTracking ? keepFramelessButton() : passOverFramelessButton()
         }
+    }
+
+    /// The person let the icon go by: it goes, and counts once it stood long enough to be seen. One that
+    /// came back by itself never counts: they were in the mode.
+    private func passOverFramelessButton() {
+        let ui = framelessUI
+        if !ui.isOfferedAgain, let showing = ui.showing, showing.since + .seconds(FixedChoices.framelessButtonSeen) <= .now {
+            FramelessIconRecord.shared.ignored(showing.record)
+        }
+        withdrawFramelessButton()
+    }
+
+    /// A finger lands anywhere but on the icon: they read on, and it is out of the way.
+    private func framelessTouchBegan(_ touches: Set<UITouch>) {
+        let button = framelessUI.button
+        guard button.isShowing, !touches.contains(where: { button.bounds.contains($0.location(in: button)) }) else { return }
+        passOverFramelessButton()
+    }
+
+    @objc private func framelessSceneLeft(_ note: Notification) {
+        if note.object as? UIScene === view.window?.windowScene { withdrawFramelessButton() }
     }
 
     /// The person scrolled the page by `delta` with the chrome under the shell's own rules.
@@ -246,12 +288,12 @@ extension BrowserViewController {
             framelessUI.readPastBand += max(0, delta)
         }
         // The bar went away where the icon could not come yet (a page still loading).
-        if delta > 0, framelessUI.offers.mayOffer, isBarAwayForFrameless { offerFrameless() }
+        if delta > 0, isBarAwayForFrameless { offerFrameless() }
     }
 
-    /// The bar is back, or on its way: the icon goes, and may come again with the next hide.
+    /// The bar is back, or on its way: the icon goes.
     func framelessBarCameBack() {
-        framelessUI.offers.barCameBack()
+        if framelessUI.mayRepeatOffers { framelessUI.offerAsked = nil }
         // One that came back over the bars has nothing to do with them.
         if !framelessUI.isOfferedAgain { withdrawFramelessButton() }
     }
@@ -260,7 +302,7 @@ extension BrowserViewController {
     func framelessTabChanged() {
         // Now, with the tab itself: a new tab's search sheet comes half a second later.
         endFrameless(.tab)
-        framelessUI.offers.pageChanged()
+        framelessUI.offerAsked = nil
         framelessUI.owesOffer = false
         framelessUI.isPageFieldFocused = false
         withdrawFramelessButton()
@@ -268,6 +310,7 @@ extension BrowserViewController {
 
     func withdrawFramelessButton() {
         framelessUI.stay?.cancel()
+        framelessUI.showing = nil
         framelessUI.isOfferedAgain = false
         guard framelessUI.button.isShowing else { return }
         framelessUI.button.setShowing(false)
@@ -278,7 +321,27 @@ extension BrowserViewController {
 
     // MARK: In
 
-    @objc private func framelessButtonTapped() { enterFrameless() }
+    @objc private func framelessButtonTapped() {
+        guard mayHideControls else { return withdrawFramelessButton() }
+        enterFrameless()
+        if framelessUI.isOn { FramelessIconRecord.shared.taken() }
+    }
+
+    /// More's Hide Controls, once the sheet has gone: the page it was asked for, if it is still there.
+    func hideControls(of tab: Tab, on origin: FramelessOrigin) {
+        let ui = framelessUI
+        ui.fold.prepare(private: tab.isPrivate)
+        Task { [weak self] in
+            await ui.fold.isReady()
+            guard let self else { return }
+            if tab === currentTab, origin.covers(tab.url), presentedViewController == nil, mayHideControls {
+                enterFrameless()
+            } else if !ui.ownsChrome, !ui.button.isShowing {
+                ui.fold.discard()
+            }
+        }
+    }
+
     @objc private func framelessButtonPressed() { framelessUI.fold.pressBegan() }
     @objc private func framelessButtonReleased() { framelessUI.fold.pressCancelled() }
 
@@ -293,7 +356,7 @@ extension BrowserViewController {
 
     private func enterFrameless() {
         let ui = framelessUI
-        guard mayOfferFrameless, let origin = FramelessOrigin(currentTab?.url) else { return withdrawFramelessButton() }
+        guard let tab = currentTab, let origin = FramelessOrigin(tab.url) else { return withdrawFramelessButton() }
         ui.generation += 1
         ui.phase = .entering
         ui.clockWaits = false
@@ -302,18 +365,18 @@ extension BrowserViewController {
         if usesVerticalBar { ui.verticalBarSize = view.bounds.size }
         if ui.safeTop == nil { (ui.safeTop, ui.safeTopSize) = (layoutSafeTop, view.bounds.size) }
         ui.stay?.cancel()
-        let comesOverBars = ui.isOfferedAgain
+        ui.showing = nil
         ui.isOfferedAgain = false
         ui.owesOffer = false
         ui.hintAsked = false
         ui.hintWasRead = false
-        ui.offers.taken()
+        ui.offers.spend(tab.url, isPrivate: tab.isPrivate)
         ui.enterInterval = Signposts.signposter.beginInterval(Signposts.framelessEnter)
         dropPendingChromeMoves()
         updateFramelessEdge()
         ui.button.setShowing(false)
         ui.movesPageTop = chromeOnTop && pageScrollView.map { $0.contentOffset.y <= -$0.adjustedContentInset.top + 0.5 } == true
-        if comesOverBars, !chromeOnTop {
+        if !chromeOnTop, !isBarHiddenOrGoing {
             Motion.playsPaper ? takeBar(to: ChromeRest.hidden.progress) : hideBarForFrameless()
         }
         coverForFrameless(showsSamePage: true)
@@ -343,7 +406,8 @@ extension BrowserViewController {
         FramelessHintRecord.cameBack(reason, wasRead: ui.hintWasRead, in: TestIsolation.defaults)
         // On its way out with the bar still, a page at its top turns around with it.
         ui.movesPageTop = chromeOnTop && (ui.insetsEdge ? (pageScrollView?.contentOffset.y ?? 1) <= 0.5 : ui.movesPageTop)
-        ui.owesOffer = reason == .origin || reason == .field
+        ui.owesOffer = [.origin, .field, .page].contains(reason)
+        ui.owedOn = reason == .page ? ui.origin : nil
         TestIsolation.note("framelessEnded.\(reason)")
         insetFramelessEdgeIfSettled()
         if animated { coverForFrameless(showsSamePage: [.edge, .escape, .bar, .screen, .field].contains(reason)) }
@@ -382,6 +446,7 @@ extension BrowserViewController {
         let size = view.bounds.size
         if framelessUI.isMoving, framelessUI.movingSize != size { finishFramelessMotion() }
         if let covers = framelessUI.covers, covers.size != size { framelessUI.dropCovers() }
+        if let showing = framelessUI.showing, showing.size != size { withdrawFramelessButton() }
         if let kept = framelessUI.verticalBarSize, kept != size, kept != CGSize(width: size.height, height: size.width) {
             framelessUI.verticalBarSize = nil
             if barModeIsStale { updateBarMode() }
@@ -398,12 +463,11 @@ extension BrowserViewController {
         if ui.isOn, let origin = ui.origin {
             if let reason = FramelessRules.ending(framelessState, origin: origin) { endFrameless(reason) }
         } else if ui.button.isShowing {
-            guard !mayOfferFrameless else { return }
-            // A page that moves on, or a field: the one that came back by itself comes back after it.
-            ui.owesOffer = ui.isOfferedAgain
-            withdrawFramelessButton()
+            if !mayShowFramelessButton { withdrawFramelessButton() }
         } else {
             offerFramelessAgain()
+            // The bar went away while the page still loaded.
+            if isBarAwayForFrameless { offerFrameless() }
         }
     }
 

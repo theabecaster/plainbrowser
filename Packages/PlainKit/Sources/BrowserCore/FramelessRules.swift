@@ -102,15 +102,15 @@ public struct FramelessState: Equatable, Sendable {
 }
 
 public enum FramelessRules {
-    /// Whether the icon may show, and a tap on it go frameless.
+    /// Whether the icon may come up by itself as the bar goes away.
     public static func mayOffer(_ state: FramelessState) -> Bool {
         guard state.isBarAway, state.condition == .loaded, let origin = FramelessOrigin(state.url) else { return false }
         return ending(state, origin: origin) == nil
     }
 
-    /// Whether the icon may come back by itself, over the bars, after Plain ended frameless for another
-    /// site or a field: once the page is ready, wherever the bar is.
-    public static func mayOfferAgain(_ state: FramelessState) -> Bool {
+    /// Whether the person may go frameless, by whichever way: a loaded web page with nothing in the way,
+    /// wherever the bar is.
+    public static func mayHide(_ state: FramelessState) -> Bool {
         var state = state
         state.isBarAway = true
         return mayOffer(state)
@@ -146,28 +146,80 @@ public enum FramelessRules {
     }
 }
 
-/// When the icon comes up on one page: once each time the bar goes away, and no more after
-/// `FixedChoices.framelessOffersPerPage` offers nobody took, until another page loads.
+/// A site, for where the icon has been: looser than `FramelessOrigin`, which decides when the mode ends.
+/// http or https, with `www.` or without, it is the same place to the person.
+struct FramelessSite: Hashable {
+    private let host: String
+    private let port: Int?
+
+    /// Nil for anything that is not a web page with a host.
+    init?(_ url: URL?) {
+        guard let url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              var host = url.host(percentEncoded: false)?.lowercased(), !host.isEmpty
+        else { return nil }
+        if host.hasPrefix("www."), host.count > 4 { host.removeFirst(4) }
+        self.host = host
+        port = url.port == (scheme == "https" ? 443 : 80) ? nil : url.port
+    }
+}
+
+/// Where the icon has come up by itself in one window: once per site, in all its tabs, until the app is
+/// started again. What private tabs saw is apart, and goes with the private session. Never saved.
 public struct FramelessOffers {
-    private var made = 0
-    private var isMadeThisTime = false
+    private var regular = Set<FramelessSite>()
+    private var privately = Set<FramelessSite>()
 
     public init() {}
 
-    public var mayOffer: Bool { !isMadeThisTime && made < FixedChoices.framelessOffersPerPage }
-
-    public mutating func offered() {
-        made += 1
-        isMadeThisTime = true
+    public func mayOffer(on url: URL?, isPrivate: Bool) -> Bool {
+        guard let site = FramelessSite(url) else { return false }
+        return !(isPrivate ? privately : regular).contains(site)
     }
 
-    /// The person went frameless: the page's offers are wanted.
-    public mutating func taken() { made = 0 }
+    /// The icon showed on the page, or the person went frameless there by another way.
+    public mutating func spend(_ url: URL?, isPrivate: Bool) {
+        guard let site = FramelessSite(url) else { return }
+        if isPrivate { privately.insert(site) } else { regular.insert(site) }
+    }
 
-    public mutating func barCameBack() { isMadeThisTime = false }
+    public mutating func privateSessionEnded() { privately = [] }
+}
 
-    /// Another page loads, or another tab shows.
-    public mutating func pageChanged() { made = 0 }
+/// Whether the icon still comes by itself on this device: no more once it was passed over
+/// `FixedChoices.framelessIgnoredLimit` times in a row. More's Hide Controls stays.
+@MainActor
+public final class FramelessIconRecord {
+    /// One for all windows.
+    public static let shared = FramelessIconRecord(defaults: TestIsolation.defaults)
+
+    static let ignoredKey = "framelessIcon.ignoredInARow"
+    static let takenKey = "framelessIcon.wasTaken"
+
+    private let defaults: UserDefaults
+    private var takes = 0
+
+    init(defaults: UserDefaults) { self.defaults = defaults }
+
+    public var mayShow: Bool {
+        let limit = defaults.bool(forKey: Self.takenKey) ? FixedChoices.framelessIgnoredLimitOnceTaken : FixedChoices.framelessIgnoredLimit
+        return defaults.integer(forKey: Self.ignoredKey) < limit
+    }
+
+    /// The icon comes up: what `ignored(_:)` wants to know later.
+    public func shown() -> Int { takes }
+
+    /// It was seen and passed over. Nothing if it was taken in another window meanwhile.
+    public func ignored(_ showing: Int) {
+        guard showing == takes else { return }
+        defaults.set(defaults.integer(forKey: Self.ignoredKey) + 1, forKey: Self.ignoredKey)
+    }
+
+    /// The person went frameless by the icon.
+    public func taken() {
+        takes += 1
+        defaults.set(true, forKey: Self.takenKey)
+        defaults.set(0, forKey: Self.ignoredKey)
+    }
 }
 
 /// Whether the hint about the way back is done for good: it shows on each entry until the person has

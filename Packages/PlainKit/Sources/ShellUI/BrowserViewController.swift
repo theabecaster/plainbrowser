@@ -445,7 +445,10 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         wireProfiles()
         wireImport()
         // Which private sites were told a feature is off ends with the private session.
-        session.privateSessionDidEnd = { [weak self] in self?.engineUI.privateAccessNotices = SystemAccessNoticeMemory() }
+        session.privateSessionDidEnd = { [weak self] in
+            self?.engineUI.privateAccessNotices = SystemAccessNoticeMemory()
+            self?.framelessUI.offers.privateSessionEnded()
+        }
         session.summaries.onAvailabilityChange = { [weak self] in self?.summaryAvailabilityChanged() }
         wireListen()
         session.pool.onTranslationFailed = { [weak self] tab in
@@ -1944,6 +1947,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
 
     /// Frameless begins with a bottom bar still out: the bar sinks away as it does for reading. A top
     /// bar goes as one piece (`applyTopBand`).
+    var isBarHiddenOrGoing: Bool { (barHeading ?? crossfadeTarget ?? collapse.progress) >= ChromeRest.hidden.progress }
+
     func hideBarForFrameless() {
         if !chromeOnTop { hideChrome("frameless") }
     }
@@ -2862,9 +2867,16 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         }
 
         // The page's rows: Listen to Page first (or its controls while this page is read,
-        // `+Listen`), then Site Settings and Save PDF to Files.
+        // `+Listen`), then Site Settings, Hide Controls and Save PDF to Files.
         if let listen = listenSheetRow(for: tab, rules: rules) { rows.append(listen) }
         if let site = siteSettingsMenu(for: tab, url: url, rules: rules) { rows.append(.menu(site)) }
+        if mayHideControls, let origin = FramelessOrigin(tab.url) {
+            let hide = UIAction(title: String(localized: "Hide Controls"), image: UIImage(glyph: .frameless)) { [weak self] _ in
+                self?.hideControls(of: tab, on: origin)
+            }
+            hide.accessibilityIdentifier = "menu.hideControls"
+            rows.append(.action(hide))
+        }
         if rules.savePDF { rows += pdfMenuItems(for: tab).compactMap { ($0 as? UIAction).map { .action($0) } } }
         // The pick bar rises as the sheet goes down: one hand-over, the chrome never back between.
         model.handsOver.insert("menu.hideItems")

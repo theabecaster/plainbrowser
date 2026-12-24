@@ -90,10 +90,10 @@ import Testing
 
     /// The icon comes back over the bars once the page is ready, not while it loads or is typed in.
     @Test func offeredAgainOnceThePageIsReady() {
-        #expect(FramelessRules.mayOfferAgain(with { $0.isBarAway = false }))
-        #expect(!FramelessRules.mayOfferAgain(with { $0.condition = .loading }))
-        #expect(!FramelessRules.mayOfferAgain(with { $0.isPageFieldFocused = true }))
-        #expect(!FramelessRules.mayOfferAgain(with { $0.url = nil }))
+        #expect(FramelessRules.mayHide(with { $0.isBarAway = false }))
+        #expect(!FramelessRules.mayHide(with { $0.condition = .loading }))
+        #expect(!FramelessRules.mayHide(with { $0.isPageFieldFocused = true }))
+        #expect(!FramelessRules.mayHide(with { $0.url = nil }))
     }
 
     /// Under a top bar: a page of two screens, read as far past the band as hides the bottom bar.
@@ -105,24 +105,45 @@ import Testing
         #expect(!FramelessRules.hasReadEnough(pastBand: far, pageHeight: 0, screenHeight: 0))
     }
 
-    @Test func iconComesOncePerHideAndTwicePerPage() {
+    @Test func iconComesOncePerSite() {
         var offers = FramelessOffers()
-        #expect(offers.mayOffer)
-        offers.offered()
-        #expect(!offers.mayOffer, "not again while the bar stays away")
-        offers.barCameBack()
-        #expect(offers.mayOffer)
-        offers.offered()
-        offers.barCameBack()
-        #expect(!offers.mayOffer, "ignored twice on this page")
-        offers.pageChanged()
-        #expect(offers.mayOffer)
-        offers.offered()
-        offers.taken()
-        offers.barCameBack()
-        offers.offered()
-        offers.barCameBack()
-        #expect(offers.mayOffer, "an offer taken is not an ignored one")
+        #expect(offers.mayOffer(on: url("http://www.site.example/a"), isPrivate: false))
+        offers.spend(url("http://www.site.example/a"), isPrivate: false)
+        for same in ["https://site.example/b", "http://site.example:80/", "https://SITE.example:443/a#c"] {
+            #expect(!offers.mayOffer(on: url(same), isPrivate: false), "\(same)")
+        }
+        for other in ["https://shop.site.example/", "http://site.example:8080/", "https://site.example:80/"] {
+            #expect(offers.mayOffer(on: url(other), isPrivate: false), "\(other)")
+        }
+        #expect(!offers.mayOffer(on: url("about:blank"), isPrivate: false))
+        // A private session has its own, and takes it along.
+        #expect(offers.mayOffer(on: url("https://site.example/"), isPrivate: true))
+        offers.spend(url("https://site.example/"), isPrivate: true)
+        #expect(!offers.mayOffer(on: url("https://site.example/"), isPrivate: true))
+        offers.privateSessionEnded()
+        #expect(offers.mayOffer(on: url("https://site.example/"), isPrivate: true))
+        #expect(!offers.mayOffer(on: url("https://site.example/"), isPrivate: false))
+    }
+
+    @Test @MainActor func iconGivesUpOncePassedOver() throws {
+        let suite = "FramelessIconRecordTests"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let record = FramelessIconRecord(defaults: defaults)
+        for _ in 1..<FixedChoices.framelessIgnoredLimit { record.ignored(record.shown()) }
+        #expect(record.mayShow)
+        // Taken: from the start again, with more patience, and what another window still showed is void.
+        let elsewhere = record.shown()
+        record.taken()
+        record.ignored(elsewhere)
+        for _ in 1..<FixedChoices.framelessIgnoredLimitOnceTaken { record.ignored(record.shown()) }
+        #expect(record.mayShow)
+        record.ignored(record.shown())
+        #expect(!record.mayShow)
+        #expect(!FramelessIconRecord(defaults: defaults).mayShow, "kept on this device")
+        defaults.removePersistentDomain(forName: suite)
+        for _ in 1...FixedChoices.framelessIgnoredLimit { record.ignored(record.shown()) }
+        #expect(!record.mayShow, "someone who never took it")
     }
 
     @Test func hintShowsUntilItWasReadAndTheEdgeUsed() throws {

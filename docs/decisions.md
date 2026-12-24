@@ -21368,8 +21368,11 @@ item was read, and a video over about eight minutes was prepared for minutes and
 - **The order.** Owner, 2026-12-23: a floating icon "at the appropriate time"; pressed, "ALL UI that isn't
   the website goes away". No setting and no off switch. The rules are in docs/state-rules.md ("Frameless"),
   the plan and what was built otherwise in docs/research/frameless-plan.md.
-- **The icon comes with the bar's going,** for 4 s, not after a pause: a prototype that waited for one
-  was never found.
+- **The icon comes with the bar's going,** not after a pause: a prototype that waited for one was never found.
+- **The icon is rare, and More always has it** (owner, 2026-12-24: the icon "never goes away"). Every load
+  used to give it two new showings of 4 s. Now it comes once per site, for 2.5 s, goes at a touch, and
+  gives up when it was passed over. Per site and not per visit: stores and searches open one site in many
+  tabs. Kept on the device and not with the account: it says only whether a hint is still offered.
 - **One way back by touch:** a tap on the bottom 44 pt, read on the browser's root view, so no page can hold
   it back. No pull from the top: that edge is the system's.
 - **It ends by itself** before another site shows and as soon as a field has the keys, so no page can draw

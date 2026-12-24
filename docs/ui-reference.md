@@ -395,6 +395,8 @@ Every text field's Return says what it does and does it, as iOS users expect:
 
 - The icon is a round glass button of the bar's size (48 pt), at the page's bottom trailing corner,
   above the strip that brings the bars back. When it shows: docs/state-rules.md, "Frameless".
+- The way in that is always there is More's Hide Controls, a row with the icon's glyph after Site Settings.
+  The icon only reminds: once per site, 2.5 s, gone at a touch, and for good once passed over.
 - Frameless leaves only the page: no bar, sidebar, status items or home indicator. A load on the same site
   shows a thin line at the top edge.
 - A tap on the bottom 44 pt brings everything back; Escape does the same on a keyboard.

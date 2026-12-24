@@ -1024,7 +1024,6 @@ extension BrowserViewController {
         if old == nil { framelessTabChanged() }
         if old?.isLoading != new.isLoading {
             if new.isLoading {
-                framelessUI.offers.pageChanged()
                 // A new load brings the bar back. Same-document URL changes (pushState) do not.
                 if old != nil { expandForNewPage() }
                 pill.progressBar.begin()

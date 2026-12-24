@@ -129,6 +129,9 @@ public final class FrameFoldView: UIView, PaperFigure {
 
     // MARK: Moving
 
+    /// The paper `prepare` asked for is there.
+    public func isReady() async { await warming?.value }
+
     /// Springs to frameless (`true`) or back, from where it is drawn and at its speed.
     ///
     /// - Parameters:

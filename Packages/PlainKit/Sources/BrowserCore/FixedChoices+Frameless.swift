@@ -3,12 +3,18 @@ extension FixedChoices {
     /// The icon's side, in points: the size of the bar's own round buttons, so it reads as one of
     /// them, and above the 44 pt a finger needs.
     public static let framelessButtonSize: Double = 48
-    /// How long the icon stays from when the bar goes away, in seconds, scrolling or not: long
-    /// enough to be seen and reached, and then the text is free of it. People dislike a button that
-    /// floats over what they read (docs/research/frameless-voices.md).
-    public static let framelessButtonStay: Double = 4
-    /// After this many offers left untouched the icon stays away until another page loads.
-    public static let framelessOffersPerPage = 2
+    /// How long the icon stays, in seconds, if nothing is touched: about one to notice it, one to
+    /// reach it and a little spare. People dislike a button that floats over what they read
+    /// (docs/research/frameless-voices.md), and More has the same.
+    public static let framelessButtonStay: Double = 2.5
+    /// The icon counts as passed over once it stood this long, in seconds: one that a scroll took away
+    /// sooner may not have been seen.
+    public static let framelessButtonSeen: Double = 1
+    /// Passed over this many times in a row, the icon never comes by itself again: once can be missed
+    /// and twice chance, three sites in a row is an answer.
+    public static let framelessIgnoredLimit = 3
+    /// The same for someone who has taken it once: they too want it on some sites only.
+    public static let framelessIgnoredLimitOnceTaken = 10
     /// Under a top bar the icon is offered on pages at least this many screens long, the length
     /// from which the bottom bar hides: on a shorter page there is nothing to gain.
     public static let framelessMinimumScreens: Double = 2

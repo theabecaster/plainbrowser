@@ -403,13 +403,20 @@ base URL, and that sets a boundary there"; docs/research/safari-duo-top.md).
 ### Frameless: the page alone (docs/research/frameless-plan.md)
 
 The icon (`FramelessRules.mayOffer`) comes up with the bar's going while reading, at the page's
-bottom trailing corner, above the bottom-edge strip. It stays 4 s, whether the page still moves or
-not, and comes again only after the bar came back and went again; after two offers nobody took it
-stays away until another page loads.
+bottom trailing corner, above the bottom-edge strip: once per site in a window, in all its tabs, until
+Plain is started again (`FramelessOffers`; private tabs apart, until the private session ends). It
+stays 2.5 s and goes at the next touch on the page or a bar; the touch that hid the bar and a coasting
+page leave it. A sheet, another tab, a turn, a fold or leaving Plain takes it away for good.
 
-After Plain itself ended frameless for another site or a field of the page, the icon comes back once
-by itself as soon as the page is ready and the field is left (`FramelessRules.mayOfferAgain`): above
-the bars, wherever the page stands, and outside the two offers.
+It gives up (`FramelessIconRecord`, on this device): passed over on three sites in a row, or ten for
+someone who has taken it once, it never comes by itself again. Passed over means that it stood 1 s or
+more and was neither taken nor covered. Taking it starts the count again.
+
+After Plain itself ended frameless for another site, a field or a failed page, the icon comes back once
+by itself as soon as the page is ready (after a failure: the same site's), above the bars, also
+where it has given up. It never counts as passed over.
+
+More's **Hide Controls** does the same at any time (`FramelessRules.mayHide`), once the sheet has gone.
 
 | Control | Shows when | Hidden when |
 |---|---|---|
@@ -462,7 +469,7 @@ and Site Comments ("Comments"); then the page's rows: Listen to Page on an artic
 page is read, the same row is its controls), Site Settings (Zoom, Hide Distracting Items, Desktop Site, blocking,
 cookie banners, Page Appearance captioned "Appearance" under the site's name, permissions; a
 choice closes the sheet, a zoom step keeps it open and redraws it),
-Save PDF to Files; then the window's chips (Open in Other Pane or Swap Panes and Close Pane, Side
+Hide Controls, Save PDF to Files; then the window's chips (Open in Other Pane or Swap Panes and Close Pane, Side
 Pane, Other Windows) where a wide screen has them; then Leave Private on a private tab;
 Downloads; then the places: New Tab first where the bar has no "+" (the phone bar, on a page and on Start, with no tabs too,
 `ControlRules.moreNewTab`), History, Reading List, Packages, Favorites and Settings. Where the phone bar's
@@ -479,6 +486,7 @@ holds the rows from the window's chips on.
 | Show / Hide Reader | — | — | when readerable | — | — | Hide Reader | Safari: "Show Reader (if available)". |
 | Summarize Page | — | — | when readerable, in a language the user reads, and the on-device model can run | — | — | shown (summarizes the article), same language rule | A tile with Find and Reader ("Summarize"), before Share; Translate takes that place on a foreign page. Not on a foreign page: the summary would be in the page's language, Translate Page is what helps, and a fourth item in the row would push the menu off the Duo's outer screen. Left out, never dimmed, where the model can't run (ineligible phone, Apple Intelligence off, model not ready, language not supported): it appears by itself once the model is ready. Also left out on a page whose language the model doesn't write in, even one the user reads (2026-12-02): it could only fail there; a language not known yet keeps it. A pinch in on the page at its smallest zoom does the same, on every screen (owner, 2026-12-02), wherever this item shows. A page Reader can't read has no article to summarize. Private tabs: shown; nothing is saved. Opens the summary sheet (§6, Sheets). |
 | Listen to Page | — | — | when readerable (Reader's own test: it is the article that is read) | — | — | shown (reads the article) | `ControlRules.listenToPage`. A row (`headphones`), not a tile: the tiles are full, and it is used less than Find or Reader. Reads the article aloud in the page's language (the text's own when the page says nothing or is translated), the pill's glyph showing at once. While this tab's page is read the row is its controls instead: "Listen to Page", subtitled "Playing" or "Paused", a menu with Previous Paragraph, Pause or Play, Next Paragraph, Speed and Stop Listening. Another tab's page shows Listen to Page: a tap there reads this page instead. Not while loading (the article is not all there), on PDFs, error pages or a post frame. Private tabs: shown; the lock screen says "Private Page" only. |
+| Hide Controls (row, after Site Settings) | — | — | web page, with nothing in the way (`FramelessRules.mayHide`) | — | — | — | Goes frameless once the sheet has gone. Hidden with a split or side pane, VoiceOver or Switch Control. |
 | Save PDF to Files | — | — | on a PDF | — | — | — | |
 | Translate Page / Show Original | — | Show Original while translated | Translate Page when the page's language is one the user doesn't read and the device can translate it; Show Original while translated | — | — | Translate Page on a foreign page; Show Original while translated (acts on the article and the page) | Subtitled with the pair ("French to English"), "Translating…" while the first text is on its way. The tab keeps translating its next pages in that language until Show Original. The reader follows the page's translation; its meta-line site name is never translated. One toast the first time ever a foreign page shows, then only the menu. |
 | Print, Save as PDF (share sheet) | — | — | shown (http(s) or a PDF; Save as PDF not on a PDF, which has Save PDF to Files) | — | — | shown (prints the article) | In the share sheet as Plain's own actions, wherever Share opens it (page menu, the inner screen's Share button). Nothing finished to print while loading; an error page is Plain's message, not the site's. |

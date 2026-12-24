@@ -6,12 +6,14 @@ import XCTest
 final class FramelessTests: XCTestCase {
     private var server: TestServer!
 
-    private func launch(_ path: String = "/long", heading: String = "Long Read", isPrivate: Bool = false, behind: String? = nil, _ extra: [String] = []) throws -> XCUIApplication {
+    private func launch(_ path: String = "/long", heading: String = "Long Read", isPrivate: Bool = false, behind: String? = nil, iconAgain: Bool = true, _ extra: [String] = []) throws -> XCUIApplication {
         continueAfterFailure = false
         server = try startTestServer()
         let app = XCUIApplication.isolated()
         app.launchArguments += ["-PlainIntroSeen", "YES", "-PlainPaneProbe", isPrivate ? "-PlainOpenPrivate" : "-PlainOpen",
                                 ([behind, path].compactMap { $0 }.map { "http://" + server.address($0) }).joined(separator: ",")] + extra
+        // The icon comes once on a site; the tests of the way in and back take it many times.
+        if iconAgain { app.launchArguments.append("-PlainFramelessIconAgain") }
         app.launch()
         XCTAssertTrue(app.webViews.staticTexts[heading].waitFor(timeout: 20), "the page did not load")
         XCTAssertTrue(app.webViews.staticTexts[heading].waitForStableFrame(), "the page settled at its top")
@@ -125,6 +127,90 @@ final class FramelessTests: XCTestCase {
         pause(0.5)
         edge(0.4).tap()
         XCTAssertTrue(waitUntil(timeout: 2) { self.barShows(app) }, "the first tap brings the bar back")
+    }
+
+    /// The icon comes by itself once on a site, whatever the bar and the pages do after it, and once more
+    /// where Plain ended the mode itself. More has the same way in.
+    func testTheIconComesOncePerSite() throws {
+        let app = try launch("/frameless", heading: "Frameless Page", iconAgain: false)
+        let page = app.webViews.firstMatch, icon = app.buttons["framelessButton"]
+        read(app)
+        XCTAssertTrue(app.waitForNote("framelessOffer", after: 0, timeout: 2), "the first time on the site")
+        XCTAssertTrue(icon.waitForNonExistence(timeout: 4), "it leaves by itself")
+        page.swipeDown(velocity: .fast)
+        XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) })
+        pause(0.7)
+        page.swipeUp(velocity: .fast)
+        XCTAssertTrue(waitUntil(timeout: 3) { !self.barShows(app) })
+        app.webViews.firstMatch.swipeDown(velocity: .fast)
+        XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) })
+        pause(0.7)
+        app.submit(server.address("/frameless"))
+        XCTAssertTrue(app.webViews.staticTexts["Frameless Page"].waitFor(timeout: 10))
+        pause(1)
+        page.swipeUp(velocity: .fast)
+        XCTAssertTrue(waitUntil(timeout: 3) { !self.barShows(app) })
+        pause(1)
+        XCTAssertEqual(app.noted("framelessOffer"), 1, "not for the bar's next hide, nor for the site's next page")
+        app.webViews.firstMatch.swipeDown(velocity: .fast)
+        XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) })
+
+        hideControlsFromMore(app)
+        page.links["Elsewhere"].firstMatch.tap()
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitFor(timeout: 5))
+        XCTAssertTrue(app.waitForNote("framelessOffer", after: 1, timeout: 3), "Plain ended it: the icon comes back once")
+        XCTAssertTrue(icon.waitForNonExistence(timeout: 4))
+        app.submit(server.address("/long").replacingOccurrences(of: "localhost", with: "127.0.0.1"))
+        XCTAssertTrue(app.webViews.staticTexts["Long Read"].waitFor(timeout: 10))
+        pause(1)
+        page.swipeUp(velocity: .fast)
+        XCTAssertTrue(waitUntil(timeout: 3) { !self.barShows(app) })
+        pause(1)
+        XCTAssertEqual(app.noted("framelessOffer"), 2, "and not on the next page there")
+    }
+
+    /// A touch on the page takes the icon away at once; passed over three times in a row it never comes
+    /// by itself again, and More still has it.
+    func testTheIconGoesAtATouchAndGivesUp() throws {
+        var app = try launch(iconAgain: false)
+        let icon = app.buttons["framelessButton"]
+        read(app)
+        XCTAssertTrue(icon.waitFor(timeout: 1))
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)).tap()
+        XCTAssertTrue(icon.waitForNonExistence(timeout: 1), "out of the reader's way")
+        app.terminate()
+
+        app = try launch(iconAgain: false, ["-framelessIcon.ignoredInARow", "3"])
+        app.webViews.firstMatch.swipeUp(velocity: .fast)
+        XCTAssertTrue(waitUntil(timeout: 3) { !self.barShows(app) })
+        pause(1)
+        XCTAssertEqual(app.noted("framelessOffer") ?? 0, 0, "it gave up")
+        app.webViews.firstMatch.swipeDown(velocity: .fast)
+        XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) })
+        hideControlsFromMore(app)
+        tapEdge(app)
+        XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) }, "the bottom edge brings it back")
+    }
+
+    /// A drag that leaves the page still: XCUITest waits for a coasting one longer than the icon stays.
+    private func read(_ app: XCUIApplication) {
+        let start = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.75))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -300)), withVelocity: 600, thenHoldForDuration: 0.1)
+    }
+
+    private func hideControlsFromMore(_ app: XCUIApplication) {
+        pause(0.7)
+        let more = app.buttons["more"].firstMatch
+        XCTAssertTrue(more.waitFor(timeout: 3))
+        more.tap()
+        let row = app.buttons["menu.hideControls"].firstMatch
+        XCTAssertTrue(row.waitFor(timeout: 3), "More has it")
+        XCTAssertTrue(row.waitForStableFrame())
+        shot("more")
+        row.tap()
+        XCTAssertTrue(waitUntil(timeout: 4) { app.staticTexts["Tap the bottom edge to show controls"].exists }, "frameless, with its hint")
+        XCTAssertFalse(barShows(app))
+        shot("from-more")
     }
 
     /// The hint about the way back is there on the first way in, whatever an early tap on the edge did,

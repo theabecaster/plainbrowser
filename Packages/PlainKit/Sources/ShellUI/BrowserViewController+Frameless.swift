@@ -147,7 +147,12 @@ extension BrowserViewController {
     /// The bar goes away while reading: the icon comes up with it.
     func offerFrameless() {
         let ui = framelessUI
-        if ui.isOfferedAgain { return ui.offers.offered() }
+        if ui.isOfferedAgain {
+            // It is up already: from the bar's going on it has its whole time, as any other.
+            guard ui.offers.mayOffer else { return }
+            ui.offers.offered()
+            return keepFramelessButton()
+        }
         guard ui.offers.mayOffer, !ui.button.isShowing, mayOfferFrameless else { return }
         ui.owesOffer = false
         ui.offers.offered()
@@ -178,8 +183,13 @@ extension BrowserViewController {
         ui.button.setPrivate(currentTab?.isPrivate == true)
         ui.button.applyFlight(0)
         ui.button.setShowing(true)
-        ui.stay?.cancel()
-        ui.stay = Task { [weak self] in
+        keepFramelessButton()
+    }
+
+    /// The icon stays its time from now.
+    private func keepFramelessButton() {
+        framelessUI.stay?.cancel()
+        framelessUI.stay = Task { [weak self] in
             try? await Task.sleep(for: .seconds(FixedChoices.framelessButtonStay))
             if !Task.isCancelled { self?.withdrawFramelessButton() }
         }

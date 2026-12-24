@@ -894,3 +894,27 @@ against `d32766bfb`, load 2.0-7.4:
 - **Handing the pictures to Core Animation on the main thread, test iPhone (iPhone 14 Pro).** With the
   pages in memory 0.1-0.5 ms, from ordinary memory 0.3-0.8 ms. After iOS had dropped most pages, with
   2.4 GB filled: 7.9 ms. That is one sample, of about half a mode's pictures; a whole mode may take longer.
+
+## Return, and the start screen's card (2026-12-24, lane `perf-submit`)
+
+Release builds on the test iPhone (iPhone 14 Pro), timed in the app: every turn of the main thread, named
+spans, and a stack every millisecond. Dev `ce52ba0a7` against the lane. Medians (range), in ms.
+
+| | dev | new |
+|---|---|---|
+| Return, the address differs from what was typed: its turn (6 each) | 78.2 (74.7-78.7) | 65.1 (61.2-69.6) |
+| The same: the sheet's motion on its way after | 70.8 | 56.8 |
+| Return on a whole address, the text the same: its turn (6 each) | 68.8 (62.8-80.1) | 67.5 (59.5-75.1) |
+| The card's picture at launch, main thread | 83.1, while the keyboard rises | 7.9, once it is up |
+| The card's picture for a new look, main thread | 86.7 (64.3-104.6), 5 draws | 7.5 (3.8-12.4), 5 draws |
+
+- **The 0.3 s after Return was not seen.** One turn held the thread for 63 to 80 ms, all of it 89 to 114 ms
+  in the first half second. The simulator on a busy Mac came up to 196.
+- **Where Return's turn went on dev:** the keyboard working over the field's new text 33 (only when it
+  changes), the keyboard letting go 22, the sheet's close 15 (its two layouts 6, its motion 8), the
+  buttons 3, the load 2. The text now waits for the keyboard; 13 of its 33 are gone, the rest is work the
+  keyboard does as it leaves.
+- **Where the card's 83 went:** 73 were pixels (the paper's pattern, the glow, the mark's shadows), 9 the
+  copy's layout, 2 noting it down. The pixels are made off the main thread now.
+- **Left:** the keyboard letting go (the system's), and the kept gallery's build, 48 ms a second after the
+  first page, which already waits for a quiet moment.

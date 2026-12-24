@@ -21421,8 +21421,9 @@ The owner: "that whole UX needs to be reviewed", receiving included.
 Measured on the test iPhone (docs/perf-log.md, same title). Nothing a person sees was changed.
 
 - **The field gets the page's address after the keyboard has let go.** It got it while the keyboard still
-  held it, and the keyboard worked the new text over: 30 ms, whenever the address differs from what was
-  typed (a search, an address without its scheme).
+  held it, and the keyboard worked the new text over, whenever the address differs from what was typed (a
+  search, an address without its scheme). The turn is 13 ms shorter for those: the change itself took
+  30, but the keyboard does part of that work as it leaves in any case.
 - **Tried and dropped: the sheet's motion handed over before the keyboard lets go.** It put the first frame
   about 20 ms sooner and made the turn no shorter. On film with a keyboard up, the text's selection handles
   stayed on the moving pill for two frames, and the keyboard's own layout reached into the running motion:

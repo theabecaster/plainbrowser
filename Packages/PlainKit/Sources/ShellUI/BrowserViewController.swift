@@ -1713,7 +1713,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         displayAddress(url, notSecure: false)
         if isEditingAddress { endEditing() }
         // Once the keyboard has let go of the field: in an open one it works the new text over first,
-        // 20 to 35 ms on a phone.
+        // 13 ms more on a phone (docs/decisions.md, "Return, and the start screen's card").
         pill.textField.text = url.absoluteString
     }
 

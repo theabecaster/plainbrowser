@@ -7,6 +7,10 @@ import Testing
 import UIKit
 
 /// What the main thread does as an address is submitted, and an empty tab's card picture drawn off it.
+///
+/// Inside `PaneGateTests`, so they run one at a time: beside them, `SearchSheetRenderedMotionTests` got too
+/// few frames to measure its motion.
+extension PaneGateTests {
 @MainActor @Suite(.serialized, .timeLimit(.minutes(2))) struct FieldCloseAndStartPictureTests {
     typealias Walk = PrivateFlowWalkTests
 
@@ -107,5 +111,6 @@ import UIKit
         context.draw(source, in: CGRect(x: 0, y: 0, width: source.width, height: source.height))
         return context.data.map { Data(bytes: $0, count: source.width * source.height * 4) }
     }
+}
 }
 #endif

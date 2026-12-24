@@ -141,8 +141,8 @@ extension BrowserViewController {
         noteDefaultAskInSight()
     }
 
-    /// The keyboard of the launch comes first; the start screen's pictures are made once it is up. Never on
-    /// the notification alone: with a hardware keyboard none comes.
+    /// The keyboard of the launch comes first; the start screen's pictures are made once it is up.
+    /// Never on the notification alone: with a hardware keyboard none comes.
     private func letImprintsInAfterKeyboard() {
         launchUI.keyboardShown = NotificationCenter.default.addObserver(
             forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main
@@ -159,7 +159,9 @@ extension BrowserViewController {
         launchUI.keyboardShown = nil
         let asked = launchUI.imprintsAsked
         launchUI.imprintsAsked = false
-        if asked { refreshStartLook() }
+        guard asked else { return }
+        refreshStartLook()
+        scheduleGalleryPrewarm()
     }
 
     // MARK: Update intros (docs/research/update-intro.md §3.4, §3.5)

@@ -55,11 +55,14 @@ extension BrowserViewController {
     }
 
     /// The same for a card, which can wait: one being drawn off the main thread is waited for, not
-    /// drawn a second time on it.
+    /// drawn a second time on it. Nil when the look changed in the wait: the card keeps what it gets
+    /// under the look it asked for, and the change asks again.
     func startPictureOnceDrawn(for id: TabID) async -> UIImage? {
-        while let look = startLook(of: id),
-              let work = tabsUI.startPictureWork[startPictureKey(private: look.isPrivate, profile: look.profile)] {
+        guard let look = startLook(of: id) else { return nil }
+        let key = startPictureKey(private: look.isPrivate, profile: look.profile)
+        if let work = tabsUI.startPictureWork[key] {
             await work.value
+            guard let now = startLook(of: id), startPictureKey(private: now.isPrivate, profile: now.profile) == key else { return nil }
         }
         return startPicture(for: id)
     }
@@ -333,8 +336,8 @@ extension BrowserViewController {
 
 /// A picture whose views are laid out and noted down on the main thread, and whose pixels are worked
 /// out off it.
-nonisolated enum StartPictureDrawing {
-    private struct Handed<Value>: @unchecked Sendable { let value: Value }
+@MainActor enum StartPictureDrawing {
+    private nonisolated struct Handed<Value>: @unchecked Sendable { let value: Value }
 
     /// `draw` runs on the main thread, in one turn; false means there is nothing to show (nil).
     static func image(_ renderer: UIGraphicsImageRenderer, _ draw: @escaping @MainActor (CGContext) -> Bool) async -> UIImage? {

@@ -362,8 +362,10 @@ extension BrowserViewController: GalleryHost {
         moment.run { [weak self] in self?.prewarmGallery() }
     }
 
-    private func prewarmGallery() {
+    func prewarmGallery() {
         tabsUI.isPrewarmScheduled = false
+        // Its cards draw the start screen's pictures: the launch's keyboard first (`letImprintsIn`).
+        guard !launchUI.imprintsWait else { return launchUI.imprintsAsked = true }
         // What the switcher's More shows for On Other Devices, read before its first open.
         refreshOtherDevices()
         // The empty tabs' cards first, so the gallery built next decodes them with the rest.

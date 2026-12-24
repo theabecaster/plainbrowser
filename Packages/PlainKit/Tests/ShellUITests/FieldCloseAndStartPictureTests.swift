@@ -66,14 +66,43 @@ import UIKit
         browser.tabsUI.startPictures = [:]
         browser.prewarmStartPictures()
         #expect(browser.tabsUI.startPictures.isEmpty && !browser.tabsUI.startPictureWork.isEmpty, "not on this turn")
-        // A card waits for the one on its way.
-        let aside = try #require(await browser.startPictureOnceDrawn(for: id))
+        for work in browser.tabsUI.startPictureWork.values { await work.value }
         #expect(browser.tabsUI.startPictureWork.isEmpty)
-        #expect(browser.tabsUI.startPictures.values.contains { $0 === aside })
+        // There before anything asked for it, so it is not the one a caller draws on the spot.
+        let drawn = Array(browser.tabsUI.startPictures.values)
+        try #require(!drawn.isEmpty)
+        let aside = try #require(await browser.startPictureOnceDrawn(for: id))
+        #expect(drawn.contains { $0 === aside })
         browser.tabsUI.startPictures = [:]
         let here = try #require(browser.startPicture(for: id))
         #expect(aside !== here && aside.size == here.size && aside.scale == here.scale)
         #expect(Self.pixels(aside) == Self.pixels(here))
+    }
+
+    /// A card waits for the picture on its way, and one whose look changed meanwhile gets none: the
+    /// gallery would keep it under the old look.
+    @Test(arguments: [false, true])
+    func aCardWaitsForItsOwnLookOnly(changes: Bool) async throws {
+        let (browser, window) = try await Walk.makeHost(width: .phone, layout: .above)
+        defer { Walk.tearDown(browser, in: window) }
+        browser.openNewTab(private: false)
+        browser.endAddressEditing()
+        browser.sheetUI.driver.complete()
+        let id = try #require(browser.currentTab?.id)
+        for work in browser.tabsUI.startPictureWork.values { await work.value }
+        browser.tabsUI.startPictures = [:]
+        let revision = browser.startPictureRevision(for: id)
+        browser.prewarmStartPictures()
+        let card = Task { await browser.startPictureOnceDrawn(for: id) }
+        await Task.yield()
+        if changes {
+            window.overrideUserInterfaceStyle = window.traitCollection.userInterfaceStyle == .dark ? .light : .dark
+            window.updateTraitsIfNeeded()
+            browser.view.layoutIfNeeded()
+            try #require(browser.startPictureRevision(for: id) != revision)
+        }
+        let picture = await card.value
+        #expect((picture == nil) == changes)
     }
 
     /// The launch's keyboard comes first, then the card's picture.
@@ -88,7 +117,8 @@ import UIKit
         #expect(browser.tabsUI.startPictureWork.isEmpty, "under the splash")
         browser.releaseLaunchKeyboard(reload: false)
         browser.refreshStartLook()
-        #expect(browser.tabsUI.startPictureWork.isEmpty, "the keyboard is on its way")
+        browser.prewarmGallery()
+        #expect(browser.tabsUI.startPictureWork.isEmpty && browser.tabsUI.startPictures.isEmpty, "the keyboard is on its way")
         NotificationCenter.default.post(name: UIResponder.keyboardDidShowNotification, object: nil)
         #expect(!browser.tabsUI.startPictureWork.isEmpty, "it is up")
     }

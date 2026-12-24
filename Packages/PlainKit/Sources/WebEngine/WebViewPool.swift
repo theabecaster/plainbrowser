@@ -1244,11 +1244,15 @@ public final class WebViewPool {
             tab.set(\.askedURL, url)
         }
         perform(in: tab) { [weak tab] webView in
-            guard let token else { return load(webView) }
+            guard let token else {
+                if let tab { tab.pool?.slot(for: tab)?.stop.newLoadAsked() }
+                return load(webView)
+            }
             guard let tab, tab.askedLoad == token else { return }
             tab.askedLoad = nil
             // WebKit publishes the load's address as it starts (`WKWebView.url`, in `load`): it
             // stands for the tab from here, in the same turn.
+            tab.pool?.slot(for: tab)?.stop.newLoadAsked()
             load(webView)
             tab.set(\.askedURL, nil)
         }
@@ -1302,7 +1306,8 @@ public final class WebViewPool {
         guard tab.pool === self, let slot = slots[tab.id], !slot.isRestoring, !tab.isAwaitingResubmit, !tab.isFormResult else {
             return reload(tab)
         }
-        perform(in: tab) { webView in
+        perform(in: tab) { [weak slot] webView in
+            slot?.stop.newLoadAsked()
             if let url = webView.url, url.fragment == nil, !url.isFileURL {
                 webView.load(URLRequest(url: url, cachePolicy: .reloadRevalidatingCacheData))
             } else {
@@ -1349,6 +1354,7 @@ public final class WebViewPool {
         slot.userLoadsWaiting += 1
         slot.whenRestored { [weak slot, weak tab] webView in
             slot?.userLoadsWaiting -= 1
+            slot?.stop.newLoadAsked()
             // The user's own load in a tab whose saved file could not be read (D7).
             if slot?.savedStateUnreadable == true { slot?.savedStateUserLoad = true }
             let held = slot?.holdsForm == true
@@ -1646,6 +1652,7 @@ public final class WebViewPool {
         if let navigation, let current = slot.provisionalNavigation, current !== navigation { return }
         slot.isNavigationProvisional = false
         slot.provisionalNavigation = nil
+        stoppedLoadEnded(slot, navigation)
         keepCommittedState(of: slot)
         slot.tab?.set(\.uncommittedFrom, nil)
         guard let fetchingSessionStorage = slot.skippedSaveFetchesSessionStorage else { return }
@@ -2037,6 +2044,7 @@ public final class WebViewPool {
         // WebKit must get its answer before the web view goes.
         endAppLinkWindow(slot)
         slot.pendingSave?.cancel()
+        slot.stop.newLoadAsked()
         cancelSwitch(slot)
         forgetPlace(of: slot)
         slot.invalidate()
@@ -2538,6 +2546,8 @@ extension WebViewPool {
         /// Which one. WebKit names some navigations with nil (a page from the back/forward
         /// cache), so the flag above says one is in flight.
         var provisionalNavigation: WKNavigation?
+        /// The person's Stop, until WebKit has ended the load too (`WebViewPool+Stop`).
+        var stop = StoppedLoad()
         /// Set when a save was due while a navigation was provisional: whether that save read
         /// sessionStorage. It runs when the navigation ends.
         var skippedSaveFetchesSessionStorage: Bool?
@@ -2882,6 +2892,8 @@ extension WebViewPool {
                         guard let self, let tab = self.tab, !tab.showsPostFrame, let url = webView.url else { return }
                         // The warm-up page's own address is not the tab's (`warmUpNavigation`).
                         if self.warmUpNavigation != nil, url.absoluteString == "about:blank" { return }
+                        // The shown page's own address, without its fragment, to end a stopped load.
+                        if self.stop.wayOutURL != nil { return }
                         let previous = tab.url
                         let sameDocument = previous != nil && previous != url && !webView.isLoading
                         tab.set(\.url, url)
@@ -2914,8 +2926,11 @@ extension WebViewPool {
                 webView.observe(\.isLoading, options: .new) { [weak self] webView, _ in
                     MainActor.assumeIsolated {
                         guard self?.tab?.showsPostFrame != true else { return }
+                        // Stopped: only the next load's start shows loading again.
+                        if webView.isLoading, self?.stop.isShown == true { return }
                         self?.tab?.set(\.isLoading, webView.isLoading)
                         if !webView.isLoading {
+                            if self?.stop.wayOutURL == nil { self?.stop.ended() }
                             self?.reportVisit()
                             self?.loadDidEnd()
                         }

@@ -18,6 +18,10 @@ struct StopTests {
             switch request.path {
             case "/field":
                 return .html(Pages.page(title: "Field", body: "<input id=t><a id=l href='/b'>B</a><div style='height:4000px'></div>"))
+            case "/form":
+                return .html(Pages.page(title: "Form", body: "<form id=f method=post action='/result'></form>"))
+            case "/result":
+                return .html(Pages.page(title: "Result", body: "<a id=l href='/b'>B</a>"))
             case "/slow":
                 return .html("", headers: ["X-Never-Answers": "1"])
             default:
@@ -38,7 +42,7 @@ struct StopTests {
         try await harness.load("/a", in: tab)
         try await harness.load("/field", in: tab)
         _ = try await harness.evaluate("document.getElementById('t').value = 'typed'; window.marker = 1; scrollTo(0, 700); 0", in: tab)
-        let slow = otherSite ? URL(string: "http://localhost:\(harness.server.port)/slow")! : harness.server.url("/slow")
+        let slow = otherSite ? slowElsewhere(harness) : harness.server.url("/slow")
         tab.load(slow)
         try await waitUntil("asked for") { count("/slow", harness) == 1 }
         return (tab, try #require(harness.pool.existingWebView(for: tab)))
@@ -61,6 +65,121 @@ struct StopTests {
         #expect(tab.url == harness.server.url("/field"))
         let kept = try await harness.evaluate("window.marker + document.getElementById('t').value + (scrollY > 600)", in: tab)
         #expect(kept as? String == "1typedtrue")
+    }
+
+    // MARK: - WebKit never hears of the end
+
+    /// `/slow` at another site, on its way from the page on screen; its process is gone before the
+    /// page began, which WebKit tells no one.
+    private static func hang(_ harness: Harness, _ tab: Tab) async throws -> WKWebView {
+        let webView = try #require(harness.pool.existingWebView(for: tab))
+        let before = count("/slow", harness)
+        tab.load(slowElsewhere(harness))
+        let coming = { webView.value(forKey: "_provisionalWebProcessIdentifier") as? Int32 ?? 0 }
+        try await waitUntil("asked for") {
+            count("/slow", harness) == before + 1 && harness.pool.slot(for: tab)?.isNavigationProvisional == true && coming() > 0
+        }
+        #expect(Darwin.kill(coming(), SIGKILL) == 0)
+        try await waitUntil("its process is gone") { coming() == 0 }
+        return webView
+    }
+
+    private static func slowElsewhere(_ harness: Harness) -> URL {
+        URL(string: "http://localhost:\(harness.server.port)/slow")!
+    }
+
+    /// A tab on `path` with text typed in and scrolled down, its next page hung.
+    private static func hung(_ harness: Harness, at path: String = "/field") async throws -> (tab: Tab, webView: WKWebView) {
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/a", in: tab)
+        try await harness.load(path, in: tab)
+        _ = try await harness.evaluate("document.getElementById('t').value = 'typed'; window.marker = 1; scrollTo(0, 700); 0", in: tab)
+        return (tab, try await hang(harness, tab))
+    }
+
+    /// The bar goes in the same turn, the page on screen keeps its text and its place, and the web
+    /// view is free again.
+    @Test(arguments: ["/field", "/field#place"])
+    func aStopWebKitCannotDoEndsTheLoadAndKeepsThePage(path: String) async throws {
+        let harness = try await Self.harness()
+        defer { harness.cleanUp() }
+        let (tab, webView) = try await Self.hung(harness, at: path)
+        let page = try #require(harness.pool.slot(for: tab)?.committed?.url)
+        #expect(webView.isLoading && tab.isLoading)
+        tab.stopLoading()
+        #expect(!tab.isLoading)
+        #expect(tab.url == page)
+        var shown: Set<String> = []
+        try await waitUntil("WebKit let go") {
+            shown.insert("\(tab.url?.absoluteString ?? "nil") \(tab.isLoading)")
+            return !webView.isLoading && harness.pool.slot(for: tab)?.isNavigationProvisional == false
+        }
+        #expect(shown == ["\(page.absoluteString) false"])
+        #expect(tab.url == page && !tab.isLoading && tab.loadError == nil && tab.canGoBack)
+        let kept = try await harness.evaluate("window.marker + document.getElementById('t').value + (scrollY > 600)", in: tab)
+        #expect(kept as? String == "1typedtrue")
+        try await harness.load("/b", in: tab)
+        #expect(tab.title == "B")
+    }
+
+    enum Next: CaseIterable { case address, sameAddress, link, back, close }
+
+    /// What a person does next works from the hung load, before and after Stop.
+    @Test(arguments: Next.allCases, [false, true])
+    func theNextThingWorks(_ next: Next, afterStop: Bool) async throws {
+        let harness = try await Self.harness()
+        defer { harness.cleanUp() }
+        let (tab, _) = try await Self.hung(harness)
+        if afterStop { tab.stopLoading() }
+        switch next {
+        case .address:
+            tab.load(harness.server.url("/b"))
+            try await harness.waitForLoad(of: harness.server.url("/b"), in: tab)
+        case .sameAddress:
+            tab.load(Self.slowElsewhere(harness))
+            try await waitUntil("asked again, and shown") {
+                Self.count("/slow", harness) == 2 && tab.isLoading && tab.url == Self.slowElsewhere(harness)
+            }
+            tab.stopLoading()
+            try await waitUntil("stopped") { !tab.isLoading && tab.url == harness.server.url("/field") }
+        case .link:
+            _ = try await harness.evaluate("document.getElementById('l').click(); 0", in: tab)
+            try await harness.waitForLoad(of: harness.server.url("/b"), in: tab)
+        case .back:
+            tab.goBack()
+            try await harness.waitForLoad(of: harness.server.url("/a"), in: tab)
+        case .close:
+            harness.pool.close(tab)
+            #expect(harness.pool.liveWebViewCount == 0)
+        }
+        // Plain's own way out never comes after the person's.
+        let asked = harness.server.requests.count
+        let end = ContinuousClock.now + EngineChoices.stopSettle * 2
+        try await waitUntil("some time later") { ContinuousClock.now > end }
+        #expect(harness.server.requests.count == asked)
+        if next != .close { #expect(!tab.isLoading) }
+    }
+
+    /// A form's result is not asked for again, by any method; the tab still says it stopped, and
+    /// works.
+    @Test func aStopOverAFormsResultAsksForNothing() async throws {
+        let harness = try await Self.harness()
+        defer { harness.cleanUp() }
+        let tab = harness.pool.makeTab()
+        harness.pool.attach(tab, to: harness.container)
+        try await harness.load("/form", in: tab)
+        _ = try await harness.evaluate("document.getElementById('f').submit(); 0", in: tab)
+        try await waitUntil("the result") { tab.title == "Result" && !tab.isLoading && tab.isFormResult }
+        _ = try await Self.hang(harness, tab)
+        let asked = harness.server.requests.count
+        tab.stopLoading()
+        let end = ContinuousClock.now + EngineChoices.stopSettle * 2
+        try await waitUntil("some time later") { ContinuousClock.now > end }
+        #expect(harness.server.requests.count == asked)
+        #expect(!tab.isLoading && tab.url == harness.server.url("/result") && tab.isFormResult)
+        try await harness.load("/b", in: tab)
+        #expect(tab.title == "B")
     }
 }
 #endif

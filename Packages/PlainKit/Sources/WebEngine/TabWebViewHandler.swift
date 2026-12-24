@@ -77,6 +77,15 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
             decisionHandler(.allow, preferences)
             return
         }
+        // Plain's own load that ends a stopped one: it is stopped as it starts, so nothing of the
+        // tab's is decided by it but the rules, which go back to the page on screen.
+        if let slot = pool.slot(for: tab), slot.stop.isWayOut(action) {
+            preferences.preferredHTTPSNavigationPolicy = .keepAsRequested
+            pool.applyContentRules(slot, mainFrameURL: url, isPrivate: tab.isPrivate)
+            decisionHandler(.allow, preferences)
+            return
+        }
+        pool.slot(for: tab)?.stop.newLoadAsked()
         // A form's result waiting for the user (a restore answered Don't Send, a page whose process
         // ended) never sends a form on its own: WebKit loads the history item when the page's
         // process comes up (measured 2026-12-10: after a Don't Send, 40 times in 40). Only a load
@@ -148,6 +157,10 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         _ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
         decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void
     ) {
+        // An answer that came before the stop of the load that ends a stopped one: never shown.
+        if response.isForMainFrame, let tab, pool?.slot(for: tab)?.stop.wayOutURL != nil {
+            return decisionHandler(.cancel)
+        }
         let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
         let filename = WalletPassRules.filename(fromContentDisposition: disposition)
         let isWalletPass = WalletPassRules.isPass(mimeType: response.response.mimeType, filename: filename, url: response.response.url)
@@ -222,7 +235,10 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         signposter.webView(webView, didStartProvisionalNavigation: navigation)
         tab?.set(\.loadError, nil)
         // Not the tab's page until it commits: its state is not saved meanwhile (`currentState`).
-        if let tab, let pool, let slot = pool.slot(for: tab) { pool.navigationBecameProvisional(slot, navigation) }
+        if let tab, let pool, let slot = pool.slot(for: tab) {
+            pool.navigationBecameProvisional(slot, navigation)
+            pool.loadStarted(slot, navigation)
+        }
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {

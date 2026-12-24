@@ -21149,3 +21149,21 @@ item was read, and a video over about eight minutes was prepared for minutes and
   the limit, or a length no size fits, is too large. A cancelled message stops its export.
 - **Not chosen:** a bubble in a guessed shape while an item is read. It would jump, and the message
   would be lost if iOS closed Plain meanwhile.
+
+## Stop always stops (2026-12-23)
+
+- **The fault.** A page of another site gets a new WebKit process. When that process dies before the
+  page begins, WebKit tells the app nothing: the web view says it is loading for good, the load bar
+  stands at about a third, and `stopLoading()` does nothing (measured on iOS 27.2). The page on screen
+  and its process are fine.
+- **What the person sees ends with the tap.** `WebViewPool.stopAsked` ends the bar and brings the
+  shown page's address back in the same turn, for every Stop, and does not wait for WebKit.
+- **Then WebKit is made to let go**, only if it still says it is loading a second later
+  (`EngineChoices.stopSettle`). Measured ways out: a reload and a jump to the same history entry both
+  work and both lose typed text. A load of the shown address that is stopped as it starts works and keeps the
+  text, the scripts' state and the scroll place, so that is the one. It costs one request that is cut off.
+- **A form's result gets no such load**, not even a cut-off one. The tab shows the load as ended, and the
+  next load, link or Back gets WebKit out by itself.
+- **No guess about slow sites.** Nothing happens without a Stop, and a Stop that WebKit can do asks for
+  nothing. No private process id is read; the tests read one to end the right process.
+- Tests: `StopTests`.

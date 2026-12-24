@@ -310,10 +310,11 @@ A new leaf target `Soundtrack` (depends on `BrowserCore` for `FixedChoices` and 
   (`media-playback.md`); dictation sets its own.
 - **Handing over to a page.** `begin(pageAudioPlaying: true)` never touches the session or the
   engine. `pageAudioBegan()` (the shell calls it when any tab in any window becomes audible, also
-  during preparation or the ending's ring-out) cuts the run and marks it handed over: from then on
-  it changes nothing. As a second guard, before the engine is started or restarted the category is
+  during preparation or the ending's ring-out) cuts the run and marks it handed over: it changes
+  nothing until no page sounds (`PageAudio.isSounding`, asked every 2 s), then the music comes
+  back with its fade-in (2026-12-24; it was for good before). As a second guard, before the engine is started or restarted the category is
   read: if it is no longer Plain's mixed `.playback` (a page's `.playback` does not mix), someone
-  else owns the session and the run goes silent.
+  else owns the session and the run goes silent, until the same question says it is free.
 
 ### Pieces
 
@@ -414,17 +415,18 @@ none of the stopping conditions holds; each time one clears, **all** of them are
 | Other audio at `begin` (`isOtherAudioPlaying`) | Silent while it plays; the glyph hides. Asked again every 2 s (one property read) and on a return to the front; when it stops, the music comes back with the fade-in and the glyph returns | Never over their music, and always back (owner, 2026-12-05) |
 | Other audio begins mid-run (`silenceSecondaryAudioHintNotification`, begin) | Believed only if `isOtherAudioPlaying` says another app plays, and never within 1 s of Plain's own audio change (its engine, the haptic engine): then only a reason to ask again after that second. Fades out over 0.8 s; back as above. The hint's end asks at once. **Limit:** the hint is only sent for audio that does not mix; mixable audio from another app is not reported, and the two mix, as `.ambient` is meant to | The owner's Duo, 2026-12-05: Plain's own change was taken as other audio and the run stayed silent with both glyphs gone. "Its end is not waited for" was the old rule; it left no way back |
 | VoiceOver running | Heard, as for everyone; the glyph ("Music, On") is the first control in the top row's trailing end. Until 2026-12-05 Automatic was silent under VoiceOver; with Automatic gone that rule went with it. While VoiceOver runs the music plays about 8 dB lower (`soundtrackVoiceOverLevel`), moving there or back over 0.8 s when VoiceOver is turned on or off, so speech stays on top; the haptics are unchanged | Owner, 2026-12-05: plays unless the user turns it off |
-| Session became inactive (`didBecomeInactiveNotification`; a call, Siri, an alarm) | The run stops (iOS has already silenced it). On `resumptionRecommendationNotification` with `shouldResume`, or when Plain is active or in front again (a notice that never came cannot strand the run): from bar 1 with the fade-in | iOS 27's lifecycle; the owner's Duo, 2026-12-05: after a lock nothing came back |
+| Session became inactive (`didBecomeInactiveNotification`; a call, Siri, an alarm) | The run stops (iOS has already silenced it). On `resumptionRecommendationNotification` with `shouldResume`, or when Plain is active or in front again (a notice that never came cannot strand the run); in front all the while, Plain asks every 2 s whether its mixed session may be active again, which a call refuses: from bar 1 with the fade-in | iOS 27's lifecycle; the owner's Duo, 2026-12-05: after a lock nothing came back |
 | Plain not active (a system alert, Apple's sign-in sheet, Control Center, the app switcher, a lock, a fold if the system makes it one) | The mix fades to nothing over 0.5 s from `willResignActive` (iOS may suspend Plain first; fine) and the engine keeps its place; back over 1.6 s on return | Music only while Plain is in front; nothing is lost |
 | A link or a page takes over (a command arrived, the scene ended the run) | Fades out over 0.3 s | A fade, never a click |
 | Headphones pulled | Cut at once (60 ms) | The sound must never reach the speaker |
 | Background | Engine torn down. On return, if every condition allows: from bar 1, fade-in | No background audio |
-| Headphones pulled (`oldDeviceUnavailable`) | Silent for the rest of the run; the clock runs alone | Sound must not jump to the speaker |
+| Headphones pulled (`oldDeviceUnavailable`) | Silent until another output comes (`newDeviceAvailable`), then from bar 1; the clock runs alone meanwhile | Sound must not jump to the speaker |
 | `AVAudioEngineConfigurationChange` (another route or rate) | Engine rebuilt, from bar 1, fade-in | The engine stops itself on a change |
-| Media services reset | Silent for the rest of the run; the clock runs alone | Rare; the intro matters more |
+| Media services reset | As an engine error | The service is back in a second or two |
+| The engine stopped without a word (looked at once a loop) | Rebuilt, as for a new route | A silence with "playing" on it had no way back |
 | A page is playing sound | "Handing over to a page", above | WebKit owns the session |
 | A fold, a rotation, Reduce Motion | Nothing | Not a scene change; sound is not motion |
-| Engine or file error | Silent, no retry; the clock runs alone | The intro matters more |
+| Engine or file error | Silent; tried again every 2 s, `soundtrackFailureRetries` (3) times a run; the clock runs alone meanwhile | A passing failure must not silence the run for good (2026-12-24); a broken file does |
 | UI tests (isolated runs) | Off. `-PlainSoundtrack silent` runs the whole engine with the main mixer at zero | Test Macs and the owner's Mac stay quiet |
 
 ### The music glyph
@@ -527,10 +529,12 @@ is the only control, and nothing is kept across launches.
 
 ### Device trace (Debug)
 
-`-PlainSoundtrackTrace` appends, to `tmp/PlainSoundtrackTrace.log` in the app's container, each
+Debug builds (Plain Dev) always append, except in isolated test runs, and `-PlainSoundtrackTrace`
+adds a line per haptic touch. The log is kept across launches up to 256 KB, as
+`tmp/PlainSoundtrackTrace.log` in the app's container. It holds each
 audibility change with its cause and inputs (the hint, `isOtherAudioPlaying`, the category and
 options, the route), the hints received and what was decided, Plain's own audio changes, the
-first buffer's delay, each re-anchor, and each haptic touch's scheduled host time against its
+first buffer's delay, each re-anchor, what stopped the haptic music, and (with the argument) each haptic touch's scheduled host time against its
 sound's output host time. Pull it with:
 
 ```

@@ -367,6 +367,10 @@ struct HapticCompanionRules: Sendable {
             // two come from different senders) must not bring it back.
             guard phase == .live else { return [] }
             let commands = stopEngine()
+            // The haptic engine stops with the sound in a call, and may have failed to start in
+            // it: the music is back, so it is tried again.
+            failed = false
+            restarts = 0
             timeline = new
             arrangement = HapticArrangement()
             inactive = false

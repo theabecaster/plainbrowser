@@ -392,7 +392,9 @@ actor HapticCompanionPlayer {
         if case let .uiHaptic(at) = event {
             Signposts.signposter.emitEvent(Signposts.introHapticsDuck, "\(String(format: "%.2f", (now - at) * 1000), privacy: .public)")
         }
-        for command in rules.handle(event, now: now) { perform(command) }
+        let commands = rules.handle(event, now: now)
+        if commands.contains(.stopEngine) { SoundtrackTrace.log("haptics stopped after \(event)") }
+        for command in commands { perform(command) }
     }
 
     private func perform(_ command: HapticCompanionRules.Command) {

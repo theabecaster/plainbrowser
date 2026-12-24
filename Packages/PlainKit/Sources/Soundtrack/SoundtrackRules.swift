@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 
 /// How a run of music ends.
@@ -95,7 +96,8 @@ struct SoundtrackRules: Sendable {
         var interrupted = false
         /// The music glyph's choice.
         var music = SoundtrackMusic.on
-        // For the rest of the run once set:
+        // Each holds until what set it is over; nothing silences a run for good but its end, a
+        // broken file, or headphones that never come back.
         var otherAudio = false
         var routeLost = false
         var pageAudio = false
@@ -119,7 +121,13 @@ struct SoundtrackRules: Sendable {
         /// Read again on a return from the background.
         case otherAudio(Bool)
         case routeLost
+        /// Another output came (the headphones again).
+        case routeBack
         case pageAudioBegan
+        /// No page sounds any more.
+        case pageAudioEnded
+        /// Try the sound again after a failure.
+        case retry
         /// The engine or a file failed for this transport.
         case failed(generation: Int)
         /// The engine stopped itself for a new route or rate.
@@ -162,6 +170,14 @@ struct SoundtrackRules: Sendable {
     private(set) var ducked = false
     /// The run's owner holds it: a transport that starts meanwhile starts silent.
     private(set) var held = false
+    /// How often the sound failed in this run.
+    private var failures = 0
+
+    /// The sound failed and may be tried again.
+    var awaitsRetry: Bool {
+        guard case .live = phase else { return false }
+        return conditions.failed && failures <= FixedChoices.soundtrackFailureRetries
+    }
 
     var audibility: SoundtrackAudibility {
         guard phase != .idle else { return .off }
@@ -219,6 +235,7 @@ struct SoundtrackRules: Sendable {
             conditions.pageAudio = pageAudio
             conditions.routeLost = false
             conditions.failed = false
+            failures = 0
             return commands + reconcile()
 
         case let .move(run, cue):
@@ -289,9 +306,22 @@ struct SoundtrackRules: Sendable {
             guard phase != .idle else { return [] }
             conditions.pageAudio = true
             return conditionsChanged()
+        case .pageAudioEnded:
+            guard conditions.pageAudio else { return [] }
+            conditions.pageAudio = false
+            return conditionsChanged()
+        case .routeBack:
+            guard conditions.routeLost else { return [] }
+            conditions.routeLost = false
+            return soundIsBack()
+        case .retry:
+            guard awaitsRetry else { return [] }
+            conditions.failed = false
+            return soundIsBack()
         case let .failed(failed):
             guard failed == generation, mode == .audio else { return [] }
             conditions.failed = true
+            failures += 1
             return conditionsChanged()
         case let .configurationChanged(changed):
             guard changed == generation, mode == .audio, case let .live(_, cue) = phase else {
@@ -332,6 +362,13 @@ struct SoundtrackRules: Sendable {
         phase = .idle
         held = false
         return commands
+    }
+
+    /// The clock ran alone and may sound again: a new transport follows at once, which is not the
+    /// run's end for whoever follows the music.
+    private mutating func soundIsBack() -> [Command] {
+        guard case .live = phase else { return conditionsChanged() }
+        return reconcile(reason: .routeChanged)
     }
 
     private mutating func conditionsChanged() -> [Command] {

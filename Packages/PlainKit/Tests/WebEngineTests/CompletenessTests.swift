@@ -1,6 +1,7 @@
 #if canImport(UIKit)
 import BrowserCore
 import Foundation
+import os
 import QuickLook
 import Testing
 import UIKit
@@ -398,6 +399,29 @@ struct CompletenessTests {
         try await waitUntil("heard") { tab.isPlayingAudibly }
         _ = try await harness.evaluate("document.getElementById('a').muted = true; 0", in: tab)
         try await waitUntil("muted again") { !tab.isPlayingAudibly }
+    }
+
+    /// A muted video that pauses, ends or is taken away was never heard, so nothing may be told
+    /// that a page began to sound (it cut the intro's music for good, 2026-12-24).
+    @Test func aMutedPlayersEndIsNotSoundBeginning() async throws {
+        let harness = try await Harness(route: M4Pages.route)
+        defer { harness.cleanUp() }
+        let tab = try await harness.loadedTab("/media")
+        let began = OSAllocatedUnfairLock(initialState: 0)
+        let observer = NotificationCenter.default.addObserver(forName: PageAudio.began, object: nil, queue: nil) { _ in
+            began.withLock { $0 += 1 }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        for round in 1...2 {
+            _ = try await harness.evaluate("document.getElementById('a').muted = true; document.getElementById('a').play(); 0", in: tab)
+            try await waitUntil("playing, round \(round)") { tab.isPlayingMedia }
+            // WebKit's own answer is in: it says "playing" and nothing about muted.
+            await tab.refreshMediaState()
+            _ = try await harness.evaluate("document.getElementById('a').pause(); 0", in: tab)
+            try await waitUntil("paused, round \(round)") { !tab.isPlayingMedia }
+            #expect(!tab.isPlayingAudibly)
+        }
+        #expect(began.withLock { $0 } == 0, "a muted player's pause was told as sound")
     }
 
     @Test func playingMediaIsReportedAndKeepsTheTabFromBeingDiscarded() async throws {

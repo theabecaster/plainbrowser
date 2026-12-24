@@ -74,14 +74,15 @@ actor SoundtrackPlayer {
         case recheckOtherAudio
         /// The silence-secondary-audio hint: true at its begin, false at its end.
         case otherAudioHint(Bool)
-        /// The one scheduled look at the user's own audio is due.
-        case pollOtherAudio
+        /// The one scheduled look at what keeps the run silent is due.
+        case poll
         case event(SoundtrackRules.Event)
         /// A stem's queued pass was taken by its player.
         case refill(stem: Int, generation: Int)
         case mediaServicesWereReset
-        /// A new route that did not restart the engine can still have a new latency.
-        case routeChanged
+        /// A new route that did not restart the engine can still have a new latency. `back`: a
+        /// new output came (headphones again).
+        case routeChanged(back: Bool)
         /// Read beat 0's place from the audio engine's clock again (after the first buffer, then
         /// once a loop).
         case anchorCheck(generation: Int)
@@ -140,7 +141,7 @@ actor SoundtrackPlayer {
     /// Graphs fading out after a stop, until they are released.
     private var fading: [SoundtrackGraph] = []
     private var isTicking = false
-    /// A look at the user's own audio is on its way.
+    /// A look at what keeps the run silent is on its way.
     private var recheckScheduled = false
     private var nextOneShot = 0
     private var audibility = SoundtrackAudibility.off
@@ -179,11 +180,11 @@ actor SoundtrackPlayer {
                 handle(.begin(run: run, cue: cue, otherAudio: !pageAudio && otherAudioIsPlaying, pageAudio: pageAudio))
             case .recheckOtherAudio:
                 handle(.otherAudio(otherAudioIsPlaying))
-            case .pollOtherAudio:
+            case .poll:
                 // Only the scheduled look clears its flag: an immediate one (a return to the
                 // front) never starts a second chain.
                 recheckScheduled = false
-                handle(.otherAudio(otherAudioIsPlaying))
+                look()
             case let .otherAudioHint(begin):
                 otherAudioHint(begin)
             case let .event(event):
@@ -192,7 +193,8 @@ actor SoundtrackPlayer {
                 refill(stem: stem, generation: generation)
             case .mediaServicesWereReset:
                 mediaServicesWereReset()
-            case .routeChanged:
+            case let .routeChanged(back):
+                if back { handle(.routeBack) }
                 latencyMayHaveChanged()
             case let .anchorCheck(generation):
                 checkAnchor(generation)
@@ -214,8 +216,27 @@ actor SoundtrackPlayer {
             audibility = now
             onAudibility(now)
         }
-        // Silent for the user's audio: ask now and then whether it still plays.
-        if now == .silent(.otherAudio) { scheduleRecheck(after: FixedChoices.soundtrackOtherAudioPoll) }
+        // Silent for something that can end without a word to Plain: ask now and then.
+        switch now {
+        case .silent(.otherAudio), .silent(.pageAudio), .silent(.interrupted): scheduleRecheck(after: FixedChoices.soundtrackOtherAudioPoll)
+        case .silent(.failed) where rules.awaitsRetry: scheduleRecheck(after: FixedChoices.soundtrackOtherAudioPoll)
+        default: break
+        }
+    }
+
+    /// Asks each thing that keeps the run silent whether it still does. The user's own audio
+    /// first: nothing below may start the sound over it.
+    private func look() {
+        handle(.otherAudio(otherAudioIsPlaying))
+        if rules.conditions.pageAudio, !pageHoldsSession {
+            forgetSession()
+            handle(.pageAudioEnded)
+        }
+        let conditions = rules.conditions
+        if conditions.interrupted, conditions.foreground, conditions.active, !conditions.otherAudio, !conditions.pageAudio, interruptionIsOver {
+            handle(.interrupted(false))
+        }
+        if rules.awaitsRetry { handle(.retry) }
     }
 
     // MARK: The user's own audio
@@ -245,14 +266,14 @@ actor SoundtrackPlayer {
         recheckScheduled = true
         Task { [inbox] in
             try? await Task.sleep(for: .seconds(seconds))
-            inbox.yield(.pollOtherAudio)
+            inbox.yield(.poll)
         }
     }
 
     /// The session as the trace shows it.
     private var sessionTrace: String {
         #if os(iOS) && DEBUG
-        guard SoundtrackTrace.isOn else { return "" }
+        guard SoundtrackTrace.keeps else { return "" }
         let session = AVAudioSession.sharedInstance()
         let route = session.currentRoute.outputs.map(\.portType.rawValue).joined(separator: ",")
         return "hint=\(session.secondaryAudioShouldBeSilencedHint) other=\(session.isOtherAudioPlaying) category=\(session.category.rawValue) options=\(session.categoryOptions.rawValue) route=\(route)"
@@ -587,6 +608,48 @@ actor SoundtrackPlayer {
         #endif
     }
 
+    /// Something of Plain's own still has the session: a page that is heard, a chat's video,
+    /// Listen to Page, dictation (it records).
+    private var pageHoldsSession: Bool {
+        if PageAudio.isSounding { return true }
+        #if os(iOS)
+        let category = AVAudioSession.sharedInstance().category
+        return category == .record || category == .playAndRecord
+        #else
+        return false
+        #endif
+    }
+
+    /// Whoever had the session is done with it: the next start sets it again, instead of taking
+    /// the category they left for theirs.
+    private func forgetSession() {
+        #if os(iOS)
+        ours = nil
+        #endif
+    }
+
+    /// The system took the session and may not say that it is free again. The answer is the
+    /// session's own: it refuses to be active while a call or an alarm has it. Mixed with others,
+    /// so asking never stops anyone's audio.
+    private var interruptionIsOver: Bool {
+        #if os(iOS)
+        let session = AVAudioSession.sharedInstance()
+        guard !pageHoldsSession, !session.secondaryAudioShouldBeSilencedHint else { return false }
+        forgetSession()
+        do {
+            try takeSession()
+            OwnAudioChanges.mark("session active again")
+            try session.setActive(true)
+            return true
+        } catch {
+            SoundtrackTrace.log("still interrupted: \(error.localizedDescription)")
+            return false
+        }
+        #else
+        return true
+        #endif
+    }
+
     /// Playback mixed with others, always (owner, 2026-12-05: the ringer does not matter): heard
     /// whether the ringer is on or off, mixed with the user's audio, never interrupting or ducking
     /// it. Starting the engine activates the session. Plain never deactivates it and never puts
@@ -640,7 +703,9 @@ actor SoundtrackPlayer {
         observe(AVAudioSession.routeChangeNotification) { notification in
             let raw = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
             // Headphones pulled: the sound must not jump to the speaker.
-            return raw.flatMap(AVAudioSession.RouteChangeReason.init) == .oldDeviceUnavailable ? .event(.routeLost) : .routeChanged
+            let reason = raw.flatMap(AVAudioSession.RouteChangeReason.init)
+            SoundtrackTrace.log("route changed: reason \(raw ?? 0)")
+            return reason == .oldDeviceUnavailable ? .event(.routeLost) : .routeChanged(back: reason == .newDeviceAvailable)
         }
         #endif
     }
@@ -650,6 +715,11 @@ actor SoundtrackPlayer {
     /// in a loop's time, so nothing accumulates.
     private func checkAnchor(_ generation: Int) {
         guard var transport, transport.generation == generation, let graph = transport.graph else { return }
+        // Stopped without a word: rebuilt, as for a new route.
+        guard graph.isRunning else {
+            SoundtrackTrace.log("the engine had stopped by itself")
+            return handle(.configurationChanged(generation: generation))
+        }
         if let actual = graph.hostTime(ofFrame: 0) {
             let difference = HostClock.seconds(forTicks: actual) - HostClock.seconds(forTicks: transport.timeline.beatZeroHostTime)
             SoundtrackTrace.log(String(format: "anchor: beat 0 rendered %.2f ms from the timeline", difference * 1000))
@@ -667,6 +737,8 @@ actor SoundtrackPlayer {
     }
 
     private func mediaServicesWereReset() {
+        // The session's category went with the service.
+        forgetSession()
         guard let transport, transport.graph != nil else { return }
         handle(.failed(generation: transport.generation))
     }

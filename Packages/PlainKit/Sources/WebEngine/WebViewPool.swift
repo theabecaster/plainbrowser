@@ -2789,9 +2789,13 @@ extension WebViewPool {
         /// Bumped whenever media state is reset (new document, crash, teardown), so a WebKit
         /// playback answer requested before it is dropped instead of overwriting the reset.
         private var mediaGeneration = 0
+        /// WebKit was asked since the last script report.
+        private var mediaAnswerIsCurrent = true
 
         /// A frame's media script reported (`UserScripts.mediaSource`).
         func receiveMediaReport(frame id: String, playing: Bool, audible: Bool, pictureInPicture: Bool) {
+            // WebKit's last answer is about the players before this report.
+            mediaAnswerIsCurrent = false
             if playing || pictureInPicture {
                 frameMedia[id] = (playing, audible, pictureInPicture)
             } else {
@@ -2899,9 +2903,13 @@ extension WebViewPool {
             let playing = media == .playing || frameMedia.values.contains { $0.playing }
             tab.set(\.isPlayingMedia, playing)
             // WebKit's answer can't tell muted playback from sound: it counts as heard only when
-            // no frame's script reports the playing elements (a player outside the document).
+            // no frame's script reports the playing elements (a player outside the document). Only
+            // a fresh answer can make a quiet page a sounding one: right after a muted video
+            // pauses or ends, the old answer still says "playing", and it told the app that a page
+            // had begun to sound.
             let scriptsSeePlaying = frameMedia.values.contains { $0.playing }
-            let audible = frameMedia.values.contains { $0.audible } || (media == .playing && !scriptsSeePlaying)
+            let unseenPlayer = media == .playing && !scriptsSeePlaying && (mediaAnswerIsCurrent || tab.isPlayingAudibly)
+            let audible = frameMedia.values.contains { $0.audible } || unseenPlayer
             // The session is the page's from here: the intro's music, if any is still ringing, goes.
             if audible, !tab.isPlayingAudibly { NotificationCenter.default.post(name: PageAudio.began, object: nil) }
             tab.set(\.isPlayingAudibly, audible)
@@ -3072,6 +3080,7 @@ extension WebViewPool {
             }
             guard generation == mediaGeneration else { return }
             media = state == .playing ? .playing : .idle
+            mediaAnswerIsCurrent = true
             publishMedia()
         }
 

@@ -116,12 +116,12 @@ public final class Soundtrack {
         sendConditions()
         // Listen to Page reading aloud owns the session as a playing page does: the run stays
         // silent and never sets its own category over the voice's.
-        send(.begin(run: run.id, cue: cue, pageAudio: pageAudioPlaying || PageAudio.isSpeaking))
+        send(.begin(run: run.id, cue: cue, pageAudio: pageAudioPlaying || PageAudio.isSounding))
         return run
     }
 
     /// A tab in any window started to play sound: the session is the page's now. The run goes
-    /// silent and changes nothing from here on. (The web engine's `PageAudio.began` calls it.)
+    /// silent and touches nothing until no page sounds. (The web engine's `PageAudio.began` calls it.)
     public func pageAudioBegan() {
         sendIfRunning(.event(.pageAudioBegan))
     }

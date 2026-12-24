@@ -114,7 +114,9 @@ public final class Tab: Identifiable {
     /// Audio or video plays that the user can hear: not muted, volume above zero (a player the
     /// page's scripts can't see counts). A muted autoplay video plays but is not heard. The
     /// private lock waits only for this (`FixedChoices.privateLockWaitsForMedia`).
-    public internal(set) var isPlayingAudibly = false
+    public internal(set) var isPlayingAudibly = false {
+        didSet { PageAudio.setSounding(isPlayingAudibly, by: id) }
+    }
     /// A video from this page is in picture in picture.
     public internal(set) var isInPictureInPicture = false
     /// The page, or a video in it, is fullscreen.

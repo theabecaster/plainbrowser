@@ -17,4 +17,18 @@ public enum PageAudio {
     }
 
     private static let speaking = Mutex(false)
+
+    /// Something of Plain's own sounds now: a tab that can be heard, a chat's video, Listen to
+    /// Page. The soundtrack asks while it is silent for a page, so it comes back once the page has
+    /// gone quiet. Any thread.
+    public static var isSounding: Bool { isSpeaking || sources.withLock { !$0.isEmpty } }
+
+    /// A tab (its id) or another player began or stopped to be heard.
+    public static func setSounding(_ sounding: Bool, by source: UUID) {
+        sources.withLock { sources in
+            if sounding { sources.insert(source) } else { sources.remove(source) }
+        }
+    }
+
+    private static let sources = Mutex(Set<UUID>())
 }

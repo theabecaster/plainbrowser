@@ -491,6 +491,17 @@ import Testing
         #expect(driver.send(.started(timeline(2, at: 200))) == [.startEngine(generation: 3)])
     }
 
+    /// A call stops both engines and refuses the haptic one's restart; the music's return is a new
+    /// transport, and the feel comes back with it.
+    @Test func theMusicsReturnTriesAFailedEngineAgain() {
+        var driver = live()
+        driver.send(.engineStopped(generation: 1))
+        driver.send(.engineFailed(generation: 2))
+        #expect(!driver.rules.isAvailable)
+        driver.send(.stopped(generation: 1, reason: .interrupted))
+        #expect(driver.send(.started(timeline(2, at: 200))) == [.startEngine(generation: 3), .available(true)])
+    }
+
     @Test func anEngineThatCannotStartOrPlayIsOffForTheRun() {
         var driver = Driver()
         driver.rules.score = score

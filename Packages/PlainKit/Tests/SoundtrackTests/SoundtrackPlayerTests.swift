@@ -1,3 +1,4 @@
+import BrowserCore
 import Foundation
 import os
 @testable import Soundtrack
@@ -127,6 +128,25 @@ import Testing
         #expect(events.count == 3)
         #expect(events[1] == .scene(generation: 1, scene: "splash", atBeat: 0))
         #expect(events[2] == .stopped(generation: 1, reason: .ended))
+    }
+
+    /// The player asks by itself: once no page sounds the run comes back, on the scene it is on by
+    /// then, with nothing sent to it.
+    @Test func aPageThatWentQuietBringsTheRunBack() async throws {
+        let page = UUID()
+        PageAudio.setSounding(true, by: page)
+        #expect(PageAudio.isSounding)
+        PageAudio.setSounding(false, by: page)
+        let events = try await collect([
+            .event(.music(.off)),
+            .begin(run: 1, cue: .messages, pageAudio: true),
+            .event(.move(run: 1, cue: .passportHandle)),
+        ]) { if case .scene = $0 { true } else { false } }
+        guard case .started = try #require(events.first) else {
+            Issue.record("no start: \(events)")
+            return
+        }
+        #expect(events.last == .scene(generation: 1, scene: "passportHandle", atBeat: 0))
     }
 
     /// The manifest alone (the audio files missing): the clock still runs and an ending still ends.

@@ -21543,3 +21543,23 @@ isn't available? Only for this intro." And: "haptics feel weak on that intro".
   tail that dies away, a thump (was a 0.9 tap); the settle 0.65 (0.4); the fold 0.95 (0.8); the dive from
   0.5 to 1.0 in even steps (from 0.3, by the square). The crackle's strength was also the picture's
   curve, so the hand has its own scale now (`SplashPress.felt`) and nothing on screen changed.
+
+## The intro's music comes back by itself (2026-12-24, frameless-app)
+
+The owner: the music and haptics were heard, then both stopped while the intro stayed on screen, and
+neither came back until Done.
+
+- **One cause, shown by a test.** A muted video that paused, ended or was taken away on any open page was
+  told as a page beginning to sound: its own script said "nothing plays" while WebKit's last answer still
+  said "playing", and an answer that no script explains counts as sound (`WebViewPool.publishMedia`). The
+  soundtrack hands the audio to a sounding page, and that was for the rest of the run. Now only a fresh
+  answer can turn a quiet page into a sounding one. Whether this was the owner's silence can't be
+  proved after the fact.
+- **No silence is for good.** A page's sound, a call or an alarm, a failed engine and an engine that
+  stopped by itself are each asked about every 2 s (the last once a loop), as the user's own audio already
+  was; headphones that come back bring the music back. The user's own audio is asked about first, a page
+  that sounds is believed until it stops, and a call refuses the session.
+- **Failed and headphones pulled silence the haptics too**: they follow only what can be heard. A haptic
+  engine lost in a call is tried again when the music returns.
+- **Plain Dev keeps a short log** of every silence and what it was decided from (intro-sound.md, "Device
+  trace"), across launches, so the next one can be read afterwards. Release builds have none.

@@ -1,3 +1,4 @@
+import BrowserCore
 @testable import Soundtrack
 import Testing
 
@@ -79,7 +80,7 @@ import Testing
             == [.start(generation: 3, audio: true, cue: .splash, ducked: false, music: .on)])
     }
 
-    @Test func headphonesPulledIsSilentForTheRestOfTheRun() {
+    @Test func headphonesPulledIsSilentAlsoAfterAReturn() {
         var (rules, _) = live()
         #expect(rules.handle(.routeLost) == [.stop(.routeLost, .cut), .start(generation: 2, audio: false, cue: .splash, ducked: false, music: .on)])
         #expect(rules.audibility == .silent(.routeLost))
@@ -129,16 +130,57 @@ import Testing
         #expect(rules.handle(.foreground(true)) == [.start(generation: 2, audio: true, cue: .splash, ducked: false, music: .on)])
     }
 
-    @Test func aPagesAudioHandsTheSessionOverForGood() {
+    @Test func aPagesAudioHoldsTheRunUntilNoPageSounds() {
         var (rules, _) = live()
         #expect(rules.handle(.pageAudioBegan) == [.stop(.pageAudio, .cut)])
         #expect(rules.audibility == .silent(.pageAudio))
+        // Nothing but its end lets the music back.
         _ = rules.handle(.foreground(false))
         #expect(rules.handle(.foreground(true)) == [])
-        // A run that begins over a playing page never starts.
-        let (silent, commands) = live(pageAudio: true)
+        #expect(rules.handle(.otherAudio(false)) == [])
+        #expect(rules.handle(.pageAudioEnded) == [.start(generation: 2, audio: true, cue: .splash, ducked: false, music: .on)])
+        #expect(rules.audibility == .playing)
+        #expect(rules.handle(.pageAudioEnded) == [])
+        // Over with the user's own audio playing meanwhile: still silent.
+        _ = rules.handle(.pageAudioBegan)
+        _ = rules.handle(.otherAudio(true))
+        #expect(rules.handle(.pageAudioEnded) == [])
+        #expect(rules.audibility == .silent(.otherAudio))
+        // A run that begins over a playing page starts when the page is done.
+        var (silent, commands) = live(pageAudio: true)
         #expect(commands == [])
         #expect(silent.audibility == .silent(.pageAudio))
+        #expect(silent.handle(.pageAudioEnded) == [.start(generation: 1, audio: true, cue: .splash, ducked: false, music: .on)])
+    }
+
+    @Test func aFailureIsTriedAgainAFewTimes() {
+        var (rules, _) = live()
+        // Each stop is no end of the run, so the haptic music comes back with the sound.
+        for round in 1 ... FixedChoices.soundtrackFailureRetries {
+            _ = rules.handle(.failed(generation: rules.generation))
+            #expect(rules.awaitsRetry, "round \(round)")
+            #expect(rules.handle(.retry) == [
+                .stop(.routeChanged, .cut), .start(generation: 2 * round + 1, audio: true, cue: .splash, ducked: false, music: .on),
+            ])
+            #expect(rules.audibility == .playing)
+        }
+        // Files that fail every time stay silent.
+        _ = rules.handle(.failed(generation: rules.generation))
+        #expect(!rules.awaitsRetry)
+        #expect(rules.handle(.retry) == [])
+        #expect(rules.audibility == .silent(.failed))
+        // A new run counts from nothing.
+        _ = rules.handle(.begin(run: 2, cue: .splash, otherAudio: false, pageAudio: false))
+        _ = rules.handle(.failed(generation: rules.generation))
+        #expect(rules.awaitsRetry)
+    }
+
+    @Test func headphonesBackBringTheMusicBack() {
+        var (rules, _) = live()
+        #expect(rules.handle(.routeBack) == [])
+        _ = rules.handle(.routeLost)
+        #expect(rules.handle(.routeBack) == [.stop(.routeChanged, .cut), .start(generation: 3, audio: true, cue: .splash, ducked: false, music: .on)])
+        #expect(rules.audibility == .playing)
     }
 
     @Test func aNewRouteRebuildsFromBarOne() {

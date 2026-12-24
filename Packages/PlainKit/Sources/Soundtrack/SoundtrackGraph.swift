@@ -151,6 +151,9 @@ final class SoundtrackGraph {
         }
     }
 
+    /// The engine still renders (the system can stop it without a word).
+    var isRunning: Bool { offline || engine.isRunning }
+
     /// Where the music clock is: the players' own position. Nil before the first render.
     var currentFrame: Int64? {
         if offline { return renderedFrames }

@@ -40,33 +40,40 @@ enum OtherAudioHint: Equatable {
     }
 }
 
-/// Debug builds with `-PlainSoundtrackTrace`: every audibility change of the soundtrack with what
+/// Why the soundtrack went silent, in Debug builds (Plain Dev): every audibility change with what
 /// it was decided from, one line each, in the app's tmp folder (`tmp/PlainSoundtrackTrace.log`),
-/// for pulling from a device with `devicectl device copy from`. Nothing otherwise. Any thread.
+/// for pulling from a device with `devicectl device copy from`. Kept across launches up to a size,
+/// so a silence can be read the next day. `-PlainSoundtrackTrace` adds a line per touch. Test runs
+/// write only with that argument; Release builds never. Any thread; the disk is its own queue's.
 enum SoundtrackTrace {
     #if DEBUG
+    /// Every touch too.
     static let isOn = ProcessInfo.processInfo.arguments.contains("-PlainSoundtrackTrace")
-    private static let state = OSAllocatedUnfairLock<(handle: FileHandle?, start: ContinuousClock.Instant)>(initialState: (nil, .now))
+    static let keeps = isOn || !TestIsolation.isActive
+    private static let queue = DispatchQueue(label: "plain.soundtrack.trace", qos: .utility)
+    private static let start = ContinuousClock.now
+    nonisolated(unsafe) private static var handle: FileHandle?
+    private static let sizeLimit: UInt64 = 256 * 1024
 
     static var url: URL { FileManager.default.temporaryDirectory.appending(path: "PlainSoundtrackTrace.log") }
     #else
     static let isOn = false
+    static let keeps = false
     #endif
 
     static func log(_ line: @autoclosure () -> String) {
         #if DEBUG
-        guard isOn else { return }
+        guard keeps else { return }
         let text = line()
-        state.withLock { state in
-            if state.handle == nil {
-                FileManager.default.createFile(atPath: url.path(), contents: nil)
-                state.handle = try? FileHandle(forWritingTo: url)
-                state.start = .now
-                _ = try? state.handle?.seekToEnd()
-                state.handle?.write(Data("== trace \(Date().formatted(.iso8601)) pid \(ProcessInfo.processInfo.processIdentifier)\n".utf8))
+        let ms = Int(((ContinuousClock.now - start) / .milliseconds(1)).rounded())
+        queue.async {
+            if handle == nil {
+                if !FileManager.default.fileExists(atPath: url.path()) { FileManager.default.createFile(atPath: url.path(), contents: nil) }
+                handle = try? FileHandle(forWritingTo: url)
+                if let size = try? handle?.seekToEnd(), size > sizeLimit { try? handle?.truncate(atOffset: 0) }
+                handle?.write(Data("== trace \(Date().formatted(.iso8601)) pid \(ProcessInfo.processInfo.processIdentifier)\n".utf8))
             }
-            let ms = Int(((ContinuousClock.now - state.start) / .milliseconds(1)).rounded())
-            state.handle?.write(Data("\(ms) \(text)\n".utf8))
+            handle?.write(Data("\(ms) \(text)\n".utf8))
         }
         #endif
     }

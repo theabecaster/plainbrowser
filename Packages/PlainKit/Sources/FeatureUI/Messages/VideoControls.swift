@@ -192,8 +192,10 @@ final class VideoFlight: UIView {
 /// comes back when it pauses or ends. Listen to Page and dictation use the same session.
 nonisolated enum VideoSound {
     private static let queue = DispatchQueue(label: "dev.plain.video-sound", qos: .userInitiated)
+    private static let source = UUID()
 
     @MainActor static func claim(_ ready: @escaping @MainActor @Sendable () -> Void) {
+        PageAudio.setSounding(true, by: source)
         // Listen to Page pauses, as it does for a page's sound.
         NotificationCenter.default.post(name: PageAudio.began, object: nil)
         queue.async {
@@ -205,6 +207,7 @@ nonisolated enum VideoSound {
     }
 
     static func release() {
+        PageAudio.setSounding(false, by: source)
         queue.async {
             let session = AVAudioSession.sharedInstance()
             // Listen or dictation has taken it over: it is theirs to end.

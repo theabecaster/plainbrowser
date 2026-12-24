@@ -171,12 +171,23 @@ public struct FramelessOffers {
 }
 
 /// Whether the hint about the way back is done for good: it shows on each entry until the person has
-/// come back by the bottom edge once. Its × closes it for that time only.
+/// come back by the bottom edge once, in an entry where the hint was on screen long enough to be read
+/// (`FixedChoices.framelessHintRead`). A tap on the edge before that may be an accident, and says
+/// nothing about knowing the way. Its × closes it for that time only.
 public enum FramelessHintRecord {
-    static let learnedKey = "framelessHint.learned"
+    static let learnedKey = "framelessHint.readAndUsed"
+    /// Set by any tap on the edge, also before the hint had shown; only builds before the first release
+    /// wrote it (2026-12-24).
+    static let retiredKey = "framelessHint.learned"
 
     /// From `defaults` (`TestIsolation.defaults`: an isolated run never sees the owner's record).
-    public static func mayShow(in defaults: UserDefaults) -> Bool { !defaults.bool(forKey: learnedKey) }
+    public static func mayShow(in defaults: UserDefaults) -> Bool {
+        if defaults.object(forKey: retiredKey) != nil { defaults.removeObject(forKey: retiredKey) }
+        return !defaults.bool(forKey: learnedKey)
+    }
 
-    public static func cameBackByEdge(in defaults: UserDefaults) { defaults.set(true, forKey: learnedKey) }
+    /// The bars are back. `wasRead`: the hint was up in this entry, for its reading time.
+    public static func cameBack(_ end: FramelessEnd, wasRead: Bool, in defaults: UserDefaults) {
+        if end == .edge, wasRead { defaults.set(true, forKey: learnedKey) }
+    }
 }

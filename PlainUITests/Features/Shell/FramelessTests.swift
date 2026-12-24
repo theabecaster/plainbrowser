@@ -126,6 +126,36 @@ final class FramelessTests: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 2) { self.barShows(app) }, "the first tap brings the bar back")
     }
 
+    /// The hint about the way back is there on the first way in, whatever an early tap on the edge did,
+    /// keeps its time while the page still coasts, and is done once it was read and the edge used.
+    func testTheHintStaysUntilItWasReadAndTheEdgeUsed() throws {
+        let app = try launch()
+        let hint = app.staticTexts["Tap the bottom edge to show controls"].firstMatch
+        app.webViews.firstMatch.swipeUp(velocity: .fast)
+        let icon = app.buttons["framelessButton"]
+        XCTAssertTrue(icon.waitFor(timeout: 1), "the icon")
+        icon.tap()
+        tapEdge(app)
+        XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) }, "a tap at once brings the bar back")
+        XCTAssertEqual(app.noted("framelessHintRead") ?? 0, 0, "before the hint could be read")
+
+        let shown = app.noted("framelessHint") ?? 0
+        enter(app)
+        XCTAssertTrue(app.waitForNote("framelessHint", after: shown, timeout: 3), "the hint comes again")
+        XCTAssertTrue(hint.waitFor(timeout: 1) && hint.isHittable, "and is on screen")
+        shot("hint")
+        XCTAssertTrue(app.waitForNote("framelessHintRead", after: 0, timeout: 5), "the coasting page left it its time")
+        XCTAssertTrue(hint.exists, "it is still there")
+        tapEdge(app)
+        XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) }, "the edge brings the bar back")
+
+        enter(app)
+        pause(1.5)
+        XCTAssertFalse(hint.exists, "read and used: it is done")
+        XCTAssertEqual(app.noted("framelessHint") ?? 0, shown + 1)
+        shot("hint-done")
+    }
+
     /// Its own test: a simulator that delivers no keys skips it, and not the edge's checks above.
     func testEscapeAndANewTabEndIt() throws {
         let app = try launch("/long", heading: "Long Read", ["-PlainTestHardwareKeyboard"])

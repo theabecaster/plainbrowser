@@ -125,12 +125,20 @@ import Testing
         #expect(offers.mayOffer, "an offer taken is not an ignored one")
     }
 
-    @Test func hintShowsUntilTheEdgeIsUsed() throws {
+    @Test func hintShowsUntilItWasReadAndTheEdgeUsed() throws {
         let suite = "FramelessRulesTests"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         #expect(FramelessHintRecord.mayShow(in: defaults))
-        FramelessHintRecord.cameBackByEdge(in: defaults)
+        // A tap on the edge before the hint could be read, and every other way back, teach nothing.
+        FramelessHintRecord.cameBack(.edge, wasRead: false, in: defaults)
+        for end in FramelessEnd.allCases where end != .edge { FramelessHintRecord.cameBack(end, wasRead: true, in: defaults) }
+        #expect(FramelessHintRecord.mayShow(in: defaults))
+        // What the first builds noted for any tap no longer counts, and is gone.
+        defaults.set(true, forKey: FramelessHintRecord.retiredKey)
+        #expect(FramelessHintRecord.mayShow(in: defaults))
+        #expect(defaults.object(forKey: FramelessHintRecord.retiredKey) == nil)
+        FramelessHintRecord.cameBack(.edge, wasRead: true, in: defaults)
         #expect(!FramelessHintRecord.mayShow(in: defaults))
     }
 

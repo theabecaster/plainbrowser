@@ -415,7 +415,7 @@ the bars, wherever the page stands, and outside the two offers.
 |---|---|---|
 | Hide Controls (the icon) | a loaded web page is on its way to Hidden, or read 120 pt past a top bar's slim band on a page of two screens or more | Start, a load, a failed or crashed page, Editing, Find, a field of the page in use, the reader, any surface of Plain's over the page, a split or side pane, VoiceOver or Switch Control |
 | The bars, the status items, the sidebar, the Duo's vertical bar | not frameless | frameless |
-| The hint, with its × | on each way in until the bottom edge has been used once | after that; the ×, the way out, or a scroll once it has had its time |
+| The hint, with its × | on each way in, as the frame leaves the screen, until it was up for 2 s and the bottom edge then brought the bars back | after that; the ×, the way out, or a scroll once it has had its time |
 | A thin load line at the top edge | a page of the same site loads while frameless | otherwise |
 
 **Back** (`FramelessRules.ending`): one tap on the bottom 44 pt, whatever the page does with

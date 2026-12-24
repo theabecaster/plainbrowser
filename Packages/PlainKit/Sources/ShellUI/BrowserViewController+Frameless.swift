@@ -73,6 +73,10 @@ final class FramelessUIState {
     fileprivate(set) var movesPageTop = false
     /// The hint shows, at least until then.
     fileprivate var hintUntil: ContinuousClock.Instant?
+    /// This entry's hint was asked for, and was on screen long enough to be read.
+    fileprivate var hintAsked = false
+    fileprivate var hintWasRead = false
+    fileprivate var hintReading: Task<Void, Never>?
     /// How far the page was read under the slim band of a top bar.
     fileprivate var readPastBand: CGFloat = 0
 
@@ -300,6 +304,8 @@ extension BrowserViewController {
         let comesOverBars = ui.isOfferedAgain
         ui.isOfferedAgain = false
         ui.owesOffer = false
+        ui.hintAsked = false
+        ui.hintWasRead = false
         ui.offers.taken()
         ui.enterInterval = Signposts.signposter.beginInterval(Signposts.framelessEnter)
         dropPendingChromeMoves()
@@ -331,7 +337,7 @@ extension BrowserViewController {
         ui.progressLine.isHidden = true
         ui.button.setShowing(false)
         hideFramelessHint()
-        if reason == .edge { FramelessHintRecord.cameBackByEdge(in: TestIsolation.defaults) }
+        FramelessHintRecord.cameBack(reason, wasRead: ui.hintWasRead, in: TestIsolation.defaults)
         // On its way out with the bar still, a page at its top turns around with it.
         ui.movesPageTop = chromeOnTop && (ui.insetsEdge ? (pageScrollView?.contentOffset.y ?? 1) <= 0.5 : ui.movesPageTop)
         ui.owesOffer = reason == .origin || reason == .field
@@ -474,15 +480,14 @@ extension BrowserViewController {
 
     // MARK: The hint
 
-    /// The words wait for the owner's yes; this is their one place.
     private static var framelessHint: String { String(localized: "Tap the bottom edge to show controls") }
     private static let framelessHintID = "framelessHint"
 
-    /// Where the way back is, on each entry until it has been used once.
+    /// Where the way back is, on each entry until it has been read and used once.
     private func showFramelessHint() {
-        guard framelessUI.phase == .on, FramelessHintRecord.mayShow(in: TestIsolation.defaults) else { return }
+        guard framelessUI.isOn, FramelessHintRecord.mayShow(in: TestIsolation.defaults) else { return }
         // A message with something to do (a finished download) has its time first.
-        guard !tabsUI.toast.isBusy else {
+        guard !tabsUI.toast.isBusy, !isUnderPresentation else {
             return tabsUI.waitingToasts.add({ [weak self] in self?.showFramelessHint() }, id: Self.framelessHintID)
         }
         framelessUI.hintUntil = .now + .seconds(FixedChoices.framelessHintMinimum)
@@ -491,10 +496,25 @@ extension BrowserViewController {
             button: Toast.Button(String(), symbol: "xmark", accessibilityLabel: String(localized: "Close"), identifier: "framelessHint.close"),
             stay: .untilTouched, id: Self.framelessHintID
         ))
+        TestIsolation.note("framelessHint")
+        framelessUI.hintReading?.cancel()
+        framelessUI.hintReading = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(FixedChoices.framelessHintRead))
+            // Read only if it is still what the person sees: another toast may have taken its place.
+            guard !Task.isCancelled, let self, tabsUI.toast.message == Self.framelessHint, isInFront else { return }
+            framelessUI.hintWasRead = true
+            TestIsolation.note("framelessHintRead")
+        }
+    }
+
+    /// Nothing over the page, and Plain in front.
+    private var isInFront: Bool {
+        !isUnderPresentation && view.window?.windowScene?.activationState == .foregroundActive
     }
 
     private func hideFramelessHint() {
         framelessUI.hintUntil = nil
+        framelessUI.hintReading?.cancel()
         removeToast(Self.framelessHintID)
     }
 
@@ -594,6 +614,11 @@ extension BrowserViewController {
             applyCollapse(collapseProgress)
         }
         ui.covers?.apply(progress)
+        // The frame has left the screen: the hint comes with its end, and not once everything rests.
+        if ui.isOn, !ui.hintAsked, progress >= CGFloat(FixedChoices.framelessFoldClears) {
+            ui.hintAsked = true
+            showFramelessHint()
+        }
     }
 
     /// The motion or the bar's snap came to rest: the phase ends once both have.
@@ -608,7 +633,6 @@ extension BrowserViewController {
             if let interval = ui.enterInterval { Signposts.signposter.endInterval(Signposts.framelessEnter, interval, "on") }
             ui.enterInterval = nil
             ui.progressLine.isHidden = false
-            showFramelessHint()
             if currentTab?.isLoading == true { showFramelessProgress(currentTab?.progress ?? 0) }
         case .leaving:
             ui.phase = .off

@@ -33,4 +33,7 @@ extension FixedChoices {
     /// How long the hint stays at least, in seconds, before the next scroll may take it: time to
     /// read seven words twice.
     public static let framelessHintMinimum: Double = 4
+    /// The hint counts as read after this long on screen, in seconds: seven words once, at an unhurried
+    /// pace. Someone who comes back sooner sees it again next time.
+    public static let framelessHintRead: Double = 2
 }

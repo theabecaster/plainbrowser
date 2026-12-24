@@ -28,6 +28,19 @@ final class PrivateStatusBarTests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["chat.messages"].firstMatch.waitFor(timeout: 10))
         pause(1.5)
         check("03-chat", app)
+        // The last stack opens as a grid, a tile of the grid opens the viewer.
+        let photos = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat.bubble' AND label CONTAINS '4 Photos'"))
+        let close = app.buttons["viewer.close"].firstMatch
+        let screen = app.windows.firstMatch.frame.insetBy(dx: 0, dy: 110)
+        for _ in 1...2 where !close.exists {
+            guard let stack = photos.allElementsBoundByIndex.last(where: { screen.contains(CGPoint(x: $0.frame.midX, y: $0.frame.midY)) }) else { break }
+            stack.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.6)).tap()
+            pause(1.5)
+        }
+        XCTAssertTrue(close.waitFor(timeout: 5), "the viewer opens")
+        check("03b-viewer", app)
+        if close.exists { close.tap() }
+        pause(1.5)
         leaveMessages(app)
         pause(1.5)
         check("04-start-again", app)
@@ -145,11 +158,15 @@ final class PrivateStatusBarTests: XCTestCase {
     /// iPad, or an iPad's Wi-Fi and battery in the trailing one.
     private static func contrast(_ app: XCUIApplication, battery: Bool = false) -> Double {
         guard let image = XCUIScreen.main.screenshot().image.cgImage else { return 0 }
-        let width = app.windows.firstMatch.frame.width
+        let window = app.windows.firstMatch.frame.size
+        let width = window.width
         guard width > 0 else { return 0 }
-        let scale = CGFloat(image.width) / width
+        // An iPad on its side: the picture's pixels still stand upright, with the screen's top at their right.
+        let sideways = (image.width > image.height) != (width > window.height)
+        let scale = CGFloat(sideways ? image.height : image.width) / width
         let clock = battery ? CGRect(x: width - 92, y: 5, width: 26, height: 20) : width > 600 ? CGRect(x: 30, y: 8, width: 60, height: 16) : CGRect(x: 36, y: 16, width: 70, height: 30)
-        guard let cut = image.cropping(to: clock.applying(CGAffineTransform(scaleX: scale, y: scale)).integral) else { return 0 }
+        let place = sideways ? CGRect(x: window.height - clock.maxY, y: clock.minX, width: clock.height, height: clock.width) : clock
+        guard let cut = image.cropping(to: place.applying(CGAffineTransform(scaleX: scale, y: scale)).integral) else { return 0 }
         var bytes = [UInt8](repeating: 0, count: cut.width * cut.height)
         CGContext(
             data: &bytes, width: cut.width, height: cut.height, bitsPerComponent: 8, bytesPerRow: cut.width,

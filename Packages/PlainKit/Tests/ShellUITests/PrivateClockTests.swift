@@ -99,8 +99,9 @@ struct PrivateClockTests {
         while !over.isHidden { await Task.yield() }
     }
 
-    /// Frames draw the move: a loop of yields would leave them no turn.
+    /// The slide is put at its end: a test's window without a screen gives it no frames. A fade ends by itself.
     private static func messagesRests(in browser: BrowserViewController) async {
+        if browser.messagesUI.surfaceDriver.isRunning { return browser.messagesUI.surfaceDriver.complete() }
         await withCheckedContinuation { continuation in
             browser.messagesUI.afterSurfaceRest.append { continuation.resume() }
         }

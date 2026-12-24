@@ -21027,10 +21027,10 @@ round the field, a soft bloom, and a glint running along the border.
 - **The bloom.** It comes out of the place touched, softly, to both ends. The drawn line's open gap
   catches the eye every time, and the glint is a hard white bar on dark. This is seen many times a day,
   so the quiet one wins. No loop, no haptic, and at rest it is the same plain stroke as before.
-- **It runs in its own time, 0.42 s** (owner, 2026-12-23, on build b150: "I don't see the border doing
+- **It runs in its own time, 0.45 s** (owner, 2026-12-23, on build b150: "I don't see the border doing
   anything different"). Tied to the sheet it was whole in about 100 ms, before the eye found it. Now
   it starts with the field and arrives after it. Typing waits for nothing.
-- **Closing, it fades and is gone half way.** Run backwards it left two short ticks at the finger's
+- **Closing, it fades and is gone after about 130 ms.** Run backwards it left two short ticks at the finger's
   place, and it was still drawn on the outline as that landed.
 - **It costs the opening nothing on the main thread.** The border is masked by a stretched one-row
   picture made with the bar, and the render server plays it. The mask is off at rest.
@@ -21052,7 +21052,7 @@ round the field, a soft bloom, and a glint running along the border.
   into ovals and jumped round as the pill landed. The pill now only moves. Its
   glass is laid out once at each end, and UIKit's animator plays it between them on the sheet's own
   spring; one of its private layers takes no keyframes. The border and the ground play through
-  `RenderedMotion`. So the render server still draws it all.
+  `RenderedMotion`, from the moment UIKit gives the glass: 4 ms apart the border stood 5 pt off its end. So the render server still draws it all.
 
 ## Sending a photo or a video, smooth from Send to Delivered (2026-12-22, media-send-feel, part A)
 

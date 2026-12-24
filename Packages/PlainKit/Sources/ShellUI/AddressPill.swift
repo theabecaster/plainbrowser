@@ -2969,6 +2969,12 @@ final class AddressPill: UIView {
         morphAnimator = animator
     }
 
+    /// The glass's animation as UIKit made it (`playMorph`), and its layer: when it starts.
+    var glassMotion: (CAAnimation, CALayer)? {
+        guard playsMorph, let motion = glass.layer.animation(forKey: "bounds.size") else { return nil }
+        return (motion, glass.layer)
+    }
+
     /// Takes the glass's animation off, wherever it is; the next `setMorphScale` places it.
     func endMorph() {
         guard let animator = morphAnimator else { return }

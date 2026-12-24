@@ -5,7 +5,7 @@ import UIKit
 /// The search field's gradient border (`Palette.focusRim`). As the field opens it comes out of the
 /// place the finger touched, softly, and runs to both ends in its own time (`Motion.fieldBorder`):
 /// the field is most of the way there before the eye finds the border. Closing, it fades with the
-/// field's first half, so it is never seen on the pill as it lands. The render server plays both,
+/// field over about 130 ms, so it is never seen on the pill as it lands. The render server plays both,
 /// and at rest it is a plain stroke with nothing over it.
 final class FocusRim: UIView {
     /// How the border comes in.
@@ -89,9 +89,10 @@ final class FocusRim: UIView {
         if leavesFrom == nil { leavesFrom = max(progress, 0.01) }
     }
 
-    /// The border's opacity on the way out: gone half way.
+    /// The border's opacity on the way out: gone with a fifth of the way left, which the field reaches
+    /// in 130 ms of its 300. Any shorter it reads as a blink.
     static func leaving(_ progress: CGFloat, from: CGFloat) -> CGFloat {
-        min(max((progress / from - 0.5) / 0.4, 0), 1)
+        min(max((progress / from - 0.2) / 0.7, 0), 1)
     }
 
     /// Runs the border from the finger to both ends, from `start` in media time. The render server

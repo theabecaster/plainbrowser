@@ -134,6 +134,20 @@ public final class RenderedMotion {
         }
     }
 
+    /// Starts the keyframes with `other`, an animation on `layer` that belongs to the same motion and
+    /// that UIKit gave its own start: at the same moment, or with it at the coming commit.
+    public func start(with other: CAAnimation, of layer: CALayer) {
+        let start = other.beginTime == 0 ? 0 : layer.convertTime(other.beginTime, to: nil)
+        for layer in playing {
+            for path in Self.keys {
+                let key = Self.key(path)
+                guard let copy = layer.animation(forKey: key)?.copy() as? CAAnimation else { continue }
+                copy.beginTime = start == 0 ? 0 : layer.convertTime(start, from: nil)
+                layer.add(copy, forKey: key)
+            }
+        }
+    }
+
     /// Takes the keyframes off: the views show what they are placed at.
     public func end() {
         for layer in playing {

@@ -110,6 +110,41 @@ extension PaneGateTests {
         #expect(rim.layer.mask == nil && rim.alpha == 0)
     }
 
+    /// The glass is UIKit's animation and the border Plain's own: at every moment, both ways, they
+    /// are one size. The glass once began some milliseconds later, and closing, the border stood
+    /// inside its end.
+    @Test func theGlassAndTheBorderAreOneSizeAllTheWay() async throws {
+        guard !Motion.prefersCrossfade else { return }
+        let size = CGSize(width: 669, height: 951)
+        let (browser, window) = try Self.host(size: size)
+        defer { Self.close(browser, in: window) }
+        _ = await browser.session.tabs.restoreSession()
+        window.frame = CGRect(origin: .zero, size: size)
+        browser.tabsUI.isLaunchDone = true
+        let tab = browser.session.tabs.newTab(url: try #require(URL(string: "https://example.invalid/")), isPrivate: false)
+        browser.show(tab)
+        browser.view.setNeedsLayout()
+        browser.view.layoutIfNeeded()
+        let border = browser.pill.rimViewForTest
+        let glass = try #require(browser.pill.subviews.first { $0 is UIVisualEffectView })
+        for opens in [true, false] {
+            browser.applyEditingLayout(opens, animated: true)
+            if opens { NotificationCenter.default.post(name: UIResponder.keyboardWillShowNotification, object: nil) }
+            CATransaction.flush()
+            try #require(browser.pill.playsMorph)
+            var widths: Set<Int> = []
+            let end = CACurrentMediaTime() + 0.25
+            while CACurrentMediaTime() < end {
+                let sizes = [glass, border].map { $0.layer.presentation()?.bounds.size ?? .zero }
+                widths.insert(Int(sizes[0].width))
+                #expect(abs(sizes[0].width - sizes[1].width) < 1 && abs(sizes[0].height - sizes[1].height) < 0.5, "\(sizes)")
+                try await Task.sleep(for: .milliseconds(8))
+            }
+            #expect(widths.count > 5, "it was seen on its way")
+            browser.sheetUI.driver.complete()
+        }
+    }
+
     /// The rules for the open field hide Reload before the field opens: its room, free at once, let
     /// the leaving "⚠ host" become "Not Secure — host" for a few pictures.
     @Test func theNameAndReloadLeaveAsTheyStood() async throws {

@@ -26,9 +26,10 @@ public enum Motion {
     public static let searchSheetLongestWait: TimeInterval = 0.012
     /// The search field's border running from the finger to both ends (`FocusRim`). Its own time: the
     /// field is most of the way in 100 ms, too soon to see where the border comes from.
-    public static let fieldBorder: TimeInterval = 0.42
-    /// `fieldBorder`'s curve: off at once, and slower as it arrives.
-    public static let fieldBorderCurve: (CGFloat, CGFloat, CGFloat, CGFloat) = (0.3, 0.4, 0.4, 1)
+    public static let fieldBorder: TimeInterval = 0.45
+    /// `fieldBorder`'s curve: it gathers for its first tenth of a second, while the glass
+    /// still springs back from the finger and stands a little outside it, and slows as it arrives.
+    public static let fieldBorderCurve: (CGFloat, CGFloat, CGFloat, CGFloat) = (0.4, 0.1, 0.6, 0.95)
     /// Small state changes: a row highlight, an armed indicator.
     public static let quick = Animation.snappy(duration: 0.15)
     /// An option of the search field turning on or off (`FieldOptions`): its circle growing out of

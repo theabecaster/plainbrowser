@@ -277,6 +277,10 @@ extension BrowserViewController {
                 from: share(motion.value), to: share(target), restWidth: rest.width, spring: motion.spring,
                 after: max(0, start - CACurrentMediaTime())
             )
+            // UIKit starts it some milliseconds late: at full speed the border stood 5 pt off its end.
+            if let (motion, layer) = pill.glassMotion {
+                ui.rendered.start(with: motion, of: layer)
+            }
         }
         if target == 1 { pill.growBorder(at: start) }
     }

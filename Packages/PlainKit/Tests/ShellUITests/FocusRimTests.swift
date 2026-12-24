@@ -39,7 +39,7 @@ import UIKit
         #expect(rim.layer.mask == nil && rim.alpha == 0 && rim.veil.animation(forKey: FocusRim.growthKey) == nil)
     }
 
-    @Test func itIsGoneHalfWayOutAndComesBackAsItWent() {
+    @Test func itFadesOnTheWayOutAndComesBackAsItWent() {
         let rim = rim(origin: 0.3)
         rim.setProgress(1, moving: false)
         guard rim.entrance == .bloom else { return }
@@ -54,8 +54,8 @@ import UIKit
         #expect(rim.veil.animation(forKey: FocusRim.growthKey) == nil)
         rim.setProgress(0.95, moving: true)
         #expect(rim.alpha == 1)
-        for step in 0...5 {
-            rim.setProgress(CGFloat(step) / 10, moving: true)
+        for step in 0...4 {
+            rim.setProgress(CGFloat(step) / 20, moving: true)
             #expect(rim.alpha == 0, "never on the pill as it lands")
         }
         // Turned around once it is gone: it runs again.

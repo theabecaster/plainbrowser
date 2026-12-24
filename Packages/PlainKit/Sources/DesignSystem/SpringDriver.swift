@@ -44,6 +44,8 @@ public final class SpringDriver {
     /// thread (the keyboard arriving or leaving) then stretches the motion a little instead of
     /// cutting to its end.
     private static let longestStep: TimeInterval = 1 / 30
+    /// When the render server began what it draws of this motion (`follow`), until that is known.
+    private var drawnStart: (() -> TimeInterval?)?
     #if DEBUG
     /// A single display tick of a running spring. Frame strips and tests read each tick to prove a
     /// late frame moves the spring by `longestStep` at most.
@@ -126,6 +128,7 @@ public final class SpringDriver {
         initialVelocity = startVelocity
         startTime = now
         isHeld = held
+        drawnStart = nil
         lastTime = startTime
         #if DEBUG
         lastElapsed = 0
@@ -184,8 +187,29 @@ public final class SpringDriver {
         let now = CACurrentMediaTime()
         guard isRunning, isHeld || startTime > now else { return }
         isHeld = false
+        drawnStart = nil
         startTime = now + delay
         lastTime = startTime
+    }
+
+    /// The render server draws this motion from `start` on, but begins it when it gets it: on a busy
+    /// main thread that is some frames later. The spring's clock follows what is drawn, so a finger
+    /// takes over what it sees and the end is not cut short. `drawn` says when it began: 0 while it
+    /// has not, nil if nothing draws it.
+    public func follow(from start: TimeInterval, drawn: @escaping () -> TimeInterval?) {
+        let ahead = max(0, start - startTime)
+        drawnStart = { drawn().map { $0 == 0 ? 0 : $0 - ahead } }
+    }
+
+    private func followWhatIsDrawn(at time: TimeInterval) {
+        guard let drawnStart else { return }
+        let begin = drawnStart()
+        if begin == 0 {
+            startTime = max(startTime, time)
+        } else {
+            self.drawnStart = nil
+            if let begin { startTime = begin }
+        }
     }
 
     /// The rest of the running spring from `start` (media time) for a UIKit animator, for a view whose
@@ -294,6 +318,7 @@ public final class SpringDriver {
             #endif
             return
         }
+        followWhatIsDrawn(at: time)
         let previousTime = lastTime
         #if DEBUG
         let previousValue = value
@@ -411,6 +436,7 @@ public final class SpringDriver {
 
     private func endLink() {
         isHeld = false
+        drawnStart = nil
         awaitsFirstFrame = false
         link?.isEnabled = false
         link = nil

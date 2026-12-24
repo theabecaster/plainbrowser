@@ -27,6 +27,8 @@ final class FocusRim: UIView {
     /// The progress the field began to leave from: the border fades with it. Nil while it comes, or
     /// stands.
     private var leavesFrom: CGFloat?
+    /// A finger has the field: an end of its way is not a rest.
+    private var isHeld = false
     /// The opening has been asked for and its motion has not begun.
     private var growthWaits = false
     private var growthStart: CFTimeInterval = 0
@@ -77,6 +79,7 @@ final class FocusRim: UIView {
     /// The field starts to open, from rest or turned around: a border still seen comes back as it
     /// went; one that is gone runs again from the finger.
     func comes() {
+        isHeld = false
         if let from = leavesFrom, progress > 0, Self.leaving(progress, from: from) > 0 { return }
         guard leavesFrom != nil || progress == 0 else { return }
         leavesFrom = nil
@@ -84,7 +87,8 @@ final class FocusRim: UIView {
     }
 
     /// The field starts to close, or a finger takes it, at `progress`.
-    func leaves(from progress: CGFloat) {
+    func leaves(from progress: CGFloat, held: Bool = false) {
+        isHeld = held
         growthWaits = false
         if leavesFrom == nil { leavesFrom = max(progress, 0.01) }
     }
@@ -97,17 +101,25 @@ final class FocusRim: UIView {
 
     /// Runs the border from the finger to both ends, from `start` in media time. The render server
     /// has it whole from here: typing, or a busy main thread, holds none of it up.
-    func grow(at start: CFTimeInterval) {
+    /// `atCommit`: from the coming commit instead, as the glass it belongs to.
+    func grow(at start: CFTimeInterval, atCommit: Bool = false) {
         guard entrance == .bloom, growthWaits || (isGrowing && growthStart > CACurrentMediaTime()) else { return }
         growthWaits = false
         growthStart = start
         let (x1, y1, x2, y2) = Motion.fieldBorderCurve
+        grow(
+            from: 0, over: Motion.fieldBorder, begin: atCommit ? 0 : veil.convertTime(start, from: nil),
+            timing: CAMediaTimingFunction(controlPoints: Float(x1), Float(y1), Float(x2), Float(y2))
+        )
+    }
+
+    private func grow(from width: CGFloat, over duration: TimeInterval, begin: CFTimeInterval, timing: CAMediaTimingFunction) {
         let growth = CABasicAnimation(keyPath: "bounds.size.width")
-        growth.fromValue = 0
+        growth.fromValue = width
         growth.toValue = veil.bounds.width
-        growth.duration = Motion.fieldBorder
-        growth.timingFunction = CAMediaTimingFunction(controlPoints: Float(x1), Float(y1), Float(x2), Float(y2))
-        growth.beginTime = veil.convertTime(start, from: nil)
+        growth.duration = duration
+        growth.timingFunction = timing
+        growth.beginTime = begin
         growth.fillMode = .backwards
         growth.preferredFrameRateRange = SpringDriver.frameRateRange
         CATransaction.begin()
@@ -132,8 +144,8 @@ final class FocusRim: UIView {
         }
         progress = next
         isMoving = moving
-        if !moving, next == 1 { leavesFrom = nil }
-        if !moving, next == 0 {
+        if !moving, !isHeld, next == 1 { leavesFrom = nil }
+        if !moving, !isHeld, next == 0 {
             leavesFrom = nil
             veil.removeAnimation(forKey: Self.growthKey)
         }
@@ -147,7 +159,13 @@ final class FocusRim: UIView {
         CATransaction.setDisableActions(true)
         // The veil stands whole over the open field; its growth is an animation of its own (`grow`).
         let reach = max(origin, 1 - origin) * max(openWidth, bounds.width) + Self.softEnd
+        let widens = isGrowing && abs(veil.bounds.width - 2 * reach) > 0.5
         veil.bounds = CGRect(x: 0, y: 0, width: 2 * reach, height: max(veil.bounds.height, bounds.height))
+        // The window changed under it: it runs on to the new ends in the time it had left.
+        if widens, let seen = veil.presentation()?.bounds.width {
+            let left = growthStart + Motion.fieldBorder - CACurrentMediaTime()
+            if left > 0.02 { grow(from: seen, over: left, begin: 0, timing: CAMediaTimingFunction(name: .easeOut)) }
+        }
         veil.position = CGPoint(x: origin * bounds.width, y: bounds.midY)
         updateMask()
         CATransaction.commit()

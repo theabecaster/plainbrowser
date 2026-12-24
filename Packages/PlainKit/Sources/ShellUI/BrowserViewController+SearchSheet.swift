@@ -273,13 +273,18 @@ extension BrowserViewController {
             func share(_ value: CGFloat) -> CGSize {
                 SearchSheetGeometry.scale(open: ui.open, rest: rest, progress: value)
             }
+            let wait = max(0, start - CACurrentMediaTime())
             pill.playMorph(
                 from: share(motion.value), to: share(target), restWidth: rest.width, spring: motion.spring,
-                after: max(0, start - CACurrentMediaTime())
+                after: wait
             )
+            // With a wait UIKit's start is not a time until it is committed. Only a frame's own turn
+            // starts one that waits (`startHeldSheet`), so nothing half done goes with it.
+            if wait > 0 { CATransaction.flush() }
             // UIKit starts it some milliseconds late: at full speed the border stood 5 pt off its end.
             if let (motion, layer) = pill.glassMotion {
                 ui.rendered.start(with: motion, of: layer)
+                ui.driver.follow(from: start) { [weak pill] in pill?.glassStart }
             }
         }
         if target == 1 { pill.growBorder(at: start) }
@@ -636,7 +641,7 @@ extension BrowserViewController {
                 ui.morphInterval = nil
             }
             measureRestingPill()
-            pill.borderLeaves(from: ui.driver.value)
+            pill.borderLeaves(from: ui.driver.value, held: true)
             ui.dragStart = ui.driver.value
             ui.dragInterval = signposter.beginInterval(Signposts.searchSheetDrag, id: signposter.makeSignpostID())
         case .changed:

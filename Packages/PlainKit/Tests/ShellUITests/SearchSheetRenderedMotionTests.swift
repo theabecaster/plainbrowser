@@ -127,9 +127,12 @@ extension PaneGateTests {
         browser.view.layoutIfNeeded()
         let border = browser.pill.rimViewForTest
         let glass = try #require(browser.pill.subviews.first { $0 is UIVisualEffectView })
-        for opens in [true, false] {
+        let driver = browser.sheetUI.driver
+        // Opened as the keyboard comes, closed, opened with no keyboard (it starts a little later).
+        for (opens, keyboard) in [(true, true), (false, false), (true, false), (false, false)] {
             browser.applyEditingLayout(opens, animated: true)
-            if opens { NotificationCenter.default.post(name: UIResponder.keyboardWillShowNotification, object: nil) }
+            if keyboard { NotificationCenter.default.post(name: UIResponder.keyboardWillShowNotification, object: nil) }
+            if driver.isHeld { driver.stepForTesting(by: 0) }
             CATransaction.flush()
             try #require(browser.pill.playsMorph)
             var widths: Set<Int> = []
@@ -138,11 +141,28 @@ extension PaneGateTests {
                 let sizes = [glass, border].map { $0.layer.presentation()?.bounds.size ?? .zero }
                 widths.insert(Int(sizes[0].width))
                 #expect(abs(sizes[0].width - sizes[1].width) < 1 && abs(sizes[0].height - sizes[1].height) < 0.5, "\(sizes)")
-                try await Task.sleep(for: .milliseconds(8))
+                await Task.yield()
             }
             #expect(widths.count > 5, "it was seen on its way")
-            browser.sheetUI.driver.complete()
+            driver.complete()
         }
+        // The main thread is held up before the render server gets it: whoever takes it over then
+        // finds it where it is drawn, and not where it would have been.
+        browser.applyEditingLayout(true, animated: true)
+        NotificationCenter.default.post(name: UIResponder.keyboardWillShowNotification, object: nil)
+        Self.holdMainThread(0.1)
+        CATransaction.flush()
+        Self.holdMainThread(0.05)
+        let drawn = glass.layer.presentation()?.bounds.width ?? 0
+        driver.catchUp()
+        let ui = browser.sheetUI, rest = try #require(ui.rest)
+        let taken = ui.open.width * SearchSheetGeometry.scale(open: ui.open, rest: rest, progress: driver.value).width
+        try #require(drawn > rest.width + 10 && drawn < ui.open.width - 10, "half way: \(drawn)")
+        #expect(abs(taken - drawn) < 5, "taken over at \(taken), drawn at \(drawn)")
+        // Past the glass's end there is no field yet to touch.
+        let pill = browser.pill
+        #expect(!pill.point(inside: CGPoint(x: pill.bounds.maxX - 2, y: pill.bounds.midY), with: nil))
+        #expect(pill.point(inside: CGPoint(x: 20, y: pill.bounds.midY), with: nil))
     }
 
     /// The rules for the open field hide Reload before the field opens: its room, free at once, let
@@ -211,6 +231,12 @@ extension PaneGateTests {
         #expect(!browser.focusUI.microphoneWaits, "what waited for the end of the motion comes")
         let left = (browser.sheet.movingLayers + browser.pill.movingLayers).flatMap { $0.animationKeys() ?? [] }
         #expect(!left.contains { $0.hasPrefix("plain.rendered.") })
+    }
+
+    /// What a keyboard starting does to it.
+    private static func holdMainThread(_ seconds: TimeInterval) {
+        let end = CACurrentMediaTime() + seconds
+        while CACurrentMediaTime() < end {}
     }
 
     private static func host(size: CGSize) throws -> (BrowserViewController, UIWindow) {

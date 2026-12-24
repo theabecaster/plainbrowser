@@ -65,6 +65,23 @@ import UIKit
         #expect(rim.alpha == 1 && rim.veil.animation(forKey: FocusRim.growthKey) != nil)
     }
 
+    /// A finger takes the field all the way down and up again: the border is the way it was at every
+    /// place, never whole on a pill that is almost closed.
+    @Test func aFingerTakesItToAnEndAndBack() {
+        let rim = rim(origin: 0.3)
+        rim.setProgress(1, moving: false)
+        guard rim.entrance == .bloom else { return }
+        rim.leaves(from: 1, held: true)
+        for progress in [0.5, 0, 0.1, 0.5, 1, 0.5] as [CGFloat] {
+            rim.setProgress(progress, moving: false)
+            #expect(abs(rim.alpha - FocusRim.leaving(progress, from: 1)) < 0.001, "at \(progress)")
+        }
+        // Let go open: it stands whole, and the next time runs as ever.
+        rim.comes()
+        rim.setProgress(1, moving: false)
+        #expect(rim.alpha == 1)
+    }
+
     @Test func highContrastIsWholeAtOnceAndAPlainPhoneFades() {
         #expect(FocusRim.entrance(highContrast: true, plain: false) == .atOnce)
         #expect(FocusRim.entrance(highContrast: true, plain: true) == .atOnce)

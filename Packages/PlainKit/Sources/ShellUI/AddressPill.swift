@@ -1146,7 +1146,11 @@ final class AddressPill: UIView {
 
     /// The widened glass takes taps too: the collapsed pill is a tap anywhere on it.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        collapseOutset > 0 ? drawnBounds.contains(point) : super.point(inside: point, with: event)
+        if collapseOutset > 0 { return drawnBounds.contains(point) }
+        guard morphShare != nil else { return super.point(inside: point, with: event) }
+        // Laid out open, drawn narrower on its way: past the glass's end is the page.
+        let drawn = (playsMorph ? glass.layer.presentation()?.frame : nil) ?? drawnBounds
+        return point.x >= drawn.minX && point.x < drawn.maxX && super.point(inside: point, with: event)
     }
 
     /// VoiceOver's frame for the collapsed pill is the glass it sees, not the narrower frame.
@@ -2811,9 +2815,14 @@ final class AddressPill: UIView {
 
     /// The search sheet starts to open, or to close from `progress`: the border's part (`FocusRim`).
     func borderComes() { rim.comes() }
-    func borderLeaves(from progress: CGFloat) { rim.leaves(from: progress) }
+    /// `held`: a finger has it, and may take it to either end and back.
+    func borderLeaves(from progress: CGFloat, held: Bool = false) { rim.leaves(from: progress, held: held) }
     /// The opening is on its way from `start`, in media time.
-    func growBorder(at start: CFTimeInterval) { rim.grow(at: start) }
+    /// Its glass has not begun yet: then it begins with the glass.
+    func growBorder(at start: CFTimeInterval) {
+        let drawn = glassStart
+        rim.grow(at: drawn.flatMap { $0 == 0 ? nil : $0 } ?? start, atCommit: drawn == 0)
+    }
 
     /// What the search sheet's progress moves and fades of the pill, for the render server
     /// (`RenderedMotion`).
@@ -2973,6 +2982,10 @@ final class AddressPill: UIView {
     var glassMotion: (CAAnimation, CALayer)? {
         guard playsMorph, let motion = glass.layer.animation(forKey: "bounds.size") else { return nil }
         return (motion, glass.layer)
+    }
+    /// When that animation began, in media time: 0 until it is committed, nil without one.
+    var glassStart: CFTimeInterval? {
+        glassMotion.map { motion, layer in motion.beginTime == 0 ? 0 : layer.convertTime(motion.beginTime, to: nil) }
     }
 
     /// Takes the glass's animation off, wherever it is; the next `setMorphScale` places it.

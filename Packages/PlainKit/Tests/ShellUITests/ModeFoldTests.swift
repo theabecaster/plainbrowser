@@ -583,6 +583,45 @@ struct ModeFoldTests {
         browser.view.layer.removeTransitions()
     }
 
+    /// Frameless's way back holds a picture of the page over it for a moment: a private page's is gone
+    /// before another tab shows, whatever that way is up to, and the shell lets go of it.
+    @Test(arguments: [true, false])
+    func aPictureOfAPageGoesBeforeAnotherTabShows(toPrivate: Bool) async throws {
+        try await Self.withHost { browser, regular, _ in
+            let other = toPrivate
+                ? browser.session.tabs.newTab(url: URL(string: "https://hidden-page.invalid/other")!, isPrivate: true) : regular
+            let before = browser.view.subviews.count, inWindow = browser.view.window?.subviews.count
+            weak var released: FramelessCovers?
+            do {
+                let covers = try #require(FramelessCovers(
+                    entering: false, root: browser.view, over: browser.panes.view, columnFrame: CGRect(x: 1040, y: 0, width: 60, height: 800),
+                    barPicture: nil, page: browser.webContainer, pageColor: .white, turnsRound: false
+                ))
+                browser.framelessUI.hold(covers)
+                released = covers
+            }
+            #expect(browser.view.subviews.count == before + 1, "the page's picture is up")
+            browser.show(other)
+            #expect(browser.framelessUI.covers == nil && released == nil)
+            #expect(browser.view.window?.subviews.count == inWindow)
+        }
+    }
+
+    /// The motion's own end lets go of the pictures too.
+    @Test func thePicturesAreReleasedWhenTheyHaveFaded() async throws {
+        try await Self.withHost { browser, _, _ in
+            browser.framelessUI.hold(FramelessCovers(
+                entering: false, root: browser.view, over: browser.panes.view, columnFrame: CGRect(x: 1040, y: 0, width: 60, height: 800),
+                barPicture: nil, page: browser.webContainer, pageColor: .white, turnsRound: false
+            ))
+            #expect(browser.framelessUI.covers != nil)
+            browser.framelessUI.covers?.pageIsReady()
+            browser.framelessUI.covers?.columnRests()
+            for _ in 0..<100 where browser.framelessUI.covers != nil { try await Task.sleep(for: .milliseconds(20)) }
+            #expect(browser.framelessUI.covers == nil)
+        }
+    }
+
     /// A window of the Duo's inner size past its launch, with one page of each mode.
     private static func withHost(
         layout: TabLayout = .above, locks: Bool = false, _ body: (BrowserViewController, _ regular: Tab, _ hidden: Tab) async throws -> Void

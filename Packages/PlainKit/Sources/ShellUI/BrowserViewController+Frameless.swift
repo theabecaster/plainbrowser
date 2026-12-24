@@ -30,7 +30,8 @@ final class FramelessUIState {
     /// The bar on that progress: from where it stood at `since` to `target`.
     fileprivate var bar: (from: CGFloat, target: CGFloat, since: CGFloat)?
     /// The closed Duo's column on its way out or in, and its picture for the way back.
-    fileprivate(set) var covers: FramelessCovers?
+    /// Held no longer than they are on screen: they show a page, maybe a private one.
+    private(set) var covers: FramelessCovers?
     fileprivate var columnFrame = CGRect.zero
     fileprivate var barPicture: (view: UIView, size: CGSize, look: UIUserInterfaceStyle, isPrivate: Bool)?
     fileprivate var enterInterval: OSSignpostIntervalState?
@@ -74,6 +75,21 @@ final class FramelessUIState {
     fileprivate var hintUntil: ContinuousClock.Instant?
     /// How far the page was read under the slim band of a top bar.
     fileprivate var readPastBand: CGFloat = 0
+
+    /// In place of the last ones, which go now.
+    func hold(_ covers: FramelessCovers?) {
+        dropCovers()
+        self.covers = covers
+        covers?.onGone = { [weak self, weak covers] in
+            if let self, self.covers === covers { self.covers = nil }
+        }
+    }
+
+    /// Another tab or mode is about to show, or the motion was cut off: no picture of a page stays.
+    func dropCovers() {
+        covers?.remove()
+        covers = nil
+    }
 
     /// Some of the way in or back is on screen: paper, or a picture.
     var showsMotion: Bool { isMoving || !fold.isHidden || covers?.isShowing == true }
@@ -356,7 +372,7 @@ extension BrowserViewController {
         if framelessUI.safeTop != nil, framelessUI.safeTopSize != view.bounds.size { framelessUI.safeTop = nil }
         let size = view.bounds.size
         if framelessUI.isMoving, framelessUI.movingSize != size { finishFramelessMotion() }
-        if let covers = framelessUI.covers, covers.size != size { covers.remove() }
+        if let covers = framelessUI.covers, covers.size != size { framelessUI.dropCovers() }
         if let kept = framelessUI.verticalBarSize, kept != size, kept != CGSize(width: size.height, height: size.width) {
             framelessUI.verticalBarSize = nil
             if barModeIsStale { updateBarMode() }
@@ -408,7 +424,7 @@ extension BrowserViewController {
     func finishFramelessMotion() {
         let ui = framelessUI
         guard ui.phase == .entering || ui.phase == .leaving else {
-            ui.covers?.remove()
+            ui.dropCovers()
             return ui.fold.jump(toFrameless: ui.isOn)
         }
         ui.generation += 1
@@ -434,7 +450,7 @@ extension BrowserViewController {
             ui.clockWaits = false
             updateFramelessSystemBars()
         }
-        ui.covers?.remove()
+        ui.dropCovers()
         ui.fold.jump(toFrameless: end == 1)
         applyFrameless(end)
         if !Motion.playsPaper { duo.top.band.layer.removeAllAnimations() }
@@ -447,11 +463,12 @@ extension BrowserViewController {
     }
 
     /// The keyboard comes up for this window's page, or goes, in whichever window.
-    func framelessKeyboard(isUp: Bool) {
+    /// `leftField`: false where the keys are in another of Plain's windows, whose field left nothing here.
+    func framelessKeyboard(isUp: Bool, leftField: Bool = true) {
         framelessUI.isKeyboardUp = isUp
         // A field that was taken out of its page never says that it lost the keys. With a keyboard of
         // its own the device still has them there.
-        if !isUp, !Self.hardwareKeyboardAttached() { framelessUI.isPageFieldFocused = false }
+        if !isUp, leftField, !Self.hardwareKeyboardAttached() { framelessUI.isPageFieldFocused = false }
         checkFrameless()
     }
 
@@ -522,18 +539,18 @@ extension BrowserViewController {
     /// Pictures of the system's column and of the page, before either changes (`FramelessCovers`).
     private func coverForFrameless(showsSamePage: Bool) {
         let ui = framelessUI, turnsRound = ui.covers?.isShowing == true
-        ui.covers?.remove()
-        ui.covers = nil
-        guard usesVerticalBar else { return }
+        ui.dropCovers()
+        // Nothing of a page is pictured under the private shield.
+        guard usesVerticalBar, !isUnderPrivateShield else { return }
         let look = traitCollection.userInterfaceStyle, isPrivate = currentTab?.isPrivate == true
         if ui.isOn { ui.barPicture = nil }
         // Where the column goes is known for the size it was left in.
         guard ui.isOn || ui.barPicture?.size == view.bounds.size else { return }
         let kept = ui.barPicture.flatMap { $0.look == look && $0.isPrivate == isPrivate ? $0 : nil }
-        ui.covers = FramelessCovers(
+        ui.hold(FramelessCovers(
             entering: ui.isOn, root: view, over: panes.view, columnFrame: ui.isOn ? verticalBarGround.frame : ui.columnFrame,
             barPicture: kept?.view, page: showsSamePage ? webContainer : nil, pageColor: framelessPageColor, turnsRound: turnsRound
-        )
+        ))
         guard ui.isOn, let covers = ui.covers else { return }
         ui.columnFrame = verticalBarGround.frame
         ui.barPicture = (covers.barPicture, view.bounds.size, look, isPrivate)
@@ -553,9 +570,9 @@ extension BrowserViewController {
         guard hasColumn || hasSidebar else { return }
         if let tab = currentTab {
             let covers = framelessUI.covers
-            session.pool.keepReadingPlace(of: tab) { covers?.pageIsReady() }
+            session.pool.keepReadingPlace(of: tab) { [weak covers] in covers?.pageIsReady() }
             // A page too busy to answer is shown as it is.
-            DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.framelessPageWait) { covers?.pageIsReady() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.framelessPageWait) { [weak covers] in covers?.pageIsReady() }
         }
         if hasColumn {
             updateBarMode()

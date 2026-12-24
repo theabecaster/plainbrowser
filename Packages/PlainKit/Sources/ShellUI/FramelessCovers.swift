@@ -26,6 +26,8 @@ final class FramelessCovers {
     private var fades = false
     private var isPageReady = false
     private var observer: (any NSObjectProtocol)?
+    /// Nothing of it is on screen any more: the owner lets go of the pictures.
+    var onGone: (() -> Void)?
 
     /// Call it before anything changes: it takes what is on screen. Nil where there is nothing to take.
     ///
@@ -89,7 +91,7 @@ final class FramelessCovers {
         apply(entering ? 0 : 1)
     }
 
-    isolated deinit { remove() }
+    isolated deinit { takeDown() }
 
     /// The column at `progress`, 0 the bars, 1 frameless.
     func apply(_ progress: CGFloat) {
@@ -112,20 +114,30 @@ final class FramelessCovers {
         Motion.animate(Motion.crossfadeAnimation, changes: {
             page.alpha = 0
             self.margin?.subviews.forEach { $0.alpha = 0 }
-        }, completion: { page.removeFromSuperview() })
+        }, completion: { [weak self] in self?.leaves(page) })
     }
 
     /// The way is over: the system's own bar shows where its picture was. A button may have changed
     /// since the picture was taken, so it goes in a fade.
     func columnRests() {
         guard column.superview != nil else { return }
-        guard !entering else { return column.removeFromSuperview() }
+        guard !entering else { return leaves(column) }
         let column = column
-        Motion.animate(Motion.crossfadeAnimation, changes: { column.alpha = 0 }, completion: { column.removeFromSuperview() })
+        Motion.animate(Motion.crossfadeAnimation, changes: { column.alpha = 0 }, completion: { [weak self] in self?.leaves(column) })
+    }
+
+    private func leaves(_ cover: UIView) {
+        cover.removeFromSuperview()
+        if !isShowing { remove() }
     }
 
     /// All of it, now.
     func remove() {
+        takeDown()
+        onGone?()
+    }
+
+    private func takeDown() {
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
         page?.removeFromSuperview()

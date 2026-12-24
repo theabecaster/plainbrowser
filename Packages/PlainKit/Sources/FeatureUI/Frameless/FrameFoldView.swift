@@ -20,14 +20,14 @@ public final class FrameFoldView: UIView, PaperFigure {
     /// Where the way is on screen.
     public var progress: CGFloat { driver.value }
     /// The paper is made: a move now folds (where it may).
-    public var isReady: Bool { kit != nil }
+    public var isReady: Bool { paper != nil }
     public var isMoving: Bool { driver.isRunning }
 
     private let driver = SpringDriver(spring: FrameFold.spring(to: 1), restDistance: 0.001)
     /// The sides coming in under a finger, before the way itself starts.
     private let press = SpringDriver(spring: FrameFold.press, restDistance: 0.002)
     private let haptics = HapticFigurePlayer()
-    private var kit: FrameFoldKit?
+    private var paper: FrameFoldPaper?
     private var look: FrameFoldLook?
     private var renderer: FrameFoldRenderer?
     private var warming: Task<Void, Never>?
@@ -59,14 +59,14 @@ public final class FrameFoldView: UIView, PaperFigure {
             sheet: isPrivate ? .pine : traitCollection.userInterfaceStyle == .dark ? .night : .day,
             isFlat: traitCollection.accessibilityContrast == .high || UIAccessibility.isReduceTransparencyEnabled
         )
-        guard self.look != look || (kit == nil && warming == nil) else { return }
+        guard self.look != look || (paper == nil && warming == nil) else { return }
         self.look = look
-        kit = nil
+        paper = nil
         warming?.cancel()
         warming = Task { [weak self] in
-            let kit = await FrameFoldKit.load(look)
+            let paper = await FrameFoldKit.load(look)
             guard !Task.isCancelled, let self else { return }
-            self.kit = kit
+            self.paper = paper
             self.warming = nil
         }
     }
@@ -124,8 +124,7 @@ public final class FrameFoldView: UIView, PaperFigure {
         warming?.cancel()
         warming = nil
         look = nil
-        kit?.dropGrain()
-        kit = nil
+        paper = nil
     }
 
     // MARK: Moving
@@ -229,8 +228,8 @@ public final class FrameFoldView: UIView, PaperFigure {
             renderer.set(drive)
             return true
         }
-        guard let kit, let look, PaperStage.take(self),
-              let renderer = FrameFoldRenderer(kit: kit, look: look, scale: traitCollection.displayScale, drive: drive) else { return false }
+        guard let paper, PaperStage.take(self) else { return false }
+        let renderer = FrameFoldRenderer(paper: paper, scale: traitCollection.displayScale, drive: drive)
         self.renderer = renderer
         isHidden = false
         // In a transaction of its own, so nobody else's completion is replaced: the renderer starts

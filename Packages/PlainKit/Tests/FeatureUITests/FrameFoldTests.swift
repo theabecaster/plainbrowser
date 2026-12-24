@@ -125,4 +125,23 @@ import Testing
         #expect(back.value(at: time) == value)
         #expect(abs((back.value(at: time + 1e-4) - value) / 1e-4 - speed) < 0.1)
     }
+
+    #if canImport(UIKit)
+    private static let day = FrameFoldLook(sheet: .day, isFlat: false)
+
+    /// Ending the paper waits for nobody: its thread cleans up and is the last to hold the renderer.
+    @Test func aStoppedPaperGoesByItself() async throws {
+        let paper = try #require(await FrameFoldKit.load(Self.day))
+        weak var gone: FrameFoldRenderer?
+        do {
+            let renderer = FrameFoldRenderer(paper: paper, scale: 3, drive: .held(0.5))
+            renderer.layer.drawableSize = CGSize(width: 300, height: 600)
+            renderer.start()
+            gone = renderer
+            renderer.stop()
+        }
+        for _ in 0..<100 where gone != nil { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(gone == nil)
+    }
+    #endif
 }

@@ -125,11 +125,16 @@ enum UserScripts {
             const el = e.composedPath ? e.composedPath()[0] : e.target;
             if (!el || el.nodeType !== 1) return false;
             if (el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
-            // A component that keeps its inside to itself (a closed shadow root) is all that shows of a
-            // field in it: it counts as one.
-            const component = el.tagName.includes('-');
-            const mayHold = /^(ARTICLE|ASIDE|BLOCKQUOTE|DIV|FOOTER|H[1-6]|HEADER|MAIN|NAV|P|SECTION|SPAN)$/.test(el.tagName);
-            if (!el.shadowRoot && (component || (mayHold && !el.hasAttribute('tabindex')))) return true;
+            // An element that keeps its inside to itself (a closed shadow root) is all that shows of a
+            // field in it: whatever may have one counts as a field, unless it says it is a plain control.
+            // The page's own focus does not (body cannot be told apart, and `tabindex="-1"` is where pages
+            // put it themselves: a skip link's target, a heading, a dialog).
+            const mayHold = el.tagName.includes('-')
+              || /^(ARTICLE|ASIDE|BLOCKQUOTE|DIV|FOOTER|H[1-6]|HEADER|MAIN|NAV|P|SECTION|SPAN)$/.test(el.tagName);
+            const isControl = /^(button|link|checkbox|radio|switch|tab|menuitem(checkbox|radio)?|option|treeitem|slider)$/
+              .test((el.getAttribute('role') || '').trim().toLowerCase());
+            const isPages = !el.tagName.includes('-') && parseInt(el.getAttribute('tabindex'), 10) < 0;
+            if (!el.shadowRoot && mayHold && !isControl && !isPages) return true;
             return el.tagName === 'INPUT'
               && !['button', 'submit', 'reset', 'image', 'checkbox', 'radio', 'range', 'color', 'file'].includes(el.type);
           };

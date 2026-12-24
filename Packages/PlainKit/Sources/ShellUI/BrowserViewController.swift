@@ -1988,7 +1988,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         revealChrome(.keyboard)
     }
 
-    @objc private func keyboardWillHide() { framelessKeyboard(isUp: false) }
+    @objc private func keyboardWillHide() { framelessKeyboard(isUp: false, leftField: !keysAreInAnotherWindow) }
 
     /// The keyboard's notices go to every window: this one is for a field in another of Plain's.
     private var keysAreInAnotherWindow: Bool {

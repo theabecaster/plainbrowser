@@ -29,12 +29,25 @@ nonisolated struct FrameFoldLook: Hashable, Sendable {
     }
 }
 
-/// What every frame needs that no window changes: two pipelines, the grid and the grain of the paper
-/// last asked for. Made off the main thread as the icon first shows, from the parts the splash and
-/// the Passport card share (`PaperMetal`).
+/// The paper made for one look: the shared kit and that look's grain (256 KB), which goes with it. A
+/// preparation nobody waits for any more drops it as it ends.
 ///
-/// `@unchecked Sendable`: `let`s set in `init`; the grain sits behind a mutex; Metal's objects are
-/// thread-safe.
+/// `@unchecked Sendable`: `let`s, and Metal's textures are thread-safe.
+nonisolated final class FrameFoldPaper: @unchecked Sendable {
+    let kit: FrameFoldKit
+    let look: FrameFoldLook
+    let grain: MTLTexture
+
+    init(kit: FrameFoldKit, look: FrameFoldLook, grain: MTLTexture) {
+        (self.kit, self.look, self.grain) = (kit, look, grain)
+    }
+}
+
+/// What every frame needs that no window and no look changes: two pipelines and the grid. Made
+/// off the main thread as the icon first shows, from the parts the splash and the Passport card share
+/// (`PaperMetal`).
+///
+/// `@unchecked Sendable`: `let`s set in `init`; Metal's objects are thread-safe.
 nonisolated final class FrameFoldKit: @unchecked Sendable {
     let device: MTLDevice
     let queue: MTLCommandQueue
@@ -45,8 +58,6 @@ nonisolated final class FrameFoldKit: @unchecked Sendable {
     let tiled: MTLSamplerState
     let indices: MTLBuffer
     let indexCount: Int
-    private struct Grain: @unchecked Sendable { var look: FrameFoldLook; var texture: MTLTexture }
-    private let grain = Mutex<Grain?>(nil)
 
     init() throws {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
@@ -68,15 +79,9 @@ nonisolated final class FrameFoldKit: @unchecked Sendable {
         indexCount = grid.count
     }
 
-    /// The tile of `look`, if it is the one made.
-    func grain(for look: FrameFoldLook) -> MTLTexture? { grain.withLock { $0?.look == look ? $0?.texture : nil } }
-
-    func dropGrain() { grain.withLock { $0 = nil } }
-
     /// Makes `look`'s tile and draws one tiny frame with it: Metal finishes a pipeline on its first
     /// use, which must not be the tap's.
-    func ready(_ look: FrameFoldLook) throws {
-        guard grain(for: look) == nil else { return }
+    private func grain(for look: FrameFoldLook) throws -> MTLTexture {
         let side = look.isFlat ? 1 : PaperTexture.side
         var pixels = look.isFlat ? [UInt8](repeating: 255, count: 4) : PaperTexture.pixels(look.sheet)
         if look.isFlat {
@@ -99,7 +104,7 @@ nonisolated final class FrameFoldKit: @unchecked Sendable {
             cb.commit()
             cb.waitUntilCompleted()
         }
-        grain.withLock { $0 = Grain(look: look, texture: texture) }
+        return texture
     }
 
     func encode(_ uniforms: FrameFoldUniforms, grain: MTLTexture, color: MTLTexture, depth: MTLTexture, into target: MTLTexture,
@@ -135,9 +140,9 @@ nonisolated final class FrameFoldKit: @unchecked Sendable {
     private static let shared = Mutex<FrameFoldKit?>(nil)
     static let logger = Logger(subsystem: "dev.abrahamgonzalez.plainbrowser", category: "frameless")
 
-    /// The kit with `look`'s grain, made off the main thread, ahead of the page's own idle work: the
+    /// The paper of `look`, made off the main thread, ahead of the page's own idle work: the
     /// icon is on screen, and a tap may be a second away. Nil where there is no Metal.
-    static func load(_ look: FrameFoldLook) async -> FrameFoldKit? {
+    static func load(_ look: FrameFoldLook) async -> FrameFoldPaper? {
         await withCheckedContinuation { done in
             DispatchQueue.global(qos: .userInitiated).async {
                 let interval = Signposts.signposter.beginInterval(Signposts.framelessFoldKit), begun = CACurrentMediaTime()
@@ -145,10 +150,10 @@ nonisolated final class FrameFoldKit: @unchecked Sendable {
                     if kit == nil { kit = try? FrameFoldKit() }
                     return kit
                 }
-                let isReady = kit.map { (try? $0.ready(look)) != nil } ?? false
+                let paper = kit.flatMap { kit in (try? kit.grain(for: look)).map { FrameFoldPaper(kit: kit, look: look, grain: $0) } }
                 Signposts.signposter.endInterval(Signposts.framelessFoldKit, interval)
-                logger.debug("fold kit: ready \(isReady, privacy: .public) in \((CACurrentMediaTime() - begun) * 1000, format: .fixed(precision: 1), privacy: .public) ms")
-                done.resume(returning: isReady ? kit : nil)
+                logger.debug("fold kit: ready \(paper != nil, privacy: .public) in \((CACurrentMediaTime() - begun) * 1000, format: .fixed(precision: 1), privacy: .public) ms")
+                done.resume(returning: paper)
             }
         }
     }
@@ -158,8 +163,8 @@ nonisolated final class FrameFoldKit: @unchecked Sendable {
 /// shell's work in the tap's turn (bars, a sidebar, a layout) holds none of it back. Lives for one
 /// motion: made at its start, stopped at rest, its drawables gone with it.
 ///
-/// The link, the targets and the counts belong to the render thread; a frame is worked out and
-/// committed under `drawing`, so none is in flight once `stop` returns.
+/// The link, the targets and the last frame belong to the render thread, which holds the renderer until it
+/// has cleaned up after itself: nobody waits for it.
 nonisolated final class FrameFoldRenderer: NSObject, CAMetalDisplayLinkDelegate, @unchecked Sendable {
     enum Drive: Sendable {
         /// Under a finger.
@@ -190,17 +195,15 @@ nonisolated final class FrameFoldRenderer: NSObject, CAMetalDisplayLinkDelegate,
     private let drive: Mutex<Drive>
     private let recorded = Mutex(Record())
     private let wanted = Atomic(true)
-    private let drawing = NSLock()
     private let loop = Mutex<CFRunLoop?>(nil)
     private var color: MTLTexture?
     private var depth: MTLTexture?
     private var lastCommit: MTLCommandBuffer?
 
-    init?(kit: FrameFoldKit, look: FrameFoldLook, scale: CGFloat, drive: Drive) {
-        guard let grain = kit.grain(for: look) else { return nil }
-        self.kit = kit
-        self.look = look
-        self.grain = grain
+    init(paper: FrameFoldPaper, scale: CGFloat, drive: Drive) {
+        kit = paper.kit
+        look = paper.look
+        grain = paper.grain
         self.scale = Double(scale)
         self.drive = Mutex(drive)
         super.init()
@@ -231,13 +234,10 @@ nonisolated final class FrameFoldRenderer: NSObject, CAMetalDisplayLinkDelegate,
         thread.start()
     }
 
-    /// No frame is drawn or in flight once this returns.
+    /// No new frame starts from here on. Returns at once: a frame being worked out ends on its own thread,
+    /// into a layer its caller has taken off the screen.
     func stop() {
         wanted.store(false, ordering: .relaxed)
-        drawing.lock()
-        lastCommit?.waitUntilScheduled()
-        lastCommit = nil
-        drawing.unlock()
         loop.withLock { loop in
             guard let loop else { return }
             CFRunLoopPerformBlock(loop, CFRunLoopMode.defaultMode.rawValue) { CFRunLoopStop(loop) }
@@ -253,6 +253,8 @@ nonisolated final class FrameFoldRenderer: NSObject, CAMetalDisplayLinkDelegate,
         }
         loop.withLock { $0 = nil }
         link.invalidate()
+        lastCommit?.waitUntilScheduled()
+        lastCommit = nil
         color = nil
         depth = nil
     }
@@ -267,8 +269,6 @@ nonisolated final class FrameFoldRenderer: NSObject, CAMetalDisplayLinkDelegate,
     }
 
     func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
-        drawing.lock()
-        defer { drawing.unlock() }
         guard wanted.load(ordering: .relaxed) else { return }
         let begun = CACurrentMediaTime(), time = update.targetPresentationTimestamp
         let progress = switch drive.withLock({ $0 }) {

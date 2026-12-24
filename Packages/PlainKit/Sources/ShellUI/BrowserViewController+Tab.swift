@@ -420,6 +420,8 @@ extension BrowserViewController {
             Signposts.signposter.emitEvent(Signposts.profileKept)
             return Haptic.nothingThere.play(in: view)
         }
+        // A picture of the page that leaves (frameless's way back) never lies over the one that comes.
+        framelessUI.dropCovers()
         if keepingSwipeQueue {
             // Handoff from a finished swipe: end any visual slide while keeping queued presses.
             tabsUI.swipe.cancelSlide(resume: false)
@@ -941,6 +943,7 @@ extension BrowserViewController {
 
     /// The chrome's private tint, and private suggestions (no remote ones) in the search field.
     func setPrivateChrome(_ isPrivate: Bool) {
+        if data.isPrivate != isPrivate { framelessUI.dropCovers() }
         data.isPrivate = isPrivate
         pullIndicator.isPrivate = isPrivate
         // The lock hears every change of mode on screen (leaving private locks it; arriving

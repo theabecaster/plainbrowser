@@ -797,6 +797,18 @@ final class TestServer: @unchecked Sendable {
                 <span id="taps">Taps 0</span><iframe src="http://127.0.0.1:\(port)/frameless-field"></iframe></nav>
                 <script>const root=document.querySelector('x-box').attachShadow({mode:'closed'}),inside=document.createElement('p');inside.tabIndex=0;root.append(inside);let taps=0;document.addEventListener('click',()=>{document.getElementById('taps').textContent='Taps '+(++taps)});\(greedy)</script>
                 """ + paragraphs.joined()))
+        case "/frameless-article", "/frameless-article-leaves":
+            // An article to pinch wherever it is scrolled; the second one goes to another site by itself
+            // a while after two fingers touched it.
+            let paragraphs = (1...80).map {
+                "<p>Paragraph \($0) of the article. Reading on a phone should feel calm: the text sets the pace, the "
+                    + "margins give it room, and nothing moves unless you ask it to.</p>"
+            }
+            let leaves = path.hasSuffix("leaves")
+                ? "<script>let gone=0;addEventListener('touchstart',(e)=>{if(e.touches.length>1&&!gone++)setTimeout(()=>{location='http://127.0.0.1:\(port)/b'},3000)},{passive:true})</script>" : ""
+            let area = "<div role=\"img\" aria-label=\"Pinch area\" style=\"position:fixed;left:10%;width:80%;top:25%;height:40%;background:rgba(60,110,230,.12)\"></div>"
+            return ("200 OK", html("Frameless Article", "<article><h1>Frameless Article</h1><p class=\"byline\">By Plain Tester</p>"
+                + paragraphs.joined() + "</article>" + area + leaves))
         case "/frameless-field":
             return ("200 OK", html("Field", "<input aria-label=\"Framed field\" style=\"width:100px;height:30px;font-size:17px\">"))
         case "/ground-dark", "/ground-grey", "/ground-busy":

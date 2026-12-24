@@ -58,12 +58,12 @@ Where the sections below disagree, this, docs/state-rules.md ("Frameless") and d
   port, where only a leading `www.` and a move from http to https are forgiven. The
   thin progress line shows at the top edge during a load. Rotation and a resize that keep the
   bar's kind, background and return (the private lock and covers win), video full screen, downloads,
-  link previews.
+  link previews, a sheet over the page (2026-12-24).
 - **Ends:** a commit on another origin or none (checked at the redirect and the commit, before the new document paints); a failed, crashed or resend page; a page field focused, by
   touch or by hardware keys (no page may draw a fake address bar over typing); any certificate,
   sign-in, permission or page alert, at the one place each is presented from (`topPresenter`
   included), bars back first; another tab on screen, or its tab closed (a link opened in a background
-  tab is no reason); address field, Find, gallery, sheet,
+  tab is no reason); address field, Find, gallery,
   Messages, side pane, split, Reader; VoiceOver or Switch Control; Escape; **a change of the bar's kind
   (fold, unfold, a window resized across it)**.
 - **Not kept** across a launch. One state per window; keyboard and focus events count only for the

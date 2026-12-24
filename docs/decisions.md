@@ -21375,6 +21375,13 @@ item was read, and a video over about eight minutes was prepared for minutes and
 - **It ends by itself** before another site shows and as soon as a field has the keys, so no page can draw
   an address bar of its own over typing. A closed shadow root says nothing of what is in it: a focused
   element that may hold one counts as a field, unless it is a plain control. Ending too often is the safe side.
+- **A sheet over the page leaves it frameless** (owner, 2026-12-24: it ended after every summary). A sheet
+  has its own container above the browser, so frameless has nothing to do for it: the page is there as it
+  was when the sheet goes, with no bar, motion or haptic in between. What ends it under a sheet (another
+  site) does so at once and unanimated, so the address is there first. A question of the page's still ends it.
+- **The hint is learned by reading it.** An early tap on the edge, before the hint had come, used to count as
+  knowing the way for good. Now the hint must have been up for 2 s first, and it comes as the frame leaves
+  the screen, not once everything rests.
 - **No picture of a page outlives its tab.** The motion's pictures go before another tab or mode shows, and
   none is made under the private shield.
 - **Update intro and Help.** The owner ordered the intro (2026-12-23) and approved every word

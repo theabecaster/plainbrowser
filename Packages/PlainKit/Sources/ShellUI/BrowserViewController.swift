@@ -1101,8 +1101,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// sight keeps the keyboard, or it comes back over the next menu (a held message's).
     override public func present(_ viewController: UIViewController, animated: Bool, completion: (() -> Void)? = nil) {
         hideDarkPagesSuggestion()
-        endFrameless(.screen)
+        // Frameless stays under it, as the page does.
         withdrawFramelessButton()
+        #if DEBUG
+        FramelessWatch.begin(over: self)
+        #endif
         if isEditingAddress, Self.coversTheBar(viewController) { endAddressEditing() }
         super.present(viewController, animated: animated, completion: completion)
     }
@@ -1988,11 +1991,16 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         startHeldSheet()
         hideDarkPagesSuggestion()
         guard !isEditingAddress, !keysAreInAnotherWindow else { return }
+        // The keys of a sheet over the page are not the page's: a field of its own says so itself.
+        if isUnderPresentation {
+            if !framelessUI.isOn { revealChrome(.keyboard) }
+            return
+        }
         framelessKeyboard(isUp: true)
         revealChrome(.keyboard)
     }
 
-    @objc private func keyboardWillHide() { framelessKeyboard(isUp: false, leftField: !keysAreInAnotherWindow) }
+    @objc private func keyboardWillHide() { framelessKeyboard(isUp: false, leftField: !keysAreInAnotherWindow && !isUnderPresentation) }
 
     /// The keyboard's notices go to every window: this one is for a field in another of Plain's.
     private var keysAreInAnotherWindow: Bool {
@@ -3099,6 +3107,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         // value, a page's choice).
         shownMessages?.helpPlacesMayHaveChanged(force: true)
         showPendingToast()
+        // What changed under the sheet.
+        checkFrameless()
+        #if DEBUG
+        FramelessWatch.endSoon()
+        #endif
         tabsUI.tip.showIfPossible(in: self)
         session.tabs.refreshArchiveState()
         // A pass that ended while the sheet covered the switcher.

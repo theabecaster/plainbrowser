@@ -426,9 +426,21 @@ extension BrowserViewController {
     }
 
     /// The sidebar's spring to where the layout puts it now, `state` for the signpost.
-    func springSidebar(to state: SidebarState, flicked: Bool) {
+    /// - Parameter animated: false where nobody sees it: it is there in the next turn (the caller may
+    ///   be inside a layout pass).
+    func springSidebar(to state: SidebarState, flicked: Bool, animated: Bool = true) {
         let signposter = Signposts.signposter
         if let interval = duo.sidebarInterval { signposter.endInterval(Signposts.sidebarState, interval, "replaced") }
+        guard animated else {
+            duo.sidebarInterval = nil
+            view.setNeedsLayout()
+            return DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                UIView.performWithoutAnimation { self.view.layoutIfNeeded() }
+                applySidebarToggle()
+                duo.sidebar?.restShadow()
+            }
+        }
         let interval = signposter.beginInterval(Signposts.sidebarState, id: signposter.makeSignpostID(), "\(state.rawValue)")
         duo.sidebarInterval = interval
         duo.sidebar?.view.isHidden = false

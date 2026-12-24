@@ -146,6 +146,7 @@ extension BrowserViewController {
         // rather than a view over the page, so everything but a tap stays the page's.
         ui.edgeTap.onTap = { [weak self] in self?.endFrameless(.edge) }
         ui.edgeTap.onPress = { [weak self] isDown in self?.framelessEdgePressed(isDown) }
+        ui.edgeTap.isCovered = { [weak self] in self?.isUnderPresentation ?? true }
         ui.edgeTap.isEnabled = false
         view.addGestureRecognizer(ui.edgeTap)
     }
@@ -329,6 +330,8 @@ extension BrowserViewController {
     func endFrameless(_ reason: FramelessEnd, animated: Bool = true) {
         let ui = framelessUI
         guard ui.isOn else { return }
+        // Under a sheet nobody sees it, and its pictures would lie over the sheet.
+        let animated = animated && !isUnderPresentation
         ui.generation += 1
         ui.phase = .leaving
         if let interval = ui.enterInterval { Signposts.signposter.endInterval(Signposts.framelessEnter, interval, "reversed") }
@@ -346,7 +349,7 @@ extension BrowserViewController {
         if animated { coverForFrameless(showsSamePage: [.edge, .escape, .bar, .screen, .field].contains(reason)) }
         ui.clockWaits = animated && usesVerticalBar
         layOutPageForFrameless(now: animated)
-        updateFramelessSystemBars()
+        updateFramelessSystemBars(animated: animated)
         if ui.clockWaits { showClockAfterColumn() }
         guard animated else { return completeFramelessReturn() }
         if Motion.playsPaper, ui.fold.progress > 0 {
@@ -471,6 +474,8 @@ extension BrowserViewController {
     /// The keyboard comes up for this window's page, or goes, in whichever window.
     /// `leftField`: false where the keys are in another of Plain's windows, whose field left nothing here.
     func framelessKeyboard(isUp: Bool, leftField: Bool = true) {
+        // One that was never this page's says nothing about it by going.
+        guard isUp || framelessUI.isKeyboardUp else { return }
         framelessUI.isKeyboardUp = isUp
         // A field that was taken out of its page never says that it lost the keys. With a keyboard of
         // its own the device still has them there.
@@ -598,7 +603,7 @@ extension BrowserViewController {
             updateBarMode()
             if now { view.layoutIfNeeded() }
         }
-        if hasSidebar { springSidebar(to: framelessUI.isOn ? .hidden : duo.sidebarRequest, flicked: false) }
+        if hasSidebar { springSidebar(to: framelessUI.isOn ? .hidden : duo.sidebarRequest, flicked: false, animated: now) }
     }
 
     /// Draws the way in or back at `progress`, 0 the bars, 1 frameless.
@@ -676,12 +681,14 @@ extension BrowserViewController {
 
     // MARK: What frameless holds away
 
-    private func updateFramelessSystemBars() {
+    private func updateFramelessSystemBars(animated: Bool = true) {
         let update = {
             self.setNeedsStatusBarAppearanceUpdate()
             self.navigationController?.setNeedsStatusBarAppearanceUpdate()
         }
-        if Motion.prefersCrossfade || view.window == nil {
+        if !animated {
+            UIView.performWithoutAnimation(update)
+        } else if Motion.prefersCrossfade || view.window == nil {
             update()
         } else {
             UIView.animate(
@@ -738,6 +745,8 @@ final class FramelessEdgeTap: UITapGestureRecognizer, UIGestureRecognizerDelegat
     var onTap: (() -> Void)?
     /// A finger came down here, or is no tap any more.
     var onPress: ((Bool) -> Void)?
+    /// A sheet is over the strip, or on its way out: the touch is not for the page's edge.
+    var isCovered: (() -> Bool)?
     private var down: (touch: UITouch, point: CGPoint, time: TimeInterval)?
 
     init() {
@@ -746,7 +755,7 @@ final class FramelessEdgeTap: UITapGestureRecognizer, UIGestureRecognizerDelegat
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        guard let view else { return false }
+        guard let view, isCovered?() != true else { return false }
         return Self.strip(in: view).contains(touch.location(in: view))
     }
 

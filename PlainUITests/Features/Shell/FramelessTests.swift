@@ -6,11 +6,12 @@ import XCTest
 final class FramelessTests: XCTestCase {
     private var server: TestServer!
 
-    private func launch(_ path: String = "/long", heading: String = "Long Read", isPrivate: Bool = false, _ extra: [String] = []) throws -> XCUIApplication {
+    private func launch(_ path: String = "/long", heading: String = "Long Read", isPrivate: Bool = false, behind: String? = nil, _ extra: [String] = []) throws -> XCUIApplication {
         continueAfterFailure = false
         server = try startTestServer()
         let app = XCUIApplication.isolated()
-        app.launchArguments += ["-PlainIntroSeen", "YES", "-PlainPaneProbe", isPrivate ? "-PlainOpenPrivate" : "-PlainOpen", "http://" + server.address(path)] + extra
+        app.launchArguments += ["-PlainIntroSeen", "YES", "-PlainPaneProbe", isPrivate ? "-PlainOpenPrivate" : "-PlainOpen",
+                                ([behind, path].compactMap { $0 }.map { "http://" + server.address($0) }).joined(separator: ",")] + extra
         app.launch()
         XCTAssertTrue(app.webViews.staticTexts[heading].waitFor(timeout: 20), "the page did not load")
         XCTAssertTrue(app.webViews.staticTexts[heading].waitForStableFrame(), "the page settled at its top")
@@ -154,6 +155,66 @@ final class FramelessTests: XCTestCase {
         XCTAssertFalse(hint.exists, "read and used: it is done")
         XCTAssertEqual(app.noted("framelessHint") ?? 0, shown + 1)
         shot("hint-done")
+    }
+
+    /// The pinch's summary comes and goes over a frameless page: the bars never show, not for a frame,
+    /// the lines stay, and one tap on the edge still brings the bars back.
+    func testTheSummaryLeavesItFrameless() throws {
+        let app = try launch("/frameless-article", heading: "Frameless Article", ["-PlainTestSummaries", "-PlainFramelessWatch"])
+        enter(app)
+        // The scroll and the way in are over; Reader has checked the page.
+        pause(2)
+        let before = try XCTUnwrap(readingLine(app))
+        for (round, way) in ["done", "swipe"].enumerated() {
+            pinchForSummary(app)
+            XCTAssertTrue(app.staticTexts["The short answer"].waitFor(timeout: 15))
+            shot("summary-\(way)")
+            if way == "done" {
+                app.buttons["Done"].firstMatch.tap()
+            } else {
+                let sheet = app.otherElements["summarySheet"]
+                let top = (sheet.exists ? sheet : app.windows.firstMatch).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05))
+                top.press(forDuration: 0.05, thenDragTo: top.withOffset(CGVector(dx: 0, dy: 600)), withVelocity: .fast, thenHoldForDuration: 0)
+            }
+            XCTAssertTrue(app.waitForNote("framelessWatched", after: round, timeout: 6), "\(way): the sheet went, and every frame was looked at")
+            XCTAssertEqual(app.noted("framelessBarSeen") ?? 0, 0, "\(way): the bars never showed")
+            XCTAssertFalse(barShows(app), "\(way): still frameless")
+            XCTAssertEqual(line(before.label, in: app).frame.minY, before.y, accuracy: 1, "\(way): the lines stay")
+            shot("after-\(way)")
+        }
+        tapEdge(app)
+        XCTAssertTrue(app.waitForNote("framelessEnded.edge", after: 0, timeout: 3), "one tap on the edge is the way back")
+        XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) })
+    }
+
+    /// The page goes to another site by itself under the summary: its bars and address are in place as
+    /// the sheet closes, with nothing left to move.
+    func testAnotherSiteUnderTheSummaryHasItsBars() throws {
+        // On a wide screen with the sidebar docked, which two tabs show.
+        let app = try launch(
+            "/frameless-article-leaves", heading: "Frameless Article", behind: "/a",
+            ["-PlainTestSummaries", "-PlainTabLayout", "left", "-PlainSidebar", "expanded"]
+        )
+        let sidebar = app.otherElements["sideTabs"].firstMatch, hadSidebar = sidebar.exists && sidebar.isHittable
+        enter(app)
+        pause(2)
+        pinchForSummary(app)
+        XCTAssertTrue(app.waitForNote("framelessEnded.origin", after: 0, timeout: 10), "another site ends it, under the sheet")
+        app.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitFor(timeout: 5))
+        XCTAssertTrue(waitUntil(timeout: 2) { self.barShows(app) }, "with its address")
+        let pill = app.buttons["addressPill"].firstMatch.frame
+        XCTAssertEqual(sidebar.exists && sidebar.isHittable, hadSidebar, "and its sidebar")
+        shot("left-under-summary")
+        pause(0.7)
+        XCTAssertEqual(app.buttons["addressPill"].firstMatch.frame, pill, "and nothing moves any more")
+    }
+
+    private func pinchForSummary(_ app: XCUIApplication) {
+        let area = app.webViews.images["Pinch area"].firstMatch
+        XCTAssertTrue(area.waitFor(timeout: 3))
+        area.pinch(withScale: 0.4, velocity: -1)
+        XCTAssertTrue(app.staticTexts["Summary"].waitFor(timeout: 4), "the pinch summarizes the page")
     }
 
     /// Its own test: a simulator that delivers no keys skips it, and not the edge's checks above.

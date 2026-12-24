@@ -61,9 +61,12 @@ final class LaunchSplashTests: XCTestCase {
     /// first run's. A normal launch's first frame never waits for the fold's pictures, so on a
     /// loaded test Mac they may miss it ("fold missed": the dive alone); a splash that was not
     /// to fold says nothing of a fold. The frame strips show the fold itself.
-    private func assertFolded(_ how: String, file: StaticString = #filePath, line: UInt = #line) {
+    private func assertFolded(_ how: String, needsImprint: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
         // Before the fold the mark comes out of the paper, unless a picture was late for the first frame.
-        XCTAssertTrue(how.contains("imprint") || how.contains("fold missed"), "the splash did not open with the imprint: \(how)", file: file, line: line)
+        // "imprint missed": it opened with the mark, as a normal launch may on a loaded test Mac.
+        let parts = how.components(separatedBy: "; ")
+        XCTAssertTrue(parts.contains("imprint") || (!needsImprint && parts.contains("imprint missed")) || how.contains("fold missed"),
+                      "the splash did not open with the imprint: \(how)", file: file, line: line)
         XCTAssertTrue(how.contains("fold gpu") || how.contains("fold ca") || how.contains("fold missed"),
                       "the splash was not to fold: \(how)", file: file, line: line)
         if how.contains("fold missed") {
@@ -216,7 +219,8 @@ final class LaunchSplashTests: XCTestCase {
         app.launch()
         let how = ending(app)
         XCTAssertTrue(how.hasPrefix("metal") || how.hasPrefix("iris"), how)
-        assertFolded(how)
+        // Its first frame waits for the pictures, the imprint too.
+        assertFolded(how, needsImprint: true)
         XCTAssertTrue(app.buttons["introSkip"].waitFor(timeout: 5), "the intro is not under the splash")
     }
     #endif

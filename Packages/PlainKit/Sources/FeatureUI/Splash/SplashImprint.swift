@@ -189,7 +189,8 @@ nonisolated struct SplashImprintMap: Sendable, Equatable {
 
     /// The shipped map; nil when there is none for this scale, or it is not whole.
     static func shipped(_ sheet: PaperTexture.Sheet, scale: CGFloat) -> SplashImprintMap? {
-        guard let url = Bundle.module.url(forResource: fileName(sheet, scale: Int(scale)), withExtension: "bin", subdirectory: "SplashImprint"),
+        guard scale == scale.rounded(),
+              let url = Bundle.module.url(forResource: fileName(sheet, scale: Int(scale)), withExtension: "bin", subdirectory: "SplashImprint"),
               let data = try? Data(contentsOf: url) else { return nil }
         return SplashImprintMap(file: data)
     }
@@ -205,7 +206,7 @@ nonisolated struct SplashImprintMap: Sendable, Equatable {
         let head = file.prefix(4).map(Int.init)
         width = head[0] | head[1] << 8
         height = head[2] | head[3] << 8
-        guard raw.count == width * height * 3 else { return nil }
+        guard width > 0, height > 0, raw.count == width * height * 3 else { return nil }
         // Kept as differences from the pixel to the left, which pack smaller.
         bytes = [UInt8](raw)
         bytes.withUnsafeMutableBufferPointer { b in for i in 3 ..< b.count { b[i] &+= b[i - 3] } }

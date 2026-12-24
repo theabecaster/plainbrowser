@@ -640,7 +640,7 @@ nonisolated enum SplashDiskCache {
         in directory: URL?, reads: Bool, writeSynchronously: Bool, make: () -> [SplashBitmap]?
     ) -> [SplashBitmap]? {
         let url = directory?.appending(path: artKey(
-            prefix: prefix, theme: theme, scale: layout.scale, recipeVersion: recipeVersion, metrics: [layout.size.width, layout.size.height]
+            prefix: prefix, theme: theme, scale: layout.scale, recipeVersion: recipeVersion, metrics: [layout.size.width, layout.size.height, CGFloat(FixedChoices.splashMarkWidth)]
         ) + ".bin")
         if reads, let url, let data = try? Data(contentsOf: url, options: .mappedIfSafe), let kept = decodeBitmaps(data, expectedSizes: sizes) {
             return kept

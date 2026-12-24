@@ -123,9 +123,10 @@ public enum AppIcons {
         defer { Signposts.signposter.endInterval(Signposts.appIconChange, interval) }
         do {
             try await UIApplication.shared.setAlternateIconName(choice.alternateIconName)
-            LaunchSplash.prepare(for: choice, layout: UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }
-                .first { $0.activationState == .foregroundActive }
-                .map { SplashLayout(size: $0.effectiveGeometry.coordinateSpace.bounds.size, scale: $0.traitCollection.displayScale) })
+            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            // The system's word on the new icon may still lie over the app.
+            let scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first { $0.activationState == .foregroundInactive }
+            LaunchSplash.prepare(for: choice, layout: scene.map { SplashLayout(size: $0.effectiveGeometry.coordinateSpace.bounds.size, scale: $0.traitCollection.displayScale) })
             NotificationCenter.default.post(name: didChange, object: nil)
             return true
         } catch {

@@ -230,6 +230,8 @@ public final class LaunchSplash {
     private let imprint = SplashFuture<SplashImprintArt>()
     /// The field's grain (`SplashGrain`). `SplashArt` never waits for it.
     private let grain = SplashFuture<SplashBitmap>()
+    /// The size the paper's pictures are made for: the scene's as it connects.
+    private let paperSize: CGSize
     /// Plain's paper has its grain here (`Paper`).
     private let textured: Bool
     /// What this splash plays: the fold and the taps (not under Reduce Motion), and how long its
@@ -323,6 +325,8 @@ public final class LaunchSplash {
         let art = art, kit = kit, foldArt = foldArt, imprint = imprint, grain = grain
         textured = scene.traitCollection.accessibilityContrast != .high && !UIAccessibility.isReduceTransparencyEnabled
         let layout = SplashLayout(size: scene.effectiveGeometry.coordinateSpace.bounds.size, scale: scale)
+        paperSize = layout.size
+        let sized = layout.size.width > 0 && layout.size.height > 0
         let cacheEnabled = SplashDiskCache.isEnabled(arguments: arguments)
         // First-run launches may synchronously wait up to `splashFirstRunWait` for these pictures,
         // and their cache is cold anyway: skip disk reads so no filesystem latency enters the
@@ -332,7 +336,7 @@ public final class LaunchSplash {
             let dir = cacheEnabled ? SplashDiskCache.directory() : nil
             art.fulfill(SplashArt.draw(theme: theme, scale: scale, cacheDirectory: dir, readCache: readBitmapCache))
         }
-        if textured {
+        if textured, sized {
             DispatchQueue.global(qos: .userInitiated).async {
                 let dir = cacheEnabled ? SplashDiskCache.directory() : nil
                 grain.fulfill(SplashGrain.tile(theme: theme, layout: layout, in: dir, reads: readBitmapCache))
@@ -347,11 +351,13 @@ public final class LaunchSplash {
                 foldArt.fulfill(SplashFoldArt.draw(theme: theme, scale: scale, cacheDirectory: dir, readCache: readBitmapCache))
             }
         }
-        if plan.presses {
+        if plan.presses, sized {
             DispatchQueue.global(qos: .userInitiated).async {
                 let dir = cacheEnabled ? SplashDiskCache.directory() : nil
                 imprint.fulfill(SplashImprintArt.draw(theme: theme, layout: layout, in: dir, reads: readBitmapCache))
             }
+        } else {
+            imprint.fulfill(nil)
         }
         // Reduce Motion fades; it needs no renderer.
         guard !Motion.prefersCrossfade, !debug.irisOnly else {
@@ -443,18 +449,26 @@ public final class LaunchSplash {
                 Signposts.signposter.emitEvent(Signposts.launchSplashFold, "missed")
             }
         }
+        let paperFrom = CACurrentMediaTime()
         art.grain = wait > 0 ? grain.wait(upTo: max(0, deadline - CACurrentMediaTime())) : grain.take()
-        if textured, art.grain == nil { Self.log.error("grain not ready for the first frame: a flat field") }
-        // And the imprint, by the same rule, and only on paper as grained as it is: without it the splash opens with the mark as it is. The
-        // first run waits no longer for it, all pictures share the one wait.
+        if art.grain == nil {
+            // The field stays flat to the end, and the kit, still being built, does not wait for the tile.
+            grain.fulfill(nil)
+            if textured { Self.log.error("grain not ready for the first frame: a flat field") }
+        }
+        // And the imprint, by the same rule, and only on paper as grained as it is: without it the splash
+        // opens with the mark as it is. The first run waits no longer for it, all pictures share the one
+        // wait. Its light is colored for the place of the mark on one size of screen.
         var pressed: SplashImprintArt?
         if plan.presses, fold != nil {
-            pressed = textured && art.grain == nil ? nil : wait > 0 ? imprint.wait(upTo: max(0, deadline - CACurrentMediaTime())) : imprint.take()
+            let fits = scene.effectiveGeometry.coordinateSpace.bounds.size == paperSize && !(textured && art.grain == nil)
+            pressed = !fits ? nil : wait > 0 ? imprint.wait(upTo: max(0, deadline - CACurrentMediaTime())) : imprint.take()
             if pressed == nil {
                 riseNote = "imprint missed"
                 Self.log.error("imprint not ready for the first frame: the splash opens with the mark")
             }
         }
+        if wait > 0 { mainCost.append(("wait for the paper", CACurrentMediaTime() - paperFrom)) }
         let controller = SplashViewController(art: art, fold: fold, imprint: pressed)
         let window = SplashWindow(windowScene: scene)
         window.windowLevel = Self.windowLevel
@@ -529,6 +543,8 @@ public final class LaunchSplash {
     private func scheduleIfReady() {
         guard !ended, t0 == nil, firstFrameDone, sceneActive, let view else { return }
         view.layoutIfNeeded()
+        // The layout found another size, and ended the splash.
+        guard !ended else { return }
         guard let layout = view.layout else { return finish(.missed) }
         let elapsed = Self.processUptime() ?? 0
         let rises = view.hasImprint
@@ -800,8 +816,9 @@ public final class LaunchSplash {
     public func end() {
         guard !ended, let view else { return finish(.skipped) }
         handStatusBar(duration: FixedChoices.splashSkipFade)
-        // Ended before the dive started: during the fold, or the still mark before it.
-        if foldStart != nil, let t0, CACurrentMediaTime() < t0 { foldNote = (foldNote ?? "fold") + " cut short" }
+        // Ended before the dive started: during the fold, or before that, with no fold at all.
+        let now = CACurrentMediaTime()
+        if let foldStart, let t0, now < t0 { foldNote = now < foldStart ? nil : (foldNote ?? "fold") + " cut short" }
         ended = true
         choosing = false
         wantsRenderer.clear()
@@ -810,6 +827,11 @@ public final class LaunchSplash {
         // After this turn: `end` runs inside the touch's hit test, and the keyboard's return is
         // not something to start from in there.
         DispatchQueue.main.async { [weak self] in self?.opening() }
+        if view.staysInCoreAnimation() {
+            // The renderer waited for the landing: it has nothing to show any more.
+            renderer?.cancel()
+            renderer = nil
+        }
         view.fadeOut(duration: FixedChoices.splashSkipFade) { [weak self] in self?.remove(.skipped) }
     }
 

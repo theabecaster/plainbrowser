@@ -85,6 +85,8 @@ final class LaunchSplashView: UIView {
     private let imprint: ImprintLayers?
     /// When the mark will lie flat, once the rise is scheduled.
     private var landing: CFTimeInterval?
+    /// The renderer's layer, put in before the landing and seen from then on.
+    private weak var waiting: CALayer?
     private let mark = CALayer()
     /// The fold before the dive (nil when its pictures missed the first frame, or Reduce Motion).
     private let fold: FoldLayers?
@@ -390,6 +392,7 @@ final class LaunchSplashView: UIView {
         if let landing, landing > begin {
             // Its first frame is the mark landed: seen from the landing on, in one frame, as the
             // fold's own swap is.
+            waiting = renderer.layer
             renderer.layer.add(hold("opacity", 0, from: begin, until: landing), forKey: "landing")
             cover.add(hold("opacity", 1, from: begin, until: landing), forKey: "landing")
             cover.opacity = 0
@@ -398,6 +401,20 @@ final class LaunchSplashView: UIView {
         }
         CATransaction.commit()
         renderer.noteSwap(CACurrentMediaTime() - begin)
+    }
+
+    /// Ended while the mark still rises: the renderer's picture, the mark landed, never comes in, not
+    /// even in the short fade. True when one was waiting.
+    func staysInCoreAnimation() -> Bool {
+        guard let waiting, let landing, CACurrentMediaTime() < landing else { return false }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        cover.removeAnimation(forKey: "landing")
+        cover.opacity = 1
+        waiting.isHidden = true
+        CATransaction.commit()
+        self.waiting = nil
+        return true
     }
 
     /// The Core Animation iris, scheduled whole on the render server: the dawn clears, the cover

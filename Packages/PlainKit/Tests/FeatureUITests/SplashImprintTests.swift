@@ -46,6 +46,7 @@ import UniformTypeIdentifiers
         #expect(SplashImprintMap(file: file.dropLast(20)) == nil)
         #expect(SplashImprintMap(file: Data()) == nil)
         #expect(SplashImprintMap.shipped(.day, scale: 7) == nil)
+        #expect(SplashImprintMap.shipped(.day, scale: 2.6) == nil, "a scale between two maps has none")
     }
 
     /// Made once for an icon on a screen, then read back the same.
@@ -64,9 +65,32 @@ import UniformTypeIdentifiers
         #expect(bytes(try #require(read).pictures.shade) == bytes(made.pictures.shade))
         #expect(bytes(try #require(read).pictures.sheen) == bytes(made.pictures.sheen))
         #expect(bytes(try #require(SplashGrain.tile(theme: .dawn, layout: Self.phone, in: folder)).image) == bytes(grain.image))
+        // It is the file that is read: another icon's pictures under this one's name come back.
+        func kept(_ prefix: String) throws -> [URL] {
+            try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.lastPathComponent.hasPrefix(prefix + "-") }
+        }
+        let mine = try #require(try kept("imprint").first)
+        let coral = try #require(SplashImprintArt.draw(theme: .coral, layout: Self.phone, in: folder, writeSynchronously: true))
+        let theirs = try #require(try kept("imprint").first { $0 != mine })
+        #expect(bytes(coral.pictures.shade) != bytes(made.pictures.shade))
+        let whole = try Data(contentsOf: mine)
+        try Data(contentsOf: theirs).write(to: mine)
+        #expect(bytes(try #require(SplashImprintArt.draw(theme: .dawn, layout: Self.phone, in: folder)).pictures.shade) == bytes(coral.pictures.shade))
+        // One byte off, or cut short: made again, and kept whole again.
+        var off = whole
+        off[off.count - 1] ^= 0xFF
+        for broken in [off, whole.dropLast(100)] {
+            try broken.write(to: mine)
+            let again = try #require(SplashImprintArt.draw(theme: .dawn, layout: Self.phone, in: folder, writeSynchronously: true))
+            #expect(bytes(again.pictures.shade) == bytes(made.pictures.shade))
+            #expect(try Data(contentsOf: mine) == whole)
+        }
         // Another screen's is another picture: the field is stretched another way.
         let open = SplashLayout(size: CGSize(width: 950, height: 668), scale: 3)
-        #expect(bytes(try #require(SplashImprintArt.draw(theme: .dawn, layout: open, in: folder)).pictures.shade) != bytes(made.pictures.shade))
+        #expect(bytes(try #require(SplashImprintArt.draw(theme: .dawn, layout: open, in: folder, writeSynchronously: true)).pictures.shade) != bytes(made.pictures.shade))
+        // Two screens of the icon worn and the one before are kept, no more.
+        for theme in [SplashTheme.night, .paper] { _ = SplashImprintArt.draw(theme: theme, layout: open, in: folder, writeSynchronously: true) }
+        #expect(try kept("imprint").count == 4)
     }
 
     // MARK: The light on each field
@@ -164,7 +188,9 @@ import UniformTypeIdentifiers
             #expect(SplashPlan.stillHold(elapsed: elapsed, folds: true, rises: false) == today)
             let rise = SplashPlan.stillHold(elapsed: elapsed, folds: true, rises: true)
             #expect(rise >= FixedChoices.splashRiseHandoff)
-            #expect(rise + SplashRise.duration - today <= 0.2)
+            // Never sooner than today, nor more than 0.1 s later; the fold itself starts 0.3 s after the first frame.
+            let added = rise + SplashRise.duration - today
+            #expect(added > -0.001 && added < 0.101, "\(elapsed): \(added)")
         }
         #expect(!SplashPlan(firstRun: true, reduceMotion: true).presses)
         #expect(!SplashPlan(firstRun: false, reduceMotion: false, spares: true).presses)

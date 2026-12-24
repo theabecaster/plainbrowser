@@ -1,0 +1,210 @@
+import XCTest
+
+/// Frameless mode (docs/research/frameless-plan.md): the icon that comes up as the bar goes away
+/// while reading, the page alone on screen, and the tap on the bottom edge that brings the bars back.
+@MainActor
+final class FramelessTests: XCTestCase {
+    private var server: TestServer!
+
+    private func launch(_ path: String = "/long", heading: String = "Long Read", _ extra: [String] = []) throws -> XCUIApplication {
+        continueAfterFailure = false
+        server = try startTestServer()
+        let app = XCUIApplication.isolated()
+        app.launchArguments += ["-PlainIntroSeen", "YES", "-PlainPaneProbe", "-PlainOpen", "http://" + server.address(path)] + extra
+        app.launch()
+        XCTAssertTrue(app.webViews.staticTexts[heading].waitFor(timeout: 20), "the page did not load")
+        XCTAssertTrue(app.webViews.staticTexts[heading].waitForStableFrame(), "the page settled at its top")
+        return app
+    }
+
+    private func barShows(_ app: XCUIApplication) -> Bool {
+        let pill = app.buttons["addressPill"].firstMatch
+        return pill.exists && pill.isHittable
+    }
+
+    private func tapEdge(_ app: XCUIApplication) {
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 1)).withOffset(CGVector(dx: 0, dy: -36)).tap()
+    }
+
+    private func shot(_ name: String) {
+        for screen in XCUIScreen.screens {
+            // The size names the screen for `scripts/matrix.sh` (the Duo has two).
+            let picture = screen.screenshot()
+            let attachment = XCTAttachment(screenshot: picture)
+            attachment.name = "frameless-\(name)-\(Int(picture.image.size.width))x\(Int(picture.image.size.height))"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+
+    /// The first paragraph with its top on screen, and where.
+    private func readingLine(_ app: XCUIApplication) -> (label: String, y: CGFloat)? {
+        app.webViews.firstMatch.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Paragraph'"))
+            .allElementsBoundByIndex.prefix(60).map { (label: $0.label, y: $0.frame.minY) }.first { $0.y > 200 }
+    }
+
+    /// The paragraph by its start: a query takes no more than 128 characters.
+    private func line(_ label: String, in app: XCUIApplication) -> XCUIElement {
+        app.webViews.firstMatch.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", String(label.prefix(16)))).firstMatch
+    }
+
+    private func enter(_ app: XCUIApplication) {
+        app.webViews.firstMatch.swipeUp(velocity: .fast)
+        let icon = app.buttons["framelessButton"]
+        // While the page still coasts: no pause is asked of the reader.
+        let isUp = icon.waitFor(timeout: 1)
+        if !isUp { shot("no-icon") }
+        let probe = app.descendants(matching: .any)["duo.paneProbe"].firstMatch
+        XCTAssertTrue(isUp, "the icon comes up as the bar goes away; \(isUp ? "" : probe.value as? String ?? "")")
+        shot("icon")
+        icon.tap()
+        XCTAssertTrue(icon.waitForNonExistence(timeout: 3), "the icon goes with the bars")
+        XCTAssertFalse(barShows(app), "nothing of the bar shows")
+    }
+
+    /// The icon with the hidden bar, in, both ends of the page, and back by the bottom edge.
+    func testInBothEndsAndBack() throws {
+        let app = try launch()
+        enter(app)
+        let page = app.webViews.firstMatch
+        XCTAssertTrue(waitUntil(timeout: 5) { app.webViews.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Paragraph'")).firstMatch.exists })
+        pause(1.5)
+        shot("frameless")
+        for _ in 0..<14 { page.swipeUp(velocity: .fast) }
+        XCTAssertFalse(barShows(app), "the page's end brings nothing back")
+        shot("end")
+        for _ in 0..<16 where !app.webViews.staticTexts["Long Read"].isHittable { page.swipeDown(velocity: .fast) }
+        XCTAssertTrue(app.webViews.staticTexts["Long Read"].isHittable, "the page's top")
+        XCTAssertFalse(barShows(app), "the page's top brings nothing back")
+        shot("top")
+        page.swipeUp(velocity: .slow)
+        pause(1.5)
+        let before = try XCTUnwrap(readingLine(app))
+        let width = page.frame.width
+        tapEdge(app)
+        XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) }, "a tap on the bottom edge brings the bar back")
+        pause(0.5)
+        shot("back")
+        let after = line(before.label, in: app).frame.minY
+        // Where the page gives a column back (the Duo's outer screen) its lines wrap again: the line
+        // read stays on screen near its place. Elsewhere nothing moves.
+        let accuracy: CGFloat = abs(page.frame.width - width) > 1 ? 60 : 1
+        XCTAssertEqual(after, before.y, accuracy: accuracy, "the lines being read stay where they were")
+    }
+
+    /// Only a clean tap on the bottom edge is the way back: a scroll that begins there, a long press
+    /// and a swipe along it leave Plain frameless, and one tap after them brings the bar back.
+    func testOnlyATapOnTheEdgeComesBack() throws {
+        let app = try launch()
+        enter(app)
+        pause(1.5)
+        let window = app.windows.firstMatch
+        func edge(_ x: CGFloat) -> XCUICoordinate {
+            window.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 1)).withOffset(CGVector(dx: 0, dy: -36))
+        }
+        let before = try XCTUnwrap(readingLine(app))
+        edge(0.4).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)))
+        pause(1)
+        XCTAssertFalse(barShows(app), "a scroll from the edge is the page's")
+        XCTAssertLessThan(line(before.label, in: app).frame.minY, before.y - 50, "and it scrolls")
+        edge(0.3).press(forDuration: 0.05, thenDragTo: edge(0.7))
+        pause(0.5)
+        XCTAssertFalse(barShows(app), "a swipe along the edge does nothing")
+        edge(0.4).press(forDuration: 1)
+        pause(0.5)
+        XCTAssertFalse(barShows(app), "a long press is the page's")
+        shot("long-press")
+        // Whatever the long press selected goes with a tap on the page.
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        pause(0.5)
+        edge(0.4).tap()
+        XCTAssertTrue(waitUntil(timeout: 2) { self.barShows(app) }, "the first tap brings the bar back")
+    }
+
+    /// The bars are back, with the site's own address, for another site, a question of the page's and a
+    /// field in a frame of it.
+    func testWhatThePageAsksForBringsTheBarsBack() throws {
+        let app = try launch("/frameless", heading: "Frameless Page")
+        let page = app.webViews.firstMatch
+        enter(app)
+        page.buttons["Ask"].firstMatch.tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitFor(timeout: 3))
+        XCTAssertTrue(app.buttons["addressPill"].firstMatch.exists, "the bar is back under the question")
+        shot("question")
+        app.alerts.buttons["OK"].firstMatch.tap()
+
+        enter(app)
+        page.textFields["Framed field"].firstMatch.tap()
+        XCTAssertTrue(waitUntil(timeout: 3) { app.buttons["addressPill"].firstMatch.exists }, "a field brings the bar back")
+        shot("field")
+        page.staticTexts["Taps 1"].firstMatch.tap()
+
+        enter(app)
+        page.links["Elsewhere"].firstMatch.tap()
+        XCTAssertTrue(app.webViews.staticTexts["Page B"].waitFor(timeout: 5))
+        XCTAssertTrue(barShows(app), "another site shows with its address")
+        shot("elsewhere")
+    }
+
+    /// The way back is Plain's own: a page that takes every touch cannot hold it, and no page gets the
+    /// tap. The one after it finds the bar scrolling as ever.
+    func testThePageNeverGetsTheWayBack() throws {
+        let app = try launch("/frameless", heading: "Frameless Page")
+        for path in ["/frameless", "/frameless-greedy"] {
+            if path != "/frameless" {
+                app.submit(server.address(path))
+                XCTAssertTrue(app.webViews.staticTexts["Frameless Page"].waitFor(timeout: 10))
+                pause(1)
+            }
+            enter(app)
+            pause(1)
+            tapEdge(app)
+            XCTAssertTrue(waitUntil(timeout: 2) { self.barShows(app) }, "\(path): one tap brings the bar back")
+            XCTAssertTrue(app.webViews.staticTexts["Taps 0"].exists, "\(path): the page never got it")
+        }
+    }
+
+    /// Reduce Motion: the way in left at once, the window turned during the crossfade, in again and out:
+    /// nothing waits for a fade that was cut off, and an ordinary scroll still moves the bar.
+    func testCutOffCrossfadesNeverHoldTheBar() throws {
+        let app = try launch("/long", heading: "Long Read", ["-PlainReduceMotion"])
+        addTeardownBlock { await MainActor.run { XCUIDevice.shared.orientation = .portrait } }
+        for turns in [false, true] {
+            app.webViews.firstMatch.swipeUp(velocity: .fast)
+            let icon = app.buttons["framelessButton"]
+            XCTAssertTrue(icon.waitFor(timeout: 1))
+            icon.tap()
+            if turns { XCUIDevice.shared.orientation = .landscapeLeft; pause(1.5); XCUIDevice.shared.orientation = .portrait; pause(1.5) }
+            tapEdge(app)
+            XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) }, "the bar is back")
+        }
+        app.webViews.firstMatch.swipeUp(velocity: .fast)
+        XCTAssertTrue(waitUntil(timeout: 3) { !self.barShows(app) }, "an ordinary scroll still hides the bar")
+        app.webViews.firstMatch.swipeDown(velocity: .fast)
+        XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) }, "and brings it back")
+    }
+
+    /// Turned both ways while frameless, on a screen whose bar stays the same kind: still frameless,
+    /// the same lines on screen, and the bottom edge still brings the bars back.
+    func testTurningStaysFrameless() throws {
+        let app = try launch()
+        addTeardownBlock { await MainActor.run { XCUIDevice.shared.orientation = .portrait } }
+        enter(app)
+        pause(1.5)
+        let before = try XCTUnwrap(readingLine(app))
+        let held = XCUIDevice.shared.orientation
+        let start = held.isValidInterfaceOrientation ? held : .portrait
+        for (name, orientation) in [("turned", start.isLandscape ? .portrait : .landscapeLeft), ("turned-back", start)] as [(String, UIDeviceOrientation)] {
+            XCUIDevice.shared.orientation = orientation
+            pause(2)
+            shot(name)
+            XCTAssertFalse(barShows(app), "\(name): no bar comes back")
+            let line = line(before.label, in: app).frame
+            XCTAssertTrue(app.windows.firstMatch.frame.intersects(line), "\(name): the lines being read are still on screen")
+        }
+        tapEdge(app)
+        XCTAssertTrue(waitUntil(timeout: 3) { self.barShows(app) }, "the bottom edge brings the bar back")
+        pause(0.5)
+        shot("turned-out")
+    }
+}

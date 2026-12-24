@@ -780,6 +780,24 @@ final class TestServer: @unchecked Sendable {
                 "<p>Paragraph \($0). A browser shows pages, and Plain promises nothing extra: the page gets the screen, and the chrome steps aside while you read.</p>"
             }
             return ("200 OK", html("Plain Long Read", "<h1>Long Read</h1>" + paragraphs.joined()))
+        case "/frameless", "/frameless-greedy":
+            // A long page with everything that must end frameless mode in reach (FramelessTests), and a
+            // count of the taps the page got. The greedy one takes every touch once it is scrolled.
+            let paragraphs = (1...80).map {
+                "<p>Paragraph \($0). A browser shows pages, and Plain promises nothing extra: the page gets the screen.</p>"
+            }
+            let css = "nav{position:fixed;top:160px;right:0;width:150px;background:#fff;padding:8px}"
+                + "nav>*{display:block;width:130px;height:40px;font-size:17px;margin:6px 0}iframe{border:0}"
+            let greedy = path == "/frameless-greedy"
+                ? "addEventListener('touchstart',(e)=>{if(scrollY>600)e.preventDefault()},{passive:false});" : ""
+            return ("200 OK", styled("Frameless", css, """
+                <h1>Frameless Page</h1>
+                <nav><a href="http://127.0.0.1:\(port)/b">Elsewhere</a><button onclick="alert('Asked')">Ask</button>
+                <iframe src="http://127.0.0.1:\(port)/frameless-field"></iframe><span id="taps">Taps 0</span></nav>
+                <script>let taps=0;document.addEventListener('click',()=>{document.getElementById('taps').textContent='Taps '+(++taps)});\(greedy)</script>
+                """ + paragraphs.joined()))
+        case "/frameless-field":
+            return ("200 OK", html("Field", "<input aria-label=\"Framed field\" style=\"width:100px;height:30px;font-size:17px\">"))
         case "/ground-dark", "/ground-grey", "/ground-busy":
             // Grounds under the phone bar's grabber (GrabberCaptureTests): a page of its own dark
             // design, a mid-grey one (the grabber's own tone), and a busy, photo-like one.

@@ -319,7 +319,9 @@ extension BrowserViewController {
         Self.hideSheets(closing)
         root.dismiss(animated: false)
         DispatchQueue.main.async { [weak self, weak sheet] in
-            guard let self, let sheet else { return }
+            guard let self else { return }
+            // Let go of as it closed: gone.
+            guard let sheet else { return sheetIsGone() }
             finishClosing(sheet, closing: closing, quickTries: quickTries)
         }
     }
@@ -328,13 +330,15 @@ extension BrowserViewController {
     /// from opening, so it is asked again until it is gone, and stays hidden. A sheet that opened over it since is left alone.
     private func finishClosing(_ sheet: UIViewController, closing: NSHashTable<UIViewController>, quickTries: Int) {
         let root = navigationController ?? self
-        guard root.presentedViewController === sheet else { return }
+        guard root.presentedViewController === sheet else { return sheetIsGone() }
         Self.hideSheets(closing)
         var top = sheet
         while let over = top.presentedViewController { top = over }
         if closing.contains(top), !sheet.isBeingPresented, !sheet.isBeingDismissed { root.dismiss(animated: false) }
         DispatchQueue.main.asyncAfter(deadline: .now() + (quickTries > 0 ? 0.1 : 0.5)) { [weak self, weak sheet] in
-            guard let self, let sheet else { return }
+            guard let self else { return }
+            // Let go of as it closed: gone.
+            guard let sheet else { return sheetIsGone() }
             finishClosing(sheet, closing: closing, quickTries: max(0, quickTries - 1))
         }
     }

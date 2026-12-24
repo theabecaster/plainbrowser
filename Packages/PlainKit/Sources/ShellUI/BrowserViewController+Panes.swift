@@ -533,6 +533,7 @@ extension BrowserViewController {
     /// `id`'s web view is now in pane slot `slot` (and in no other). A tab it displaced there, on
     /// screen nowhere else, leaves the screen (detached, so the pool's tiers can reclaim it).
     func record(_ id: TabID, inSlot slot: Int) {
+        defer { placeCardFaces() }
         if let displaced = duo.slotTabs[slot], displaced != id, displaced != currentTab?.id,
            !isShownInOtherPane(displaced), let tab = session.tabs.existingTab(displaced) {
             session.pool.detach(tab)

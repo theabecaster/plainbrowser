@@ -415,9 +415,12 @@ extension BrowserViewController {
         if let fixture = SiteCommentsFixtures.requested {
             let hold = Self.fixtureValue(after: "-PlainTestCommentsTintHold").flatMap(Double.init).map { Duration.seconds($0) }
             let target = Self.fixtureValue(after: "-PlainTestCommentsTarget").flatMap(UUID.init(uuidString:))
-            return SiteCommentsFixtures.model(
+            let model = SiteCommentsFixtures.model(
                 for: fixture, host: host, tintHold: hold ?? FixedChoices.commentSharedTintHold, openAt: openAt, fixedTarget: target
             )
+            let kept = siteCommentsUI.drafts.draft(for: host, as: model.account).text
+            if !kept.isEmpty { model.draft = kept }
+            return model
         }
         #endif
         let account = siteCommentsAccount()

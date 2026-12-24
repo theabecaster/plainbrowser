@@ -158,7 +158,9 @@ final class FramelessTests: XCTestCase {
         // The page moves for the keyboard: a tap before that lands somewhere else.
         if app.keyboards.firstMatch.waitFor(timeout: 3) { pause(0.7) }
         shot("field")
-        page.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Taps'")).firstMatch.tap()
+        // The text above the keyboard: the count beside the field may have moved off the screen.
+        app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.25)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3), "the keyboard goes with the field")
 
         enter(app)
         page.links["Elsewhere"].firstMatch.tap()

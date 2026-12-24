@@ -286,6 +286,7 @@ control Messages: the interface | "↓ Tap to load" on a photo or video, "↓" b
 control Messages: the interface | "No longer available" = photos-files
 control Messages: the interface | A stack of photos = photos-files
 control Messages: the interface | Viewer: Close, title, Save, Share = photos-files
+control Messages: the interface | Viewer of a pick: Close, Play and the video's row = photos-files
 control Messages: the interface | Viewer: Play = photos-files
 control Messages: the interface | Viewer: swipe down = photos-files
 control Messages: the interface | Quick Look = photos-files

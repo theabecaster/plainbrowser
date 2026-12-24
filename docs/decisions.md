@@ -21212,3 +21212,35 @@ item was read, and a video over about eight minutes was prepared for minutes and
 - **No guess about slow sites.** Nothing happens without a Stop, and a Stop that WebKit can do asks for
   nothing. No private process id is read; the tests read one to end the right process.
 - Tests: `StopTests`.
+
+## What is picked opens before it is sent (2026-12-23, media-send-feel, part C)
+
+The owner: "there should be a way to view the videos once I've picked them and haven't sent yet,
+tapping on the preview above the textfield should play them the same way it does when you tap the
+message bubble with the preview, maybe making the present preview a bit bigger to properly show and
+access the x and play functions in that tile".
+
+- **One viewer.** The tile opens the viewer a sent picture opens in, on the picked file itself, and
+  the picture goes back into the tile. A photo opens the same way: one tile never behaves
+  differently from the next. The tile is the bubble's own (`ChatMediaTile`) with its play sign, on a
+  34 pt disc as dark as the ×'s: at a bubble's darkness it was lost on a busy picture this small.
+- **What a message has is not there:** title, Save, Share, picture in picture (docs/state-rules.md).
+- **The tile is 112 pt high in the picture's shape**, 84 to 150 pt wide, also with the keyboard up on
+  an upright phone: that is when the owner looks at it. The closed Duo has 316 pt from the header to
+  the keyboard (measured), so the full tile leaves the chat about 136 pt, three lines. With less room
+  the height follows it down to 72 pt, so that two messages stay readable above: the larger text
+  sizes, a small window. A phone on its side with the keyboard up has 120 pt, less than a 72 pt tile and the
+  field need: there the tile goes down to 40 pt and the field stays whole. Under 56 pt it has a low face: play at the
+  leading end, × at the other, both in the middle of the height, no length, at least 96 pt wide. Before, the history list pushed
+  the field half under the keyboard, with the old 64 pt tray too. Decided by that room, never by the device, and the draft's own lines are not
+  part of it, so typing never moves a tile.
+- **The ×'s 44 pt target reaches 7 pt past the tile's corner**, so on the smallest tile it still
+  leaves the middle to Play.
+- **A Send that waits ends when a pick is opened.** Else the message could go from under the viewer,
+  and its file with it.
+- **The keyboard comes back after the picture has landed**, not before: the tray rises with the
+  keyboard, and a picture flying to it would miss.
+- **The × of an upload keeps to the top of what is in sight.** On the closed Duo with its keyboard up an
+  upright video is taller than the chat's room, and its × was under the header the moment it landed.
+  Stopping an upload stays one tap (owner's lead, 2026-12-23). Only a message that is still going up is
+  looked at, so a scroll with none costs nothing.

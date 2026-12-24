@@ -247,6 +247,28 @@ import UIKit
         }
     }
 
+    /// "Sent" stands where the bar ran, so it comes only once the bar is full and going.
+    @Test func theWordWaitsForTheBar() throws {
+        let fonts = ChatFonts(category: .large), window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let media = ChatMediaContext(pictures: ChatMediaPictures(), stackTop: { _ in 0 }, transfer: { _ in 0.9 })
+        let sending = try row([video(1, .sending)], fonts: fonts), sent = try row([video(1, .sent)], fonts: fonts)
+        let cell = ChatMessageCell(frame: CGRect(x: 0, y: 0, width: 390, height: sending.height))
+        window.addSubview(cell)
+        func waits(_ view: UIView) -> [CAAnimation] {
+            (view.layer.animation(forKey: ChatMessageCell.wordComes).map { [$0] } ?? []) + view.subviews.flatMap(waits)
+        }
+        cell.configure(sending, fonts: fonts, pictures: ChatPictures(), media: media)
+        #expect(waits(cell).isEmpty)
+        cell.configure(sent, fonts: fonts, pictures: ChatPictures(), media: media)
+        let come = try #require(waits(cell).first)
+        #expect(come.beginTime > CACurrentMediaTime() && come.fillMode == .backwards)
+        // The cell shows another message meanwhile: its own word is there at once.
+        cell.configure(try row([text(2, .sent)], fonts: fonts), fonts: fonts, pictures: ChatPictures(), media: media)
+        #expect(waits(cell).isEmpty)
+    }
+
     @Test func aFailedSendShowsNoFullBar() throws {
         let fonts = ChatFonts(category: .large)
         let media = ChatMediaContext(pictures: ChatMediaPictures(), stackTop: { _ in 0 }, transfer: { _ in 0.5 })

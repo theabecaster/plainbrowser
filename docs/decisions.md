@@ -21060,7 +21060,7 @@ effect needs to work the same in private tabs too".
   closed-eye P. Only the strength of light and shadow is Pine's own, because the paper is dark.
 - **Two pictures, no filters.** `StartReliefArt` draws a part's shade and its light once, off the main
   thread, from the resting copy the tab card already uses. `StartRelief` moves only opacity, on the render
-  server. The pictures go on a memory warning and in the background, and are made again at idle.
+  server. The pictures go on a memory warning, and are made again at idle.
 - **After a start the keyboard comes first.** Idle work that holds the main thread waits until the splash
   has asked for the keyboard (`onceSplashIsGone`), and the relief's pictures wait until it is up, or a
   second after the splash where none comes (`FixedChoices.launchReliefDelay`). They are made at low
@@ -21069,7 +21069,9 @@ effect needs to work the same in private tabs too".
   bytes lie in a file without a name that is read through memory (`StartReliefArt.onDisk`), so iOS can let
   the pages go and read them back. Same pixels, nothing decoded at the tap, no file left behind; on a full
   disk they stay in memory. Keeping only the mode on screen, or packing the other one, would have made
-  the first tab of the other mode wait.
+  the first tab of the other mode wait. The file stays readable on a locked phone
+  (protection only until the first unlock, set on it) and is wholly on the disk before it is read. The
+  background keeps the pictures, so a return writes nothing; a memory warning lets them go, as before.
 - A new tab right after a start, before they are made, opens with the plain motion.
 - **Where it does not play** (Reduce Motion, VoiceOver for a new tab's wait, Low Power Mode, a hot phone,
   Increase Contrast, Reduce Transparency, accessibility text sizes, the default-browser card, a spun mark,

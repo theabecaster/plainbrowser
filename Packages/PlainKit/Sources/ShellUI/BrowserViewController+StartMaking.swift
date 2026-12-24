@@ -103,13 +103,18 @@ extension BrowserViewController {
         tabsUI.start.prepareImprint(from: copy)
     }
 
-    /// The pictures go with a memory warning and in the background, and are made again at idle. The
+    /// The pictures go with a memory warning, and in the background where they lie in Plain's memory (a
+    /// full disk, `StartReliefArt.onDisk`) or are still being made. They are made again at idle. The
     /// keyboard's own dictation counts as a key.
     func observeImprints() {
         let center = NotificationCenter.default
-        for name in [UIApplication.didReceiveMemoryWarningNotification, UIApplication.didEnterBackgroundNotification] {
-            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.dropImprints() }
+        center.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.dropImprints() }
+        }
+        center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.tabsUI.start.imprintsStay else { return }
+                self.dropImprints()
             }
         }
         center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in

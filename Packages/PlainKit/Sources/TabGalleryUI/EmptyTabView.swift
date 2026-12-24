@@ -674,6 +674,9 @@ extension EmptyTabView {
         }
     }
 
+    /// The background: the pictures stay where they take none of Plain's memory.
+    public var imprintsStay: Bool { !isRestingCopy && relief.isOnDisk }
+
     /// Lets the pictures go (a memory warning, the background).
     public func dropImprints() {
         guard !isRestingCopy else { return }

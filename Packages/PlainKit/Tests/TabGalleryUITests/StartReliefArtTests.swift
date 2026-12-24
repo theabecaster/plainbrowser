@@ -61,7 +61,9 @@ import Testing
         #expect(StartReliefArt.onDisk(bytes, in: gone) == nil)
         let small = [UInt8](repeating: 7, count: 4 * 4 * 4)
         for place in [folder, gone] {
-            #expect([UInt8](try #require(StartReliefArt.image(small, 4, 4, in: place)?.dataProvider?.data) as Data) == small)
+            let made = try #require(StartReliefArt.image(small, 4, 4, in: place))
+            #expect(made.isOnDisk == (place == folder))
+            #expect([UInt8](try #require(made.image.dataProvider?.data) as Data) == small)
         }
     }
 

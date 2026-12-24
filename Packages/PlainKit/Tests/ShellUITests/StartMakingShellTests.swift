@@ -48,6 +48,19 @@ import UIKit
         try #require(done(), "line \(line): \(what)")
     }
 
+    /// The pictures lie outside Plain's memory: the background keeps them, and a return makes none.
+    @Test func theBackgroundKeepsThePicturesAndAWarningLetsThemGo() async throws {
+        let (browser, window) = try await Self.host(private: false)
+        defer { Walk.tearDown(browser, in: window) }
+        let relief = browser.tabsUI.start.reliefForTests, keys = browser.tabsUI.imprintKeys
+        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        #expect(relief.isMade(private: false) && relief.isMade(private: true))
+        browser.prepareImprints()
+        #expect(browser.tabsUI.imprintKeys == keys && relief.isOnDisk, "nothing is made anew")
+        NotificationCenter.default.post(name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        #expect(!relief.isMade(private: false) && !relief.isMade(private: true) && browser.tabsUI.imprintKeys.isEmpty)
+    }
+
     @Test(arguments: [false, true])
     func aNewTabIsMadeAndTheSheetComesAfterIt(isPrivate: Bool) async throws {
         let (browser, window) = try await Self.host(private: isPrivate)

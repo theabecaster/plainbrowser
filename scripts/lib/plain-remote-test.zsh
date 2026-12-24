@@ -2,8 +2,10 @@
 # Tests for the shared job queue, scripts/lib/plain-remote.zsh, with fake hosts in a temp folder.
 # No test Mac, no real slot: a stub `ssh` on PATH runs each "remote" command here with that fake
 # host's own HOME and lock folder (PLAIN_REMOTE_TMP), and this Mac's slots use a folder of their
-# own too. Nothing touches /tmp/plain-*, ~/plain-lanes or ~/Library/Logs. Runs in about 2 minutes.
+# own too. Nothing touches /tmp/plain-*, ~/plain-lanes or ~/Library/Logs. Runs in about a minute:
+# several tests at a time, each in a process, a folder and fake hosts of its own.
 #   zsh scripts/lib/plain-remote-test.zsh [test ...]     (default: every test)
+# PLAIN_REMOTE_TEST_JOBS=<n> runs n tests at a time (default 12; 1 for one after the other).
 # PLAIN_REMOTE_UNDER_TEST=<file> tests another copy of the queue. Exit status: 0 when all pass.
 # scripts/check.sh --lint runs it.
 set -uo pipefail
@@ -19,6 +21,8 @@ T=${T:A}
 started_at() { print -r -- $(ps -o lstart= -p $1 2>/dev/null); }
 owner_start=$(started_at $$)
 print -r -- "$$ $owner_start" >$T/owner
+# The run that started this one for one of its tests (pid and start time): this one ends with it.
+parent=${PLAIN_REMOTE_TEST_PARENT:-}; unset PLAIN_REMOTE_TEST_PARENT
 [[ -n ${PLAIN_REMOTE_TEST_KEEP:-} ]] && : >$T/keep
 # A run killed outright (SIGKILL: no trap runs) leaves its folder. Removed here only when it is
 # surely one of these runs, surely over: its owner file names a pid whose process is gone or
@@ -33,6 +37,8 @@ for d in ${T:h}/plain-remote-test.*(N/); do
   [[ -n $(find $d -maxdepth 0 -mmin +10 2>/dev/null) ]] || continue
   chmod -R u+w $d 2>/dev/null; rm -rf $d
 done
+# Every loop a test starts ends with $T/stop, and with $T itself: the folder may go before a loop
+# nobody waits for looks again.
 pids=() holds=()
 fails=0 checks=0 current=""
 
@@ -43,7 +49,7 @@ stop_all() {
   local f p
   touch $T/stop
   for f in $T/hold.*; do touch $T/free.${${f:t}#hold.}; done
-  wait_for '! alive_any' 15
+  within '! alive_any' 15
   for f in $T/pid.*(N) ; do kill $(<$f) 2>/dev/null; done
   for p in $pids; do kill $p 2>/dev/null; done
   # Children the BG=1 jobs started, by their recorded pid, if a test left one running.
@@ -63,6 +69,9 @@ trap 'exit 129' HUP
   # $$ is the test's own pid in a subshell too; its start time tells it from a reused pid.
   # Gone only when two looks a second apart agree, so one failed `ps` never ends a live run.
   while :; do
+    if [[ -n $parent && $(started_at ${parent%% *}) != ${parent#* } ]]; then
+      sleep 1; [[ $(started_at ${parent%% *}) == ${parent#* } ]] || { [[ $(started_at $$) == $owner_start ]] && kill $$; parent=""; }
+    fi
     [[ $(started_at $$) == $owner_start ]] && { sleep 1; continue; }
     sleep 1; [[ $(started_at $$) == $owner_start ]] || break
   done
@@ -140,7 +149,7 @@ while (1) {
 EOF
 export PATH=$T/bin:$PATH HOME=$T/hosts/local/home PLAIN_REMOTE_TMP=$T/hosts/local/tmp
 export PLAIN_BUILD_HOSTS="mac1=fake1 mac2=fake2" PLAIN_LOCAL_SLOTS=2 PLAIN_REMOTE_SYNC=0 PLAIN_REMOTE_POLL=1 PLAIN_REMOTE_STALE=30
-unset ZDOTDIR PLAIN_PRIORITY PLAIN_REMOTE_SLOTS PLAIN_REMOTE_WAIT PLAIN_REMOTE_TRY PLAIN_TEST_HOST PLAIN_LANE PLAIN_REMOTE_KIND PLAIN_SIM_SLOTS PLAIN_REMOTE_GATE_HOOK PLAIN_ACTIONS_SLOTS PLAIN_ACTIONS_DENY
+unset ZDOTDIR PLAIN_PRIORITY PLAIN_REMOTE_SLOTS PLAIN_REMOTE_WAIT PLAIN_REMOTE_TRY PLAIN_TEST_HOST PLAIN_LANE PLAIN_REMOTE_KIND PLAIN_SIM_SLOTS PLAIN_REMOTE_GATE_HOOK PLAIN_REMOTE_BEAT PLAIN_REMOTE_GRACE PLAIN_REMOTE_KILL PLAIN_ACTIONS_SLOTS PLAIN_ACTIONS_DENY
 # The need field of the one-slot tickets the tests make by hand (an older copy under test may
 # spell it another way: PLAIN_REMOTE_TEST_ONE).
 one=${PLAIN_REMOTE_TEST_ONE:-s}
@@ -149,7 +158,11 @@ ok() { (( checks++ )); print "  ok   $1"; }
 bad() { (( checks++, fails++ )); print "  FAIL $1"; }
 check() { local what=$1; shift; if "$@"; then ok $what; else bad $what; fi; }
 # Waits up to $2 seconds for the condition in $1 (a command line).
-wait_for() { local end=$(( EPOCHSECONDS + $2 )); until eval "$1"; do (( EPOCHSECONDS > end )) && return 1; sleep 0.1; done; }
+within() { local end=$(( EPOCHSECONDS + $2 )); until eval "$1"; do (( EPOCHSECONDS > end )) && return 1; sleep 0.1; done; }
+# Waits for something that must happen. How long it takes says how busy the Mac is, not whether the
+# queue is right, so the limit only ends a wait for what never comes: 180 s, or $2 when longer
+# (under the 300 s that a job's child lives by itself, see BG=).
+wait_for() { within "$1" $(( ${2:-0} > 180 ? $2 : 180 )); }
 started() { grep -qx "start:$1" $T/events 2>/dev/null; }
 ran_count() { grep -cx "start:$1" $T/events 2>/dev/null; }
 finished() { [[ -f $T/rc.$1 ]]; }
@@ -180,7 +193,7 @@ job() {
     case $1 in QUEUE=*) q=${1#QUEUE=} ;; DIR=*) d=${1#DIR=} ;; PRE=*) pre=${1#PRE=} ;; BG=*) bg="sleep 300 & echo \$! >$T/child.$name; echo \$\$ >$T/cmdpid.$name; "
       [[ $1 == BG=2 ]] && bg="perl -e '\$SIG{TERM} = \"IGNORE\"; setpgrp(0, 0); sleep 300' & echo \$! >$T/child.$name; echo \$\$ >$T/cmdpid.$name; " ;; esac; shift
   done
-  local cmd="$bg echo start:$name >>$T/events; while [ ! -e $T/go.$name ] && [ ! -e $T/stop ]; do sleep 0.1; done; echo end:$name >>$T/events; $pre; exit \$(cat $T/exit.$name 2>/dev/null || echo 0)"
+  local cmd="$bg echo start:$name >>$T/events; while [ ! -e $T/go.$name ] && [ ! -e $T/stop ] && [ -d $T ]; do sleep 0.1; done; echo end:$name >>$T/events; $pre; exit \$(cat $T/exit.$name 2>/dev/null || echo 0)"
   # wait also returns (145, SIGSTOP) when the job is stopped (stopped_waiter): then its status at its end.
   ( cd $d && env "$@" zsh $q $h ${name%%+*} $cmd >$T/out.$name 2>&1 & local p=$! r; print $p >$T/pid.$name
     wait $p; r=$?; while kill -0 $p 2>/dev/null; do sleep 0.1; done; (( r == 145 )) && { wait $p; r=$?; }; print $r >$T/rc.$name ) &
@@ -190,7 +203,7 @@ job() {
 go() { local n; for n; do touch $T/go.$n; done; }
 # hold <host> <lock>: takes a slot's lock directly (as a running job would) until free <host> <lock>.
 hold() {
-  /usr/bin/lockf -k $T/hosts/$1/tmp/$2 /bin/sh -c "while [ ! -e $T/free.$1-$2 ] && [ ! -e $T/stop ]; do sleep 0.1; done" &
+  /usr/bin/lockf -k $T/hosts/$1/tmp/$2 /bin/sh -c "while [ ! -e $T/free.$1-$2 ] && [ ! -e $T/stop ] && [ -d $T ]; do sleep 0.1; done" &
   pids+=($!); : >$T/hold.$1-$2
   wait_for "! /usr/bin/lockf -s -t 0 -k $T/hosts/$1/tmp/$2 true" 30 || bad "hold $1 $2"
 }
@@ -198,7 +211,7 @@ free() { touch $T/free.$1-$2; wait_for "/usr/bin/lockf -s -t 0 -k $T/hosts/$1/tm
 reset_hosts() {
   local h
   stop_all
-  unset PLAIN_REMOTE_GATE_HOOK PLAIN_SIM_SLOTS PLAIN_REMOTE_BEAT PLAIN_REMOTE_GRACE
+  unset PLAIN_REMOTE_GATE_HOOK PLAIN_SIM_SLOTS PLAIN_REMOTE_BEAT PLAIN_REMOTE_GRACE PLAIN_REMOTE_KILL
   export PLAIN_REMOTE_POLL=1 PLAIN_REMOTE_STALE=30
   [[ -n ${PLAIN_REMOTE_TEST_KEEP:-} ]] && cp $T/out.* $T/kept/ 2>/dev/null; rm -f $T/hooked $T/b-dead $T/stop $T/ssh.log $T/eat-ran $T/stall-sync $T/stall.pid $T/stall-gate $T/gate.pid $T/drop-ack $T/down.* $T/hang.* $T/hung.* $T/mute.* $T/cut.* $T/child.* $T/cmdpid.* $T/events $T/go.* $T/rc.* $T/pid.* $T/out.* $T/exit.* $T/hold.* $T/free.*
   for h in local fake1 fake2; do rm -rf $T/hosts/$h/tmp/* $T/hosts/$h/home/*(N) $T/hosts/$h/home/.*(N); done
@@ -345,10 +358,10 @@ test_hung_host() {
 test_undercount() {
   local q=$T/hosts/fake1/tmp/plain-queue a=1.1000.1.$one.a b=1.1001.1.$one.b toucher
   mkdir -p $q; : >$q/$a; : >$q/$b
-  ( while [ ! -e $T/b-dead ] && [ ! -e $T/stop ]; do touch $q/$b; sleep 0.5; done ) &
+  ( while [ ! -e $T/b-dead ] && [ ! -e $T/stop ] && [ -d $T ]; do touch $q/$b; sleep 0.5; done ) &
   toucher=$!; pids+=($toucher)
   export PLAIN_REMOTE_GATE_HOOK="[ -e $T/hooked ] && exit 0; : >$T/hooked; : >$T/hold.fake1-plain-sim-1.lock
-    /usr/bin/lockf -k $T/hosts/fake1/tmp/plain-sim-1.lock /bin/sh -c 'while [ ! -e $T/free.fake1-plain-sim-1.lock ] && [ ! -e $T/stop ]; do sleep 0.1; done' </dev/null >/dev/null 2>&1 &
+    /usr/bin/lockf -k $T/hosts/fake1/tmp/plain-sim-1.lock /bin/sh -c 'while [ ! -e $T/free.fake1-plain-sim-1.lock ] && [ ! -e $T/stop ] && [ -d $T ]; do sleep 0.1; done' </dev/null >/dev/null 2>&1 &
     while /usr/bin/lockf -s -t 0 -k $T/hosts/fake1/tmp/plain-sim-1.lock true; do sleep 0.05; done; rm -f $q/$a"
   go c
   job c mac1
@@ -366,7 +379,7 @@ test_late_older() {
   local q=$T/hosts/fake1/tmp/plain-queue b=1.1000.1.$one.older toucher
   hold fake1 plain-sim-2.lock
   export PLAIN_REMOTE_GATE_HOOK="[ \"\$1\" = go ] || exit 0; [ -e $T/hooked ] && exit 0; : >$T/hooked; mkdir -p $q; : >$q/$b"
-  ( while [ ! -e $T/b-dead ] && [ ! -e $T/stop ]; do [ -e $T/hooked ] && touch $q/$b; sleep 0.5; done ) &
+  ( while [ ! -e $T/b-dead ] && [ ! -e $T/stop ] && [ -d $T ]; do [ -e $T/hooked ] && touch $q/$b; sleep 0.5; done ) &
   toucher=$!; pids+=($toucher)
   go lo
   job lo mac1
@@ -426,7 +439,7 @@ test_late_older_whole() {
   export PLAIN_SIM_SLOTS="mac2=1"
   local q=$T/hosts/fake2/tmp/plain-queue b=1.1000.1.$one.older toucher
   export PLAIN_REMOTE_GATE_HOOK="[ \"\$1\" = go ] || exit 0; [ -e $T/hooked ] && exit 0; : >$T/hooked; mkdir -p $q; : >$q/$b"
-  ( while [ ! -e $T/b-dead ] && [ ! -e $T/stop ]; do [ -e $T/hooked ] && touch $q/$b; sleep 0.5; done ) &
+  ( while [ ! -e $T/b-dead ] && [ ! -e $T/stop ] && [ -d $T ]; do [ -e $T/hooked ] && touch $q/$b; sleep 0.5; done ) &
   toucher=$!; pids+=($toucher)
   go lw
   job lw mac2 PLAIN_REMOTE_SLOTS=2
@@ -524,13 +537,13 @@ test_build_local() {
 
 # A client that ends while its job runs ends that job on the host, its whole process tree, and
 # frees its slot, lease and build note; the job is logged. A short silence on the connection does
-# not (the grace, here 6 s, the heartbeat every second). A child that ignores TERM, in a group of
-# its own, gets KILL 30 s later.
+# not (client_silent). A child that ignores TERM, in a group of its own, gets KILL later (30 s, here
+# 3).
 job_gone() { [[ -s $T/cmdpid.$1 && -s $T/child.$1 ]] && ! kill -0 $(<$T/cmdpid.$1) 2>/dev/null && ! kill -0 $(<$T/child.$1) 2>/dev/null; }
 leases() { find $T/hosts/$1/home/plain-lanes/.leases -type f 2>/dev/null | wc -l | tr -d ' '; }
 logged() { cut -f1 $2 2>/dev/null | grep -qx $1; }
 test_client_gone() {
-  export PLAIN_REMOTE_BEAT=1 PLAIN_REMOTE_GRACE=6 PLAIN_SIM_SLOTS="mac2=1"
+  export PLAIN_REMOTE_BEAT=1 PLAIN_REMOTE_KILL=3 PLAIN_SIM_SLOTS="mac2=1"
   local log1=$T/hosts/fake1/home/plain-lanes/.queue.log log2=$T/hosts/fake2/home/plain-lanes/.queue.log
   # TERM to the client of a build job (it has a build note).
   job ct mac2 BG=2 PLAIN_REMOTE_KIND=build
@@ -552,6 +565,16 @@ test_client_gone() {
   check "cut: the command and its child end" wait_for "job_gone cc" 30
   check "cut: the client ends, not with 0" wait_for "finished cc && [[ \$(rc_of cc) != 0 ]]" 30
   rm -f $T/cut.fake1
+  # This Mac's slots: the same.
+  job cx local BG=1
+  check "local: the job runs" wait_for "started cx && [[ -s $T/child.cx ]]" 30
+  kill -TERM $(<$T/pid.cx)
+  check "local: the command and its child end" wait_for "job_gone cx" 30
+  check "local: its slot is free" wait_for "/usr/bin/lockf -s -t 0 -k $T/hosts/local/tmp/plain-local.lock true" 30
+}
+# The heartbeat every second, the grace 6 s.
+test_client_silent() {
+  export PLAIN_REMOTE_BEAT=1 PLAIN_REMOTE_GRACE=6 PLAIN_REMOTE_KILL=3
   # A silence shorter than the grace: the job lives and ends normally.
   job cs mac1 BG=1
   check "short loss: the job runs" wait_for "started cs && [[ -s $T/child.cs ]]" 30
@@ -566,12 +589,6 @@ test_client_gone() {
   : >$T/mute.fake1
   check "long loss: the command and its child end" wait_for "job_gone cl" 40
   rm -f $T/mute.fake1
-  # This Mac's slots: the same.
-  job cx local BG=1
-  check "local: the job runs" wait_for "started cx && [[ -s $T/child.cx ]]" 30
-  kill -TERM $(<$T/pid.cx)
-  check "local: the command and its child end" wait_for "job_gone cx" 30
-  check "local: its slot is free" wait_for "/usr/bin/lockf -s -t 0 -k $T/hosts/local/tmp/plain-local.lock true" 30
 }
 
 # PLAIN_REMOTE_WAIT bounds the wait to start, a sync too: a sync that ends past it starts nothing.
@@ -658,7 +675,8 @@ test_dead_priority() {
   kill -KILL $(<$T/pid.dp)
   job n2 mac1
   free fake1 plain-sim-1.lock
-  check "another lane runs once the dead ticket runs out" wait_for "finished n2 && [[ \$(rc_of n2) == 0 ]]" 40
+  # Under the 2 minutes after which older copies take the mark itself for dead.
+  check "another lane runs once the dead ticket runs out" within "finished n2 && [[ \$(rc_of n2) == 0 ]]" 90
   check "the killed job never ran" eval '! started dp'
 }
 
@@ -726,7 +744,7 @@ test_signal_gate() {
   kill -ALRM $(<$T/pid.sg)
   # A job that ends at once removes its ticket now, while its gate still hangs. Bounded only to give
   # that fault time to show; the fixed queue waits here the whole 3 s.
-  wait_for "finished sg || [[ \$(tickets fake1) == 0 ]]" 3
+  within "finished sg || [[ \$(tickets fake1) == 0 ]]" 3
   rm -f $T/stall-gate
   check "it stops with 142" wait_for "finished sg && [[ \$(rc_of sg) == 142 ]]" 80
   check "the gate that was on its way has ended" wait_for "! kill -0 \$(<$T/gate.pid) 2>/dev/null" 80
@@ -757,6 +775,7 @@ test_host_down() {
   go dn
   job dn auto:mac1
   check "the job runs here while a test Mac is down" wait_for "finished dn && [[ \$(rc_of dn) == 0 ]]" 40
+  check "in this Mac's slot" grep -q 'ran on local' $T/out.dn
   check "no ticket left on the hosts that answer" eval "[[ \$(tickets local)\$(tickets fake1) == 00 ]]"
 }
 
@@ -867,18 +886,18 @@ test_mix() {
 # A run killed outright (SIGKILL) leaves no process and no folder: a nested run of the chain test,
 # killed while it holds a fake lock. PLAIN_REMOTE_TEST_NESTED=<file> nests another copy of this
 # test (an older one, to see it fail). The nested run's folder is the new plain-remote-test.*
-# folder next to this run's that holds a fake lock (mktemp -t on macOS ignores TMPDIR).
+# folder next to this run's whose owner it is, once it holds a fake lock (mktemp -t on macOS ignores
+# TMPDIR; the folders of the tests that run beside this one are never taken for it).
 nested_folder() {
   local d
   for d in ${T:h}/plain-remote-test.*(N/); do
-    (( ${before[(Ie)$d]} )) && continue
+    [[ $(cat $d/owner 2>/dev/null) == "$pid "* ]] || continue
     [[ -n $(print -l $d/hold.*(N)) ]] && { print $d; return 0; }
   done
   return 1
 }
 test_killed_run() {
   local pid left nest="" script=${PLAIN_REMOTE_TEST_NESTED:-$self}
-  local -a before=(${T:h}/plain-remote-test.*(N/))
   ( exec zsh $script chain ) >$T/out.nested 2>&1 &
   pid=$!; pids+=($pid)
   if wait_for 'nest=$(nested_folder)' 60; then ok "the nested run holds a fake lock"
@@ -1068,13 +1087,41 @@ test_owner_here() {
   check "a local job still runs here" wait_for "finished o4 && [[ \$(rc_of o4) == 0 ]]" 60
 }
 
-all=(chain owner_here first_ticket tickets signal_gate priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record undercount late_older late_older_whole checkout_order sim_cap sim_cap_old stale_build_note withdrawn build_backfill build_local client_gone wait_sync late_put hung_host stopped_waiter debris mark_age mix once killed_run linux actions)
-(( $# )) && all=($@)
-for t in $all; do
-  print "plain-remote test: $t"
-  current=$t
-  test_$t
-  reset_hosts
-done
+all=(chain owner_here first_ticket tickets signal_gate priority dead_priority two_slots held_lane local_two local_one checkout prio_checkout host_down sync_fail slow_sync sync_cancel lost_answer no_evidence lost_record undercount late_older late_older_whole checkout_order sim_cap sim_cap_old stale_build_note withdrawn build_backfill build_local client_gone client_silent wait_sync late_put hung_host stopped_waiter debris mark_age mix once killed_run linux actions)
+(( $# )) && all=(${(u)@})
+at_once=${PLAIN_REMOTE_TEST_JOBS:-12}
+[[ $at_once == <1-> ]] || { print -u2 "PLAIN_REMOTE_TEST_JOBS is a whole number"; exit 2; }
+if (( ${#all} == 1 || at_once == 1 )); then
+  for t in $all; do
+    print "plain-remote test: $t"
+    current=$t
+    test_$t
+    reset_hosts
+  done
+else
+  # Each test in a run of its own, the longest first. Its output is printed whole when it ends.
+  typeset -A running
+  long=(actions client_gone client_silent wait_sync linux)
+  todo=(${(@)long:*all} ${(@)all:|long})
+  while (( ${#todo} + ${#running} )); do
+    while (( ${#todo} && ${#running} < at_once )); do
+      PLAIN_REMOTE_TEST_PARENT="$$ $owner_start" zsh $self $todo[1] >$T/result.$todo[1] 2>&1 &
+      p=$!; t=$todo[1]; running[$t]=$p; pids+=($p); shift todo
+    done
+    for t in ${(k)running}; do
+      kill -0 $running[$t] 2>/dev/null && continue
+      p=$running[$t]; wait $p; r=$?
+      unset "running[$t]"; pids=(${pids:#$p})
+      # Its summary line counts its checks. Without one the run died: a failure of its own.
+      last=$(grep '^plain-remote tests: ' $T/result.$t | tail -1)
+      if [[ $last =~ '^plain-remote tests: ([0-9]+)/([0-9]+) checks passed' ]]; then
+        (( checks += match[2], fails += match[2] - match[1] ))
+        grep -v '^plain-remote tests: ' $T/result.$t
+        (( r == 0 || match[1] < match[2] )) || bad "$t ended with $r"
+      else cat $T/result.$t; bad "$t ran to its end (exit $r)"; fi
+    done
+    sleep 0.2
+  done
+fi
 print "plain-remote tests: $(( checks - fails ))/$checks checks passed in ${#all} tests"
 (( fails == 0 ))

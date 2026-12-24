@@ -60,6 +60,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     private var registeredFor: String?
     private var asked = false
     private var lastUnread: [String: Int] = [:]
+    /// Chats read while the engine had not caught up: their rows wait (`NotificationRows.cleared`).
+    private var readOwed: Set<String> = []
     /// What each chat hid at the last sweep: the published list's, and with this device's
     /// changes still on their way to the store. In memory only: a launch sweeps once anyway.
     private var sweptListed: [ID16: NotificationRows.Hiding]?
@@ -77,6 +79,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     lazy var pushedMessage: @MainActor (_ conversation: String, _ seq: UInt64) async -> PushedMessage = { [service] in
         await service.pushedMessage(conversationID: $0, seq: $1)
     }
+    /// Removes these chats' delivered rows. A value for the tests, as `pushedMessage`.
+    lazy var clearRows: @MainActor ([String]) -> Void = { [weak self] in self?.clear(conversations: $0) }
     /// Shows a push that came while Plain is in front in the app's own card
     /// (docs/research/in-app-notices.md); set by the app once a window can.
     public var showInApp: (@MainActor (InAppNotice) -> Void)?
@@ -303,11 +307,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
     func apply() {
         let account = service.account.account
         let ready: Bool = if case .ready = service.account { true } else { false }
-        // Read here: a conversation whose unread count this process saw go to zero. A count that
-        // was never above zero says nothing (the app may not have fetched yet what a push showed).
-        let counts = Dictionary(service.conversations.map { ($0.id, $0.unreadCount) }, uniquingKeysWith: { a, _ in a })
-        let read = counts.filter { $0.value == 0 && (lastUnread[$0.key] ?? 0) > 0 }.map(\.key)
-        lastUnread = counts
+        followReads(clears: ready && account != nil)
 
         if ready, let account {
             // Once per readiness: the token, if notifications are already allowed.
@@ -317,7 +317,6 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             }
             sendToken(for: account.id)
             importHandoff()
-            clear(conversations: read)
             followHiding()
             reconcileRequests()
             if !wasSignedInForCountdowns {
@@ -341,6 +340,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             asked = false
             registeredFor = nil
             clearedRequests = nil
+            readOwed = []
             // Its countdowns' reminders and cards go with it (chat-timer-plan §14 P11).
             if wasSignedInForCountdowns {
                 wasSignedInForCountdowns = false
@@ -515,6 +515,19 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         }
     }
 
+    /// Read here: a conversation whose unread count this process saw go to zero. A count that
+    /// was never above zero says nothing (the app may not have fetched yet what a push showed).
+    /// Internal for the tests, whose process has no notification center for all of `apply`.
+    func followReads(clears: Bool) {
+        let counts = Dictionary(service.conversations.map { ($0.id, $0.unreadCount) }, uniquingKeysWith: { a, _ in a })
+        let read = counts.filter { $0.value == 0 && (lastUnread[$0.key] ?? 0) > 0 }.map(\.key)
+        lastUnread = counts
+        guard clears else { return }
+        clearRows(NotificationRows.cleared(
+            read: read, owed: &readOwed, unread: counts, connected: service.connection == .connected, isVisible: service.isVisible
+        ))
+    }
+
     private func swept() {
         sweeping = false
         guard sweepAgain else { return }
@@ -604,7 +617,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             self.presented(isAccountUpdate: isAccountUpdate, site: site)
             defer { self.offerInApp(push) }
             // Not over its own chat on screen: the bubble's "Now" says it there.
-            let onScreen = chat != nil && MessagesNotifications.current?.service.visibleConversationID == chat
+            let onScreen = chat.map { self.service.isVisible($0) } ?? false
             done(reminder && !onScreen ? [.banner, .list, .sound] : [])
         }
     }
@@ -744,6 +757,8 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         let thread: String
         let action: String
         let text: String?
+        /// What the extension made the row with: the message it shows and its sender.
+        var made: NotificationRows.Made?
         /// A countdown's row: its message (client id), key, sender account id, and account tag.
         var message: String?
         var countdownKey: String?
@@ -769,6 +784,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             self.thread = thread
             self.action = action
             self.text = text
+            made = NotificationRows.Made(userInfo: userInfo)
             message = userInfo[CountdownNotifications.messageKey] as? String
             countdownKey = userInfo[CountdownNotifications.keyKey] as? String
             senderAccountID = userInfo[CountdownNotifications.senderKey] as? String
@@ -790,6 +806,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             thread = content.threadIdentifier
             action = response.actionIdentifier
             text = (response as? UNTextInputNotificationResponse)?.userText
+            made = NotificationRows.Made(userInfo: content.userInfo)
             message = content.userInfo[CountdownNotifications.messageKey] as? String
             countdownKey = content.userInfo[CountdownNotifications.keyKey] as? String
             senderAccountID = content.userInfo[CountdownNotifications.senderKey] as? String
@@ -867,11 +884,13 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
         }
         await handle(
             action: response.action, text: response.text, conversation: response.conversation,
-            originAccount: response.originAccount, thread: response.thread
+            originAccount: response.originAccount, thread: response.thread, made: response.made
         )
     }
 
-    private func handle(action: String, text: String?, conversation direct: String?, originAccount: String?, thread: String) async {
+    private func handle(
+        action: String, text: String?, conversation direct: String?, originAccount: String?, thread: String, made: NotificationRows.Made?
+    ) async {
         switch action {
         case NotificationChoices.replyAction:
             let text = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -886,7 +905,7 @@ public final class MessagesNotifications: NSObject, UNUserNotificationCenterDele
             let end = keepAlive()
             defer { end() }
             let outcome = await service.replyFromNotification(
-                text, conversationID: direct, pushThread: thread, originAccount: originAccount,
+                text, conversationID: direct, pushThread: thread, originAccount: originAccount, answering: made,
                 within: TimeInterval(NotificationChoices.replyWait)
             )
             await tellNotSent(outcome, text: text, originAccount: originAccount)

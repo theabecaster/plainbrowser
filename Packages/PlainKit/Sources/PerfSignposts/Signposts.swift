@@ -504,6 +504,9 @@ public enum Signposts {
     public static let galleryShowFirstFrame: StaticString = "gallery.showFirstFrame"
     /// Interval: the same for `gallery.openTab`, from the card's tap to its first moved frame.
     public static let galleryOpenTabFirstFrame: StaticString = "gallery.openTabFirstFrame"
+    /// Interval: a picked card's face over its page, from the zoom's rest until the page takes over
+    /// (message: `LaunchHoldRules.Reason`, or "dropped" when another tab took the screen).
+    public static let galleryFaceHold: StaticString = "gallery.faceHold"
     /// Interval: a card flicked away (or closed from its button or menu), until the card has left
     /// and the cards reflow.
     public static let galleryCardClose: StaticString = "gallery.cardClose"

@@ -212,6 +212,17 @@ final class InAppNoticeCaptureTests: XCTestCase {
         XCTAssertTrue(card.waitForNonExistence(timeout: 12), "it left by itself")
         pause(1)
 
+        // A finger while it dries: flat and fresh again, then its last part anew.
+        step(name, "press")
+        arrive(4)
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        pause(3)
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)).press(forDuration: 0.25)
+        pause(1)
+        XCTAssertTrue(card.exists, "a finger stopped it")
+        XCTAssertTrue(card.waitForNonExistence(timeout: 8))
+        pause(1)
+
         step(name, "throw")
         arrive(13)
         XCTAssertTrue(card.waitForExistence(timeout: 5))

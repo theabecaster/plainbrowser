@@ -453,12 +453,14 @@ import UIKit
         let window: BrowserWindow
         let first: TabID
         let other: TabID
+        let third: TabID
         private let previousModel = MessagesEntry.debugModelOverride
         private let previousService = MessagesEntry.service
 
         /// Ready as a person finds it: the page drawn (it has a picture to zoom from), no field open.
-        static func make() async throws -> World {
-            let world = try World()
+        /// `other`: the second tab's page, never shown (nothing loads it before a pick).
+        static func make(other: URL? = nil) async throws -> World {
+            let world = try World(other: other)
             world.browser.tabsUI.isLaunchDone = true
             world.browser.endAddressEditing()
             await world.spin { world.pageHasPicture }
@@ -477,7 +479,7 @@ import UIKit
             }
         }
 
-        private init() throws {
+        private init(other page: URL?) throws {
             MessagesEntry.debugModelOverride = MessagesFixtureModel(.standard)
             MessagesEntry.service = nil
             let database = try AppDatabase.inMemory()
@@ -499,9 +501,10 @@ import UIKit
             } else {
                 window = BrowserWindow(frame: frame)
             }
-            let tabs = (1...3).map { session.tabs.newTab(url: URL(string: "https://example.com/\($0)")!) }
+            let tabs = (1...3).map { session.tabs.newTab(url: $0 == 2 && page != nil ? page! : URL(string: "https://example.com/\($0)")!) }
             first = tabs[0].id
             other = tabs[1].id
+            third = tabs[2].id
             browser.traitOverrides.horizontalSizeClass = .regular
             browser.traitOverrides.verticalSizeClass = .regular
             window.rootViewController = browser

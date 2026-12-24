@@ -261,9 +261,9 @@ sshk=(ssh -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=6
 qtmp=${PLAIN_REMOTE_TMP:-/tmp} poll=${PLAIN_REMOTE_POLL:-20} stale=${PLAIN_REMOTE_STALE:-90}
 [[ $poll == <1-> && $stale == <1-> ]] || { echo "plain-remote: PLAIN_REMOTE_POLL and PLAIN_REMOTE_STALE are whole seconds" >&2; exit 2; }
 # The heartbeat while a job runs, every $beat seconds, and the silence after which its watchdog
-# stops it (see the top; the tests shorten both).
-beat=${PLAIN_REMOTE_BEAT:-5} grace=${PLAIN_REMOTE_GRACE:-600}
-[[ $beat == <1-> && $grace == <1-> ]] || { echo "plain-remote: PLAIN_REMOTE_BEAT and PLAIN_REMOTE_GRACE are whole seconds" >&2; exit 2; }
+# stops it, and the time from its TERM to its KILL (see the top; the tests shorten all three).
+beat=${PLAIN_REMOTE_BEAT:-5} grace=${PLAIN_REMOTE_GRACE:-600} kill_wait=${PLAIN_REMOTE_KILL:-30}
+[[ $beat == <1-> && $grace == <1-> && $kill_wait == <1-> ]] || { echo "plain-remote: PLAIN_REMOTE_BEAT, PLAIN_REMOTE_GRACE and PLAIN_REMOTE_KILL are whole seconds" >&2; exit 2; }
 # The heartbeat: a byte every $beat seconds while this client lives. When the client ends (even by
 # KILL) it stops within $beat seconds and the pipe closes; a write after its reader went ends it.
 # It runs while this client is its parent or its parent's parent (it is made in the process that
@@ -445,7 +445,7 @@ put_sh='q=${PLAIN_REMOTE_TMP:-/tmp}/plain-queue$2; mkdir -p "$q" && { [ -e "$q/.
 # group, $2 the grace. It reads the heartbeat on stdin and ends when the job and its group are gone.
 # When stdin closes or is silent for the grace, it stops the job: TERM to the group and to every
 # process under the job (some leave the group; each known by pid and start time, from ps before the
-# TERM), then KILL to those left after 30 s. It never stops anything else. A process that left the
+# TERM), then KILL to those left after 30 s (plain_kill). It never stops anything else. A process that left the
 # job's tree before that look (its parent ended first) and its group is not found.
 dog='use strict; $SIG{PIPE} = "IGNORE"; my ($job, $grace) = @ARGV; my $last = time; my $why = "";
 # The job is there until its process and its group are both gone (it makes its group just after it
@@ -470,7 +470,7 @@ my %st = map { $_ => ($p{$_} ? $p{$_}[1] : "") } @t;
 sub left { my %n = procs(); return grep { $n{$_} && $n{$_}[1] eq $st{$_} } @t }
 print STDERR "plain-remote: $why; stopping its job\n";
 kill "TERM", -$job; kill "TERM", left();
-for (1 .. 30) { last unless kill(0, -$job) || left(); sleep 1 }
+for (1 .. ($ENV{plain_kill} || 30)) { last unless kill(0, -$job) || left(); sleep 1 }
 kill "KILL", -$job; kill "KILL", left();
 exit 1'
 
@@ -507,8 +507,8 @@ if [ "${plain_kind:-}" = build ] && [ -n "$own" ]; then
 fi
 # With a watchdog (plain_watch, the grace, and plain_dog, its code; a queue copy from before
 # 2026-12-15 sends neither): the command runs in a process group of its own, the watchdog beside it.
-watch=${plain_watch:-} dog=${plain_dog:-}
-unset plain_gate plain_pool plain_cap plain_kind plain_colock plain_watch plain_dog
+watch=${plain_watch:-} dog=${plain_dog:-} kill_wait=${plain_kill:-30}
+unset plain_gate plain_pool plain_cap plain_kind plain_colock plain_watch plain_dog plain_kill
 rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$lane" 2>/dev/null
 [ -n "$ticket" ] && touch "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue$pool/.used.$ticket" 2>/dev/null
 [ -n "$ticket" ] && rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue$pool/$ticket" 2>/dev/null
@@ -547,7 +547,7 @@ cd "$dir" || { echo "plain-remote: no folder $dir" >&2; done_job 1; exit 1; }
 if [ -n "$watch" ] && [ -n "$dog" ]; then
   exec 3<&0
   perl -e "setpgrp(0, 0); exec @ARGV or exit 127" zsh -lc "$cmd" </dev/null 3<&- & jp=$!
-  perl -e "$dog" "$jp" "$watch" <&3 3<&- & dp=$!
+  plain_kill=$kill_wait perl -e "$dog" "$jp" "$watch" <&3 3<&- & dp=$!
   exec 3<&-
   wait "$jp"; r=$?
   # A watchdog that is stopping the job ignores this and finishes (KILL to what is left) first.
@@ -776,7 +776,7 @@ run_local() {
     [[ $name == actions-* ]] && lock=$qtmp/plain-$name.lock
     ran=$(mktemp $qtmp/plain-queue-rec.XXXXXX) || exit 1
     rm -f $ran
-    ( cd "$src" && /usr/bin/lockf -s -t 0 -k $colock /usr/bin/lockf -s -t 0 -k $lock /usr/bin/env stale=$stale plain_gate=$gate plain_pool=$pool plain_cap=$local_cap plain_kind=$kind plain_colock=$colock plain_watch=$grace plain_dog=$dog /usr/bin/nice -n 10 /bin/sh -c "$inner" inner $name "$src" "$lane" $queued "$cmd" $ran ${${(M)host:#actions}:-local} $ticket ) < <(beats); r=$?
+    ( cd "$src" && /usr/bin/lockf -s -t 0 -k $colock /usr/bin/lockf -s -t 0 -k $lock /usr/bin/env stale=$stale plain_gate=$gate plain_pool=$pool plain_cap=$local_cap plain_kind=$kind plain_colock=$colock plain_watch=$grace plain_kill=$kill_wait plain_dog=$dog /usr/bin/nice -n 10 /bin/sh -c "$inner" inner $name "$src" "$lane" $queued "$cmd" $ran ${${(M)host:#actions}:-local} $ticket ) < <(beats); r=$?
     # 75 is only ever "slot taken" (see inner); the command's own 75 comes as 76 with $ran.rc:
     # pass it on, never run it again.
     if (( r == 76 )) && [[ -e $ran.rc ]]; then rm -f $ran.rc; ticketed=(); exit 75; fi
@@ -943,7 +943,7 @@ while true; do
     ran=plain-queue-rec.$lane.$queued.$$.$(( ++tries ))
     # The heartbeat goes on its stdin (see the top). ssh gives up on a dead connection after about
     # the same grace as the watchdog.
-    ssh -o ConnectTimeout=30 -o ServerAliveInterval=30 -o ServerAliveCountMax=$(( (grace + 29) / 30 )) "$h" "stale=$stale plain_watch=$grace plain_dog=${(qq)dog} plain_cap=${cap[$h]} plain_kind=$kind plain_pool=sim plain_gate=${(qq)gate} /bin/sh -c ${(qq)outer} outer ${(qq)inner} $need $ran ${(qq)label[$h]} $ticket ${(qq)dir} ${(qq)lane} $queued ${(qq)cmd}" < <(beats)
+    ssh -o ConnectTimeout=30 -o ServerAliveInterval=30 -o ServerAliveCountMax=$(( (grace + 29) / 30 )) "$h" "stale=$stale plain_watch=$grace plain_kill=$kill_wait plain_dog=${(qq)dog} plain_cap=${cap[$h]} plain_kind=$kind plain_pool=sim plain_gate=${(qq)gate} /bin/sh -c ${(qq)outer} outer ${(qq)inner} $need $ran ${(qq)label[$h]} $ticket ${(qq)dir} ${(qq)lane} $queued ${(qq)cmd}" < <(beats)
     r=$?
     # 75: busy, or the command itself exited 75 (then it ran: pass it on, never run it again).
     if (( r == 75 )); then

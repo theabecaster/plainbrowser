@@ -22,6 +22,7 @@ permissions:
   contents: read
 env:
   PLAIN_TEST_ALLOWANCE: 300  # 3 cores: a UI test takes about twice a test Mac's time
+  PLAIN_XCODEBUILD_IDLE: 1800  # 7 GB: xcodebuild compiled MessagesTests for 10 minutes without a line
   DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
   XCODEGEN_URL: https://github.com/yonaskolb/XcodeGen/releases/download/2.46.0/xcodegen.zip
   XCODEGEN_SHA256: 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806

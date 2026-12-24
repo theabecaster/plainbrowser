@@ -15841,15 +15841,51 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2612231954,
+   "order": 2612231954,
    "version": "1.1.0",
    "lines": [
+    {
+     "kind": "Changed",
+     "article": "address-suggestions",
+     "text": "On iPad and the unfolded iPhone Duo, search opens in the middle of the screen."
+    },
     {
      "kind": "Fixed",
      "article": "messages",
      "text": "A message notification tapped just as the iPhone unfolds opens its own chat, never the one that was open before."
-    },
+    }
+   ]
+  },
+  {
+   "build": 2612232029,
+   "order": 2612232029,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "private-tabs",
+     "text": "The clock, Wi-Fi and battery stay easy to read on a page after unlocking private tabs."
+    }
+   ]
+  },
+  {
+   "build": 2612232138,
+   "order": 2612232138,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "tab-switcher",
+     "text": "A tab that was asleep shows its card's icon and title until its page appears, not a white page."
+    }
+   ]
+  },
+  {
+   "build": 2612232207,
+   "order": 2612232208,
+   "version": "1.1.0",
+   "lines": [
     {
      "kind": "Changed",
      "article": "messages",
@@ -15860,6 +15896,57 @@
      "article": "messages",
      "text": "A long video is made to fit, and one that can't fit says so when you pick it."
     },
+    {
+     "kind": "Fixed",
+     "article": "notification-reply",
+     "text": "Replying from a notification marks that message as read, and the ones before it. Newer ones stay unread."
+    },
+    {
+     "kind": "Fixed",
+     "article": "side-pane",
+     "text": "After an unfold, Reader and Find in the side pane show the page that is open now, not an empty pane or an older page."
+    }
+   ]
+  },
+  {
+   "build": 2612232224,
+   "order": 2612232224,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "messages",
+     "text": "A message sticker that leaves by itself dries first: its corners curl, its glue gives up, and it falls off the screen."
+    },
+    {
+     "kind": "Fixed",
+     "article": "address-suggestions",
+     "text": "On iPad and the unfolded iPhone Duo, the address bar keeps its round ends all the way as search opens and closes."
+    },
+    {
+     "kind": "Changed",
+     "article": "address-suggestions",
+     "text": "The colored border runs out from your finger as search opens, slow enough to see."
+    }
+   ]
+  },
+  {
+   "build": 2612232249,
+   "order": 2612232249,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "fix-page-wont-load",
+     "text": "Stop always ends a load, also when the page on its way has crashed. What you typed on the page you were on stays."
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
     {
      "kind": "New",
      "article": "messages",

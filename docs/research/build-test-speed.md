@@ -216,6 +216,11 @@ other repository held most of the account's 5 Macs, so the wait is not GitHub's 
 - **The two tests that failed twice passed on test Mac 2:** `LaunchTests` ran 5 of 5 in 137 s, and the
   package target had no failure (79 passed, 1 skipped). A failure there is a filter, not a verdict.
 - **The same build took 9 to 19.5 minutes** on different hosted Macs.
+- **The idle guard stopped three `--package-ios` jobs in their first build** (600 s without output). No
+  simulator or test was at fault. One compiler process of MessagesTests ran for over 12 minutes with
+  2 to 3.4 GB of memory on a 7 GB Mac, which swapped up to 5.5 GB, and `xcodebuild` wrote nothing for
+  600 s meanwhile. With a longer limit the same build finished and its tests passed (21 minutes, after
+  6 for the simulator; the lane's next job 4, after 7). The limit there is now 1800 s.
 - **A cache of the build folders pays.** The package's build went from 9.0 minutes to 1.2 on the same
   commit, for 21 s to load and 23 s to save (650 MB). GitHub gives a cache back only to the same
   branch name or from `main`, so it helps a lane's second job, not its first.

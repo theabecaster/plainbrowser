@@ -247,6 +247,30 @@ import UserNotifications
         #expect(card.notices.map(\.body) == ["See you at 7", "On again"])
     }
 
+    /// A countdown's reminder is not shown over its own chat, however the push spells the chat's id.
+    @Test func aReminderStaysOffItsOwnChat() async throws {
+        let service = MessagesService.preview()
+        let delegate = MessagesNotifications(
+            service: service, secrets: nil, environment: nil, outbox: nil, registerForRemote: {}, keepAlive: { {} }, open: { _ in }
+        )
+        let id = "0000000A-0000-7000-8000-00000000000B"
+        func reminder() async throws -> [UInt] {
+            let push = try Self.notification(
+                category: CountdownNotifications.reminderCategory, conversation: id.lowercased(), body: "Now",
+                identifier: CountdownNotifications.reminderPrefix + "tag.key"
+            )
+            return await Self.willPresent(delegate, push).map(\.options)
+        }
+        let shown = (UNNotificationPresentationOptions([.banner, .list, .sound])).rawValue
+        #expect(try await reminder() == [shown])
+        service.setVisible(true, conversationID: id)
+        #expect(try await reminder() == [0], "shown over its own chat")
+        service.setVisible(true, conversationID: "another")
+        #expect(try await reminder() == [0], "another window's chat brought it back")
+        service.setVisible(false, conversationID: id)
+        #expect(try await reminder() == [shown])
+    }
+
     /// The extension could not open it and the message is not here either: after the wait, the
     /// chat's name and "New message", then its own words in the same notice. Never another
     /// message's.
@@ -360,7 +384,8 @@ import UserNotifications
     /// UserNotifications has no public way to make a notification or a response, so these use its
     /// own class factories by name. Test code only.
     private static func notification(
-        category: String, conversation: String?, title: String = "", body: String = "", thread: String = "", p: [String: Any]? = nil
+        category: String, conversation: String?, title: String = "", body: String = "", thread: String = "", p: [String: Any]? = nil,
+        identifier: String = UUID().uuidString
     ) throws -> UNNotification {
         let content = UNMutableNotificationContent()
         content.title = title
@@ -369,7 +394,7 @@ import UserNotifications
         content.threadIdentifier = thread
         if let conversation { content.userInfo[NotificationChoices.conversationKey] = conversation }
         if let p { content.userInfo["p"] = p }
-        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)
         let factory = NSSelectorFromString("notificationWithRequest:date:")
         let made = (UNNotification.self as AnyObject).responds(to: factory)
             ? (UNNotification.self as AnyObject).perform(factory, with: request, with: Date())?.takeUnretainedValue() : nil

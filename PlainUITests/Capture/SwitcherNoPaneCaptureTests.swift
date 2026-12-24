@@ -66,6 +66,36 @@ final class SwitcherNoPaneCaptureTests: XCTestCase {
         app.terminate()
     }
 
+    /// The same with a private tab: its card's face is dark in either appearance, and stays so.
+    func testCapture8PrivateFace() {
+        let app = launch([])
+        app.openSwitcher()
+        app.buttons["galleryPrivate"].tap()
+        let newTab = app.buttons["New Private Tab"].firstMatch
+        guard newTab.waitFor(timeout: 5) else { return XCTFail("the private side opens") }
+        newTab.tap()
+        app.go(to: server.address("/a"), heading: "Page A")
+        let link = app.webViews.links["Go to B"], item = app.buttons["linkMenu.openInBackground"]
+        for _ in 0..<2 where !item.exists {
+            link.press(forDuration: 1.2)
+            _ = item.waitFor(timeout: 6)
+        }
+        guard item.exists else { return XCTFail("the link menu offers Open in Background") }
+        item.tap()
+        pause(2)
+        app.openSwitcher()
+        let card = app.scrollViews["tabGallery"].descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == 'tabCard' AND label CONTAINS 'Test B'")).firstMatch
+        guard card.waitFor(timeout: 5) else { return XCTFail("the private tab that was never shown has a card") }
+        pause(1)
+        shot("8-private-face-1-switcher")
+        print("face: tap at \(Date().timeIntervalSince1970)")
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: 0.5)).tap()
+        pause(2)
+        shot("8-private-face-2-page")
+        app.terminate()
+    }
+
     private func launch(_ arguments: [String]) -> XCUIApplication {
         let app = XCUIApplication.introSeen()
         app.launchArguments += ["-PlainSeedHistory", "-PlainNoLaunchSearch", "-PlainOpen", pages] + arguments

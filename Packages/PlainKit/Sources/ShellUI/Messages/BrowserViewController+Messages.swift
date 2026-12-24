@@ -138,6 +138,8 @@ final class MessagesShellState: Observable {
     #endif
     var surface: MessagesViewController?
     private var _surfaceTarget = false
+    /// The surface is under the clock and battery (`setMessagesHoldsClock`).
+    fileprivate(set) var holdsClock = false
     /// What the surface was last drawn for (`renderMessagesSurface`): where its motion is heading.
     /// Not the state: whether Messages is open is `BrowserViewController.isMessagesOpen`, and
     /// this follows it. Observed by `BrowserViewController+Notices` so a held notice toast retries
@@ -773,6 +775,7 @@ extension BrowserViewController {
         if motion == .placed {
             // The zoom has the views (and the bar) where they belong.
             Self.offsetMessagesSurface(surface.view, by: 0)
+            setMessagesHoldsClock(wanted)
             state.surfaceDriver.jump(to: target)
             if let interval = state.surfaceInterval {
                 signposter.endInterval(Signposts.messagesOpen, interval)
@@ -790,6 +793,8 @@ extension BrowserViewController {
             // The height is read each frame: a rotation mid-way keeps it on the edge.
             let away = (1 - min(max(progress, 0), 1)) * view.bounds.height
             Self.offsetMessagesSurface(surface.view, by: away)
+            // The clock turns as the surface's edge passes its middle, both ways.
+            setMessagesHoldsClock(away < max(1, view.safeAreaInsets.top / 2))
             // Arriving, within 1 pt of its place it looks still and is hit-tested where it is
             // drawn: the shield goes now, not at the spring's rest about 0.2 s later, so a tap on
             // what shows is taken (lead, 2026-12-16: the Plain Team run lost row taps to it).
@@ -855,6 +860,12 @@ extension BrowserViewController {
             ) {
                 if chromeFollows { self.setChromeGalleryProgress(target) }
             }
+            // The clock turns once, halfway, when what comes is most of what shows.
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(Motion.crossfadeDuration / 2))
+                guard let self, messagesUI.surfaceGeneration == generation else { return }
+                UIView.animate(withDuration: Motion.crossfadeDuration / 2) { self.setMessagesHoldsClock(wanted) }
+            }
             CATransaction.commit()
             return
         }
@@ -871,6 +882,13 @@ extension BrowserViewController {
             to: target, spring: wanted ? Motion.surfaceArriveSpring : Motion.surfaceLeaveSpring, fromFirstFrame: true,
             in: view, onFrame: place, completion: rest
         )
+    }
+
+    /// Messages' paper is what the clock stands on, whatever private screen is under it.
+    private func setMessagesHoldsClock(_ holds: Bool) {
+        guard messagesUI.holdsClock != holds else { return }
+        messagesUI.holdsClock = holds
+        setNeedsStatusBarAppearanceUpdate()
     }
 
     /// The surface fills the window on every layout pass, and while it moves: by bounds and
@@ -934,6 +952,7 @@ extension BrowserViewController {
         Self.offsetMessagesSurface(surface.view, by: 0)
         surface.view.alpha = 1
         surface.view.isHidden = !state.surfaceTarget
+        setMessagesHoldsClock(state.surfaceTarget)
         layoutMessagesSurface()
         UIAccessibility.post(notification: .screenChanged, argument: state.surfaceTarget ? surface.view : nil)
         runAfterSurfaceRest()

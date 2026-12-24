@@ -20892,6 +20892,27 @@ By day a private tab's column is Pine, and the system's capsule stood pale on it
   works too, but every screen under it would have to follow the app's style by hand.
 - Test: `SideCapsuleColorTests`, a fold included.
 
+## The clock over a private window is the color for what covers it (2026-12-24, private-small)
+
+In the light app, Messages over an empty private tab had a white clock and battery on its paper: the
+private start screen asked for a light clock and kept it, whatever came over it.
+
+- **Messages filling the window takes the clock** (`setMessagesHoldsClock`): the system's own style from
+  the moment its edge passes the clock's middle, light on Pine again as it leaves. Under Reduce Motion it
+  turns once, halfway through the fade.
+- **An iPad's battery stands over the side pane while its clock stands on Pine,** in one color: light, so
+  the battery was lost on the pane's paper. In private, Pine runs on across the pane's top, as high as the
+  status bar (`updateSidePaneStatusGround`). It is there before the pane first slides in, and
+  so is the pane's header, private or not: they came down from the top edge during that slide. Not chosen:
+  the system's own style, which reads each end's ground. It left the clock black on Pine in three of four
+  pictures.
+- **The search field that opens with a change of mode has the new color from its first frame**
+  (`AddressPill.coverWithMode`). Its glass keeps the old tint while it moves or fades in, up to 0.49 s on
+  film: the light app's pale field stood on Pine, and the private one on paper. Set at once, the glass
+  vanished on the way up. The color lies on the glass for 0.7 s (`Motion.modeCoverHold`), also on the pill
+  that waits for its sheet (`newTabSheetDelay`), which without it stood navy on paper as private closed.
+- Tests: `PrivateStatusBarTests`, `PrivateClockTests`.
+
 ## A chat on screen is read every time it opens (2026-12-23, unread-stuck)
 
 A chat opened many times stayed unread until Plain was opened again (owner, 2026-12-23).

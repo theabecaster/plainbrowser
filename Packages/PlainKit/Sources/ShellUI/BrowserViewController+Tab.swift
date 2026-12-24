@@ -966,6 +966,7 @@ extension BrowserViewController {
             launchUI.frost.setPrivateAccent(isPrivate)
         }
         Motion.animate(Motion.quick) { self.pill.setPrivate(isPrivate) }
+        if modeFoldUI.fieldFollows { pill.coverWithMode() }
         // The whole screen changes mode together: the material on the page area's crossfade, or
         // whole and at once beside a folding page.
         let material = {
@@ -975,6 +976,7 @@ extension BrowserViewController {
             self.duo.sidebarScrim?.setPrivateAccent(isPrivate)
             self.verticalBarGround.setPrivate(isPrivate)
             self.updateVerticalBarStyle()
+            self.updateSidePaneStatusGround()
             self.buttonBar.setPrivate(isPrivate)
             for slot in self.panes.slots { slot.setPrivate(isPrivate) }
             self.tabsUI.toast.setPrivate(isPrivate)

@@ -859,3 +859,20 @@ from the dive's start.
   rises, which iOS animates in another process.
 - The dive itself comes 0.8 s later than before, by design (docs/decisions.md): the press, its burst
   and its settling. The times above count from the dive, so they leave that out.
+
+The launch comparison, `scripts/perf-ab.sh`, iPhone 17 simulator on test Mac 1, dev `e9eaa22d0` against
+`708f88083`, load 1.6-7.8:
+
+| | dev | new | Difference | 95% interval | Verdict |
+|---|---|---|---|---|---|
+| First frame (ms) | 441.2 | 447.2 | -3.8 (-0.9%) | -34.4 to +26.9 | inconclusive |
+| Search field ready (ms) | 260.3 | 260.8 | -0.3 (-0.1%) | -9.7 to +9.1 | same |
+| New Tab to keyboard at rest (ms) | 470.1 | 472.5 | +1.8 (+0.4%) | -7.3 to +10.9 | same |
+| Memory with 10 tabs (MB) | 56.3 | 62.2 | +4.7 (+8.3%) | -0.2 to +9.5 | inconclusive |
+
+- **Memory is really up, by about 6 MB: open, for the final speed pass.** The tool calls it inconclusive
+  for one round of dev at 71 MB; in the other seven the new build is 5 to 11 MB higher every time. The start
+  screen's relief pictures, kept in memory for both modes, are the likely part of it; not measured alone.
+- **A new tab's sheet comes 0.5 s later by design** (`FixedChoices.newTabSheetDelay`: the start screen is
+  seen being made first). `newTabReady` moves by that much and is no regression. The keyboard, which takes
+  typing from the first moment, is where it was (the third row).

@@ -15800,15 +15800,22 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2612231846,
+   "order": 2612231846,
    "version": "1.1.0",
    "lines": [
     {
      "kind": "Fixed",
      "article": "messages",
      "text": "What arrives in a chat while a post opened from it fills the screen stays unread and gives its notice, until you are back in the chat."
-    },
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
     {
      "kind": "Fixed",
      "article": "fix-slow-or-crashed",

@@ -1084,7 +1084,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// Hidden while the top bar is collapsed where the status items share its row (the Duo's
     /// inner screen, `updateStatusItems`), as Safari's are.
     /// Hidden while frameless too.
-    override public var prefersStatusBarHidden: Bool { duo.top.statusItemsHidden || framelessUI.isOn }
+    override public var prefersStatusBarHidden: Bool { duo.top.statusItemsHidden || framelessUI.isOn || framelessUI.clockWaits }
 
     override public var prefersHomeIndicatorAutoHidden: Bool { framelessUI.isOn }
 

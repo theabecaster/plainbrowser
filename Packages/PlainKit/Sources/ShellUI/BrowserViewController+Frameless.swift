@@ -23,6 +23,8 @@ final class FramelessUIState {
     fileprivate let fold = FrameFoldView()
     /// `fold` is on its way, the crossfade that stands in for it included.
     fileprivate var isMoving = false
+    /// The closed Duo's column is on its way back, and the status items come after it.
+    fileprivate(set) var clockWaits = false
     /// The window's size that move began in.
     fileprivate var movingSize = CGSize.zero
     /// The bar on that progress: from where it stood at `since` to `target`.
@@ -269,6 +271,7 @@ extension BrowserViewController {
         guard mayOfferFrameless, let origin = FramelessOrigin(currentTab?.url) else { return withdrawFramelessButton() }
         ui.generation += 1
         ui.phase = .entering
+        ui.clockWaits = false
         ui.origin = origin
         ui.barKind = framelessBarKind
         if usesVerticalBar { ui.verticalBarSize = view.bounds.size }
@@ -315,10 +318,10 @@ extension BrowserViewController {
         TestIsolation.note("framelessEnded.\(reason)")
         insetFramelessEdgeIfSettled()
         if animated { coverForFrameless(showsSamePage: [.edge, .escape, .bar, .screen, .field].contains(reason)) }
+        ui.clockWaits = animated && usesVerticalBar
         layOutPageForFrameless(now: animated)
-        // After the column is back: asked before it, the clock shows for a moment where a window without
-        // one has it.
         updateFramelessSystemBars()
+        if ui.clockWaits { showClockAfterColumn() }
         guard animated else { return completeFramelessReturn() }
         if Motion.playsPaper, ui.fold.progress > 0 {
             takeBar(to: ChromeRest.expanded.progress)
@@ -410,10 +413,23 @@ extension BrowserViewController {
         framelessMayHaveSettled()
     }
 
+    private func showClockAfterColumn() {
+        let generation = framelessUI.generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.framelessClockWait) { [weak self] in
+            guard let self, framelessUI.generation == generation else { return }
+            framelessUI.clockWaits = false
+            updateFramelessSystemBars()
+        }
+    }
+
     /// The paper, the pictures and the bars, at an end now.
     private func dropFramelessMotion(at end: CGFloat) {
         let ui = framelessUI
         ui.isMoving = false
+        if ui.clockWaits {
+            ui.clockWaits = false
+            updateFramelessSystemBars()
+        }
         ui.covers?.remove()
         ui.fold.jump(toFrameless: end == 1)
         applyFrameless(end)

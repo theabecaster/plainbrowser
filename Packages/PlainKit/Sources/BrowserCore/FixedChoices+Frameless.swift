@@ -24,6 +24,9 @@ extension FixedChoices {
     /// stays longer or moves further is scrolling, selecting or swiping home.
     public static let framelessEdgeTapTime: Double = 0.35
     public static let framelessEdgeTapReach: Double = 10
+    /// Back on the closed Duo, the clock fades in this much later, in seconds: its place is known once the
+    /// column is there, and asked for sooner it flies over the page from where a window without one has it.
+    public static let framelessClockWait: Double = 0.1
     /// The closed Duo's page shows its new lines after this long at most, in seconds, also where the page
     /// is too busy to say that they are at their place: longer reads as a page that hangs.
     public static let framelessPageWait: Double = 0.4

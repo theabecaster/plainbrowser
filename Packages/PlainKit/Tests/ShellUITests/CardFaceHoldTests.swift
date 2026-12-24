@@ -8,7 +8,7 @@ import UIKit
 /// A tab that was asleep keeps its card's face over its page until the page has drawn
 /// (switcher-card-face): it never stays over another tab, over a page that was awake, or for good.
 @MainActor
-@Suite(.serialized) struct CardFaceHoldTests {
+@Suite(.serialized, .ownMessages) struct CardFaceHoldTests {
     private typealias World = SwitcherNoPaneTests.World
 
     private func pickSleepingTab(in world: World) async throws -> UIView {

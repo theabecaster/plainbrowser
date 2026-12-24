@@ -15967,15 +15967,22 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2612240213,
+   "order": 2612240213,
    "version": "1.1.0",
    "lines": [
     {
      "kind": "New",
      "article": "messages",
      "text": "Tap a photo or video above the field to see or play it before you send it."
-    },
+    }
+   ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
     {
      "kind": "Changed",
      "article": "messages",

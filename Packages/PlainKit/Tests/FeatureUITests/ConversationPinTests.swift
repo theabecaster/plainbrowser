@@ -58,6 +58,16 @@ import UIKit
         )
     }
 
+    /// A tap on a video that loads by itself asks for it: it is the person's own from then on, and
+    /// goes on when they leave the chat (`MessagesEngine.loadAttachment`).
+    @Test func aTapOnALoadingVideoAsksForIt() async throws {
+        var video = incoming(1, text: "")
+        video.media = [ChatMedia(id: "v/0", index: 0, kind: .video, aspect: 0.5625, durationSeconds: 60, state: .loading)]
+        let screen = try await open(history(6) + [video])
+        screen.controller.tappedMedia(.item(0), of: video, cell: ChatMessageCell(frame: .zero))
+        #expect(screen.model.loadsForTests == [video.id])
+    }
+
     /// The group open on a phone, its newest message at the bottom, the keyboard up.
     /// `chat`: another conversation of the fixture's `scenario` (the group by default).
     private func open(
@@ -407,6 +417,50 @@ import UIKit
         // foot is what stands over the composer (the check below).
         if what != "video" { #expect(shows(screen, id)) }
         #expect(abs(screen.distanceFromEnd) < 0.5, "\(describe(screen))")
+    }
+
+    /// The closed Duo with its keyboard up: a sent video is taller than what is left of the chat, and
+    /// its × stays in sight and one tap away, never on the play sign. Whole on screen it is in the
+    /// picture's corner, and it goes with the upload (owner's lead, 2026-12-23).
+    @Test(arguments: [UIContentSizeCategory.large, .accessibilityExtraExtraExtraLarge], [0.5625, 0.3])
+    func theCancelOfASendStaysInSight(size: UIContentSizeCategory, aspect: Double) async throws {
+        var video = ChatMessage(
+            id: MessagesFixtureModel.id(80_001), sender: me, isOwn: true, text: "", date: MessagesFixtureModel.referenceNow, delivery: .sending)
+        video.media = [ChatMedia(id: "v/0", index: 0, kind: .video, aspect: aspect, durationSeconds: 22)]
+        let screen = try await open(history(20) + [video])
+        let controller = screen.controller, list = screen.list
+        screen.window.traitOverrides.preferredContentSizeCategory = size
+        screen.window.frame.size = CGSize(width: 390, height: 316)
+        controller.view.frame = screen.window.bounds
+        controller.view.layoutIfNeeded()
+        try await settle(screen) { $0.controller.view.traitCollection.preferredContentSizeCategory == size && $0.controller.rows.last?.id.message == video.id }
+        func media() throws -> ChatMediaView {
+            let cell = list.cellForItem(at: IndexPath(item: controller.rows.count - 1, section: 0)) as? ChatMessageCell
+            return try #require(cell?.mediaViewIfLoaded)
+        }
+        /// The ×, from the top of what shows of the chat.
+        func fromTop() throws -> CGFloat {
+            let view = try media()
+            return view.convert(view.cancelForTest, to: list).minY - list.bounds.minY
+        }
+        let picture = try media()
+        try #require(picture.convert(picture.bounds, to: list).minY < list.bounds.minY - 8, "its top is out of sight: \(describe(screen))")
+        #expect(abs(try fromTop() - 8) < 0.5)
+        #expect(picture.part(at: CGPoint(x: picture.cancelForTest.midX, y: picture.cancelForTest.midY)) == .cancel)
+        // Every place on the way down to the picture's top.
+        let end = list.contentOffset.y
+        let top = picture.convert(picture.bounds, to: list).minY
+        for offset in stride(from: end, through: top - 40, by: -7) {
+            list.contentOffset.y = offset
+            let view = try media(), disc = view.cancelForTest
+            let corner = view.convert(view.bounds, to: list).minY + 8 - list.bounds.minY
+            #expect(abs(try fromTop() - max(8, corner)) < 0.5, "at \(offset)")
+            #expect(disc.maxX + 10 <= view.bounds.midX - 22, "its target is never on the play sign")
+        }
+        #expect(try media().cancelForTest.minY == 8, "whole on screen, it is in the corner")
+        list.contentOffset.y = end
+        screen.model.change(video.id, in: conversation) { $0.delivery = .sent }
+        try await settle(screen) { _ in (try? media().cancelForTest.isNull) == true }
     }
 
     /// Send tapped while a video is still read, then the chat is left: nothing goes later by itself,

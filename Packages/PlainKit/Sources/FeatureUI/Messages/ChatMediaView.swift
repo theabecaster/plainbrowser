@@ -722,7 +722,9 @@ final class ChatMediaTile: UIView {
     private func ensurePlayPlate() -> UIView {
         if let playPlate { return playPlate }
         let plate = UIView()
-        plate.backgroundColor = UIColor.black.withAlphaComponent(0.38)
+        // The ×'s darkness: sent, received and picked videos have one play sign, and it stays in
+        // sight on a busy picture.
+        plate.backgroundColor = UIColor.black.withAlphaComponent(FixedChoices.messagesSendingCancelShade)
         plate.isUserInteractionEnabled = false
         let glyph = UIImageView()
         glyph.image = Self.playImage
@@ -831,6 +833,31 @@ final class ChatMediaTile: UIView {
         }
     }
 
+    /// The length stands at the leading foot (the tray, whose × is at the trailing corner).
+    private var lengthLeads = false
+    /// The play plate's side where it is not a share of the tile's (the tray).
+    private var plateSide: CGFloat?
+    /// A low tile of the tray: play at its leading end, clear of the ×, and no length (VoiceOver
+    /// still says it).
+    var isLow = false {
+        didSet { if isLow != oldValue { setNeedsLayout() } }
+    }
+
+    /// A photo or a video picked and not sent yet, in the composer's tray: its picture is handed
+    /// over. One still read has no play sign and no length.
+    func showPicked(_ draft: ChatAttachmentDraft, picture: UIImage?, radius: CGFloat) {
+        layer.cornerRadius = radius
+        lengthLeads = true
+        imageView.image = picture
+        guard draft.kind == .video, !draft.isReading else { return }
+        // One family with the × beside it: a size up.
+        plateSide = CGFloat(FixedChoices.messagesTrayPlay)
+        ensurePlayPlate().isHidden = false
+        let label = ensureDuration()
+        label.isHidden = false
+        label.text = draft.durationSeconds.map(MessagesWording.duration) ?? MessagesWording.video
+    }
+
     /// A symbol as the badge's text, in its font and color.
     private static func glyphText(_ symbol: String) -> NSAttributedString {
         let attachment = NSTextAttachment()
@@ -843,16 +870,19 @@ final class ChatMediaTile: UIView {
         super.layoutSubviews()
         imageView.frame = bounds
         if let playPlate, let playGlyph {
-            let plate = min(44, bounds.width * 0.36)
-            playPlate.frame = CGRect(x: bounds.midX - plate / 2, y: bounds.midY - plate / 2, width: plate, height: plate)
+            let plate = isLow ? CGFloat(FixedChoices.messagesTrayLowPlay) : plateSide ?? min(44, bounds.width * 0.36)
+            let start = effectiveUserInterfaceLayoutDirection == .leftToRight ? Spacing.s : bounds.maxX - Spacing.s - plate
+            playPlate.frame = CGRect(x: isLow ? start : bounds.midX - plate / 2, y: bounds.midY - plate / 2, width: plate, height: plate)
             playPlate.layer.cornerRadius = plate / 2
             playGlyph.frame = playPlate.bounds
             playGlyph.preferredSymbolConfiguration = GlyphSize.plate(diameter: Double(plate)).configuration
         }
         if let duration {
             duration.sizeToFit()
-            duration.frame.origin = CGPoint(x: bounds.maxX - duration.bounds.width - 8, y: bounds.maxY - duration.bounds.height - 8)
+            let atLeft = lengthLeads && effectiveUserInterfaceLayoutDirection == .leftToRight
+            duration.frame.origin = CGPoint(x: atLeft ? 8 : bounds.maxX - duration.bounds.width - 8, y: bounds.maxY - duration.bounds.height - 8)
             duration.layer.cornerRadius = duration.bounds.height / 2
+            duration.alpha = isLow ? 0 : 1
         }
         if let badge {
             badge.sizeToFit()
@@ -901,6 +931,8 @@ final class ChatMediaView: UIView {
     private let cancelGlyph = UIImageView(image: UIImage(glyph: .close))
     /// The file's icon is the × now.
     private var fileCancels = false
+    /// The top of what is in sight, in this view: above 0 where the header covers the picture's top.
+    private var sightTop: CGFloat = 0
 
     private(set) var layout: ChatMediaLayout?
     private(set) var message: ChatMessage?
@@ -953,6 +985,7 @@ final class ChatMediaView: UIView {
         _ message: ChatMessage, layout: ChatMediaLayout, fonts: ChatFonts, pictures: ChatMediaPictures, stackTop: Int, transfer: Double?
     ) {
         let sameMessage = self.message?.id == message.id
+        if !sameMessage { sightTop = 0 }
         let previous = sameMessage ? self.layout : nil
         let newTop = message.media.isEmpty ? 0 : stackTop % message.media.count
         // The same shapes as now: only the pictures and states change, so a move under way
@@ -1254,16 +1287,17 @@ final class ChatMediaView: UIView {
 
     // MARK: Transfers
 
-    /// A download shows the ring with its fraction (nil hides it). The user's own message on its way
-    /// shows only the × that cancels it: how far it is stands in the bar under it
+    /// A file, or the user's own photo loading again on this phone, shows the ring with its
+    /// fraction (nil hides it). What moves under a bar has none: the user's own message on its way,
+    /// which shows the × that cancels it, and someone's photos and videos
     /// (`ChatMessageCell.showSendingBar`).
     func setTransfer(_ fraction: Double?) {
         guard let message, let layout else { return }
         let uploading = message.isOwn && message.delivery == .sending
         let loading = message.media.contains { $0.state == .loading } || message.file?.state == .loading
-        let shows = loading && !uploading && fraction != nil
         let isFile = layout.style == .file
-        showCancel(uploading ? isFile ? .null : Self.cancelDisc(in: cancelAnchor) : nil, file: isFile)
+        let shows = loading && !uploading && fraction != nil && (isFile || message.isOwn)
+        showCancel(uploading ? isFile ? .null : cancelPlace : nil, file: isFile)
         ring.isHidden = isFile || !shows
         fileRing.isHidden = !isFile || !shows
         fileGlyph.isHidden = isFile && shows
@@ -1293,16 +1327,38 @@ final class ChatMediaView: UIView {
         if place != nil { bringSubviewToFront(cancelDisc) }
     }
 
+    /// The × keeps to the top of the part of its picture that is in sight: stopping an upload stays
+    /// one tap where the header covers the picture's top (owner's lead, 2026-12-23).
+    /// - Parameter top: the header's lower edge, in this view.
+    func keepCancelInSight(below top: CGFloat) {
+        let top = max(0, top)
+        guard sightTop != top else { return }
+        sightTop = top
+        guard !cancelDisc.isHidden else { return }
+        showCancel(cancelPlace, file: false)
+    }
+
     /// The picture whose corner has the ×: the top card, or the first of a grid.
     private var cancelAnchor: CGRect { layout?.tiles.first ?? CGRect(origin: .zero, size: layout?.size ?? .zero) }
 
+    private var cancelPlace: CGRect {
+        // A grid's pictures are cancelled together: the × goes down past the first of them.
+        let block = layout?.style == .grid ? CGRect(origin: .zero, size: layout?.size ?? .zero) : cancelAnchor
+        return Self.cancelDisc(in: cancelAnchor, within: block, sightTop: sightTop)
+    }
+
     /// The ×'s disc in the top left corner of `picture`; null where its 44 pt target would reach the
     /// middle, where a tap plays.
-    nonisolated static func cancelDisc(in picture: CGRect) -> CGRect {
+    /// Its picture's top out of sight (`sightTop`), it stands as far under that edge instead, down
+    /// to the foot of `block`: never over the play sign, which is beside its way down on any picture
+    /// of `messagesMediaMinWidth`.
+    nonisolated static func cancelDisc(in picture: CGRect, within block: CGRect? = nil, sightTop: CGFloat = 0) -> CGRect {
         let side = CGFloat(FixedChoices.messagesSendingCancel), inset = CGFloat(8)
-        let disc = CGRect(x: picture.minX + inset, y: picture.minY + inset, width: side, height: side)
+        var disc = CGRect(x: picture.minX + inset, y: picture.minY + inset, width: side, height: side)
         let middle = CGRect(x: picture.midX - 22, y: picture.midY - 22, width: 44, height: 44)
-        return target(of: disc).intersects(middle) ? .null : disc
+        if target(of: disc).intersects(middle) { return .null }
+        disc.origin.y = max(disc.minY, min(sightTop + inset, (block ?? picture).maxY - inset - side))
+        return disc
     }
 
     #if DEBUG

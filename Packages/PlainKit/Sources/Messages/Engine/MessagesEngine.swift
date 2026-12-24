@@ -667,6 +667,11 @@ actor MessagesEngine: MessagesBackend {
     private var bootCompleted = false
     private var bootTask: Task<Void, Never>?
     var active = false
+    /// The network costs nothing (`NetworkPath.isFree`): an open chat's large videos may load.
+    var networkIsFree = false
+    /// Goes up each time Plain leaves the screen: work that failed across a leaving was cut short
+    /// by iOS, not refused (`retryLater`).
+    var timesLeft = 0
     /// The gallery's background link finder is running (one pass per activation).
     var galleryLinksRunning = false
     /// The package mention finder's pass is under way (`findPackageMentionsInBackground`).
@@ -903,6 +908,7 @@ actor MessagesEngine: MessagesBackend {
             if let s = scope { yield &s.uploadTasks } else { var scratch: [Int64: Task<Void, Never>] = [:]; yield &scratch }
         }
     }
+    var openChatLoads: [Int64: ID16] { scope?.openChatLoads ?? [:] }
     var loadTasks: [Int64: (id: UUID, task: Task<Void, Never>)] {
         get { scope?.loadTasks ?? [:] }
         set { scope?.loadTasks = newValue }
@@ -3111,9 +3117,14 @@ actor MessagesEngine: MessagesBackend {
                     await markRead(conversationID: visible.uuidString)
                 }
                 startVisibleSignal()
+                // What iOS cut short while Plain was away goes on now, not at the ladder's next step.
+                kickTransfers()
+                await syncOpenChatLoads()
             }
         } else {
+            timesLeft += 1
             await withSession(orElse: ()) {
+                await syncOpenChatLoads()
                 // Before the stream goes: "stopped" to whoever sees this account typing.
                 await stopAllTyping()
                 streamTask?.cancel()

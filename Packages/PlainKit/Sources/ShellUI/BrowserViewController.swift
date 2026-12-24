@@ -74,6 +74,8 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     /// The page whose edge color the ground shows, watched for a change of it (`+VerticalBar`).
     var verticalBarPageColor: NSKeyValueObservation?
     weak var verticalBarPage: WKWebView?
+    /// The system's vertical bar itself, for its style in private (`updateVerticalBarStyle`).
+    weak var verticalBarContainer: UIView?
     /// The bottom-edge strip a hidden bar leaves behind (the home-indicator zone over the focused
     /// pane): a tap there brings the bar back. It takes touches only while the bar is hidden.
     let revealEdge = UIView()
@@ -716,6 +718,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
                 // disc behind the outline. In the overflow menu, the system's row.
                 let vertical = BarButton.forVerticalBar()
                 vertical.addAction(action, for: .primaryActionTriggered)
+                vertical.onJoiningWindow = { [weak self] in self?.updateVerticalBarStyle() }
                 item = UIBarButtonItem(customView: vertical)
                 item.menuRepresentation = action
             case .back, .forward:

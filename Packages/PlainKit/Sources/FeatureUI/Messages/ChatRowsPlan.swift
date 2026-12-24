@@ -74,10 +74,19 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
         var waiting: Set<UUID> = []
         /// Photos, videos and files still going up, covered ones too: what later messages wait for.
         var uploads: Set<UUID> = []
+        /// Someone's photos and videos that came while this screen shows: their bar's row stays
+        /// until the chat is next opened, so nothing moves when they are here.
+        var received: Set<UUID> = []
 
         mutating func note(_ bubble: ChatTimeline.Bubble) {
-            guard bubble.message.isOwn else { return }
             let id = bubble.message.id
+            guard bubble.message.isOwn else {
+                switch bubble.status {
+                case .receiving, .keptRow: received.insert(id)
+                default: break
+                }
+                return
+            }
             if ChatTimeline.uploads(bubble.message) { uploads.insert(id) }
             switch bubble.status {
             case .uploading: rows.insert(id)
@@ -94,6 +103,7 @@ nonisolated struct ChatRowsPlan: @unchecked Sendable {
             kept.remove(id)
             waiting.remove(id)
             uploads.remove(id)
+            received.remove(id)
         }
     }
 

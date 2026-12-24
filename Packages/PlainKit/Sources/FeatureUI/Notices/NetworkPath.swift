@@ -17,6 +17,9 @@ public final class NetworkPath {
     /// A path that may carry a request: online, or not known yet (no answer is not "offline").
     /// Read in a view's body, it is observed.
     public var isUsable: Bool { state == .online || state == .unknown }
+    /// Online where a large load costs nobody anything: not cellular, not a phone's hotspot (iOS
+    /// calls both expensive), not Low Data Mode.
+    public private(set) var isFree = false
     @ObservationIgnored private let monitor = NWPathMonitor()
     @ObservationIgnored private var waiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
 
@@ -25,12 +28,14 @@ public final class NetworkPath {
         monitor.pathUpdateHandler = { @Sendable [weak self] path in
             let state: State = path.status == .satisfied ? .online
                 : path.unsatisfiedReason == .cellularDenied ? .cellularOff : .offline
-            Task { @MainActor in self?.update(state) }
+            let free = path.status == .satisfied && !path.isExpensive && !path.isConstrained
+            Task { @MainActor in self?.update(state, free: free) }
         }
         monitor.start(queue: DispatchQueue(label: "Plain.path", qos: .utility))
     }
 
-    private func update(_ new: State) {
+    private func update(_ new: State, free: Bool) {
+        if isFree != free { isFree = free }
         guard state != new else { return }
         let back = new == .online && (state == .offline || state == .cellularOff)
         state = new

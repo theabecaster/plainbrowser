@@ -192,6 +192,7 @@
         "TabsTests",
         "ShortTitleCaptureTests",
         "GalleryFeelCaptureTests",
+        "SwitcherBarCaptureTests",
         "TabCloseCaptureTests",
         "TabCloseTests",
         "BarWhilePageSettlesTests",

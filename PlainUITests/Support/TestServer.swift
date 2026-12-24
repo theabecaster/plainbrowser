@@ -803,7 +803,6 @@ final class TestServer: @unchecked Sendable {
             let paragraphs = (1...40).map {
                 "<p>Paragraph \($0) of the article. Reading on a phone should feel calm: the text sets the pace, the "
                     + "margins give it room, and nothing moves unless you ask it to.</p>"
-                    + "<div role=\"img\" aria-label=\"Pinch area\" style=\"width:80%;height:160px;margin:12px auto;background:#E8EEF9\"></div>"
             }
             let leaves = path.hasSuffix("leaves")
                 ? "<script>let gone=0;addEventListener('touchstart',(e)=>{if(e.touches.length>1&&!gone++)setTimeout(()=>{location='http://127.0.0.1:\(port)/b'},3000)},{passive:true})</script>" : ""

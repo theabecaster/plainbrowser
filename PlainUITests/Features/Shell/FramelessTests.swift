@@ -214,12 +214,8 @@ final class FramelessTests: XCTestCase {
     }
 
     private func pinchForSummary(_ app: XCUIApplication) {
-        // One that is whole on the screen, clear of both ends.
-        let room = app.windows.firstMatch.frame.insetBy(dx: 0, dy: 50)
-        guard let area = app.webViews.images.matching(identifier: "Pinch area").allElementsBoundByIndex.first(where: { room.contains($0.frame) }) else {
-            return XCTFail("no block to pinch on screen")
-        }
-        area.pinch(withScale: 0.4, velocity: -1)
+        // The page is the whole window. On the iPhone Duo, XCUITest finds no place for a pinch on a part of a page.
+        app.windows.firstMatch.pinch(withScale: 0.4, velocity: -1)
         XCTAssertTrue(app.staticTexts["Summary"].waitFor(timeout: 4), "the pinch summarizes the page")
     }
 

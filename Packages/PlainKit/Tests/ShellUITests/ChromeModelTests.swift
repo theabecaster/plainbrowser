@@ -244,6 +244,14 @@ struct ChromeCollapseTests {
         #expect(collapse.progress == 0)
     }
 
+    @Test func aFlickReleasedAtTheTopCarriesTheBarOnlyWhenThePageCoastsOn() {
+        // The whole flick came in one go: the page has not moved yet, and coasts down from its top.
+        #expect(!ChromeCollapse.staysAtTop(offset: -118, top: -118, coastEnd: 514))
+        #expect(ChromeCollapse.staysAtTop(offset: -118, top: -118, coastEnd: -118))
+        #expect(ChromeCollapse.staysAtTop(offset: -160, top: -118, coastEnd: 200))
+        #expect(!ChromeCollapse.staysAtTop(offset: -60, top: -118, coastEnd: -60))
+    }
+
     @Test func settlesAtTheNearerEndUnlessFlicked() {
         var collapse = ChromeCollapse(distance: 50)
         collapse.scrolled(to: 100, top: 0, bottom: 1000)

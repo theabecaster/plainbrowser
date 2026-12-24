@@ -1,5 +1,6 @@
 import Foundation
 @testable import Messages
+import MessagesCore
 import Testing
 
 /// What shows on screen is read, and only that (owner, 2026-12-23: a chat opened many times

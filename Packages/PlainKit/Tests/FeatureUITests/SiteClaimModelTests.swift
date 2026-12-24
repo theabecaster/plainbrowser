@@ -88,9 +88,19 @@ import Testing
     /// What Send to Someone shares names no account.
     @Test func theMessageHoldsTheRecordAlone() {
         let claim = SiteClaimFixtures.claim(.pending, host: Self.host)
-        let text = SiteClaimWording.message(host: Self.host, record: claim.record!, by: nil)
+        let text = SiteClaimWording.message(host: Self.host, record: claim.record!, by: nil, language: "en")
         #expect(text.contains("Name: _plain (full name: _plain.nytimes.com)") && text.contains(claim.record!.value))
         #expect(text.hasSuffix("https://plainbrowser.com/site"))
+    }
+
+    /// Its last line opens the page in the app's language, where the page has it.
+    @Test(arguments: [("es", "/site?lang=es"), ("es-MX", "/site?lang=es"), ("en", "/site"), ("fr", "/site"), (nil, "/site")])
+    func theMessagesLinkFollowsTheAppsLanguage(language: String?, page: String) {
+        let claim = SiteClaimFixtures.claim(.pending, host: Self.host)
+        for end in [nil, Date(timeIntervalSince1970: 1_796_385_600)] {
+            let text = SiteClaimWording.message(host: Self.host, record: claim.record!, by: end, language: language)
+            #expect(text.components(separatedBy: "\n").last == "https://plainbrowser.com" + page)
+        }
     }
 
     /// A row of Sites says the name once: its second line never repeats it, while the claim's own

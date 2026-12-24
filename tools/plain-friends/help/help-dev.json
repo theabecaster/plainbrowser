@@ -16023,6 +16023,18 @@
    ]
   },
   {
+   "build": 2612240629,
+   "order": 2612240629,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "private-tabs",
+     "text": "The clock and battery are easy to read when Messages is open over a private tab."
+    }
+   ]
+  },
+  {
    "build": 0,
    "order": 0,
    "version": "1.1.0",

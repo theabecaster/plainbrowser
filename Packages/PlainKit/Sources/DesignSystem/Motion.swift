@@ -393,6 +393,10 @@ public enum Motion {
     /// material in `quick` and the page at once, which read as a cut. Reduce Motion keeps it: it
     /// is a crossfade already.
     public static let modeChangeDuration: TimeInterval = 0.35
+    /// How long the new mode's color lies on the field's glass (`AddressPill.coverWithMode`). While the
+    /// field moves or fades in, its glass draws the old tint and takes the new one in a single frame at
+    /// the end: 0.49 s after the change from the switcher (film, 2026-12-24), so a good margin over that.
+    public static let modeCoverHold: TimeInterval = 0.7
     /// `modeChangeDuration` as an ease in and out, for the chrome's material and the ground.
     public static let modeChange = Animation.easeInOut(duration: modeChangeDuration)
 

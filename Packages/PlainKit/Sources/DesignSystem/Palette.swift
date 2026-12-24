@@ -84,6 +84,10 @@ public enum Palette {
         light: UIColor(rgb: 0xFFFFFF, alpha: 0.35), dark: UIColor(rgb: 0x16344A, alpha: 0.45)
     )
 
+    /// The search field's glass (`glassTint`) as it looks on the sheet, without the glass: stands in
+    /// for it while the glass changes mode (`AddressPill.coverWithMode`).
+    public static let fieldOnSheet = UIColor(light: UIColor(rgb: 0xFCF4E2), dark: UIColor(rgb: 0x092031))
+
     // MARK: Private browsing: Pine
 
     // Private reads at a glance by three things that are not colour alone: the chrome turns to

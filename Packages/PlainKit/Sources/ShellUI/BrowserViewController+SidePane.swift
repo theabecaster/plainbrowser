@@ -525,6 +525,7 @@ extension BrowserViewController {
             controller.show(sidePaneUI.section)
         }
         controller.view.isHidden = false
+        updateSidePaneStatusGround()
         if let span = sidePaneUI.divider?.activeSpan, sidePaneUI.dragColumn != nil {
             // The divider is moving: the pane is a card as wide as the pages, laid out once and slid
             // into the column by a transform (`SidePaneDividerController.apply`); its header and
@@ -569,9 +570,9 @@ extension BrowserViewController {
     /// room beside them holds the whole header, else under them. `moving`: the divider is moving,
     /// and a header under the items stays there until the rest.
     func sidePaneHeaderPlacement(
-        column: CGRect, layout: DuoLayout, pane: SidePaneController, moving: Bool = false
+        column: CGRect, layout: DuoLayout, pane: SidePaneController, moving: Bool = false, laneEnd: CGFloat? = nil
     ) -> SidePaneHeaderPlacement {
-        let laneEnd = sidePaneUI.slideLane?.to.upperBound ?? (duo.laneLeading.constant + duo.laneWidth.constant)
+        let laneEnd = laneEnd ?? sidePaneUI.slideLane?.to.upperBound ?? (duo.laneLeading.constant + duo.laneWidth.constant)
         return SidePaneHeaderPlacement.make(
             geometry: makeTopGeometry(stripHeight: 0), shown: sidePaneScreenRect(column),
             barOverColumn: layout.chromeOnTop && laneEnd > column.minX + 1, rightToLeft: sidePaneDirection < 0,
@@ -586,6 +587,15 @@ extension BrowserViewController {
         guard let corner = makeTopGeometry(stripHeight: 0).corner else { return false }
         let shown = sidePaneScreenRect(column)
         return corner.maxX > shown.minX && corner.minX < shown.maxX
+    }
+
+    /// An iPad's status bar runs over the page's end and the pane's, in one color. In private it is light on
+    /// Pine, so Pine runs on across the pane's top (left to the system, which reads each end's ground, the
+    /// clock often turned black on Pine). The Duo's stands whole over one of the two.
+    func updateSidePaneStatusGround() {
+        guard let pane = sidePaneUI.controller else { return }
+        let shows = pill.isPrivateTint && duo.topGeometry != nil && makeTopGeometry(stripHeight: 0).corner == nil
+        pane.setStatusGround(height: view.safeAreaInsets.top, shown: shows)
     }
 
     /// The clock and battery over the pane's paper take the system's style (dark on Paper in light
@@ -880,6 +890,13 @@ extension BrowserViewController {
                         // Bounds and center, not frame: the slide's transform is already set.
                         controller.view.bounds = CGRect(x: 0, y: 0, width: column.width, height: view.bounds.height)
                         controller.view.center = CGPoint(x: column.midX, y: view.bounds.midY)
+                        // Its header, and in private the Pine over it, are in place from the first frame:
+                        // in a pane that was never open they came down from its top edge during the slide.
+                        updateSidePaneStatusGround()
+                        let layout = DuoLayout(layoutInput())
+                        controller.setHeaderPlacement(sidePaneHeaderPlacement(
+                            column: column, layout: layout, pane: controller, laneEnd: layout.chromeLane.upperBound
+                        ))
                         controller.view.layoutIfNeeded()
                     }
                 }

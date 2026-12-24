@@ -53,6 +53,7 @@ enum SoundtrackTrace {
     private static let queue = DispatchQueue(label: "plain.soundtrack.trace", qos: .utility)
     private static let start = ContinuousClock.now
     nonisolated(unsafe) private static var handle: FileHandle?
+    nonisolated(unsafe) private static var size: UInt64 = 0
     private static let sizeLimit: UInt64 = 256 * 1024
 
     static var url: URL { FileManager.default.temporaryDirectory.appending(path: "PlainSoundtrackTrace.log") }
@@ -70,13 +71,29 @@ enum SoundtrackTrace {
             if handle == nil {
                 if !FileManager.default.fileExists(atPath: url.path()) { FileManager.default.createFile(atPath: url.path(), contents: nil) }
                 handle = try? FileHandle(forWritingTo: url)
-                if let size = try? handle?.seekToEnd(), size > sizeLimit { try? handle?.truncate(atOffset: 0) }
-                handle?.write(Data("== trace \(Date().formatted(.iso8601)) pid \(ProcessInfo.processInfo.processIdentifier)\n".utf8))
+                size = (try? handle?.seekToEnd()) ?? 0
+                write("== trace \(Date().formatted(.iso8601)) pid \(ProcessInfo.processInfo.processIdentifier)\n")
             }
-            handle?.write(Data("\(ms) \(text)\n".utf8))
+            write("\(ms) \(text)\n")
         }
         #endif
     }
+
+    #if DEBUG
+    /// On `queue`. A full log starts again from nothing.
+    private static func write(_ line: String) {
+        let data = Data(line.utf8)
+        if size + UInt64(data.count) > sizeLimit {
+            try? handle?.truncate(atOffset: 0)
+            size = 0
+        }
+        handle?.write(data)
+        size += UInt64(data.count)
+    }
+    #endif
+
+    /// An error as the log names it: never its text.
+    static func code(_ error: any Error) -> String { "\((error as NSError).domain) \((error as NSError).code)" }
 }
 
 /// Where a touch is scheduled against the sound it belongs to.

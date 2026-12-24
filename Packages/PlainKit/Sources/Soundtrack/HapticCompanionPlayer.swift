@@ -188,12 +188,12 @@ final class CoreHapticsOutput: HapticOutput {
             OwnAudioChanges.mark("haptic engine start")
             engine.start { [log] error in
                 Signposts.signposter.endInterval(Signposts.introHapticsStart, interval)
-                log?(error.map { "engine start failed: \($0.localizedDescription)" } ?? "engine started \(generation)")
+                log?(error.map { "engine start failed: \(SoundtrackTrace.code($0))" } ?? "engine started \(generation)")
                 report(error == nil ? .started(generation) : .failed(generation))
             }
         } catch {
             Signposts.signposter.endInterval(Signposts.introHapticsStart, interval)
-            log?("engine failed: \(error.localizedDescription)")
+            log?("engine failed: \(SoundtrackTrace.code(error))")
             report(.failed(generation))
         }
     }
@@ -249,7 +249,7 @@ final class CoreHapticsOutput: HapticOutput {
             log?("play \(segment.kind.rawValue) \(segment.scene) touches \(pattern.touches.count) lead \(lead) ms muted \(muted) main \(Thread.isMainThread)")
             return true
         } catch {
-            log?("play failed: \(error.localizedDescription)")
+            log?("play failed: \(SoundtrackTrace.code(error))")
             return false
         }
     }

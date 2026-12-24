@@ -86,6 +86,8 @@ actor SoundtrackPlayer {
         /// Read beat 0's place from the audio engine's clock again (after the first buffer, then
         /// once a loop).
         case anchorCheck(generation: Int)
+        /// Look whether the engine still runs, on the poll's beat, from its start.
+        case engineCheck(generation: Int)
         /// VoiceOver turned on or off (and its state at each run's start): the music sits
         /// under speech while it runs. A level only: it never starts or stops a run.
         case voiceOver(Bool)
@@ -194,10 +196,12 @@ actor SoundtrackPlayer {
             case .mediaServicesWereReset:
                 mediaServicesWereReset()
             case let .routeChanged(back):
-                if back { handle(.routeBack) }
+                if back { outputCameBack() }
                 latencyMayHaveChanged()
             case let .anchorCheck(generation):
                 checkAnchor(generation)
+            case let .engineCheck(generation):
+                checkEngine(generation)
             case let .voiceOver(running):
                 voiceOver(running)
             }
@@ -216,9 +220,10 @@ actor SoundtrackPlayer {
             audibility = now
             onAudibility(now)
         }
-        // Silent for something that can end without a word to Plain: ask now and then.
+        // Silent for something that can end without a word to Plain: ask now and then. An
+        // interruption is not one: only iOS, or Plain active or in front again, says that it is over.
         switch now {
-        case .silent(.otherAudio), .silent(.pageAudio), .silent(.interrupted): scheduleRecheck(after: FixedChoices.soundtrackOtherAudioPoll)
+        case .silent(.otherAudio), .silent(.pageAudio): scheduleRecheck(after: FixedChoices.soundtrackOtherAudioPoll)
         case .silent(.failed) where rules.awaitsRetry: scheduleRecheck(after: FixedChoices.soundtrackOtherAudioPoll)
         default: break
         }
@@ -227,16 +232,30 @@ actor SoundtrackPlayer {
     /// Asks each thing that keeps the run silent whether it still does. The user's own audio
     /// first: nothing below may start the sound over it.
     private func look() {
+        guard case .live = rules.phase else { return }
         handle(.otherAudio(otherAudioIsPlaying))
         if rules.conditions.pageAudio, !pageHoldsSession {
             forgetSession()
             handle(.pageAudioEnded)
         }
-        let conditions = rules.conditions
-        if conditions.interrupted, conditions.foreground, conditions.active, !conditions.otherAudio, !conditions.pageAudio, interruptionIsOver {
-            handle(.interrupted(false))
-        }
         if rules.awaitsRetry { handle(.retry) }
+    }
+
+    /// Another output came after the headphones went: the music returns only to something that is not
+    /// the bare speaker, and only once what else sounds was asked about again.
+    private func outputCameBack() {
+        guard rules.conditions.routeLost, !isOnBareSpeaker else { return }
+        handle(.otherAudio(otherAudioIsPlaying))
+        if pageHoldsSession { handle(.pageAudioBegan) }
+        handle(.routeBack)
+    }
+
+    private var isOnBareSpeaker: Bool {
+        #if os(iOS)
+        AVAudioSession.sharedInstance().currentRoute.outputs.allSatisfy { [.builtInSpeaker, .builtInReceiver].contains($0.portType) }
+        #else
+        false
+        #endif
     }
 
     // MARK: The user's own audio
@@ -381,6 +400,7 @@ actor SoundtrackPlayer {
         hub.send(.started(timeline))
         hub.send(.scene(generation: generation, scene: cue.scene, atBeat: 0))
         if ducked { hub.send(.ducked(generation: generation, true)) }
+        if graph != nil { watchEngine(generation) }
         tick()
     }
 
@@ -628,28 +648,6 @@ actor SoundtrackPlayer {
         #endif
     }
 
-    /// The system took the session and may not say that it is free again. The answer is the
-    /// session's own: it refuses to be active while a call or an alarm has it. Mixed with others,
-    /// so asking never stops anyone's audio.
-    private var interruptionIsOver: Bool {
-        #if os(iOS)
-        let session = AVAudioSession.sharedInstance()
-        guard !pageHoldsSession, !session.secondaryAudioShouldBeSilencedHint else { return false }
-        forgetSession()
-        do {
-            try takeSession()
-            OwnAudioChanges.mark("session active again")
-            try session.setActive(true)
-            return true
-        } catch {
-            SoundtrackTrace.log("still interrupted: \(error.localizedDescription)")
-            return false
-        }
-        #else
-        return true
-        #endif
-    }
-
     /// Playback mixed with others, always (owner, 2026-12-05: the ringer does not matter): heard
     /// whether the ringer is on or off, mixed with the user's audio, never interrupting or ducking
     /// it. Starting the engine activates the session. Plain never deactivates it and never puts
@@ -715,11 +713,6 @@ actor SoundtrackPlayer {
     /// in a loop's time, so nothing accumulates.
     private func checkAnchor(_ generation: Int) {
         guard var transport, transport.generation == generation, let graph = transport.graph else { return }
-        // Stopped without a word: rebuilt, as for a new route.
-        guard graph.isRunning else {
-            SoundtrackTrace.log("the engine had stopped by itself")
-            return handle(.configurationChanged(generation: generation))
-        }
         if let actual = graph.hostTime(ofFrame: 0) {
             let difference = HostClock.seconds(forTicks: actual) - HostClock.seconds(forTicks: transport.timeline.beatZeroHostTime)
             SoundtrackTrace.log(String(format: "anchor: beat 0 rendered %.2f ms from the timeline", difference * 1000))
@@ -733,6 +726,24 @@ actor SoundtrackPlayer {
         Task { [inbox] in
             try? await Task.sleep(for: .seconds(loop))
             inbox.yield(.anchorCheck(generation: generation))
+        }
+    }
+
+    /// An engine that stopped without a word, before its first buffer or after, has failed: tried
+    /// again as often as any failure.
+    private func checkEngine(_ generation: Int) {
+        guard let transport, transport.generation == generation, let graph = transport.graph else { return }
+        guard graph.isRunning else {
+            SoundtrackTrace.log("the engine had stopped by itself")
+            return handle(.failed(generation: generation))
+        }
+        watchEngine(generation)
+    }
+
+    private func watchEngine(_ generation: Int) {
+        Task { [inbox] in
+            try? await Task.sleep(for: .seconds(FixedChoices.soundtrackOtherAudioPoll))
+            inbox.yield(.engineCheck(generation: generation))
         }
     }
 

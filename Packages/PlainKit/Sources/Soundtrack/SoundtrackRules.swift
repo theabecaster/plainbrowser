@@ -96,8 +96,7 @@ struct SoundtrackRules: Sendable {
         var interrupted = false
         /// The music glyph's choice.
         var music = SoundtrackMusic.on
-        // Each holds until what set it is over; nothing silences a run for good but its end, a
-        // broken file, or headphones that never come back.
+        // Each holds until what set it is over.
         var otherAudio = false
         var routeLost = false
         var pageAudio = false

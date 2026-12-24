@@ -421,7 +421,22 @@ struct CompletenessTests {
             try await waitUntil("paused, round \(round)") { !tab.isPlayingMedia }
             #expect(!tab.isPlayingAudibly)
         }
+        // The same with a question still out: its late "playing" is about the player that has ended.
+        let slot = try #require(harness.pool.slot(for: tab))
+        _ = try await harness.evaluate("document.getElementById('a').play(); 0", in: tab)
+        try await waitUntil("playing, asked") { tab.isPlayingMedia }
+        await tab.refreshMediaState()
+        let asked = slot.mediaQuestion
+        _ = try await harness.evaluate("document.getElementById('a').pause(); 0", in: tab)
+        try await waitUntil("ended, unanswered") { slot.mediaQuestion != asked }
+        slot.receiveMediaAnswer(.playing, to: asked)
+        try await waitUntil("paused, asked") { !tab.isPlayingMedia }
+        #expect(!tab.isPlayingAudibly)
         #expect(began.withLock { $0 } == 0, "a muted player's pause was told as sound")
+        // One that is heard still says so.
+        _ = try await harness.evaluate("document.getElementById('a').muted = false; document.getElementById('a').play(); 0", in: tab)
+        try await waitUntil("heard") { tab.isPlayingAudibly }
+        #expect(began.withLock { $0 } == 1)
     }
 
     @Test func playingMediaIsReportedAndKeepsTheTabFromBeingDiscarded() async throws {

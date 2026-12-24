@@ -338,7 +338,7 @@ public enum FixedChoices {
     /// one the hint is not believed, and only whether another app plays is asked afterwards
     /// (owner's Duo, 2026-12-05: one tap on the glyph silenced the run for good).
     public static let soundtrackOwnChangeQuiet: Double = 1.0
-    /// While something keeps the run silent (the user's own audio, a page's sound, a call, a
+    /// While something keeps the run silent (the user's own audio, a page's sound, a
     /// failed engine), Plain asks this often whether it still does, so the music and both glyphs
     /// come back when it is over.
     public static let soundtrackOtherAudioPoll: Double = 2.0

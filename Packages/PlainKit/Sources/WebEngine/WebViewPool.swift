@@ -2789,13 +2789,14 @@ extension WebViewPool {
         /// Bumped whenever media state is reset (new document, crash, teardown), so a WebKit
         /// playback answer requested before it is dropped instead of overwriting the reset.
         private var mediaGeneration = 0
-        /// WebKit was asked since the last script report.
-        private var mediaAnswerIsCurrent = true
+        /// How many reports the page's scripts have made, and which of them WebKit's last answer
+        /// was asked after: an older answer is about the players before the report.
+        private var mediaReports = 0
+        private var mediaAnsweredReport = 0
 
         /// A frame's media script reported (`UserScripts.mediaSource`).
         func receiveMediaReport(frame id: String, playing: Bool, audible: Bool, pictureInPicture: Bool) {
-            // WebKit's last answer is about the players before this report.
-            mediaAnswerIsCurrent = false
+            mediaReports += 1
             if playing || pictureInPicture {
                 frameMedia[id] = (playing, audible, pictureInPicture)
             } else {
@@ -2908,7 +2909,7 @@ extension WebViewPool {
             // pauses or ends, the old answer still says "playing", and it told the app that a page
             // had begun to sound.
             let scriptsSeePlaying = frameMedia.values.contains { $0.playing }
-            let unseenPlayer = media == .playing && !scriptsSeePlaying && (mediaAnswerIsCurrent || tab.isPlayingAudibly)
+            let unseenPlayer = media == .playing && !scriptsSeePlaying && (mediaAnsweredReport == mediaReports || tab.isPlayingAudibly)
             let audible = frameMedia.values.contains { $0.audible } || unseenPlayer
             // The session is the page's from here: the intro's music, if any is still ringing, goes.
             if audible, !tab.isPlayingAudibly { NotificationCenter.default.post(name: PageAudio.began, object: nil) }
@@ -3074,13 +3075,21 @@ extension WebViewPool {
         /// A frozen process that never answers counts as not playing.
         func refreshMediaPlayback() async {
             let webView = self.webView
-            let generation = mediaGeneration
+            let asked = mediaQuestion
             let state = await withWebKitTimeout(fallback: WKMediaPlaybackState.none) { done in
                 webView.requestMediaPlaybackState(completionHandler: done)
             }
-            guard generation == mediaGeneration else { return }
+            receiveMediaAnswer(state, to: asked)
+        }
+
+        /// The moment a question to WebKit is about.
+        var mediaQuestion: (generation: Int, report: Int) { (mediaGeneration, mediaReports) }
+
+        /// WebKit's answer. One that a newer report has overtaken is dropped: that report asked again.
+        func receiveMediaAnswer(_ state: WKMediaPlaybackState, to asked: (generation: Int, report: Int)) {
+            guard asked == mediaQuestion else { return }
             media = state == .playing ? .playing : .idle
-            mediaAnswerIsCurrent = true
+            mediaAnsweredReport = asked.report
             publishMedia()
         }
 

@@ -21555,10 +21555,12 @@ neither came back until Done.
   soundtrack hands the audio to a sounding page, and that was for the rest of the run. Now only a fresh
   answer can turn a quiet page into a sounding one. Whether this was the owner's silence can't be
   proved after the fact.
-- **No silence is for good.** A page's sound, a call or an alarm, a failed engine and an engine that
-  stopped by itself are each asked about every 2 s (the last once a loop), as the user's own audio already
-  was; headphones that come back bring the music back. The user's own audio is asked about first, a page
-  that sounds is believed until it stops, and a call refuses the session.
+- **More silences end by themselves.** A page's sound is asked about every 2 s, as the user's own audio
+  already was, and is believed until it stops. A failed engine, or one that stopped by itself, is tried
+  again three times a run. Headphones that come back bring the music back, after asking about the rest.
+- **Where in doubt, silent.** A call or an alarm is over only when iOS says so or Plain is active or in
+  front again: activating the session proves nothing, since iOS allows it during a call. Staying silent is
+  a small loss; playing over a call is not.
 - **Failed and headphones pulled silence the haptics too**: they follow only what can be heard. A haptic
   engine lost in a call is tried again when the music returns.
 - **Plain Dev keeps a short log** of every silence and what it was decided from (intro-sound.md, "Device

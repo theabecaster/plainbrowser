@@ -328,12 +328,7 @@ extension BrowserViewController {
         buttonBar.setSidebarToggle(side, sidebarShown: shown)
         // The skinny bar's pill and field are compact too (owner, 2026-12-01).
         pill.setCompact(skinny)
-        let reserves = buttonBar.splitReserves(skinny: skinny)
-        let gap = ChromeGeometry.gap
-        let between = duo.top.pillBetweenButtons
-        guard between.count == 2 else { return }
-        if between[0].constant != reserves.leading + gap { between[0].constant = reserves.leading + gap }
-        if between[1].constant != -(reserves.trailing + gap) { between[1].constant = -(reserves.trailing + gap) }
+        arrangeTopBar()
     }
 
     /// The Private switch in the sidebar's footer: the other mode, as the switcher's other side

@@ -809,11 +809,15 @@ extension BrowserViewController {
         movePages(down: growth)
     }
 
-    /// Coming back from frameless with the page at its top: it comes down with the band, so its
-    /// first lines end under the bar and not behind it. `growth` is the band's this frame.
+    /// Frameless comes or goes with the page at its top: it moves with the band, so its first lines
+    /// end under the bar and not behind it, or at the screen's top. `growth` is the band's this frame.
     private func pushPageTop(by growth: CGFloat) {
-        guard growth > 0.01, framelessUI.returnsPageTop else { return }
-        movePages(down: growth)
+        guard framelessUI.movesPageTop else { return }
+        if growth > 0.01 { return movePages(down: growth) }
+        guard growth < -0.01, framelessUI.isOn, let page = pageScrollView, !page.isTracking else { return }
+        duo.top.isPushingPages = true
+        defer { duo.top.isPushingPages = false }
+        page.contentOffset.y = max(page.contentOffset.y, min(0, page.contentOffset.y - growth))
     }
 
     private func movePages(down growth: CGFloat) {

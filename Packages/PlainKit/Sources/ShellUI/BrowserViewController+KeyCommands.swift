@@ -142,6 +142,8 @@ extension BrowserViewController {
             default: return false
             }
         }
+        // Escape brings the bars back; without them it is the page's.
+        if shortcut == .dismiss, framelessUI.isOn { return true }
         // Rarely one to redo: the rules are not read for it.
         if shortcut == .redoTabChange, !gestureUI.closeUndo.canRedo { return false }
         let rules = currentRules()
@@ -267,6 +269,7 @@ extension BrowserViewController {
         case .history:
             showHistory(cause: .user)
         case .dismiss:
+            if framelessUI.isOn { return endFrameless(.escape) }
             // The open search sheet's Escape is its own (`searchKeyCommands`); here the overview.
             if isShowingGallery { tabsButtonTapped() }
             if isHidingItems { endHidingItems(keep: false) }

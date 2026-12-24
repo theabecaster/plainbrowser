@@ -33,6 +33,13 @@ public struct FramelessOrigin: Equatable, Sendable {
         return !isSecure && port == Self.defaultPort(isSecure: false) && other.port == Self.defaultPort(isSecure: true)
     }
 
+    /// The origin to hold on to once `url` has committed: a site that moved to https stays there, and
+    /// a page of it over http later is another site.
+    public func committed(_ url: URL?) -> FramelessOrigin {
+        guard !isSecure, covers(url), let other = FramelessOrigin(url), other.isSecure else { return self }
+        return other
+    }
+
     private static func defaultPort(isSecure: Bool) -> Int { isSecure ? 443 : 80 }
 }
 
@@ -99,6 +106,21 @@ public enum FramelessRules {
     public static func mayOffer(_ state: FramelessState) -> Bool {
         guard state.isBarAway, state.condition == .loaded, let origin = FramelessOrigin(state.url) else { return false }
         return ending(state, origin: origin) == nil
+    }
+
+    /// Whether the icon may come back by itself, over the bars, after Plain ended frameless for another
+    /// site or a field: once the page is ready, wherever the bar is.
+    public static func mayOfferAgain(_ state: FramelessState) -> Bool {
+        var state = state
+        state.isBarAway = true
+        return mayOffer(state)
+    }
+
+    /// Why a new layout of the window ends frameless; nil: it stays. A window that widens brings back
+    /// a saved split with the same bar.
+    public static func ending(keepsBarKind: Bool, showsSplit: Bool) -> FramelessEnd? {
+        if !keepsBarKind { return .barKind }
+        return showsSplit ? .panes : nil
     }
 
     /// Why frameless, begun on `origin`, must end now; nil: it stays. A load on the same site is no

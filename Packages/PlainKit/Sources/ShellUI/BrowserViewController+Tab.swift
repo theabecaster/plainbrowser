@@ -1014,7 +1014,7 @@ extension BrowserViewController {
             // The page went somewhere else under the reader: the article no longer belongs to it.
             closeReader(animated: true)
         }
-        if old == nil { framelessUI.offers.pageChanged() }
+        if old == nil { framelessTabChanged() }
         if old?.isLoading != new.isLoading {
             if new.isLoading {
                 framelessUI.offers.pageChanged()

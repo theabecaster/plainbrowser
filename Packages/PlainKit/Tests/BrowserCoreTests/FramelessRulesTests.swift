@@ -71,6 +71,31 @@ import Testing
         }
     }
 
+    /// The move to https counts once it has committed, and there is no way back from it.
+    @Test func anUpgradeNeverGoesBack() throws {
+        let plain = try #require(FramelessOrigin(url("http://site.example/")))
+        let secure = plain.committed(url("https://www.site.example/a"))
+        #expect(secure.covers(url("https://site.example/b")))
+        #expect(!secure.covers(url("http://site.example/")))
+        #expect(secure.committed(url("http://site.example/")) == secure)
+        #expect(plain.committed(url("http://site.example/b")) == plain)
+        #expect(plain.committed(url("https://other.example/")) == plain)
+    }
+
+    @Test func aLayoutWithASplitOrAnotherBarEndsIt() {
+        #expect(FramelessRules.ending(keepsBarKind: true, showsSplit: false) == nil)
+        #expect(FramelessRules.ending(keepsBarKind: true, showsSplit: true) == .panes)
+        #expect(FramelessRules.ending(keepsBarKind: false, showsSplit: false) == .barKind)
+    }
+
+    /// The icon comes back over the bars once the page is ready, not while it loads or is typed in.
+    @Test func offeredAgainOnceThePageIsReady() {
+        #expect(FramelessRules.mayOfferAgain(with { $0.isBarAway = false }))
+        #expect(!FramelessRules.mayOfferAgain(with { $0.condition = .loading }))
+        #expect(!FramelessRules.mayOfferAgain(with { $0.isPageFieldFocused = true }))
+        #expect(!FramelessRules.mayOfferAgain(with { $0.url = nil }))
+    }
+
     /// Under a top bar: a page of two screens, read as far past the band as hides the bottom bar.
     @Test func topBarAsksForReading() {
         let far = FixedChoices.chromeHideDistance

@@ -145,8 +145,10 @@ public final class WebViewPool {
     /// A field in one of the tab's frames took the keys (true) or lost them.
     public var onFieldFocus: ((Tab, Bool) -> Void)?
     /// The tab's page is about to be the one at `url`: its answer is in, after every redirect, or it
-    /// commits. Called before anything of it is drawn.
-    public var onPageArriving: ((Tab, URL?) -> Void)?
+    /// commits (true). Called before anything of it is drawn.
+    public var onPageArriving: ((Tab, URL?, Bool) -> Void)?
+    /// The process that draws the tab's page ended. Called before the pool loads the page again.
+    public var onPageLost: ((Tab) -> Void)?
     /// False without the web-browser entitlement (Plain Dev: Apple granted it to the TestFlight
     /// app's id only, 2026-12-02): pages then get `SignInScripts`' passkey fallback
     /// (`FixedChoices.passkeysEnabled`).

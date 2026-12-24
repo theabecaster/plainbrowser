@@ -184,7 +184,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
         if response.isForMainFrame, decision == .allow, let tab, let slot = pool?.slot(for: tab) {
             slot.pendingNavigationIsPDF = NavigationRules.isPDF(mimeType: response.response.mimeType)
         }
-        if response.isForMainFrame, decision == .allow, let tab { pool?.onPageArriving?(tab, response.response.url) }
+        if response.isForMainFrame, decision == .allow, let tab { pool?.onPageArriving?(tab, response.response.url, false) }
         switch decision {
         case .allow: decisionHandler(.allow)
         case .download:
@@ -249,7 +249,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         if isWarmUp(navigation) { return }
         signposter.webView(webView, didCommit: navigation)
-        if let tab { pool?.onPageArriving?(tab, webView.url) }
+        if let tab { pool?.onPageArriving?(tab, webView.url, true) }
         if let tab, let pool, let slot = pool.slot(for: tab) {
             // A page of the tab's is in: the warm-up page is gone, whether or not WebKit says so,
             // and the address the URL observer held back while it was (`about:blank`) is the tab's.
@@ -368,6 +368,7 @@ final class TabWebViewHandler: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard let tab else { return }
         signposter.webViewWebContentProcessDidTerminate(webView)
+        pool?.onPageLost?(tab)
         if let pool, let slot = pool.slot(for: tab), pool.stoppedFirstPageDied(slot) { return }
         // WebKit may report no end for a navigation its process died under.
         if let slot = pool?.slot(for: tab) { pool?.navigationLeftProvisional(slot, nil) }

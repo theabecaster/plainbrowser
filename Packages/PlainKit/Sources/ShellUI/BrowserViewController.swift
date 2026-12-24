@@ -450,8 +450,11 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         session.pool.onFieldFocus = { [weak self] tab, focused in
             if let self, tab === currentTab { framelessFieldFocus(focused) }
         }
-        session.pool.onPageArriving = { [weak self] tab, url in
-            if let self, tab === currentTab { framelessPageArriving(url) }
+        session.pool.onPageArriving = { [weak self] tab, url, committed in
+            if let self, tab === currentTab { framelessPageArriving(url, committed: committed) }
+        }
+        session.pool.onPageLost = { [weak self] tab in
+            if let self, tab === currentTab { framelessPageLost() }
         }
         session.pool.onMemoryWarning = { [weak self] in
             self?.tabsUI.previews = [:]
@@ -1916,6 +1919,12 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
         settleCollapse(at: ChromeRest.expanded.progress, animated: animated)
     }
 
+    /// Frameless begins with a bottom bar still out: the bar sinks away as it does for reading. A top
+    /// bar goes as one piece (`applyTopBand`).
+    func hideBarForFrameless() {
+        if !chromeOnTop { hideChrome("frameless") }
+    }
+
     /// The page rests within its scroll range, so an inset may change without cutting a bounce short.
     var isPageWithinItsRange: Bool {
         guard let scrollView = pageScrollView else { return true }
@@ -1935,6 +1944,7 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     func revealChrome(_ reason: ChromeRevealReason) {
         // Under a question of the page's, the bar is whole before the question shows.
         if framelessUI.isOn { return endFrameless(FramelessEnd(reason), animated: reason != .alert) }
+        if reason == .alert { completeFramelessReturn() }
         let resting = snap.isRunning ? snap.target : crossfadeTarget ?? collapse.progress
         guard resting > 0 else { return }
         Signposts.signposter.emitEvent(Signposts.toolbarReveal, "\(reason.rawValue, privacy: .public)")
@@ -1957,12 +1967,19 @@ public final class BrowserViewController: UIViewController, UITextFieldDelegate,
     @objc private func keyboardWillShow() {
         startHeldSheet()
         hideDarkPagesSuggestion()
-        guard !isEditingAddress else { return }
-        framelessFieldFocus(true)
+        guard !isEditingAddress, !keysAreInAnotherWindow else { return }
+        framelessKeyboard(isUp: true)
         revealChrome(.keyboard)
     }
 
-    @objc private func keyboardWillHide() { framelessFieldFocus(false) }
+    @objc private func keyboardWillHide() { framelessKeyboard(isUp: false) }
+
+    /// The keyboard's notices go to every window: this one is for a field in another of Plain's.
+    private var keysAreInAnotherWindow: Bool {
+        guard let scene = view.window?.windowScene, let holder = KeyFocusProbe.current() else { return false }
+        let window = (holder as? UIView)?.window ?? (holder as? UIViewController)?.viewIfLoaded?.window
+        return window?.windowScene.map { $0 !== scene } ?? false
+    }
 
     @objc private func assistiveTechChanged() {
         // `updateButtons` reads VoiceOver and Switch Control and brings a hidden bar back.

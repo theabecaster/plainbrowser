@@ -125,6 +125,11 @@ enum UserScripts {
             const el = e.composedPath ? e.composedPath()[0] : e.target;
             if (!el || el.nodeType !== 1) return false;
             if (el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
+            // A component that keeps its inside to itself (a closed shadow root) is all that shows of a
+            // field in it: it counts as one.
+            const component = el.tagName.includes('-');
+            const mayHold = /^(ARTICLE|ASIDE|BLOCKQUOTE|DIV|FOOTER|H[1-6]|HEADER|MAIN|NAV|P|SECTION|SPAN)$/.test(el.tagName);
+            if (!el.shadowRoot && (component || (mayHold && !el.hasAttribute('tabindex')))) return true;
             return el.tagName === 'INPUT'
               && !['button', 'submit', 'reset', 'image', 'checkbox', 'radio', 'range', 'color', 'file'].includes(el.type);
           };

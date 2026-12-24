@@ -2602,7 +2602,7 @@ bar above every page. Research: docs/research/inset-fill.md.
 ## Tab switcher UX audit fixes (2026-11-27)
 
 From docs/research/ux-audit.md, items 6, 10, 11, 12 (gallery part) and 25.
-- **The gallery bar re-centres** when More, Done or "+" leaves (one card; the regular list while
+- (Replaced 2026-12-23, "The switcher's bar stands still".) **The gallery bar re-centres** when More, Done or "+" leaves (one card; the regular list while
   a private tab shows). Lead's call over hide-in-place: the empty slot read as a misaligned bar.
   The change waits for a bar at rest (no scroll, lift or reorder under a finger): the leaving
   control fades (`Motion.quick`), then the rest glide to the centred row (`Motion.barGlide`,
@@ -4190,7 +4190,8 @@ Focus (its brand), Brave, and the gradient-violet look the owner calls AI slop. 
   capsules stay filled. Not taken: one symbol only (Browse for Me keeps its binoculars, Leave
   Private keeps `hand.raised.slash`, the phone's design); a smaller start screen (the phone's
   design, unchanged); the pale capsule on the outer screen's private page is the system's own
-  vertical bar, which Plain can't tint (its panel behind it is Night).
+  vertical bar, which Plain could not tint (its panel behind it is Night; dark since 2026-12-23,
+  private-side-capsule).
 - **Design review round 2: "Ship."** Taken: no hand on each strip tab (the strip lists one mode;
   the marks cost the titles their room), and a private tab's title off screen is white at 78%
   (`privateInactiveTitle`). Not taken: the start screen's sentence ("Plain keeps no history of
@@ -20590,9 +20591,8 @@ hidden, its constraints still on.
 - **The header's host shrinks to 80% before its front is cut** (`FixedChoices.pageSheetHostScale`):
   the popover's header cut "en.wikipedia.org" by a few points.
 - **The switcher's bar gives way in a fixed order** when it is wider than its room
-  (`GalleryBottomBar.Squeeze`): the counts go, Done becomes a check mark (still "Done" to VoiceOver
-  and on a long press), the glyphs close up, then the switch's words take a smaller size, and the
-  smallest on a phone zoomed to 320 pt.
+  (`GalleryBottomBar.Form`; changed 2026-12-23, "The switcher's bar stands still"): the counts go,
+  then the switch's words take a smaller size.
 - **A short name's 44 pt target in Site Comments takes no room**, so the gap to the age is the same
   after every name. The room above each comment stays: it is the name's touch target.
 - **Reading List keeps the eyeglasses**, as Read Later does: it is Safari's symbol for the list, and
@@ -20868,8 +20868,27 @@ and More, until the bar was next filled.
 - **Now the bar is given only the buttons that show** (`shownBarItems`, `applyToolbarItems`), and
   `isHidden` is not used.
 - **Not chosen:** a tint of Plain's own on the items. The system picks the ink that suits its glass
-  (black on the pale capsule of a private tab too), and a fixed color would lose that.
+  by day and by night, and a fixed color would lose that.
 - Test: `SideCapsuleColorTests`.
+
+## The Duo's side capsule is dark in private (2026-12-23, private-side-capsule)
+
+By day a private tab's column is Pine, and the system's capsule stood pale on it with black glyphs.
+
+- **Now the capsule is dark with light glyphs,** as the pill beside it and as it already was in the dark
+  app. It turns in the same step as the column (`setChromeLook`), and is regular while Messages fills
+  the window, whose paper covers the column.
+- **How: the bar's own view takes the dark style** (`updateVerticalBarStyle`). The toolbar's
+  `overrideUserInterfaceStyle` and all four of its appearances change nothing: the system draws the
+  vertical bar beside the toolbar. Plain's Messages button stands in the bar, so the bar is found above
+  it, with public API and no class name: the last view above the button that does not hold the page too.
+  A later iOS may build it otherwise. With no such view the capsule is pale again; a larger one would take
+  the dark style whole, so the closed Duo in private is looked at with each new iOS.
+- **Contrast** on the capsule's middle: white glyphs 7.2 to 7.4 to 1 (black on the pale one had 8.2). The
+  dimmed Back and Forward have 2.1 to 1, the system's own dimming, the same as in the dark app (2.9 before).
+- **Not chosen:** the dark style on the navigation controller with the page set back to the app's. It
+  works too, but every screen under it would have to follow the app's style by hand.
+- Test: `SideCapsuleColorTests`, a fold included.
 
 ## A chat on screen is read every time it opens (2026-12-23, unread-stuck)
 
@@ -20943,7 +20962,7 @@ would look good in it too"; then "all of these animations should get proper hapt
 - **The outline is never swapped.** A bar button whose image changed was rebuilt by the system and
   lost every second fast tap (2026-12-09), so the circle lies over it.
 - **In a private tab the top bars' circle is Pine's mint; the vertical bar's stays blue.** There it is
-  on only while Messages fills the window, on Paper, and the capsule is light with it.
+  on only while Messages fills the window, on Paper, and the capsule is the regular one there.
 - **A turn survives the bar.** The system's bar is ranked again as Messages opens and closes (its items
   go out and come back), which takes a view's animations away: the circle goes on from where it was.
 - **Messages' disc is its whole 44 pt target,** and its bubbles shrink to 0.8 as they turn on. They
@@ -21017,6 +21036,31 @@ Horizon's sideways turn for profiles.
   (`HapticCue`) stays with the splash and the intro: Apple documents no effect of that switch on it.
   Turned back, dropped or covered, the taps still ahead are cancelled; one the main thread is too late
   for is dropped.
+
+## The switcher's bar stands still (2026-12-23, switcher-bar-still)
+
+Private | Tabs moved sideways whenever More, "+" or Done came or went, because the row was centered
+again each time. Chosen by the lead from drawings of three layouts.
+
+- **Three pieces of glass, today's order:** More at the leading end, Private | Tabs on the bar's
+  middle, "+" and Done at the trailing end. Every control has one place in every state. One that is
+  left out goes with its glass, so no piece has a hole; "+" keeps its own place when Done is gone.
+- **Done is a check mark,** the system's symbol for it. As a word it left no room for the switch on
+  the middle of an iPhone 17. VoiceOver and a long press still say "Done".
+- **"+" stays on the right.** Beside More it would have left Done its word, and moved the most used
+  button of the bar away from the thumb.
+- **A count moves nothing.** Each side of the switch has room for two digits, whatever it shows. From
+  100 tabs a side is one digit wider.
+- **Less room:** the counts go first, then the words are smaller. Where the switch has no room on the
+  middle even so (Spanish on the narrowest phones, a phone zoomed to 320 pt), it stands beside the
+  middle, at one place in every state.
+- **The same on every screen.** The open Duo's and the iPad's switcher had the same moving row.
+- The three pieces are one glass container, drawn as one surface.
+- **The page moves first.** Three pieces of glass cost more to bring on screen than one: the opening
+  ended a frame later. The bar is clear as the zoom starts, so it is drawn from the page's first moved
+  frame on (`setControlsHeld`).
+- **8 pt between two pieces, at least,** and glyphs no larger than the page's bar draws them (21 pt).
+- Tests: `GalleryBarTextFitTests`; pictures of every state: `SwitcherBarCaptureTests`.
 
 ## The search field's border comes in from the finger (owner, 2026-12-22; field-focus-motion)
 

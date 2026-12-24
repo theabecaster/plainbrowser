@@ -246,6 +246,7 @@ public final class TabGalleryTransition {
         if !crossfades {
             // The cards hold still under the page: no scroll while it runs.
             gallery.setTransitionLock(true)
+            if start == .page { gallery.setControlsHeld(true) }
             holdLaterCards()
         }
 
@@ -612,6 +613,7 @@ public final class TabGalleryTransition {
         guard let shown = wasTracked ? wrapper.frame : wrapper.layer.presentation()?.frame else { return }
         if firstFrameState != nil, let startShown, Self.distance(shown, startShown) >= Self.firstMove {
             endFirstFrame()
+            gallery.setControlsHeld(false)
         }
         // A finger drives it: nothing more to watch until a spring runs (`watchSettle`). The link
         // keeps ticking (one layer read a frame) rather than pausing: a paused link never reaches
@@ -865,6 +867,7 @@ public final class TabGalleryTransition {
         held = []
         heldClip?.removeFromSuperview()
         heldClip = nil
+        gallery.setControlsHeld(false)
         gallery.setTransitionLock(false)
         gallery.setThumbnailHidden(for: nil)
         // In the same frame the page leaves: at the gallery it had grown the same edge.

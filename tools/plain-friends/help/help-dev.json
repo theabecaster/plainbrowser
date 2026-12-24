@@ -15943,6 +15943,18 @@
    ]
   },
   {
+   "build": 2612240040,
+   "order": 2612240040,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Changed",
+     "article": "private-tabs",
+     "text": "On the closed iPhone Duo, the buttons beside a private page are light on dark, like the address bar."
+    }
+   ]
+  },
+  {
    "build": 0,
    "order": 0,
    "version": "1.1.0",
@@ -15951,6 +15963,11 @@
      "kind": "New",
      "article": "messages",
      "text": "Tap a photo or video above the field to see or play it before you send it."
+    },
+    {
+     "kind": "Changed",
+     "article": "tab-switcher",
+     "text": "In the tab switcher, Private and Tabs stay in place when the buttons beside them come or go, and Done is a check mark."
     }
    ]
   }

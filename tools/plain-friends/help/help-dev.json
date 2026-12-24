@@ -15943,15 +15943,22 @@
    ]
   },
   {
-   "build": 0,
-   "order": 0,
+   "build": 2612240040,
+   "order": 2612240040,
    "version": "1.1.0",
    "lines": [
     {
      "kind": "Changed",
      "article": "private-tabs",
      "text": "On the closed iPhone Duo, the buttons beside a private page are light on dark, like the address bar."
-    },
+    }
+   ]
+  },
+  {
+   "build": 2612240051,
+   "order": 2612240052,
+   "version": "1.1.0",
+   "lines": [
     {
      "kind": "Changed",
      "article": "tab-switcher",

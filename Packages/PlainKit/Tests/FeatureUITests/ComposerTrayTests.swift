@@ -176,7 +176,7 @@ import UIKit
         #expect(!tile.isLow && tile.bounds.height == 112 && cross.bounds.size == CGSize(width: 44, height: 44))
         window.frame.size.height -= 380
         for _ in 0..<3 { controller.view.setNeedsLayout(); controller.view.layoutIfNeeded() }
-        #expect(tile.isLow && cross.bounds.height == tile.bounds.height)
+        #expect(tile.isLow && cross.bounds.height == tile.bounds.height, "low \(tile.isLow), tile \(tile.bounds), × \(cross.bounds), window \(window.bounds), view \(controller.view.bounds), header \(controller.header.frame), composer \(controller.composer.frame)")
     }
 
     /// Play and × stand on the same dark disc, Play's the larger, whatever the tile's size.

@@ -798,9 +798,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         composerWidth.priority = .defaultHigh
         // On a phone on its side with the keyboard up, the header and a tray leave the history no
         // room. A list is never less than nothing high, and a required top pushed the composer
-        // under the keyboard: the list gives way, and the field stays in sight.
+        // under the keyboard: the list gives way, and the field stays in sight. Well under required:
+        // at 999 the keyboard guide itself sometimes gave way instead (test `theFaceFollowsTheRoom`).
         let listTop = collectionView.topAnchor.constraint(equalTo: header.bottomAnchor)
-        listTop.priority = .required - 1
+        listTop.priority = .defaultHigh
         NSLayoutConstraint.activate([
             header.topAnchor.constraint(equalTo: view.topAnchor),
             header.leadingAnchor.constraint(equalTo: view.leadingAnchor),

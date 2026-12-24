@@ -1475,9 +1475,12 @@ extension MessagesEngine {
                 await config.sleep(FixedChoices.messagesWriteRetryDelay)
             }
             if installed == nil, s.live, let releaseStore = s.store, startStore.sameLease(releaseStore) {
-                let released = await releaseStore.attempt("messages.releaseLoad") { db -> Void in
-                    try db.execute(sql: "UPDATE attachment SET state = 0 WHERE id = ? AND state = 1 AND server_id = ?", arguments: [row, load.serverID])
-                }
+                // A task of its own: the store refuses the writes of a cancelled one.
+                let released = await Task {
+                    await releaseStore.attempt("messages.releaseLoad") { db -> Void in
+                        try db.execute(sql: "UPDATE attachment SET state = 0 WHERE id = ? AND state = 1 AND server_id = ?", arguments: [row, load.serverID])
+                    }
+                }.value
                 if released != nil { wakeTransfers(at: nowMs + UInt64(FixedChoices.messagesWriteRetryDelay * 1000)) }
             }
             // Unsent or deleted while it came, or failed to install: clean up only the staging file.
@@ -1505,9 +1508,13 @@ extension MessagesEngine {
         }
         func releaseClaim() async {
             guard s.live, let releaseStore = s.store, startStore.sameLease(releaseStore) else { return }
-            await releaseStore.attempt("messages.cancelLoad") { db -> Void in
-                try db.execute(sql: "UPDATE attachment SET state = 0 WHERE id = ? AND state = 1 AND server_id = ?", arguments: [row, load.serverID])
-            }
+            // A task of its own: the store refuses the writes of a cancelled one, and the item would
+            // stand as loading, and never load, until the next launch.
+            _ = await Task {
+                await releaseStore.attempt("messages.cancelLoad") { db -> Void in
+                    try db.execute(sql: "UPDATE attachment SET state = 0 WHERE id = ? AND state = 1 AND server_id = ?", arguments: [row, load.serverID])
+                }
+            }.value
             if s.live {
                 emitTransfer(conversation: conversation, message: messageID, nil)
                 emit(.messagesChanged(conversationID: conversation))
@@ -1570,6 +1577,9 @@ extension MessagesEngine {
                 return
             }
             await finish(state: .stored, stagedFile: staged, file: name)
+        } catch _ where Task.isCancelled {
+            // Stopped (its chat was left): whatever error that came as, it says nothing of the item.
+            await releaseClaim()
         } catch BucketError.transient {
             await failLoad(row, load.attempts, auto: load.auto, finish: finish)
         } catch BucketError.expired {
@@ -1588,16 +1598,6 @@ extension MessagesEngine {
             // A wrong length, hash or chunk: refused whole, and never asked for again.
             await finish(state: .failed)
         } catch {
-            if Task.isCancelled {
-                if s.live, let cancelStore = s.store, startStore.sameLease(cancelStore) {
-                    await cancelStore.attempt("messages.cancelLoad") { db -> Void in try db.execute(sql: "UPDATE attachment SET state = 0 WHERE id = ? AND state = 1", arguments: [row]) }
-                }
-                if s.live {
-                    emitTransfer(conversation: conversation, message: messageID, nil)
-                    emit(.messagesChanged(conversationID: conversation))
-                }
-                return
-            }
             guard s.live else { return }
             await failLoad(row, load.attempts, auto: load.auto, finish: finish)
         }

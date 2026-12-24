@@ -15929,6 +15929,18 @@
      "text": "The colored border runs out from your finger as search opens, slow enough to see."
     }
    ]
+  },
+  {
+   "build": 0,
+   "order": 0,
+   "version": "1.1.0",
+   "lines": [
+    {
+     "kind": "Fixed",
+     "article": "fix-page-wont-load",
+     "text": "Stop always ends a load, also when the page on its way has crashed. What you typed on the page you were on stays."
+    }
+   ]
   }
  ]
 }

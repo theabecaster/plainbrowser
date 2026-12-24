@@ -354,6 +354,7 @@ public final class Tab: Identifiable {
         pool?.endAppLinkWait(of: self)
         pool?.dropAskedLoad(in: self)
         pool?.existingWebView(for: self)?.stopLoading()
+        pool?.stopAsked(in: self)
     }
 
     /// The page menu's "Request Desktop/Mobile Site". Remembered for the site and applied by

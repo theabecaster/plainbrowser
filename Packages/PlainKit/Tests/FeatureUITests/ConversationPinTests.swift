@@ -58,6 +58,16 @@ import UIKit
         )
     }
 
+    /// A tap on a video that loads by itself asks for it: it is the person's own from then on, and
+    /// goes on when they leave the chat (`MessagesEngine.loadAttachment`).
+    @Test func aTapOnALoadingVideoAsksForIt() async throws {
+        var video = incoming(1, text: "")
+        video.media = [ChatMedia(id: "v/0", index: 0, kind: .video, aspect: 0.5625, durationSeconds: 60, state: .loading)]
+        let screen = try await open(history(6) + [video])
+        screen.controller.tappedMedia(.item(0), of: video, cell: ChatMessageCell(frame: .zero))
+        #expect(screen.model.loadsForTests == [video.id])
+    }
+
     /// The group open on a phone, its newest message at the bottom, the keyboard up.
     /// `chat`: another conversation of the fixture's `scenario` (the group by default).
     private func open(

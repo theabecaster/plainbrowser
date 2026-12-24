@@ -5263,7 +5263,7 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         measure(shownMessages(), width: columnWidth)
     }
 
-    private func tappedMedia(_ part: ChatMediaView.Part, of message: ChatMessage, cell: ChatMessageCell) {
+    func tappedMedia(_ part: ChatMediaView.Part, of message: ChatMessage, cell: ChatMessageCell) {
         switch part {
         case .cancel:
             cancelUpload(message.id)
@@ -5304,8 +5304,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
             case .ready:
                 openViewer(message: message, index: index)
             case .loading:
-                // Its ring shows the way; it opens once here.
+                // Its bar shows the way; it opens once here. One that loads by itself is the
+                // person's own from now on: leaving the chat no longer stops it.
                 openWhenHere = (message.id, index, true)
+                model.load(message.id, item: index, in: conversationID)
             }
         case .none:
             break

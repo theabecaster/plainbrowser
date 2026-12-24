@@ -21061,6 +21061,10 @@ effect needs to work the same in private tabs too".
 - **Two pictures, no filters.** `StartReliefArt` draws a part's shade and its light once, off the main
   thread, from the resting copy the tab card already uses. `StartRelief` moves only opacity, on the render
   server. The pictures go on a memory warning and in the background, and are made again at idle.
+- **After a start the keyboard comes first.** Idle work that holds the main thread waits until the splash
+  has asked for the keyboard (`onceSplashIsGone`), and the relief's pictures wait until it is up, or a
+  second after the splash where none comes (`FixedChoices.launchReliefDelay`). They are kept in memory only
+  and made at low priority. A new tab in that first moment opens with the plain motion.
 - **Where it does not play** (Reduce Motion, VoiceOver for a new tab's wait, Low Power Mode, a hot phone,
   Increase Contrast, Reduce Transparency, accessibility text sizes, the default-browser card, a spun mark,
   pictures not ready) today's motion plays, whole and with no delay. It never changes halfway.

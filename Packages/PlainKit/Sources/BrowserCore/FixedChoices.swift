@@ -158,6 +158,10 @@ public enum FixedChoices {
     /// for, so at 0.6 it started rising ~0.2 s after the dive had cleared, a beat late (captures,
     /// 2026-12-07). Asked for at 0.45, it comes up as the dive's last edge leaves the screen.
     public static let splashKeyboardAt: TimeInterval = 0.45
+    /// The start screen's relief pictures are made once the launch's keyboard is up, or this long after
+    /// it was asked for where none comes (a hardware keyboard): the splash goes 0.3 s after the asking,
+    /// so a second after the splash. A new tab before that opens with the plain motion.
+    public static let launchReliefDelay: TimeInterval = 1.3
     /// The status bar turns from the icon field's text color to the app's this far into the dive,
     /// as the opening's edge passes the top of the screen (captures, 2026-12-07: the hole covers
     /// the status bar from about two thirds of the dive). Left to the splash window's removal,

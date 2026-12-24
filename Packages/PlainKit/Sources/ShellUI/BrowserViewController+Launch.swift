@@ -56,6 +56,11 @@ final class LaunchUIState {
     var keyboardHolds: Set<LaunchKeyboardHold> = []
     /// The field's keyboard bar items while the keyboard is held (`holdLaunchKeyboard`).
     var heldBarGroups: (leading: [UIBarButtonItemGroup], trailing: [UIBarButtonItemGroup])?
+    /// The start screen's relief pictures wait for the launch's keyboard (`letImprintsIn`).
+    var imprintsWait = false
+    /// Someone asked for them meanwhile.
+    var imprintsAsked = false
+    var keyboardShown: NSObjectProtocol?
 }
 
 /// What holds the launch search's keyboard down (`holdLaunchKeyboard`).
@@ -92,6 +97,7 @@ extension BrowserViewController {
     public func holdLaunchKeyboard(_ hold: LaunchKeyboardHold = .splash) {
         let first = launchUI.keyboardHolds.isEmpty
         launchUI.keyboardHolds.insert(hold)
+        if hold == .splash { launchUI.imprintsWait = true }
         if hold == .updateIntro { Signposts.signposter.emitEvent(Signposts.updateIntroHold) }
         guard first else { return }
         pill.textField.inputView = UIView()
@@ -120,7 +126,9 @@ extension BrowserViewController {
     /// keyboard rises if the field still has focus and `reload` asks for it (a command's page
     /// opening asks not to). Releasing a hold that is not held does nothing.
     public func releaseLaunchKeyboard(_ hold: LaunchKeyboardHold = .splash, reload: Bool = true) {
-        guard launchUI.keyboardHolds.remove(hold) != nil, launchUI.keyboardHolds.isEmpty else { return }
+        guard launchUI.keyboardHolds.remove(hold) != nil else { return }
+        if hold == .splash { letImprintsInAfterKeyboard() }
+        guard launchUI.keyboardHolds.isEmpty else { return }
         pill.textField.inputView = nil
         if let groups = launchUI.heldBarGroups {
             pill.textField.inputAssistantItem.leadingBarButtonGroups = groups.leading
@@ -130,6 +138,26 @@ extension BrowserViewController {
         if reload { pill.textField.reloadInputViews() }
         // The field is in sight from now on.
         noteDefaultAskInSight()
+    }
+
+    /// The keyboard of the launch comes first; the relief's pictures are made once it is up. Never on
+    /// the notification alone: with a hardware keyboard none comes.
+    private func letImprintsInAfterKeyboard() {
+        launchUI.keyboardShown = NotificationCenter.default.addObserver(
+            forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.letImprintsIn() }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.launchReliefDelay) { [weak self] in self?.letImprintsIn() }
+    }
+
+    private func letImprintsIn() {
+        guard launchUI.imprintsWait else { return }
+        launchUI.imprintsWait = false
+        if let shown = launchUI.keyboardShown { NotificationCenter.default.removeObserver(shown) }
+        launchUI.keyboardShown = nil
+        if launchUI.imprintsAsked { prepareImprints() }
+        launchUI.imprintsAsked = false
     }
 
     // MARK: Update intros (docs/research/update-intro.md §3.4, §3.5)

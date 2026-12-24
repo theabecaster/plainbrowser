@@ -18355,8 +18355,9 @@ is what shows until the pictures for exactly this card are ready.
   indices, with the same descriptors and calls as before; the card uses it too, and its pipelines go
   in the same binary-archive cache (kind "card"). The paper light (the dive's Lambert light, flat
   paper exactly 1) is one snippet the dive's shader and the card's both interpolate. The splash's two
-  shader sources are byte for byte what they were (a test pins their SHA-256), so its archives, look
-  and cost do not change.
+  shader sources are pinned by a test (their SHA-256), so its archives, look and cost change only on
+  purpose. Sharing them changed no byte; on 2026-12-23 the dive's took the paper's grain ("Launch
+  splash: out of the paper"), and the card's own source did not change.
 - **The pictures.** The front without its sheen (BGRA), its ink's coverage (R8, what lies over the
   sheen), the sheen's gradient as one row, the back (BGRA), and each face's drop shadow alone (R8,
   with mips): 9.4 MB at 3x on a 354 pt card, plus the layer's two drawables while the Passport is

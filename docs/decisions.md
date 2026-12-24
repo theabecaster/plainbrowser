@@ -3061,7 +3061,8 @@ Leave the start-up animation playing as it does now; don't force it anywhere." N
   every launch and every gesture. This is the intro's haptic music's territory: once per install,
   on a figure no generator can play. It follows the music's rules exactly: the intro's one
   glyph (its remembered choice; off means none), a Taptic Engine, not Low Power Mode, not a hot
-  phone, not while another app's audio plays, and none in isolated test runs. Its engine is set
+  phone, not while another app's audio plays (until 2026-12-24: "The opening is felt whatever is
+  heard"), and none in isolated test runs. Its engine is set
   up as the companion's (haptics only, no audio session), started off the main thread as the
   fold is scheduled (0.3 s or more before the first tap), and released 0.3 s after the last tap,
   or at once when a touch, a link or the app leaving ends the splash.
@@ -3101,7 +3102,8 @@ launch" and "through the P"'s "no haptic". Code: `SplashPlan` in `FeatureUI/Spla
   (`splashFirstRunWait`) stays on the first run only, where the intro is up too soon for them.
 - **Haptics follow the existing rules** (`HapticCuePlayer`): the music glyph (on at every launch;
   off in a run means none), a Taptic Engine, not Low Power Mode, not a hot phone, not while
-  another app's audio plays, none in isolated test runs; iOS's own System Haptics setting does
+  another app's audio plays (until 2026-12-24: "The opening is felt whatever is
+  heard"), none in isolated test runs; iOS's own System Haptics setting does
   what it does to Core Haptics. The engine starts off the main thread when the fold is scheduled
   (0.3 s or more before the first tap) and is released 0.3 s after the last tap or at once when
   the splash is cut short. Making the player reads `Soundtrack.shared.music` on the main thread
@@ -21170,8 +21172,9 @@ in `FeatureUI/Splash`; the relief is the start screen's (`StartReliefArt`, `Star
   feel like crumbling paper and then the burst and then the old haptics"). `SplashPress.grains` is one
   table for hand and eye: each grain is a short sharp tap, uneven in gap, strength and sharpness, and one
   step the paper gives, a stronger grain a higher one. Set by hand and the same every time, because a
-  random one can come out badly. The burst is fuller and duller than the grains and twice their strength;
-  the settle is soft. The crackle plays whole or not at all (`HapticCue.whole`): a late engine starts with
+  random one can come out badly. The burst is fuller and duller than the grains;
+  the settle is soft (strengths since 2026-12-24: "The opening is felt whatever is heard").
+  The crackle plays whole or not at all (`HapticCue.whole`): a late engine starts with
   the burst. No rumble under it: it blurs the grains.
 - **Core Animation plays the rise.** It is opacity, size and a shadow on pictures that are already there, so it
   needs no renderer; the GPU renderer takes over at the landing or before the fold, as it did.
@@ -21415,3 +21418,26 @@ The owner: "that whole UX needs to be reviewed", receiving included.
   8. Plain would be woken for that, and would need the store open while the phone may be locked.
   9. The export can't go on in the background at all: iOS takes the encoder.
   10. Worth it only for long uploads on slow networks. First step if wanted: 4 and 6, on the server.
+
+## The opening is felt whatever is heard, and stronger (2026-12-24, splash-haptics)
+
+The owner lost the opening's haptics during a call: "can the haptics work on that intro even when audio
+isn't available? Only for this intro." And: "haptics feel weak on that intro".
+
+- **Other audio no longer silences the opening's taps** (press, burst, fold, dive). `HapticCuePlayer` had
+  asked `isOtherAudioPlaying` once per opening and stayed silent for all of it. The splash is its only
+  user. Every other place keeps its rule, the intro's haptic music included. The music glyph, Low Power
+  Mode, a hot phone and Reduce Motion still mean no taps.
+- **It can't touch that audio.** The engine plays haptics only, and no audio session is set or activated.
+- **A lost engine is replaced once.** Apple's documentation: a call can interrupt or reset a haptic engine,
+  which must then be started again. What is still to come goes to the new engine; a tap whose moment has
+  passed is dropped, and the crackle is whole or not at all. One log line (category `hapticCue`) says why
+  an opening was silent.
+- **What Plain can't promise.** iOS keeps haptics off while the microphone records, unless the app that
+  records allows them (`allowHapticsAndSystemSoundsDuringRecording`, off by default). In a call that is
+  the call's session, not Plain's. Apple does not say whether the Phone app allows them. If it does not,
+  iOS mutes the opening whatever Plain does, and Plain is not told.
+- **Stronger, at the same times.** The crackle 0.55 to 0.8 (was 0.15 to 0.45); the burst 1.0 with a 60 ms
+  tail that dies away, a thump (was a 0.9 tap); the settle 0.65 (0.4); the fold 0.95 (0.8); the dive from
+  0.5 to 1.0 in even steps (from 0.3, by the square). The crackle's strength was also the picture's
+  curve, so the hand has its own scale now (`SplashPress.felt`) and nothing on screen changed.

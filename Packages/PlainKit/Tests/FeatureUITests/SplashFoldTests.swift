@@ -123,11 +123,11 @@ import simd
     /// The taps follow the haptic music's rules on top of the plan: the music glyph off, Low
     /// Power Mode, a hot phone and isolated test runs mean none.
     @Test func theTapsFollowTheHapticMusicsRules() {
-        #expect(HapticCuePlayer.allowed(mode: .live, on: true, lowPower: false, hot: false))
-        #expect(!HapticCuePlayer.allowed(mode: .live, on: false, lowPower: false, hot: false))
-        #expect(!HapticCuePlayer.allowed(mode: .live, on: true, lowPower: true, hot: false))
-        #expect(!HapticCuePlayer.allowed(mode: .live, on: true, lowPower: false, hot: true))
-        #expect(!HapticCuePlayer.allowed(mode: HapticCompanion.launchMode(arguments: [TestIsolation.inMemoryArgument]), on: true, lowPower: false, hot: false))
+        #expect(HapticCuePlayer.refusal(mode: .live, on: true, lowPower: false, hot: false) == nil)
+        #expect(HapticCuePlayer.refusal(mode: .live, on: false, lowPower: false, hot: false) != nil)
+        #expect(HapticCuePlayer.refusal(mode: .live, on: true, lowPower: true, hot: false) != nil)
+        #expect(HapticCuePlayer.refusal(mode: .live, on: true, lowPower: false, hot: true) != nil)
+        #expect(HapticCuePlayer.refusal(mode: HapticCompanion.launchMode(arguments: [TestIsolation.inMemoryArgument]), on: true, lowPower: false, hot: false) != nil)
     }
 
     // MARK: Haptics
@@ -152,6 +152,9 @@ import simd
         #expect(zip(gaps.dropFirst(), gaps).allSatisfy { $0 < $1 })
         #expect(zip(taps.dropFirst(), taps).allSatisfy { $0.intensity > $1.intensity && $0.sharpness > $1.sharpness })
         #expect(taps.last?.intensity == FixedChoices.introHapticsPeakIntensity)
+        // Felt from its first tap, and in even steps.
+        let steps = zip(taps.dropFirst(), taps).map { $0.intensity - $1.intensity }
+        #expect((taps.first?.intensity ?? 0) >= 0.5 && steps.allSatisfy { abs($0 - steps[0]) < 1e-9 })
         // The fold's tap is felt alone: under the dive's peak.
         #expect((SplashHaptics.fold().taps.first?.intensity ?? 1) < (taps.last?.intensity ?? 0))
     }

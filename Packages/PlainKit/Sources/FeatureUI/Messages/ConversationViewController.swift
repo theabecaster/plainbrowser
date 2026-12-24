@@ -5492,10 +5492,10 @@ final class ConversationViewController: UIViewController, UICollectionViewDataSo
         viewer.origin = tile.convert(tile.bounds, to: nil)
         let wasTyping = composer.textView.isFirstResponder
         view.endEditing(true)
-        viewer.onClosed = { [weak self] in
+        viewer.onClosed = { [weak self, weak viewer] in
             guard let self else { return }
             if wasTyping, self.isShowing, self.composer.textView.isEditable { self.composer.textView.becomeFirstResponder() }
-            UIAccessibility.post(notification: .layoutChanged, argument: self.composer.trayTile(of: id))
+            UIAccessibility.post(notification: .layoutChanged, argument: self.composer.trayTile(of: viewer?.currentMessage ?? id))
         }
         present(viewer, animated: false)
     }

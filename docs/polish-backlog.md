@@ -702,3 +702,7 @@ Kept for the record, not to pick up: nothing here can be done with what the plat
   system's text size as the image is made, not from the button. Fix: a point size from the capped traits,
   as `SidePanePicker` does, set again when the text size changes. Proof:
   build/duo-centering-proof/b2/review-side-pane-split.png, the middle row.
+- **A pick left unsent in a chat for a day can lose its file** (media-send-feel review, 2026-12-23, open; the
+  same before that change; read in the code, not reproduced): the next pick in any chat or window clears picked
+  copies older than a day (`ChatAttachmentPicking.sweepOldCopies`), also one that still waits in a tray Plain
+  holds. Fix: leave the folders of the trays that are open.

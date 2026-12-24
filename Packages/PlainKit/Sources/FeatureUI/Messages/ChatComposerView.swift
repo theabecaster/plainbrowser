@@ -1092,9 +1092,15 @@ final class ComposerAttachmentTray: UIView {
 
     /// The newest in view.
     private func scrollToEnd(animated: Bool) {
-        let end = max(0, scroll.contentSize.width - scroll.bounds.width)
         scroll.setContentOffset(CGPoint(x: end, y: 0), animated: animated)
     }
+
+    /// Where the newest is: the row's trailing end.
+    private var end: CGFloat {
+        effectiveUserInterfaceLayoutDirection == .rightToLeft ? 0 : max(0, scroll.contentSize.width - scroll.bounds.width)
+    }
+
+    private var isAtEnd: Bool { abs(scroll.contentOffset.x - end) <= 1 }
 }
 
 extension ComposerAttachmentTray {
@@ -1114,7 +1120,7 @@ extension ComposerAttachmentTray {
     func fill(_ draft: ChatAttachmentDraft, picture: UIImage?, grows: Bool = true) {
         guard let index = items.firstIndex(where: { $0.draft.id == draft.id }) else { return }
         let old = items[index], new = item(draft, picture: picture)
-        let atEnd = scroll.contentOffset.x >= scroll.contentSize.width - scroll.bounds.width - 1
+        let atEnd = isAtEnd
         old.removeFromSuperview()
         row.insertArrangedSubview(new, at: index)
         fitHeight()

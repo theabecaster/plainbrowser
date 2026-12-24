@@ -86,7 +86,8 @@ extension ConversationViewController {
         let closing = openedHidden.intersection(revoked)
         if !closing.isEmpty {
             if let viewer = presentedViewController as? MediaViewerController {
-                viewer.closeNow()
+                // A picked one over the chat is not of those messages.
+                if !viewer.showsPicked { viewer.closeNow() }
             } else if presentedViewController is QLPreviewController {
                 dismiss(animated: false)
             }

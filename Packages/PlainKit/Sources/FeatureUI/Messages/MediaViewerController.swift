@@ -308,6 +308,11 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         guard isBeingDismissed || presentingViewController == nil else { return }
         chromeLeaves?.cancel()
         playingPage?.stop()
+        guard !closing else { return }
+        // The chat may still be the one shown (a notification of its own): its controls are back.
+        closing = true
+        source?.viewerSetChrome(visible: true)
+        source?.viewerHide(nil)
     }
 
     /// VoiceOver or Switch Control came on: the controls are there for it, and stay.

@@ -704,6 +704,6 @@ Kept for the record, not to pick up: nothing here can be done with what the plat
   build/duo-centering-proof/b2/review-side-pane-split.png, the middle row.
 - **A photo or a video opened with the keyboard up, on a phone on its side or an open Duo: the keyboard still goes in
   one frame** (viewer-joins films, 2026-12-24, open; upright it slides since that lane): the chat and the field do slide.
-  Tried without effect on both: the transition ending late (0.3 and 0.6 s), no `endEditing` of our own. On its side
-  only: the viewer's preferred and supported orientations. A picture of the whole screen, slid under the viewer in the
-  keyboard's place, showed no keyboard on either.
+  Tried without effect on the Duo: the transition ending late (0.3 and 0.6 s), no `endEditing` of our own. On its side
+  only: the viewer's preferred and supported orientations, and a picture of the whole screen slid under the viewer
+  in the keyboard's place (it showed no keyboard). On the Duo the picture is not proven either way.

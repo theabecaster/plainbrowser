@@ -74,6 +74,7 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
     private let keyboardSlide = KeyboardSlide()
     /// Taken away by `closeNow`: a flight back that was under way touches nothing more.
     private var goneAtOnce = false
+    private var closedAtOnce: (() -> Void)?
     private var loadingMore = false
     private weak var source: (any MediaViewerSource)?
     private let pictures: ChatMediaPictures
@@ -309,13 +310,23 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         super.viewDidAppear(animated)
         guard !didOpen else { return }
         didOpen = true
-        // Covered while UIKit still presented it, which may drop a dismissal: it goes now.
+        // Covered while UIKit still presented it (`closeNow`): it goes now.
         guard !closing else {
-            DispatchQueue.main.async { [weak self] in self?.presentingViewController?.dismiss(animated: false) }
+            goWhenStill()
             return
         }
         zoomIn()
         loadMoreIfNear()
+    }
+
+    private func goWhenStill() {
+        DispatchQueue.main.async { [self] in
+            // Its presentation may still be ending.
+            guard !isBeingPresented, transitionCoordinator == nil else { return goWhenStill() }
+            presentingViewController?.dismiss(animated: false)
+            closedAtOnce?()
+            closedAtOnce = nil
+        }
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -430,6 +441,12 @@ final class MediaViewerController: UIViewController, UICollectionViewDataSource,
         source?.viewerSetChrome(visible: true)
         source?.viewerHide(nil)
         closing = true
+        // UIKit drops a dismissal while its own transition presents the viewer: unseen until then,
+        // it goes as it appears.
+        if keyboardGoes, !didOpen {
+            closedAtOnce = closed
+            return
+        }
         if let presenter = presentingViewController {
             presenter.dismiss(animated: false, completion: closed)
         } else {

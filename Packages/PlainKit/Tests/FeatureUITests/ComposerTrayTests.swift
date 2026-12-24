@@ -20,9 +20,11 @@ import UIKit
 
     /// The chat on a phone, tall, or with `room` points from its header to the composer's foot
     /// (measured: what the header and the edges take differs between the phones).
-    private func chat(room: CGFloat? = nil) async throws -> (ConversationViewController, UIWindow) {
-        let model = MessagesFixtureModel(.standard, sendDelay: .seconds(600))
-        let controller = ConversationViewController(conversation: conversation, model: model, host: TrayHost())
+    private func chat(room: CGFloat? = nil, withRows: Bool = false) async throws -> (ConversationViewController, UIWindow) {
+        let model = MessagesFixtureModel(withRows ? .media : .standard, sendDelay: .seconds(600))
+        let controller = ConversationViewController(
+            conversation: withRows ? MessagesFixtureModel.MediaConversation.ivy : conversation, model: model, host: TrayHost()
+        )
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.rootViewController = controller
         window.makeKeyAndVisible()
@@ -182,13 +184,16 @@ import UIKit
     /// The keyboard rises where it leaves the history nothing: a picture of the rows goes up with
     /// it, and is gone after. Without a move there is none, nor where the history keeps room.
     @Test func theRowsRideOutWithTheKeyboard() async throws {
-        let (controller, window) = try await chat(room: 500)
+        let (controller, window) = try await chat(room: 500, withRows: true)
         defer { window.isHidden = true }
         controller.composer.addAttachments([draft(.video)])
         func lay() { for _ in 0..<3 { controller.view.setNeedsLayout(); controller.view.layoutIfNeeded() } }
         lay()
         // The rows are on screen: there is something to take a picture of.
-        try await untilEachTurn("the rows show", seconds: 10) { !controller.collectionView.visibleCells.isEmpty }
+        try await untilEachTurn("the rows show", seconds: 10) { 
+            controller.collectionView.layoutIfNeeded()
+            return !controller.collectionView.visibleCells.isEmpty
+        }
         CATransaction.flush()
         let before = controller.view.subviews.count
         UIView.animate(withDuration: 0.2) { window.frame.size.height -= 100; lay() }

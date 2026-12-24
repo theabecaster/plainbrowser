@@ -127,7 +127,8 @@ import simd
         // A card ages only in a window, and nothing else keeps this one.
         let (window, _, card) = shown()
         defer { window.isHidden = true }
-        await card.prepareToArrive()
+        // A card whose picture is late shows still, and never ages: here it waits for it.
+        await card.prepareToArrive(within: 30)
         card.arrive()
         #expect(card.age() && card.isAging)
         card.freshen()

@@ -195,14 +195,14 @@ public final class InAppNoticeCard: UIView, UIGestureRecognizerDelegate {
     }
 
     /// Draws its picture out of sight. The notice waits for it: nobody is waiting for the notice.
-    public func prepareToArrive() async {
+    public func prepareToArrive(within limit: TimeInterval = FixedChoices.inAppNoticePictureWait) async {
         guard sticker != nil else { return }
         layoutIfNeeded()
         await withCheckedContinuation { waiting in
             let once = Once(waiting)
             whenReady = once
             drawSticker()
-            DispatchQueue.main.asyncAfter(deadline: .now() + FixedChoices.inAppNoticePictureWait) { once.resume() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + limit) { once.resume() }
         }
         if sticker?.isReady != true { sticker = nil }
     }

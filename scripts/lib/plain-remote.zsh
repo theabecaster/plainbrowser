@@ -22,6 +22,10 @@
 #                  and PLAIN_LINUX_HOST (scripts/local.env); the command drives the box over ssh
 #                  (scripts/linux-ui.sh). Opt-in by name: auto: never picks it. A box that does not
 #                  answer (in Windows, off) sends the job to PLAIN_LINUX_FALLBACK (auto:mac1) at once.
+#         actions -> a GitHub-hosted Mac (owner, 2026-12-23), in public: scripts/ci.sh, run here in the
+#                    worktree, sends the commit it was queued with once a slot is held, so jobs line up here and
+#                    never on GitHub. PLAIN_ACTIONS_SLOTS slots, one job per lane. Opt-in by name:
+#                    auto: never picks it. Exit 75: nothing ran, use a test Mac.
 #   The test Macs are PLAIN_BUILD_HOSTS in scripts/local.env: "mac1=<ssh host> mac2=<ssh host>",
 #   in the order jobs prefer them. A test Mac's ssh host name works as <host> too.
 #   lane: a short name, letters, digits, . _ - only. Use ONE stable name per worktree (its folder
@@ -100,6 +104,9 @@
 # limit, so a client and its job give up on a dead connection at about the same time. The job's
 # command reads no stdin (/dev/null). This Mac's slots work the same way.
 # Settings (the environment, else the main checkout's scripts/local.env):
+#   PLAIN_ACTIONS_SLOTS=4  how many jobs run on GitHub's Macs at once, 1 to 4 (the account gets 5).
+#   PLAIN_ACTIONS_DENY="lane ..."  lanes (or branches) that never go to GitHub, which is public; one
+#                          with "private" in its name never does either.
 #   PLAIN_SIM_SLOTS="mac2=1"  how many of a host's slots run simulator jobs (alias=1 or 2; local is
 #                          this Mac). A host it does not name: all of them. With 1, the second slot
 #                          runs build jobs only, build jobs run only there (never in the simulator
@@ -124,7 +131,7 @@ load_build_hosts() {
     [[ -f $f ]] && v=$(source $f >/dev/null 2>&1; print -r -- ${PLAIN_BUILD_HOSTS:-})
   done
   for pair in ${=v}; do
-    if [[ ! $pair =~ '^[A-Za-z0-9._-]+=[A-Za-z0-9._@-]+$' || ${pair%%=*} == (local|device|duo|fold|linux|auto*) ]]; then
+    if [[ ! $pair =~ '^[A-Za-z0-9._-]+=[A-Za-z0-9._@-]+$' || ${pair%%=*} == (local|device|duo|fold|linux|actions|auto*) ]]; then
       echo "plain-remote: PLAIN_BUILD_HOSTS takes alias=ssh-host pairs (letters, digits, . _ - @), separated by spaces" >&2; exit 2
     fi
     build_alias+=(${pair%%=*}) build_ssh+=(${pair#*=})
@@ -174,7 +181,7 @@ if [[ ${1:-} == --resolve ]]; then
   print -r -- "${build_alias[i]} ${build_ssh[i]}"; exit 0
 fi
 
-if (( $# != 3 )); then sed -n '5,26p' ${0:A} | sed 's/^# \{0,1\}//' >&2; exit 2; fi
+if (( $# != 3 )); then sed -n '5,30p' ${0:A} | sed 's/^# \{0,1\}//' >&2; exit 2; fi
 host=$1 lane=$2 cmd=$3
 [[ $lane =~ '^[A-Za-z0-9._-]+$' ]] || { echo "plain-remote: the lane must be letters, digits, . _ -" >&2; exit 2; }
 now=$EPOCHREALTIME queued=${now%.*}
@@ -221,10 +228,10 @@ if [[ $host == auto:* ]]; then
       for h in $build_ssh; do (( ${hosts[(Ie)$h]} )) || hosts+=($h); done
     fi
   fi
-elif [[ $host != (local|device|duo|linux) ]]; then
+elif [[ $host != (local|device|duo|linux|actions) ]]; then
   i=$(build_index "$host")
   if (( i )); then hosts=(${build_ssh[i]})
-  elif (( ${#build_alias} )); then echo "plain-remote: that host is not a test Mac (${build_alias[*]}), local, device, duo, fold, linux or auto:<test Mac>" >&2; exit 2
+  elif (( ${#build_alias} )); then echo "plain-remote: that host is not a test Mac (${build_alias[*]}), local, device, duo, fold, linux, actions or auto:<test Mac>" >&2; exit 2
   else hosts=($host)  # no PLAIN_BUILD_HOSTS yet: an ssh host name, as before
   fi
 fi
@@ -232,12 +239,12 @@ fi
 typeset -A cap
 for h in $hosts; do i=$(build_index "$h"); label[$h]=${${build_alias[i]:-}:-remote}; cap[$h]=$(sim_cap ${label[$h]}); done
 case $host in
-  local|device|duo|linux) shown=$host ;;
+  local|device|duo|linux|actions) shown=$host ;;
   auto:fold) shown=fold ;;
   auto:*) shown=auto:${label[${hosts[1]}]} ;;
   *) shown=${label[${hosts[1]}]} ;;
 esac
-if (( slots == 2 )) && [[ $host == (local|device|duo|linux|auto:*) ]]; then
+if (( slots == 2 )) && [[ $host == (local|device|duo|linux|actions|auto:*) ]]; then
   echo "plain-remote: PLAIN_REMOTE_SLOTS=2 needs one test Mac" >&2; exit 2
 fi
 prio=${PLAIN_PRIORITY:-0}
@@ -279,14 +286,15 @@ ticket=$(( prio ? 0 : 1 )).$arrived.$(od -An -N4 -tu4 /dev/urandom | tr -d ' \n'
 # again if it is gone), removes tickets nobody refreshed for $3 seconds (their job is dead), and
 # prints:
 #   held  another lane's priority mark (under 3 h old) is there and this job is not priority
-#   busy  another job runs in this job's checkout ($4, this Mac only)
+#   busy  another job runs in this job's checkout ($4, this Mac only; for actions, in its lane)
 #   go    this job gets a free slot when the jobs with live tickets ahead of it, oldest first, each
 #         take a free slot they can use (a simulator job one of the first $5 slots, a build job any
 #         or, on a host with a cap ($5 under its slots), only a build-only one); a whole-host job
 #         ahead takes every slot or, when not all are free, keeps them all (so later jobs never
 #         starve it)
 #   wait  otherwise
-# $1 this job's ticket, $2 local1 or local2 (this Mac's one or two slots) or sim (a test Mac's two),
+# $1 this job's ticket, $2 local1 or local2 (this Mac's one or two slots), actions<n> (the n slots for
+# GitHub's Macs, on this Mac) or sim (a test Mac's two),
 # $3 dead after seconds, $4 the checkout's lock (local only), $5 the host's simulator slots.
 # $6 empty: the question asked while waiting. s, b or w: asked by inner from inside the slot it holds
 # (s a simulator slot, b a build-only one, w both), the answer that decides: the same rule, with
@@ -302,7 +310,7 @@ ticket=$(( prio ? 0 : 1 )).$arrived.$(od -An -N4 -tu4 /dev/urandom | tr -d ' \n'
 # (its job was held up for $3 seconds) only costs that job one round, as its next gate puts the
 # ticket back under the same name. PLAIN_REMOTE_GATE_HOOK is for the queue's tests only.
 gate='t=${PLAIN_REMOTE_TMP:-/tmp} me=$1 pool=$2 stale=$3 colock=${4:-} cap=${5:-2} hk=${6:-} own=${7:-}; q=$t/plain-queue
-case $pool in local*) q=$q/local ;; esac
+case $pool in local*) q=$q/local ;; actions*) q=$q/actions ;; esac
 num() { case $1 in ""|*[!0-9]*) return 1 ;; esac; }
 # Sets p, w (queued), u (random), n (need), l (lane) from a ticket name; false for any other file.
 parse() { p=${1%%.*}; r=${1#*.}; w=${r%%.*}; r=${r#*.}; u=${r%%.*}; r=${r#*.}; n=${r%%.*}; l=${r#*.}
@@ -365,6 +373,7 @@ find "$q" -maxdepth 1 -name ".used.*" -mmin +1440 -exec rm -f {} + 2>/dev/null
 case $pool in
   local1) set -- "$t/plain-local.lock" ;;
   local2) set -- "$t/plain-local.lock" "$t/plain-local-2.lock" ;;
+  actions*) set --; while [ $# -lt "${pool#actions}" ]; do set -- "$@" "$t/plain-actions-$(($# + 1)).lock"; done ;;
   *) set -- "$t/plain-sim-1.lock" "$t/plain-sim-2.lock" ;;
 esac
 all=$#; [ "$cap" -gt "$all" ] && cap=$all
@@ -475,14 +484,16 @@ exit 1'
 # $7 the host's alias for the log and the last line (never the machine's own name), $8 the job's
 # ticket on this host (removed as the job starts), when it has one.
 inner='slot=$1 dir=$2 lane=$3 queued=$4 cmd=$5 ran=$6 label=${7:-host} ticket=${8:-}
-case $slot in local|local-2) pool=/local ;; *) pool="" ;; esac
+case $slot in local|local-2) pool=/local ;; actions-*) pool=/actions ;; *) pool="" ;; esac
+# here: the job runs on this Mac, not on a test Mac.
+case $slot in local|local-2|device|linux|actions-*) here=1 ;; *) here="" ;; esac
 # The go of the gate came from before this slot was held; the answer that decides is asked now,
 # from inside the slot (the gate in the environment, plain_gate, with plain_pool and plain_cap):
 # when an older job needs this slot now, nothing runs (<$6>.stale, exit 77) and the job asks again.
 t=${PLAIN_REMOTE_TMP:-/tmp}
-case $slot in local) own=$t/plain-local.lock ;; local-2) own=$t/plain-local-2.lock ;; 1|2) own=$t/plain-sim-$slot.lock ;; *) own="" ;; esac
+case $slot in local) own=$t/plain-local.lock ;; local-2) own=$t/plain-local-2.lock ;; 1|2) own=$t/plain-sim-$slot.lock ;; actions-*) own=$t/plain-$slot.lock ;; *) own="" ;; esac
 if [ -n "$ticket" ] && [ -n "${plain_gate:-}" ]; then
-  case $slot in 1+2) hk=w ;; local) hk=1 ;; local-2) hk=2 ;; *) hk=$slot ;; esac
+  case $slot in 1+2) hk=w ;; local) hk=1 ;; local-2) hk=2 ;; actions-*) hk=${slot#actions-} ;; *) hk=$slot ;; esac
   [ "$hk" = w ] || { if [ "$hk" -gt "${plain_cap:-2}" ]; then hk=b; else hk=s; fi; }
   v=$(/bin/sh -c "$plain_gate" gate "$ticket" "${plain_pool:-sim}" "${stale:-90}" "${plain_colock:-}" "${plain_cap:-2}" "$hk" "$own")
   [ "$v" = go ] || { touch "$ran.stale"; exit 77; }
@@ -502,7 +513,7 @@ rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-priority.$lane" 2>/dev/null
 [ -n "$ticket" ] && touch "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue$pool/.used.$ticket" 2>/dev/null
 [ -n "$ticket" ] && rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue$pool/$ticket" 2>/dev/null
 case $dir in /*) ;; *) dir=$HOME/$dir ;; esac
-if [ "$slot" = local ] || [ "$slot" = local-2 ] || [ "$slot" = device ] || [ "$slot" = linux ]; then log=$HOME/Library/Logs/plain-queue.log; else log=$HOME/plain-lanes/.queue.log; fi
+if [ -n "$here" ]; then log=$HOME/Library/Logs/plain-queue.log; else log=$HOME/plain-lanes/.queue.log; fi
 start=$(date +%s)
 # A lease while the job runs (.leases/<lane>.<pid>): the lane reaper never removes a lane with a
 # live one. Taking and dropping it, and refreshing the lane mark, happen under the reaper lock, so
@@ -527,7 +538,7 @@ stop_job() { [ -n "$dp" ] && kill "$dp" 2>/dev/null; [ -n "$jp" ] && kill -TERM 
 trap "stop_job; done_job 129; exit 129" HUP
 trap "stop_job; done_job 130; exit 130" INT
 trap "stop_job; done_job 143; exit 143" TERM
-if [ "$slot" != local ] && [ "$slot" != local-2 ] && [ "$slot" != device ] && [ "$slot" != linux ]; then
+if [ -z "$here" ]; then
   mkdir -p "$HOME/plain-lanes/.leases"
   lease=$HOME/plain-lanes/.leases/$lane.$$
   reaplock '\'': >"$1"; [ -f "$2/.plain-lane" ] && touch "$2/.plain-lane"; true'\'' || { lease=""; echo "plain-remote: no lease" >&2; exit 1; }
@@ -622,7 +633,7 @@ owner_here() {
   local idle=$(/usr/sbin/ioreg -c IOHIDSystem -d 4 2>/dev/null | awk '/"HIDIdleTime"/ { printf "%d", $NF / 1000000000; exit }')
   [[ $idle == <0-> ]] && (( idle < owner_idle ))
 }
-[[ $host == local || $host == auto:* ]] && ! owner_here && waiton=(local)
+[[ $host == (local|actions) || $host == auto:* ]] && ! owner_here && waiton=(local)
 waiton+=($hosts)
 backed_off() { (( ${backoff[$1]:--1} >= round )); }
 # Puts (or refreshes) this job's ticket on every host it may use, the test Macs in parallel, and
@@ -641,7 +652,7 @@ put_tickets() {
     # A host whose gate withdrew the ticket (held, busy) gets it back from its own gate only.
     (( ${withdrawn[(Ie)$h]} )) && continue
     (( ${ticketed[(Ie)$h]} )) || ticketed+=($h)
-    if [[ $h == local ]]; then on_host local "$put_sh" $ticket /local; continue; fi
+    if [[ $h == local ]]; then on_host local "$put_sh" $ticket $line; continue; fi
     on_host $h "$put_sh" $ticket "" & putpids+=($!) hs+=($h)
   done
   (( ${#putpids} )) || return 0
@@ -652,6 +663,27 @@ put_tickets() {
 # build/), under this lock, taken with the slot.
 colock=""
 [[ -n $src ]] && colock=$qtmp/plain-local-co.$(print -rn -- $src | cksum | cut -d' ' -f1).lock
+# The slots a "local" job waits for: this Mac's own, or the ones for GitHub's Macs, which work the
+# same way with a line of their own, one job per lane at a time (its branch there is the lane's).
+line=/local pool=local$local_slots
+if [[ $host == actions ]]; then
+  [[ -n $src ]] || { echo "plain-remote: actions needs a git worktree" >&2; exit 2; }
+  settings=$([[ -f $main/scripts/local.env ]] && source $main/scripts/local.env >/dev/null 2>&1; print -r -- "${PLAIN_ACTIONS_SLOTS:-4}|${PLAIN_ACTIONS_DENY:-}")
+  local_slots=${PLAIN_ACTIONS_SLOTS:-${settings%%|*}} deny=(${=settings#*|} ${=PLAIN_ACTIONS_DENY:-})
+  [[ $local_slots == [1-4] ]] || { echo "plain-remote: PLAIN_ACTIONS_SLOTS is 1 to 4" >&2; exit 2; }
+  # The commit is settled here, with the names it goes by: the lane, the folder, the branch (every
+  # branch at the commit when none is checked out).
+  export PLAIN_ACTIONS_COMMIT=$(git -C $src rev-parse HEAD)
+  names=($lane ${src:t} ${(f)"$(git -C $src symbolic-ref -q --short HEAD || git -C $src for-each-ref --format='%(refname:short)' --points-at $PLAIN_ACTIONS_COMMIT refs/heads)"})
+  for name in $names; do
+    [[ ${(L)name} == *private* ]] || (( ${deny[(Ie)$name]} )) || continue
+    echo "plain-remote: this lane runs on the test Macs only" >&2; exit 2
+  done
+  grep -q PLAIN_ACTIONS_LOCKS $src/scripts/ci.sh 2>/dev/null || { echo "plain-remote: this checkout is from before the actions host: merge dev first" >&2; exit 2; }
+  line=/actions pool=actions$local_slots colock=$qtmp/plain-local-co.actions-$lane.lock
+  export PLAIN_ACTIONS_LOCKS=$qtmp/plain-local-co.actions- PLAIN_LANE=$lane
+  cmd="scripts/ci.sh ${(qq)cmd}"
+fi
 # Removes this job's tickets, except on $1 (the host it is about to start on: the ticket there
 # goes from inside the slot, so a lost race never leaves this job out of that host's line).
 # A host whose last gate got no answer (down) is skipped: its ticket there runs out in 90 s, and
@@ -662,7 +694,7 @@ drop_tickets() {
   for h in $ticketed; do
     [[ $h == $keep ]] && continue
     (( ${down[(Ie)$h]} )) && continue
-    on_host $h 'rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue$2/$1"; [ -z "$3" ] || rm -f "$3.line/$1"' $ticket ${${(M)h:#local}:+/local} ${${(M)h:#local}:+$colock} & pids+=($!)
+    on_host $h 'rm -f "${PLAIN_REMOTE_TMP:-/tmp}/plain-queue$2/$1"; [ -z "$3" ] || rm -f "$3.line/$1"' $ticket ${${(M)h:#local}:+$line} ${${(M)h:#local}:+$colock} & pids+=($!)
   done
   for h in $pids; do wait $h 2>/dev/null; done
   ticketed=(${keep:+$keep})
@@ -700,7 +732,7 @@ waiting_traps() { trap 'on_signal 129' HUP; trap 'on_signal 130' INT; trap 'on_s
 ask_gate() {
   local h=$1
   asking=1
-  if [[ $h == local ]]; then v=$(on_host $h "$gate" $ticket local$local_slots $stale "$colock" $local_cap)
+  if [[ $h == local ]]; then v=$(on_host $h "$gate" $ticket $pool $stale "$colock" $local_cap)
   else
     v=$(on_host $h "$gate" $ticket sim $stale "" ${cap[$h]})
     if [[ -z $v ]]; then (( ${down[(Ie)$h]} )) || down+=($h); else down=(${down:#$h}); fi
@@ -735,14 +767,16 @@ local_names=(local ${${(M)local_slots:#2}:+local-2})
 [[ $need == s ]] && local_names=(${local_names[1,local_cap]})
 [[ $need == b ]] && local_names=(${(Oa)local_names})
 (( local_cap < ${#local_names} )) && [[ $need == b ]] && local_names=(${local_names[1]})
+[[ $host == actions ]] && local_cap=$local_slots local_names=(actions-{1..$local_slots})
 run_local() {
   [[ -n $src ]] || { echo "plain-remote: local needs a git worktree" >&2; exit 2; }
   local ran r lock name
   for name in $local_names; do
     lock=$qtmp/plain-local.lock; [[ $name == local-2 ]] && lock=$qtmp/plain-local-2.lock
+    [[ $name == actions-* ]] && lock=$qtmp/plain-$name.lock
     ran=$(mktemp $qtmp/plain-queue-rec.XXXXXX) || exit 1
     rm -f $ran
-    ( cd "$src" && /usr/bin/lockf -s -t 0 -k $colock /usr/bin/lockf -s -t 0 -k $lock /usr/bin/env stale=$stale plain_gate=$gate plain_pool=local$local_slots plain_cap=$local_cap plain_kind=$kind plain_colock=$colock plain_watch=$grace plain_dog=$dog /usr/bin/nice -n 10 /bin/sh -c "$inner" inner $name "$src" "$lane" $queued "$cmd" $ran local $ticket ) < <(beats); r=$?
+    ( cd "$src" && /usr/bin/lockf -s -t 0 -k $colock /usr/bin/lockf -s -t 0 -k $lock /usr/bin/env stale=$stale plain_gate=$gate plain_pool=$pool plain_cap=$local_cap plain_kind=$kind plain_colock=$colock plain_watch=$grace plain_dog=$dog /usr/bin/nice -n 10 /bin/sh -c "$inner" inner $name "$src" "$lane" $queued "$cmd" $ran ${${(M)host:#actions}:-local} $ticket ) < <(beats); r=$?
     # 75 is only ever "slot taken" (see inner); the command's own 75 comes as 76 with $ran.rc:
     # pass it on, never run it again.
     if (( r == 76 )) && [[ -e $ran.rc ]]; then rm -f $ran.rc; ticketed=(); exit 75; fi

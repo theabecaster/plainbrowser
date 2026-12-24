@@ -66,7 +66,8 @@ one ends lines up behind the jobs already waiting. Priority jobs (the lead's, `P
 go first; a both-slot job at the front of a host keeps later one-slot jobs off it until it starts.
 Each test Mac has two slots, and this Mac has two slots (`PLAIN_LOCAL_SLOTS=2`, `local`,
 `auto:<test Mac>`), one of which may run a simulator (`PLAIN_SIM_SLOTS` `local=1`). Nothing runs on
-this Mac outside the queue.
+this Mac outside the queue. When the line is long, a job may ask for one of GitHub's Macs by name
+(`actions`; "CI", below, says for what): 4 slots, one job per lane. `auto:` never picks them.
 
 A job says what it needs. By default it is a simulator job: it may boot a simulator, so it takes
 one of the host's simulator slots. A job that runs no simulator (a build, macOS package tests,
@@ -100,7 +101,7 @@ Macs".
 
 | Plan | What | Runs in |
 |---|---|---|
-| `Check` | 29 end-to-end flows on phone-size screens, no real network, plus `PlainTests` (App Intents in the app) | tier 2, CI on every push to `dev` |
+| `Check` | 29 end-to-end flows on phone-size screens, no real network, plus `PlainTests` (App Intents in the app) | tier 2 |
 | `Wide` | the tests that need a window at least 600 pt wide: split view, sidebar, strip, side pane, top bar, the Duo's inner screen, iPad splits | tier 2 (touched ones), tier 3 |
 | `Smoke` | every UI test except `PerfTests`: the full UI suite | tier 3 |
 | `Perf` | `PerfTests` | `perf-ab.sh`, `perf-gate.sh` |
@@ -160,7 +161,7 @@ folder, `**` across folders). A class entry is `Class` (all of it), `Class/test`
 
 Keep it true. When you add a source file, a feature or a UI test class, add it to the map. When you
 rename or delete a test, fix the map and the plans in the same commit. `scripts/check.sh --lint`
-(also run by every `check.sh` and by CI) fails when a path matches no file or a class or test
+(also run by every `check.sh`) fails when a path matches no file or a class or test
 does not exist.
 
 ## The phone check
@@ -470,18 +471,36 @@ a build that does not touch Messages, and it does not replace the tiers.
 
 ## CI
 
-No test runs on GitHub Actions. The owner stopped all Actions use for tests on 2026-12-11: every
-build, test and matrix job runs on the test Macs through the job queue ("Waiting in the queue").
+GitHub's hosted Macs are one more test machine, for when the test Macs have a long line (owner,
+2026-12-23). They are free because the repository is public. Use them only through the queue:
 
-- `.github/workflows/ci.yml` starts by hand only (`workflow_dispatch`). Do not start it. Nothing
-  starts on a push to `dev`, on a schedule, or on a `ci/**` branch.
-- `scripts/ci.sh` pushed a `ci/**` branch to start a hosted run. That push starts nothing now: do
-  not use it.
-- The record for a commit is a passing `check.sh --merge` or `--all` of the same tree
-  ("Where results go"). The server (Go, `server/`) is tested the same way, on a test Mac:
-  `go vet ./...`, then `server/scripts/test.sh -race ./...`.
-- `.github/workflows/uptime.yml` is not a test: it asks the production addresses every 10 minutes
-  from `main` (`docs/messages-prod-deploy.md`, section 1).
+```sh
+git commit ...    # the job runs the commit it was queued with, never uncommitted changes
+~/.claude/scripts/plain-remote.zsh actions <lane> 'scripts/test.sh --swift StorageTests --no-ui'
+```
+
+The job waits here for one of 4 slots, runs the command on a fresh Mac, prints its output and ends
+with its exit status. `build/test`, `build/check` and `build/*.log` come back to
+`build/actions/<lane>/`.
+
+A lane's first job there builds everything (10 to 20 minutes), the next ones only what changed. Put a
+round's tests in one job, and send it when the line at the test Macs is longer than that.
+
+- **Good for:** package tests (`--swift`, `--package-ios`), builds, lint, the server's Go tests, and
+  small UI runs on the iPhone 17 (`--only PlainUITests/<Class> --devices 17 --swift none`).
+- **Not for:** speed measurements, films and frame strips, Device Hub folds, signing, TestFlight, the
+  phone, anything with a secret.
+- **A pass is a pass.** Check a failure once on a test Mac before it blocks a lane or is called a bug,
+  unless it is a compile error: the hosted Macs are slow (3 cores, 1 to 2.5 minutes a UI test).
+- **Exit 75: nothing ran** (no Mac within 15 minutes, or few API calls left). Queue it on a test Mac.
+- **Everything there is public:** the commit's files, the command, the log and the results. The queue
+  refuses the lanes named in `PLAIN_ACTIONS_DENY` and any with "private" in its name.
+- A passed run is deleted; a failed one stays 2 days, and its address is printed.
+- Nothing starts a run but the queue: no push, no schedule, no pull request.
+
+`.github/workflows/uptime.yml` is not a test: it asks the production addresses every 10 minutes
+from `main` (`docs/messages-prod-deploy.md`, section 1). How the host works: `docs/development.md`,
+"GitHub Actions".
 
 ## Where results go
 

@@ -512,7 +512,8 @@ run_tests() {
   fi
 }
 
-timeouts=(-test-timeouts-enabled YES -default-test-execution-time-allowance 120 -maximum-test-execution-time-allowance 300)
+# PLAIN_TEST_ALLOWANCE: seconds a test may take, for a slower Mac (GitHub's, .github/workflows/ci.yml).
+timeouts=(-test-timeouts-enabled YES -default-test-execution-time-allowance ${PLAIN_TEST_ALLOWANCE:-120} -maximum-test-execution-time-allowance 300)
 # Idle guard for xcodebuild: must stay above the 300 s maximum test allowance.
 xcb_idle=${PLAIN_XCODEBUILD_IDLE:-600}
 if [[ ! $xcb_idle =~ '^[1-9][0-9]*$' ]] || (( xcb_idle <= 300 )); then

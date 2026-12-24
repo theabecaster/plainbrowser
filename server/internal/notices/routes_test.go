@@ -310,7 +310,9 @@ func TestBannedSessionRoutes(t *testing.T) {
 	sessionless := map[string]bool{
 		"POST /v1/auth/signup": true, "POST /v1/invites/preview": true,
 		"POST /v1/comments/read": true, "POST /v1/comments/replies": true, "POST /v1/comments/get": true, "POST /v1/comments/one": true,
-		"POST /v1/ai-reports": true,
+		// What a site's owner hid is everyone's to read (site-claim-design §5.3).
+		"POST /v1/comments/hidden": true,
+		"POST /v1/ai-reports":      true,
 		// Plain Team's bot signs in with its secret, not a session (404 where it is not set).
 		"POST /v1/auth/team": true,
 		// The agents' CLI signs in with its secret too (404 where it is not set).

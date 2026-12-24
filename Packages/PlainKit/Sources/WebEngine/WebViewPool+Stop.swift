@@ -78,7 +78,7 @@ extension WebViewPool {
 
     /// WebKit still says it is loading: its process for the page on its way is gone.
     private func stopDidNotEnd(_ slot: Slot) {
-        guard let tab = slot.tab, slots[tab.id] === slot, !slot.isDiscarding, !tab.showsPostFrame,
+        guard let tab = slot.tab, self.slot(for: tab) === slot, !slot.isDiscarding, !tab.showsPostFrame,
               slot.stop.isShown, slot.hasPageOnItsWay, slot.webView.isLoading else { return }
         guard let page = slot.shownURL else {
             // Never had a page: back to Start. A restored tab keeps its address, for Reload.

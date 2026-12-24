@@ -9,9 +9,9 @@ import WebKit
 @MainActor @Suite(.timeLimit(.minutes(1)))
 struct FieldFocusTests {
     private final class Words: NSObject, WKScriptMessageHandler {
-        var said: [String] = []
+        let said = AsyncStream<String>.makeStream()
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            if let word = message.body as? String { said.append(word) }
+            if let word = message.body as? String { said.continuation.yield(word) }
         }
     }
 
@@ -29,20 +29,27 @@ struct FieldFocusTests {
         configuration.userContentController.addUserScript(WKUserScript(
             source: UserScripts.subframePressSource(allowsSynthetic: true), injectionTime: .atDocumentStart, forMainFrameOnly: false
         ))
+        configuration.userContentController.addUserScript(WKUserScript(source: """
+            (() => {
+              let target = document.body.firstElementChild || document.body;
+              if (target.hasAttribute('data-closed')) {
+                const inside = document.createElement('input');
+                target.attachShadow({ mode: 'closed' }).append(inside);
+                target = inside;
+              }
+              target.dispatchEvent(new FocusEvent('focusin', { bubbles: true, composed: true }));
+              webkit.messageHandlers.\(UserScripts.subframePressHandlerName).postMessage('end');
+            })();
+            """, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 300, height: 300), configuration: configuration)
         webView.loadHTMLString("<!doctype html><body>" + html, baseURL: nil)
-        while webView.isLoading { try await Task.sleep(for: .milliseconds(10)) }
-        _ = try await webView.callAsyncJavaScript("""
-            let target = document.body.firstElementChild || document.body;
-            if (target.hasAttribute('data-closed')) {
-              const inside = document.createElement('input');
-              target.attachShadow({ mode: 'closed' }).append(inside);
-              target = inside;
-            }
-            target.dispatchEvent(new FocusEvent('focusin', { bubbles: true, composed: true }));
-            """, contentWorld: .page)
-        try await Task.sleep(for: .milliseconds(50))
-        #expect(words.said == (isField ? ["field"] : []))
+        var said: [String] = []
+        for await word in words.said.stream {
+            if word == "end" { break }
+            said.append(word)
+        }
+        #expect(said == (isField ? ["field"] : []))
+        withExtendedLifetime(webView) {}
     }
 }
 #endif

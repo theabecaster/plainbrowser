@@ -114,7 +114,7 @@ final class FramelessCovers {
         Motion.animate(Motion.crossfadeAnimation, changes: {
             page.alpha = 0
             self.margin?.subviews.forEach { $0.alpha = 0 }
-        }, completion: { [weak self] in self?.leaves(page) })
+        }, completion: Motion.ensured(within: Motion.crossfadeDuration) { [weak self] in self?.leaves(page) })
     }
 
     /// The way is over: the system's own bar shows where its picture was. A button may have changed
@@ -123,7 +123,9 @@ final class FramelessCovers {
         guard column.superview != nil else { return }
         guard !entering else { return leaves(column) }
         let column = column
-        Motion.animate(Motion.crossfadeAnimation, changes: { column.alpha = 0 }, completion: { [weak self] in self?.leaves(column) })
+        Motion.animate(Motion.crossfadeAnimation, changes: { column.alpha = 0 }, completion: Motion.ensured(within: Motion.crossfadeDuration) { [weak self] in
+            self?.leaves(column)
+        })
     }
 
     private func leaves(_ cover: UIView) {

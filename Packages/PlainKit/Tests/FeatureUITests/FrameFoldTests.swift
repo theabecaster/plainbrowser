@@ -1,6 +1,7 @@
 import BrowserCore
 import DesignSystem
 import Foundation
+import ObjectiveC
 import Testing
 @testable import FeatureUI
 
@@ -127,21 +128,26 @@ import Testing
     }
 
     #if canImport(UIKit)
+    /// Goes with the object it is tied to.
+    private final class AtTheEnd: Sendable {
+        let act: @Sendable () -> Void
+        init(_ act: @escaping @Sendable () -> Void) { self.act = act }
+        deinit { act() }
+    }
+
+    nonisolated(unsafe) private static var lastHolder: UInt8 = 0
     private static let day = FrameFoldLook(sheet: .day, isFlat: false)
 
     /// Ending the paper waits for nobody: its thread cleans up and is the last to hold the renderer.
-    @Test func aStoppedPaperGoesByItself() async throws {
+    @Test(.timeLimit(.minutes(1))) func aStoppedPaperGoesByItself() async throws {
         let paper = try #require(await FrameFoldKit.load(Self.day))
-        weak var gone: FrameFoldRenderer?
-        do {
+        await withCheckedContinuation { gone in
             let renderer = FrameFoldRenderer(paper: paper, scale: 3, drive: .held(0.5))
+            objc_setAssociatedObject(renderer, &Self.lastHolder, AtTheEnd { gone.resume() }, .OBJC_ASSOCIATION_RETAIN)
             renderer.layer.drawableSize = CGSize(width: 300, height: 600)
             renderer.start()
-            gone = renderer
             renderer.stop()
         }
-        for _ in 0..<100 where gone != nil { try await Task.sleep(for: .milliseconds(20)) }
-        #expect(gone == nil)
     }
     #endif
 }

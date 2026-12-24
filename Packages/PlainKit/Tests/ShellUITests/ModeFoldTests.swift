@@ -614,10 +614,15 @@ struct ModeFoldTests {
                 entering: false, root: browser.view, over: browser.panes.view, columnFrame: CGRect(x: 1040, y: 0, width: 60, height: 800),
                 barPicture: nil, page: browser.webContainer, pageColor: .white, turnsRound: false
             ))
-            #expect(browser.framelessUI.covers != nil)
-            browser.framelessUI.covers?.pageIsReady()
-            browser.framelessUI.covers?.columnRests()
-            for _ in 0..<100 where browser.framelessUI.covers != nil { try await Task.sleep(for: .milliseconds(20)) }
+            let covers = try #require(browser.framelessUI.covers), letGo = covers.onGone
+            await withCheckedContinuation { faded in
+                covers.onGone = {
+                    letGo?()
+                    faded.resume()
+                }
+                covers.pageIsReady()
+                covers.columnRests()
+            }
             #expect(browser.framelessUI.covers == nil)
         }
     }

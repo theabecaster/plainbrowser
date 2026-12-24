@@ -1409,7 +1409,7 @@ extension MessagesEngine {
         defer {
             if s.loadTasks[row]?.id == id {
                 s.loadTasks[row] = nil
-                s.openChatLoads[row] = nil
+                let isOpenChats = s.openChatLoads.removeValue(forKey: row) != nil
                 if s.askedLoads.remove(row) != nil, s.live { s.loadQueue.append(row) }
                 if s.stoppingLoads.remove(row) != nil, s.live {
                     // Its slot is free, and the chat may be open again by now.
@@ -1417,6 +1417,9 @@ extension MessagesEngine {
                     _ = Self.$bound.withValue(s.key) { Task { await self.syncOpenChatLoads() } }
                 } else if !Task.isCancelled, s.live {
                     startQueuedLoads()
+                    // One that failed gets its next try's wake here: a wake that came before this
+                    // task ended passed it over.
+                    if isOpenChats { _ = Self.$bound.withValue(s.key) { Task { await self.syncOpenChatLoads() } } }
                 }
             }
         }

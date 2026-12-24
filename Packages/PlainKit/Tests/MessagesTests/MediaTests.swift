@@ -418,19 +418,25 @@ import UniformTypeIdentifiers
             Self.media(await self.item(id, on: pair.ben, in: pair.conversation)).first?.state
         }
         try await eventually("Ben has it, not loaded", seconds: 60) { await state() == .remote }
-        let ben = pair.ben.engine, tries = FixedChoices.messagesTransferRetries.count + 1
+        let ben = pair.ben.engine, tries = FixedChoices.messagesTransferRetries.count
         @Sendable func asked() async -> Int { await pair.server.requests.count { $0.contains("GET /bucket/") } }
         let before = await asked()
         await pair.server.fail("GET /bucket/", times: tries)
         await ben.setNetworkIsFree(true)
         await ben.setVisible(true, conversationID: pair.conversation)
-        try await eventually("every try is spent", seconds: 60) {
-            let count = await asked(), isEnded = await ben.loadTasks.isEmpty
-            return count == before + tries && isEnded
+        do {
+            try await eventually("every try is spent", seconds: 60) {
+                let count = await asked(), isEnded = await ben.loadTasks.isEmpty
+                return count >= before + tries && isEnded
+            }
+        } catch {
+            Issue.record("\(await asked() - before) of \(tries) tries, \(await ben.loadTasks.count) loading, \(String(describing: await state()))")
+            throw error
         }
         // Another message, or the chat opened again, brings no more tries.
         await ben.syncOpenChatLoads()
         #expect(await ben.openChatLoads.isEmpty)
+        #expect(await asked() == before + tries)
         #expect(await state() == .remote)
         await ben.loadAttachment(messageID: id, index: 0, conversationID: pair.conversation)
         try await eventually("a tap brings it", seconds: 60) { await state() == .ready }

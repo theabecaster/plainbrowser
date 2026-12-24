@@ -11,6 +11,14 @@ import simd
 final class NoticeStickerFace {
     private let kit: NoticeStickerKit
     private let seed = NoticeStickerFace.newSeed()
+    /// Counts its starts to leave: a newer one, or a finger, ends the one being made ready.
+    private var leavings = 0
+    /// It is drying, or about to.
+    private(set) var isLeaving = false
+    /// From its glue failing to its last corner letting go.
+    private(set) var holdsFor: TimeInterval = 0
+    /// Main thread: it has dried and its glue fails.
+    var onDry: (() -> Void)?
     private var renderer: NoticeStickerRenderer?
     private var first: NoticeStickerPicture?
     private var drawn = 0
@@ -72,14 +80,14 @@ final class NoticeStickerFace {
 
     var isReady: Bool { first != nil }
 
-    /// The drawn area in the card: from the window's top edge to well under the card, side to side,
-    /// so nothing it does is cut; to the window's bottom edge for the fall. Its top left corner is the
-    /// same for both.
+    /// The drawn area in the card: from the window's top edge to well under the card, or to the
+    /// bottom for the fall, and as far aside as it may drift, so nothing it does is cut. Its top
+    /// left corner is the same for both.
     private func area(of card: UIView, toTheBottom: Bool = false) -> CGRect {
         guard let window = card.window else { return card.bounds }
         let frame = card.frame
         let whole = CGRect(x: 0, y: 0, width: window.bounds.width, height: toTheBottom ? window.bounds.height : min(frame.maxY + 190, window.bounds.height))
-        let wide = whole.intersection(CGRect(x: frame.minX - 90, y: 0, width: frame.width + 180, height: whole.height))
+        let wide = whole.intersection(CGRect(x: frame.minX - 400, y: 0, width: frame.width + 800, height: whole.height))
         return wide.offsetBy(dx: -frame.minX, dy: -frame.minY)
     }
 
@@ -102,22 +110,21 @@ final class NoticeStickerFace {
         CATransaction.commit()
     }
 
-    /// Put on. `stays`: how long it will be there, which its age is spread over. `began`: told with
-    /// what the hand feels and the moment of the first frame.
-    func press(on card: UIView, scale: CGFloat, stays: TimeInterval, began: @escaping @MainActor @Sendable (HapticFigure, CFTimeInterval) -> Void) {
-        begin(on: card, scale: scale, stays: stays) { time in
+    /// Put on. `began`: told with what the hand feels and the moment of the first frame.
+    func press(on card: UIView, scale: CGFloat, began: @escaping @MainActor @Sendable (HapticFigure, CFTimeInterval) -> Void) {
+        begin(on: card, scale: scale) { time in
             DispatchQueue.main.async { MainActor.assumeIsolated { began(NoticeStickerHaptics.press, time) } }
         }?.press()
     }
 
     /// There, flat and still: Reduce Motion. The card fades it.
-    func lay(on card: UIView, scale: CGFloat) { begin(on: card, scale: scale, stays: .infinity) { _ in }?.lay() }
+    func lay(on card: UIView, scale: CGFloat) { begin(on: card, scale: scale) { _ in }?.lay() }
 
-    private func begin(on card: UIView, scale: CGFloat, stays: TimeInterval, onPress: @escaping @Sendable (Double) -> Void) -> NoticeStickerRenderer? {
+    private func begin(on card: UIView, scale: CGFloat, onPress: @escaping @Sendable (Double) -> Void) -> NoticeStickerRenderer? {
         guard renderer == nil, let first else { return nil }
         let area = area(of: card)
         let renderer = NoticeStickerRenderer(
-            kit: kit, motion: motion(in: card, area: area), picture: first, stays: stays, onPress: onPress,
+            kit: kit, motion: motion(in: card, area: area), picture: first, onPress: onPress,
             onGone: { [weak self] in self?.gone() }
         )
         self.renderer = renderer
@@ -142,9 +149,63 @@ final class NoticeStickerFace {
     /// Newer words, or another size: the same sticker, never a new one.
     private func change(to picture: NoticeStickerPicture, in card: UIView, scale: CGFloat) {
         guard let renderer, let layer = renderer.layer else { return }
-        let area = area(of: card)
+        let area = area(of: card, toTheBottom: isLeaving)
         place(layer, area, scale: scale)
         renderer.show(picture, motion: motion(in: card, area: area))
+    }
+
+    /// Begins the last of its stay: it dries, its glue fails, it falls off the screen
+    /// (`NoticeStickerPaper`, solved here off the main thread while it still lies flat).
+    /// False: it cannot yet.
+    func age(in card: UIView, scale: CGFloat) -> Bool {
+        if isLeaving { return true }
+        guard renderer != nil, kit.canLeave, let window = card.window else { return false }
+        leavings += 1
+        isLeaving = true
+        let number = leavings, sheet = SIMD2(Float(card.bounds.width), Float(card.bounds.height)), room = Float(window.bounds.height - card.frame.midY)
+        let mirrored = card.effectiveUserInterfaceLayoutDirection == .rightToLeft, seed = seed &+ UInt64(number)
+        Task { [weak self, weak card] in
+            let paper = await Task.detached(priority: .userInitiated) {
+                #if DEBUG
+                let start = CACurrentMediaTime()
+                defer { NoticeStickerProbe.say(String(format: "its leaving solved in %.1f ms", (CACurrentMediaTime() - start) * 1000)) }
+                #endif
+                return NoticeStickerPaper(sheet: sheet, room: room, mirrored: mirrored, seed: seed)
+            }.value
+            guard let self, let card, number == self.leavings, let renderer = self.renderer else { return }
+            let isDry: @Sendable () -> Void = { [weak self] in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        // Pressed on again, or drying anew, since that frame.
+                        guard let self, number == self.leavings else { return }
+                        self.onDry?()
+                    }
+                }
+            }
+            // It is still coming or going back down: the next look asks again.
+            guard renderer.leave(paper, onDry: isDry) else { return self.isLeaving = false }
+            self.makeRoom(on: card, scale: scale, number: number)
+            self.holdsFor = paper.free - NoticeStickerPaper.dries
+        }
+        return true
+    }
+
+    /// Room to fall, just before its glue fails: in the middle of the fall the frames missed as the
+    /// area grows would show. Fewer pixels a point would be cheaper, but its words went soft in one
+    /// frame (docs/perf-log.md, 2026-12-23).
+    private func makeRoom(on card: UIView, scale: CGFloat, number: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + NoticeStickerPaper.dries - NoticeStickerPaper.roomAhead) { [weak self, weak card] in
+            guard let self, let card, number == self.leavings, let layer = self.renderer?.layer else { return }
+            self.place(layer, self.area(of: card, toTheBottom: true), scale: scale)
+        }
+    }
+
+    /// Pressed flat and fresh again.
+    func smooth() {
+        guard isLeaving else { return }
+        isLeaving = false
+        leavings += 1
+        renderer?.smooth()
     }
 
     func touch(_ point: CGPoint?, in card: UIView) {
@@ -159,17 +220,8 @@ final class NoticeStickerFace {
         renderer?.throwAway(direction, speed: Float(speed))
     }
 
-    /// Its drawn area down to the window's bottom edge. How long it takes to fall past that, all of it.
-    func makeRoomToFall(from card: UIView, scale: CGFloat) -> TimeInterval {
-        let area = area(of: card, toTheBottom: true)
-        if let layer = renderer?.layer { place(layer, area, scale: scale) }
-        return motion(in: card, area: area).fallTime
-    }
-
-    func fall(done: @escaping () -> Void) {
-        onGone = done
-        renderer?.fall()
-    }
+    /// Its glue has failed: the rest of it is on its way.
+    func fall(done: @escaping () -> Void) { onGone = done }
 
     private func gone() {
         stop()
@@ -181,7 +233,9 @@ final class NoticeStickerFace {
         guard let renderer else { return }
         renderer.stop()
         #if DEBUG
-        renderer.probe.report(main: cost)
+        let probe = renderer.probe, cost = self.cost
+        // By then its last frames have told what they cost.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { probe.report(main: cost) }
         #endif
         renderer.layer?.removeFromSuperlayer()
         self.renderer = nil

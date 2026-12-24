@@ -8,14 +8,12 @@ nonisolated struct NoticeStickerMotion: Sendable {
     enum Phase: Sendable, Equatable {
         /// Pressed on; the time since it came into view.
         case press(Double)
-        /// Stuck. How old it is, 0 to 1, comes from `age(at:)`.
+        /// Stuck, flat.
         case rest
         /// Under a finger moving this way.
         case peel(SIMD2<Float>)
         /// Let go by a finger moving this way, that fast (points a second), so long ago.
         case thrown(SIMD2<Float>, speed: Float, Double)
-        /// Its time is over; the time since its top edge let go.
-        case fall(Double)
     }
 
     // The times. It touches with one edge, is smoothed on toward the other, and its last corner
@@ -30,10 +28,6 @@ nonisolated struct NoticeStickerMotion: Sendable {
     static let slower = 1.0
     #endif
     static let thrownTime = 0.24
-    /// Ageing is a few short gives, not a slow slide: between them nothing is drawn.
-    static let giveTime = 0.45
-    /// How old it gets at rest: a corner standing off the page, its back not yet seen (lead).
-    static let oldest: Float = 0.6
 
     /// The drawn area, the sheet, its corner radius, and where its middle is from the area's.
     var area: SIMD2<Float>
@@ -41,22 +35,6 @@ nonisolated struct NoticeStickerMotion: Sendable {
     var radius: Float
     var middle: SIMD2<Float>
     var isDark = false
-
-    /// When its last corner lets go, and how it falls from there: a start and gravity (points, seconds).
-    private static let letsGo = 0.20, startsAt: Float = 150, gravity: Float = 2700
-
-    /// How long it takes to fall off the bottom of its drawn area, all of it, however it has turned:
-    /// the way there decides, never a clock.
-    var fallTime: Double {
-        let turned = 0.5 * sheet.y + 0.23 * sheet.x + 40, way = max(0.5 * area.y - middle.y, 0) + turned
-        return Self.letsGo + Double((sqrt(Self.startsAt * Self.startsAt + 2 * Self.gravity * way) - Self.startsAt) / Self.gravity)
-    }
-
-    /// The same sticker in a drawn area of another size, whose top left corner has not moved.
-    mutating func fit(_ new: SIMD2<Float>) {
-        middle += 0.5 * (area - new)
-        area = new
-    }
 
     /// How far its free end is curled up as it comes, bent from its backing sheet (radians).
     private static let curled: Float = 1.25
@@ -67,10 +45,6 @@ nonisolated struct NoticeStickerMotion: Sendable {
     private let tilt: Float
     private let cameTilted: Float
     private let corner: SIMD2<Float>
-    private let slant: Float
-    private let reach: Float
-    private let gives: [(at: Double, share: Float)]
-    private let sway: Float
 
     init(area: SIMD2<Float>, sheet: SIMD2<Float>, radius: Float, middle: SIMD2<Float>, isDark: Bool = false, mirrored: Bool = false, seed: UInt64) {
         self.area = area
@@ -88,10 +62,6 @@ nonisolated struct NoticeStickerMotion: Sendable {
         cameTilted = tilt + (random(0, 1) < 0.5 ? -1 : 1) * random(0.018, 0.034)
         // The side where a line of words ends has the room for a lift.
         corner = SIMD2(mirrored ? -1 : 1, random(0, 1) < 0.65 ? -1 : 1)
-        slant = random(0.5, 0.8)
-        reach = random(17, 21)
-        gives = [(Double(random(0.16, 0.26)), 0.3), (Double(random(0.42, 0.54)), 0.35), (Double(random(0.70, 0.80)), 0.35)]
-        sway = random(0.85, 1.15)
     }
 
     private static func four(_ a: SIMD2<Float>, _ z: Float, _ w: Float) -> SIMD4<Float> { SIMD4(a.x, a.y, z, w) }
@@ -99,21 +69,6 @@ nonisolated struct NoticeStickerMotion: Sendable {
     private static func ease(_ x: Double) -> Float {
         let t = Float(min(max(x, 0), 1))
         return t * t * (3 - 2 * t)
-    }
-
-    /// How old it is after `time` seconds of the `whole` it stays, a finger's time not counted.
-    func age(at time: Double, of whole: Double) -> Float {
-        Self.oldest * gives.reduce(0) { $0 + $1.share * Self.ease((time - $1.at * whole) / Self.giveTime) }
-    }
-
-    /// When it next changes at rest: now, later, or never again.
-    func nextChange(after time: Double, of whole: Double) -> Double? {
-        for give in gives {
-            let start = give.at * whole
-            if time < start { return start }
-            if time < start + Self.giveTime { return time }
-        }
-        return nil
     }
 
     /// How far the sheet reaches from its middle in direction `d`.
@@ -149,18 +104,14 @@ nonisolated struct NoticeStickerMotion: Sendable {
         return high
     }
 
-    func uniforms(_ phase: Phase, age: Float, touch: SIMD3<Float> = .zero, travel: Float = 0) -> NoticeStickerUniforms {
+    func uniforms(_ phase: Phase, touch: SIMD3<Float> = .zero, travel: Float = 0) -> NoticeStickerUniforms {
         var u = NoticeStickerUniforms(
-            view: Self.four(area, 900, isDark ? 0 : 1), sheet: Self.four(sheet, radius, 6), curl: .zero, curl2: SIMD4(0, 0.25, age, 1),
+            view: Self.four(area, 900, isDark ? 0 : 1), sheet: Self.four(sheet, radius, 6), curl: .zero, curl2: SIMD4(0, 0.25, 0, 1),
             bend: SIMD4(1, 0, 0, 0), made: SIMD4(5, 0, 0, 0), touch: SIMD4(touch, 0),
-            row0: .zero, row1: .zero, row2: .zero, light: SIMD4(-0.1 + 0.08 * age, -0.12, isDark ? 1.5 : 1, 1)
+            row0: .zero, row1: .zero, row2: .zero, light: SIMD4(-0.1, -0.12, isDark ? 1.5 : 1, 1)
         )
-        // The corner's lift: it reaches in as it ages, and stands up more.
-        let old = age / Self.oldest
-        var way = simd_normalize(SIMD2(corner.x * cos(slant), corner.y * sin(slant)))
-        var depth = reach * old, roll: Float = 0.075, most = 0.95 * old
-        var at = SIMD3(middle, 0), turnX: Float = 0, turnY: Float = 0, turnZ = tilt, size: Float = 1
-        var pivot = SIMD2<Float>.zero
+        var way = SIMD2<Float>(1, 0), depth: Float = 0, roll: Float = 0.075, most: Float = 0
+        var at = SIMD3(middle, 0), turnZ = tilt
 
         switch phase {
         case let .press(t):
@@ -175,39 +126,32 @@ nonisolated struct NoticeStickerMotion: Sendable {
             peel(&u, direction: direction, travel: travel + speed * 0.4 * t32, &way, &depth, &roll, &most, &at)
             at += SIMD3(direction * gone, 60 * t32)
             u.light.w = 1 - Self.ease((t - 0.17) / (Self.thrownTime - 0.17))
-        case let .fall(t):
-            // The top edge comes away, the sheet swings on its last corner, and that one goes too.
-            let off = Self.ease(t / 0.18), swing = Self.ease((t - 0.05) / 0.42)
-            let down = Float(max(t - Self.letsGo, 0))
-            way = simd_normalize(way * (1 - off) + SIMD2(corner.x * 0.35, -1) * off)
-            depth += (sheet.y * 0.95 - depth) * off
-            roll += (0.030 - roll) * off
-            most += (1.05 - 0.45 * swing - most) * off
-            pivot = SIMD2(-corner.x * (0.5 * sheet.x - radius), 0.5 * sheet.y - 4)
-            // The swing it had goes on turning it as it falls.
-            turnZ += corner.x * (0.20 * swing + 0.22 * down) * sway
-            turnX = -0.34 * swing
-            turnY = corner.x * 0.10 * swing
-            at.y += Self.startsAt * down + 0.5 * Self.gravity * down * down
-            at.x += corner.x * 10 * down
-            // High enough that no end of the bent sheet goes through the page.
-            at.z = 5 * off + 30 * swing + 26 * Self.ease(Double(down) / 0.3)
-            // It never stops bending on its way: one slow wave through the sheet.
-            let wave: Float = cos(Float(t) * 7 * sway)
-            u.bend = Self.four(simd_normalize(SIMD2(corner.x, -0.35)), 0.0014 * swing * wave, 0)
-            u.sheet.w = 40
         }
         if depth > 0.01, most > 0.001 { u.curl = Self.four(way, edge(way) - depth, roll) }
         u.curl2.x = most
-        let q = simd_quatf(angle: turnZ, axis: [0, 0, 1]) * simd_quatf(angle: turnY, axis: [0, 1, 0]) * simd_quatf(angle: turnX, axis: [1, 0, 0])
-        let m = simd_float3x3(q) * size
-        // Turned about its pivot, which stays where it was on the page.
-        let p = SIMD3(pivot, 0), level = simd_float3x3(simd_quatf(angle: tilt, axis: [0, 0, 1]))
-        let o = at + level * p - m * p
-        u.row0 = SIMD4(m[0][0], m[1][0], m[2][0], o.x)
-        u.row1 = SIMD4(m[0][1], m[1][1], m[2][1], o.y)
-        u.row2 = SIMD4(m[0][2], m[1][2], m[2][2], o.z)
+        let m = simd_float3x3(simd_quatf(angle: turnZ, axis: [0, 0, 1]))
+        u.row0 = SIMD4(m[0][0], m[1][0], m[2][0], at.x)
+        u.row1 = SIMD4(m[0][1], m[1][1], m[2][1], at.y)
+        u.row2 = SIMD4(m[0][2], m[1][2], m[2][2], at.z)
         return u
+    }
+
+    /// Leaving by itself, `t` seconds after it began to dry: its points say where it is. `laid`: how
+    /// much of that has been smoothed out again, 0 to 1.
+    func uniforms(leaving paper: NoticeStickerPaper, at t: Double, laid: Float = 0, touch: SIMD3<Float> = .zero) -> NoticeStickerUniforms {
+        var u = uniforms(.rest, touch: touch)
+        let dry = Self.ease(t / NoticeStickerPaper.dries) * (1 - laid)
+        u.made.z = dry
+        u.curl2.w = 1 - 0.4 * dry
+        // Room for a shadow as soft as it is high.
+        u.sheet.w = min(6 + 0.7 * paper.height(at: t) * (1 - laid), 60)
+        return u
+    }
+
+    /// The same sticker in a drawn area of another size, whose top left corner has not moved.
+    mutating func fit(_ new: SIMD2<Float>) {
+        middle += 0.5 * (area - new)
+        area = new
     }
 
     /// Put on as a sticker is: the edge where the words begin goes down first, a line runs from it to

@@ -325,6 +325,7 @@ The rules are `docs/ui-reference.md`, "Haptics". For motion, in short:
 | A held item dragged among others (tab gallery cards, pinned chats) | the system's lift; `selection` per new place; `drop` on landing in a new place, none back home |
 | A celebration | the outcome's haptic (`success`; a stamp pressed in is a `tap`), once, on the frame it lands |
 | The notice's sticker put on | its own two taps, as its first edge touches and as its last corner sticks (`NoticeStickerHaptics`) |
+| The notice's sticker ages, comes off and falls | nothing: nobody did it |
 | A round button turned on or off by a tap (`OnCircle`) | `tap` on, `selection` off, as the circle's edge passes the glyph's (`Motion.optionTurnFelt`, 0.09 s) |
 | System controls (menus, swipe actions, pickers, toggles) | theirs; never a second |
 | Private's fold, in | a soft low tap as the sheet starts to turn, a crisp one as the crease lands (`PaperHaptics`) |

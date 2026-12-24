@@ -12,6 +12,9 @@ extension FixedChoices {
     public static let inAppNoticeVoiceOverDuration: TimeInterval = 12
     /// With another chat waiting, the card gives way after this: long enough to read a name.
     public static let inAppNoticeMinimum: TimeInterval = 2.5
+    /// The next chat's sticker waits for the last corner of the one before it, at most this long:
+    /// with the look that finds it free, a message is never held a second by a falling one.
+    public static let inAppNoticeNextWait: TimeInterval = 0.7
     /// Chats that may wait behind the card. More than two would keep the top of the page busy for
     /// half a minute; the unread mark has the rest.
     public static let inAppNoticeWaiting = 2

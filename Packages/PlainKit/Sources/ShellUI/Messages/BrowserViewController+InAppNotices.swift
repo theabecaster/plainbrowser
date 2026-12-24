@@ -279,6 +279,8 @@ extension BrowserViewController {
             leaveInAppNotice(.hurried, why: "screen")
         case .neutral, .full:
             if ui.card == nil {
+                // The one before it still hangs by a corner there.
+                guard !ui.leaving.contains(where: \.holdsOn) else { return }
                 presentInAppNotice(card, notice: notice, form: form, in: window)
             } else if form != ui.form {
                 guard ui.form != .full else { return leaveInAppNotice(.atOnce, why: "screen") }
@@ -290,11 +292,19 @@ extension BrowserViewController {
                 card.center = CGPoint(x: place.midX, y: place.midY)
                 card.moved()
             }
-            guard !ui.isTouched, !card.accessibilityElementIsFocused() else { return }
+            guard !ui.isTouched, !card.accessibilityElementIsFocused() else { return card.freshen() }
+            guard !card.isAging else {
+                if card.isAgingTooLong { leaveInAppNotice(.atOnce, why: "time") }
+                return
+            }
             ui.left -= step
             ui.shownFor += step
-            let givesWay = !ui.queue.waiting.isEmpty && ui.shownFor >= FixedChoices.inAppNoticeMinimum
-            if ui.left <= 0 || givesWay { leaveInAppNotice(.time, why: "time") }
+            // A sticker ages in the last part of its time, then says so itself (`onAged`).
+            func isOver(in more: TimeInterval) -> Bool {
+                ui.left <= more || (!ui.queue.waiting.isEmpty && ui.shownFor + more >= FixedChoices.inAppNoticeMinimum)
+            }
+            if isOver(in: InAppNoticeCard.dries), card.age() { return }
+            if isOver(in: 0) { leaveInAppNotice(.time, why: "time") }
         }
     }
 
@@ -312,7 +322,17 @@ extension BrowserViewController {
         card.onTap = { [weak self] in self?.openInAppNotice() }
         card.onLift = { [weak self] in self?.liftInAppNotice() }
         card.onThrow = { [weak self] velocity in self?.leaveInAppNotice(.thrown(velocity: velocity), why: "swipe") }
-        card.onTouch = { [weak ui] in ui?.isTouched = $0 }
+        card.onTouch = { [weak ui] in
+            ui?.isTouched = $0
+            // Let go, it is there a moment longer: a finger pressed it on again.
+            if !$0, let left = ui?.left { ui?.left = max(left, FixedChoices.inAppNoticeMinimum) }
+        }
+        card.onAged = { [weak self, weak card] in
+            guard let self, let card, self.inAppNoticeUI.card === card else { return }
+            // VoiceOver came to it since the last look.
+            if self.inAppNoticeUI.isTouched || card.accessibilityElementIsFocused() { return card.freshen() }
+            self.leaveInAppNotice(.time, why: "time")
+        }
         card.onCapture = { [weak self] in self?.inAppNoticeScreenChanged() }
         window.addSubview(card)
         card.frame = placeInAppNotice(card, in: window)
@@ -335,7 +355,7 @@ extension BrowserViewController {
         card.onArrive = { [weak self, weak card] press, began in
             if let card { self?.speakInAppNotice(card, notice: notice, press: press, began: began) }
         }
-        card.arrive(stays: ui.left)
+        card.arrive()
         InAppNoticeLog.say("SHOWS \(notice.push.logName)")
         Signposts.signposter.emitEvent(Signposts.inAppNotice, "show")
     }
@@ -478,7 +498,7 @@ extension BrowserViewController {
         }
     }
 
-    fileprivate func clearInAppNoticeForTest() { endInAppNotices(.time, why: "test") }
+    fileprivate func clearInAppNoticeForTest() { endInAppNotices(.hurried, why: "test") }
 }
 
 @MainActor
